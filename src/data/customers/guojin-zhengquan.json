@@ -1,0 +1,606 @@
+{
+  "customer_summary": "国金证券是证券/券商行业客户，本次交流围绕企业级AI Agent、模型选择、数据安全、研究/投行知识沉淀、金融资讯日报、内部轻量应用构建和AI运营体系展开。客户核心关注点是金融业务中过程性知识如何沉淀、业务数据能否安全使用、模型和Agent平台是否开放可控，以及业务团队能否真正上手。FDE推进首选金融资讯日报Agent（低敏、高频、价值直观），再拓展到研究过程知识沉淀、Skill工作流平台和AI大赛/训练营共创。",
+  "customer_profile": {
+    "name": "国金证券",
+    "industry": "证券 / 金融服务 / 券商",
+    "core_business": ["证券研究", "投行业务", "客户服务", "行业资讯分析", "内部经营与办公协同"],
+    "known_projects": ["AI实验室/AI友好型组织", "AIGC年度大赛", "金融新闻日报系统"],
+    "ai_maturity": "中高：已提出AI友好型组织、成立AI实验室、每年做AIGC大赛，但业务侧场景落地仍需FDE服务支持",
+    "key_constraints": [
+      "员工不愿被全量记录屏幕/鼠标/键盘操作",
+      "数据出境和外发敏感，监管和安全要求高",
+      "券商业务不如银行标准化，流程难完全固化",
+      "协同平台可能有生态绑定风险",
+      "业务团队缺少Agent/Skill开发能力"
+    ],
+    "info_confidence": {
+      "customer_name": "high",
+      "industry": "high",
+      "core_business": "medium",
+      "ai_maturity": "high",
+      "key_constraints": "high"
+    }
+  },
+  "stakeholders": [
+    {
+      "role": "业务/管理/金融业务方",
+      "speaker": "发言者 1",
+      "influence": "high",
+      "attitude": "谨慎务实",
+      "concerns": ["研究员核心观点沉淀", "员工抗拒", "券商和银行差异", "平台使用阻力"],
+      "evidence": {
+        "speaker": "发言者 1",
+        "timestamp": "00:31",
+        "quote": "核心观点skill...判断一直在变动"
+      }
+    },
+    {
+      "role": "技术/安全敏感决策者",
+      "speaker": "发言者 4",
+      "influence": "high",
+      "attitude": "安全合规敏感 + 成本敏感",
+      "concerns": ["数据能否出外部平台", "监管安全", "外部数据源接入", "模型成本"],
+      "evidence": {
+        "speaker": "发言者 4",
+        "timestamp": "07:28",
+        "quote": "我们的数据，一个是能不能出去"
+      }
+    },
+    {
+      "role": "Demo构建/展示者",
+      "speaker": "发言者 10",
+      "influence": "medium",
+      "attitude": "积极实践",
+      "concerns": ["金融资讯日报", "飞书推送", "Skill工作流", "日问题问"],
+      "evidence": {
+        "speaker": "发言者 10",
+        "timestamp": "10:09",
+        "quote": "线上金融新闻的一个日报系统"
+      }
+    },
+    {
+      "role": "我方产品/FDE展示者",
+      "speaker": "发言者 8",
+      "influence": "medium",
+      "attitude": "积极推动",
+      "concerns": ["平台界面展示", "Skill管理", "案例复用"],
+      "evidence": {
+        "speaker": "发言者 8",
+        "timestamp": "36:37",
+        "quote": "内置好200多...skill"
+      }
+    },
+    {
+      "role": "AI实验室/AI大赛组织方",
+      "speaker": "发言者 1（推断）",
+      "influence": "high",
+      "attitude": "积极推动",
+      "concerns": ["AI友好型组织", "AIGC大赛", "全员参与"],
+      "evidence": {
+        "speaker": "发言者 1",
+        "timestamp": "35:36",
+        "quote": "AI友好型组织...AI实验室...每年做AIGC大赛"
+      }
+    }
+  ],
+  "business_pain_points": [
+    {
+      "pain": "研究员过程性知识和核心判断难以沉淀",
+      "impact": "人员离职后只留结果报告，研究路径和经验难复用",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 2",
+        "timestamp": "00:05",
+        "quote": "研究员...报告...打包带走"
+      }
+    },
+    {
+      "pain": "员工对全量记录屏幕、鼠标、键盘存在明显抗拒",
+      "impact": "强监控方案会引发隐私、压力和组织阻力",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 4",
+        "timestamp": "02:11",
+        "quote": "不会愿意有抗拒...员工压力"
+      }
+    },
+    {
+      "pain": "券商业务不像银行标准化，流程难完全固化",
+      "impact": "传统流程平台难覆盖个人判断型工作",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 1",
+        "timestamp": "02:48",
+        "quote": "银行跟券商是完全两种...银行...螺丝钉"
+      }
+    },
+    {
+      "pain": "业务数据是否能出外部平台不清晰",
+      "impact": "影响云端模型、外部Agent和第三方工具使用",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 4",
+        "timestamp": "07:28",
+        "quote": "数据...能不能出去"
+      }
+    },
+    {
+      "pain": "现有生态平台可能绑定入口、模型和Agent能力",
+      "impact": "客户担心被单一生态锁死，模型不可选",
+      "urgency": "medium-high",
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "03:26",
+        "quote": "用飞书相当于是用飞书为入口"
+      }
+    },
+    {
+      "pain": "业务团队有想法但不会搭Agent/Skill/轻应用",
+      "impact": "工具买了用不起来，无法形成业务价值",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "33:51",
+        "quote": "最大问题就是没有人帮他扶上马送一下"
+      }
+    },
+    {
+      "pain": "金融资讯和行业日报存在重复收集、筛选、整理工作",
+      "impact": "分析师和业务人员每天花大量时间在信息收集上",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 10",
+        "timestamp": "10:09",
+        "quote": "线上金融新闻的一个日报系统"
+      }
+    },
+    {
+      "pain": "成本和模型选择复杂",
+      "impact": "企业级大量使用成本敏感，低价模型效果不一定够",
+      "urgency": "medium",
+      "evidence": {
+        "speaker": "发言者 4",
+        "timestamp": "38:30",
+        "quote": "谁更便宜"
+      }
+    }
+  ],
+  "ai_opportunities": [
+    {
+      "scenario": "金融资讯/行业情报日报Agent",
+      "type": "明确需求/现场Demo",
+      "priority": "P0",
+      "value": "自动收集、分级、生成日报并推送，降低人工信息收集时间",
+      "difficulty": "medium",
+      "risk": "公开信息噪声、来源可靠性、模型摘要偏差",
+      "evidence": {
+        "speaker": "发言者 10",
+        "timestamp": "10:09",
+        "quote": "线上金融新闻的一个日报系统"
+      }
+    },
+    {
+      "scenario": "研究过程知识沉淀工作台",
+      "type": "明确痛点/潜在方案",
+      "priority": "P1",
+      "value": "沉淀研究思路、数据验证、过程材料和Prompt，降低人员流动损失",
+      "difficulty": "high",
+      "risk": "员工抵触、隐私边界、不能强监控",
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "00:58",
+        "quote": "怎么沉淀这个东西"
+      }
+    },
+    {
+      "scenario": "投行/研究材料生成助手",
+      "type": "潜在需求",
+      "priority": "P1",
+      "value": "提效案头报告、PPT、对客材料制作",
+      "difficulty": "medium",
+      "risk": "金融合规、事实准确性、不得编造",
+      "evidence": {
+        "speaker": "发言者 5",
+        "timestamp": "09:04",
+        "quote": "PRD文档...生成前端"
+      }
+    },
+    {
+      "scenario": "部门级Skill/Agent工作流平台",
+      "type": "明确需求/强相关",
+      "priority": "P0",
+      "value": "从个人使用变成团队复用，形成组织级工作流能力",
+      "difficulty": "medium",
+      "risk": "权限管理、维护开销、平台选型",
+      "evidence": {
+        "speaker": "发言者 8",
+        "timestamp": "14:28",
+        "quote": "按照12345步骤调用能力"
+      }
+    },
+    {
+      "scenario": "数据分级与安全接入方案",
+      "type": "明确需求",
+      "priority": "P0",
+      "value": "解决POC前置阻碍，确定哪些数据可以出云、哪些需要内网",
+      "difficulty": "medium-high",
+      "risk": "合规风险高，需要客户安全部门确认",
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "07:49",
+        "quote": "数据也做了分级方案"
+      }
+    },
+    {
+      "scenario": "AI大赛/训练营/业务共创运营",
+      "type": "明确基础/潜在推进",
+      "priority": "P0",
+      "value": "加速组织采用，形成场景池和模板库",
+      "difficulty": "low-medium",
+      "risk": "活动之后缺少持续运营机制",
+      "evidence": {
+        "speaker": "发言者 1",
+        "timestamp": "35:36",
+        "quote": "AI友好型组织...AI实验室...每年做AIGC大赛"
+      }
+    },
+    {
+      "scenario": "面向客户/被投企业的AI赋能服务",
+      "type": "潜在需求",
+      "priority": "P1",
+      "value": "从内部提效扩展到对客服务差异化",
+      "difficulty": "medium-high",
+      "risk": "交付边界不清晰、责任归属、客户数据安全",
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "23:44",
+        "quote": "券商如果对自己的客户...我可以帮助你通过你来做服务"
+      }
+    },
+    {
+      "scenario": "内部轻量应用生成",
+      "type": "潜在需求",
+      "priority": "P1",
+      "value": "缩短从想法到原型的周期",
+      "difficulty": "medium",
+      "risk": "不能替代核心系统，高并发/稳定性边界",
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "18:51",
+        "quote": "给团队或者给部门当做系统用"
+      }
+    }
+  ],
+  "priority_poc_scenarios": [
+    {
+      "name": "金融资讯/行业情报日报Agent",
+      "goal": "用公开数据源和客户提供板块/公司清单，自动生成每日行业日报并推送到指定协同工具",
+      "success_criteria": [
+        "日报2分钟内生成",
+        "关键信息覆盖率达到业务专家认可",
+        "每条重要结论可追溯来源",
+        "推送格式可读"
+      ]
+    },
+    {
+      "name": "部门级Skill/Agent工作流模板库",
+      "goal": "沉淀5-10个可复用Skill（金融日报、材料润色、数据分级问答、报告提纲生成、会议纪要）",
+      "success_criteria": [
+        "业务人员能按模板发起任务",
+        "流程可视化可追踪",
+        "输出质量稳定",
+        "可以被其他部门复用"
+      ]
+    },
+    {
+      "name": "AI大赛/训练营 + 业务共创服务",
+      "goal": "围绕3-5个金融业务题目做训练营与共创，产出可演示原型和可复用模板",
+      "success_criteria": [
+        "参训人员能独立完成Agent/Skill原型",
+        "形成场景清单",
+        "沉淀标准模板和优秀案例"
+      ]
+    }
+  ],
+  "communication_strategy": {
+    "main_line": "先从金融日报这类低敏高频场景切入，再讲Skill/Agent工作流平台，最后讲研究过程沉淀和数据安全分级",
+    "avoid": [
+      "一上来讲全量监控/记录员工所有思考过程",
+      "承诺AI输出可直接作为合规研报或投资结论",
+      "只讲模型便宜而不讲质量和场景匹配",
+      "替代研究员或投行核心判断"
+    ],
+    "best_message": "先从公开信息和部门级工作流做起来，不碰核心敏感数据；让业务人员在自己的场景里用起来，再把能复用的Skill沉淀为组织资产。"
+  },
+  "visit_playbook": {
+    "pre_meeting": [
+      "准备金融资讯日报Agent Demo",
+      "准备Skill工作流可视化示例",
+      "准备数据分级说明和权限架构图",
+      "准备多模型路由和成本说明"
+    ],
+    "opening_script": "国金最关心的不是单点问答，而是金融业务里的知识沉淀、数据安全和业务团队能不能真正用起来。我们建议先从低敏高频场景——行业资讯日报Agent开始，跑通数据源、Skill、推送和人工复核流程。",
+    "after_meeting": [
+      "24小时内发送会议纪要、POC场景建议和所需数据清单",
+      "3天内拿客户指定板块生成1版日报样例",
+      "下次会议确认POC部门、验收指标、推送渠道和安全边界"
+    ]
+  },
+  "talk_tracks": [
+    {
+      "scene": "金融日报价值",
+      "script": "这个场景的价值不在于AI写一段摘要，而是把每天重复的信息收集、筛选、分级、成稿和推送流程固定下来，让研究和业务人员把时间花在判断上。"
+    },
+    {
+      "scene": "研究过程沉淀边界",
+      "script": "券商和银行不一样，很多价值在人的判断里。第一阶段不建议做强监控，而是让研究员在一个更好用的AI工作台里工作，沉淀他愿意沉淀的资料、Prompt、引用和输出版本。"
+    },
+    {
+      "scene": "数据安全分级",
+      "script": "建议先做数据分级：公开数据可以先跑云端POC，内部一般资料做脱敏和权限控制，核心敏感数据再讨论内网或私有化。"
+    },
+    {
+      "scene": "平台开放性问题",
+      "script": "协同平台自带AI的优点是入口统一，但模型和Agent能力容易被绑定。开放方案重点是模型可选、Skill可迁移、数据和工作流沉淀在客户自己体系里。"
+    }
+  ],
+  "faq": [
+    {
+      "question": "能不能把研究员的所有思考过程都沉淀下来？",
+      "answer": "不建议以全量监控作为第一阶段。可以先沉淀AI工作台内的资料、Prompt、引用、阶段性结论和输出版本。",
+      "risk": "high"
+    },
+    {
+      "question": "金融日报Agent能用内部数据吗？",
+      "answer": "可以分阶段。第一期建议只用公开数据；内部数据需数据分级、权限、脱敏和安全审批后再接。",
+      "risk": "high"
+    },
+    {
+      "question": "为什么不用飞书/钉钉/腾讯自带AI？",
+      "answer": "可以对接现有入口。但如果要多模型、开放Skill、工作流沉淀和跨平台能力，需要考虑被单一生态绑定的风险。",
+      "risk": "medium"
+    },
+    {
+      "question": "Skill是不是AI自动生成的？",
+      "answer": "部分可以由AI辅助生成，但企业级使用需要FDE和业务专家共同校准流程、模板和边界。",
+      "risk": "medium"
+    },
+    {
+      "question": "自定义模型/API和Token Plan哪个便宜？",
+      "answer": "取决于调用量、模型、上下文、输出和套餐限制，需按真实任务测算。",
+      "risk": "medium"
+    },
+    {
+      "question": "轻量应用能不能直接给部门用？",
+      "answer": "可以用于部门级低并发、低敏场景；核心系统、高并发、高可用场景仍应由IT定规则和架构。",
+      "risk": "medium"
+    },
+    {
+      "question": "AI生成金融内容会不会出错？",
+      "answer": "存在风险，必须保留来源引用、置信度、不确定项和人工复核，不能直接作为正式研究结论发布。",
+      "risk": "high"
+    },
+    {
+      "question": "能否支持AI大赛和训练营？",
+      "answer": "可以。客户已有AI实验室和AIGC大赛基础，FDE可以提供题目设计、模板、培训和共创辅导。",
+      "risk": "low"
+    },
+    {
+      "question": "能否帮助国金服务自己的客户？",
+      "answer": "可以探索联合赋能模式，但要明确客户授权、数据边界、交付责任和商业模式。",
+      "risk": "high"
+    }
+  ],
+  "training_path": {
+    "learning_goals": [
+      "理解国金证券的核心关注点：知识沉淀、数据安全、平台开放、业务上手和成本",
+      "区分券商与银行在AI落地上的差异",
+      "能推荐首个POC：金融资讯日报Agent",
+      "能解释为什么不建议从强监控开始",
+      "能用数据分级和Skill工作流回应安全与工程化问题",
+      "能设计AI大赛/训练营作为组织推进抓手"
+    ],
+    "recommended_order": [
+      "客户背景和证券行业特征",
+      "本次会议中的真实关注点",
+      "金融日报Agent场景",
+      "研究过程知识沉淀难点",
+      "数据安全与平台开放性",
+      "Skill/Agent工作流工程化",
+      "AI大赛/训练营推进方式",
+      "FAQ和风险红线"
+    ]
+  },
+  "glossary": [
+    {
+      "term": "研究员",
+      "meaning": "券商中负责行业/公司研究的人，核心价值在判断和研究过程",
+      "fde_note": "知识沉淀难，过程性资产易流失"
+    },
+    {
+      "term": "Skill",
+      "meaning": "可复用的具体能力或步骤，用于Agent工作流",
+      "fde_note": "客户关注Skill是否可读、可生成、可复用"
+    },
+    {
+      "term": "Agent",
+      "meaning": "执行任务的数字员工或工作流主体",
+      "fde_note": "需区分Agent角色和Skill能力"
+    },
+    {
+      "term": "MCP",
+      "meaning": "外部数据源/工具的接入方式",
+      "fde_note": "客户提到接外部数据源要配MCP"
+    },
+    {
+      "term": "Token Plan",
+      "meaning": "模型调用套餐，按积分/订阅制计费",
+      "fde_note": "客户关心是否比API或自定义模型便宜"
+    },
+    {
+      "term": "AI友好型组织",
+      "meaning": "客户内部AI推广理念",
+      "fde_note": "是FDE推进训练营和大赛的抓手"
+    },
+    {
+      "term": "AIGC大赛",
+      "meaning": "客户每年组织的AI创新比赛",
+      "fde_note": "可作为场景征集和模板沉淀入口"
+    },
+    {
+      "term": "金融新闻日报",
+      "meaning": "自动收集、分析和推送行业新闻的工作流",
+      "fde_note": "首推POC场景，使用公开数据"
+    },
+    {
+      "term": "数据分级",
+      "meaning": "按公开/内部/敏感划分数据处理方式",
+      "fde_note": "解决'数据能不能出去'的前置动作"
+    }
+  ],
+  "risks": [
+    "不能承诺完整捕获研究员所有思考过程",
+    "不能承诺AI输出可直接作为正式研报或合规结论",
+    "不能承诺所有业务数据都可放入云端模型",
+    "不能承诺轻量应用替代核心金融系统",
+    "不能承诺任意模型效果等同于最强模型",
+    "金融内容错误或来源不可靠可能产生合规风险",
+    "员工对强监控方案存在隐私和职业安全顾虑",
+    "IT可能担心业务侧轻应用绕开治理",
+    "协同平台自带AI是直接竞品",
+    "客户可能已有内部平台或模型接入方案"
+  ],
+  "open_questions": [
+    "首个POC服务哪个部门（研究/投行/销售支持/AI实验室）？",
+    "首批板块、公司池、关键词是什么？",
+    "日报推送到飞书、企微还是内部系统？",
+    "哪些数据可以用云端模型，哪些必须内网？",
+    "客户已有数据分级标准吗？",
+    "AI大赛7月的题目和时间表是什么？",
+    "研究员是否愿意在AI工作台内沉淀Prompt和资料？",
+    "是否已有内部模型平台或采购约束？",
+    "是否希望通过国金服务自己的客户？"
+  ],
+  "evidence_map": [
+    {
+      "id": "E1",
+      "speaker": "发言者 2",
+      "timestamp": "00:05",
+      "quote": "研究员...报告...打包带走"
+    },
+    {
+      "id": "E2",
+      "speaker": "发言者 1",
+      "timestamp": "00:31",
+      "quote": "核心观点skill...判断一直在变动"
+    },
+    {
+      "id": "E3",
+      "speaker": "发言者 3",
+      "timestamp": "00:58",
+      "quote": "怎么沉淀这个东西"
+    },
+    {
+      "id": "E4",
+      "speaker": "发言者 2",
+      "timestamp": "01:33",
+      "quote": "屏幕跟鼠标键盘...记录"
+    },
+    {
+      "id": "E5",
+      "speaker": "发言者 4",
+      "timestamp": "02:11",
+      "quote": "不会愿意有抗拒...员工压力"
+    },
+    {
+      "id": "E6",
+      "speaker": "发言者 1",
+      "timestamp": "02:48",
+      "quote": "银行跟券商是完全两种"
+    },
+    {
+      "id": "E7",
+      "speaker": "发言者 3",
+      "timestamp": "03:26",
+      "quote": "用飞书相当于是用飞书为入口"
+    },
+    {
+      "id": "E8",
+      "speaker": "发言者 4",
+      "timestamp": "07:28",
+      "quote": "数据...能不能出去"
+    },
+    {
+      "id": "E9",
+      "speaker": "发言者 10",
+      "timestamp": "10:09",
+      "quote": "线上金融新闻的一个日报系统"
+    },
+    {
+      "id": "E10",
+      "speaker": "发言者 8",
+      "timestamp": "14:28",
+      "quote": "按照12345步骤调用能力"
+    },
+    {
+      "id": "E11",
+      "speaker": "发言者 10",
+      "timestamp": "15:10",
+      "quote": "skill文件"
+    },
+    {
+      "id": "E12",
+      "speaker": "发言者 4",
+      "timestamp": "16:59",
+      "quote": "担心安全的问题"
+    },
+    {
+      "id": "E13",
+      "speaker": "发言者 4",
+      "timestamp": "18:05",
+      "quote": "外部数据源"
+    },
+    {
+      "id": "E14",
+      "speaker": "发言者 3",
+      "timestamp": "18:51",
+      "quote": "给团队或者给部门当做系统用"
+    },
+    {
+      "id": "E15",
+      "speaker": "发言者 3",
+      "timestamp": "21:43",
+      "quote": "IT应该定规则定标准"
+    },
+    {
+      "id": "E16",
+      "speaker": "发言者 3",
+      "timestamp": "23:44",
+      "quote": "券商如果对自己的客户...帮助你通过你来做服务"
+    },
+    {
+      "id": "E17",
+      "speaker": "发言者 3",
+      "timestamp": "33:51",
+      "quote": "没有人帮他扶上马送一下"
+    },
+    {
+      "id": "E18",
+      "speaker": "发言者 1",
+      "timestamp": "35:36",
+      "quote": "AI友好型组织...AI实验室...每年做AIGC大赛"
+    },
+    {
+      "id": "E19",
+      "speaker": "发言者 4",
+      "timestamp": "38:30",
+      "quote": "谁更便宜"
+    },
+    {
+      "id": "E20",
+      "speaker": "发言者 3",
+      "timestamp": "39:25",
+      "quote": "套餐比API...便宜"
+    }
+  ]
+}

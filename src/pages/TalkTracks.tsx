@@ -1,0 +1,262 @@
+import { useState, useMemo } from 'react';
+import { Link } from 'react-router';
+import { Search } from 'lucide-react';
+import { trpc } from '@/providers/trpc';
+import { Input } from '@/components/ui/input';
+import EditableList from '@/components/common/EditableList';
+import { TalkEditForm } from '@/components/customer/EditForms';
+import CopyButton from '@/components/common/CopyButton';
+import type { TalkTrack } from '@/types/customer';
+
+const TYPE_LABELS: Record<string, string> = {
+  value_guidance: '价值引导',
+  tech_explanation: '技术解释',
+  risk_clarification: '风险澄清',
+  objection_handling: '异议处理',
+  next_step: '推进下一步',
+};
+
+export default function TalkTracks() {
+  const utils = trpc.useUtils();
+  const { data: dbTracks, isLoading } = trpc.aggregate.listAllTalkTracks.useQuery(undefined, {
+    retry: false,
+  });
+  const { data: customers } = trpc.customer.list.useQuery(undefined, { retry: false });
+
+  const createMut = trpc.aggregate.createTalkTrack.useMutation({
+    onSuccess: () => utils.aggregate.listAllTalkTracks.invalidate(),
+  });
+  const updateMut = trpc.aggregate.updateTalkTrack.useMutation({
+    onSuccess: () => utils.aggregate.listAllTalkTracks.invalidate(),
+  });
+  const deleteMut = trpc.aggregate.deleteTalkTrack.useMutation({
+    onSuccess: () => utils.aggregate.listAllTalkTracks.invalidate(),
+  });
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [customerFilter, setCustomerFilter] = useState('all');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
+  const [showCustomerSelect, setShowCustomerSelect] = useState(false);
+  const [pendingAdd, setPendingAdd] = useState<TalkTrack | null>(null);
+
+  const tracks = useMemo(() => {
+    if (!dbTracks) return [];
+    return dbTracks.map(t => ({
+      id: String(t.id),
+      scene: t.scene || '',
+      script: t.script,
+      type: t.type || '',
+      intent: t.intent || '',
+      risk: t.risk || '',
+      customerId: t.customerSlug || '',
+      customerName: t.customerName || '',
+    }));
+  }, [dbTracks]);
+
+  const customers_list = useMemo(() => {
+    const set = new Set(tracks.map(t => t.customerName));
+    return ['all', ...Array.from(set)];
+  }, [tracks]);
+
+  const filtered = useMemo(() => {
+    return tracks.filter(t => {
+      const matchSearch = !searchQuery ||
+        t.script.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (t.scene || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        t.customerName.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchCustomer = customerFilter === 'all' || t.customerName === customerFilter;
+      return matchSearch && matchCustomer;
+    });
+  }, [tracks, searchQuery, customerFilter]);
+
+  const handleAdd = (item: TalkTrack) => {
+    if (!customers || customers.length === 0) return;
+    if (customers.length === 1) {
+      createMut.mutate({
+        customerId: customers[0].id,
+        scene: item.scene,
+        script: item.script,
+        type: item.type,
+        intent: item.intent,
+        risk: item.risk,
+      });
+    } else {
+      setPendingAdd(item);
+      setSelectedCustomerId(customers[0].id);
+      setShowCustomerSelect(true);
+    }
+  };
+
+  const confirmAdd = () => {
+    if (!pendingAdd || !selectedCustomerId) return;
+    createMut.mutate({
+      customerId: selectedCustomerId,
+      scene: pendingAdd.scene,
+      script: pendingAdd.script,
+      type: pendingAdd.type,
+      intent: pendingAdd.intent,
+      risk: pendingAdd.risk,
+    });
+    setShowCustomerSelect(false);
+    setPendingAdd(null);
+  };
+
+  const handleUpdate = (index: number, item: TalkTrack) => {
+    const target = filtered[index];
+    if (!target || !target.id) return;
+    updateMut.mutate({
+      id: Number(target.id),
+      scene: item.scene,
+      script: item.script,
+      type: item.type,
+      intent: item.intent,
+      risk: item.risk,
+    });
+  };
+
+  const handleDelete = (index: number) => {
+    const target = filtered[index];
+    if (!target || !target.id) return;
+    deleteMut.mutate({ id: Number(target.id) });
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <span className="text-sm text-[#6b7280]">加载话术数据中...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-[#1a2332]">话术库</h1>
+        <p className="text-sm text-[#6b7280] mt-1">跨客户复用销售/FDE话术，支持按场景和类型筛选</p>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9ca3af]" />
+          <Input
+            placeholder="搜索话术内容、场景..."
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            className="pl-9 bg-white"
+          />
+        </div>
+        <select
+          value={customerFilter}
+          onChange={e => setCustomerFilter(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+        >
+          {customers_list.map(c => (
+            <option key={c} value={c}>{c === 'all' ? '全部客户' : c}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* Stats */}
+      <div className="flex flex-wrap gap-2">
+        {Object.entries(TYPE_LABELS).map(([key, label]) => {
+          const count = tracks.filter(t => t.type === key).length;
+          return (
+            <span key={key} className="px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs text-[#6b7280]">
+              {label}: <span className="font-semibold text-[#1a2332]">{count}</span>
+            </span>
+          );
+        })}
+        <span className="px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs text-[#6b7280]">
+          未分类: <span className="font-semibold text-[#1a2332]">{tracks.filter(t => !t.type).length}</span>
+        </span>
+      </div>
+
+      {/* Customer selection dialog */}
+      {showCustomerSelect && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl p-6 w-96 shadow-xl">
+            <h3 className="text-lg font-semibold text-[#1a2332] mb-3">选择要添加到的客户</h3>
+            <select
+              value={selectedCustomerId || ''}
+              onChange={e => setSelectedCustomerId(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] mb-4 focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+            >
+              {customers?.map(c => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+            <div className="flex gap-2 justify-end">
+              <button
+                onClick={() => { setShowCustomerSelect(false); setPendingAdd(null); }}
+                className="px-4 py-2 rounded-lg border border-[#e5e5e0] text-sm text-[#6b7280] hover:bg-gray-50"
+              >
+                取消
+              </button>
+              <button
+                onClick={confirmAdd}
+                className="px-4 py-2 rounded-lg bg-[#3b82f6] text-white text-sm hover:bg-blue-600"
+              >
+                确认
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Editable Talk Track List */}
+      <EditableList<TalkTrack>
+        items={filtered}
+        addLabel="添加话术"
+        emptyText="没有找到匹配的话术"
+        onAdd={handleAdd}
+        onUpdate={handleUpdate}
+        onDelete={handleDelete}
+        createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })}
+        EditForm={TalkEditForm}
+        renderItem={(item) => (
+          <div>
+            <div className="flex items-center gap-2 flex-wrap mb-1.5">
+              {item.type && TYPE_LABELS[item.type] ? (
+                <span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${
+                  item.type === 'value_guidance' ? 'bg-blue-50 text-blue-600' :
+                  item.type === 'tech_explanation' ? 'bg-purple-50 text-purple-600' :
+                  item.type === 'risk_clarification' ? 'bg-orange-50 text-orange-600' :
+                  item.type === 'objection_handling' ? 'bg-red-50 text-red-600' :
+                  'bg-green-50 text-green-600'
+                }`}>
+                  {TYPE_LABELS[item.type]}
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 bg-gray-100 text-gray-400 text-[10px] rounded-full">未分类</span>
+              )}
+              {item.scene && (
+                <span className="text-xs font-medium text-[#374151] bg-amber-50 px-2 py-0.5 rounded">{item.scene}</span>
+              )}
+              <Link
+                to={`/customers/${item.customerId}`}
+                className="text-[10px] text-[#3b82f6] hover:underline ml-auto"
+              >
+                {item.customerName}
+              </Link>
+            </div>
+            <p className="text-sm text-[#374151] leading-relaxed line-clamp-2">{item.script}</p>
+          </div>
+        )}
+        renderExpand={(item) => (
+          <div className="space-y-2">
+            <div className="flex items-start gap-2">
+              <CopyButton text={item.script} />
+            </div>
+            {item.intent && <p className="text-xs text-[#6b7280]">意图: {item.intent}</p>}
+            {item.risk && (
+              <p className="text-xs text-orange-600 flex items-center gap-1">
+                <span className="font-medium">⚠ 注意:</span> {item.risk}
+              </p>
+            )}
+          </div>
+        )}
+      />
+    </div>
+  );
+}

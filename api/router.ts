@@ -1,0 +1,44 @@
+import { createRouter, publicQuery } from "./middleware";
+import { authRouter } from "./routers/auth";
+import { customerRouter } from "./routers/customer";
+import {
+  pocScenarioRouter,
+  painPointRouter,
+  aiOpportunityRouter,
+  talkTrackRouter,
+  faqItemRouter,
+  riskItemRouter,
+  stakeholderRouter,
+  openQuestionRouter,
+} from "./routers/modules";
+import { stageRouter } from "./routers/stage";
+import { weeklyProgressRouter } from "./routers/weeklyProgress";
+import { milestoneRouter } from "./routers/milestone";
+import { generateTaskRouter } from "./routers/generateTask";
+import { staffRouter, staffProjectRouter } from "./routers/staff";
+import { aggregateRouter } from "./routers/aggregate";
+import { weeklyReportRouter } from "./routers/weeklyReport";
+
+export const appRouter = createRouter({
+  ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
+  auth: authRouter,
+  customer: customerRouter,
+  pocScenario: pocScenarioRouter,
+  painPoint: painPointRouter,
+  aiOpportunity: aiOpportunityRouter,
+  talkTrack: talkTrackRouter,
+  faqItem: faqItemRouter,
+  riskItem: riskItemRouter,
+  stakeholder: stakeholderRouter,
+  openQuestion: openQuestionRouter,
+  stage: stageRouter,
+  weeklyProgress: weeklyProgressRouter,
+  milestone: milestoneRouter,
+  generateTask: generateTaskRouter,
+  staff: staffRouter,
+  staffProject: staffProjectRouter,
+  aggregate: aggregateRouter,
+  weeklyReport: weeklyReportRouter,
+});
+
+export type AppRouter = typeof appRouter;

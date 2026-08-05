@@ -1,0 +1,183 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+    --primary: 240 5.9% 10%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 4.8% 95.9%;
+    --secondary-foreground: 240 5.9% 10%;
+    --muted: 240 4.8% 95.9%;
+    --muted-foreground: 240 3.8% 46.1%;
+    --accent: 240 4.8% 95.9%;
+    --accent-foreground: 240 5.9% 10%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 5.9% 90%;
+    --input: 240 5.9% 90%;
+    --ring: 240 5.9% 10%;
+    --radius: 0.625rem;
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 240 5.3% 26.1%;
+    --sidebar-primary: 240 5.9% 10%;
+    --sidebar-primary-foreground: 0 0% 98%;
+    --sidebar-accent: 240 4.8% 95.9%;
+    --sidebar-accent-foreground: 240 5.9% 10%;
+    --sidebar-border: 220 13% 91%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+
+  .dark {
+    --background: 240 10% 3.9%;
+    --foreground: 0 0% 98%;
+    --card: 240 10% 3.9%;
+    --card-foreground: 0 0% 98%;
+    --popover: 240 10% 3.9%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 0 0% 98%;
+    --primary-foreground: 240 5.9% 10%;
+    --secondary: 240 3.7% 15.9%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 3.7% 15.9%;
+    --muted-foreground: 240 5% 64.9%;
+    --accent: 240 3.7% 15.9%;
+    --accent-foreground: 0 0% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 3.7% 15.9%;
+    --input: 240 3.7% 15.9%;
+    --ring: 240 4.9% 83.9%;
+    --sidebar-background: 240 5.9% 10%;
+    --sidebar-foreground: 240 4.8% 95.9%;
+    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 3.7% 15.9%;
+    --sidebar-accent-foreground: 240 4.8% 95.9%;
+    --sidebar-border: 240 3.7% 15.9%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* Print styles for weekly report PDF export */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  /* Hide sidebar */
+  aside.fixed,
+  aside.lg\:sticky {
+    display: none !important;
+  }
+
+  /* Hide top bar */
+  header.sticky {
+    display: none !important;
+  }
+
+  /* Full width main content */
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* Ensure white background */
+  body {
+    background: white !important;
+  }
+
+  /* Avoid page breaks inside cards */
+  .bg-white {
+    break-inside: avoid;
+  }
+
+  /* Ensure all content is visible */
+  .print\:hidden {
+    display: none !important;
+  }
+
+  .hidden.print\:flex {
+    display: flex !important;
+  }
+
+  .hidden.print\:block {
+    display: block !important;
+  }
+
+  /* ── Weekly Report specific print enhancements ── */
+
+  /* Expand all collapsed sections */
+  [data-collapsed="true"] {
+    display: block !important;
+  }
+
+  /* Remove shadows and rounded corners for print */
+  .rounded-xl,
+  .rounded-2xl,
+  .rounded-lg {
+    border-radius: 4px !important;
+  }
+
+  /* Force all collapsible content to be visible */
+  .space-y-4 > div {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Group containers should not break across pages */
+  .space-y-3 > div {
+    break-inside: avoid;
+  }
+
+  /* Add page break before each major group (except the first) */
+  .space-y-4 > div:nth-child(n+3) {
+    page-break-before: auto;
+  }
+
+  /* Ensure text is pure black for better print quality */
+  p, span, h1, h2, h3, h4, h5, h6 {
+    color: #000 !important;
+  }
+
+  /* Keep gradient header but ensure readability */
+  .bg-gradient-to-r {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Borders should be thin and dark */
+  .border-\[\#e5e5e0\] {
+    border-color: #ccc !important;
+    border-width: 1px !important;
+  }
+
+  /* Stat cards: keep background colors */
+  .bg-\[\#eff6ff\],
+  .bg-\[\#eef2ff\],
+  .bg-\[\#fef2f2\],
+  .bg-\[\#ecfdf5\] {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Max width full for print */
+  .max-w-5xl {
+    max-width: 100% !important;
+  }
+}

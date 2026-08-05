@@ -1,0 +1,940 @@
+import { useState, useRef, useCallback } from 'react';
+import { Link } from 'react-router';
+import {
+  ArrowLeft,
+  Upload,
+  Mic,
+  FileText,
+  Loader2,
+  CheckCircle,
+  AlertCircle,
+  FileAudio,
+  Sparkles,
+  Save,
+  RotateCcw,
+  Key,
+  ChevronRight,
+  X,
+  Type,
+} from 'lucide-react';
+import mammoth from 'mammoth';
+import {
+  transcribeAudio,
+  processTranscript,
+  extractJsonFromResponse,
+  hasApiKey,
+  isCancelledError,
+  type TranscriptionResult,
+} from '@/lib/senseaudio';
+import { trpc } from '@/providers/trpc';
+import { useAuth } from '@/hooks/useAuth';
+import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+
+ type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
+ type Mode = 'audio' | 'text';
+
+interface ProcessState {
+  step: Step;
+  mode: Mode;
+  file: File | null;
+  transcript: TranscriptionResult | null;
+  textInput: string;
+  rawResponse: string;
+  parsedJson: object | null;
+  error: string;
+  customerName: string;
+  customerIndustry: string;
+  visitNumber: number;
+  visitPurpose: string;
+  participants: string;
+}
+
+const STORAGE_KEY = 'fde_generate_state';
+
+function loadSavedState(): Partial<ProcessState> | null {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      return JSON.parse(saved);
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function saveState(state: ProcessState) {
+  try {
+    // Don't save File objects
+    const storable = {
+      ...state,
+      file: null,
+      transcript: state.transcript ? { text: state.transcript.text } : null,
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(storable));
+  } catch { /* ignore */ }
+}
+
+function clearSavedState() {
+  localStorage.removeItem(STORAGE_KEY);
+}
+
+const initialState: ProcessState = {
+  step: 'upload',
+  mode: 'audio',
+  file: null,
+  transcript: null,
+  textInput: '',
+  rawResponse: '',
+  parsedJson: null,
+  error: '',
+  customerName: '',
+  customerIndustry: '',
+  visitNumber: 1,
+  visitPurpose: '',
+  participants: '',
+};
+
+export default function ProcessRecording() {
+  // Try to restore saved state on mount
+  const [state, setState] = useState<ProcessState>(() => {
+    const saved = loadSavedState();
+    if (saved) {
+      return { ...initialState, ...saved } as ProcessState;
+    }
+    return initialState;
+  });
+  const [dragOver, setDragOver] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [streamText, setStreamText] = useState('');
+  const [cancelNotice, setCancelNotice] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textFileInputRef = useRef<HTMLInputElement>(null);
+  const utils = trpc.useUtils();
+  const { user } = useAuth();
+
+  const createFromPack = trpc.customer.createFromPack.useMutation({
+    onSuccess: () => {
+      utils.customer.list.invalidate();
+      clearSavedState();
+    },
+  });
+
+  // Auto-save state to localStorage on every change
+  const update = useCallback((partial: Partial<ProcessState>) => {
+    setState(prev => {
+      const next = { ...prev, ...partial };
+      // Don't save if we're in saved state
+      if (next.step !== 'saved') {
+        saveState(next);
+      }
+      return next;
+    });
+  }, []);
+
+  // ── Mode Switch ─────────────────────────────────────────
+
+  const switchMode = (mode: Mode) => {
+    setState({ ...initialState, mode });
+  };
+
+  // ── File Upload (Audio) ─────────────────────────────────
+
+  const handleAudioFileSelect = useCallback((file: File) => {
+    const validTypes = [
+      'audio/wav', 'audio/mp3', 'audio/mpeg', 'audio/ogg', 'audio/flac',
+      'audio/aac', 'audio/mp4', 'audio/m4a', 'audio/webm', 'video/mp4',
+    ];
+    const validExts = ['.wav', '.mp3', '.ogg', '.flac', '.aac', '.m4a', '.mp4', '.webm'];
+    const isValidType = validTypes.includes(file.type);
+    const isValidExt = validExts.some(ext => file.name.toLowerCase().endsWith(ext));
+
+    if (!isValidType && !isValidExt) {
+      update({ error: '不支持的文件格式。请上传 wav, mp3, ogg, flac, aac, m4a, mp4 格式的音频文件。' });
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      update({ error: '文件大小超过 10MB 限制。' });
+      return;
+    }
+    update({ file, error: '' });
+  }, [update]);
+
+  const handleAudioDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file) handleAudioFileSelect(file);
+  }, [handleAudioFileSelect]);
+
+  // ── File Upload (Text) ──────────────────────────────────
+
+  const handleTextFileSelect = useCallback(async (file: File) => {
+    const validExts = ['.txt', '.md', '.doc', '.docx'];
+    const isValidExt = validExts.some(ext => file.name.toLowerCase().endsWith(ext));
+
+    if (!isValidExt) {
+      update({ error: '不支持的文件格式。请上传 txt, md, doc, docx 格式的文件。' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      update({ error: '文件大小超过 5MB 限制。' });
+      return;
+    }
+
+    try {
+      let text = '';
+      const name = file.name.toLowerCase();
+
+      if (name.endsWith('.docx') || name.endsWith('.doc')) {
+        const arrayBuffer = await file.arrayBuffer();
+        const result = await mammoth.extractRawText({ arrayBuffer });
+        text = result.value;
+      } else {
+        // txt, md
+        text = await file.text();
+      }
+
+      update({ file, textInput: text, error: '' });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '文件读取失败';
+      update({ error: `文件解析失败: ${msg}` });
+    }
+  }, [update]);
+
+  const handleTextDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file) handleTextFileSelect(file);
+  }, [handleTextFileSelect]);
+
+  // ── Step 1: Transcribe (Audio mode) ─────────────────────
+
+  const handleTranscribe = async () => {
+    if (!state.file) return;
+    if (!hasApiKey()) {
+      update({ error: '请先配置 API Key。' });
+      return;
+    }
+    update({ step: 'transcribing', error: '' });
+
+    try {
+      const result = await transcribeAudio(state.file, {
+        model: 'senseaudio-asr-pro-1.5-260319',
+        language: 'zh',
+        responseFormat: 'verbose_json',
+      });
+      update({ step: 'upload', transcript: result, textInput: result.text });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '转写失败';
+      update({ step: 'upload', error: msg });
+    }
+  };
+
+  // ── Step 2: AI Process ──────────────────────────────────
+
+  const handleProcess = async () => {
+    const transcriptText = state.mode === 'audio'
+      ? (state.transcript?.text || '')
+      : state.textInput;
+
+    if (!transcriptText.trim()) {
+      update({ error: state.mode === 'audio' ? '请先完成语音转写。' : '请输入或上传转写文字内容。' });
+      return;
+    }
+    if (!state.customerName.trim()) {
+      update({ error: '请输入客户名称。' });
+      return;
+    }
+    setStreamText('');
+    setCancelNotice('');
+    const controller = new AbortController();
+    abortRef.current = controller;
+    update({ step: 'processing', error: '' });
+
+    try {
+      const response = await processTranscript(transcriptText, {
+        customerName: state.customerName,
+        customerIndustry: state.customerIndustry,
+        participants: state.participants,
+        visitNumber: state.visitNumber,
+        visitPurpose: state.visitPurpose,
+        onProgress: (accumulated) => setStreamText(accumulated),
+        signal: controller.signal,
+      });
+
+      const json = extractJsonFromResponse(response);
+      update({
+        step: 'review',
+        rawResponse: response,
+        parsedJson: json,
+        error: json ? '' : 'AI 返回的内容无法解析为有效 JSON，建议点击“重新处理”重试，或查看原始响应手动处理。',
+      });
+    } catch (err: unknown) {
+      if (isCancelledError(err)) {
+        const generated = streamText.length;
+        update({ step: 'upload', error: '' });
+        setCancelNotice(
+          generated > 0
+            ? `已取消生成。本次模型已输出 ${generated} 字后中止，你可以稍后重试。`
+            : '已取消生成。',
+        );
+      } else {
+        const msg = err instanceof Error ? err.message : 'AI 处理失败';
+        update({ step: 'upload', error: msg });
+      }
+    } finally {
+      abortRef.current = null;
+      setStreamText('');
+    }
+  };
+
+  const handleCancelProcess = () => {
+    abortRef.current?.abort();
+  };
+
+  // ── Step 3: Save ────────────────────────────────────────
+
+  const handleSave = async () => {
+    if (!state.parsedJson || !state.customerName) return;
+    if (!state.customerIndustry) {
+      update({ error: '请选择客户行业' });
+      return;
+    }
+    if (!state.visitNumber || state.visitNumber < 1) {
+      update({ error: '请填写第几次拜访' });
+      return;
+    }
+    setSaving(true);
+
+    // slug = name-normalized + visitNumber，确保同一客户不同次拜访有不同记录
+    const nameSlug = state.customerName
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const slug = `${nameSlug}-visit-${state.visitNumber}`;
+
+    const summary = (state.parsedJson as Record<string, unknown>).customer_summary as string || '';
+
+    try {
+      await createFromPack.mutateAsync({
+        slug,
+        name: state.customerName,
+        industry: state.customerIndustry || '未知行业',
+        summary,
+        data: state.parsedJson as Record<string, unknown>,
+        userId: user?.id,
+        visitNumber: state.visitNumber,
+        visitPurpose: state.visitPurpose,
+      });
+      update({ step: 'saved' });
+      clearSavedState();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '保存失败';
+      update({ error: `保存到数据库失败: ${msg}` });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReset = () => {
+    setState(initialState);
+    clearSavedState();
+  };
+
+  const canProcess = state.mode === 'audio'
+    ? !!state.transcript?.text && !!state.customerName.trim() && state.visitNumber > 0
+    : !!state.textInput.trim() && !!state.customerName.trim() && state.visitNumber > 0;
+
+  // ── Render ──────────────────────────────────────────────
+
+  return (
+    <div className="space-y-6 max-w-3xl mx-auto">
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <Link to="/customers" className="p-2 rounded-lg hover:bg-black/5 text-[#6b7280]">
+          <ArrowLeft className="w-5 h-5" />
+        </Link>
+        <div>
+          <h1 className="text-xl font-bold text-[#1a2332]">录音处理</h1>
+          <p className="text-sm text-[#6b7280]">上传音频自动转写，或直接上传已转写文字，AI 生成客户知识包</p>
+        </div>
+      </div>
+
+      {/* API Key Warning */}
+      {!hasApiKey() && (
+        <Card className="border-orange-200 bg-orange-50/50">
+          <CardContent className="p-4 flex items-center gap-3">
+            <Key className="w-5 h-5 text-orange-500 flex-shrink-0" />
+            <div className="flex-1">
+              <p className="text-sm text-orange-800">尚未配置 SenseAudio API Key</p>
+              <p className="text-xs text-orange-600">请先配置 API Key 才能使用处理功能。</p>
+            </div>
+            <Link
+              to="/settings"
+              className="inline-flex items-center gap-1 px-3 py-1.5 bg-orange-100 text-orange-700 text-xs rounded-lg hover:bg-orange-200 transition-colors"
+            >
+              去配置 <ChevronRight className="w-3 h-3" />
+            </Link>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Progress Steps */}
+      {state.step !== 'saved' && (
+        <div className="flex items-center gap-2">
+          {[
+            { key: 'upload', label: '输入' },
+            ...(state.mode === 'audio' ? [{ key: 'transcribing', label: '转写' }] : []),
+            { key: 'processing', label: 'AI处理' },
+            { key: 'review', label: '审核' },
+          ].map((s, i, arr) => {
+            const stepOrder: Step[] = ['upload', 'transcribing', 'processing', 'review', 'saved'];
+            const currentIdx = stepOrder.indexOf(state.step);
+            const stepIdx = stepOrder.indexOf(s.key as Step);
+            const isActive = stepIdx === currentIdx;
+            const isDone = stepIdx < currentIdx;
+
+            return (
+              <div key={s.key} className="flex items-center gap-2">
+                <div
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${
+                    isActive || isDone
+                      ? 'bg-[#3b82f6] text-white'
+                      : 'bg-gray-100 text-gray-400'
+                  }`}
+                >
+                  {isDone ? <CheckCircle className="w-3.5 h-3.5" /> : <span>{i + 1}</span>}
+                  {s.label}
+                </div>
+                {i < arr.length - 1 && <div className={`w-4 h-px ${isDone ? 'bg-[#3b82f6]' : 'bg-gray-200'}`} />}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Error */}
+      {state.error && (
+        <Card className="border-red-200 bg-red-50/50">
+          <CardContent className="p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+            <p className="text-sm text-red-700">{state.error}</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Cancel notice */}
+      {cancelNotice && !state.error && (
+        <Card className="border-gray-200 bg-gray-50/50">
+          <CardContent className="p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
+            <div className="flex-1">
+              <p className="text-sm text-gray-600">{cancelNotice}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCancelNotice('')}
+              className="text-gray-400 hover:text-gray-600"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ═══════════════════════════════════════════ */
+      /*  MODE: UPLOAD                              */}
+      {/* ═══════════════════════════════════════════ */}
+      {state.step === 'upload' && (
+        <div className="space-y-5">
+          {/* Mode Switcher */}
+          <Card>
+            <CardContent className="p-5">
+              <p className="text-xs text-[#6b7280] mb-3 font-medium">选择输入方式</p>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  onClick={() => switchMode('audio')}
+                  className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left ${
+                    state.mode === 'audio'
+                      ? 'border-[#3b82f6] bg-blue-50'
+                      : 'border-[#e5e5e0] hover:border-[#3b82f6]/50'
+                  }`}
+                >
+                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+                    state.mode === 'audio' ? 'bg-[#3b82f6] text-white' : 'bg-gray-100 text-gray-500'
+                  }`}>
+                    <Mic className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-[#1a2332]">上传录音文件</p>
+                    <p className="text-xs text-[#6b7280]">自动语音转写 + AI 处理</p>
+                  </div>
+                </button>
+                <button
+                  onClick={() => switchMode('text')}
+                  className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left ${
+                    state.mode === 'text'
+                      ? 'border-[#3b82f6] bg-blue-50'
+                      : 'border-[#e5e5e0] hover:border-[#3b82f6]/50'
+                  }`}
+                >
+                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+                    state.mode === 'text' ? 'bg-[#3b82f6] text-white' : 'bg-gray-100 text-gray-500'
+                  }`}>
+                    <Type className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-[#1a2332]">上传转写文字</p>
+                    <p className="text-xs text-[#6b7280]">直接 AI 处理，跳过转写</p>
+                  </div>
+                </button>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Metadata Form */}
+          <Card>
+            <CardContent className="p-5 space-y-4">
+              <p className="text-xs text-[#6b7280] font-medium">客户信息（帮助 AI 更精准分析）</p>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-[#374151] mb-1.5">
+                    客户名称 <span className="text-red-500">*</span>
+                  </label>
+                  <Input
+                    value={state.customerName}
+                    onChange={e => update({ customerName: e.target.value })}
+                    placeholder="例如：云汉芯城"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[#374151] mb-1.5">
+                    客户行业 <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={state.customerIndustry}
+                    onChange={e => update({ customerIndustry: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+                  >
+                    <option value="">请选择客户行业</option>
+                    <option value="农林牧渔业">农林牧渔业</option>
+                    <option value="采矿业">采矿业</option>
+                    <option value="制造业">制造业</option>
+                    <option value="电力、热力、燃气及水生产和供应业">电力、热力、燃气及水生产和供应业</option>
+                    <option value="建筑业">建筑业</option>
+                    <option value="批发和零售业">批发和零售业</option>
+                    <option value="交通运输、仓储和邮政业">交通运输、仓储和邮政业</option>
+                    <option value="住宿和餐饮业">住宿和餐饮业</option>
+                    <option value="信息传输、软件和信息技术服务业">信息传输、软件和信息技术服务业</option>
+                    <option value="金融业">金融业</option>
+                    <option value="房地产业">房地产业</option>
+                    <option value="租赁和商务服务业">租赁和商务服务业</option>
+                    <option value="科学研究和技术服务业">科学研究和技术服务业</option>
+                    <option value="水利、环境和公共设施管理业">水利、环境和公共设施管理业</option>
+                    <option value="居民服务、修理和其他服务业">居民服务、修理和其他服务业</option>
+                    <option value="教育">教育</option>
+                    <option value="卫生和社会工作">卫生和社会工作</option>
+                    <option value="文化、体育和娱乐业">文化、体育和娱乐业</option>
+                    <option value="公共管理、社会保障和社会组织">公共管理、社会保障和社会组织</option>
+                    <option value="国际组织">国际组织</option>
+                  </select>
+                  {!state.customerIndustry && (
+                    <p className="text-xs text-red-500 mt-1">请选择客户行业</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[#374151] mb-1.5">
+                    第几次拜访 <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={state.visitNumber}
+                    onChange={e => update({ visitNumber: parseInt(e.target.value) || 1 })}
+                    className="w-full px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+                  >
+                    {[1,2,3,4,5,6,7,8,9,10].map(n => (
+                      <option key={n} value={n}>第 {n} 次拜访</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[#374151] mb-1.5">
+                    补充说明 <span className="text-[#9ca3af]">(可选)</span>
+                  </label>
+                  <Input
+                    value={state.visitPurpose}
+                    onChange={e => update({ visitPurpose: e.target.value })}
+                    placeholder="例如：技术交流、首次破冰、Demo演示..."
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-[#374151] mb-1.5">参会角色</label>
+                <Input
+                  value={state.participants}
+                  onChange={e => update({ participants: e.target.value })}
+                  placeholder="例如：客户CTO、我方FDE"
+                />
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* ═══ Audio Mode ═══ */}
+          {state.mode === 'audio' && (
+            <Card>
+              <CardContent className="p-6 space-y-5">
+                {/* Audio Drop Zone */}
+                {!state.transcript && (
+                  <div
+                    onDrop={handleAudioDrop}
+                    onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                    onDragLeave={() => setDragOver(false)}
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`relative border-2 border-dashed rounded-2xl p-10 text-center cursor-pointer transition-all ${
+                      dragOver
+                        ? 'border-[#3b82f6] bg-blue-50/50'
+                        : 'border-[#e5e5e0] hover:border-[#3b82f6] hover:bg-[#fafafa]'
+                    }`}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".wav,.mp3,.ogg,.flac,.aac,.m4a,.mp4,.webm,audio/*,video/*"
+                      onChange={e => {
+                        const f = e.target.files?.[0];
+                        if (f) handleAudioFileSelect(f);
+                      }}
+                      className="hidden"
+                    />
+                    <div className="w-14 h-14 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                      <Upload className="w-7 h-7 text-[#3b82f6]" />
+                    </div>
+                    <p className="text-sm font-medium text-[#1a2332] mb-1">点击或拖拽上传音频文件</p>
+                    <p className="text-xs text-[#6b7280]">支持 wav, mp3, ogg, flac, aac, m4a, mp4 格式，最大 10MB</p>
+                  </div>
+                )}
+
+                {/* File info */}
+                {state.file && !state.transcript && (
+                  <div className="flex items-center gap-3 p-3 bg-[#fafafa] rounded-lg border border-[#f0f0ec]">
+                    <FileAudio className="w-5 h-5 text-[#3b82f6]" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-[#1a2332] truncate">{state.file.name}</p>
+                      <p className="text-xs text-[#6b7280]">{(state.file.size / 1024 / 1024).toFixed(2)} MB</p>
+                    </div>
+                    <button
+                      onClick={e => {
+                        e.stopPropagation();
+                        update({ file: null });
+                      }}
+                      className="p-1 rounded hover:bg-black/5 text-[#9ca3af]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Transcribe button */}
+                {state.file && !state.transcript && (
+                  <button
+                    onClick={handleTranscribe}
+                    disabled={!state.customerName.trim() || !hasApiKey()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#3b82f6] text-white text-sm font-medium rounded-lg hover:bg-[#2563eb] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Mic className="w-4 h-4" />
+                    开始语音转写
+                  </button>
+                )}
+
+                {/* Transcript preview */}
+                {state.transcript && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-[#1a2332] flex items-center gap-2">
+                        <CheckCircle className="w-4 h-4 text-green-500" />
+                        转写完成
+                      </h3>
+                      <span className="text-xs text-[#6b7280]">
+                        时长：{(state.transcript.duration / 1000).toFixed(1)}s
+                        {state.transcript.segments && ` · ${state.transcript.segments.length} 片段`}
+                      </span>
+                    </div>
+                    <div className="p-4 bg-[#fafafa] rounded-lg border border-[#f0f0ec] max-h-64 overflow-y-auto">
+                      <p className="text-sm text-[#374151] leading-relaxed whitespace-pre-wrap">
+                        {state.transcript.text}
+                      </p>
+                    </div>
+                    {state.transcript.segments && state.transcript.segments.length > 0 && (
+                      <details className="text-sm">
+                        <summary className="cursor-pointer text-[#3b82f6] hover:underline text-xs">
+                          查看分段详情 ({state.transcript.segments.length} 段)
+                        </summary>
+                        <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
+                          {state.transcript.segments.map((seg, i) => (
+                            <div key={i} className="p-2 bg-[#fafafa] rounded border border-[#f0f0ec] text-xs">
+                              <div className="flex items-center gap-2 text-[#9ca3af] mb-1">
+                                <span>{(seg.start / 1000).toFixed(1)}s</span>
+                                {seg.speaker && <span className="px-1.5 py-0.5 bg-blue-50 text-blue-600 rounded">{seg.speaker}</span>}
+                              </div>
+                              <p className="text-[#374151]">{seg.text}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                    <button
+                      onClick={handleProcess}
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-[#3b82f6] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      使用 AI 生成客户知识包
+                    </button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* ═══ Text Mode ═══ */}
+          {state.mode === 'text' && (
+            <Card>
+              <CardContent className="p-6 space-y-5">
+                {/* Text file upload */}
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => textFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-4 py-2 border border-[#e5e5e0] text-[#374151] text-sm rounded-lg hover:bg-[#fafafa] transition-colors"
+                  >
+                    <Upload className="w-4 h-4" />
+                    上传文字文件
+                  </button>
+                  <input
+                    ref={textFileInputRef}
+                    type="file"
+                    accept=".txt,.md,.doc,.docx"
+                    onChange={e => {
+                      const f = e.target.files?.[0];
+                      if (f) handleTextFileSelect(f);
+                    }}
+                    className="hidden"
+                  />
+                  <span className="text-xs text-[#9ca3af]">支持 txt, md, doc, docx 格式</span>
+                </div>
+
+                {/* File info if uploaded */}
+                {state.file && state.mode === 'text' && (
+                  <div className="flex items-center gap-3 p-3 bg-[#fafafa] rounded-lg border border-[#f0f0ec]">
+                    <FileText className="w-5 h-5 text-[#3b82f6]" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-[#1a2332] truncate">{state.file.name}</p>
+                      <p className="text-xs text-[#6b7280]">{(state.file.size / 1024).toFixed(1)} KB</p>
+                    </div>
+                    <button
+                      onClick={() => update({ file: null })}
+                      className="p-1 rounded hover:bg-black/5 text-[#9ca3af]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Text input area */}
+                <div
+                  onDrop={handleTextDrop}
+                  onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                  onDragLeave={() => setDragOver(false)}
+                  className={`relative border-2 rounded-2xl transition-all ${
+                    dragOver ? 'border-[#3b82f6] bg-blue-50/50' : 'border-[#e5e5e0]'
+                  }`}
+                >
+                  <textarea
+                    value={state.textInput}
+                    onChange={e => update({ textInput: e.target.value })}
+                    placeholder="请粘贴或拖拽上传录音转写文字内容...&#10;&#10;建议保留：&#10;- 说话人标识（如：发言人1、发言人2）&#10;- 时间戳&#10;- 原始对话内容&#10;&#10;AI 会基于此内容生成完整的客户知识包。"
+                    className="w-full h-72 p-5 text-sm text-[#374151] leading-relaxed bg-transparent resize-none focus:outline-none rounded-2xl"
+                    style={{ minHeight: 280 }}
+                  />
+                  {state.textInput && (
+                    <div className="absolute bottom-3 right-3 text-xs text-[#9ca3af]">
+                      {state.textInput.length} 字符
+                    </div>
+                  )}
+                </div>
+
+                {/* Process button */}
+                <button
+                  onClick={handleProcess}
+                  disabled={!canProcess || !hasApiKey()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-[#3b82f6] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  使用 AI 生成客户知识包
+                </button>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════ */
+      /*  STEP: TRANSCRIBING                        */}
+      {/* ═══════════════════════════════════════════ */}
+      {state.step === 'transcribing' && (
+        <Card>
+          <CardContent className="p-10 text-center space-y-4">
+            <Loader2 className="w-10 h-10 text-[#3b82f6] animate-spin mx-auto" />
+            <p className="text-lg font-medium text-[#1a2332]">正在语音转写...</p>
+            <p className="text-sm text-[#6b7280]">使用 SenseAudio ASR Pro 模型识别音频内容</p>
+            {state.file && (
+              <p className="text-xs text-[#9ca3af]">
+                文件：{state.file.name} ({(state.file.size / 1024 / 1024).toFixed(2)} MB)
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ═══════════════════════════════════════════ */
+      /*  STEP: PROCESSING                          */}
+      {/* ═══════════════════════════════════════════ */}
+      {state.step === 'processing' && (
+        <Card>
+          <CardContent className="p-10 text-center space-y-4">
+            <div className="relative w-16 h-16 mx-auto">
+              <Loader2 className="w-16 h-16 text-[#3b82f6] animate-spin" />
+              <Sparkles className="w-6 h-6 text-[#7c3aed] absolute inset-0 m-auto" />
+            </div>
+            <p className="text-lg font-medium text-[#1a2332]">AI 正在处理内容...</p>
+            <p className="text-sm text-[#6b7280] max-w-md mx-auto">
+              使用 senseaudio-s2 模型分析{state.mode === 'audio' ? '对话' : '文字'}内容，提取客户画像、痛点、AI机会点、话术、FAQ 等信息
+            </p>
+            <div className="flex flex-wrap justify-center gap-2 mt-4">
+              {['客户画像', '业务痛点', 'AI场景', '拜访策略', '话术库', 'FAQ', '风险红线'].map(tag => (
+                <span key={tag} className="px-2 py-1 bg-blue-50 text-blue-600 text-xs rounded-full">
+                  {tag}
+                </span>
+              ))}
+            </div>
+            {streamText ? (
+              <div className="mt-4 text-left max-w-xl mx-auto w-full">
+                <p className="text-xs text-[#6b7280] mb-1.5 text-center">
+                  已生成 {streamText.length} 字，实时输出中…
+                </p>
+                <div className="p-3 bg-[#fafafa] rounded-lg border border-[#f0f0ec] max-h-32 overflow-y-auto">
+                  <pre className="text-xs text-[#9ca3af] whitespace-pre-wrap break-all font-mono">
+                    {streamText.slice(-800)}
+                  </pre>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-[#9ca3af] mt-2">正在等待模型响应…（连续 20 分钟无响应将自动报错）</p>
+            )}
+            <button
+              type="button"
+              onClick={handleCancelProcess}
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 border border-gray-300 text-gray-600 text-sm rounded-lg hover:bg-gray-50 hover:text-gray-800 transition-colors"
+            >
+              <X className="w-4 h-4" />
+              取消生成
+            </button>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ═══════════════════════════════════════════ */
+      /*  STEP: REVIEW                              */}
+      {/* ═══════════════════════════════════════════ */}
+      {state.step === 'review' && (
+        <div className="space-y-4">
+          <Card>
+            <CardContent className="p-5">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-semibold text-[#1a2332] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#7c3aed]" />
+                  AI 处理结果
+                </h3>
+                {state.parsedJson && (
+                  <span className="px-2 py-0.5 bg-green-50 text-green-600 text-xs rounded-full">
+                    JSON 解析成功
+                  </span>
+                )}
+              </div>
+
+              {state.parsedJson ? (
+                <div className="p-4 bg-[#fafafa] rounded-lg border border-[#f0f0ec] max-h-96 overflow-y-auto">
+                  <pre className="text-xs text-[#374151] whitespace-pre-wrap">
+                    {JSON.stringify(state.parsedJson, null, 2)}
+                  </pre>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="p-3 bg-orange-50 rounded-lg border border-orange-100">
+                    <p className="text-xs text-orange-700">
+                      AI 返回的内容无法自动解析为 JSON。您可以查看原始响应并手动提取 JSON。
+                    </p>
+                  </div>
+                  <div className="p-4 bg-[#fafafa] rounded-lg border border-[#f0f0ec] max-h-96 overflow-y-auto">
+                    <pre className="text-xs text-[#374151] whitespace-pre-wrap">{state.rawResponse}</pre>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <div className="flex gap-3">
+            <button
+              onClick={handleSave}
+              disabled={!state.parsedJson || saving}
+              className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#3b82f6] text-white text-sm font-medium rounded-lg hover:bg-[#2563eb] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {saving ? '保存中...' : '保存到客户知识库'}
+            </button>
+            <button
+              onClick={handleReset}
+              className="inline-flex items-center gap-2 px-5 py-3 border border-[#e5e5e0] text-[#6b7280] text-sm font-medium rounded-lg hover:bg-[#f5f5f0] transition-colors"
+            >
+              <RotateCcw className="w-4 h-4" />
+              重新处理
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════ */
+      /*  STEP: SAVED                               */}
+      {/* ═══════════════════════════════════════════ */}
+      {state.step === 'saved' && (
+        <Card>
+          <CardContent className="p-10 text-center space-y-5">
+            <div className="w-16 h-16 bg-green-50 rounded-2xl flex items-center justify-center mx-auto">
+              <CheckCircle className="w-10 h-10 text-green-500" />
+            </div>
+            <div>
+              <p className="text-lg font-medium text-[#1a2332]">客户知识包已保存</p>
+              <p className="text-sm text-[#6b7280] mt-1">
+                {state.customerName} 的知识包已添加到客户知识库
+              </p>
+            </div>
+            <div className="flex justify-center gap-3">
+              <Link
+                to="/customers"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#3b82f6] text-white text-sm rounded-lg hover:bg-[#2563eb] transition-colors"
+              >
+                查看客户知识库
+              </Link>
+              <button
+                onClick={handleReset}
+                className="inline-flex items-center gap-2 px-5 py-2.5 border border-[#e5e5e0] text-[#6b7280] text-sm rounded-lg hover:bg-[#f5f5f0] transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" />
+                处理新录音
+              </button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

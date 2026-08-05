@@ -1,0 +1,379 @@
+{
+  "customer_summary": "万耀企龙是会展行业客户，核心业务涉及展会主办、展商与观众招募、展位销售、展位定价、线索管理、营销投放和合同审核。本次会议中客户明确提出深圳展多语言观众招募落地页、Pet Fair Asia 英文 EDM、日常 Excel/PPT/business analysis，以及合同审核幻觉控制等需求。展位 AI 推荐和动态定价是强相关潜在场景，但需要真实展位、库存、历史成交和业务规则数据支撑。",
+  "customer_profile": {
+    "name": "万耀企龙",
+    "industry": "会展 / 展览主办 / 展会运营",
+    "core_business": [
+      "展会主办",
+      "展商招募",
+      "观众招募",
+      "展位销售",
+      "展位定价",
+      "展会营销",
+      "合同审核"
+    ],
+    "known_projects": [
+      "深圳展",
+      "TCT（待确认）",
+      "Pet Fair Asia",
+      "亚洲宠物展"
+    ],
+    "ai_maturity": "初步探索：现场提出明确任务，但企业级 AI 工具、数据接入和治理情况待确认",
+    "key_constraints": [
+      "内容准确性",
+      "多语言校对",
+      "法律幻觉",
+      "真实业务数据",
+      "上线发布流程"
+    ]
+  },
+  "stakeholders": [
+    {
+      "role": "业务/项目推动方",
+      "speaker": "发言者 3",
+      "influence": "high",
+      "attitude": "务实推动",
+      "concerns": [
+        "specific use case",
+        "日常 workflow",
+        "Excel",
+        "PPT",
+        "business analysis"
+      ],
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "16:31",
+        "quote": "specific use case...日常 workflow 是否吻合"
+      }
+    },
+    {
+      "role": "展会市场/项目运营",
+      "speaker": "发言者 4",
+      "influence": "medium-high",
+      "attitude": "积极试用",
+      "concerns": [
+        "深圳展",
+        "多语言落地页",
+        "Google/百度投放",
+        "观众招募"
+      ],
+      "evidence": {
+        "speaker": "发言者 4",
+        "timestamp": "21:31",
+        "quote": "深圳展要招官了...做个落地页...先做英文的，再做韩文的，日语的"
+      }
+    },
+    {
+      "role": "市场/国际项目",
+      "speaker": "发言者 13",
+      "influence": "medium",
+      "attitude": "积极试用",
+      "concerns": [
+        "英文 EDM",
+        "Pet Fair Asia",
+        "宠物展营销"
+      ],
+      "evidence": {
+        "speaker": "发言者 13",
+        "timestamp": "48:41",
+        "quote": "做一个 EDM...Pet Fair Asia...英文的"
+      }
+    },
+    {
+      "role": "法务/合同审核使用者",
+      "speaker": "发言者 14",
+      "influence": "medium-high",
+      "attitude": "谨慎质疑",
+      "concerns": [
+        "合同审核",
+        "法律幻觉",
+        "编造法律条件"
+      ],
+      "evidence": {
+        "speaker": "发言者 14",
+        "timestamp": "50:17",
+        "quote": "审合同...咨询一些法律上的问题...编一些法律的条件"
+      }
+    }
+  ],
+  "business_pain_points": [
+    {
+      "pain": "多语言观众招募落地页制作耗时",
+      "impact": "影响深圳展广告投放启动和转化",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 4",
+        "timestamp": "21:43",
+        "quote": "深圳展...10月份要开展...投放到谷歌广告呀，百度广告呀，做一个落地页"
+      }
+    },
+    {
+      "pain": "展位推荐依赖销售经验和反复沟通",
+      "impact": "影响销售效率和参展商体验",
+      "urgency": "medium-high",
+      "evidence": {
+        "speaker": "发言者 6",
+        "timestamp": "24:15",
+        "quote": "比较依赖我们的销售的一些经验，以及我们的沟通成本可能会比较高"
+      }
+    },
+    {
+      "pain": "合同审核场景存在 AI 法律幻觉",
+      "impact": "可能误导法务和业务决策",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 14",
+        "timestamp": "50:32",
+        "quote": "编一些法律的这个条件"
+      }
+    },
+    {
+      "pain": "日常 Excel/PPT/business analysis 重复性高",
+      "impact": "影响案头工作效率",
+      "urgency": "medium",
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "39:30",
+        "quote": "Excel...PowerPoint...business analysis"
+      }
+    }
+  ],
+  "ai_opportunities": [
+    {
+      "scenario": "深圳展多语言观众招募落地页",
+      "type": "明确需求",
+      "priority": "P0",
+      "value": "快速生成英文、韩文、日文落地页和广告文案",
+      "difficulty": "low-medium",
+      "risk": "展会信息准确性和正式上线流程",
+      "evidence": {
+        "speaker": "发言者 4",
+        "timestamp": "21:31",
+        "quote": "做个落地页...先做英文的，再做韩文的，日语的"
+      }
+    },
+    {
+      "scenario": "Pet Fair Asia 英文 EDM",
+      "type": "明确需求",
+      "priority": "P0",
+      "value": "生成英文邮件、标题、CTA 和 A/B 版本",
+      "difficulty": "low",
+      "risk": "英文营销表达和行业术语需校对",
+      "evidence": {
+        "speaker": "发言者 13",
+        "timestamp": "48:41",
+        "quote": "做一个 EDM...Pet Fair Asia...英文的"
+      }
+    },
+    {
+      "scenario": "展位 AI 智能推荐",
+      "type": "潜在需求",
+      "priority": "P1",
+      "value": "根据展商画像、预算、目标和库存推荐展位",
+      "difficulty": "medium-high",
+      "risk": "需要真实展位和历史数据",
+      "evidence": {
+        "speaker": "发言者 6",
+        "timestamp": "23:58",
+        "quote": "我适合哪个展区...哪个展位能够获得更大的人流"
+      }
+    },
+    {
+      "scenario": "展位动态定价",
+      "type": "潜在需求",
+      "priority": "P1",
+      "value": "基于供需、人流、库存、历史成交给出建议价",
+      "difficulty": "high",
+      "risk": "价格策略敏感，需业务确认",
+      "evidence": {
+        "speaker": "发言者 9",
+        "timestamp": "32:29",
+        "quote": "基础价...动态调整...根据实际的人流...历史的一些数据"
+      }
+    },
+    {
+      "scenario": "合同审核 Agent",
+      "type": "明确需求",
+      "priority": "P1",
+      "value": "识别合同风险、输出修改建议和引用依据",
+      "difficulty": "medium",
+      "risk": "法律幻觉和数据安全",
+      "evidence": {
+        "speaker": "发言者 14",
+        "timestamp": "50:17",
+        "quote": "日常...审合同...咨询一些法律上的问题"
+      }
+    }
+  ],
+  "priority_poc_scenarios": [
+    {
+      "name": "深圳展多语言观众招募落地页",
+      "goal": "用真实展会资料生成英文、韩文、日文落地页和广告文案",
+      "success_criteria": [
+        "内容准确",
+        "可输出 HTML",
+        "市场可二次编辑",
+        "修改效率高"
+      ]
+    },
+    {
+      "name": "Pet Fair Asia 英文 EDM",
+      "goal": "生成可用于人工审核的英文 EDM、邮件标题和 CTA",
+      "success_criteria": [
+        "语气专业",
+        "展会卖点准确",
+        "可复用为模板"
+      ]
+    },
+    {
+      "name": "合同审核与法律幻觉控制",
+      "goal": "对一类合同输出风险清单、修改建议、引用依据和待确认项",
+      "success_criteria": [
+        "不编造法律依据",
+        "风险分级清楚",
+        "输出可供法务审核"
+      ]
+    }
+  ],
+  "communication_strategy": {
+    "main_line": "从会展营销提效切入，再延伸到展位销售/定价智能化，最后处理合同审核和风险控制",
+    "avoid": [
+      "长时间讲模型参数",
+      "承诺 AI 直接发布生产页面",
+      "承诺 AI 自动定价",
+      "承诺 AI 替代法务"
+    ],
+    "best_message": "先拿深圳展真实资料，做英文/韩文/日文落地页和 EDM，再把能力沉淀成每个展会都能复用的营销内容 Skill。"
+  },
+  "visit_playbook": {
+    "pre_meeting": [
+      "准备会展落地页 Demo",
+      "准备 EDM 模板",
+      "准备合同审核幻觉控制说明",
+      "准备展位推荐数据清单"
+    ],
+    "opening_script": "我们建议先围绕万耀企龙的真实展会项目做小 POC：深圳展落地页、Pet Fair Asia EDM、合同审核，而不是泛泛展示 AI 能力。",
+    "after_meeting": [
+      "24 小时内发送资料清单",
+      "3 天内收集深圳展和 Pet Fair Asia 素材",
+      "1 周内交付第一版落地页和 EDM"
+    ]
+  },
+  "talk_tracks": [
+    {
+      "scene": "落地页推进",
+      "script": "我们先不接系统，只拿展会资料和品牌素材生成静态 HTML 原型，确认内容和结构后再走你们现有上线流程。"
+    },
+    {
+      "scene": "合同审核风险",
+      "script": "合同场景不能让 AI 自由发挥，每条高风险判断都要给依据，没有依据就标注需法务确认。"
+    },
+    {
+      "scene": "动态定价边界",
+      "script": "AI 不直接决定价格，只给建议价、影响因子和推荐理由，最终仍由销售和运营确认。"
+    }
+  ],
+  "faq": [
+    {
+      "question": "能不能帮深圳展生成英文、韩文、日文落地页？",
+      "answer": "可以先生成静态 HTML 原型和多语言文案，但需要客户提供展会资料、品牌规范和报名字段，正式上线走客户发布流程。",
+      "risk": "medium"
+    },
+    {
+      "question": "合同审核如何避免 AI 编造法律依据？",
+      "answer": "需要限定知识库和审查清单，要求输出引用来源；无法确认时标注需法务确认，不替代律师判断。",
+      "risk": "high"
+    },
+    {
+      "question": "动态定价能不能自动给价格？",
+      "answer": "AI 可以给建议价和影响因子，但价格策略敏感，最终应由销售/运营确认。",
+      "risk": "high"
+    }
+  ],
+  "training_path": {
+    "learning_goals": [
+      "理解会展业务链路",
+      "掌握落地页/EDM优先场景",
+      "能解释展位推荐和动态定价边界",
+      "能处理合同审核幻觉质疑"
+    ],
+    "recommended_order": [
+      "客户背景",
+      "真实需求",
+      "优先 POC",
+      "展位推荐/定价",
+      "合同审核",
+      "FAQ",
+      "风险红线"
+    ]
+  },
+  "glossary": [
+    {
+      "term": "深圳展",
+      "meaning": "客户 10 月开展、需要招观众落地页的展会项目"
+    },
+    {
+      "term": "Pet Fair Asia",
+      "meaning": "客户提出英文 EDM 需求的宠物展相关项目"
+    },
+    {
+      "term": "EDM",
+      "meaning": "邮件营销内容，适合 AI 生成多版本文案"
+    },
+    {
+      "term": "展位推荐",
+      "meaning": "根据展商画像、预算、目标和库存推荐展位"
+    },
+    {
+      "term": "动态定价",
+      "meaning": "根据基础价、供需、人流、库存、历史数据等给出建议价"
+    }
+  ],
+  "risks": [
+    "多语言内容需人工校对",
+    "落地页不能绕过客户上线流程",
+    "合同审核不能替代法务",
+    "动态定价需业务确认",
+    "公开资料可能过时"
+  ],
+  "open_questions": [
+    "深圳展准确资料和品牌素材是什么？",
+    "落地页最终在哪里上线？",
+    "Pet Fair Asia EDM 面向谁？",
+    "是否有历史 EDM 样例？",
+    "展位推荐是否有真实展位和成交数据？",
+    "合同审核常见合同类型是什么？"
+  ],
+  "evidence_map": [
+    {
+      "id": "E1",
+      "speaker": "发言者 4",
+      "timestamp": "21:31",
+      "quote": "深圳展要招官了...做个落地页...先做英文的，再做韩文的，日语的"
+    },
+    {
+      "id": "E2",
+      "speaker": "发言者 13",
+      "timestamp": "48:41",
+      "quote": "做一个 EDM...Pet Fair Asia...英文的"
+    },
+    {
+      "id": "E3",
+      "speaker": "发言者 14",
+      "timestamp": "50:17",
+      "quote": "审合同...咨询一些法律上的问题"
+    },
+    {
+      "id": "E4",
+      "speaker": "发言者 3",
+      "timestamp": "39:30",
+      "quote": "Excel...PowerPoint...business analysis"
+    },
+    {
+      "id": "E5",
+      "speaker": "发言者 6",
+      "timestamp": "24:15",
+      "quote": "比较依赖我们的销售的一些经验，以及我们的沟通成本可能会比较高"
+    }
+  ]
+}

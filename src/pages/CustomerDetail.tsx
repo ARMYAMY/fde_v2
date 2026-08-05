@@ -1,0 +1,1121 @@
+import { useState, useMemo } from 'react';
+import { useParams, Link, useNavigate } from 'react-router';
+import {
+  ArrowLeft, Target, AlertTriangle, MessageSquareQuote, HelpCircle,
+  Zap, FileText, Pencil, Check, X,
+  Shield, Sparkles, Users, Tag, Loader2, Trash2,
+  BarChart3, Calendar, CheckCircle2, Circle, Plus, Flag, Milestone,
+} from 'lucide-react';
+import { trpc } from '@/providers/trpc';
+import { useApiCustomers } from '@/hooks/useApiCustomers';
+import { useStages } from '@/hooks/useStages';
+import { useMilestones } from '@/hooks/useMilestones';
+import {
+  useCustomerModules,
+  usePocScenarioMutations,
+  usePainPointMutations,
+  useAiOpportunityMutations,
+  useTalkTrackMutations,
+  useFaqItemMutations,
+  useRiskItemMutations,
+  useCustomerUpdate,
+} from '@/hooks/useCustomerModules';
+import { Card, CardContent } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import SectionCard from '@/components/common/SectionCard';
+import RiskBadge from '@/components/common/RiskBadge';
+import PriorityBadge from '@/components/common/PriorityBadge';
+import CopyButton from '@/components/common/CopyButton';
+import EditableList from '@/components/common/EditableList';
+import {
+  PocEditForm, PainEditForm, OppEditForm,
+  TalkEditForm, FaqEditForm, RiskEditForm,
+} from '@/components/customer/EditForms';
+import MethodologyEditForm from '@/components/customer/MethodologyEditForm';
+import ProfileEditForm from '@/components/customer/ProfileEditForm';
+import type {
+  PainPoint, AiOpportunity, TalkTrack,
+  FaqItem, RiskItem, PocScenario,
+} from '@/types/customer';
+
+const TAB_CONFIG = [
+  { value: 'overview', label: '一分钟速览', icon: FileText },
+  { value: 'progress', label: '本周进展', icon: BarChart3 },
+  { value: 'milestones', label: '关键节点', icon: Milestone },
+  { value: 'poc', label: 'POC场景', icon: Target },
+  { value: 'pains', label: '痛点', icon: AlertTriangle },
+  { value: 'opportunities', label: 'AI机会', icon: Zap },
+  { value: 'methodology', label: '方法论', icon: Sparkles },
+  { value: 'talktracks', label: '话术', icon: MessageSquareQuote },
+  { value: 'faq', label: 'FAQ', icon: HelpCircle },
+  { value: 'risks', label: '风险', icon: Shield },
+  { value: 'profile', label: '画像与团队', icon: Users },
+];
+
+function stripDbFields<T>(item: Record<string, unknown>): T {
+  const { id, createdAt, updatedAt, customerId, evidence_quote, evidence_conclusion, needs_internal_confirmation, ...rest } = item;
+  return rest as unknown as T;
+}
+
+const asArr = <T,>(v: unknown, fallback: T[] = []): T[] => {
+  if (Array.isArray(v)) return v as T[];
+  return fallback;
+};
+
+export default function CustomerDetail() {
+  const { customerId: customerName } = useParams<{ customerId: string }>();
+  const navigate = useNavigate();
+  const { deleteCustomer, isDeleting } = useApiCustomers();
+  const utils = trpc.useUtils();
+
+  // Fetch all visits for this customer name
+  const { data: allVisits, isLoading: visitsLoading } = trpc.customer.listByName.useQuery(
+    { name: customerName || '' },
+    { enabled: !!customerName, retry: false }
+  );
+
+  // Sort visits by createdAt desc (newest first)
+  const sortedVisits = useMemo(() => {
+    if (!allVisits) return [];
+    return [...allVisits].sort((a, b) => {
+      const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return tB - tA;
+    });
+  }, [allVisits]);
+
+  // Selected visit index (default 0 = newest)
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const customer = sortedVisits[selectedIndex];
+
+  // Reset selection when visits change
+  useMemo(() => {
+    if (sortedVisits.length > 0 && selectedIndex >= sortedVisits.length) {
+      setSelectedIndex(0);
+    }
+  }, [sortedVisits.length, selectedIndex]);
+
+  // ── Data from selected visit ──
+  const numericId = customer?.id;
+  const slug = customer?.slug || '';
+  const name = customer?.name || customerName || '';
+  const industry = customer?.industry || '未知行业';
+  const summary = customer?.summary || '';
+  const data = (customer?.data || {}) as Record<string, unknown>;
+  const oneMinuteBrief = String(data.one_minute_brief || summary || '');
+  const commStrategy = (data.communication_strategy || {}) as Record<string, unknown>;
+  const visitPlaybook = (data.visit_playbook || {}) as Record<string, unknown>;
+  const trainingPath = (data.training_path || {}) as Record<string, unknown>;
+  const glossary = asArr<Record<string, unknown>>(data.glossary);
+  const customerProfile = (data.customer_profile || {}) as Record<string, unknown>;
+
+  // ── Module data (from DB + fallback) ──
+  const customerUpdate = useCustomerUpdate();
+  const {
+    pocScenarios, painPoints, aiOpportunities,
+    talkTracks: talkTracksList, faqItems, riskItems,
+    openQuestions,
+  } = useCustomerModules(numericId || 0);
+  const pocMut = usePocScenarioMutations(numericId);
+  const painMut = usePainPointMutations(numericId);
+  const oppMut = useAiOpportunityMutations(numericId);
+  const talkMut = useTalkTrackMutations(numericId);
+  const faqMut = useFaqItemMutations(numericId);
+  const riskMut = useRiskItemMutations(numericId);
+
+  // ── States ──
+  const [activeTab, setActiveTab] = useState('overview');
+  const [editingBrief, setEditingBrief] = useState(false);
+  const [editingMethodology, setEditingMethodology] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editBriefVal, setEditBriefVal] = useState('');
+
+  // ── DB items → frontend types (filter empty) ──
+  const dbPocs: PocScenario[] = pocScenarios.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(p => p.name?.trim());
+  const dbPains: PainPoint[] = painPoints.map(item => {
+    const { evidence_quote, evidence_conclusion, ...rest } = item as unknown as Record<string, unknown>;
+    return { ...stripDbFields(rest), evidence: evidence_quote ? { quote: String(evidence_quote), conclusion: evidence_conclusion ? String(evidence_conclusion) : undefined } : undefined } as PainPoint;
+  }).filter(p => p.pain?.trim());
+  const dbOpps: AiOpportunity[] = aiOpportunities.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(o => o.scenario?.trim());
+  const dbTalks: TalkTrack[] = talkTracksList.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(t => t.script?.trim());
+  const dbFaqs: FaqItem[] = faqItems.map(item => {
+    const { needs_internal_confirmation, ...rest } = item as unknown as Record<string, unknown>;
+    return { ...stripDbFields(rest), needs_internal_confirmation: needs_internal_confirmation === 1 } as FaqItem;
+  }).filter(f => f.question?.trim());
+  const dbRisks: RiskItem[] = riskItems.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(r => r.risk?.trim());
+
+  const invalidateAll = () => {
+    pocMut.listByCustomer.invalidate({ customerId: numericId! });
+    painMut.listByCustomer.invalidate({ customerId: numericId! });
+    oppMut.listByCustomer.invalidate({ customerId: numericId! });
+    talkMut.listByCustomer.invalidate({ customerId: numericId! });
+    faqMut.listByCustomer.invalidate({ customerId: numericId! });
+    riskMut.listByCustomer.invalidate({ customerId: numericId! });
+  };
+
+  const pocToApi = (item: PocScenario) => ({ name: item.name, goal: item.goal, successCriteria: item.success_criteria, steps: item.steps, keyPoints: item.key_points, likelyQuestions: item.likely_questions });
+
+  const handleAddPoc = async (item: PocScenario) => { await pocMut.create({ customerId: numericId!, ...pocToApi(item) } as unknown as Parameters<typeof pocMut.create>[0]); await invalidateAll(); };
+  const handleUpdatePoc = async (index: number, item: PocScenario) => { const dbItem = pocScenarios[index]; if (!dbItem) return; await pocMut.update({ id: (dbItem as unknown as Record<string, number>).id, ...pocToApi(item) } as unknown as Parameters<typeof pocMut.update>[0]); await invalidateAll(); };
+  const handleDeletePoc = async (index: number) => { const dbItem = pocScenarios[index]; if (!dbItem) return; await pocMut.delete({ id: (dbItem as unknown as Record<string, number>).id }); await invalidateAll(); };
+
+  const handleAddPain = async (item: PainPoint) => { const { evidence, ...rest } = item; await painMut.create({ customerId: numericId!, ...rest, evidenceQuote: evidence?.quote, evidenceConclusion: evidence?.conclusion } as unknown as Parameters<typeof painMut.create>[0]); await invalidateAll(); };
+  const handleUpdatePain = async (index: number, item: PainPoint) => { const dbItem = painPoints[index]; if (!dbItem) return; await painMut.update({ id: (dbItem as unknown as Record<string, number>).id, ...item } as unknown as Parameters<typeof painMut.update>[0]); await invalidateAll(); };
+  const handleDeletePain = async (index: number) => { const dbItem = painPoints[index]; if (!dbItem) return; await painMut.delete({ id: (dbItem as unknown as Record<string, number>).id }); await invalidateAll(); };
+
+  const handleAddOpp = async (item: AiOpportunity) => { await oppMut.create({ customerId: numericId!, ...item } as unknown as Parameters<typeof oppMut.create>[0]); await invalidateAll(); };
+  const handleUpdateOpp = async (index: number, item: AiOpportunity) => { const dbItem = aiOpportunities[index]; if (!dbItem) return; await oppMut.update({ id: (dbItem as unknown as Record<string, number>).id, ...item } as unknown as Parameters<typeof oppMut.update>[0]); await invalidateAll(); };
+  const handleDeleteOpp = async (index: number) => { const dbItem = aiOpportunities[index]; if (!dbItem) return; await oppMut.delete({ id: (dbItem as unknown as Record<string, number>).id }); await invalidateAll(); };
+
+  const handleAddTalk = async (item: TalkTrack) => { await talkMut.create({ customerId: numericId!, ...item } as unknown as Parameters<typeof talkMut.create>[0]); await invalidateAll(); };
+  const handleUpdateTalk = async (index: number, item: TalkTrack) => { const dbItem = talkTracksList[index]; if (!dbItem) return; await talkMut.update({ id: (dbItem as unknown as Record<string, number>).id, ...item } as unknown as Parameters<typeof talkMut.update>[0]); await invalidateAll(); };
+  const handleDeleteTalk = async (index: number) => { const dbItem = talkTracksList[index]; if (!dbItem) return; await talkMut.delete({ id: (dbItem as unknown as Record<string, number>).id }); await invalidateAll(); };
+
+  const handleAddFaq = async (item: FaqItem) => { const { needs_internal_confirmation, ...rest } = item; await faqMut.create({ customerId: numericId!, ...rest, needsInternalConfirmation: !!needs_internal_confirmation } as unknown as Parameters<typeof faqMut.create>[0]); await invalidateAll(); };
+  const handleUpdateFaq = async (index: number, item: FaqItem) => { const dbItem = faqItems[index]; if (!dbItem) return; const { needs_internal_confirmation, ...rest } = item; await faqMut.update({ id: (dbItem as unknown as Record<string, number>).id, ...rest, needsInternalConfirmation: !!needs_internal_confirmation } as unknown as Parameters<typeof faqMut.update>[0]); await invalidateAll(); };
+  const handleDeleteFaq = async (index: number) => { const dbItem = faqItems[index]; if (!dbItem) return; await faqMut.delete({ id: (dbItem as unknown as Record<string, number>).id }); await invalidateAll(); };
+
+  const handleAddRisk = async (item: RiskItem) => { await riskMut.create({ customerId: numericId!, ...item } as unknown as Parameters<typeof riskMut.create>[0]); await invalidateAll(); };
+  const handleUpdateRisk = async (index: number, item: RiskItem) => { const dbItem = riskItems[index]; if (!dbItem) return; await riskMut.update({ id: (dbItem as unknown as Record<string, number>).id, ...item } as unknown as Parameters<typeof riskMut.update>[0]); await invalidateAll(); };
+  const handleDeleteRisk = async (index: number) => { const dbItem = riskItems[index]; if (!dbItem) return; await riskMut.delete({ id: (dbItem as unknown as Record<string, number>).id }); await invalidateAll(); };
+
+  // ── Visit delete handler ──
+  const handleDeleteVisit = async () => {
+    if (!customer) return;
+    const visitLabel = customer.visitNumber ? `第${customer.visitNumber}次拜访${customer.visitPurpose ? `(${customer.visitPurpose})` : ''}` : (customer.meetingContext || '本次');
+    if (confirm(`确定要删除「${customer.name}」的「${visitLabel}」拜访记录吗？将同时删除该拜访记录下的痛点、AI机会、话术、FAQ等全部关联数据，此操作不可恢复。`)) {
+      await deleteCustomer(slug);
+      // Force refresh listByName and list queries
+      await utils.customer.listByName.invalidate({ name: customerName! });
+      await utils.customer.list.invalidate();
+      // Refresh the list
+      if (sortedVisits.length <= 1) {
+        navigate('/customers');
+      }
+      // selectedIndex auto-adjusts via useMemo above
+    }
+  };
+
+  if (visitsLoading) {
+    return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#3b82f6] animate-spin" /></div>;
+  }
+
+  if (!customer) {
+    return <div className="flex items-center justify-center py-20"><p className="text-[#9ca3af]">未找到客户</p></div>;
+  }
+
+  const pocList = dbPocs;
+  const painList = dbPains;
+  const oppList = dbOpps;
+  const talkList = dbTalks;
+  const faqList = dbFaqs;
+  const riskList = dbRisks;
+
+  const stats = [
+    { label: '痛点', count: painList.length, icon: AlertTriangle, color: 'text-amber-600 bg-amber-50' },
+    { label: 'AI机会', count: oppList.length, icon: Zap, color: 'text-blue-600 bg-blue-50' },
+    { label: '话术', count: talkList.length, icon: MessageSquareQuote, color: 'text-purple-600 bg-purple-50' },
+    { label: 'FAQ', count: faqList.length, icon: HelpCircle, color: 'text-green-600 bg-green-50' },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* ── Breadcrumb ── */}
+      <div className="flex items-center gap-2 text-sm">
+        <Link to="/customers" className="text-[#6b7280] hover:text-[#3b82f6] transition-colors">客户总览</Link>
+        <span className="text-[#d1d5db]">/</span>
+        <span className="text-[#374151] font-medium">{name}</span>
+      </div>
+
+      {/* ── Battle Card ── */}
+      <Card className="bg-[#1a2332] text-white border-0">
+        <CardContent className="p-6">
+          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-4">
+            <div className="flex-1">
+              <div className="flex items-center gap-3 mb-2 flex-wrap">
+                <h1 className="text-2xl font-bold">{name}</h1>
+                <span className="px-2 py-0.5 bg-white/10 text-white/80 text-xs rounded-full">{industry}</span>
+                {customer?.visitNumber && (
+                  <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 text-xs rounded-full">
+                    第{customer.visitNumber}次拜访{customer.visitPurpose ? ` - ${customer.visitPurpose}` : ''}
+                  </span>
+                )}
+                {customer?.createdByName && (
+                  <span className="px-2 py-0.5 bg-white/10 text-white/60 text-xs rounded-full">
+                    由 {customer.createdByName} 上传
+                  </span>
+                )}
+                <StageBadge customerId={numericId || 0} stageId={customer?.stageId} />
+              </div>
+              <p className="text-white/70 text-sm max-w-2xl">{oneMinuteBrief || summary || ''}</p>
+            </div>
+            <div className="flex gap-2">
+              {sortedVisits.length > 1 && (
+                <button
+                  onClick={handleDeleteVisit}
+                  disabled={isDeleting}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-white/10 text-white/80 text-sm rounded-lg hover:bg-red-500/20 hover:text-red-300 transition-colors disabled:opacity-50"
+                  title="删除本次拜访"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  删除本次
+                </button>
+              )}
+              {sortedVisits.length === 1 && customer.source !== 'builtin' && (
+                <button
+                  onClick={handleDeleteVisit}
+                  disabled={isDeleting}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-white/10 text-white/80 text-sm rounded-lg hover:bg-red-500/20 hover:text-red-300 transition-colors disabled:opacity-50"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  删除
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Meeting Context Switcher */}
+          {sortedVisits.length > 1 && (
+            <div className="mb-4 pb-4 border-b border-white/10">
+              <p className="text-white/40 text-xs mb-2">选择拜访记录</p>
+              <div className="flex flex-wrap gap-2">
+                {sortedVisits.map((v, i) => (
+                  <button
+                    key={v.slug}
+                    onClick={() => setSelectedIndex(i)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                      i === selectedIndex
+                        ? 'bg-[#3b82f6] text-white'
+                        : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white'
+                    }`}
+                  >
+                    {v.visitNumber ? `第${v.visitNumber}次拜访${v.visitPurpose ? ` - ${v.visitPurpose}` : ''}` : (v.meetingContext || `拜访 #${sortedVisits.length - i}`)}
+                    <span className="ml-1 opacity-60">
+                      {v.createdAt ? new Date(v.createdAt).toLocaleDateString('zh-CN') : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div><p className="text-white/40 text-xs mb-1">AI 成熟度</p><p className="text-sm font-medium text-white/90">{(data.customer_profile as Record<string, unknown>)?.ai_maturity ? String((data.customer_profile as Record<string, unknown>).ai_maturity) : '未评估'}</p></div>
+            <div><p className="text-white/40 text-xs mb-1">首推 POC</p><p className="text-sm font-medium text-white/90">{pocList[0]?.name || '无'}</p></div>
+            <div><p className="text-white/40 text-xs mb-1">拜访红线</p><p className="text-sm font-medium text-red-300">{riskList.filter(r => r.level === 'high').length > 0 ? `${riskList.filter(r => r.level === 'high').length} 条` : '无'}</p></div>
+            <div><p className="text-white/40 text-xs mb-1">话术数</p><p className="text-sm font-medium text-green-300">{talkList.length} 条</p></div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* ── Quick Stats ── */}
+      <div className="grid grid-cols-4 gap-3">
+        {stats.map(stat => {
+          const Icon = stat.icon;
+          return (
+            <button
+              key={stat.label}
+              onClick={() => setActiveTab({ '痛点': 'pains', 'AI机会': 'opportunities', '话术': 'talktracks', 'FAQ': 'faq' }[stat.label] || 'overview')}
+              className="flex items-center gap-3 p-4 bg-white rounded-xl border border-[#f0f0ec] hover:border-[#3b82f6] hover:shadow-md transition-all text-left"
+            >
+              <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${stat.color.split(' ')[1]}`}>
+                <Icon className={`w-5 h-5 ${stat.color.split(' ')[0]}`} />
+              </div>
+              <div>
+                <p className="text-xl font-bold text-[#1a2332]">{stat.count}</p>
+                <p className="text-xs text-[#6b7280]">{stat.label}</p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ── Tabs ── */}
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="bg-white border border-[#f0f0ec] p-1 flex flex-wrap h-auto gap-1">
+          {TAB_CONFIG.map(t => {
+            const Icon = t.icon;
+            return (
+              <TabsTrigger key={t.value} value={t.value} className="data-[state=active]:bg-[#1a2332] data-[state=active]:text-white flex items-center gap-1.5 px-3 py-2 text-xs">
+                <Icon className="w-3.5 h-3.5" />
+                {t.label}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+
+        {/* Overview */}
+        <TabsContent value="overview" className="space-y-4">
+          <SectionCard title="一分钟速览"
+            action={!editingBrief ? (
+              <button onClick={() => { setEditBriefVal(oneMinuteBrief); setEditingBrief(true); }} className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
+                <Pencil className="w-3 h-3" /> 编辑
+              </button>
+            ) : undefined}>
+            {editingBrief ? (
+              <div className="space-y-2">
+                <textarea value={editBriefVal} onChange={e => setEditBriefVal(e.target.value)} rows={6}
+                  className="w-full p-3 text-sm rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]" />
+                <div className="flex gap-2">
+                  <button onClick={async () => { setEditingBrief(false); const newData = { ...data, one_minute_brief: editBriefVal }; await customerUpdate.update({ slug, data: newData }); }} className="px-3 py-1.5 bg-[#3b82f6] text-white text-xs rounded-lg flex items-center gap-1"><Check className="w-3 h-3" /> 保存</button>
+                  <button onClick={() => { setEditBriefVal(oneMinuteBrief); setEditingBrief(false); }} className="px-3 py-1.5 border text-[#6b7280] text-xs rounded-lg flex items-center gap-1"><X className="w-3 h-3" /> 取消</button>
+                </div>
+              </div>
+            ) : (<p className="text-sm text-[#374151] leading-relaxed">{oneMinuteBrief}</p>)}
+          </SectionCard>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            <SectionCard title="客户画像">
+              <div className="space-y-3">
+                {(() => {
+                  const cp = customerProfile as Record<string, unknown>;
+                  const coreBusiness = asArr<string>(cp.core_business);
+                  const knownProjects = asArr<string>(cp.known_projects);
+                  const keyConstraints = asArr<string>(cp.key_constraints);
+                  const currentTools = asArr<string>(cp.current_tools);
+                  const psize = cp.size as string | undefined;
+                  const plocation = cp.location as string | undefined;
+                  const pregions = cp.regions as string | undefined;
+                  return (
+                    <>
+                      {coreBusiness.length > 0 && (
+                        <div>
+                          <span className="text-xs text-[#6b7280]">核心业务</span>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {coreBusiness.map(b => (<span key={b} className="px-2 py-0.5 bg-gray-100 text-gray-600 text-xs rounded">{b}</span>))}
+                          </div>
+                        </div>
+                      )}
+                      {knownProjects.length > 0 && (
+                        <div className="mt-2">
+                          <span className="text-xs text-[#6b7280]">已知项目</span>
+                          <ul className="mt-1 space-y-1">{knownProjects.map(p => (<li key={p} className="text-xs text-[#374151] flex items-center gap-1"><Target className="w-3 h-3 text-[#3b82f6]" /> {p}</li>))}</ul>
+                        </div>
+                      )}
+                      {keyConstraints.length > 0 && (
+                        <div className="mt-2">
+                          <span className="text-xs text-[#6b7280]">关键约束</span>
+                          <div className="flex flex-wrap gap-1 mt-1">{keyConstraints.map(c => (<span key={c} className="px-2 py-0.5 bg-orange-50 text-orange-600 text-xs rounded">{c}</span>))}</div>
+                        </div>
+                      )}
+                      {psize && <p className="text-xs text-[#6b7280]">规模: <span className="text-[#374151]">{psize}</span></p>}
+                      {plocation && <p className="text-xs text-[#6b7280]">地域: <span className="text-[#374151]">{plocation}</span></p>}
+                      {pregions && <p className="text-xs text-[#6b7280]">覆盖区域: <span className="text-[#374151]">{pregions}</span></p>}
+                      {currentTools.length > 0 && (
+                        <div className="mt-2">
+                          <span className="text-xs text-[#6b7280]">现有工具</span>
+                          <div className="flex flex-wrap gap-1 mt-1">{currentTools.map(t => (<span key={t} className="px-2 py-0.5 bg-blue-50 text-blue-600 text-xs rounded">{t}</span>))}</div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </SectionCard>
+
+            <SectionCard title="关键人地图">
+              <div className="space-y-3">
+                {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => {
+                  const stk = s;
+                  const concerns = asArr<string>(stk.concerns);
+                  return (
+                    <div key={i} className="p-3 rounded-lg bg-[#fafafa] border border-[#f0f0ec]">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-sm font-medium text-[#1a2332]">{String(stk.role || '')}</span>
+                        <div className="flex gap-1">
+                          <span className={`px-1.5 py-0.5 text-[10px] rounded ${stk.influence === 'high' ? 'bg-red-100 text-red-600' : stk.influence === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>影响力:{String(stk.influence || '')}</span>
+                          <span className={`px-1.5 py-0.5 text-[10px] rounded ${String(stk.attitude || '').includes('积极') ? 'bg-green-100 text-green-600' : String(stk.attitude || '').includes('谨慎') ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>{String(stk.attitude || '')}</span>
+                        </div>
+                      </div>
+                      {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#6b7280] bg-white px-1.5 py-0.5 rounded border border-[#e5e5e0]">{c}</span>))}</div>)}
+                      {stk.evidence_quote && <p className="text-xs text-[#94a3b8] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
+                    </div>
+                  );
+                })}
+              </div>
+            </SectionCard>
+          </div>
+
+          {(() => {
+            const questions = openQuestions.map(q => { const record = q as unknown as Record<string, unknown>; return typeof record.question === "string" ? record.question : String(record.question ?? ""); }).filter(Boolean);
+            if (questions.length === 0) return null;
+            return (
+              <SectionCard title="待确认问题">
+                <ul className="space-y-2">{questions.map((text, i) => (<li key={i} className="text-sm text-[#374151] flex items-start gap-2"><span className="text-[#9ca3af] mt-0.5">{i + 1}.</span>{text}</li>))}</ul>
+              </SectionCard>
+            );
+          })()}
+        </TabsContent>
+
+        {/* POC */}
+        <TabsContent value="poc" className="space-y-4">
+          <EditableList<PocScenario> items={pocList} addLabel="添加POC场景" emptyText="暂无POC场景，点击添加" onAdd={handleAddPoc} onUpdate={handleUpdatePoc} onDelete={handleDeletePoc} createEmpty={() => ({ name: '', goal: '', success_criteria: [], steps: [], key_points: [], likely_questions: [] })} EditForm={PocEditForm}
+            renderItem={(item) => (<div><p className="text-sm font-medium text-[#1a2332]">{item.name}</p><p className="text-xs text-[#6b7280] mt-0.5">{item.goal}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-3"><div className="space-y-2">{item.success_criteria && item.success_criteria.length > 0 && (<div><label className="text-xs text-[#6b7280] block mb-1">成功标准</label><ul className="space-y-1">{item.success_criteria.map((c, i) => (<li key={i} className="text-sm text-[#374151] flex items-center gap-2"><span className="w-5 h-5 bg-green-100 text-green-600 rounded-full flex items-center justify-center text-[10px] flex-shrink-0">{i + 1}</span>{c}</li>))}</ul></div>)}</div></div>)} />
+        </TabsContent>
+
+        {/* Pains */}
+        <TabsContent value="pains" className="space-y-4">
+          <EditableList<PainPoint> items={painList} addLabel="添加痛点" emptyText="暂无痛点，点击添加" onAdd={handleAddPain} onUpdate={handleUpdatePain} onDelete={handleDeletePain} createEmpty={() => ({ pain: '', impact: '', urgency: 'medium' })} EditForm={PainEditForm}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${item.urgency === 'high' ? 'bg-red-100 text-red-600' : item.urgency === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-500'}`}>{item.urgency === 'high' ? '紧急' : item.urgency === 'medium' ? '中等' : '低'}</span><p className="text-sm font-medium text-[#1a2332]">{item.pain}</p></div><p className="text-xs text-[#6b7280]">{item.impact}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-2">{item.evidence && (<div className="p-2 bg-[#fafafa] rounded-lg border border-[#f0f0ec]"><p className="text-xs text-[#94a3b8] italic">&ldquo;{item.evidence.quote}&rdquo;</p>{item.evidence.conclusion && <p className="text-xs text-[#6b7280] mt-1">→ {item.evidence.conclusion}</p>}</div>)}</div>)} />
+        </TabsContent>
+
+        {/* Opportunities */}
+        <TabsContent value="opportunities" className="space-y-4">
+          <EditableList<AiOpportunity> items={oppList} addLabel="添加AI机会" emptyText="暂无AI机会，点击添加" onAdd={handleAddOpp} onUpdate={handleUpdateOpp} onDelete={handleDeleteOpp} createEmpty={() => ({ scenario: '', type: 'explicit', priority: 'P2' })} EditForm={OppEditForm}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><PriorityBadge priority={item.priority || 'P2'} /><span className={`px-2 py-0.5 text-[10px] rounded-full ${item.type === 'explicit' ? 'bg-blue-50 text-blue-600' : 'bg-purple-50 text-purple-600'}`}>{item.type === 'explicit' ? '明确需求' : '潜在需求'}</span></div><p className="text-sm font-medium text-[#1a2332]">{item.scenario}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-2">{item.value && <p className="text-xs text-[#6b7280]"><span className="font-medium">价值:</span> {item.value}</p>}{item.difficulty && <p className="text-xs text-[#6b7280]"><span className="font-medium">难度:</span> {item.difficulty}</p>}</div>)} />
+        </TabsContent>
+
+        {/* Methodology */}
+        <TabsContent value="methodology" className="space-y-4">
+          <SectionCard title="方法论"
+            action={!editingMethodology ? (
+              <button onClick={() => setEditingMethodology(true)} className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
+            ) : undefined}>
+            {editingMethodology ? (
+              <MethodologyEditForm commStrategy={commStrategy} visitPlaybook={visitPlaybook} trainingPath={trainingPath} glossary={glossary as Array<Record<string, string>>}
+                onSave={async (saved) => { setEditingMethodology(false); const newData = { ...data, ...saved }; await customerUpdate.update({ slug, data: newData }); }}
+                onCancel={() => setEditingMethodology(false)} />
+            ) : (
+              <>
+                <SectionCard title="沟通策略">
+                  <div className="space-y-4">
+                    <div><label className="text-xs text-[#6b7280] block mb-1">核心信息</label><p className="text-sm text-[#374151]">{(commStrategy as Record<string, unknown>).core_message || (commStrategy as Record<string, unknown>).main_line || '未设置'}</p></div>
+                    {(() => { const kp = asArr<string>((commStrategy as Record<string, unknown>).key_points); return kp.length > 0 ? (<div><label className="text-xs text-[#6b7280] block mb-1">关键要点</label><div className="flex flex-wrap gap-1">{kp.map((p, i) => (<span key={i} className="px-2 py-1 bg-blue-50 text-blue-600 text-xs rounded-full">{p}</span>))}</div></div>) : null; })()}
+                    {(() => { const at = asArr<string>((commStrategy as Record<string, unknown>).avoid_topics); return at.length > 0 ? (<div><label className="text-xs text-red-400 block mb-1">避免话题</label><ul className="space-y-1">{at.map((a, i) => (<li key={i} className="text-xs text-red-600 flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> {a}</li>))}</ul></div>) : null; })()}
+                    {((commStrategy as Record<string, unknown>).recommended_approach || (commStrategy as Record<string, unknown>).best_message) && (<div className="p-3 bg-blue-50 rounded-lg border border-blue-100"><label className="text-xs text-blue-600 font-medium block mb-1">最佳实践</label><p className="text-sm text-[#374151]">{(commStrategy as Record<string, unknown>).recommended_approach || (commStrategy as Record<string, unknown>).best_message as string}</p></div>)}
+                  </div>
+                </SectionCard>
+
+                {(() => { const vp = visitPlaybook; const openingScript = vp?.opening_script as string | undefined; const preMeeting = vp?.pre_meeting as Record<string, unknown> | undefined; const postMeeting = vp?.post_meeting as Record<string, unknown> | undefined; if (!openingScript && !preMeeting && !postMeeting) return null; return (
+                  <SectionCard title="拜访指南概览">
+                    <div className="space-y-4">
+                      {openingScript && (<div><label className="text-xs text-[#6b7280] block mb-1">开场话术</label><div className="p-3 bg-[#fafafa] rounded-lg border border-[#f0f0ec] flex items-start gap-2"><p className="text-sm text-[#374151] italic flex-1">&ldquo;{openingScript}&rdquo;</p><CopyButton text={openingScript} /></div></div>)}
+                    </div>
+                  </SectionCard>
+                ); })()}
+
+                {(() => { const tp = trainingPath; const quickStart = asArr<string>(tp?.quick_start); const learningGoals = asArr<string>(tp?.learning_goals); const deepDive = asArr<string>(tp?.deep_dive); const recommendedOrder = asArr<string>(tp?.recommended_order); const practiceScenarios = asArr<string>(tp?.practice_scenarios); const hasAny = quickStart.length > 0 || learningGoals.length > 0 || deepDive.length > 0 || recommendedOrder.length > 0 || practiceScenarios.length > 0; if (!hasAny) return null; return (
+                  <SectionCard title="学习路径">
+                    <div className="space-y-3">
+                      {(quickStart.length > 0 || learningGoals.length > 0) && (<div><label className="text-xs text-[#6b7280] block mb-1">快速入门</label><div className="flex flex-wrap gap-1">{(quickStart.length > 0 ? quickStart : learningGoals).map((item, i) => (<span key={i} className="px-2 py-1 bg-green-50 text-green-600 text-xs rounded-full">{item}</span>))}</div></div>)}
+                      {deepDive.length > 0 && (<div><label className="text-xs text-[#6b7280] block mb-1">深入学习</label><div className="flex flex-wrap gap-1">{deepDive.map((item, i) => (<span key={i} className="px-2 py-1 bg-purple-50 text-purple-600 text-xs rounded-full">{item}</span>))}</div></div>)}
+                      {recommendedOrder.length > 0 && (<div><label className="text-xs text-[#6b7280] block mb-1">推荐学习顺序</label><div className="space-y-1">{recommendedOrder.map((item, i) => (<div key={i} className="flex items-center gap-2 text-xs"><span className="w-5 h-5 bg-[#3b82f6] text-white rounded-full flex items-center justify-center text-[10px]">{i + 1}</span><span className="text-[#374151]">{item}</span></div>))}</div></div>)}
+                      {practiceScenarios.length > 0 && (<div><label className="text-xs text-[#6b7280] block mb-1">练习场景</label><div className="flex flex-wrap gap-1">{practiceScenarios.map((item, i) => (<span key={i} className="px-2 py-1 bg-orange-50 text-orange-600 text-xs rounded-full">{item}</span>))}</div></div>)}
+                    </div>
+                  </SectionCard>
+                ); })()}
+
+                {glossary.length > 0 && (
+                  <SectionCard title="术语表">
+                    <div className="space-y-2">{glossary.map((g, i) => { const entry = g as Record<string, unknown>; const term = String(entry.term || ''); const def = String(entry.definition || entry.meaning || ''); if (!term) return null; return (<div key={i} className="flex items-start gap-3 p-2 bg-[#fafafa] rounded-lg"><Tag className="w-4 h-4 text-[#3b82f6] flex-shrink-0 mt-0.5" /><div><span className="text-sm font-medium text-[#1a2332]">{term}</span>{def && <p className="text-xs text-[#6b7280]">{def}</p>}</div></div>); })}</div>
+                  </SectionCard>
+                )}
+              </>
+            )}
+          </SectionCard>
+        </TabsContent>
+
+        {/* Talk Tracks */}
+        <TabsContent value="talktracks" className="space-y-4">
+          <EditableList<TalkTrack> items={talkList} addLabel="添加话术" emptyText="暂无话术，点击添加" onAdd={handleAddTalk} onUpdate={handleUpdateTalk} onDelete={handleDeleteTalk} createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })} EditForm={TalkEditForm}
+            renderItem={(item) => (
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {item.scene && <span className="px-2 py-0.5 bg-amber-50 text-amber-700 text-xs font-medium rounded">{item.scene}</span>}
+                  {item.type && (<span className={`px-2 py-0.5 text-[10px] rounded font-medium ${item.type === 'value_guidance' ? 'bg-blue-50 text-blue-600' : item.type === 'tech_explanation' ? 'bg-purple-50 text-purple-600' : item.type === 'risk_clarification' ? 'bg-orange-50 text-orange-600' : item.type === 'objection_handling' ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-600'}`}>{{ value_guidance: '价值引导', tech_explanation: '技术解释', risk_clarification: '风险澄清', objection_handling: '异议处理', next_step: '推进下一步' }[item.type] || item.type}</span>)}
+                </div>
+                <p className="text-sm text-[#374151] mt-1.5 leading-relaxed line-clamp-2">{item.script}</p>
+              </div>
+            )}
+            renderExpand={(item) => (
+              <div className="space-y-2">
+                <div className="flex items-start gap-2"><CopyButton text={item.script} /></div>
+                {item.intent && <p className="text-xs text-[#6b7280]">意图: {item.intent}</p>}
+                {item.risk && <p className="text-xs text-orange-600">&#9888; {item.risk}</p>}
+              </div>
+            )} />
+        </TabsContent>
+
+        {/* FAQ */}
+        <TabsContent value="faq" className="space-y-4">
+          <EditableList<FaqItem> items={faqList} addLabel="添加FAQ" emptyText="暂无FAQ，点击添加" onAdd={handleAddFaq} onUpdate={handleUpdateFaq} onDelete={handleDeleteFaq} createEmpty={() => ({ question: '', answer: '', risk: 'low' })} EditForm={FaqEditForm}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><p className="text-sm font-medium text-[#1a2332]">{item.question}</p>{item.risk && <RiskBadge level={item.risk} />}</div><p className="text-xs text-[#6b7280] line-clamp-2">{item.answer}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-2"><div className="p-3 bg-[#fafafa] rounded-lg border border-[#f0f0ec] flex items-start gap-2"><p className="text-sm text-[#374151] leading-relaxed flex-1">{item.answer}</p><CopyButton text={item.answer} /></div>{item.needs_internal_confirmation && <p className="text-xs text-orange-600">&#9888; 需内部确认</p>}</div>)} />
+        </TabsContent>
+
+        {/* Risks */}
+        <TabsContent value="risks" className="space-y-4">
+          <EditableList<RiskItem> items={riskList} addLabel="添加风险" emptyText="暂无风险项，点击添加" onAdd={handleAddRisk} onUpdate={handleUpdateRisk} onDelete={handleDeleteRisk} createEmpty={() => ({ risk: '', level: 'medium', category: 'general' })} EditForm={RiskEditForm}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><RiskBadge level={item.level || 'medium'} />{item.category && <span className="px-2 py-0.5 bg-gray-100 text-gray-500 text-[10px] rounded">{item.category}</span>}</div><p className="text-sm font-medium text-[#1a2332]">{item.risk}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-2">{item.mitigation && <p className="text-xs text-[#6b7280]"><span className="font-medium">缓解措施:</span> {item.mitigation}</p>}</div>)} />
+        </TabsContent>
+
+        {/* Profile */}
+        <TabsContent value="profile" className="space-y-4">
+          <SectionCard title="画像与团队"
+            action={!editingProfile ? (
+              <button onClick={() => setEditingProfile(true)} className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
+            ) : undefined}>
+            {editingProfile ? (
+              <ProfileEditForm profile={customerProfile} stakeholders={asArr<Record<string, unknown>>(data.stakeholders)}
+                onSave={async (savedProfile, savedStk) => { setEditingProfile(false); const newData = { ...data, customer_profile: savedProfile, stakeholders: savedStk }; await customerUpdate.update({ slug, data: newData }); }}
+                onCancel={() => setEditingProfile(false)} />
+            ) : (
+              <>
+                <SectionCard title="客户画像">
+                  <div className="space-y-3">
+                    {(() => {
+                      const cp = customerProfile as Record<string, unknown>;
+                      const coreBusiness = asArr<string>(cp.core_business);
+                      const knownProjects = asArr<string>(cp.known_projects);
+                      const keyConstraints = asArr<string>(cp.key_constraints);
+                      const currentTools = asArr<string>(cp.current_tools);
+                      const psize = cp.size as string | undefined;
+                      const plocation = cp.location as string | undefined;
+                      const pregions = cp.regions as string | undefined;
+                      return (
+                        <>
+                          {coreBusiness.length > 0 && (<div><span className="text-xs text-[#6b7280]">核心业务</span><div className="flex flex-wrap gap-1 mt-1">{coreBusiness.map(b => (<span key={b} className="px-2 py-0.5 bg-gray-100 text-gray-600 text-xs rounded">{b}</span>))}</div></div>)}
+                          {knownProjects.length > 0 && (<div className="mt-2"><span className="text-xs text-[#6b7280]">已知项目</span><ul className="mt-1 space-y-1">{knownProjects.map(p => (<li key={p} className="text-xs text-[#374151] flex items-center gap-1"><Target className="w-3 h-3 text-[#3b82f6]" /> {p}</li>))}</ul></div>)}
+                          {keyConstraints.length > 0 && (<div className="mt-2"><span className="text-xs text-[#6b7280]">关键约束</span><div className="flex flex-wrap gap-1 mt-1">{keyConstraints.map(c => (<span key={c} className="px-2 py-0.5 bg-orange-50 text-orange-600 text-xs rounded">{c}</span>))}</div></div>)}
+                          {psize && <p className="text-xs text-[#6b7280]">规模: <span className="text-[#374151]">{psize}</span></p>}
+                          {plocation && <p className="text-xs text-[#6b7280]">地域: <span className="text-[#374151]">{plocation}</span></p>}
+                          {pregions && <p className="text-xs text-[#6b7280]">覆盖区域: <span className="text-[#374151]">{pregions}</span></p>}
+                          {currentTools.length > 0 && (<div className="mt-2"><span className="text-xs text-[#6b7280]">现有工具</span><div className="flex flex-wrap gap-1 mt-1">{currentTools.map(t => (<span key={t} className="px-2 py-0.5 bg-blue-50 text-blue-600 text-xs rounded">{t}</span>))}</div></div>)}
+                        </>
+                      );
+                    })()}
+                  </div>
+                </SectionCard>
+
+                <SectionCard title="关键人地图">
+                  <div className="space-y-3">
+                    {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => {
+                      const stk = s;
+                      const concerns = asArr<string>(stk.concerns);
+                      return (
+                        <div key={i} className="p-3 rounded-lg bg-[#fafafa] border border-[#f0f0ec]">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-sm font-medium text-[#1a2332]">{String(stk.role || '')}</span>
+                            <div className="flex gap-1">
+                              <span className={`px-1.5 py-0.5 text-[10px] rounded ${stk.influence === 'high' ? 'bg-red-100 text-red-600' : stk.influence === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>影响力:{String(stk.influence || '')}</span>
+                              <span className={`px-1.5 py-0.5 text-[10px] rounded ${String(stk.attitude || '').includes('积极') ? 'bg-green-100 text-green-600' : String(stk.attitude || '').includes('谨慎') ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>{String(stk.attitude || '')}</span>
+                            </div>
+                          </div>
+                          {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#6b7280] bg-white px-1.5 py-0.5 rounded border border-[#e5e5e0]">{c}</span>))}</div>)}
+                          {stk.evidence_quote && <p className="text-xs text-[#94a3b8] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </SectionCard>
+              </>
+            )}
+          </SectionCard>
+        </TabsContent>
+
+        {/* Weekly Progress */}
+        <TabsContent value="progress" className="space-y-4">
+          <CustomerWeeklyProgress customerId={numericId || 0} />
+        </TabsContent>
+
+        {/* Milestones */}
+        <TabsContent value="milestones" className="space-y-4">
+          <CustomerMilestones customerId={numericId || 0} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+// ── Stage Badge Component ───────────────────────────
+
+function StageBadge({ customerId, stageId }: { customerId: number; stageId?: number | null }) {
+  const { list } = useStages();
+  const utils = trpc.useUtils();
+  const updateStage = trpc.customer.updateStage.useMutation({
+    onSuccess: () => {
+      utils.customer.listByName.invalidate();
+      utils.customer.list.invalidate();
+      utils.stage.funnelStats.invalidate();
+    },
+  });
+  const [editing, setEditing] = useState(false);
+
+  if (!customerId) return null;
+
+  const currentStage = list.data?.find(s => s.id === stageId);
+  const stages = list.data || [];
+
+  if (editing) {
+    return (
+      <div className="flex items-center gap-2">
+        <select
+          value={stageId || ''}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (val === '') return; // Don't save empty
+            const newStageId = parseInt(val);
+            updateStage.mutate({ customerId, stageId: newStageId });
+            setEditing(false);
+          }}
+          className="px-2 py-1 bg-white/10 text-white text-xs rounded border border-white/20 focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+        >
+          <option value="" className="text-[#1a2332]">未设置</option>
+          {stages.map(s => (
+            <option key={s.id} value={s.id} className="text-[#1a2332]">{s.name}</option>
+          ))}
+        </select>
+        <button onClick={() => setEditing(false)} className="text-white/60 hover:text-white text-xs">
+          <X className="w-3 h-3" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      onClick={() => setEditing(true)}
+      className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-full transition-colors"
+      style={{
+        backgroundColor: currentStage ? currentStage.color + '40' : '#94a3b840',
+        color: currentStage ? currentStage.color : '#94a3b8',
+        border: `1px solid ${currentStage ? currentStage.color + '60' : '#94a3b860'}`,
+      }}
+      title="点击编辑阶段"
+    >
+      {currentStage ? currentStage.name : '未设置'}
+      <Pencil className="w-2.5 h-2.5" />
+    </button>
+  );
+}
+
+// ── Customer Weekly Progress Component ──────────────
+
+function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
+  const [weekStart, setWeekStart] = useState(() => {
+    const d = new Date();
+    const day = d.getDay();
+    const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+    d.setDate(diff);
+    d.setHours(0, 0, 0, 0);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+
+  const progressQuery = trpc.weeklyProgress.getByWeek.useQuery(
+    { customerId, weekStart },
+    { enabled: !!customerId }
+  );
+
+  const wpUtils = trpc.useUtils();
+  const upsert = trpc.weeklyProgress.upsert.useMutation({
+    onSuccess: () => {
+      progressQuery.refetch();
+      wpUtils.weeklyProgress.listByWeek.invalidate();
+    },
+  });
+
+  const [editDynamic, setEditDynamic] = useState('');
+  const [editAction, setEditAction] = useState('');
+  const [editPlan, setEditPlan] = useState('');
+  const [editBlockers, setEditBlockers] = useState('');
+  const [editResolution, setEditResolution] = useState('');
+  const [isEditing, setIsEditing] = useState(false);
+
+  const progress = progressQuery.data;
+
+  const handleEdit = () => {
+    setEditDynamic(progress?.customerDynamic || '');
+    setEditAction(progress?.ourAction || '');
+    setEditPlan(progress?.nextPlan || '');
+    setEditBlockers(progress?.blockers || '');
+    setEditResolution(progress?.resolution || '');
+    setIsEditing(true);
+  };
+
+  const handleSave = () => {
+    upsert.mutate({
+      customerId,
+      weekStart,
+      customerDynamic: editDynamic || undefined,
+      ourAction: editAction || undefined,
+      nextPlan: editPlan || undefined,
+      blockers: editBlockers || undefined,
+      resolution: editResolution || undefined,
+    }, {
+      onSuccess: () => setIsEditing(false),
+    });
+  };
+
+  const weekLabel = (() => {
+    const start = new Date(weekStart);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+    return `${start.getMonth() + 1}/${start.getDate()} - ${end.getMonth() + 1}/${end.getDate()}`;
+  })();
+
+  return (
+    <div className="space-y-4">
+      {/* Week selector */}
+      <div className="flex items-center justify-between bg-white p-4 rounded-xl border border-[#e5e5e0]">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              const [y, m, d] = weekStart.split('-').map(Number);
+              const date = new Date(y, m - 1, d);
+              date.setDate(date.getDate() - 7);
+              setWeekStart(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
+            }}
+            className="p-1 text-[#6b7280] hover:text-[#1a2332] hover:bg-[#f5f5f0] rounded"
+          >
+            ←
+          </button>
+          <span className="text-sm font-medium text-[#1a2332]">{weekLabel}</span>
+          <button
+            onClick={() => {
+              const [y, m, d] = weekStart.split('-').map(Number);
+              const date = new Date(y, m - 1, d);
+              date.setDate(date.getDate() + 7);
+              setWeekStart(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
+            }}
+            className="p-1 text-[#6b7280] hover:text-[#1a2332] hover:bg-[#f5f5f0] rounded"
+          >
+            →
+          </button>
+        </div>
+        {!isEditing ? (
+          <button
+            onClick={handleEdit}
+            className="flex items-center gap-1 px-3 py-1.5 text-xs text-[#3b82f6] hover:bg-[#3b82f6]/10 rounded-lg transition-colors"
+          >
+            <Pencil className="w-3 h-3" />
+            {progress ? '编辑' : '填写'}
+          </button>
+        ) : (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setIsEditing(false)}
+              className="px-3 py-1.5 text-xs text-[#6b7280] hover:bg-[#f5f5f0] rounded-lg"
+            >
+              取消
+            </button>
+            <button
+              onClick={handleSave}
+              disabled={upsert.isPending}
+              className="px-3 py-1.5 bg-[#3b82f6] text-white text-xs rounded-lg hover:bg-[#2563eb] disabled:opacity-50"
+            >
+              {upsert.isPending ? '保存中...' : '保存'}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {isEditing ? (
+        <div className="space-y-4 bg-white p-5 rounded-xl border border-[#e5e5e0]">
+          <div>
+            <label className="block text-sm font-medium text-[#374151] mb-2">客户动态</label>
+            <textarea
+              value={editDynamic}
+              onChange={e => setEditDynamic(e.target.value)}
+              placeholder="客户侧发生了什么变化..."
+              rows={4}
+              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-[#374151] mb-2">我方行动</label>
+            <textarea
+              value={editAction}
+              onChange={e => setEditAction(e.target.value)}
+              placeholder="我们本周做了什么..."
+              rows={4}
+              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-[#374151] mb-2">下周计划</label>
+            <textarea
+              value={editPlan}
+              onChange={e => setEditPlan(e.target.value)}
+              placeholder="下周准备做什么..."
+              rows={3}
+              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-[#374151] mb-2">卡点</label>
+            <textarea
+              value={editBlockers}
+              onChange={e => setEditBlockers(e.target.value)}
+              placeholder="本周遇到的阻碍/卡点..."
+              rows={3}
+              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-[#374151] mb-2">解决方案</label>
+            <textarea
+              value={editResolution}
+              onChange={e => setEditResolution(e.target.value)}
+              placeholder="针对卡点的解决措施/进展..."
+              rows={3}
+              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+            />
+          </div>
+        </div>
+      ) : progress?.customerDynamic || progress?.ourAction || progress?.nextPlan || progress?.blockers || progress?.resolution ? (
+        <div className="space-y-4">
+          {progress.customerDynamic && (
+            <SectionCard title="客户动态">
+              <p className="text-sm text-[#374151] leading-relaxed">{progress.customerDynamic}</p>
+            </SectionCard>
+          )}
+          {progress.ourAction && (
+            <SectionCard title="我方行动">
+              <p className="text-sm text-[#374151] leading-relaxed">{progress.ourAction}</p>
+            </SectionCard>
+          )}
+          {progress.nextPlan && (
+            <SectionCard title="下周计划">
+              <p className="text-sm text-[#374151] leading-relaxed">{progress.nextPlan}</p>
+            </SectionCard>
+          )}
+          {progress.blockers && (
+            <SectionCard title="卡点">
+              <p className="text-sm text-[#374151] leading-relaxed">{progress.blockers}</p>
+            </SectionCard>
+          )}
+          {progress.resolution && (
+            <SectionCard title="解决方案">
+              <p className="text-sm text-[#374151] leading-relaxed">{progress.resolution}</p>
+            </SectionCard>
+          )}
+        </div>
+      ) : (
+        <div className="bg-white rounded-xl p-8 border border-[#e5e5e0] text-center">
+          <p className="text-sm text-[#9ca3af]">本周暂无进展记录</p>
+          <button
+            onClick={handleEdit}
+            className="mt-3 px-4 py-2 bg-[#3b82f6] text-white text-sm rounded-lg hover:bg-[#2563eb] transition-colors"
+          >
+            填写本周进展
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Customer Milestones Component ───────────────────
+
+function CustomerMilestones({ customerId }: { customerId: number }) {
+  const { listByCustomer, create, update, toggleStatus, deleteMilestone } = useMilestones(customerId);
+  const [isAdding, setIsAdding] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editType, setEditType] = useState<'milestone' | 'visit' | 'deadline'>('milestone');
+  const [editNote, setEditNote] = useState('');
+
+  const handleAdd = () => {
+    if (!editTitle.trim() || !editDate) return;
+    create.mutate({
+      customerId,
+      title: editTitle.trim(),
+      date: editDate,
+      type: editType,
+      note: editNote || undefined,
+    }, {
+      onSuccess: () => {
+        setIsAdding(false);
+        setEditTitle('');
+        setEditDate('');
+        setEditType('milestone');
+        setEditNote('');
+      },
+    });
+  };
+
+  const milestones = listByCustomer.data || [];
+  const upcoming = milestones.filter(m => m.status !== 'done');
+  const done = milestones.filter(m => m.status === 'done');
+
+  const typeIcon = (type: string) => {
+    switch (type) {
+      case 'visit': return <Calendar className="w-4 h-4 text-[#3b82f6]" />;
+      case 'deadline': return <Flag className="w-4 h-4 text-[#f97316]" />;
+      default: return <Milestone className="w-4 h-4 text-[#22c55e]" />;
+    }
+  };
+
+  const typeLabel = (type: string) => {
+    switch (type) {
+      case 'visit': return '拜访';
+      case 'deadline': return '截止';
+      default: return '里程碑';
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Add button */}
+      <div className="flex justify-end">
+        <button
+          onClick={() => {
+            setIsAdding(!isAdding);
+            const d = new Date();
+            setEditDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+          }}
+          className="flex items-center gap-2 px-4 py-2 bg-[#3b82f6] text-white text-sm rounded-lg hover:bg-[#2563eb] transition-colors"
+        >
+          <Plus className="w-4 h-4" />
+          新增节点
+        </button>
+      </div>
+
+      {/* Add form */}
+      {isAdding && (
+        <div className="bg-white p-5 rounded-xl border border-[#e5e5e0] space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-[#6b7280] mb-1">标题</label>
+              <input
+                value={editTitle}
+                onChange={e => setEditTitle(e.target.value)}
+                placeholder="如：POC启动"
+                className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[#6b7280] mb-1">日期</label>
+              <input
+                type="date"
+                value={editDate}
+                onChange={e => setEditDate(e.target.value)}
+                className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-[#6b7280] mb-1">类型</label>
+              <select
+                value={editType}
+                onChange={e => setEditType(e.target.value as 'milestone' | 'visit' | 'deadline')}
+                className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+              >
+                <option value="milestone">里程碑</option>
+                <option value="visit">拜访</option>
+                <option value="deadline">截止</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-[#6b7280] mb-1">备注</label>
+              <input
+                value={editNote}
+                onChange={e => setEditNote(e.target.value)}
+                placeholder="可选"
+                className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              onClick={() => setIsAdding(false)}
+              className="px-3 py-1.5 text-xs text-[#6b7280] hover:bg-[#f5f5f0] rounded-lg"
+            >
+              取消
+            </button>
+            <button
+              onClick={handleAdd}
+              disabled={!editTitle.trim() || !editDate || create.isPending}
+              className="px-3 py-1.5 bg-[#3b82f6] text-white text-xs rounded-lg hover:bg-[#2563eb] disabled:opacity-50"
+            >
+              {create.isPending ? '添加中...' : '添加'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Upcoming milestones */}
+      {upcoming.length > 0 && (
+        <div>
+          <h3 className="text-sm font-semibold text-[#1a2332] mb-3">待完成 ({upcoming.length})</h3>
+          <div className="space-y-2">
+            {upcoming.map(m => (
+              <div key={m.id} className="bg-white p-4 rounded-xl border border-[#e5e5e0] flex items-center gap-4">
+                <button
+                  onClick={() => toggleStatus.mutate({ id: m.id! })}
+                  className="flex-shrink-0 text-[#d1d5db] hover:text-[#22c55e] transition-colors"
+                  title="标记为完成"
+                >
+                  <Circle className="w-5 h-5" />
+                </button>
+                <div className="flex-1">
+                  <div className="flex items-center gap-2">
+                    {typeIcon(m.type)}
+                    <span className="text-sm font-medium text-[#1a2332]">{m.title}</span>
+                    <span className="px-1.5 py-0.5 bg-[#f5f5f0] text-[#6b7280] text-[10px] rounded">{typeLabel(m.type)}</span>
+                  </div>
+                  <div className="flex items-center gap-3 mt-1">
+                    <span className="text-xs text-[#6b7280]">{m.date}</span>
+                    {m.note && <span className="text-xs text-[#9ca3af]">{m.note}</span>}
+                  </div>
+                </div>
+                <button
+                  onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
+                  className="text-[#d1d5db] hover:text-red-500 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Completed milestones */}
+      {done.length > 0 && (
+        <div>
+          <h3 className="text-sm font-semibold text-[#9ca3af] mb-3">已完成 ({done.length})</h3>
+          <div className="space-y-2">
+            {done.map(m => (
+              <div key={m.id} className="bg-white p-4 rounded-xl border border-[#f0f0ec] flex items-center gap-4 opacity-60">
+                <button
+                  onClick={() => toggleStatus.mutate({ id: m.id! })}
+                  className="flex-shrink-0 text-[#22c55e]"
+                  title="标记为未完成"
+                >
+                  <CheckCircle2 className="w-5 h-5" />
+                </button>
+                <div className="flex-1">
+                  <div className="flex items-center gap-2">
+                    {typeIcon(m.type)}
+                    <span className="text-sm font-medium text-[#1a2332] line-through">{m.title}</span>
+                    <span className="px-1.5 py-0.5 bg-[#f5f5f0] text-[#9ca3af] text-[10px] rounded">{typeLabel(m.type)}</span>
+                  </div>
+                  <span className="text-xs text-[#9ca3af]">{m.date}</span>
+                </div>
+                <button
+                  onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
+                  className="text-[#d1d5db] hover:text-red-500 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {milestones.length === 0 && (
+        <div className="bg-white rounded-xl p-8 border border-[#e5e5e0] text-center">
+          <p className="text-sm text-[#9ca3af]">暂无关键节点</p>
+          <p className="text-xs text-[#d1d5db] mt-1">点击上方按钮添加第一个节点</p>
+        </div>
+      )}
+    </div>
+  );
+}

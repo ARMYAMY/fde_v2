@@ -1,0 +1,346 @@
+{
+  "customer_summary": "Wagas 是轻食餐饮连锁客户，已小范围使用 AI 工具和 CodeWork 连接数据库做数据洞察，但尚未形成全公司统一 AI 工具与场景运营体系。客户重点关注数据分析、BI/经营报表、HR 门店招聘、门店运营、知识库/Skill 共享、小程序 AI 点餐以及数据安全。FDE 应围绕真实 workflow 做场景拆解和 POC，而不是只展示通用 Demo。",
+  "customer_profile": {
+    "name": "Wagas / 瓦格斯",
+    "industry": "连锁餐饮 / 健康轻食",
+    "regions": "上海等城市，具体范围待确认",
+    "ai_maturity": "中等偏高：个人和小范围团队已使用 AI，但企业级推广、治理和模板体系待建设",
+    "current_tools": [
+      "Claude/ChatGPT 类个人工具",
+      "阿里云 CodeWork",
+      "BI 系统",
+      "数据库",
+      "小程序点单系统（待确认）"
+    ],
+    "key_constraints": [
+      "数据准确性",
+      "数据安全",
+      "系统集成复杂",
+      "门店端成本敏感",
+      "品牌内容一致性"
+    ]
+  },
+  "stakeholders": [
+    {
+      "role": "Eason / 安红团队代表",
+      "influence": "high",
+      "attitude": "积极推动但务实",
+      "concerns": [
+        "真实 workflow",
+        "FDE 支持",
+        "试用账号",
+        "内部场景收集"
+      ],
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "01:38:57",
+        "quote": "真正理解就具体什么样的 workflow"
+      }
+    },
+    {
+      "role": "数据/IT/业务分析相关负责人",
+      "influence": "medium-high",
+      "attitude": "已实操",
+      "concerns": [
+        "CodeWork",
+        "BI 接入",
+        "数据洞察",
+        "skill 调优"
+      ],
+      "evidence": {
+        "speaker": "发言者 5",
+        "timestamp": "13:49",
+        "quote": "我们在测那个 CodeWork，连接了一些数据库...做一些数据的洞察"
+      }
+    },
+    {
+      "role": "HR 招聘相关负责人",
+      "influence": "medium",
+      "attitude": "积极但成本敏感",
+      "concerns": [
+        "门店招聘",
+        "单岗位成本",
+        "Boss 直聘接入",
+        "店长端成本"
+      ],
+      "evidence": {
+        "speaker": "发言者 12",
+        "timestamp": "36:18",
+        "quote": "散落在各个门店，就是店长去执行的，我不能每个...699"
+      }
+    },
+    {
+      "role": "安全/管理层关注者",
+      "influence": "high",
+      "attitude": "安全合规敏感",
+      "concerns": [
+        "数据隔离",
+        "模型是否记忆",
+        "是否泄露给其他客户"
+      ],
+      "evidence": {
+        "speaker": "发言者 1",
+        "timestamp": "01:06:36",
+        "quote": "数据到底我是你是怎么把我们的数据跟其他公司去做隔离的"
+      }
+    }
+  ],
+  "business_pain_points": [
+    {
+      "pain": "数据分析结果需要人工校准",
+      "impact": "影响管理决策效率和 AI 可信度",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 7",
+        "timestamp": "01:26:58",
+        "quote": "它还是会出现数据不是非常精准...需要很多人力物力去校准"
+      }
+    },
+    {
+      "pain": "通用 Demo 与 Wagas 真实 workflow 脱节",
+      "impact": "试用后难以落地",
+      "urgency": "high",
+      "evidence": {
+        "speaker": "发言者 3",
+        "timestamp": "01:38:57",
+        "quote": "展示很多东西...没法直接用...真正理解具体什么样的 workflow"
+      }
+    },
+    {
+      "pain": "门店招聘分散且成本敏感",
+      "impact": "HR 和店长筛选、邀约、面试安排效率低",
+      "urgency": "medium-high",
+      "evidence": {
+        "speaker": "发言者 12",
+        "timestamp": "35:33",
+        "quote": "Boss 直聘...抓到他的简历，然后去安排面试"
+      }
+    },
+    {
+      "pain": "知识库、SOP、内部黑话缺少清晰共享机制",
+      "impact": "AI 难以从个人效率变成组织效率",
+      "urgency": "medium-high",
+      "evidence": {
+        "speaker": "发言者 8",
+        "timestamp": "01:00:33",
+        "quote": "我们自己的所谓的黑话，那这些东西埋汰在哪里"
+      }
+    }
+  ],
+  "ai_opportunities": [
+    {
+      "scenario": "经营数据分析 Agent",
+      "priority": "P0",
+      "value": "自动取数、校验、生成经营分析报告",
+      "difficulty": "medium-high",
+      "risk": "数据口径和准确性",
+      "evidence": {
+        "speaker": "发言者 5",
+        "timestamp": "01:29:25",
+        "quote": "agent...通过 cli 的能力去连到我们的 BI"
+      }
+    },
+    {
+      "scenario": "知识库与 Skill 共享",
+      "priority": "P0",
+      "value": "沉淀 SOP、指标口径和岗位经验",
+      "difficulty": "medium",
+      "risk": "权限和知识更新",
+      "evidence": {
+        "speaker": "发言者 6",
+        "timestamp": "01:02:00",
+        "quote": "你可以管理 skill...别人共享的 skill"
+      }
+    },
+    {
+      "scenario": "HR 门店招聘助手",
+      "priority": "P1",
+      "value": "简历筛选、岗位匹配、邀约辅助",
+      "difficulty": "medium",
+      "risk": "个人信息合规和外部平台接入",
+      "evidence": {
+        "speaker": "发言者 12",
+        "timestamp": "33:27",
+        "quote": "HR 招聘...现在是怎么搭了一个怎么样去操作"
+      }
+    },
+    {
+      "scenario": "AI 点餐与营养推荐助手",
+      "priority": "P1",
+      "value": "个性化餐食推荐、健康管理、会员体验提升",
+      "difficulty": "medium-high",
+      "risk": "小程序集成和营养数据准确性",
+      "evidence": {
+        "speaker": "发言者 1",
+        "timestamp": "01:14:13",
+        "quote": "帮助我...匹配出或者帮我点到...一顿餐食"
+      }
+    }
+  ],
+  "priority_poc_scenarios": [
+    {
+      "name": "经营数据分析与管理报表 Agent",
+      "goal": "用真实或脱敏数据回答管理层高频经营问题，并输出可追溯分析报告",
+      "success_criteria": [
+        "关键指标与 BI 一致",
+        "输出数据来源和计算过程",
+        "人工校准时间下降"
+      ]
+    },
+    {
+      "name": "知识库 + Skill 共享 + 岗位 Agent",
+      "goal": "把 SOP、指标口径、内部黑话沉淀成可共享的 AI 能力",
+      "success_criteria": [
+        "多人可复用",
+        "回答可引用知识源",
+        "权限边界清楚"
+      ]
+    },
+    {
+      "name": "门店招聘助手",
+      "goal": "验证 AI 对门店岗位简历筛选和岗位匹配的价值",
+      "success_criteria": [
+        "HR 认可推荐逻辑",
+        "单份简历成本可接受",
+        "店长使用门槛低"
+      ]
+    }
+  ],
+  "communication_strategy": {
+    "main_line": "先讲现有 workflow 提效，再讲数据准确性和安全治理，最后讲模型与 Agent 能力",
+    "avoid": [
+      "一开始讲模型参数",
+      "只展示复杂视频/网站 Demo",
+      "承诺替代 ERP",
+      "模糊数据安全问题"
+    ],
+    "best_message": "先把你们现有 CodeWork/BI 工作流拆出来，找出人工校准最多的步骤，用 Agent 做自动取数、交叉验证和报告草稿。"
+  },
+  "visit_playbook": {
+    "pre_meeting": [
+      "准备数据分析、HR 招聘、知识库共享 Demo",
+      "准备安全和数据不训练材料",
+      "了解 Wagas 小程序和 BI 架构"
+    ],
+    "meeting_opening": "我们不只展示通用 Demo，而是先围绕你们真实 workflow 拆解哪些工作适合 30 天内验证 AI 价值。",
+    "after_meeting": [
+      "24 小时内发 POC 建议和数据清单",
+      "3 天内约数据/HR/IT/市场访谈",
+      "1 周内收敛 Top10 场景"
+    ]
+  },
+  "talk_tracks": [
+    {
+      "scene": "数据准确性质疑",
+      "script": "经营数据场景不能只看 AI 的自然语言结论，我们会要求它输出数据来源、计算逻辑，并做交叉验证，最后由业务确认口径。"
+    },
+    {
+      "scene": "ERP 替代质疑",
+      "script": "复杂 ERP、供应链和订货系统不建议用轻量 AI 直接替代，更适合先做查询、提醒、分析和辅助决策。"
+    },
+    {
+      "scene": "数据安全质疑",
+      "script": "需要从合同、技术和运营三层明确：数据不用于训练、租户隔离、权限控制、日志和留存策略。"
+    }
+  ],
+  "faq": [
+    {
+      "question": "能否直接连 BI，而不是下载 Excel？",
+      "answer": "可以作为落地方向评估，建议先只读、受控、可审计。第一阶段可用脱敏数据验证。",
+      "risk": "high"
+    },
+    {
+      "question": "AI 数据不准怎么办？",
+      "answer": "POC 必须设计数据源引用、计算过程展示、交叉验证和人工复核。",
+      "risk": "high"
+    },
+    {
+      "question": "数据会不会被训练或泄露？",
+      "answer": "必须提供书面承诺和技术说明，包括不用于训练、租户隔离、权限控制、日志与留存策略。",
+      "risk": "high"
+    }
+  ],
+  "training_path": {
+    "learning_goals": [
+      "理解客户 AI 现状",
+      "掌握优先场景",
+      "能处理安全/准确性/成本异议",
+      "能设计 30 天 POC"
+    ],
+    "recommended_order": [
+      "客户背景",
+      "AI 现状",
+      "核心痛点",
+      "优先场景",
+      "沟通策略",
+      "FAQ",
+      "风险红线",
+      "POC 推进"
+    ]
+  },
+  "glossary": [
+    {
+      "term": "CodeWork",
+      "meaning": "客户正在测试的 AI/Agent 产品，用于连接数据库做数据洞察"
+    },
+    {
+      "term": "BI",
+      "meaning": "客户复杂的经营数据系统，是数据分析 Agent 的关键接入对象"
+    },
+    {
+      "term": "Skill",
+      "meaning": "可复用的任务模板/能力，客户关心如何在组织内共享"
+    },
+    {
+      "term": "1000 人千面",
+      "meaning": "客户对消费者个性化点餐体验的表达"
+    }
+  ],
+  "risks": [
+    "数据安全和隔离必须前置确认",
+    "经营数据分析不能承诺 100% 准确",
+    "不要承诺替代 ERP/供应链/订货系统",
+    "市场内容生成需品牌审核",
+    "HR 场景涉及个人信息合规"
+  ],
+  "open_questions": [
+    "试用优先部门是哪几个？",
+    "CodeWork MVP 当前具体怎么连接 BI？",
+    "哪些数据可以脱敏提供？",
+    "是否允许只读连接 BI？",
+    "HR 招聘量和岗位类型是什么？",
+    "小程序是否支持新增 AI 入口？"
+  ],
+  "evidence_map": [
+    {
+      "id": "E1",
+      "speaker": "发言者 5",
+      "timestamp": "13:49",
+      "quote": "我们在测那个 CodeWork，连接了一些数据库的一些产品，去做一些数据的一个洞察"
+    },
+    {
+      "id": "E2",
+      "speaker": "发言者 7",
+      "timestamp": "01:26:58",
+      "quote": "它还是会出现数据不是非常精准...需要很多人力物力去校准"
+    },
+    {
+      "id": "E3",
+      "speaker": "发言者 1",
+      "timestamp": "01:06:36",
+      "quote": "数据到底我是你是怎么把我们的数据跟其他公司去做隔离的"
+    },
+    {
+      "id": "E4",
+      "speaker": "发言者 3",
+      "timestamp": "01:38:57",
+      "quote": "真正理解就具体什么样的 workflow"
+    },
+    {
+      "id": "E5",
+      "speaker": "发言者 12",
+      "timestamp": "35:33",
+      "quote": "Boss 直聘...抓到他的简历，然后去安排面试"
+    }
+  ]
+}
