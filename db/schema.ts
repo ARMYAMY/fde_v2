@@ -12,6 +12,19 @@ export const users = sqliteTable("users", {
   passwordHash: text("password_hash").notNull(),
   displayName: text("display_name"),
   role: text("role").notNull().default("user"),
+  status: text("status").notNull().default("pending"), // pending / approved / rejected
+  tokenVersion: integer("token_version").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Login Logs ──────────────────────────────────────────
+
+export const loginLogs = sqliteTable("login_logs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id"),
+  username: text("username").notNull(),
+  ip: text("ip"),
+  success: integer("success").notNull().default(1),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
 

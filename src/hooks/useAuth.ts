@@ -8,49 +8,54 @@ interface User {
   role: string;
 }
 
-const STORAGE_KEY = 'ai_fde_user';
+const TOKEN_KEY = 'ai_fde_token';
+const USER_KEY = 'ai_fde_user';
+
+export function getToken(): string {
+  return localStorage.getItem(TOKEN_KEY) || '';
+}
 
 function loadUser(): User | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(USER_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-function saveUser(user: User | null) {
-  if (user) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
+function saveSession(token: string, user: User | null) {
+  if (token && user) {
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(USER_KEY, JSON.stringify(user));
   } else {
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
   }
 }
 
+export function clearSession() {
+  saveSession('', null);
+}
+
 export function useAuth() {
-  const [user, setUser] = useState<User | null>(loadUser);
+  const [user, setUser] = useState<User | null>(() => (getToken() ? loadUser() : null));
   const [error, setError] = useState('');
 
   const loginMutation = trpc.auth.login.useMutation({
     onSuccess: (data) => {
-      if (data.user) {
+      if (data.token && data.user) {
+        saveSession(data.token, data.user);
         setUser(data.user);
-        saveUser(data.user);
         setError('');
       }
     },
-    onError: (err) => {
-      setError(err.message);
-    },
+    onError: (err) => setError(err.message),
   });
 
   const registerMutation = trpc.auth.register.useMutation({
-    onSuccess: () => {
-      setError('');
-    },
-    onError: (err) => {
-      setError(err.message);
-    },
+    onSuccess: () => setError(''),
+    onError: (err) => setError(err.message),
   });
 
   const login = useCallback(
@@ -71,12 +76,13 @@ export function useAuth() {
 
   const logout = useCallback(() => {
     setUser(null);
-    saveUser(null);
+    saveSession('', null);
+    window.location.hash = '#/login';
   }, []);
 
   return {
     user,
-    isLoggedIn: !!user,
+    isLoggedIn: !!user && !!getToken(),
     isAdmin: user?.role === 'admin',
     error,
     login,

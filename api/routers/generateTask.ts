@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { generateTasks } from "@db/schema";
 import { eq } from "drizzle-orm";
 
 export const generateTaskRouter = createRouter({
   // ── Create a new generate task ──────────────────
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         transcriptText: z.string(),
@@ -35,7 +35,7 @@ export const generateTaskRouter = createRouter({
     }),
 
   // ── Get task status ─────────────────────────────
-  status: publicQuery
+  status: protectedQuery
     .input(z.object({ taskId: z.number().int() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -63,7 +63,7 @@ export const generateTaskRouter = createRouter({
     }),
 
   // ── Update task progress ────────────────────────
-  updateProgress: publicQuery
+  updateProgress: protectedQuery
     .input(
       z.object({
         taskId: z.number().int(),
@@ -100,7 +100,7 @@ export const generateTaskRouter = createRouter({
     }),
 
   // ── Delete task ─────────────────────────────────
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ taskId: z.number().int() }))
     .mutation(async ({ input }) => {
       const db = getDb();

@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { weeklyProgress } from "@db/schema";
 import { eq, and } from "drizzle-orm";
 
 export const weeklyProgressRouter = createRouter({
   // ── Get progress for a customer in a specific week ──
-  getByWeek: publicQuery
+  getByWeek: protectedQuery
     .input(
       z.object({
         customerId: z.number().int(),
@@ -29,7 +29,7 @@ export const weeklyProgressRouter = createRouter({
     }),
 
   // ── Get all progress for a week ─────────────────
-  listByWeek: publicQuery
+  listByWeek: protectedQuery
     .input(z.object({ weekStart: z.string() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -41,7 +41,7 @@ export const weeklyProgressRouter = createRouter({
     }),
 
   // ── Upsert (create or update) progress ──────────
-  upsert: publicQuery
+  upsert: protectedQuery
     .input(
       z.object({
         customerId: z.number().int(),
@@ -98,7 +98,7 @@ export const weeklyProgressRouter = createRouter({
     }),
 
   // ── Delete progress ─────────────────────────────
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input }) => {
       const db = getDb();

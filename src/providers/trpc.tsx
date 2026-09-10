@@ -34,6 +34,10 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
+      headers() {
+        const token = localStorage.getItem("ai_fde_token");
+        return token ? { Authorization: `Bearer ${token}` } : {};
+      },
       // Add a custom fetch that handles network errors gracefully
       fetch(input, init) {
         return globalThis.fetch(input, {

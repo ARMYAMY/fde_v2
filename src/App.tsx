@@ -10,6 +10,7 @@ import WeeklyReport from '@/pages/WeeklyReport';
 import TalkTracks from '@/pages/TalkTracks';
 import FaqCenter from '@/pages/FaqCenter';
 import Scenarios from '@/pages/Scenarios';
+import UserAdmin from '@/pages/UserAdmin';
 import GlobalSearch from '@/pages/GlobalSearch';
 import ProcessRecording from '@/pages/ProcessRecording';
 import StaffList from '@/pages/StaffList';
@@ -39,6 +40,7 @@ function App() {
         <Route path="/staff" element={<StaffList />} />
         <Route path="/staff/:staffId" element={<StaffDetail />} />
         <Route path="/settings" element={<ApiSettings />} />
+        <Route path="/user-admin" element={<UserAdmin />} />
       </Route>
     </Routes>
   );

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
   weeklyReports,
@@ -66,7 +66,7 @@ export interface AggregatedWeekData {
 
 export const weeklyReportRouter = createRouter({
   // ── Aggregate data for a given week ──────────────
-  aggregateData: publicQuery
+  aggregateData: protectedQuery
     .input(z.object({
       weekStart: z.string(),
       includeAll: z.boolean().optional(), // fallback: use all customers when scoped set is empty
@@ -76,7 +76,7 @@ export const weeklyReportRouter = createRouter({
     }),
 
   // ── Save generated report ────────────────────────
-  save: publicQuery
+  save: protectedQuery
     .input(z.object({
       weekStart: z.string(),
       title: z.string().optional(),
@@ -105,7 +105,7 @@ export const weeklyReportRouter = createRouter({
     }),
 
   // ── Get report by week ───────────────────────────
-  getByWeek: publicQuery
+  getByWeek: protectedQuery
     .input(z.object({ weekStart: z.string() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -118,7 +118,7 @@ export const weeklyReportRouter = createRouter({
     }),
 
   // ── Update report content (manual edits) ─────────
-  update: publicQuery
+  update: protectedQuery
     .input(z.object({
       id: z.number().int(),
       content: z.record(z.string(), z.unknown()),
@@ -136,7 +136,7 @@ export const weeklyReportRouter = createRouter({
     }),
 
   // ── Update single section (after regeneration) ──
-  updateSection: publicQuery
+  updateSection: protectedQuery
     .input(z.object({
       id: z.number().int(),
       sectionKey: z.string(),
@@ -172,7 +172,7 @@ export const weeklyReportRouter = createRouter({
     }),
 
   // ── Delete report ────────────────────────────────
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input }) => {
       const db = getDb();

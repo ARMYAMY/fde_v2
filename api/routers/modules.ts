@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
   pocScenarios,
@@ -16,7 +16,7 @@ import { eq } from "drizzle-orm";
 // ── POC Scenarios Router ────────────────────────────────
 
 export const pocScenarioRouter = createRouter({
-  list: publicQuery
+  list: protectedQuery
     .query(async () => {
       const db = getDb();
       return db
@@ -25,7 +25,7 @@ export const pocScenarioRouter = createRouter({
         .orderBy(pocScenarios.name);
     }),
 
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -36,7 +36,7 @@ export const pocScenarioRouter = createRouter({
         .orderBy(pocScenarios.name);
     }),
 
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -62,7 +62,7 @@ export const pocScenarioRouter = createRouter({
       return { id: Number(result.lastInsertRowid), success: true };
     }),
 
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -88,7 +88,7 @@ export const pocScenarioRouter = createRouter({
       return { success: true };
     }),
 
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -100,13 +100,13 @@ export const pocScenarioRouter = createRouter({
 // ── Pain Points Router ──────────────────────────────────
 
 export const painPointRouter = createRouter({
-  list: publicQuery
+  list: protectedQuery
     .query(async () => {
       const db = getDb();
       return db.select().from(painPoints).orderBy(painPoints.id);
     }),
 
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -117,7 +117,7 @@ export const painPointRouter = createRouter({
         .orderBy(painPoints.id);
     }),
 
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -141,7 +141,7 @@ export const painPointRouter = createRouter({
       return { success: true };
     }),
 
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -165,7 +165,7 @@ export const painPointRouter = createRouter({
       return { success: true };
     }),
 
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -177,13 +177,13 @@ export const painPointRouter = createRouter({
 // ── AI Opportunities Router ─────────────────────────────
 
 export const aiOpportunityRouter = createRouter({
-  list: publicQuery
+  list: protectedQuery
     .query(async () => {
       const db = getDb();
       return db.select().from(aiOpportunities).orderBy(aiOpportunities.priority);
     }),
 
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -194,7 +194,7 @@ export const aiOpportunityRouter = createRouter({
         .orderBy(aiOpportunities.priority);
     }),
 
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -220,7 +220,7 @@ export const aiOpportunityRouter = createRouter({
       return { success: true };
     }),
 
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -246,7 +246,7 @@ export const aiOpportunityRouter = createRouter({
       return { success: true };
     }),
 
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -258,13 +258,13 @@ export const aiOpportunityRouter = createRouter({
 // ── Talk Tracks Router ──────────────────────────────────
 
 export const talkTrackRouter = createRouter({
-  list: publicQuery
+  list: protectedQuery
     .query(async () => {
       const db = getDb();
       return db.select().from(talkTracks).orderBy(talkTracks.id);
     }),
 
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -275,7 +275,7 @@ export const talkTrackRouter = createRouter({
         .orderBy(talkTracks.id);
     }),
 
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -299,7 +299,7 @@ export const talkTrackRouter = createRouter({
       return { success: true };
     }),
 
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -323,7 +323,7 @@ export const talkTrackRouter = createRouter({
       return { success: true };
     }),
 
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -335,13 +335,13 @@ export const talkTrackRouter = createRouter({
 // ── FAQ Items Router ────────────────────────────────────
 
 export const faqItemRouter = createRouter({
-  list: publicQuery
+  list: protectedQuery
     .query(async () => {
       const db = getDb();
       return db.select().from(faqItems).orderBy(faqItems.id);
     }),
 
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -352,7 +352,7 @@ export const faqItemRouter = createRouter({
         .orderBy(faqItems.id);
     }),
 
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -374,7 +374,7 @@ export const faqItemRouter = createRouter({
       return { success: true };
     }),
 
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -397,7 +397,7 @@ export const faqItemRouter = createRouter({
       return { success: true };
     }),
 
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -409,13 +409,13 @@ export const faqItemRouter = createRouter({
 // ── Risk Items Router ───────────────────────────────────
 
 export const riskItemRouter = createRouter({
-  list: publicQuery
+  list: protectedQuery
     .query(async () => {
       const db = getDb();
       return db.select().from(riskItems).orderBy(riskItems.id);
     }),
 
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -426,7 +426,7 @@ export const riskItemRouter = createRouter({
         .orderBy(riskItems.id);
     }),
 
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -448,7 +448,7 @@ export const riskItemRouter = createRouter({
       return { success: true };
     }),
 
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -470,7 +470,7 @@ export const riskItemRouter = createRouter({
       return { success: true };
     }),
 
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -482,13 +482,13 @@ export const riskItemRouter = createRouter({
 // ── Stakeholders Router ─────────────────────────────────
 
 export const stakeholderRouter = createRouter({
-  list: publicQuery
+  list: protectedQuery
     .query(async () => {
       const db = getDb();
       return db.select().from(stakeholders).orderBy(stakeholders.id);
     }),
 
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -499,7 +499,7 @@ export const stakeholderRouter = createRouter({
         .orderBy(stakeholders.id);
     }),
 
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -525,7 +525,7 @@ export const stakeholderRouter = createRouter({
       return { success: true };
     }),
 
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -551,7 +551,7 @@ export const stakeholderRouter = createRouter({
       return { success: true };
     }),
 
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -563,13 +563,13 @@ export const stakeholderRouter = createRouter({
 // ── Open Questions Router ───────────────────────────────
 
 export const openQuestionRouter = createRouter({
-  list: publicQuery
+  list: protectedQuery
     .query(async () => {
       const db = getDb();
       return db.select().from(openQuestions).orderBy(openQuestions.id);
     }),
 
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -580,7 +580,7 @@ export const openQuestionRouter = createRouter({
         .orderBy(openQuestions.id);
     }),
 
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -596,7 +596,7 @@ export const openQuestionRouter = createRouter({
       return { success: true };
     }),
 
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -612,7 +612,7 @@ export const openQuestionRouter = createRouter({
       return { success: true };
     }),
 
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();

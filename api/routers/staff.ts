@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { fdeStaff, fdeStaffProjects, customers } from "@db/schema";
 import { eq, sql, like, and, or } from "drizzle-orm";
@@ -14,7 +14,7 @@ function computeWorkload(projectCount: number): { label: string; color: string }
 
 export const staffRouter = createRouter({
   // ── List staff (with workload calc + optional filters) ──
-  list: publicQuery
+  list: protectedQuery
     .input(
       z.object({
         role: z.string().optional(),
@@ -56,7 +56,7 @@ export const staffRouter = createRouter({
     }),
 
   // ── Get single staff with projects ────────────────────
-  getById: publicQuery
+  getById: protectedQuery
     .input(z.object({ id: z.number().int() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -104,7 +104,7 @@ export const staffRouter = createRouter({
     }),
 
   // ── Create staff ──────────────────────────────────────
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         name: z.string().min(1).max(50),
@@ -133,7 +133,7 @@ export const staffRouter = createRouter({
     }),
 
   // ── Update staff ──────────────────────────────────────
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number().int(),
@@ -166,7 +166,7 @@ export const staffRouter = createRouter({
     }),
 
   // ── Delete staff (check no projects first) ────────────
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -186,7 +186,7 @@ export const staffRouter = createRouter({
 
 export const staffProjectRouter = createRouter({
   // ── Assign project to staff ───────────────────────────
-  assign: publicQuery
+  assign: protectedQuery
     .input(
       z.object({
         staffId: z.number().int(),
@@ -226,7 +226,7 @@ export const staffProjectRouter = createRouter({
     }),
 
   // ── Update assignment ─────────────────────────────────
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number().int(),
@@ -251,7 +251,7 @@ export const staffProjectRouter = createRouter({
     }),
 
   // ── Remove assignment ─────────────────────────────────
-  remove: publicQuery
+  remove: protectedQuery
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -260,7 +260,7 @@ export const staffProjectRouter = createRouter({
     }),
 
   // ── List projects by staff ────────────────────────────
-  listByStaff: publicQuery
+  listByStaff: protectedQuery
     .input(z.object({ staffId: z.number().int() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -284,7 +284,7 @@ export const staffProjectRouter = createRouter({
     }),
 
   // ── List staff by customer ────────────────────────────
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
     .query(async ({ input }) => {
       const db = getDb();

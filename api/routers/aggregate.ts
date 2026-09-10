@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
   aiOpportunities,
@@ -20,7 +20,7 @@ import { eq, and, sql, isNotNull } from "drizzle-orm";
 
 export const aggregateRouter = createRouter({
   // ── All Scenarios (cross-customer) ──
-  listAllScenarios: publicQuery.query(async () => {
+  listAllScenarios: protectedQuery.query(async () => {
     const db = getDb();
     const results = await db
       .select({
@@ -42,7 +42,7 @@ export const aggregateRouter = createRouter({
     return results;
   }),
 
-  createScenario: publicQuery
+  createScenario: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -68,7 +68,7 @@ export const aggregateRouter = createRouter({
       return { success: true };
     }),
 
-  updateScenario: publicQuery
+  updateScenario: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -94,7 +94,7 @@ export const aggregateRouter = createRouter({
       return { success: true };
     }),
 
-  deleteScenario: publicQuery
+  deleteScenario: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -103,7 +103,7 @@ export const aggregateRouter = createRouter({
     }),
 
   // ── All Talk Tracks (cross-customer) ──
-  listAllTalkTracks: publicQuery.query(async () => {
+  listAllTalkTracks: protectedQuery.query(async () => {
     const db = getDb();
     const results = await db
       .select({
@@ -123,7 +123,7 @@ export const aggregateRouter = createRouter({
     return results;
   }),
 
-  createTalkTrack: publicQuery
+  createTalkTrack: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -147,7 +147,7 @@ export const aggregateRouter = createRouter({
       return { success: true };
     }),
 
-  updateTalkTrack: publicQuery
+  updateTalkTrack: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -171,7 +171,7 @@ export const aggregateRouter = createRouter({
       return { success: true };
     }),
 
-  deleteTalkTrack: publicQuery
+  deleteTalkTrack: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -180,7 +180,7 @@ export const aggregateRouter = createRouter({
     }),
 
   // ── All FAQ Items (cross-customer) ──
-  listAllFaqItems: publicQuery.query(async () => {
+  listAllFaqItems: protectedQuery.query(async () => {
     const db = getDb();
     const results = await db
       .select({
@@ -199,7 +199,7 @@ export const aggregateRouter = createRouter({
     return results;
   }),
 
-  createFaqItem: publicQuery
+  createFaqItem: protectedQuery
     .input(
       z.object({
         customerId: z.number(),
@@ -221,7 +221,7 @@ export const aggregateRouter = createRouter({
       return { success: true };
     }),
 
-  updateFaqItem: publicQuery
+  updateFaqItem: protectedQuery
     .input(
       z.object({
         id: z.number(),
@@ -244,7 +244,7 @@ export const aggregateRouter = createRouter({
       return { success: true };
     }),
 
-  deleteFaqItem: publicQuery
+  deleteFaqItem: protectedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -253,7 +253,7 @@ export const aggregateRouter = createRouter({
     }),
 
   // ── Active project progress (for Dashboard) ──
-  listActiveProjectProgress: publicQuery
+  listActiveProjectProgress: protectedQuery
     .input(z.object({ weekStart: z.string().optional() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -424,7 +424,7 @@ export const aggregateRouter = createRouter({
     }),
 
   // ── Global search across customers and modules ──
-  globalSearch: publicQuery
+  globalSearch: protectedQuery
     .input(z.object({ query: z.string().min(1).max(200) }))
     .query(async ({ input }) => {
       const db = getDb();

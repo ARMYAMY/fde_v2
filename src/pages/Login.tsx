@@ -9,6 +9,7 @@ export default function Login() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [registerDone, setRegisterDone] = useState(false);
   const { login, register, error, isLoading } = useAuth();
   const navigate = useNavigate();
 
@@ -22,9 +23,7 @@ export default function Login() {
         navigate('/customers');
       } else {
         await register(username.trim(), password.trim(), displayName.trim() || undefined);
-        // Auto login after register
-        await login(username.trim(), password.trim());
-        navigate('/customers');
+        setRegisterDone(true);
       }
     } catch {
       // Error is handled by the hook
@@ -136,12 +135,19 @@ export default function Login() {
                 </div>
               )}
 
+              {registerDone && mode === 'register' && (
+                <div className="p-3 bg-green-50 rounded-lg border border-green-200">
+                  <p className="text-xs text-green-700 font-medium">注册成功！</p>
+                  <p className="text-xs text-green-600 mt-1">账号已提交，待管理员审批通过后即可登录。</p>
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={isLoading}
                 className="w-full py-2.5 bg-[#3b82f6] text-white text-sm font-medium rounded-lg hover:bg-[#2563eb] transition-colors disabled:opacity-50"
               >
-                {isLoading ? '处理中...' : mode === 'login' ? '登录' : '注册并登录'}
+                {isLoading ? '处理中...' : mode === 'login' ? '登录' : '提交注册'}
               </button>
             </form>
           </CardContent>

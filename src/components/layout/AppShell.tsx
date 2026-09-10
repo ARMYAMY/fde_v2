@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router';
 import {
   LayoutDashboard,
@@ -19,6 +19,7 @@ import {
   Loader2,
   BarChart3,
   UserCircle,
+  ShieldCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
@@ -37,11 +38,28 @@ const navItems = [
   { path: '/settings', label: 'API设置', icon: Settings },
 ];
 
+const adminNavItem = { path: '/user-admin', label: '用户管理', icon: ShieldCheck };
+
 export default function AppShell() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, isLoggedIn, logout } = useAuth();
+  const { user, isLoggedIn, isAdmin, logout } = useAuth();
+
+  // 登录守卫：未登录一律跳登录页
+  useEffect(() => {
+    if (!isLoggedIn) {
+      navigate('/login', { replace: true });
+    }
+  }, [isLoggedIn, navigate]);
+
+  // 管理员：轮询待审批数量（角标）
+  const pendingCountQuery = trpc.userAdmin.pendingCount.useQuery(undefined, {
+    enabled: isAdmin,
+    refetchInterval: 30000,
+    retry: false,
+  });
+  const pendingCount = pendingCountQuery.data?.count ?? 0;
 
   // Fetch customers for quick access sidebar
   const customersQuery = trpc.customer.list.useQuery(undefined, {
@@ -110,6 +128,30 @@ export default function AppShell() {
               {isActive(item.path) && <ChevronRight className="w-3.5 h-3.5 ml-auto" />}
             </NavLink>
           ))}
+
+          {isAdmin && (
+            <NavLink
+              to={adminNavItem.path}
+              onClick={() => setSidebarOpen(false)}
+              className={cn(
+                'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors',
+                isActive(adminNavItem.path)
+                  ? 'bg-[#3b82f6]/20 text-[#60a5fa] font-medium'
+                  : 'text-white/60 hover:text-white hover:bg-white/5'
+              )}
+            >
+              <ShieldCheck className="w-4.5 h-4.5 flex-shrink-0" />
+              <span>{adminNavItem.label}</span>
+              {pendingCount > 0 && (
+                <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-medium flex items-center justify-center">
+                  {pendingCount}
+                </span>
+              )}
+              {pendingCount === 0 && isActive(adminNavItem.path) && (
+                <ChevronRight className="w-3.5 h-3.5 ml-auto" />
+              )}
+            </NavLink>
+          )}
 
           <div className="pt-4 mt-4 border-t border-white/10">
             <p className="px-3 text-[10px] text-white/30 uppercase tracking-wider mb-2">

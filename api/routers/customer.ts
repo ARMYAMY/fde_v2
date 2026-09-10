@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
   customers,
@@ -20,7 +20,7 @@ import { eq, isNull } from "drizzle-orm";
 
 export const customerRouter = createRouter({
   // ── List all customers ────────────────────────────
-  list: publicQuery.query(async () => {
+  list: protectedQuery.query(async () => {
     const db = getDb();
     return db
       .select({
@@ -44,7 +44,7 @@ export const customerRouter = createRouter({
   }),
 
   // ── Get single customer by slug ─────────────────
-  getBySlug: publicQuery
+  getBySlug: protectedQuery
     .input(z.object({ slug: z.string() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -57,7 +57,7 @@ export const customerRouter = createRouter({
     }),
 
   // ── List all visits by customer name ────────────
-  listByName: publicQuery
+  listByName: protectedQuery
     .input(z.object({ name: z.string() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -69,7 +69,7 @@ export const customerRouter = createRouter({
     }),
 
   // ── Create customer ─────────────────────────────
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         slug: z.string().min(1).max(100),
@@ -103,7 +103,7 @@ export const customerRouter = createRouter({
     }),
 
   // ── Update customer stage ───────────────────────
-  updateStage: publicQuery
+  updateStage: protectedQuery
     .input(
       z.object({
         customerId: z.number().int(),
@@ -150,7 +150,7 @@ export const customerRouter = createRouter({
     }),
 
   // ── Get stage history for a customer ────────────
-  stageHistory: publicQuery
+  stageHistory: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -163,7 +163,7 @@ export const customerRouter = createRouter({
     }),
 
   // ── Update customer ─────────────────────────────
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         slug: z.string(),
@@ -186,7 +186,7 @@ export const customerRouter = createRouter({
     }),
 
   // ── Delete customer (cascades to all related tables in one transaction) ──
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ slug: z.string() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -232,7 +232,7 @@ export const customerRouter = createRouter({
     }),
 
   // ── Create customer from knowledge pack ─────────
-  createFromPack: publicQuery
+  createFromPack: protectedQuery
     .input(
       z.object({
         slug: z.string().min(1).max(200),

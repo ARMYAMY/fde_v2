@@ -1,5 +1,6 @@
 import { createRouter, publicQuery } from "./middleware";
 import { authRouter } from "./routers/auth";
+import { userAdminRouter } from "./routers/userAdmin";
 import { customerRouter } from "./routers/customer";
 import {
   pocScenarioRouter,
@@ -22,6 +23,7 @@ import { weeklyReportRouter } from "./routers/weeklyReport";
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
   auth: authRouter,
+  userAdmin: userAdminRouter,
   customer: customerRouter,
   pocScenario: pocScenarioRouter,
   painPoint: painPointRouter,

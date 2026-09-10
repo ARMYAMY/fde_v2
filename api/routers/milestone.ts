@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { milestones } from "@db/schema";
 import { eq, desc } from "drizzle-orm";
 
 export const milestoneRouter = createRouter({
   // ── List milestones for a customer ──────────────
-  listByCustomer: publicQuery
+  listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
     .query(async ({ input }) => {
       const db = getDb();
@@ -18,7 +18,7 @@ export const milestoneRouter = createRouter({
     }),
 
   // ── Create milestone ────────────────────────────
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         customerId: z.number().int(),
@@ -44,7 +44,7 @@ export const milestoneRouter = createRouter({
     }),
 
   // ── Update milestone ────────────────────────────
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number().int(),
@@ -69,7 +69,7 @@ export const milestoneRouter = createRouter({
     }),
 
   // ── Toggle milestone status (upcoming <-> done) ─
-  toggleStatus: publicQuery
+  toggleStatus: protectedQuery
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -93,7 +93,7 @@ export const milestoneRouter = createRouter({
     }),
 
   // ── Delete milestone ────────────────────────────
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input }) => {
       const db = getDb();

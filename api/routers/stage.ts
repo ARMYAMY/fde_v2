@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { createRouter, publicQuery } from "../middleware";
+import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { stages, customers } from "@db/schema";
 import { eq, sql } from "drizzle-orm";
 
 export const stageRouter = createRouter({
   // ── List all stages (ordered) ───────────────────
-  list: publicQuery.query(async () => {
+  list: protectedQuery.query(async () => {
     const db = getDb();
     return db
       .select()
@@ -15,7 +15,7 @@ export const stageRouter = createRouter({
   }),
 
   // ── Create stage ────────────────────────────────
-  create: publicQuery
+  create: protectedQuery
     .input(
       z.object({
         name: z.string().min(1).max(50),
@@ -43,7 +43,7 @@ export const stageRouter = createRouter({
     }),
 
   // ── Update stage ────────────────────────────────
-  update: publicQuery
+  update: protectedQuery
     .input(
       z.object({
         id: z.number().int(),
@@ -71,7 +71,7 @@ export const stageRouter = createRouter({
     }),
 
   // ── Delete stage (only if no customers) ─────────
-  delete: publicQuery
+  delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -88,7 +88,7 @@ export const stageRouter = createRouter({
     }),
 
   // ── Reorder stages ──────────────────────────────
-  reorder: publicQuery
+  reorder: protectedQuery
     .input(z.array(z.object({
       id: z.number().int(),
       order: z.number().int(),
@@ -102,7 +102,7 @@ export const stageRouter = createRouter({
     }),
 
   // ── Get stage funnel stats ──────────────────────
-  funnelStats: publicQuery.query(async () => {
+  funnelStats: protectedQuery.query(async () => {
     const db = getDb();
     const allStages = await db.select().from(stages).orderBy(stages.order);
     const stats = [];
