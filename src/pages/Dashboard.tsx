@@ -158,7 +158,7 @@ export default function Dashboard() {
         </div>
         <Link
           to="/search"
-          className="inline-flex items-center gap-2 px-4 py-2 bg-[#3b82f6] text-white text-sm rounded-lg hover:bg-[#2563eb] transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d11420] transition-colors"
         >
           <Search className="w-4 h-4" />
           全局搜索
@@ -170,8 +170,8 @@ export default function Dashboard() {
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center">
-                <Users className="w-5 h-5 text-blue-600" />
+              <div className="w-10 h-10 bg-[#ed1c24]/10 rounded-lg flex items-center justify-center">
+                <Users className="w-5 h-5 text-[#ed1c24]" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{customerCount}</p>
@@ -428,7 +428,7 @@ export default function Dashboard() {
               <Link
                 key={c.id}
                 to={`/customers/${c.name}`}
-                className="group p-4 rounded-lg border border-[#e5e5e0] hover:border-[#3b82f6] hover:shadow-md transition-all"
+                className="group p-4 rounded-lg border border-[#e5e5e0] hover:border-[#ed1c24] hover:shadow-md transition-all"
               >
                 <div className="flex items-start justify-between mb-2">
                   <div>
@@ -445,7 +445,7 @@ export default function Dashboard() {
                     ? ((c.data as Record<string, unknown>).priority_poc_scenarios as Array<Record<string, string>>)
                         .slice(0, 2)
                         .map((s, i) => (
-                          <span key={i} className="px-2 py-0.5 bg-blue-50 text-blue-600 text-[10px] rounded-full">
+                          <span key={i} className="px-2 py-0.5 bg-[#ed1c24]/10 text-[#ed1c24] text-[10px] rounded-full">
                             {s.name || '未命名'}
                           </span>
                         ))
@@ -611,7 +611,7 @@ function ProjectCard({
     : null;
 
   return (
-    <div className="group relative block p-3 rounded-lg border border-[#e5e5e0] bg-white hover:border-[#3b82f6] hover:shadow-md transition-all">
+    <div className="group relative block p-3 rounded-lg border border-[#e5e5e0] bg-white hover:border-[#ed1c24] hover:shadow-md transition-all">
       <Link to={`/customers/${project.customerName}`} className="block">
         {/* Header */}
         <div className="flex items-start justify-between mb-1.5">
@@ -622,7 +622,7 @@ function ProjectCard({
             <div className="flex items-center gap-1.5 mt-1 flex-wrap">
               {project.hasWeeklyProgress && (
                 <span
-                  className="w-2 h-2 rounded-full bg-[#3b82f6] flex-shrink-0"
+                  className="w-2 h-2 rounded-full bg-[#ed1c24] flex-shrink-0"
                   title={`本周（${weekStart} 起）有进展记录`}
                 />
               )}
@@ -678,7 +678,7 @@ function ProjectCard({
             if (val === '') return;
             onAssignStage(project.customerId, parseInt(val));
           }}
-          className="w-full px-2 py-1 text-[11px] text-[#6b7280] bg-[#fafafa] border border-[#e5e5e0] rounded focus:outline-none focus:ring-1 focus:ring-[#3b82f6] cursor-pointer"
+          className="w-full px-2 py-1 text-[11px] text-[#6b7280] bg-[#fafafa] border border-[#e5e5e0] rounded focus:outline-none focus:ring-1 focus:ring-[#ed1c24] cursor-pointer"
         >
           <option value="" disabled>
             {project.stageId ? '变更阶段...' : '设置阶段...'}

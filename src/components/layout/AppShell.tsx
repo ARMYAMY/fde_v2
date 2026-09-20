@@ -9,7 +9,6 @@ import {
   Search,
   Menu,
   X,
-  Shield,
   ChevronRight,
   Briefcase,
   Mic,
@@ -74,7 +73,7 @@ export default function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f5f0] flex">
+    <div className="min-h-screen bg-[#f5f6fa] flex">
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div
@@ -86,23 +85,21 @@ export default function AppShell() {
       {/* Sidebar */}
       <aside
         className={cn(
-          'fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-[#1a2332] text-white flex flex-col transition-transform duration-200 ease-in-out',
+          'fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white text-slate-700 border-r border-slate-200 flex flex-col transition-transform duration-200 ease-in-out',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         )}
       >
         {/* Logo */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-[#3b82f6] rounded-lg flex items-center justify-center">
-              <Shield className="w-4 h-4 text-white" />
-            </div>
+            <img src="/logo.png" alt="神州鲲泰" className="h-8 w-auto object-contain" />
             <div>
-              <h1 className="text-sm font-bold tracking-wide">AI FDE</h1>
-              <p className="text-[10px] text-white/50">客户培训作战台</p>
+              <h1 className="text-sm font-bold tracking-wide text-slate-800">AI FDE</h1>
+              <p className="text-[10px] text-slate-400">客户培训作战台</p>
             </div>
           </div>
           <button
-            className="lg:hidden text-white/70 hover:text-white"
+            className="lg:hidden text-slate-400 hover:text-slate-600"
             onClick={() => setSidebarOpen(false)}
           >
             <X className="w-5 h-5" />
@@ -119,8 +116,8 @@ export default function AppShell() {
               className={cn(
                 'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors',
                 isActive(item.path)
-                  ? 'bg-[#3b82f6]/20 text-[#60a5fa] font-medium'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
+                  ? 'bg-[#ed1c24]/10 text-[#ed1c24] font-medium'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
               )}
             >
               <item.icon className="w-4.5 h-4.5 flex-shrink-0" />
@@ -136,8 +133,8 @@ export default function AppShell() {
               className={cn(
                 'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors',
                 isActive(adminNavItem.path)
-                  ? 'bg-[#3b82f6]/20 text-[#60a5fa] font-medium'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
+                  ? 'bg-[#ed1c24]/10 text-[#ed1c24] font-medium'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
               )}
             >
               <ShieldCheck className="w-4.5 h-4.5 flex-shrink-0" />
@@ -153,17 +150,17 @@ export default function AppShell() {
             </NavLink>
           )}
 
-          <div className="pt-4 mt-4 border-t border-white/10">
-            <p className="px-3 text-[10px] text-white/30 uppercase tracking-wider mb-2">
+          <div className="pt-4 mt-4 border-t border-slate-100">
+            <p className="px-3 text-[10px] text-slate-400 uppercase tracking-wider mb-2">
               客户快速访问
             </p>
             {customersQuery.isLoading ? (
-              <div className="px-3 py-2 flex items-center gap-2 text-white/30">
+              <div className="px-3 py-2 flex items-center gap-2 text-slate-400">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span className="text-xs">加载中...</span>
               </div>
             ) : customers.length === 0 ? (
-              <p className="px-3 text-xs text-white/20">暂无客户</p>
+              <p className="px-3 text-xs text-slate-400">暂无客户</p>
             ) : (
               // Deduplicate by name, show unique customer names only
               (() => {
@@ -181,8 +178,8 @@ export default function AppShell() {
                     className={cn(
                       'flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors',
                       location.pathname === `/customers/${c.name}`
-                        ? 'bg-[#3b82f6]/20 text-[#60a5fa]'
-                        : 'text-white/50 hover:text-white hover:bg-white/5'
+                        ? 'bg-[#ed1c24]/10 text-[#ed1c24]'
+                        : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
                     )}
                   >
                     <Briefcase className="w-4 h-4 flex-shrink-0" />
@@ -195,19 +192,19 @@ export default function AppShell() {
         </nav>
 
         {/* Footer */}
-        <div className="px-4 py-3 border-t border-white/10 space-y-2">
+        <div className="px-4 py-3 border-t border-slate-100 space-y-2">
           {isLoggedIn && user ? (
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 bg-[#3b82f6]/30 rounded-full flex items-center justify-center">
-                <User className="w-3.5 h-3.5 text-white/70" />
+              <div className="w-7 h-7 bg-[#ed1c24]/10 rounded-full flex items-center justify-center">
+                <User className="w-3.5 h-3.5 text-[#ed1c24]" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-xs text-white/80 truncate">{user.displayName || user.username}</p>
-                <p className="text-[10px] text-white/40">{user.role === 'admin' ? '管理员' : '成员'}</p>
+                <p className="text-xs text-slate-700 truncate">{user.displayName || user.username}</p>
+                <p className="text-[10px] text-slate-400">{user.role === 'admin' ? '管理员' : '成员'}</p>
               </div>
               <button
                 onClick={() => { logout(); navigate('/login'); }}
-                className="p-1.5 rounded hover:bg-white/10 text-white/40 hover:text-white/70 transition-colors"
+                className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
                 title="退出登录"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -216,29 +213,29 @@ export default function AppShell() {
           ) : (
             <button
               onClick={() => navigate('/login')}
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 text-white/70 text-xs hover:bg-white/20 hover:text-white transition-colors"
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 text-slate-500 text-xs hover:bg-slate-200 hover:text-slate-700 transition-colors"
             >
               <User className="w-3.5 h-3.5" />
               登录
             </button>
           )}
-          <p className="text-[10px] text-white/30">内部资料 请勿外传</p>
+          <p className="text-[10px] text-slate-400">内部资料 请勿外传</p>
         </div>
       </aside>
 
       {/* Main content */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar */}
-        <header className="sticky top-0 z-30 bg-[#f5f5f0]/80 backdrop-blur-sm border-b border-[#e5e5e0]">
+        <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-sm border-b border-slate-200">
           <div className="flex items-center gap-3 px-4 py-3">
             <button
-              className="lg:hidden p-1.5 rounded-lg hover:bg-black/5 text-[#1a2332]"
+              className="lg:hidden p-1.5 rounded-lg hover:bg-black/5 text-slate-700"
               onClick={() => setSidebarOpen(true)}
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex-1" />
-            <div className="text-xs text-[#6b7280]">
+            <div className="text-xs text-slate-500">
               {new Date().toLocaleDateString('zh-CN', {
                 year: 'numeric',
                 month: 'long',
