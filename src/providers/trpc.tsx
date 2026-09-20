@@ -39,10 +39,38 @@ const trpcClient = trpc.createClient({
         return token ? { Authorization: `Bearer ${token}` } : {};
       },
       // Add a custom fetch that handles network errors gracefully
+      // and force re-login when the token has expired (401)
       fetch(input, init) {
         return globalThis.fetch(input, {
           ...(init ?? {}),
           credentials: "include",
+        }).then((res) => {
+          // tRPC batch 响应整体可能是 200，需要检查响应体里的 UNAUTHORIZED
+          const handle401 = () => {
+            localStorage.removeItem("ai_fde_token");
+            localStorage.removeItem("ai_fde_user");
+            window.location.hash = "#/login";
+            window.location.reload();
+          };
+          if (res.status === 401) {
+            handle401();
+            return res;
+          }
+          if (res.ok) {
+            return res
+              .clone()
+              .json()
+              .then((body: any) => {
+                const arr = Array.isArray(body) ? body : [body];
+                const unauthorized = arr.some(
+                  (r: any) => r?.error?.data?.code === "UNAUTHORIZED"
+                );
+                if (unauthorized) handle401();
+                return res;
+              })
+              .catch(() => res);
+          }
+          return res;
         }).catch((err) => {
           // Return a mock 503 response instead of throwing
           console.warn("tRPC backend unavailable:", err.message);
