@@ -1,10 +1,10 @@
 import { trpc } from '@/providers/trpc';
 
-export function useMilestones(customerId?: number) {
+export function useMilestones(customerId?: number, customerGroupId?: number | null) {
   const utils = trpc.useUtils();
 
   const listByCustomer = trpc.milestone.listByCustomer.useQuery(
-    { customerId: customerId || 0 },
+    customerGroupId ? { customerGroupId } : { customerId: customerId || 0 },
     { enabled: !!customerId }
   );
 
@@ -32,5 +32,13 @@ export function useMilestones(customerId?: number) {
     },
   });
 
-  return { listByCustomer, create, update, toggleStatus, deleteMilestone };
+  const importTemplate = trpc.milestone.importTemplate.useMutation({
+    onSuccess: () => {
+      utils.milestone.listByCustomer.invalidate();
+      utils.actionItem.myStats.invalidate();
+      utils.actionItem.listMyTasks.invalidate();
+    },
+  });
+
+  return { listByCustomer, create, update, toggleStatus, deleteMilestone, importTemplate };
 }

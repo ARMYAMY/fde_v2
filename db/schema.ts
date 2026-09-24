@@ -58,6 +58,8 @@ export const customerGroups = sqliteTable("customer_groups", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(), // 展示名（可改，如客户改名）
   normalizedName: text("normalized_name").notNull().unique(), // 规范化名（去空格/大小写/全半角）
+  // UI 的当前主要业务状态标签；不是多商机/多项目实体模型。
+  primaryBusinessState: text("primary_business_state").notNull().default("opportunity"),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
@@ -199,6 +201,7 @@ export const stages = sqliteTable("stages", {
   order: integer("order").notNull().default(0),
   color: text("color").notNull().default("#94a3b8"),
   isDefault: integer("is_default").notNull().default(0),
+  stageType: text("stage_type").notNull().default("opportunity"), // opportunity / project
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
 
@@ -264,6 +267,7 @@ export const fdeStaffProjects = sqliteTable("fde_staff_projects", {
 export const milestones = sqliteTable("milestones", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   customerId: integer("customer_id").notNull(),
+  customerGroupId: integer("customer_group_id"),
   type: text("type").notNull().default("milestone"),
   title: text("title").notNull(),
   date: text("date").notNull(),
@@ -341,6 +345,20 @@ export const actionItems = sqliteTable("action_items", {
   evidenceEnd: integer("evidence_end"),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Business State History（商机/项目标签转换审计）──────────
+
+export const businessStateHistory = sqliteTable("business_state_history", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  customerGroupId: integer("customer_group_id").notNull(),
+  fromState: text("from_state").notNull(),
+  toState: text("to_state").notNull(),
+  fromStageId: integer("from_stage_id"),
+  toStageId: integer("to_stage_id"),
+  changedBy: integer("changed_by").notNull(),
+  note: text("note"),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
 
 // ── Customer Group Role Assignments（客户组角色到系统用户）──

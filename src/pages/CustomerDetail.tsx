@@ -247,7 +247,8 @@ export default function CustomerDetail() {
                     由 {customer.createdByName} 上传
                   </span>
                 )}
-                <StageBadge customerId={numericId || 0} stageId={customer?.stageId} />
+                {customer?.customerGroupId != null && <BusinessStateBadge groupId={customer.customerGroupId} />}
+                <StageBadge customerId={numericId || 0} groupId={customer?.customerGroupId} stageId={customer?.stageId} />
               </div>
               <p className="text-white/70 text-sm max-w-2xl">{oneMinuteBrief || summary || ''}</p>
             </div>
@@ -634,7 +635,7 @@ export default function CustomerDetail() {
 
         {/* Milestones */}
         <TabsContent value="milestones" className="space-y-4">
-          <CustomerMilestones customerId={numericId || 0} />
+          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} />
         </TabsContent>
       </Tabs>
     </div>
@@ -643,9 +644,42 @@ export default function CustomerDetail() {
 
 // ── Stage Badge Component ───────────────────────────
 
-function StageBadge({ customerId, stageId }: { customerId: number; stageId?: number | null }) {
+function BusinessStateBadge({ groupId }: { groupId: number }) {
+  const utils = trpc.useUtils();
+  const stateQuery = trpc.customerGroup.getBusinessState.useQuery({ groupId });
+  const mutation = trpc.customerGroup.setBusinessState.useMutation({
+    onSuccess: async () => {
+      await stateQuery.refetch();
+      await utils.customer.listByName.invalidate();
+      await utils.aggregate.listActiveProjectProgress.invalidate();
+      await utils.stage.funnelStats.invalidate();
+    },
+  });
+  const value = stateQuery.data?.primaryBusinessState ?? 'opportunity';
+  return (
+    <select
+      value={value}
+      disabled={mutation.isPending || stateQuery.isLoading}
+      onChange={(event) => mutation.mutate({
+        groupId,
+        primaryBusinessState: event.target.value as 'opportunity' | 'project',
+      })}
+      className="rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-xs text-white focus:outline-none"
+      title="当前主要业务状态标签；切换后阶段会重置到该类型的第一阶段"
+    >
+      <option value="opportunity" className="text-[#1a2332]">商机</option>
+      <option value="project" className="text-[#1a2332]">项目</option>
+    </select>
+  );
+}
+
+function StageBadge({ customerId, groupId, stageId }: { customerId: number; groupId?: number | null; stageId?: number | null }) {
   const { list } = useStages();
   const utils = trpc.useUtils();
+  const stateQuery = trpc.customerGroup.getBusinessState.useQuery(
+    { groupId: groupId ?? 0 },
+    { enabled: !!groupId },
+  );
   const updateStage = trpc.customer.updateStage.useMutation({
     onSuccess: () => {
       utils.customer.listByName.invalidate();
@@ -653,23 +687,35 @@ function StageBadge({ customerId, stageId }: { customerId: number; stageId?: num
       utils.stage.funnelStats.invalidate();
     },
   });
+  const updateGroupStage = trpc.customerGroup.setStage.useMutation({
+    onSuccess: () => {
+      utils.customer.listByName.invalidate();
+      utils.customer.list.invalidate();
+      utils.stage.funnelStats.invalidate();
+      utils.aggregate.listActiveProjectProgress.invalidate();
+      if (groupId) stateQuery.refetch();
+    },
+  });
   const [editing, setEditing] = useState(false);
 
   if (!customerId) return null;
 
-  const currentStage = list.data?.find(s => s.id === stageId);
-  const stages = list.data || [];
+  const effectiveStageId = stateQuery.data?.currentStageId ?? stageId;
+  const currentStage = list.data?.find(s => s.id === effectiveStageId);
+  const businessState = stateQuery.data?.primaryBusinessState;
+  const stages = (list.data || []).filter((stage) => !businessState || stage.stageType === businessState);
 
   if (editing) {
     return (
       <div className="flex items-center gap-2">
         <select
-          value={stageId || ''}
+          value={effectiveStageId || ''}
           onChange={(e) => {
             const val = e.target.value;
             if (val === '') return; // Don't save empty
             const newStageId = parseInt(val);
-            updateStage.mutate({ customerId, stageId: newStageId });
+            if (groupId) updateGroupStage.mutate({ groupId, stageId: newStageId });
+            else updateStage.mutate({ customerId, stageId: newStageId });
             setEditing(false);
           }}
           className="px-2 py-1 bg-white/10 text-white text-xs rounded border border-white/20 focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
@@ -921,8 +967,8 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
 
 // ── Customer Milestones Component ───────────────────
 
-function CustomerMilestones({ customerId }: { customerId: number }) {
-  const { listByCustomer, create, update, toggleStatus, deleteMilestone } = useMilestones(customerId);
+function CustomerMilestones({ customerId, customerGroupId }: { customerId: number; customerGroupId?: number | null }) {
+  const { listByCustomer, create, toggleStatus, deleteMilestone, importTemplate } = useMilestones(customerId, customerGroupId);
   const [isAdding, setIsAdding] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editDate, setEditDate] = useState('');
@@ -933,6 +979,7 @@ function CustomerMilestones({ customerId }: { customerId: number }) {
     if (!editTitle.trim() || !editDate) return;
     create.mutate({
       customerId,
+      customerGroupId: customerGroupId ?? undefined,
       title: editTitle.trim(),
       date: editDate,
       type: editType,
@@ -971,7 +1018,19 @@ function CustomerMilestones({ customerId }: { customerId: number }) {
   return (
     <div className="space-y-4">
       {/* Add button */}
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        <button
+          onClick={() => {
+            const today = new Date();
+            const startDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+            importTemplate.mutate({ customerId, customerGroupId: customerGroupId ?? undefined, template: 'poc_standard', startDate });
+          }}
+          disabled={importTemplate.isPending}
+          className="flex items-center gap-2 px-4 py-2 bg-white border border-[#e5e5e0] text-[#374151] text-sm rounded-lg hover:bg-[#f8fafc] disabled:opacity-50"
+        >
+          <Flag className="w-4 h-4" />
+          导入 POC 标准流程
+        </button>
         <button
           onClick={() => {
             setIsAdding(!isAdding);
@@ -1055,7 +1114,7 @@ function CustomerMilestones({ customerId }: { customerId: number }) {
           <h3 className="text-sm font-semibold text-[#1a2332] mb-3">待完成 ({upcoming.length})</h3>
           <div className="space-y-2">
             {upcoming.map(m => (
-              <div key={m.id} className="bg-white p-4 rounded-xl border border-[#e5e5e0] flex items-center gap-4">
+              <div key={m.id} className={`bg-white p-4 rounded-xl border flex items-center gap-4 ${m.status === 'overdue' ? 'border-red-300 bg-red-50/40' : 'border-[#e5e5e0]'}`}>
                 <button
                   onClick={() => toggleStatus.mutate({ id: m.id! })}
                   className="flex-shrink-0 text-[#d1d5db] hover:text-[#22c55e] transition-colors"
@@ -1068,6 +1127,8 @@ function CustomerMilestones({ customerId }: { customerId: number }) {
                     {typeIcon(m.type)}
                     <span className="text-sm font-medium text-[#1a2332]">{m.title}</span>
                     <span className="px-1.5 py-0.5 bg-[#f5f5f0] text-[#6b7280] text-[10px] rounded">{typeLabel(m.type)}</span>
+                    {m.status === 'overdue' && <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[10px] rounded">已逾期</span>}
+                    {m.status === 'in_progress' && <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] rounded">进行中</span>}
                   </div>
                   <div className="flex items-center gap-3 mt-1">
                     <span className="text-xs text-[#6b7280]">{m.date}</span>

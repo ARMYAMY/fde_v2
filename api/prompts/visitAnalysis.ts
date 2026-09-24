@@ -16,6 +16,7 @@ const SUMMARY_SYSTEM = `你是一名资深售前顾问助手，负责从客户�
 7. 对每条承诺给出建议负责角色、优先级和一句话理由；这些只是建议，系统不会自动指派
 8. 角色规则：商务/报价/合同→sales，测试/部署/接口→technical，协调/排期/验收→project_manager，客户内部审批→customer_owner
 9. 优先级规则：签约/付款/明确截止→high，测试/部署/方案→medium，其他→normal
+10. 提取 opportunitySignals 商机事实信号。每个 true 或非空值都必须有原文证据；不确定时填 false/null，不得猜测
 
 JSON 结构：
 {
@@ -27,7 +28,19 @@ JSON 结构：
     "byUs": [{"content": "string", "dueDate": "YYYY-MM-DD 或 null", "evidence": {"quote": "string"}, "suggestedRole": "sales|technical|project_manager|customer_owner", "suggestedPriority": "high|medium|normal", "suggestionReason": "string", "existingItemId": number|null}]
   },
   "riskSignals": [{"content": "string", "evidence": {"quote": "string"}}],
-  "stageSuggestion": "string"
+  "stageSuggestion": "string",
+  "opportunitySignals": {
+    "budgetConfirmed": true|false,
+    "budgetEvidence": "原文或 null",
+    "decisionMakerInvolved": true|false,
+    "decisionMakerName": "姓名或 null",
+    "decisionMakerEvidence": "原文或 null",
+    "pilotActive": true|false,
+    "pilotEvidence": "原文或 null",
+    "purchaseTimeline": "明确采购时间或 null",
+    "purchaseTimelineEvidence": "原文或 null",
+    "nextAction": "只基于上述事实的一句话建议"
+  }
 }`;
 
 export function buildSummaryPrompt(params: {

@@ -1,9 +1,15 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
-import { customerGroups, customers } from "@db/schema";
+import {
+  businessStateHistory,
+  customerGroups,
+  customers,
+  customerStageHistory,
+  stages,
+} from "@db/schema";
 
 /** 与迁移脚本一致的客户名规范化 */
 function normalizeName(name: string): string {
@@ -107,5 +113,171 @@ export const customerGroupRouter = createRouter({
         .from(customers)
         .where(eq(customers.customerGroupId, input.groupId))
         .orderBy(desc(customers.visitAt), desc(customers.id));
+    }),
+
+  getBusinessState: protectedQuery
+    .input(z.object({ groupId: z.number().int() }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const groups = await db
+        .select()
+        .from(customerGroups)
+        .where(eq(customerGroups.id, input.groupId))
+        .limit(1);
+      if (!groups[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
+      const visits = await db
+        .select({ id: customers.id, stageId: customers.stageId })
+        .from(customers)
+        .where(eq(customers.customerGroupId, input.groupId))
+        .orderBy(desc(customers.visitAt), desc(customers.id))
+        .limit(1);
+      const history = await db
+        .select()
+        .from(businessStateHistory)
+        .where(eq(businessStateHistory.customerGroupId, input.groupId))
+        .orderBy(desc(businessStateHistory.createdAt))
+        .limit(20);
+      return { ...groups[0], currentStageId: visits[0]?.stageId ?? null, history };
+    }),
+
+  setStage: protectedQuery
+    .input(z.object({ groupId: z.number().int(), stageId: z.number().int(), note: z.string().max(500).optional() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = getDb();
+      const group = await db.select().from(customerGroups).where(eq(customerGroups.id, input.groupId)).limit(1);
+      const stage = await db.select().from(stages).where(eq(stages.id, input.stageId)).limit(1);
+      if (!group[0] || !stage[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组或阶段不存在" });
+      if (stage[0].stageType !== group[0].primaryBusinessState) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "阶段类型与客户当前主要业务状态不匹配" });
+      }
+      const latest = await db
+        .select({ id: customers.id, stageId: customers.stageId })
+        .from(customers)
+        .where(eq(customers.customerGroupId, input.groupId))
+        .orderBy(desc(customers.visitAt), desc(customers.id))
+        .limit(1);
+      if (!latest[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组暂无拜访记录" });
+      if (latest[0].stageId === input.stageId) return { success: true, changed: false };
+      db.transaction((tx) => {
+        tx.update(customers)
+          .set({ stageId: input.stageId, updatedAt: new Date() })
+          .where(eq(customers.id, latest[0].id))
+          .run();
+        tx.insert(customerStageHistory).values({
+          customerId: latest[0].id,
+          fromStageId: latest[0].stageId,
+          toStageId: input.stageId,
+          changedBy: ctx.user.id,
+          note: input.note ?? null,
+        }).run();
+      });
+      return { success: true, changed: true };
+    }),
+
+  setBusinessState: protectedQuery
+    .input(z.object({
+      groupId: z.number().int(),
+      primaryBusinessState: z.enum(["opportunity", "project"]),
+      note: z.string().max(500).optional(),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      const db = getDb();
+      const group = await db.select().from(customerGroups).where(eq(customerGroups.id, input.groupId)).limit(1);
+      if (!group[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
+      if (group[0].primaryBusinessState === input.primaryBusinessState) {
+        return { success: true, changed: false, stageId: null };
+      }
+      const targetStages = await db
+        .select()
+        .from(stages)
+        .where(eq(stages.stageType, input.primaryBusinessState))
+        .orderBy(asc(stages.order));
+      if (!targetStages[0]) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "目标类型尚未配置阶段" });
+      const latest = await db
+        .select({ id: customers.id, stageId: customers.stageId })
+        .from(customers)
+        .where(eq(customers.customerGroupId, input.groupId))
+        .orderBy(desc(customers.visitAt), desc(customers.id))
+        .limit(1);
+      db.transaction((tx) => {
+        tx.update(customerGroups)
+          .set({ primaryBusinessState: input.primaryBusinessState, updatedAt: new Date() })
+          .where(eq(customerGroups.id, input.groupId))
+          .run();
+        if (latest[0]) {
+          tx.update(customers)
+            .set({ stageId: targetStages[0].id, updatedAt: new Date() })
+            .where(eq(customers.id, latest[0].id))
+            .run();
+        }
+        tx.insert(businessStateHistory).values({
+          customerGroupId: input.groupId,
+          fromState: group[0].primaryBusinessState,
+          toState: input.primaryBusinessState,
+          fromStageId: latest[0]?.stageId ?? null,
+          toStageId: targetStages[0].id,
+          changedBy: ctx.user.id,
+          note: input.note ?? null,
+        }).run();
+        if (latest[0]) {
+          tx.insert(customerStageHistory).values({
+            customerId: latest[0].id,
+            fromStageId: latest[0].stageId,
+            toStageId: targetStages[0].id,
+            changedBy: ctx.user.id,
+            note: input.note ?? `切换为${input.primaryBusinessState === "project" ? "项目" : "商机"}`,
+          }).run();
+        }
+      });
+      return { success: true, changed: true, stageId: targetStages[0].id };
+    }),
+
+  convertToProject: protectedQuery
+    .input(z.object({ groupId: z.number().int(), note: z.string().max(500).optional() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = getDb();
+      const group = await db.select().from(customerGroups).where(eq(customerGroups.id, input.groupId)).limit(1);
+      if (!group[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
+      if (group[0].primaryBusinessState === "project") return { success: true, changed: false };
+      const startStage = await db
+        .select()
+        .from(stages)
+        .where(eq(stages.stageType, "project"))
+        .orderBy(asc(stages.order))
+        .limit(1);
+      if (!startStage[0]) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "项目阶段尚未初始化" });
+      const latest = await db
+        .select({ id: customers.id, stageId: customers.stageId })
+        .from(customers)
+        .where(eq(customers.customerGroupId, input.groupId))
+        .orderBy(desc(customers.visitAt), desc(customers.id))
+        .limit(1);
+      db.transaction((tx) => {
+        tx.update(customerGroups).set({ primaryBusinessState: "project", updatedAt: new Date() })
+          .where(eq(customerGroups.id, input.groupId)).run();
+        if (latest[0]) {
+          tx.update(customers).set({ stageId: startStage[0].id, updatedAt: new Date() })
+            .where(eq(customers.id, latest[0].id)).run();
+        }
+        tx.insert(businessStateHistory).values({
+          customerGroupId: input.groupId,
+          fromState: group[0].primaryBusinessState,
+          toState: "project",
+          fromStageId: latest[0]?.stageId ?? null,
+          toStageId: startStage[0].id,
+          changedBy: ctx.user.id,
+          note: input.note ?? "商机赢单转项目",
+        }).run();
+        if (latest[0]) {
+          tx.insert(customerStageHistory).values({
+            customerId: latest[0].id,
+            fromStageId: latest[0].stageId,
+            toStageId: startStage[0].id,
+            changedBy: ctx.user.id,
+            note: input.note ?? "商机赢单转项目",
+          }).run();
+        }
+      });
+      return { success: true, changed: true, stageId: startStage[0].id };
     }),
 });

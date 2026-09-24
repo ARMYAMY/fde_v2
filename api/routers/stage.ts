@@ -1,17 +1,20 @@
 import { z } from "zod";
 import { createRouter, protectedQuery } from "../middleware";
-import { getDb } from "../queries/connection";
+import { getDb, getSqliteClient } from "../queries/connection";
 import { stages, customers } from "@db/schema";
 import { eq, sql } from "drizzle-orm";
 
 export const stageRouter = createRouter({
   // ── List all stages (ordered) ───────────────────
-  list: protectedQuery.query(async () => {
+  list: protectedQuery
+    .input(z.object({ stageType: z.enum(["opportunity", "project"]).optional() }).optional())
+    .query(async ({ input }) => {
     const db = getDb();
-    return db
+    const rows = await db
       .select()
       .from(stages)
       .orderBy(stages.order);
+    return input?.stageType ? rows.filter((stage) => stage.stageType === input.stageType) : rows;
   }),
 
   // ── Create stage ────────────────────────────────
@@ -22,6 +25,7 @@ export const stageRouter = createRouter({
         order: z.number().int(),
         color: z.string().max(20).default("#94a3b8"),
         isDefault: z.boolean().default(false),
+        stageType: z.enum(["opportunity", "project"]).default("opportunity"),
       })
     )
     .mutation(async ({ input }) => {
@@ -37,6 +41,7 @@ export const stageRouter = createRouter({
         order: input.order,
         color: input.color,
         isDefault: input.isDefault ? 1 : 0,
+        stageType: input.stageType,
       }).returning({ id: stages.id });
 
       return { success: true, id: result[0].id };
@@ -51,6 +56,7 @@ export const stageRouter = createRouter({
         order: z.number().int().optional(),
         color: z.string().max(20).optional(),
         isDefault: z.boolean().optional(),
+        stageType: z.enum(["opportunity", "project"]).optional(),
       })
     )
     .mutation(async ({ input }) => {
@@ -66,6 +72,7 @@ export const stageRouter = createRouter({
         }
         updateData.isDefault = updates.isDefault ? 1 : 0;
       }
+      if (updates.stageType !== undefined) updateData.stageType = updates.stageType;
       await db.update(stages).set(updateData).where(eq(stages.id, id));
       return { success: true };
     }),
@@ -102,23 +109,37 @@ export const stageRouter = createRouter({
     }),
 
   // ── Get stage funnel stats ──────────────────────
-  funnelStats: protectedQuery.query(async () => {
-    const db = getDb();
-    const allStages = await db.select().from(stages).orderBy(stages.order);
-    const stats = [];
-    for (const stage of allStages) {
-      const count = await db
-        .select({ count: sql<number>`count(*)` })
-        .from(customers)
-        .where(eq(customers.stageId, stage.id));
-      stats.push({
-        stageId: stage.id,
-        stageName: stage.name,
-        stageColor: stage.color,
-        order: stage.order,
-        customerCount: count[0].count,
-      });
-    }
-    return stats;
-  }),
+  funnelStats: protectedQuery
+    .input(z.object({ stageType: z.enum(["opportunity", "project"]).optional() }).optional())
+    .query(({ input }) => {
+      const sqlite = getSqliteClient();
+      const where = input?.stageType ? "WHERE s.stage_type = ?" : "";
+      const params = input?.stageType ? [input.stageType] : [];
+      return sqlite.prepare(`
+        WITH latest AS (
+          SELECT c.customer_group_id, c.stage_id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY c.customer_group_id
+                   ORDER BY COALESCE(c.visit_at, c.updated_at, c.created_at) DESC, c.id DESC
+                 ) AS rn
+          FROM customers c
+          WHERE c.customer_group_id IS NOT NULL
+        )
+        SELECT s.id AS stageId, s.name AS stageName, s.color AS stageColor,
+               s.\`order\` AS \`order\`, count(latest.customer_group_id) AS customerCount
+        FROM stages s
+        LEFT JOIN latest ON latest.stage_id = s.id AND latest.rn = 1
+        LEFT JOIN customer_groups cg ON cg.id = latest.customer_group_id
+        ${where}
+          ${input?.stageType ? "AND (cg.primary_business_state = ? OR cg.id IS NULL)" : ""}
+        GROUP BY s.id
+        ORDER BY s.\`order\`
+      `).all(...params, ...(input?.stageType ? [input.stageType] : [])) as Array<{
+        stageId: number;
+        stageName: string;
+        stageColor: string;
+        order: number;
+        customerCount: number;
+      }>;
+    }),
 });

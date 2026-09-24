@@ -79,6 +79,18 @@ export function mockChatJson<T>(messages: ChatMessage[], schema: ZodType<T>): T 
       { content: "【模拟】竞品已入场", evidence: { quote: "我们也在看另一家的方案" } },
     ],
     stageSuggestion: "POC验证",
+    opportunitySignals: {
+      budgetConfirmed: false,
+      budgetEvidence: null,
+      decisionMakerInvolved: false,
+      decisionMakerName: null,
+      decisionMakerEvidence: null,
+      pilotActive: true,
+      pilotEvidence: "先做POC看看效果",
+      purchaseTimeline: null,
+      purchaseTimelineEvidence: null,
+      nextAction: "确认预算范围和采购时间",
+    },
   }) as T;
 }
 

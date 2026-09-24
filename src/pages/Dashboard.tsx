@@ -38,6 +38,7 @@ function relativeTime(iso: string | null | undefined): string | null {
 }
 
 export default function Dashboard() {
+  const [boardMode, setBoardMode] = useState<'opportunity' | 'project'>('opportunity');
   // Fetch all data from database via tRPC
   const { data: customers, isLoading: customersLoading } = trpc.customer.list.useQuery();
   const { data: allScenarios, isLoading: scenariosLoading } = trpc.pocScenario.list.useQuery();
@@ -48,15 +49,15 @@ export default function Dashboard() {
 
   // Fetch active project progress for the dashboard
   const projectProgressQuery = trpc.aggregate.listActiveProjectProgress.useQuery(
-    {},
+    { businessType: boardMode },
     { refetchOnWindowFocus: true },
   );
 
   // Stages + funnel stats + quick stage assignment
-  const stagesQuery = trpc.stage.list.useQuery();
-  const funnelQuery = trpc.stage.funnelStats.useQuery();
+  const stagesQuery = trpc.stage.list.useQuery({ stageType: boardMode });
+  const funnelQuery = trpc.stage.funnelStats.useQuery({ stageType: boardMode });
   const utils = trpc.useUtils();
-  const updateStage = trpc.customer.updateStage.useMutation({
+  const updateStage = trpc.customerGroup.setStage.useMutation({
     onSuccess: () => {
       utils.aggregate.listActiveProjectProgress.invalidate();
       utils.stage.funnelStats.invalidate();
@@ -251,19 +252,29 @@ export default function Dashboard() {
           <div className="flex items-center justify-between">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
               <Briefcase className="w-4 h-4" />
-              项目进展看板
+              {boardMode === 'opportunity' ? '商机漏斗' : '项目交付'}
               {weekStart && (
                 <span className="text-xs text-[#9ca3af] ml-2">
                   本周起始：{weekStart}
                 </span>
               )}
             </CardTitle>
-            <Link
-              to="/weekly-report"
-              className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"
-            >
-              查看周报 <ArrowRight className="w-3 h-3" />
-            </Link>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-lg bg-[#f3f4f6] p-1">
+                <button
+                  onClick={() => { setBoardMode('opportunity'); setStageFilter(null); }}
+                  className={`rounded px-3 py-1 text-xs ${boardMode === 'opportunity' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'}`}
+                >商机</button>
+                <button
+                  onClick={() => { setBoardMode('project'); setStageFilter(null); }}
+                  className={`rounded px-3 py-1 text-xs ${boardMode === 'project' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'}`}
+                >项目</button>
+              </div>
+              <Link
+                to="/weekly-report"
+                className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"
+              >查看周报 <ArrowRight className="w-3 h-3" /></Link>
+            </div>
           </div>
         </CardHeader>
         <CardContent>
@@ -345,7 +356,7 @@ export default function Dashboard() {
                         color={s.color}
                         projects={columnProjects}
                         stages={stages}
-                        onAssignStage={(customerId, stageId) => updateStage.mutate({ customerId, stageId })}
+                        onAssignStage={(groupId, stageId) => updateStage.mutate({ groupId, stageId })}
                         weekStart={weekStart}
                       />
                     );
@@ -357,7 +368,7 @@ export default function Dashboard() {
                     color="#94a3b8"
                     projects={unstagedProjects}
                     stages={stages}
-                    onAssignStage={(customerId, stageId) => updateStage.mutate({ customerId, stageId })}
+                    onAssignStage={(groupId, stageId) => updateStage.mutate({ groupId, stageId })}
                     weekStart={weekStart}
                     dashed
                   />
@@ -553,6 +564,7 @@ export default function Dashboard() {
 type StageOption = { id: number; name: string; color: string };
 type ProjectItem = {
   customerId: number;
+  customerGroupId: number | null;
   customerName: string;
   stageId: number | null;
   stageName: string;
@@ -582,7 +594,7 @@ function KanbanColumn({
   color: string;
   projects: ProjectItem[];
   stages: StageOption[];
-  onAssignStage: (customerId: number, stageId: number) => void;
+  onAssignStage: (groupId: number, stageId: number) => void;
   weekStart: string;
   dashed?: boolean;
 }) {
@@ -626,7 +638,7 @@ function ProjectCard({
 }: {
   project: ProjectItem;
   stages: StageOption[];
-  onAssignStage: (customerId: number, stageId: number) => void;
+  onAssignStage: (groupId: number, stageId: number) => void;
   weekStart: string;
 }) {
   const lastActive = relativeTime(project.lastActivityAt);
@@ -700,8 +712,9 @@ function ProjectCard({
           onChange={e => {
             const val = e.target.value;
             if (val === '') return;
-            onAssignStage(project.customerId, parseInt(val));
+            if (project.customerGroupId != null) onAssignStage(project.customerGroupId, parseInt(val));
           }}
+          disabled={project.customerGroupId == null}
           className="w-full px-2 py-1 text-[11px] text-[#6b7280] bg-[#fafafa] border border-[#e5e5e0] rounded focus:outline-none focus:ring-1 focus:ring-[#ed1c24] cursor-pointer"
         >
           <option value="" disabled>

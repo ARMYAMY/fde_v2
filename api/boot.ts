@@ -65,4 +65,17 @@ if (env.isProduction) {
 
   setTimeout(() => void recoverAndCompensate(), 5_000);
   setInterval(compensate, 30_000);
+
+  // 里程碑提醒独立于 AI 服务：启动后与每 30 分钟执行一次，幂等生成任务。
+  const { checkDueMilestones } = await import("./services/milestoneService");
+  const checkMilestones = () =>
+    checkDueMilestones()
+      .then((result) => {
+        if (result.created > 0 || result.overdueUpdated > 0) {
+          console.log(`[milestones] created=${result.created}, overdue=${result.overdueUpdated}`);
+        }
+      })
+      .catch((err) => console.error("[milestones] error:", err));
+  setTimeout(() => void checkMilestones(), 10_000);
+  setInterval(checkMilestones, 30 * 60_000);
 }

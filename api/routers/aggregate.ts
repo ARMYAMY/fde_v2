@@ -6,6 +6,7 @@ import {
   talkTracks,
   faqItems,
   customers,
+  customerGroups,
   weeklyProgress,
   milestones,
   riskItems,
@@ -16,7 +17,7 @@ import {
   stakeholders,
   openQuestions,
 } from "@db/schema";
-import { eq, sql, isNotNull } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 export const aggregateRouter = createRouter({
   // ── All Scenarios (cross-customer) ──
@@ -254,7 +255,10 @@ export const aggregateRouter = createRouter({
 
   // ── Active project progress (for Dashboard) ──
   listActiveProjectProgress: protectedQuery
-    .input(z.object({ weekStart: z.string().optional() }))
+    .input(z.object({
+      weekStart: z.string().optional(),
+      businessType: z.enum(["opportunity", "project"]).default("opportunity"),
+    }))
     .query(async ({ input }) => {
       const db = getDb();
 
@@ -272,21 +276,31 @@ export const aggregateRouter = createRouter({
       }
 
       // 1. Get all stages for mapping
-      const allStages = await db.select().from(stages);
+      const allStages = (await db.select().from(stages))
+        .filter((stage) => stage.stageType === input.businessType);
       const stageMap = new Map(allStages.map(s => [s.id, s]));
 
-      // 2. Get active customers (stage set), then unassigned ones appended at the end
-      const stagedCustomers = await db
-        .select()
-        .from(customers)
-        .where(isNotNull(customers.stageId))
-        .orderBy(customers.name);
-      const unstagedCustomers = await db
-        .select()
-        .from(customers)
-        .where(sql`${customers.stageId} IS NULL`)
-        .orderBy(customers.name);
-      const allCustomers = [...stagedCustomers, ...unstagedCustomers];
+      // 2. 每个稳定客户组只取最新一次拜访，避免把多次拜访误算成多个项目。
+      const allGroups = await db.select().from(customerGroups);
+      const groupMap = new Map(allGroups.map((group) => [group.id, group]));
+      const customerRows = await db.select().from(customers).orderBy(customers.name);
+      const latestByGroup = new Map<string, typeof customerRows[number]>();
+      const activityTime = (customer: typeof customerRows[number]) =>
+        (customer.visitAt ?? customer.updatedAt ?? customer.createdAt)?.getTime() ?? 0;
+      for (const customer of customerRows) {
+        const key = customer.customerGroupId != null ? `group:${customer.customerGroupId}` : `visit:${customer.id}`;
+        const previous = latestByGroup.get(key);
+        if (!previous || activityTime(customer) > activityTime(previous) ||
+          (activityTime(customer) === activityTime(previous) && customer.id > previous.id)) {
+          latestByGroup.set(key, customer);
+        }
+      }
+      const allCustomers = [...latestByGroup.values()]
+        .filter((customer) => {
+          if (customer.customerGroupId == null) return input.businessType === "opportunity";
+          return groupMap.get(customer.customerGroupId)?.primaryBusinessState === input.businessType;
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
 
       // 3. Get weekly progress for this week
       const progress = await db
@@ -315,11 +329,16 @@ export const aggregateRouter = createRouter({
       // 4. Get milestones for all customers
       const allMilestones = await db.select().from(milestones);
       const milestoneMap = new Map<number, typeof allMilestones>();
+      const milestoneGroupMap = new Map<number, typeof allMilestones>();
       for (const m of allMilestones) {
         if (!milestoneMap.has(m.customerId)) {
           milestoneMap.set(m.customerId, []);
         }
         milestoneMap.get(m.customerId)!.push(m);
+        if (m.customerGroupId != null) {
+          if (!milestoneGroupMap.has(m.customerGroupId)) milestoneGroupMap.set(m.customerGroupId, []);
+          milestoneGroupMap.get(m.customerGroupId)!.push(m);
+        }
       }
 
       // 5. Get risk items per customer
@@ -358,14 +377,20 @@ export const aggregateRouter = createRouter({
       const results = allCustomers.map(c => {
         const stage = c.stageId ? stageMap.get(c.stageId) : null;
         const wp = progressMap.get(c.id) || null;
-        const ms = milestoneMap.get(c.id) || [];
+        const ms = c.customerGroupId != null
+          ? (milestoneGroupMap.get(c.customerGroupId) || [])
+          : (milestoneMap.get(c.id) || []);
         const rs = riskMap.get(c.id) || [];
         const sc = staffCountMap.get(c.id) || 0;
 
         // Find next upcoming milestone
         const upcomingMilestones = ms
-          .filter(m => m.status === 'upcoming')
-          .sort((a, b) => a.date.localeCompare(b.date));
+          .filter(m => m.status !== 'done')
+          .sort((a, b) => {
+            if (a.status === 'overdue' && b.status !== 'overdue') return -1;
+            if (a.status !== 'overdue' && b.status === 'overdue') return 1;
+            return a.date.localeCompare(b.date);
+          });
         const nextMilestone = upcomingMilestones[0] || null;
 
         // Find highest risk
@@ -387,6 +412,10 @@ export const aggregateRouter = createRouter({
 
         return {
           customerId: c.id,
+          customerGroupId: c.customerGroupId,
+          businessState: c.customerGroupId != null
+            ? groupMap.get(c.customerGroupId)?.primaryBusinessState ?? "opportunity"
+            : "opportunity",
           customerName: c.name,
           customerSlug: c.slug,
           industry: c.industry,

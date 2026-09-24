@@ -15,6 +15,18 @@ type SummaryJson = {
   attitudeChanges?: { person: string; change: string; evidence: Evidence }[];
   riskSignals?: { content: string; evidence: Evidence }[];
   stageSuggestion?: string;
+  opportunitySignals?: {
+    budgetConfirmed: boolean;
+    budgetEvidence: string | null;
+    decisionMakerInvolved: boolean;
+    decisionMakerName: string | null;
+    decisionMakerEvidence: string | null;
+    pilotActive: boolean;
+    pilotEvidence: string | null;
+    purchaseTimeline: string | null;
+    purchaseTimelineEvidence: string | null;
+    nextAction: string;
+  };
 };
 type DeltaJson = {
   dimensions?: Record<string, string>;
@@ -174,6 +186,26 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
               {(summary.riskSignals?.length ?? 0) > 0 && <span>风险信号 {summary.riskSignals!.length} 条</span>}
               {summary.stageSuggestion && <span>建议阶段：{summary.stageSuggestion}</span>}
             </div>
+            {summary.opportunitySignals && (
+              <div className="rounded-lg border border-[#e5e7eb] bg-[#f8fafc] p-3 space-y-2">
+                <p className="text-xs font-medium text-[#374151]">商机事实信号</p>
+                <div className="flex flex-wrap gap-3 text-xs">
+                  <span className={summary.opportunitySignals.budgetConfirmed ? 'text-green-700' : 'text-[#9ca3af]'}>
+                    {summary.opportunitySignals.budgetConfirmed ? '✓' : '?'} 预算
+                  </span>
+                  <span className={summary.opportunitySignals.decisionMakerInvolved ? 'text-green-700' : 'text-[#9ca3af]'}>
+                    {summary.opportunitySignals.decisionMakerInvolved ? '✓' : '?'} 决策人{summary.opportunitySignals.decisionMakerName ? `（${summary.opportunitySignals.decisionMakerName}）` : ''}
+                  </span>
+                  <span className={summary.opportunitySignals.pilotActive ? 'text-green-700' : 'text-[#9ca3af]'}>
+                    {summary.opportunitySignals.pilotActive ? '✓' : '?'} POC/试用
+                  </span>
+                  <span className={summary.opportunitySignals.purchaseTimeline ? 'text-green-700' : 'text-[#9ca3af]'}>
+                    {summary.opportunitySignals.purchaseTimeline ? `✓ 采购时间：${summary.opportunitySignals.purchaseTimeline}` : '? 采购时间'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#6b7280]">建议：{summary.opportunitySignals.nextAction}</p>
+              </div>
+            )}
           </>
         )}
 

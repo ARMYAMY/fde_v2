@@ -4,7 +4,7 @@ import { z } from "zod";
 // prompt 版本：每次调整 prompt 模板必须递增，产物可追溯
 
 export const PROMPT_VERSIONS = {
-  visitSummary: "visit-summary-v2",
+  visitSummary: "visit-summary-v3",
   visitDelta: "visit-delta-v1",
   visitBrief: "visit-brief-v1",
 } as const;
@@ -39,6 +39,18 @@ export const VisitSummarySchema = z.object({
   }),
   riskSignals: z.array(z.object({ content: z.string(), evidence: EvidenceSchema })),
   stageSuggestion: z.string(),
+  opportunitySignals: z.object({
+    budgetConfirmed: z.boolean(),
+    budgetEvidence: z.string().nullable(),
+    decisionMakerInvolved: z.boolean(),
+    decisionMakerName: z.string().nullable(),
+    decisionMakerEvidence: z.string().nullable(),
+    pilotActive: z.boolean(),
+    pilotEvidence: z.string().nullable(),
+    purchaseTimeline: z.string().nullable(),
+    purchaseTimelineEvidence: z.string().nullable(),
+    nextAction: z.string(),
+  }).optional(),
 });
 
 export type VisitSummary = z.infer<typeof VisitSummarySchema>;
