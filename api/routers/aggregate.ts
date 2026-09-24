@@ -16,7 +16,7 @@ import {
   stakeholders,
   openQuestions,
 } from "@db/schema";
-import { eq, and, sql, isNotNull } from "drizzle-orm";
+import { eq, sql, isNotNull } from "drizzle-orm";
 
 export const aggregateRouter = createRouter({
   // ── All Scenarios (cross-customer) ──

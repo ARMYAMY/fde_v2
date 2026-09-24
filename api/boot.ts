@@ -40,7 +40,8 @@ if (env.isProduction) {
     console.log(`Server running on http://localhost:${port}/`);
   });
 
-  // v2.1：补偿扫描——每 30 秒找"有材料包但无总结"的拜访，自动补建分析任务（self-healing）
+  // 先恢复持久化任务，再运行补偿扫描。补偿扫描不会绕过最终失败状态。
+  const { recoverPendingTasks } = await import("./services/analysisWorker");
   const { compensateMissingAnalyses } = await import("./services/analysisService");
   const compensate = () =>
     compensateMissingAnalyses()
@@ -48,6 +49,20 @@ if (env.isProduction) {
         if (n > 0) console.log(`[compensate] 补建 ${n} 个分析任务`);
       })
       .catch((err) => console.error("[compensate] error:", err));
-  setTimeout(compensate, 10_000); // 启动后先跑一轮
+
+  const recoverAndCompensate = async () => {
+    try {
+      const result = await recoverPendingTasks();
+      console.log(
+        `[AnalysisWorker] recovered: queued=${result.queued}, terminalFailed=${result.failed}`
+      );
+    } catch (err) {
+      console.error("[recover] error:", err);
+      return;
+    }
+    await compensate();
+  };
+
+  setTimeout(() => void recoverAndCompensate(), 5_000);
   setInterval(compensate, 30_000);
 }

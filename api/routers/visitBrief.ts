@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
-import { createRouter, protectedQuery } from "../middleware";
+import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { analysisTasks, customerGroups, visitBriefs } from "@db/schema";
 import { enqueueAnalysis } from "../services/analysisWorker";
+import { retryFailedTask } from "../services/analysisTaskLifecycle";
 
 export const visitBriefRouter = createRouter({
   // ── 生成简报（异步任务）──
@@ -23,6 +24,14 @@ export const visitBriefRouter = createRouter({
         .returning({ id: analysisTasks.id });
       enqueueAnalysis(t[0].id);
       return { taskId: t[0].id };
+    }),
+
+  // ── 管理员人工重试最终失败任务 ──
+  retryFailed: adminQuery
+    .input(z.object({ taskId: z.number().int() }))
+    .mutation(async ({ input }) => {
+      await retryFailedTask(input.taskId, "visit_brief");
+      return { success: true, taskId: input.taskId };
     }),
 
   // ── 最新简报 ──

@@ -2,17 +2,87 @@
  * api/services/analysisWorker.ts — 串行异步任务执行器（v2.1）
  *
  * 原则：createFromPack 立即返回，AI 分析在后台串行执行。
- * 进程重启后由补偿扫描（compensateMissingAnalyses）兜底，不丢任务。
+ * 进程重启后由 recoverPendingTasks 恢复持久化任务；补偿扫描只负责
+ * 为从未创建过任务的历史拜访补建任务。
  */
+import { eq, or } from "drizzle-orm";
+import { analysisTasks } from "@db/schema";
+import { getDb } from "../queries/connection";
 import { runVisitAnalysis } from "./analysisService";
 import { runVisitBrief } from "./briefService";
+import { getFailureTransition, MAX_TASK_ATTEMPTS } from "./analysisTaskLifecycle";
 
 const queue: number[] = [];
 let running = false;
+let activeTaskId: number | null = null;
 
 export function enqueueAnalysis(taskId: number) {
-  if (!queue.includes(taskId)) queue.push(taskId);
+  if (taskId !== activeTaskId && !queue.includes(taskId)) queue.push(taskId);
   void pump();
+}
+
+/** Recover durable tasks after an unclean shutdown. */
+export async function recoverPendingTasks(): Promise<{ queued: number; failed: number }> {
+  const db = getDb();
+  const tasks = await db
+    .select()
+    .from(analysisTasks)
+    .where(or(eq(analysisTasks.status, "pending"), eq(analysisTasks.status, "running")));
+
+  let queued = 0;
+  let failed = 0;
+
+  for (const task of tasks) {
+    if (task.retryCount >= MAX_TASK_ATTEMPTS) {
+      await db
+        .update(analysisTasks)
+        .set({
+          status: "failed",
+          step: "failed",
+          errorMsg: task.errorMsg || "任务已达到最大尝试次数",
+          completedAt: new Date(),
+        })
+        .where(eq(analysisTasks.id, task.id));
+      failed++;
+      continue;
+    }
+
+    if (task.status === "running") {
+      const transition = getFailureTransition(task.retryCount);
+      if (transition.status === "failed") {
+        await db
+          .update(analysisTasks)
+          .set({
+            retryCount: transition.retryCount,
+            status: "failed",
+            step: "failed",
+            progress: 0,
+            errorMsg: "服务重启时发现任务执行中断",
+            completedAt: new Date(),
+          })
+          .where(eq(analysisTasks.id, task.id));
+        failed++;
+        continue;
+      }
+
+      await db
+        .update(analysisTasks)
+        .set({
+          retryCount: transition.retryCount,
+          status: "pending",
+          step: "recovered",
+          progress: 0,
+          errorMsg: "服务重启时发现任务执行中断，已恢复排队",
+          completedAt: null,
+        })
+        .where(eq(analysisTasks.id, task.id));
+    }
+
+    enqueueAnalysis(task.id);
+    queued++;
+  }
+
+  return { queued, failed };
 }
 
 async function pump() {
@@ -21,10 +91,8 @@ async function pump() {
   try {
     while (queue.length > 0) {
       const taskId = queue.shift()!;
+      activeTaskId = taskId;
       try {
-        const { getDb } = await import("../queries/connection");
-        const { analysisTasks } = await import("@db/schema");
-        const { eq } = await import("drizzle-orm");
         const rows = await getDb()
           .select()
           .from(analysisTasks)
@@ -40,9 +108,12 @@ async function pump() {
         }
       } catch (err) {
         console.error(`[analysisWorker] task ${taskId} error:`, err);
+      } finally {
+        activeTaskId = null;
       }
     }
   } finally {
     running = false;
+    if (queue.length > 0) void pump();
   }
 }

@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
-import { createRouter, protectedQuery } from "../middleware";
+import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
-import { analysisTasks, customers, transcripts, visitSummaries } from "@db/schema";
+import { analysisTasks, transcripts, visitSummaries } from "@db/schema";
 import { enqueueAnalysis } from "../services/analysisWorker";
+import { retryFailedTask } from "../services/analysisTaskLifecycle";
 
 export const visitAnalysisRouter = createRouter({
   // ── 手动触发分析（幂等：已有 current 版本需 force）──
@@ -46,7 +47,16 @@ export const visitAnalysisRouter = createRouter({
         progress: t.progress,
         resultId: t.resultId,
         errorMsg: t.errorMsg,
+        retryCount: t.retryCount,
       };
+    }),
+
+  // ── 管理员人工重试最终失败任务 ──
+  retryFailed: adminQuery
+    .input(z.object({ taskId: z.number().int() }))
+    .mutation(async ({ input }) => {
+      await retryFailedTask(input.taskId, "visit_analysis");
+      return { success: true, taskId: input.taskId };
     }),
 
   // ── 某次拜访的当前总结 + 环比 ──

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { desc, eq, sql } from "drizzle-orm";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
@@ -63,14 +64,23 @@ export const customerGroupRouter = createRouter({
       return all.filter((g) => g.normalizedName.includes(kw) || kw.includes(g.normalizedName));
     }),
 
-  // ── 改名（编号不变，历史数据不断链）──
+  // ── 改名（编号不变，历史数据不断链，规范化名同步）──
   rename: protectedQuery
     .input(z.object({ id: z.number().int(), name: z.string().min(1).max(200) }))
     .mutation(async ({ input }) => {
       const db = getDb();
+      const normalized = normalizeName(input.name);
+      const existing = await db
+        .select({ id: customerGroups.id })
+        .from(customerGroups)
+        .where(eq(customerGroups.normalizedName, normalized))
+        .limit(1);
+      if (existing.length > 0 && existing[0].id !== input.id) {
+        throw new TRPCError({ code: "CONFLICT", message: "已存在同名客户组" });
+      }
       await db
         .update(customerGroups)
-        .set({ name: input.name.trim(), updatedAt: new Date() })
+        .set({ name: input.name.trim(), normalizedName: normalized, updatedAt: new Date() })
         .where(eq(customerGroups.id, input.id));
       return { success: true };
     }),

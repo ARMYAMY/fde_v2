@@ -122,7 +122,7 @@ export const staffRouter = createRouter({
       const result = await db.insert(fdeStaff).values({
         name: input.name,
         role: input.role,
-        expertise: JSON.stringify(input.expertise),
+        expertise: input.expertise,
         status: input.status,
         phone: input.phone || null,
         email: input.email || null,
@@ -154,7 +154,7 @@ export const staffRouter = createRouter({
 
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.role !== undefined) updateData.role = updates.role;
-      if (updates.expertise !== undefined) updateData.expertise = JSON.stringify(updates.expertise);
+      if (updates.expertise !== undefined) updateData.expertise = updates.expertise;
       if (updates.status !== undefined) updateData.status = updates.status;
       if (updates.phone !== undefined) updateData.phone = updates.phone;
       if (updates.email !== undefined) updateData.email = updates.email;

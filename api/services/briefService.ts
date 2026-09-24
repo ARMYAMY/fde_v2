@@ -22,6 +22,7 @@ import {
 import { PROMPT_VERSIONS, VisitBriefSchema, type VisitBrief } from "@contracts/visitAnalysis";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import { buildBriefPrompt } from "../prompts/visitBrief";
+import { handleTaskFailure } from "./analysisTaskLifecycle";
 
 async function updateTask(
   taskId: number,
@@ -35,6 +36,10 @@ async function updateTask(
 ) {
   const db = getDb();
   const data: Record<string, unknown> = { ...patch };
+  if (patch.status === "running") {
+    data.startedAt = new Date();
+    data.completedAt = null;
+  }
   if (patch.status === "done" || patch.status === "failed") data.completedAt = new Date();
   await db.update(analysisTasks).set(data).where(eq(analysisTasks.id, taskId));
 }
@@ -221,7 +226,6 @@ export async function runVisitBrief(taskId: number): Promise<void> {
 
     await updateTask(taskId, { status: "done", progress: 100, step: "done", resultId: inserted[0].id });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    await updateTask(taskId, { status: "failed", step: "failed", errorMsg: msg });
+    await handleTaskFailure(taskId, err);
   }
 }

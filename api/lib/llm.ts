@@ -9,7 +9,6 @@
  *   LLM_MOCK=1    — 测试模式：不发起真实请求，返回确定性模拟数据
  */
 import { z, type ZodType } from "zod";
-import { env } from "./env";
 
 export const LLM_CONFIG = {
   baseUrl: process.env.LLM_BASE_URL || "https://api.senseaudio.cn",
@@ -28,11 +27,14 @@ export interface ChatMessage {
 }
 
 export class LlmError extends Error {
+  public readonly kind: "config" | "network" | "parse" | "provider";
+
   constructor(
     message: string,
-    public readonly kind: "config" | "network" | "parse" | "provider"
+    kind: "config" | "network" | "parse" | "provider"
   ) {
     super(message);
+    this.kind = kind;
   }
 }
 

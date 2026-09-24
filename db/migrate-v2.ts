@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS analysis_tasks (
   step TEXT NOT NULL DEFAULT 'idle',
   result_id INTEGER,
   error_msg TEXT,
+  retry_count INTEGER NOT NULL DEFAULT 0,
   started_at INTEGER DEFAULT (unixepoch()),
   completed_at INTEGER
 );
@@ -136,6 +137,17 @@ CREATE INDEX IF NOT EXISTS idx_analysis_tasks_pending ON analysis_tasks(status, 
 
 db.exec(DDL);
 console.log("[migrate-v2] new tables OK");
+
+// Existing v2.1 databases need the retry counter added explicitly because
+// CREATE TABLE IF NOT EXISTS does not evolve an existing table.
+if (!columnExists("analysis_tasks", "retry_count")) {
+  db.exec(
+    "ALTER TABLE analysis_tasks ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0"
+  );
+  console.log("[migrate-v2] analysis_tasks.retry_count added");
+} else {
+  console.log("[migrate-v2] analysis_tasks.retry_count already exists");
+}
 
 // ── 2. customers 加字段（必须在相关索引之前）───────────────
 

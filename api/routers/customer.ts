@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createRouter, protectedQuery } from "../middleware";
+import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
   customers,
@@ -17,9 +17,11 @@ import {
   fdeStaffProjects,
   transcripts,
   analysisTasks,
+  actionItems,
+  visitSummaries,
   customerGroups,
 } from "@db/schema";
-import { eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { enqueueAnalysis } from "../services/analysisWorker";
 
 export const customerRouter = createRouter({
@@ -190,7 +192,7 @@ export const customerRouter = createRouter({
     }),
 
   // ── Delete customer (cascades to all related tables in one transaction) ──
-  delete: protectedQuery
+  delete: adminQuery
     .input(z.object({ slug: z.string() }))
     .mutation(async ({ input }) => {
       const db = getDb();
@@ -205,6 +207,20 @@ export const customerRouter = createRouter({
         throw new Error("客户不存在或已被删除");
       }
       const customerId = found[0].id;
+
+      const runningTask = await db
+        .select({ id: analysisTasks.id })
+        .from(analysisTasks)
+        .where(
+          and(
+            eq(analysisTasks.customerId, customerId),
+            eq(analysisTasks.status, "running")
+          )
+        )
+        .limit(1);
+      if (runningTask.length > 0) {
+        throw new Error("该拜访正在进行AI分析，请等待任务结束后再删除");
+      }
 
       // 级联删除：事务保证"全部删除成功"或"整体回滚"，不会出现删一半的状态
       let removedDetails = 0;
@@ -229,6 +245,23 @@ export const customerRouter = createRouter({
             .run();
           removedDetails += result.changes;
         }
+        // 先清理直接引用拜访或总结的 v2.1 数据，再删除客户记录。
+        removedDetails += tx
+          .delete(actionItems)
+          .where(eq(actionItems.sourceVisitId, customerId))
+          .run().changes;
+        removedDetails += tx
+          .delete(analysisTasks)
+          .where(eq(analysisTasks.customerId, customerId))
+          .run().changes;
+        removedDetails += tx
+          .delete(visitSummaries)
+          .where(eq(visitSummaries.customerId, customerId))
+          .run().changes;
+        removedDetails += tx
+          .delete(transcripts)
+          .where(eq(transcripts.customerId, customerId))
+          .run().changes;
         tx.delete(customers).where(eq(customers.id, customerId)).run();
       });
 

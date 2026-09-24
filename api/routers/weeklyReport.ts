@@ -11,6 +11,7 @@ import {
   openQuestions,
   fdeStaffProjects,
   stages,
+  customerGroups,
 } from "@db/schema";
 import { eq, and, sql } from "drizzle-orm";
 
@@ -197,8 +198,10 @@ async function aggregateWeekData(weekStart: string, includeAll = false): Promise
   const allStages = await db.select().from(stages);
   const stageMap = new Map(allStages.map(s => [s.id, s]));
 
-  // 2. Get all customers
+  // 2. Get all visits and stable customer-group display names
   const allCustomers = await db.select().from(customers).orderBy(customers.name);
+  const allCustomerGroups = await db.select().from(customerGroups);
+  const customerGroupMap = new Map(allCustomerGroups.map((group) => [group.id, group]));
 
   // 3. Get weekly progress for this week
   const progress = await db
@@ -207,33 +210,35 @@ async function aggregateWeekData(weekStart: string, includeAll = false): Promise
     .where(eq(weeklyProgress.weekStart, weekStart));
   const progressMap = new Map(progress.map(p => [p.customerId, p]));
 
-  // 3b. Scope selection: customers with a NEW VISIT this week (a customer/visit
-  // record created within the week) OR with weekly progress this week.
+  // 3b. Scope selection: customer groups with a business visit_at in this week
+  // OR with weekly progress this week.
   // Multiple visits of the same customer collapse into one entry (latest wins).
   const newVisitIdSet = new Set<number>();
   for (const c of allCustomers) {
-    const createdTs = c.createdAt ? Math.floor(new Date(c.createdAt).getTime() / 1000) : 0;
-    if (createdTs >= weekStartTs && createdTs < weekEndTs) {
+    const visitTs = c.visitAt ? Math.floor(c.visitAt.getTime() / 1000) : 0;
+    if (visitTs >= weekStartTs && visitTs < weekEndTs) {
       newVisitIdSet.add(c.id);
     }
   }
 
-  // Group all customers by name; within each name keep the newest record
-  const byName = new Map<string, typeof allCustomers>();
+  // Group by stable customer_group_id. Legacy rows without a group stay
+  // independent instead of all collapsing into a single null bucket.
+  const byGroup = new Map<string, typeof allCustomers>();
   for (const c of allCustomers) {
-    if (!byName.has(c.name)) byName.set(c.name, []);
-    byName.get(c.name)!.push(c);
+    const key = c.customerGroupId == null ? `visit:${c.id}` : `group:${c.customerGroupId}`;
+    if (!byGroup.has(key)) byGroup.set(key, []);
+    byGroup.get(key)!.push(c);
   }
 
   type SelectedCustomer = (typeof allCustomers)[number];
   const selected: Array<{ record: SelectedCustomer; reasons: Array<'new_visit' | 'has_progress'> }> = [];
 
-  for (const [, visits] of byName) {
-    // Sort newest first
+  for (const [, visits] of byGroup) {
+    // Sort newest business visit first; ID is a deterministic tie-breaker.
     visits.sort((a, b) => {
-      const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return tB - tA;
+      const tA = (a.visitAt ?? a.createdAt ?? new Date(0)).getTime();
+      const tB = (b.visitAt ?? b.createdAt ?? new Date(0)).getTime();
+      return tB - tA || b.id - a.id;
     });
     const newest = visits[0];
 
@@ -325,7 +330,9 @@ async function aggregateWeekData(weekStart: string, includeAll = false): Promise
 
     return {
       id: c.id,
-      name: c.name,
+      name: c.customerGroupId == null
+        ? c.name
+        : customerGroupMap.get(c.customerGroupId)?.name ?? c.name,
       industry: c.industry,
       stageName: stage?.name || null,
       stageColor: stage?.color || null,

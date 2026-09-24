@@ -13,12 +13,24 @@
  *  7. 补偿扫描
  */
 import Database from "better-sqlite3";
+import fs from "fs";
+import os from "os";
+import path from "path";
 
 process.env.LLM_MOCK = "1";
 
-const DB_PATH = process.env.DATABASE_PATH || "/tmp/fde_e2e.db";
-import fs from "fs";
-if (fs.existsSync(DB_PATH)) fs.unlinkSync(DB_PATH);
+const requestedDbPath = process.env.DATABASE_PATH;
+if (!requestedDbPath) {
+  throw new Error("必须显式设置 DATABASE_PATH，并指向系统临时目录内一个不存在的新文件");
+}
+const DB_PATH = path.resolve(requestedDbPath);
+const relativeToTemp = path.relative(path.resolve(os.tmpdir()), DB_PATH);
+if (relativeToTemp.startsWith("..") || path.isAbsolute(relativeToTemp)) {
+  throw new Error(`E2E 数据库必须位于系统临时目录：${os.tmpdir()}`);
+}
+if (fs.existsSync(DB_PATH)) {
+  throw new Error(`拒绝覆盖已有数据库文件，请换一个新路径：${DB_PATH}`);
+}
 
 // 1. 初始化基础表结构（用现有 schema 的 drizzle push 之外的最简方式：直接执行迁移 + 建基础表）
 // 基础表通过 drizzle-kit push 太重的，这里用最小 DDL 建出测试需要的表

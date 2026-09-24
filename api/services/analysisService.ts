@@ -5,7 +5,7 @@
  * 所有 AI 产物版本化、可追溯；AI 建议与事实状态物理分离。
  */
 import { createHash } from "crypto";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { getDb } from "../queries/connection";
 import {
   actionItems,
@@ -22,6 +22,7 @@ import {
 } from "@contracts/visitAnalysis";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import { buildDeltaPrompt, buildSummaryPrompt } from "../prompts/visitAnalysis";
+import { getCompensationAction, handleTaskFailure } from "./analysisTaskLifecycle";
 
 // ── 工具 ──────────────────────────────────────────────────
 
@@ -71,6 +72,10 @@ async function updateTask(
 ) {
   const db = getDb();
   const data: Record<string, unknown> = { ...patch };
+  if (patch.status === "running") {
+    data.startedAt = new Date();
+    data.completedAt = null;
+  }
   if (patch.status === "done" || patch.status === "failed") {
     data.completedAt = new Date();
   }
@@ -233,7 +238,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
     await updateTask(taskId, { step: "delta", progress: 70 });
 
     const groupVisits = await db
-      .select({ id: customers.id, visitAt: customers.visitAt })
+      .select({ id: customers.id, visitAt: customers.visitAt, createdAt: customers.createdAt })
       .from(customers)
       .where(
         and(
@@ -243,10 +248,12 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       )
       .orderBy(desc(customers.visitAt), desc(customers.id));
 
-    const thisVisitAt = (customer.visitAt ?? customer.createdAt ?? new Date()).getTime();
-    const prevVisits = groupVisits.filter(
-      (v) => (v.visitAt?.getTime() ?? 0) < thisVisitAt || (v.visitAt == null && v.id < customerId)
-    );
+    const currentVisit = {
+      id: customer.id,
+      visitAt: customer.visitAt,
+      createdAt: customer.createdAt,
+    };
+    const prevVisits = groupVisits.filter((visit) => compareVisitOrder(visit, currentVisit) < 0);
 
     let delta: Record<string, unknown> | null = null;
     let prevSummaryKey = "none";
@@ -263,10 +270,6 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
         if (!prev || prev.status !== "done") continue;
 
         prevSummaryKey = `${prev.id}@v${prev.version}:${prev.confirmState}`;
-        const openItemsKey = sha256(
-          openItems.map((i) => `${i.id}:${(i.updatedAt ?? new Date()).getTime()}`).join(",") || "empty"
-        );
-
         const deltaResult = await chatJson(
           buildDeltaPrompt({
             customerName: customer.name,
@@ -342,7 +345,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       .returning({ id: visitSummaries.id });
 
     // 7. stale 标记：本组内后续拜访的 current 总结输入已过期
-    await markLaterSummariesStale(customer.customerGroupId, thisVisitAt);
+    await markLaterSummariesStale(customer.customerGroupId, currentVisit);
 
     await updateTask(taskId, {
       status: "done",
@@ -352,45 +355,67 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await updateTask(taskId, { status: "failed", step: "failed", errorMsg: msg });
-    // 失败也落一条 failed 记录，前端可展示"重新分析"
-    await db
-      .insert(visitSummaries)
-      .values({
-        customerId,
-        version: 0,
-        isCurrent: 0,
-        summaryJson: {},
-        deltaJson: null,
-        promptVersion: PROMPT_VERSIONS.visitSummary,
-        model: LLM_CONFIG.model,
-        inputHash: "failed",
-        stale: 0,
-        status: "failed",
-        errorMsg: msg,
-      })
-      .catch(() => {});
+    const transition = await handleTaskFailure(taskId, err);
+    // 只在最终失败时落失败记录；中间重试不制造重复失败版本。
+    if (transition?.status === "failed") {
+      await db
+        .insert(visitSummaries)
+        .values({
+          customerId,
+          version: 0,
+          isCurrent: 0,
+          summaryJson: {},
+          deltaJson: null,
+          promptVersion: PROMPT_VERSIONS.visitSummary,
+          model: LLM_CONFIG.model,
+          inputHash: "failed",
+          stale: 0,
+          status: "failed",
+          errorMsg: msg,
+        })
+        .catch(() => {});
+    }
   }
 }
 
-/** 标记某分组内、晚于指定时间的 current 总结为 stale */
-async function markLaterSummariesStale(groupId: number, afterTime: number) {
+export type VisitOrderPoint = {
+  id: number;
+  visitAt: Date | null;
+  createdAt: Date | null;
+};
+
+/** 按业务拜访时间排序；时间相同时以稳定的记录 ID 决定先后。 */
+export function compareVisitOrder(left: VisitOrderPoint, right: VisitOrderPoint): number {
+  const leftTime = (left.visitAt ?? left.createdAt ?? new Date(0)).getTime();
+  const rightTime = (right.visitAt ?? right.createdAt ?? new Date(0)).getTime();
+  if (leftTime !== rightTime) return leftTime - rightTime;
+  return left.id - right.id;
+}
+
+/** 标记某分组内、业务顺序晚于当前拜访的 current 总结为 stale。 */
+async function markLaterSummariesStale(groupId: number, currentVisit: VisitOrderPoint) {
   const db = getDb();
-  const laterVisits = await db
-    .select({ id: customers.id })
+  const groupVisits = await db
+    .select({ id: customers.id, visitAt: customers.visitAt, createdAt: customers.createdAt })
     .from(customers)
-    .where(and(eq(customers.customerGroupId, groupId)));
-  for (const v of laterVisits) {
-    const sums = await db
-      .select()
-      .from(visitSummaries)
-      .where(and(eq(visitSummaries.customerId, v.id), eq(visitSummaries.isCurrent, 1)));
-    for (const s of sums) {
-      if ((s.createdAt?.getTime() ?? 0) > afterTime && s.stale === 0) {
-        await db.update(visitSummaries).set({ stale: 1 }).where(eq(visitSummaries.id, s.id));
-      }
-    }
-  }
+    .where(eq(customers.customerGroupId, groupId));
+
+  const laterVisitIds = groupVisits
+    .filter((visit) => compareVisitOrder(visit, currentVisit) > 0)
+    .map((visit) => visit.id);
+
+  if (laterVisitIds.length === 0) return;
+
+  await db
+    .update(visitSummaries)
+    .set({ stale: 1 })
+    .where(
+      and(
+        inArray(visitSummaries.customerId, laterVisitIds),
+        eq(visitSummaries.isCurrent, 1),
+        eq(visitSummaries.stale, 0)
+      )
+    );
 }
 
 // ── 补偿扫描：找"有材料包但无 current 总结且无进行中任务"的拜访 ──
@@ -404,23 +429,22 @@ export async function compensateMissingAnalyses(): Promise<number> {
 
   let created = 0;
   for (const c of allCustomers) {
-    const [sums, tasks, trs] = await Promise.all([
+    const [sums, latestTasks, trs] = await Promise.all([
       db
         .select({ id: visitSummaries.id })
         .from(visitSummaries)
         .where(and(eq(visitSummaries.customerId, c.id), eq(visitSummaries.isCurrent, 1)))
         .limit(1),
       db
-        .select({ id: analysisTasks.id })
+        .select()
         .from(analysisTasks)
         .where(
           and(
             eq(analysisTasks.customerId, c.id),
-            eq(analysisTasks.type, "visit_analysis"),
-            ne(analysisTasks.status, "done"),
-            ne(analysisTasks.status, "failed")
+            eq(analysisTasks.type, "visit_analysis")
           )
         )
+        .orderBy(desc(analysisTasks.id))
         .limit(1),
       db
         .select({ id: transcripts.id })
@@ -428,7 +452,27 @@ export async function compensateMissingAnalyses(): Promise<number> {
         .where(eq(transcripts.customerId, c.id))
         .limit(1),
     ]);
-    if (sums.length === 0 && tasks.length === 0 && trs.length > 0) {
+    const latestTask = latestTasks[0];
+    const action = getCompensationAction({
+      hasCurrentSummary: sums.length > 0,
+      hasTranscript: trs.length > 0,
+      latestTaskStatus: latestTask?.status ?? null,
+    });
+
+    if (action === "skip") continue;
+    if (action === "enqueue" && latestTask) {
+      // 也修复因进程时序或计时器丢失而滞留的 pending 任务。
+      const { enqueueAnalysis } = await import("./analysisWorker");
+      enqueueAnalysis(latestTask.id);
+      continue;
+    }
+    if (action === "report_inconsistent" && latestTask) {
+      console.error(
+        `[compensate] task ${latestTask.id} is done but customer ${c.id} has no current summary`
+      );
+      continue;
+    }
+    if (action === "create") {
       const t = await db
         .insert(analysisTasks)
         .values({ type: "visit_analysis", customerId: c.id, status: "pending" })
