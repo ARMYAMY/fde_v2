@@ -23,6 +23,7 @@ import { visitAnalysisRouter } from "./routers/visitAnalysis";
 import { actionItemRouter } from "./routers/actionItems";
 import { visitBriefRouter } from "./routers/visitBrief";
 import { customerGroupRouter } from "./routers/customerGroup";
+import { knowledgeBaseRouter } from "./routers/knowledgeBase";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -49,6 +50,7 @@ export const appRouter = createRouter({
   actionItem: actionItemRouter,
   visitBrief: visitBriefRouter,
   customerGroup: customerGroupRouter,
+  knowledgeBase: knowledgeBaseRouter,
 });
 
 export type AppRouter = typeof appRouter;

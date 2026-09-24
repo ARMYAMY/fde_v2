@@ -367,6 +367,25 @@ export const actionItemEvents = sqliteTable("action_item_events", {
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
 
+// ── Knowledge Chunks（可信知识问答检索源；FTS5 索引由迁移脚本创建）──
+
+export const knowledgeChunks = sqliteTable("knowledge_chunks", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  sourceKey: text("source_key").notNull().unique(),
+  sourceType: text("source_type").notNull(),
+  sourceId: integer("source_id").notNull(),
+  chunkIndex: integer("chunk_index").notNull().default(0),
+  customerGroupId: integer("customer_group_id"),
+  customerId: integer("customer_id"),
+  customerName: text("customer_name"),
+  title: text("title").notNull(),
+  content: text("content").notNull(),
+  contentHash: text("content_hash").notNull(),
+  sourceUpdatedAt: integer("source_updated_at", { mode: "timestamp" }),
+  indexedAt: integer("indexed_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  visibility: text("visibility").notNull().default("internal"),
+});
+
 // ── Visit Summaries（拜访总结，版本化 + 过期检测，v2.1 新增）
 
 export const visitSummaries = sqliteTable("visit_summaries", {

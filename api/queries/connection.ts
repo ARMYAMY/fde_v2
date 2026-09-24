@@ -8,11 +8,18 @@ const fullSchema = { ...schema, ...relations };
 const DB_PATH = process.env.DATABASE_PATH || "fde_training.db";
 
 let instance: ReturnType<typeof drizzle<typeof fullSchema>>;
+let sqliteClient: Database.Database;
+
+export function getSqliteClient() {
+  if (!sqliteClient) {
+    sqliteClient = new Database(DB_PATH);
+  }
+  return sqliteClient;
+}
 
 export function getDb() {
   if (!instance) {
-    const client = new Database(DB_PATH);
-    instance = drizzle(client, { schema: fullSchema });
+    instance = drizzle(getSqliteClient(), { schema: fullSchema });
   }
   return instance;
 }

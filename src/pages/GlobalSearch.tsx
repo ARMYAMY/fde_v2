@@ -1,8 +1,11 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { Search, X, FileText, Lightbulb, HelpCircle, MessageSquareQuote, AlertTriangle, Quote, UserCircle, Loader2 } from 'lucide-react';
+import { Search, X, FileText, Lightbulb, HelpCircle, MessageSquareQuote, AlertTriangle, Quote, UserCircle, Loader2, Sparkles, RefreshCw } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { KbAnswerCard } from '@/components/KbAnswerCard';
+import { useAuth } from '@/hooks/useAuth';
 import { trpc } from '@/providers/trpc';
 
 const TYPE_CONFIG: Record<string, { label: string; icon: typeof FileText; color: string }> = {
@@ -25,9 +28,12 @@ type SearchResult = {
 };
 
 export default function GlobalSearch() {
+  const [mode, setMode] = useState<'keyword' | 'ai'>('keyword');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activeType, setActiveType] = useState('all');
+  const { isAdmin } = useAuth();
+  const utils = trpc.useUtils();
 
   // Debounce input to avoid firing a request per keystroke
   useEffect(() => {
@@ -37,8 +43,16 @@ export default function GlobalSearch() {
 
   const searchQuery = trpc.aggregate.globalSearch.useQuery(
     { query: debouncedQuery },
-    { enabled: debouncedQuery.length > 0 },
+    { enabled: mode === 'keyword' && debouncedQuery.length > 0 },
   );
+  const indexStatus = trpc.knowledgeBase.status.useQuery(undefined, {
+    enabled: mode === 'ai',
+    retry: false,
+  });
+  const askMutation = trpc.knowledgeBase.ask.useMutation();
+  const rebuildMutation = trpc.knowledgeBase.rebuild.useMutation({
+    onSuccess: () => utils.knowledgeBase.status.invalidate(),
+  });
 
   const results: SearchResult[] = useMemo(() => {
     if (!searchQuery.data?.results) return [];
@@ -69,38 +83,99 @@ export default function GlobalSearch() {
     { key: 'risk', label: '风险' },
   ];
 
-  const isSearching = query.trim().length > 0 && (debouncedQuery !== query.trim() || searchQuery.isFetching);
+  const isSearching = mode === 'keyword' && query.trim().length > 0 && (debouncedQuery !== query.trim() || searchQuery.isFetching);
+
+  const submitQuestion = (event: FormEvent) => {
+    event.preventDefault();
+    const question = query.trim();
+    if (mode === 'ai' && question.length >= 2) askMutation.mutate({ query: question });
+  };
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[#1a2332]">全局搜索</h1>
-        <p className="text-sm text-[#6b7280] mt-1">搜索客户、场景、话术、FAQ、风险、证据（覆盖数据库全部客户）</p>
-      </div>
-
-      {/* Search input */}
-      <div className="relative">
-        <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#9ca3af]" />
-        <Input
-          placeholder="输入关键词开始搜索..."
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          className="pl-12 pr-10 py-6 text-lg bg-white shadow-sm"
-          autoFocus
-        />
-        {isSearching ? (
-          <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#3b82f6] animate-spin" />
-        ) : query && (
-          <button
-            onClick={() => setQuery('')}
-            className="absolute right-4 top-1/2 -translate-y-1/2 text-[#9ca3af] hover:text-[#6b7280]"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[#1a2332]">全局搜索</h1>
+          <p className="text-sm text-[#6b7280] mt-1">关键词定位原始记录，或用自然语言提问并查看可追溯出处</p>
+        </div>
+        {mode === 'ai' && indexStatus.data && (
+          <div className="flex items-center gap-2 text-xs text-[#6b7280]">
+            <span>知识片段 {indexStatus.data.totalChunks}</span>
+            {indexStatus.data.pendingSync > 0 && <span className="text-amber-700">待同步</span>}
+            {isAdmin && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={rebuildMutation.isPending}
+                onClick={() => rebuildMutation.mutate()}
+              >
+                <RefreshCw className={`mr-1 h-3.5 w-3.5 ${rebuildMutation.isPending ? 'animate-spin' : ''}`} />
+                重建索引
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
-      {query.trim() && (
+      <div className="inline-flex rounded-lg border border-[#e5e7eb] bg-white p-1">
+        <button
+          onClick={() => setMode('keyword')}
+          className={`rounded-md px-4 py-2 text-sm ${mode === 'keyword' ? 'bg-[#1a2332] text-white' : 'text-[#6b7280]'}`}
+        >关键词搜索</button>
+        <button
+          onClick={() => setMode('ai')}
+          className={`rounded-md px-4 py-2 text-sm ${mode === 'ai' ? 'bg-[#1a2332] text-white' : 'text-[#6b7280]'}`}
+        >AI 问答</button>
+      </div>
+
+      {/* Search / question input */}
+      <form onSubmit={submitQuestion} className="flex gap-2">
+        <div className="relative flex-1">
+          {mode === 'ai'
+            ? <Sparkles className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#8b5cf6]" />
+            : <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#9ca3af]" />}
+          <Input
+            placeholder={mode === 'ai' ? '例如：哪些客户超过30天没推进？什么原因？' : '输入关键词开始搜索...'}
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            className="pl-12 pr-10 py-6 text-lg bg-white shadow-sm"
+            autoFocus
+          />
+          {(isSearching || askMutation.isPending) ? (
+            <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#3b82f6] animate-spin" />
+          ) : query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-[#9ca3af] hover:text-[#6b7280]"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+        {mode === 'ai' && (
+          <Button type="submit" className="h-12 px-5" disabled={query.trim().length < 2 || askMutation.isPending}>提问</Button>
+        )}
+      </form>
+
+      {mode === 'ai' && (
+        <>
+          {askMutation.error && (
+            <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{askMutation.error.message}</div>
+          )}
+          {askMutation.data ? (
+            <KbAnswerCard {...askMutation.data} />
+          ) : !askMutation.isPending && (
+            <div className="text-center py-12 text-[#9ca3af]">
+              <Sparkles className="w-16 h-16 mx-auto mb-4" />
+              <p className="text-lg">向客户知识库提问</p>
+              <p className="text-sm mt-2">回答只使用系统中的客户资料，并附带可点击的来源证据</p>
+            </div>
+          )}
+        </>
+      )}
+
+      {mode === 'keyword' && query.trim() && (
         <>
           {/* Type filters */}
           <div className="flex flex-wrap gap-2">
@@ -188,7 +263,7 @@ export default function GlobalSearch() {
         </>
       )}
 
-      {!query.trim() && (
+      {mode === 'keyword' && !query.trim() && (
         <div className="text-center py-12 text-[#9ca3af]">
           <Search className="w-16 h-16 mx-auto mb-4" />
           <p className="text-lg">输入关键词开始搜索</p>
