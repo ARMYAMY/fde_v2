@@ -19,6 +19,10 @@ import { generateTaskRouter } from "./routers/generateTask";
 import { staffRouter, staffProjectRouter } from "./routers/staff";
 import { aggregateRouter } from "./routers/aggregate";
 import { weeklyReportRouter } from "./routers/weeklyReport";
+import { visitAnalysisRouter } from "./routers/visitAnalysis";
+import { actionItemRouter } from "./routers/actionItems";
+import { visitBriefRouter } from "./routers/visitBrief";
+import { customerGroupRouter } from "./routers/customerGroup";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -41,6 +45,10 @@ export const appRouter = createRouter({
   staffProject: staffProjectRouter,
   aggregate: aggregateRouter,
   weeklyReport: weeklyReportRouter,
+  visitAnalysis: visitAnalysisRouter,
+  actionItem: actionItemRouter,
+  visitBrief: visitBriefRouter,
+  customerGroup: customerGroupRouter,
 });
 
 export type AppRouter = typeof appRouter;

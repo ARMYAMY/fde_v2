@@ -1,5 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router';
+import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
+import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import {
   ArrowLeft, Target, AlertTriangle, MessageSquareQuote, HelpCircle,
   Zap, FileText, Pencil, Check, X,
@@ -250,6 +252,9 @@ export default function CustomerDetail() {
               <p className="text-white/70 text-sm max-w-2xl">{oneMinuteBrief || summary || ''}</p>
             </div>
             <div className="flex gap-2">
+              {customer?.customerGroupId != null && (
+                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} />
+              )}
               {sortedVisits.length > 1 && (
                 <button
                   onClick={handleDeleteVisit}
@@ -307,6 +312,11 @@ export default function CustomerDetail() {
           </div>
         </CardContent>
       </Card>
+
+      {/* ── AI 拜访总结 + 环比（v2.1）── */}
+      {numericId != null && (
+        <VisitAiSummaryCard visitId={numericId} customerGroupId={customer?.customerGroupId} />
+      )}
 
       {/* ── Quick Stats ── */}
       <div className="grid grid-cols-4 gap-3">

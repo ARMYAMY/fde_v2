@@ -39,4 +39,15 @@ if (env.isProduction) {
   serve({ fetch: app.fetch, port }, () => {
     console.log(`Server running on http://localhost:${port}/`);
   });
+
+  // v2.1：补偿扫描——每 30 秒找"有材料包但无总结"的拜访，自动补建分析任务（self-healing）
+  const { compensateMissingAnalyses } = await import("./services/analysisService");
+  const compensate = () =>
+    compensateMissingAnalyses()
+      .then((n) => {
+        if (n > 0) console.log(`[compensate] 补建 ${n} 个分析任务`);
+      })
+      .catch((err) => console.error("[compensate] error:", err));
+  setTimeout(compensate, 10_000); // 启动后先跑一轮
+  setInterval(compensate, 30_000);
 }

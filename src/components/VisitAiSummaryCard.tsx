@@ -1,0 +1,257 @@
+/**
+ * VisitAiSummaryCard — 拜访 AI 总结 + 环比 + 承诺跟踪卡片（v2.1）
+ * 挂载在客户详情页，每次拜访切换时跟随当前拜访显示
+ */
+import { useState } from 'react';
+import { trpc } from '@/providers/trpc';
+import { Card, CardContent } from '@/components/ui/card';
+import { Sparkles, RefreshCw, Check, AlertTriangle, XCircle, FileText } from 'lucide-react';
+
+type Evidence = { quote: string };
+type SummaryJson = {
+  customerSnapshot?: string;
+  newNeeds?: { content: string; evidence: Evidence }[];
+  attitudeChanges?: { person: string; change: string; evidence: Evidence }[];
+  riskSignals?: { content: string; evidence: Evidence }[];
+  stageSuggestion?: string;
+};
+type DeltaJson = {
+  dimensions?: Record<string, string>;
+  progress?: { content: string; evidence: Evidence }[];
+  stalled?: { content: string; relatedActionItemId: number | null }[];
+  nextFocus?: string[];
+  overallTrend?: string;
+};
+
+const DIM_LABELS: Record<string, string> = {
+  '↑': 'text-green-600',
+  '→': 'text-gray-500',
+  '↓': 'text-red-500',
+};
+
+export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visitId: number; customerGroupId?: number | null }) {
+  const utils = trpc.useUtils();
+  const [confirming, setConfirming] = useState(false);
+
+  const { data: latest, isLoading } = trpc.visitAnalysis.latest.useQuery(
+    { customerId: visitId },
+    { refetchInterval: (q) => (q.state.data && !q.state.data.found ? 5000 : false) }
+  );
+  const { data: running } = trpc.visitAnalysis.runningTask.useQuery(
+    { customerId: visitId },
+    { refetchInterval: 3000 }
+  );
+  const { data: items } = trpc.actionItem.listByVisit.useQuery(
+    { visitId },
+    { enabled: !!customerGroupId }
+  );
+
+  const confirmMut = trpc.visitAnalysis.confirm.useMutation({
+    onSuccess: () => utils.visitAnalysis.latest.invalidate({ customerId: visitId }),
+  });
+  const regenerateMut = trpc.visitAnalysis.regenerate.useMutation({
+    onSuccess: () => {
+      utils.visitAnalysis.latest.invalidate({ customerId: visitId });
+      utils.visitAnalysis.runningTask.invalidate({ customerId: visitId });
+    },
+  });
+  const proposalMut = trpc.actionItem.confirmProposal.useMutation({
+    onSuccess: () => utils.actionItem.listByVisit.invalidate({ visitId }),
+  });
+  const statusMut = trpc.actionItem.updateStatus.useMutation({
+    onSuccess: () => utils.actionItem.listByVisit.invalidate({ visitId }),
+  });
+
+  const isRunning = !!running;
+
+  // 无分析且不在跑 → 不渲染卡片（老数据无原稿时保持页面干净）
+  if (!isRunning && (!latest || !latest.found)) {
+    if (isLoading) return null;
+    return null;
+  }
+
+  const summary = (latest?.found ? latest.summary : null) as SummaryJson | null;
+  const delta = (latest?.found ? latest.delta : null) as DeltaJson | null;
+  const stale = latest?.found ? latest.stale : false;
+  const confirmState = latest?.found ? latest.confirmState : null;
+
+  return (
+    <Card className="border-[#e5e5e0]">
+      <CardContent className="p-5 space-y-4">
+        {/* 标题行 */}
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#3b82f6]" />
+            <h3 className="text-sm font-semibold text-[#1a2332]">AI 拜访总结</h3>
+            {confirmState === 'human_confirmed' && (
+              <span className="text-xs px-2 py-0.5 bg-green-50 text-green-700 rounded-full">已人工确认</span>
+            )}
+            {confirmState === 'ai_generated' && (
+              <span className="text-xs px-2 py-0.5 bg-amber-50 text-amber-700 rounded-full">AI 生成 · 待确认</span>
+            )}
+            {stale && (
+              <span className="text-xs px-2 py-0.5 bg-orange-50 text-orange-700 rounded-full flex items-center gap-1">
+                <AlertTriangle className="w-3 h-3" /> 历史数据已变化，建议重新分析
+              </span>
+            )}
+          </div>
+          <div className="flex gap-2">
+            {confirmState === 'ai_generated' && latest?.found && !isRunning && (
+              <button
+                onClick={async () => { setConfirming(true); await confirmMut.mutateAsync({ summaryId: latest.id, action: 'confirm' }); setConfirming(false); }}
+                disabled={confirming}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50"
+              >
+                <Check className="w-3 h-3" /> 确认
+              </button>
+            )}
+            <button
+              onClick={() => regenerateMut.mutate({ customerId: visitId })}
+              disabled={isRunning || regenerateMut.isPending}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-white border border-[#e5e5e0] text-[#374151] rounded-lg hover:bg-black/5 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${isRunning ? 'animate-spin' : ''}`} /> 重新分析
+            </button>
+          </div>
+        </div>
+
+        {/* 进行中 */}
+        {isRunning && (
+          <div className="flex items-center gap-3 text-sm text-[#6b7280]">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#3b82f6]" />
+            AI 正在分析本次拜访…（{running.progress}%）
+          </div>
+        )}
+
+        {/* 总结主体 */}
+        {summary && !isRunning && (
+          <>
+            {summary.customerSnapshot && (
+              <p className="text-sm text-[#374151] leading-relaxed">{summary.customerSnapshot}</p>
+            )}
+            <div className="flex flex-wrap gap-3 text-xs text-[#6b7280]">
+              {(summary.newNeeds?.length ?? 0) > 0 && <span>新增需求 {summary.newNeeds!.length} 条</span>}
+              {(summary.riskSignals?.length ?? 0) > 0 && <span>风险信号 {summary.riskSignals!.length} 条</span>}
+              {summary.stageSuggestion && <span>建议阶段：{summary.stageSuggestion}</span>}
+            </div>
+          </>
+        )}
+
+        {/* 环比 */}
+        {delta && !isRunning && (
+          <div className="border-t border-[#f0f0ec] pt-4 space-y-3">
+            <p className="text-xs font-medium text-[#6b7280]">📊 与上次拜访相比</p>
+            {delta.dimensions && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                {Object.entries(delta.dimensions).map(([k, v]) => (
+                  <span key={k} className="text-[#374151]">
+                    {k} <span className={`font-bold ${DIM_LABELS[v] || ''}`}>{v}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {(delta.progress?.length ?? 0) > 0 && (
+              <div className="space-y-1">
+                {delta.progress!.map((p, i) => (
+                  <p key={i} className="text-sm text-[#166534]">✅ {p.content}</p>
+                ))}
+              </div>
+            )}
+            {(delta.stalled?.length ?? 0) > 0 && (
+              <div className="space-y-1">
+                {delta.stalled!.map((s, i) => (
+                  <p key={i} className="text-sm text-[#92400e]">⚠️ {s.content}</p>
+                ))}
+              </div>
+            )}
+            {(delta.nextFocus?.length ?? 0) > 0 && (
+              <div className="space-y-1">
+                {delta.nextFocus!.map((f, i) => (
+                  <p key={i} className="text-sm text-[#1e40af]">🎯 {f}</p>
+                ))}
+              </div>
+            )}
+            {delta.overallTrend && (
+              <p className="text-xs text-[#6b7280]">整体趋势：{delta.overallTrend}</p>
+            )}
+          </div>
+        )}
+
+        {/* 承诺跟踪 */}
+        {items && items.length > 0 && !isRunning && (
+          <div className="border-t border-[#f0f0ec] pt-4 space-y-2">
+            <p className="text-xs font-medium text-[#6b7280]">📋 本次拜访提取的承诺</p>
+            {items.map((item) => (
+              <div key={item.id} className="flex items-start justify-between gap-2 text-sm">
+                <div className="flex-1">
+                  <span className="text-[#374151]">
+                    {item.owner === 'us' ? '我方' : '客户'} → {item.content}
+                  </span>
+                  {item.dueDate && (
+                    <span className={`ml-2 text-xs ${item.overdueDays != null && item.overdueDays > 0 ? 'text-red-500' : 'text-[#9ca3af]'}`}>
+                      截止 {item.dueDate}
+                      {item.overdueDays != null && item.overdueDays > 0 && ` · 逾期 ${item.overdueDays} 天`}
+                    </span>
+                  )}
+                  {item.evidenceQuote && (
+                    <p className="text-xs text-[#9ca3af] mt-0.5">原文：「{item.evidenceQuote}」</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  {item.status === 'open' && (
+                    <button
+                      onClick={() => statusMut.mutate({ itemId: item.id, status: 'done' })}
+                      className="text-xs px-2 py-1 text-green-700 bg-green-50 rounded hover:bg-green-100"
+                    >
+                      标记完成
+                    </button>
+                  )}
+                  {item.status === 'done' && <span className="text-xs text-green-600">已完成</span>}
+                  {item.proposedStatus && (
+                    <span className="inline-flex items-center gap-1">
+                      <span className="text-xs text-[#1e40af]">AI建议:{item.proposedStatus === 'done' ? '已完成' : item.proposedStatus}</span>
+                      <button
+                        onClick={() => proposalMut.mutate({ itemId: item.id, accept: true })}
+                        className="text-xs px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded hover:bg-blue-100"
+                      >接受</button>
+                      <button
+                        onClick={() => proposalMut.mutate({ itemId: item.id, accept: false })}
+                        className="text-xs px-1.5 py-0.5 bg-gray-50 text-gray-600 rounded hover:bg-gray-100"
+                      ><XCircle className="w-3 h-3" /></button>
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function TranscriptViewer({ visitId }: { visitId: number }) {
+  const [open, setOpen] = useState(false);
+  const { data } = trpc.visitAnalysis.transcript.useQuery(
+    { customerId: visitId },
+    { enabled: open }
+  );
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-xs text-[#3b82f6] hover:underline">
+        <FileText className="w-3 h-3" /> 查看拜访原稿
+      </button>
+    );
+  }
+  return (
+    <div className="mt-2 p-3 bg-[#fafafa] rounded-lg max-h-64 overflow-y-auto">
+      <div className="flex justify-between items-center mb-2">
+        <span className="text-xs font-medium text-[#6b7280]">拜访原稿</span>
+        <button onClick={() => setOpen(false)} className="text-xs text-[#9ca3af] hover:text-[#374151]">收起</button>
+      </div>
+      <p className="text-xs text-[#374151] whitespace-pre-wrap leading-relaxed">
+        {data?.found ? data.content : '该拜访暂无原稿（早期数据未存储）'}
+      </p>
+    </div>
+  );
+}

@@ -44,6 +44,20 @@ export const customers = sqliteTable("customers", {
   visitNumber: integer("visit_number"),
   visitPurpose: text("visit_purpose"),
   stageId: integer("stage_id"),
+  // v2.1 新增：真实业务拜访时间（unix 时间戳，精确到分；与 created_at 录入时间绝不混用）
+  visitAt: integer("visit_at", { mode: "timestamp" }),
+  // v2.1 新增：关联 customer_groups.id（稳定客户身份）
+  customerGroupId: integer("customer_group_id"),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Customer Groups（稳定客户身份，v2.1 新增）────────────
+
+export const customerGroups = sqliteTable("customer_groups", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(), // 展示名（可改，如客户改名）
+  normalizedName: text("normalized_name").notNull().unique(), // 规范化名（去空格/大小写/全半角）
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
@@ -272,4 +286,97 @@ export const weeklyReports = sqliteTable("weekly_reports", {
   createdBy: integer("created_by"),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Transcripts（拜访原稿存储，v2.1 新增）────────────────
+// 后端 AI 分析的原材料；一次拜访一份原稿
+
+export const transcripts = sqliteTable("transcripts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  customerId: integer("customer_id").notNull().unique(),
+  content: text("content").notNull(),
+  segmentsJson: text("segments_json", { mode: "json" }).$type<unknown[] | null>(),
+  source: text("source").notNull().default("upload"), // upload（录音转写）/ paste（手动粘贴）
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Action Items（承诺/行动事项，v2.1 新增）───────────────
+// 事实状态（status）与 AI 建议（proposed_*）物理分离
+
+export const actionItems = sqliteTable("action_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  customerGroupId: integer("customer_group_id").notNull(),
+  sourceVisitId: integer("source_visit_id").notNull(), // 提出承诺的那次拜访（customers.id）
+  sourceSummaryId: integer("source_summary_id"),       // 由哪版总结抽取
+  fingerprint: text("fingerprint").notNull().unique(), // 去重指纹：groupId + owner + 规范化内容 + sourceVisitId
+  content: text("content").notNull(),
+  owner: text("owner").notNull(), // customer / us
+  dueDate: text("due_date"),
+  // 事实状态（只有人和系统规则能改）：open / done / cancelled / unknown
+  status: text("status").notNull().default("open"),
+  statusSource: text("status_source").notNull().default("ai"), // ai / human
+  // AI 建议（不直接生效，待人工确认）
+  proposedStatus: text("proposed_status"),
+  proposedEvidence: text("proposed_evidence"),
+  proposalSummaryId: integer("proposal_summary_id"),
+  confirmedBy: integer("confirmed_by"),
+  confirmedAt: integer("confirmed_at", { mode: "timestamp" }),
+  // 证据：引文 + 原稿字符偏移（后端反向搜索定位）
+  evidenceQuote: text("evidence_quote"),
+  evidenceStart: integer("evidence_start"),
+  evidenceEnd: integer("evidence_end"),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Visit Summaries（拜访总结，版本化 + 过期检测，v2.1 新增）
+
+export const visitSummaries = sqliteTable("visit_summaries", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  customerId: integer("customer_id").notNull(), // 本次拜访（customers.id）
+  version: integer("version").notNull().default(1),
+  isCurrent: integer("is_current").notNull().default(1),
+  summaryJson: text("summary_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+  deltaJson: text("delta_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  promptVersion: text("prompt_version").notNull(),
+  model: text("model").notNull(),
+  inputHash: text("input_hash").notNull(), // 输入指纹：输入变化 → stale
+  stale: integer("stale").notNull().default(0),
+  status: text("status").notNull().default("done"), // done / failed
+  errorMsg: text("error_msg"),
+  confirmState: text("confirm_state").notNull().default("ai_generated"), // ai_generated / human_confirmed / human_edited
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Visit Briefs（拜访前简报，v2.1 新增）─────────────────
+
+export const visitBriefs = sqliteTable("visit_briefs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  customerGroupId: integer("customer_group_id").notNull(),
+  version: integer("version").notNull().default(1),
+  isCurrent: integer("is_current").notNull().default(1),
+  briefJson: text("brief_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+  notes: text("notes"), // 人工备注
+  promptVersion: text("prompt_version").notNull(),
+  model: text("model").notNull(),
+  status: text("status").notNull().default("done"),
+  errorMsg: text("error_msg"),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Analysis Tasks（AI 分析异步任务，v2.1 新增）──────────
+// 套用 generate_tasks 的成熟模式：创建 → 轮询 status
+
+export const analysisTasks = sqliteTable("analysis_tasks", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  type: text("type").notNull(), // visit_analysis / visit_brief
+  customerId: integer("customer_id"),   // visit_analysis 用（拜访）
+  customerGroupId: integer("customer_group_id"), // visit_brief 用（客户分组）
+  status: text("status").notNull().default("pending"), // pending / running / done / failed
+  progress: integer("progress").notNull().default(0),
+  step: text("step").notNull().default("idle"),
+  resultId: integer("result_id"), // 产物 ID（visit_summaries.id 或 visit_briefs.id）
+  errorMsg: text("error_msg"),
+  startedAt: integer("started_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  completedAt: integer("completed_at", { mode: "timestamp" }),
 });

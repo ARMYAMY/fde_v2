@@ -48,6 +48,8 @@ interface ProcessState {
   visitNumber: number;
   visitPurpose: string;
   participants: string;
+  customerGroupId: number | null; // v2.1：选中的客户分组（null = 新建）
+  visitAt: string;                // v2.1：真实拜访时间（datetime-local）
 }
 
 const STORAGE_KEY = 'fde_generate_state';
@@ -92,6 +94,8 @@ const initialState: ProcessState = {
   visitNumber: 1,
   visitPurpose: '',
   participants: '',
+  customerGroupId: null,
+  visitAt: '',
 };
 
 export default function ProcessRecording() {
@@ -112,6 +116,9 @@ export default function ProcessRecording() {
   const textFileInputRef = useRef<HTMLInputElement>(null);
   const utils = trpc.useUtils();
   const { user } = useAuth();
+
+  // v2.1：客户分组列表（下拉选择）
+  const { data: customerGroups } = trpc.customerGroup.list.useQuery();
 
   const createFromPack = trpc.customer.createFromPack.useMutation({
     onSuccess: () => {
@@ -317,8 +324,16 @@ export default function ProcessRecording() {
 
     const summary = (state.parsedJson as Record<string, unknown>).customer_summary as string || '';
 
+    // v2.1：取出原稿文本，随材料包一起上传给后端（用于拜访总结/环比分析）
+    const transcriptText = state.mode === 'audio'
+      ? state.transcript?.text || ''
+      : state.textInput;
+    const visitAtSec = state.visitAt
+      ? Math.floor(new Date(state.visitAt).getTime() / 1000)
+      : Math.floor(Date.now() / 1000);
+
     try {
-      await createFromPack.mutateAsync({
+      const result = await createFromPack.mutateAsync({
         slug,
         name: state.customerName,
         industry: state.customerIndustry || '未知行业',
@@ -327,9 +342,17 @@ export default function ProcessRecording() {
         userId: user?.id,
         visitNumber: state.visitNumber,
         visitPurpose: state.visitPurpose,
+        transcriptText: transcriptText.trim() || undefined,
+        transcriptSource: state.mode === 'audio' ? 'upload' : 'paste',
+        customerGroupId: state.customerGroupId ?? undefined,
+        newCustomerGroupName: state.customerGroupId == null ? state.customerName.trim() : undefined,
+        visitAt: visitAtSec,
       });
       update({ step: 'saved' });
       clearSavedState();
+      if (result.analysisTaskId) {
+        setCancelNotice('材料包已保存，AI 正在后台生成本次拜访总结与环比分析，稍后可在客户详情页查看');
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '保存失败';
       update({ error: `保存到数据库失败: ${msg}` });
@@ -503,11 +526,41 @@ export default function ProcessRecording() {
                   <label className="block text-sm font-medium text-[#374151] mb-1.5">
                     客户名称 <span className="text-red-500">*</span>
                   </label>
-                  <Input
-                    value={state.customerName}
-                    onChange={e => update({ customerName: e.target.value })}
-                    placeholder="例如：云汉芯城"
-                  />
+                  <select
+                    value={state.customerGroupId == null ? '__new__' : String(state.customerGroupId)}
+                    onChange={e => {
+                      if (e.target.value === '__new__') {
+                        update({ customerGroupId: null });
+                      } else {
+                        const gid = parseInt(e.target.value);
+                        const g = customerGroups?.find(x => x.id === gid);
+                        update({ customerGroupId: gid, customerName: g?.name || '' });
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+                  >
+                    <option value="__new__">＋ 新建客户…</option>
+                    {customerGroups?.map(g => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}{g.visitCount > 0 ? `（已有 ${g.visitCount} 次拜访）` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {state.customerGroupId == null && (
+                    <Input
+                      className="mt-2"
+                      value={state.customerName}
+                      onChange={e => update({ customerName: e.target.value })}
+                      placeholder="输入新客户名称，例如：云汉芯城"
+                    />
+                  )}
+                  {state.customerGroupId == null && state.customerName.trim() && customerGroups?.some(
+                    g => g.name.trim().toLowerCase().replace(/[\s　]+/g, '') === state.customerName.trim().toLowerCase().replace(/[\s　]+/g, '')
+                  ) && (
+                    <p className="text-xs text-orange-600 mt-1">
+                      提示：已有同名客户分组，建议直接从下拉框选择，避免重复建组
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-[#374151] mb-1.5">
@@ -566,6 +619,16 @@ export default function ProcessRecording() {
                     value={state.visitPurpose}
                     onChange={e => update({ visitPurpose: e.target.value })}
                     placeholder="例如：技术交流、首次破冰、Demo演示..."
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[#374151] mb-1.5">
+                    拜访时间 <span className="text-[#9ca3af]">(默认现在，补录时可改)</span>
+                  </label>
+                  <Input
+                    type="datetime-local"
+                    value={state.visitAt}
+                    onChange={e => update({ visitAt: e.target.value })}
                   />
                 </div>
               </div>

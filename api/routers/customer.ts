@@ -15,8 +15,12 @@ import {
   customerStageHistory,
   weeklyProgress,
   fdeStaffProjects,
+  transcripts,
+  analysisTasks,
+  customerGroups,
 } from "@db/schema";
 import { eq, isNull } from "drizzle-orm";
+import { enqueueAnalysis } from "../services/analysisWorker";
 
 export const customerRouter = createRouter({
   // ── List all customers ────────────────────────────
@@ -244,6 +248,12 @@ export const customerRouter = createRouter({
         meetingContext: z.string().optional(),
         visitNumber: z.number().int().optional(),
         visitPurpose: z.string().optional(),
+        // v2.1 新增（均为可选，保证旧前端兼容）
+        transcriptText: z.string().optional(),       // 拜访原稿（后端 AI 分析的原材料）
+        transcriptSource: z.enum(["upload", "paste"]).optional(),
+        customerGroupId: z.number().int().optional(), // 已有客户分组（下拉选择）
+        newCustomerGroupName: z.string().max(200).optional(), // 或新建分组
+        visitAt: z.number().int().optional(),         // 真实拜访时间（unix 秒）
       })
     )
     .mutation(async ({ input }) => {
@@ -272,6 +282,46 @@ export const customerRouter = createRouter({
         }
       }
 
+      // v2.1：解析/创建客户分组（稳定客户身份）
+      let customerGroupId: number | null = input.customerGroupId ?? null;
+      if (!customerGroupId && input.newCustomerGroupName?.trim()) {
+        const groupName = input.newCustomerGroupName.trim();
+        const normalized = groupName
+          .toLowerCase()
+          .replace(/[\s　]+/g, "")
+          .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
+          .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+        const existingGroup = await db
+          .select()
+          .from(customerGroups)
+          .where(eq(customerGroups.normalizedName, normalized))
+          .limit(1);
+        if (existingGroup.length > 0) {
+          customerGroupId = existingGroup[0].id;
+        } else {
+          const g = await db
+            .insert(customerGroups)
+            .values({ name: groupName, normalizedName: normalized })
+            .returning({ id: customerGroups.id });
+          customerGroupId = g[0].id;
+        }
+      }
+      // 未显式指定分组时，按客户名兜底匹配已有分组
+      if (!customerGroupId) {
+        const normalized = input.name
+          .trim()
+          .toLowerCase()
+          .replace(/[\s　]+/g, "")
+          .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
+          .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+        const matched = await db
+          .select()
+          .from(customerGroups)
+          .where(eq(customerGroups.normalizedName, normalized))
+          .limit(1);
+        if (matched.length > 0) customerGroupId = matched[0].id;
+      }
+
       // Build meeting context from visit number + purpose
       const meetingContextParts: string[] = [];
       if (input.visitNumber) {
@@ -295,6 +345,8 @@ export const customerRouter = createRouter({
         meetingContext: meetingContext,
         visitNumber: input.visitNumber || null,
         visitPurpose: input.visitPurpose || null,
+        visitAt: input.visitAt ? new Date(input.visitAt * 1000) : new Date(),
+        customerGroupId,
       }).returning({ id: customers.id });
 
       const customerId = result[0].id;
@@ -443,6 +495,26 @@ export const customerRouter = createRouter({
         }
       }
 
-      return { success: true, customerId, slug: input.slug };
+      // 10. v2.1：存储原稿并创建 AI 分析任务（同事务语义：全部成功后立即返回，AI 后台异步跑）
+      let analysisTaskId: number | null = null;
+      if (input.transcriptText?.trim()) {
+        await db.insert(transcripts).values({
+          customerId,
+          content: input.transcriptText,
+          source: input.transcriptSource || "upload",
+        });
+        const t = await db
+          .insert(analysisTasks)
+          .values({ type: "visit_analysis", customerId, status: "pending" })
+          .returning({ id: analysisTasks.id });
+        analysisTaskId = t[0].id;
+      }
+
+      // 异步触发（不阻塞响应；进程崩溃由补偿扫描兜底）
+      if (analysisTaskId != null) {
+        enqueueAnalysis(analysisTaskId);
+      }
+
+      return { success: true, customerId, slug: input.slug, analysisTaskId };
     }),
 });
