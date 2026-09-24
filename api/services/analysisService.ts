@@ -5,7 +5,7 @@
  * 所有 AI 产物版本化、可追溯；AI 建议与事实状态物理分离。
  */
 import { createHash } from "crypto";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "../queries/connection";
 import {
   actionItems,
@@ -184,7 +184,11 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
               .update(actionItems)
               .set({
                 proposedEvidence: c.evidence.quote,
+                proposedAssigneeRole: c.suggestedRole,
+                proposedPriority: c.suggestedPriority,
+                assignmentProposalReason: c.suggestionReason,
                 updatedAt: new Date(),
+                version: sql`${actionItems.version} + 1`,
               })
               .where(eq(actionItems.id, existing.id));
             continue;
@@ -211,7 +215,11 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
               evidenceStart: loc?.start ?? null,
               evidenceEnd: loc?.end ?? null,
               proposedEvidence: c.evidence.quote,
+              proposedAssigneeRole: c.suggestedRole,
+              proposedPriority: c.suggestedPriority,
+              assignmentProposalReason: c.suggestionReason,
               updatedAt: new Date(),
+              version: sql`${actionItems.version} + 1`,
             })
             .where(eq(actionItems.id, dup[0].id));
           continue;
@@ -227,6 +235,12 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
           dueDate: c.dueDate,
           status: "open",
           statusSource: "ai",
+          priority: "normal",
+          sourceType: "visit_commitment",
+          sourceRefId: customerId,
+          proposedAssigneeRole: c.suggestedRole,
+          proposedPriority: c.suggestedPriority,
+          assignmentProposalReason: c.suggestionReason,
           evidenceQuote: c.evidence.quote,
           evidenceStart: loc?.start ?? null,
           evidenceEnd: loc?.end ?? null,

@@ -4,7 +4,7 @@
  * 数据来源优先级：人工确认内容 > 结构化表数据 > AI 抽取 > AI 推断。
  * "遗留事项"直接读 action_items 表，不由 LLM 猜测。
  */
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "../queries/connection";
 import {
   actionItems,
@@ -141,7 +141,12 @@ export async function runVisitBrief(taskId: number): Promise<void> {
     const openItems = await db
       .select()
       .from(actionItems)
-      .where(and(eq(actionItems.customerGroupId, groupId), eq(actionItems.status, "open")));
+      .where(
+        and(
+          eq(actionItems.customerGroupId, groupId),
+          inArray(actionItems.status, ["open", "in_progress"]),
+        ),
+      );
 
     await updateTask(taskId, { step: "generating", progress: 60 });
 
@@ -177,7 +182,7 @@ export async function runVisitBrief(taskId: number): Promise<void> {
       .where(eq(actionItems.customerGroupId, groupId));
     for (const i of allItems) {
       if (i.status === "done") counts.done++;
-      else if (i.status === "open") {
+      else if (i.status === "open" || i.status === "in_progress") {
         const od = overdueDays(i.dueDate);
         if (od != null && od > 0) counts.overdue++;
         else counts.open++;

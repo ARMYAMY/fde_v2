@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent } from '@/components/ui/card';
 import { Sparkles, RefreshCw, Check, AlertTriangle, XCircle, FileText } from 'lucide-react';
+import { useAuth } from '@/hooks/useAuth';
 
 type Evidence = { quote: string };
 type SummaryJson = {
@@ -31,6 +32,7 @@ const DIM_LABELS: Record<string, string> = {
 
 export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visitId: number; customerGroupId?: number | null }) {
   const utils = trpc.useUtils();
+  const { isAdmin } = useAuth();
   const [confirming, setConfirming] = useState(false);
 
   const { data: latest, isLoading } = trpc.visitAnalysis.latest.useQuery(
@@ -45,6 +47,11 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
     { visitId },
     { enabled: !!customerGroupId }
   );
+  const { data: assignableUsers } = trpc.actionItem.listAssignableUsers.useQuery();
+  const { data: groupRoles } = trpc.actionItem.listGroupRoles.useQuery(
+    { customerGroupId: customerGroupId ?? 0 },
+    { enabled: !!customerGroupId }
+  );
 
   const confirmMut = trpc.visitAnalysis.confirm.useMutation({
     onSuccess: () => utils.visitAnalysis.latest.invalidate({ customerId: visitId }),
@@ -56,10 +63,43 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
     },
   });
   const proposalMut = trpc.actionItem.confirmProposal.useMutation({
-    onSuccess: () => utils.actionItem.listByVisit.invalidate({ visitId }),
+    onSuccess: async () => {
+      await utils.actionItem.listByVisit.invalidate({ visitId });
+      await utils.actionItem.myStats.invalidate();
+      await utils.actionItem.listMyTasks.invalidate();
+    },
   });
   const statusMut = trpc.actionItem.updateStatus.useMutation({
-    onSuccess: () => utils.actionItem.listByVisit.invalidate({ visitId }),
+    onSuccess: async () => {
+      await utils.actionItem.listByVisit.invalidate({ visitId });
+      await utils.actionItem.myStats.invalidate();
+    },
+  });
+  const assignMut = trpc.actionItem.assign.useMutation({
+    onSuccess: async () => {
+      await utils.actionItem.listByVisit.invalidate({ visitId });
+      await utils.actionItem.myStats.invalidate();
+      await utils.actionItem.listMyTasks.invalidate();
+    },
+  });
+  const updateMut = trpc.actionItem.update.useMutation({
+    onSuccess: async () => {
+      await utils.actionItem.listByVisit.invalidate({ visitId });
+      await utils.actionItem.myStats.invalidate();
+      await utils.actionItem.listMyTasks.invalidate();
+    },
+  });
+  const roleMut = trpc.actionItem.setGroupRole.useMutation({
+    onSuccess: () => {
+      if (customerGroupId) utils.actionItem.listGroupRoles.invalidate({ customerGroupId });
+    },
+  });
+  const acceptAssignmentMut = trpc.actionItem.acceptAssignmentProposal.useMutation({
+    onSuccess: async () => {
+      await utils.actionItem.listByVisit.invalidate({ visitId });
+      await utils.actionItem.myStats.invalidate();
+      await utils.actionItem.listMyTasks.invalidate();
+    },
   });
 
   const isRunning = !!running;
@@ -181,6 +221,39 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
         {items && items.length > 0 && !isRunning && (
           <div className="border-t border-[#f0f0ec] pt-4 space-y-2">
             <p className="text-xs font-medium text-[#6b7280]">📋 本次拜访提取的承诺</p>
+            {isAdmin && customerGroupId && (
+              <div className="rounded-lg bg-slate-50 p-3 space-y-2">
+                <p className="text-xs font-medium text-slate-600">客户角色负责人（管理员设置）</p>
+                <div className="flex flex-wrap gap-2">
+                  {([
+                    ['sales', '销售负责人'],
+                    ['technical', '技术负责人'],
+                    ['project_manager', '项目负责人'],
+                  ] as const).map(([role, label]) => (
+                    <label key={role} className="flex items-center gap-1 text-xs text-slate-500">
+                      {label}
+                      <select
+                        value={groupRoles?.find((item) => item.role === role)?.userId ?? ''}
+                        onChange={(event) => {
+                          const userId = Number(event.target.value);
+                          if (!userId) return;
+                          roleMut.mutate({ customerGroupId, role, userId });
+                        }}
+                        disabled={roleMut.isPending}
+                        className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                      >
+                        <option value="">未设置</option>
+                        {(assignableUsers ?? []).map((user) => (
+                          <option key={user.id} value={user.id}>
+                            {user.displayName || user.username}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
             {items.map((item) => (
               <div key={item.id} className="flex items-start justify-between gap-2 text-sm">
                 <div className="flex-1">
@@ -196,11 +269,83 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                   {item.evidenceQuote && (
                     <p className="text-xs text-[#9ca3af] mt-0.5">原文：「{item.evidenceQuote}」</p>
                   )}
+                  {(item.proposedAssigneeRole || item.proposedPriority) && (
+                    <div className="flex items-center gap-2 mt-1">
+                      <p className="text-xs text-blue-700">
+                        AI建议：{item.proposedAssigneeRole || '未判断角色'}
+                        {item.proposedPriority ? ` · ${item.proposedPriority}` : ''}
+                        {item.assignmentProposalReason ? `（${item.assignmentProposalReason}）` : ''}
+                      </p>
+                      {item.proposedAssigneeRole && item.proposedPriority && (
+                        <button
+                          onClick={() =>
+                            acceptAssignmentMut.mutate({ itemId: item.id, expectedVersion: item.version })
+                          }
+                          disabled={acceptAssignmentMut.isPending}
+                          className="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                        >
+                          一键采用
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    <select
+                      value={item.assigneeUserId ?? ''}
+                      onChange={(event) => {
+                        const assigneeUserId = Number(event.target.value);
+                        if (!assigneeUserId) return;
+                        assignMut.mutate({
+                          itemId: item.id,
+                          assigneeUserId,
+                          expectedVersion: item.version,
+                        });
+                      }}
+                      disabled={assignMut.isPending}
+                      className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                    >
+                      <option value="">未指派</option>
+                      {(assignableUsers ?? []).map((user) => (
+                        <option key={user.id} value={user.id}>
+                          {user.displayName || user.username}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={item.priority}
+                      onChange={(event) =>
+                        updateMut.mutate({
+                          itemId: item.id,
+                          expectedVersion: item.version,
+                          priority: event.target.value as 'high' | 'medium' | 'normal',
+                        })
+                      }
+                      disabled={updateMut.isPending}
+                      className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                    >
+                      <option value="high">紧急</option>
+                      <option value="medium">重要</option>
+                      <option value="normal">普通</option>
+                    </select>
+                    <input
+                      type="date"
+                      value={item.dueDate ?? ''}
+                      onChange={(event) =>
+                        updateMut.mutate({
+                          itemId: item.id,
+                          expectedVersion: item.version,
+                          dueDate: event.target.value || null,
+                        })
+                      }
+                      disabled={updateMut.isPending}
+                      className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                    />
+                  </div>
                 </div>
                 <div className="flex items-center gap-1 flex-shrink-0">
                   {item.status === 'open' && (
                     <button
-                      onClick={() => statusMut.mutate({ itemId: item.id, status: 'done' })}
+                      onClick={() => statusMut.mutate({ itemId: item.id, status: 'done', expectedVersion: item.version })}
                       className="text-xs px-2 py-1 text-green-700 bg-green-50 rounded hover:bg-green-100"
                     >
                       标记完成
@@ -211,11 +356,11 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                     <span className="inline-flex items-center gap-1">
                       <span className="text-xs text-[#1e40af]">AI建议:{item.proposedStatus === 'done' ? '已完成' : item.proposedStatus}</span>
                       <button
-                        onClick={() => proposalMut.mutate({ itemId: item.id, accept: true })}
+                        onClick={() => proposalMut.mutate({ itemId: item.id, accept: true, expectedVersion: item.version })}
                         className="text-xs px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded hover:bg-blue-100"
                       >接受</button>
                       <button
-                        onClick={() => proposalMut.mutate({ itemId: item.id, accept: false })}
+                        onClick={() => proposalMut.mutate({ itemId: item.id, accept: false, expectedVersion: item.version })}
                         className="text-xs px-1.5 py-0.5 bg-gray-50 text-gray-600 rounded hover:bg-gray-100"
                       ><XCircle className="w-3 h-3" /></button>
                     </span>

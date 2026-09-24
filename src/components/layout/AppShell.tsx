@@ -19,6 +19,7 @@ import {
   BarChart3,
   UserCircle,
   ShieldCheck,
+  ListChecks,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
@@ -26,6 +27,7 @@ import { trpc } from '@/providers/trpc';
 
 const navItems = [
   { path: '/dashboard', label: '工作台', icon: LayoutDashboard },
+  { path: '/my-tasks', label: '我的任务', icon: ListChecks },
   { path: '/weekly-report', label: '周报', icon: BarChart3 },
   { path: '/customers', label: '客户总览', icon: Users },
   { path: '/staff', label: '人员资源库', icon: UserCircle },
@@ -59,6 +61,12 @@ export default function AppShell() {
     retry: false,
   });
   const pendingCount = pendingCountQuery.data?.count ?? 0;
+  const taskStatsQuery = trpc.actionItem.myStats.useQuery(undefined, {
+    enabled: isLoggedIn,
+    refetchInterval: 30000,
+    retry: false,
+  });
+  const activeTaskCount = taskStatsQuery.data?.totalOpen ?? 0;
 
   // Fetch customers for quick access sidebar
   const customersQuery = trpc.customer.list.useQuery(undefined, {
@@ -122,6 +130,11 @@ export default function AppShell() {
             >
               <item.icon className="w-4.5 h-4.5 flex-shrink-0" />
               <span>{item.label}</span>
+              {item.path === '/my-tasks' && activeTaskCount > 0 && (
+                <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-medium flex items-center justify-center">
+                  {activeTaskCount > 99 ? '99+' : activeTaskCount}
+                </span>
+              )}
               {isActive(item.path) && <ChevronRight className="w-3.5 h-3.5 ml-auto" />}
             </NavLink>
           ))}

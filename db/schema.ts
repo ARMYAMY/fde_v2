@@ -312,12 +312,26 @@ export const actionItems = sqliteTable("action_items", {
   content: text("content").notNull(),
   owner: text("owner").notNull(), // customer / us
   dueDate: text("due_date"),
-  // 事实状态（只有人和系统规则能改）：open / done / cancelled / unknown
+  // 团队协同字段：负责人必须来自 approved users。
+  assigneeUserId: integer("assignee_user_id"),
+  assignedBy: integer("assigned_by"),
+  assignedAt: integer("assigned_at", { mode: "timestamp" }),
+  priority: text("priority").notNull().default("normal"), // high / medium / normal
+  notes: text("notes"),
+  sourceType: text("source_type").notNull().default("visit_commitment"),
+  sourceRefId: integer("source_ref_id"),
+  createdBy: integer("created_by"),
+  completedAt: integer("completed_at", { mode: "timestamp" }),
+  version: integer("version").notNull().default(0),
+  // 事实状态（只有人和系统规则能改）：open / in_progress / done / cancelled / unknown
   status: text("status").notNull().default("open"),
   statusSource: text("status_source").notNull().default("ai"), // ai / human
   // AI 建议（不直接生效，待人工确认）
   proposedStatus: text("proposed_status"),
   proposedEvidence: text("proposed_evidence"),
+  proposedAssigneeRole: text("proposed_assignee_role"),
+  proposedPriority: text("proposed_priority"),
+  assignmentProposalReason: text("assignment_proposal_reason"),
   proposalSummaryId: integer("proposal_summary_id"),
   confirmedBy: integer("confirmed_by"),
   confirmedAt: integer("confirmed_at", { mode: "timestamp" }),
@@ -327,6 +341,30 @@ export const actionItems = sqliteTable("action_items", {
   evidenceEnd: integer("evidence_end"),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Customer Group Role Assignments（客户组角色到系统用户）──
+
+export const groupRoleAssignments = sqliteTable("group_role_assignments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  customerGroupId: integer("customer_group_id").notNull(),
+  role: text("role").notNull(), // sales / technical / project_manager
+  userId: integer("user_id").notNull(),
+  updatedBy: integer("updated_by").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Action Item Events（任务变更审计，不做物理删除）────────
+
+export const actionItemEvents = sqliteTable("action_item_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  actionItemId: integer("action_item_id").notNull(),
+  eventType: text("event_type").notNull(),
+  oldValueJson: text("old_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  newValueJson: text("new_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  createdBy: integer("created_by").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
 
 // ── Visit Summaries（拜访总结，版本化 + 过期检测，v2.1 新增）

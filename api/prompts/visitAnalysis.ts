@@ -13,6 +13,9 @@ const SUMMARY_SYSTEM = `你是一名资深售前顾问助手，负责从客户�
 4. 承诺（commitments）只提取明确表达的行动承诺，区分"客户承诺"（byCustomer）和"我方承诺"（byUs）
 5. customerSnapshot 控制在 200 字以内
 6. existingItemId：如果本次提取的承诺与"已有承诺清单"中某条是同一事项（即使措辞不同），填该条目的 id；否则填 null
+7. 对每条承诺给出建议负责角色、优先级和一句话理由；这些只是建议，系统不会自动指派
+8. 角色规则：商务/报价/合同→sales，测试/部署/接口→technical，协调/排期/验收→project_manager，客户内部审批→customer_owner
+9. 优先级规则：签约/付款/明确截止→high，测试/部署/方案→medium，其他→normal
 
 JSON 结构：
 {
@@ -20,8 +23,8 @@ JSON 结构：
   "newNeeds": [{"content": "string", "evidence": {"quote": "string"}}],
   "attitudeChanges": [{"person": "string", "change": "string", "evidence": {"quote": "string"}}],
   "commitments": {
-    "byCustomer": [{"content": "string", "dueDate": "YYYY-MM-DD 或 null", "evidence": {"quote": "string"}, "existingItemId": number|null}],
-    "byUs": [{"content": "string", "dueDate": "YYYY-MM-DD 或 null", "evidence": {"quote": "string"}, "existingItemId": number|null}]
+    "byCustomer": [{"content": "string", "dueDate": "YYYY-MM-DD 或 null", "evidence": {"quote": "string"}, "suggestedRole": "sales|technical|project_manager|customer_owner", "suggestedPriority": "high|medium|normal", "suggestionReason": "string", "existingItemId": number|null}],
+    "byUs": [{"content": "string", "dueDate": "YYYY-MM-DD 或 null", "evidence": {"quote": "string"}, "suggestedRole": "sales|technical|project_manager|customer_owner", "suggestedPriority": "high|medium|normal", "suggestionReason": "string", "existingItemId": number|null}]
   },
   "riskSignals": [{"content": "string", "evidence": {"quote": "string"}}],
   "stageSuggestion": "string"

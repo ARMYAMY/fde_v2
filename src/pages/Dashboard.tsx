@@ -12,6 +12,7 @@ import {
   Briefcase,
   ChevronRight,
   Clock,
+  ListChecks,
 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -43,6 +44,7 @@ export default function Dashboard() {
   const { data: allRisks, isLoading: risksLoading } = trpc.riskItem.list.useQuery();
   const { data: allFaq, isLoading: faqLoading } = trpc.faqItem.list.useQuery();
   const { data: allOpps } = trpc.aiOpportunity.list.useQuery();
+  const taskStatsQuery = trpc.actionItem.myStats.useQuery();
 
   // Fetch active project progress for the dashboard
   const projectProgressQuery = trpc.aggregate.listActiveProjectProgress.useQuery(
@@ -164,6 +166,28 @@ export default function Dashboard() {
           全局搜索
         </Link>
       </div>
+
+      <Card className="border-red-100 bg-gradient-to-r from-white to-red-50/40">
+        <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="w-10 h-10 rounded-lg bg-[#ed1c24]/10 text-[#ed1c24] flex items-center justify-center">
+            <ListChecks className="w-5 h-5" />
+          </div>
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-slate-800">我的任务概览</p>
+            <div className="flex flex-wrap gap-x-5 gap-y-1 mt-1 text-xs text-slate-600">
+              <span>待处理 {taskStatsQuery.data?.totalOpen ?? 0}</span>
+              <span className={(taskStatsQuery.data?.overdueCount ?? 0) > 0 ? 'text-red-600 font-medium' : ''}>
+                逾期 {taskStatsQuery.data?.overdueCount ?? 0}
+              </span>
+              <span>今日到期 {taskStatsQuery.data?.dueTodayCount ?? 0}</span>
+              <span>紧急 {taskStatsQuery.data?.highPriorityCount ?? 0}</span>
+            </div>
+          </div>
+          <Link to="/my-tasks" className="text-sm text-[#ed1c24] hover:underline whitespace-nowrap">
+            查看全部任务 →
+          </Link>
+        </CardContent>
+      </Card>
 
       {/* Stats row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

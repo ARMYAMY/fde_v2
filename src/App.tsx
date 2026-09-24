@@ -16,6 +16,7 @@ import ProcessRecording from '@/pages/ProcessRecording';
 import StaffList from '@/pages/StaffList';
 import StaffDetail from '@/pages/StaffDetail';
 import ApiSettings from '@/pages/ApiSettings';
+import MyTasks from '@/pages/MyTasks';
 
 function App() {
   return (
@@ -28,6 +29,7 @@ function App() {
       <Route element={<AppShell />}>
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/weekly-report" element={<WeeklyReport />} />
+        <Route path="/my-tasks" element={<MyTasks />} />
         <Route path="/customers" element={<CustomerList />} />
         <Route path="/customers/:customerId" element={<CustomerDetail />} /> {/* customerId is now customer name */}
         {/* 拜访作战台功能已移除 */}

@@ -4,7 +4,7 @@ import { z } from "zod";
 // prompt 版本：每次调整 prompt 模板必须递增，产物可追溯
 
 export const PROMPT_VERSIONS = {
-  visitSummary: "visit-summary-v1",
+  visitSummary: "visit-summary-v2",
   visitDelta: "visit-delta-v1",
   visitBrief: "visit-brief-v1",
 } as const;
@@ -20,6 +20,9 @@ export const CommitmentSchema = z.object({
   content: z.string(),
   dueDate: z.string().nullable(),
   evidence: EvidenceSchema,
+  suggestedRole: z.enum(["sales", "technical", "project_manager", "customer_owner"]),
+  suggestedPriority: z.enum(["high", "medium", "normal"]),
+  suggestionReason: z.string(),
   // AI 判重：该承诺是否就是已有的某条 action_item（传入已有清单时填写）
   existingItemId: z.number().nullable(),
 });
@@ -83,5 +86,5 @@ export type VisitBrief = z.infer<typeof VisitBriefSchema>;
 // ── action_items 事实状态枚举 ─────────────────────────────
 // 注意：overdue 是派生状态（open + dueDate < 今天），不入库
 
-export const ACTION_ITEM_STATUSES = ["open", "done", "cancelled", "unknown"] as const;
+export const ACTION_ITEM_STATUSES = ["open", "in_progress", "done", "cancelled", "unknown"] as const;
 export type ActionItemStatus = (typeof ACTION_ITEM_STATUSES)[number];
