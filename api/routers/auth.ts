@@ -1,44 +1,11 @@
 import { z } from "zod";
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
-import { SignJWT } from "jose";
 import { createRouter, publicQuery, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { users, loginLogs } from "@db/schema";
 import { eq } from "drizzle-orm";
-import { JWT_SECRET } from "../context";
-
-const TOKEN_TTL_SECONDS = 7 * 24 * 3600; // 7 天
-const LEGACY_SALT = "ai-fde-salt-2026";
-
-// ── 密码哈希：scrypt（新）与 legacy sha256（旧，兼容迁移）──
-
-function hashPasswordScrypt(password: string): string {
-  const salt = randomBytes(16).toString("hex");
-  const hash = scryptSync(password, salt, 64).toString("hex");
-  return `scrypt:${salt}:${hash}`;
-}
-
-function verifyPassword(password: string, stored: string): { ok: boolean; needUpgrade: boolean } {
-  if (stored.startsWith("scrypt:")) {
-    const [, salt, hash] = stored.split(":");
-    const candidate = scryptSync(password, salt, 64);
-    const target = Buffer.from(hash, "hex");
-    const ok = candidate.length === target.length && timingSafeEqual(candidate, target);
-    return { ok, needUpgrade: false };
-  }
-  // legacy: sha256(password + 固定盐)
-  const legacy = createHash("sha256").update(password + LEGACY_SALT).digest("hex");
-  return { ok: legacy === stored, needUpgrade: legacy === stored };
-}
-
-async function issueToken(userId: number, tokenVersion: number): Promise<string> {
-  return new SignJWT({ tv: tokenVersion })
-    .setProtectedHeader({ alg: "HS256" })
-    .setSubject(String(userId))
-    .setIssuedAt()
-    .setExpirationTime(`${TOKEN_TTL_SECONDS}s`)
-    .sign(JWT_SECRET);
-}
+import { issueAccessToken } from "../services/authToken";
+import { changeOwnPassword } from "../services/accountLifecycle";
+import { hashPassword, verifyPassword } from "../services/passwords";
 
 function clientIp(req: Request): string {
   return (
@@ -70,7 +37,7 @@ export const authRouter = createRouter({
       }
       await db.insert(users).values({
         username: input.username,
-        passwordHash: hashPasswordScrypt(input.password),
+        passwordHash: hashPassword(input.password),
         displayName: input.displayName || input.username,
         role: "user",
         status: "pending",
@@ -111,14 +78,20 @@ export const authRouter = createRouter({
         await fail("账号待管理员审批，暂时无法登录");
       }
       if (u.status === "rejected") {
+        await fail("注册申请已被拒绝，请联系管理员");
+      }
+      if (u.status === "disabled") {
         await fail("账号已被禁用，请联系管理员");
+      }
+      if (u.status !== "approved") {
+        await fail("账号当前不可登录，请联系管理员");
       }
 
       // 旧哈希无感升级为 scrypt
       if (check.needUpgrade) {
         await db
           .update(users)
-          .set({ passwordHash: hashPasswordScrypt(input.password) })
+          .set({ passwordHash: hashPassword(input.password) })
           .where(eq(users.id, u.id));
       }
 
@@ -129,7 +102,7 @@ export const authRouter = createRouter({
         success: 1,
       });
 
-      const token = await issueToken(u.id, u.tokenVersion);
+      const token = await issueAccessToken(u.id, u.tokenVersion);
       return {
         token,
         user: {
@@ -148,19 +121,6 @@ export const authRouter = createRouter({
   changePassword: protectedQuery
     .input(z.object({ oldPassword: z.string(), newPassword: z.string().min(4).max(100) }))
     .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      const rows = await db.select().from(users).where(eq(users.id, ctx.user.id)).limit(1);
-      const u = rows[0];
-      if (!u) throw new Error("用户不存在");
-      const check = verifyPassword(input.oldPassword, u.passwordHash);
-      if (!check.ok) throw new Error("原密码错误");
-      await db
-        .update(users)
-        .set({
-          passwordHash: hashPasswordScrypt(input.newPassword),
-          tokenVersion: u.tokenVersion + 1,
-        })
-        .where(eq(users.id, u.id));
-      return { success: true };
+      return changeOwnPassword(ctx.user.id, input.oldPassword, input.newPassword);
     }),
 });

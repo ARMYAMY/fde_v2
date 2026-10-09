@@ -64,6 +64,10 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
     { customerGroupId: customerGroupId ?? 0 },
     { enabled: !!customerGroupId }
   );
+  const { data: candidateInbox } = trpc.candidate.inbox.useQuery(
+    { sourceVisitId: visitId, status: 'pending', limit: 20 },
+    { retry: false }
+  );
 
   const confirmMut = trpc.visitAnalysis.confirm.useMutation({
     onSuccess: () => utils.visitAnalysis.latest.invalidate({ customerId: visitId }),
@@ -113,6 +117,14 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
       await utils.actionItem.listMyTasks.invalidate();
     },
   });
+  const refreshCandidates = async () => {
+    await utils.candidate.inbox.invalidate({ sourceVisitId: visitId, status: 'pending', limit: 20 });
+    await utils.actionItem.listByVisit.invalidate({ visitId });
+    await utils.actionItem.myStats.invalidate();
+    await utils.actionItem.listMyTasks.invalidate();
+  };
+  const acceptCandidateMut = trpc.candidate.accept.useMutation({ onSuccess: refreshCandidates });
+  const rejectCandidateMut = trpc.candidate.reject.useMutation({ onSuccess: refreshCandidates });
 
   const isRunning = !!running;
 
@@ -246,6 +258,81 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
             {delta.overallTrend && (
               <p className="text-xs text-[#6b7280]">整体趋势：{delta.overallTrend}</p>
             )}
+          </div>
+        )}
+
+        {/* AI只生成候选；授权人员核对原文后才会进入正式行动项 */}
+        {(candidateInbox?.items.length ?? 0) > 0 && !isRunning && (
+          <div className="border-t border-[#f0f0ec] pt-4 space-y-3">
+            <div>
+              <p className="text-xs font-medium text-amber-700">待确认行动项候选</p>
+              <p className="mt-1 text-xs text-[#6b7280]">AI 建议不会直接成为正式任务，请核对证据后处理。</p>
+            </div>
+            {candidateInbox!.items.map((candidate) => (
+              <div key={candidate.id} className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="rounded-full bg-white px-2 py-0.5 text-amber-800">
+                    {candidate.operation === 'create' ? '建议新建' : '建议补充证据'}
+                  </span>
+                  <span className="text-[#6b7280]">{candidate.payload.owner === 'us' ? '我方' : '客户'}</span>
+                  {candidate.payload.suggestedPriority && (
+                    <span className="text-[#6b7280]">优先级：{candidate.payload.suggestedPriority}</span>
+                  )}
+                </div>
+                <p className="text-sm text-[#1f2937]">{candidate.payload.content}</p>
+                {candidate.payload.dueDate && (
+                  <p className="text-xs text-[#6b7280]">建议截止：{candidate.payload.dueDate}</p>
+                )}
+                <p className="rounded bg-white/80 p-2 text-xs text-[#6b7280]">
+                  原文证据：「{candidate.evidenceQuote}」
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => acceptCandidateMut.mutate({ candidateId: candidate.id, expectedVersion: candidate.version })}
+                    disabled={acceptCandidateMut.isPending || rejectCandidateMut.isPending}
+                    className="rounded bg-green-600 px-3 py-1.5 text-xs text-white hover:bg-green-700 disabled:opacity-50"
+                  >
+                    接受
+                  </button>
+                  <button
+                    onClick={() => {
+                      const content = window.prompt('确认或修改行动项内容', candidate.payload.content);
+                      if (content == null || !content.trim()) return;
+                      const dueDate = window.prompt('确认或修改截止日期（可留空，格式 YYYY-MM-DD）', candidate.payload.dueDate ?? '');
+                      if (dueDate == null) return;
+                      acceptCandidateMut.mutate({
+                        candidateId: candidate.id,
+                        expectedVersion: candidate.version,
+                        editedPayload: {
+                          ...candidate.payload,
+                          content: content.trim(),
+                          dueDate: dueDate.trim() || null,
+                        },
+                      });
+                    }}
+                    disabled={acceptCandidateMut.isPending || rejectCandidateMut.isPending}
+                    className="rounded border border-amber-300 bg-white px-3 py-1.5 text-xs text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    修改后接受
+                  </button>
+                  <button
+                    onClick={() => {
+                      const reason = window.prompt('请填写拒绝原因');
+                      if (!reason?.trim()) return;
+                      rejectCandidateMut.mutate({
+                        candidateId: candidate.id,
+                        expectedVersion: candidate.version,
+                        reason: reason.trim(),
+                      });
+                    }}
+                    disabled={acceptCandidateMut.isPending || rejectCandidateMut.isPending}
+                    className="rounded border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    拒绝
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         )}
 

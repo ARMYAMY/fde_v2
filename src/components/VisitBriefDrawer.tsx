@@ -123,7 +123,7 @@ export default function VisitBriefDrawer({ customerGroupId, customerName }: { cu
                 </p>
               )}
               {task?.status === 'failed' && (
-                <p className="text-sm text-red-600">生成失败：{task.errorMsg || '未知错误'}，请点击重新生成</p>
+                <p className="text-sm text-red-600">生成失败：{task.displayError || '未知错误'}，请点击重新生成</p>
               )}
               {isLoading && <p className="text-sm text-[#9ca3af]">加载中…</p>}
               {!brief && !generating && !isLoading && (

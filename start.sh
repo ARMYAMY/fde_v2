@@ -2,7 +2,7 @@
 cd /home/aihotel/fde-app
 export PATH=/home/aihotel/node20/bin:$PATH
 export DATABASE_PATH=/home/aihotel/fde-app/fde_training.db
-export APP_SECRET=fde-training-secret
+: "${APP_SECRET:?APP_SECRET must be set to a random value of at least 32 bytes}"
 export APP_ID=fde-app-id
 export NODE_ENV=production
 pkill -f boot.js 2>/dev/null

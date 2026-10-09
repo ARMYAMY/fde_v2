@@ -2,6 +2,8 @@ import {
   sqliteTable,
   integer,
   text,
+  index,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 // ── Users ───────────────────────────────────────────────
@@ -12,7 +14,7 @@ export const users = sqliteTable("users", {
   passwordHash: text("password_hash").notNull(),
   displayName: text("display_name"),
   role: text("role").notNull().default("user"),
-  status: text("status").notNull().default("pending"), // pending / approved / rejected
+  status: text("status").notNull().default("pending"), // pending / approved / rejected / disabled
   tokenVersion: integer("token_version").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
@@ -385,6 +387,63 @@ export const actionItemEvents = sqliteTable("action_item_events", {
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
 
+// ── AI Extraction Candidates（AI建议先审核，再进入正式业务表）──
+
+export const extractionCandidates = sqliteTable(
+  "extraction_candidates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    candidateType: text("candidate_type").notNull(),
+    operation: text("operation").notNull(),
+    customerGroupId: integer("customer_group_id").notNull(),
+    sourceVisitId: integer("source_visit_id").notNull(),
+    sourceSummaryId: integer("source_summary_id").notNull(),
+    targetEntityId: integer("target_entity_id"),
+    payloadVersion: integer("payload_version").notNull(),
+    payloadJson: text("payload_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    evidenceQuote: text("evidence_quote").notNull(),
+    evidenceStart: integer("evidence_start"),
+    evidenceEnd: integer("evidence_end"),
+    dedupeKey: text("dedupe_key").notNull(),
+    status: text("status").notNull().default("pending"),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    reviewedBy: integer("reviewed_by"),
+    reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
+    reviewReason: text("review_reason"),
+    acceptedEntityType: text("accepted_entity_type"),
+    acceptedEntityId: integer("accepted_entity_id"),
+    version: integer("version").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_extraction_candidates_dedupe").on(table.dedupeKey),
+    index("idx_extraction_candidates_inbox").on(
+      table.customerGroupId,
+      table.status,
+      table.id
+    ),
+    index("idx_extraction_candidates_visit").on(table.sourceVisitId, table.status, table.id),
+  ]
+);
+
+// ── Audit Logs（安全与关键业务操作的统一审计）─────────────
+
+export const auditLogs = sqliteTable("audit_logs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  actorUserId: integer("actor_user_id"),
+  entityType: text("entity_type").notNull(),
+  entityId: integer("entity_id").notNull(),
+  action: text("action").notNull(),
+  beforeJson: text("before_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  afterJson: text("after_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  source: text("source").notNull().default("human"),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
 // ── Knowledge Chunks（可信知识问答检索源；FTS5 索引由迁移脚本创建）──
 
 export const knowledgeChunks = sqliteTable("knowledge_chunks", {
@@ -454,6 +513,9 @@ export const analysisTasks = sqliteTable("analysis_tasks", {
   errorMsg: text("error_msg"),
   // 已失败的执行次数；达到上限后保持 failed，等待人工重试。
   retryCount: integer("retry_count").notNull().default(0),
+  createdBy: integer("created_by"),
+  version: integer("version").notNull().default(0),
   startedAt: integer("started_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
   completedAt: integer("completed_at", { mode: "timestamp" }),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });

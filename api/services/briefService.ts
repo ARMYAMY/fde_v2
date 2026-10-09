@@ -23,26 +23,7 @@ import { PROMPT_VERSIONS, VisitBriefSchema, type VisitBrief } from "@contracts/v
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import { buildBriefPrompt } from "../prompts/visitBrief";
 import { handleTaskFailure } from "./analysisTaskLifecycle";
-
-async function updateTask(
-  taskId: number,
-  patch: Partial<{
-    status: "pending" | "running" | "done" | "failed";
-    progress: number;
-    step: string;
-    resultId: number;
-    errorMsg: string;
-  }>
-) {
-  const db = getDb();
-  const data: Record<string, unknown> = { ...patch };
-  if (patch.status === "running") {
-    data.startedAt = new Date();
-    data.completedAt = null;
-  }
-  if (patch.status === "done" || patch.status === "failed") data.completedAt = new Date();
-  await db.update(analysisTasks).set(data).where(eq(analysisTasks.id, taskId));
-}
+import { updateAnalysisTask } from "./analysisTaskStore";
 
 /** 计算逾期天数（派生状态，不入库） */
 function overdueDays(dueDate: string | null): number | null {
@@ -61,7 +42,7 @@ export async function runVisitBrief(taskId: number): Promise<void> {
   const groupId = task.customerGroupId;
 
   try {
-    await updateTask(taskId, { status: "running", step: "loading", progress: 10 });
+    await updateAnalysisTask(taskId, { step: "loading", progress: 10 });
 
     const groupRows = await db
       .select()
@@ -80,7 +61,7 @@ export async function runVisitBrief(taskId: number): Promise<void> {
 
     if (visits.length === 0) throw new Error("该客户还没有任何拜访记录");
 
-    await updateTask(taskId, { step: "gathering", progress: 30 });
+    await updateAnalysisTask(taskId, { step: "gathering", progress: 30 });
 
     // 最近一次总结（人工确认优先）
     let latestSummaryText: string | null = null;
@@ -148,7 +129,7 @@ export async function runVisitBrief(taskId: number): Promise<void> {
         ),
       );
 
-    await updateTask(taskId, { step: "generating", progress: 60 });
+    await updateAnalysisTask(taskId, { step: "generating", progress: 60 });
 
     const brief = await chatJson(
       buildBriefPrompt({
@@ -172,7 +153,7 @@ export async function runVisitBrief(taskId: number): Promise<void> {
       { maxAttempts: 2 }
     );
 
-    await updateTask(taskId, { step: "saving", progress: 90 });
+    await updateAnalysisTask(taskId, { step: "saving", progress: 90 });
 
     // 简报 = AI 产物 + 后端组装的"承诺分档计数"（准确可追溯）
     const counts = { done: 0, open: 0, overdue: 0, pendingConfirm: 0 };
@@ -229,7 +210,13 @@ export async function runVisitBrief(taskId: number): Promise<void> {
       })
       .returning({ id: visitBriefs.id });
 
-    await updateTask(taskId, { status: "done", progress: 100, step: "done", resultId: inserted[0].id });
+    await updateAnalysisTask(taskId, {
+      status: "done",
+      progress: 100,
+      step: "done",
+      resultId: inserted[0].id,
+      completedAt: new Date(),
+    });
   } catch (err) {
     await handleTaskFailure(taskId, err);
   }

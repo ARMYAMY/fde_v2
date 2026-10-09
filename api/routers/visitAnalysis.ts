@@ -5,12 +5,19 @@ import { getDb } from "../queries/connection";
 import { analysisTasks, transcripts, visitSummaries } from "@db/schema";
 import { enqueueAnalysis } from "../services/analysisWorker";
 import { retryFailedTask } from "../services/analysisTaskLifecycle";
+import {
+  assertCanReadVisitRawData,
+  assertCanReviewVisit,
+} from "../services/visitAccessPolicy";
+import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
 
 export const visitAnalysisRouter = createRouter({
   // ── 手动触发分析（幂等：已有 current 版本需 force）──
   analyze: protectedQuery
     .input(z.object({ customerId: z.number().int(), force: z.boolean().optional() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      assertVisitAiAnalysisEnabled();
+      await assertCanReadVisitRawData(ctx.user, input.customerId);
       const db = getDb();
       const existing = await db
         .select({ id: visitSummaries.id })
@@ -22,7 +29,12 @@ export const visitAnalysisRouter = createRouter({
       }
       const t = await db
         .insert(analysisTasks)
-        .values({ type: "visit_analysis", customerId: input.customerId, status: "pending" })
+        .values({
+          type: "visit_analysis",
+          customerId: input.customerId,
+          status: "pending",
+          createdBy: ctx.user.id,
+        })
         .returning({ id: analysisTasks.id });
       enqueueAnalysis(t[0].id);
       return { taskId: t[0].id };
@@ -31,7 +43,7 @@ export const visitAnalysisRouter = createRouter({
   // ── 任务状态轮询 ──
   status: protectedQuery
     .input(z.object({ taskId: z.number().int() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = getDb();
       const rows = await db
         .select()
@@ -46,7 +58,8 @@ export const visitAnalysisRouter = createRouter({
         step: t.step,
         progress: t.progress,
         resultId: t.resultId,
-        errorMsg: t.errorMsg,
+        displayError: t.status === "failed" ? "分析失败，请联系管理员或重试" : undefined,
+        detailError: ctx.user.role === "admin" ? t.errorMsg : undefined,
         retryCount: t.retryCount,
       };
     }),
@@ -123,6 +136,7 @@ export const visitAnalysisRouter = createRouter({
         .where(eq(visitSummaries.id, input.summaryId))
         .limit(1);
       if (rows.length === 0) throw new Error("总结不存在");
+      await assertCanReviewVisit(ctx.user, rows[0].customerId);
 
       if (input.action === "confirm") {
         await db
@@ -149,11 +163,18 @@ export const visitAnalysisRouter = createRouter({
   // ── 重新生成（新版本，旧版本保留）──
   regenerate: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      assertVisitAiAnalysisEnabled();
+      await assertCanReadVisitRawData(ctx.user, input.customerId);
       const db = getDb();
       const t = await db
         .insert(analysisTasks)
-        .values({ type: "visit_analysis", customerId: input.customerId, status: "pending" })
+        .values({
+          type: "visit_analysis",
+          customerId: input.customerId,
+          status: "pending",
+          createdBy: ctx.user.id,
+        })
         .returning({ id: analysisTasks.id });
       enqueueAnalysis(t[0].id);
       return { taskId: t[0].id };
@@ -201,7 +222,8 @@ export const visitAnalysisRouter = createRouter({
         source: z.enum(["upload", "paste"]).default("paste"),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      await assertCanReadVisitRawData(ctx.user, input.customerId);
       const db = getDb();
       const existing = await db
         .select({ id: transcripts.id })
@@ -220,18 +242,29 @@ export const visitAnalysisRouter = createRouter({
           source: input.source,
         });
       }
+      try {
+        assertVisitAiAnalysisEnabled();
+      } catch {
+        return { taskId: null, analysisDisabled: true as const };
+      }
       const t = await db
         .insert(analysisTasks)
-        .values({ type: "visit_analysis", customerId: input.customerId, status: "pending" })
+        .values({
+          type: "visit_analysis",
+          customerId: input.customerId,
+          status: "pending",
+          createdBy: ctx.user.id,
+        })
         .returning({ id: analysisTasks.id });
       enqueueAnalysis(t[0].id);
-      return { taskId: t[0].id };
+      return { taskId: t[0].id, analysisDisabled: false as const };
     }),
 
   // ── 查看某次拜访的原稿（供"查看原文"定位）──
   transcript: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      await assertCanReadVisitRawData(ctx.user, input.customerId);
       const db = getDb();
       const rows = await db
         .select()

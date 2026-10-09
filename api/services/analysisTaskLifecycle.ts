@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { analysisTasks } from "@db/schema";
 import { getDb } from "../queries/connection";
 
@@ -74,6 +74,8 @@ export async function handleTaskFailure(taskId: number, error: unknown): Promise
       progress: 0,
       errorMsg,
       completedAt: transition.status === "failed" ? new Date() : null,
+      version: sql`${analysisTasks.version} + 1`,
+      updatedAt: new Date(),
     })
     .where(eq(analysisTasks.id, taskId));
 
@@ -110,8 +112,10 @@ export async function retryFailedTask(
       resultId: null,
       startedAt: new Date(),
       completedAt: null,
+      version: sql`${analysisTasks.version} + 1`,
+      updatedAt: new Date(),
     })
-    .where(eq(analysisTasks.id, taskId));
+    .where(and(eq(analysisTasks.id, taskId), eq(analysisTasks.status, "failed")));
 
   const { enqueueAnalysis } = await import("./analysisWorker");
   enqueueAnalysis(taskId);

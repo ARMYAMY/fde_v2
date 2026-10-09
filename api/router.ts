@@ -15,7 +15,6 @@ import {
 import { stageRouter } from "./routers/stage";
 import { weeklyProgressRouter } from "./routers/weeklyProgress";
 import { milestoneRouter } from "./routers/milestone";
-import { generateTaskRouter } from "./routers/generateTask";
 import { staffRouter, staffProjectRouter } from "./routers/staff";
 import { aggregateRouter } from "./routers/aggregate";
 import { weeklyReportRouter } from "./routers/weeklyReport";
@@ -24,6 +23,7 @@ import { actionItemRouter } from "./routers/actionItems";
 import { visitBriefRouter } from "./routers/visitBrief";
 import { customerGroupRouter } from "./routers/customerGroup";
 import { knowledgeBaseRouter } from "./routers/knowledgeBase";
+import { candidateRouter } from "./routers/candidate";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -41,7 +41,6 @@ export const appRouter = createRouter({
   stage: stageRouter,
   weeklyProgress: weeklyProgressRouter,
   milestone: milestoneRouter,
-  generateTask: generateTaskRouter,
   staff: staffRouter,
   staffProject: staffProjectRouter,
   aggregate: aggregateRouter,
@@ -51,6 +50,7 @@ export const appRouter = createRouter({
   visitBrief: visitBriefRouter,
   customerGroup: customerGroupRouter,
   knowledgeBase: knowledgeBaseRouter,
+  candidate: candidateRouter,
 });
 
 export type AppRouter = typeof appRouter;

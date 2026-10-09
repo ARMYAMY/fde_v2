@@ -4,7 +4,9 @@ import type { HttpBindings } from "@hono/node-server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
-import { env } from "./lib/env";
+import { assertRuntimeEnv, env } from "./lib/env";
+
+assertRuntimeEnv();
 
 const app = new Hono<{ Bindings: HttpBindings }>();
 
@@ -40,31 +42,35 @@ if (env.isProduction) {
     console.log(`Server running on http://localhost:${port}/`);
   });
 
-  // 先恢复持久化任务，再运行补偿扫描。补偿扫描不会绕过最终失败状态。
-  const { recoverPendingTasks } = await import("./services/analysisWorker");
-  const { compensateMissingAnalyses } = await import("./services/analysisService");
-  const compensate = () =>
-    compensateMissingAnalyses()
-      .then((n) => {
-        if (n > 0) console.log(`[compensate] 补建 ${n} 个分析任务`);
-      })
-      .catch((err) => console.error("[compensate] error:", err));
+  if (env.visitAiAnalysisEnabled) {
+    // 先恢复持久化任务，再运行补偿扫描。补偿扫描不会绕过最终失败状态。
+    const { recoverPendingTasks } = await import("./services/analysisWorker");
+    const { compensateMissingAnalyses } = await import("./services/analysisService");
+    const compensate = () =>
+      compensateMissingAnalyses()
+        .then((n) => {
+          if (n > 0) console.log(`[compensate] 补建 ${n} 个分析任务`);
+        })
+        .catch((err) => console.error("[compensate] error:", err));
 
-  const recoverAndCompensate = async () => {
-    try {
-      const result = await recoverPendingTasks();
-      console.log(
-        `[AnalysisWorker] recovered: queued=${result.queued}, terminalFailed=${result.failed}`
-      );
-    } catch (err) {
-      console.error("[recover] error:", err);
-      return;
-    }
-    await compensate();
-  };
+    const recoverAndCompensate = async () => {
+      try {
+        const result = await recoverPendingTasks();
+        console.log(
+          `[AnalysisWorker] recovered: queued=${result.queued}, terminalFailed=${result.failed}`
+        );
+      } catch (err) {
+        console.error("[recover] error:", err);
+        return;
+      }
+      await compensate();
+    };
 
-  setTimeout(() => void recoverAndCompensate(), 5_000);
-  setInterval(compensate, 30_000);
+    setTimeout(() => void recoverAndCompensate(), 5_000);
+    setInterval(compensate, 30_000);
+  } else {
+    console.log("[AnalysisWorker] visit AI analysis disabled by feature flag");
+  }
 
   // 里程碑提醒独立于 AI 服务：启动后与每 30 分钟执行一次，幂等生成任务。
   const { checkDueMilestones } = await import("./services/milestoneService");

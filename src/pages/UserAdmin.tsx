@@ -67,7 +67,8 @@ export default function UserAdmin() {
     const map: Record<string, { text: string; cls: string }> = {
       approved: { text: '正常', cls: 'bg-green-50 text-green-600' },
       pending: { text: '待审批', cls: 'bg-orange-50 text-orange-600' },
-      rejected: { text: '已禁用', cls: 'bg-red-50 text-red-500' },
+      rejected: { text: '注册已拒绝', cls: 'bg-red-50 text-red-500' },
+      disabled: { text: '已禁用', cls: 'bg-gray-100 text-gray-600' },
     };
     const s = map[status || ''] || { text: status || '-', cls: 'bg-gray-100 text-gray-500' };
     return <span className={`px-2 py-0.5 rounded-full text-xs ${s.cls}`}>{s.text}</span>;
@@ -184,8 +185,12 @@ export default function UserAdmin() {
                     <span className="w-56 flex items-center justify-end gap-1.5 flex-wrap">
                       {u.role === 'admin' ? (
                         <button
-                          onClick={() => setRoleMut.mutate({ id: u.id, role: 'user' })}
-                          disabled={busy || u.id === me?.id}
+                          onClick={() => {
+                            if (window.confirm(`确认取消「${u.displayName || u.username}」的管理员权限？该用户需要重新登录。`)) {
+                              setRoleMut.mutate({ id: u.id, role: 'user' });
+                            }
+                          }}
+                          disabled={busy || u.id === me?.id || u.status !== 'approved'}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-[#1a2332] hover:bg-gray-100 rounded disabled:opacity-40"
                           title="取消管理员"
                         >
@@ -193,8 +198,12 @@ export default function UserAdmin() {
                         </button>
                       ) : (
                         <button
-                          onClick={() => setRoleMut.mutate({ id: u.id, role: 'admin' })}
-                          disabled={busy}
+                          onClick={() => {
+                            if (window.confirm(`确认将「${u.displayName || u.username}」设为管理员？该用户需要重新登录。`)) {
+                              setRoleMut.mutate({ id: u.id, role: 'admin' });
+                            }
+                          }}
+                          disabled={busy || u.status !== 'approved'}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-purple-600 hover:bg-purple-50 rounded disabled:opacity-40"
                           title="设为管理员"
                         >
@@ -211,22 +220,45 @@ export default function UserAdmin() {
                       </button>
                       {u.status === 'approved' ? (
                         <button
-                          onClick={() => disableMut.mutate({ id: u.id })}
+                          onClick={() => {
+                            if (window.confirm(`确认禁用「${u.displayName || u.username}」？其现有登录会立即失效。`)) {
+                              disableMut.mutate({ id: u.id });
+                            }
+                          }}
                           disabled={busy || u.id === me?.id}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-red-500 hover:bg-red-50 rounded disabled:opacity-40"
                           title="禁用并强制下线"
                         >
                           <Ban className="w-3.5 h-3.5 inline mr-0.5" />禁用
                         </button>
-                      ) : (
+                      ) : u.status === 'disabled' ? (
                         <button
-                          onClick={() => enableMut.mutate({ id: u.id })}
+                          onClick={() => {
+                            if (window.confirm(`确认重新启用「${u.displayName || u.username}」？启用后仍需重新登录。`)) {
+                              enableMut.mutate({ id: u.id });
+                            }
+                          }}
                           disabled={busy}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-green-600 hover:bg-green-50 rounded disabled:opacity-40"
                           title="恢复启用"
                         >
                           <RotateCcw className="w-3.5 h-3.5 inline mr-0.5" />启用
                         </button>
+                      ) : u.status === 'rejected' ? (
+                        <button
+                          onClick={() => {
+                            if (window.confirm(`确认重新批准「${u.displayName || u.username}」的注册申请？`)) {
+                              approveMut.mutate({ id: u.id });
+                            }
+                          }}
+                          disabled={busy}
+                          className="px-2 py-1 text-xs text-[#6b7280] hover:text-green-600 hover:bg-green-50 rounded disabled:opacity-40"
+                          title="重新批准注册"
+                        >
+                          <Check className="w-3.5 h-3.5 inline mr-0.5" />重新批准
+                        </button>
+                      ) : (
+                        <span className="px-2 py-1 text-xs text-[#9ca3af]">等待审批</span>
                       )}
                     </span>
                   </div>
@@ -246,7 +278,7 @@ export default function UserAdmin() {
               为「{resetTarget.displayName || resetTarget.username}」设置新密码，重置后该用户需重新登录。
             </p>
             <input
-              type="text"
+              type="password"
               value={newPassword}
               onChange={e => setNewPassword(e.target.value)}
               placeholder="输入新密码（至少4位）"

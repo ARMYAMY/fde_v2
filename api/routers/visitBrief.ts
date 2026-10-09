@@ -5,12 +5,14 @@ import { getDb } from "../queries/connection";
 import { analysisTasks, customerGroups, visitBriefs } from "@db/schema";
 import { enqueueAnalysis } from "../services/analysisWorker";
 import { retryFailedTask } from "../services/analysisTaskLifecycle";
+import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
 
 export const visitBriefRouter = createRouter({
   // ── 生成简报（异步任务）──
   generate: protectedQuery
     .input(z.object({ customerGroupId: z.number().int() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      assertVisitAiAnalysisEnabled();
       const db = getDb();
       const group = await db
         .select({ id: customerGroups.id })
@@ -20,7 +22,12 @@ export const visitBriefRouter = createRouter({
       if (group.length === 0) throw new Error("客户分组不存在");
       const t = await db
         .insert(analysisTasks)
-        .values({ type: "visit_brief", customerGroupId: input.customerGroupId, status: "pending" })
+        .values({
+          type: "visit_brief",
+          customerGroupId: input.customerGroupId,
+          status: "pending",
+          createdBy: ctx.user.id,
+        })
         .returning({ id: analysisTasks.id });
       enqueueAnalysis(t[0].id);
       return { taskId: t[0].id };
