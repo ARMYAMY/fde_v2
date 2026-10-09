@@ -151,6 +151,65 @@ export const projectStateHistory = sqliteTable(
   (table) => [index("idx_project_state_history_project").on(table.projectId, table.id)]
 );
 
+// ── Workspace legacy evidence assignments ──────────────
+
+export const legacyRecordAssignments = sqliteTable(
+  "legacy_record_assignments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    customerGroupId: integer("customer_group_id")
+      .notNull()
+      .references(() => customerGroups.id),
+    sourceType: text("source_type").notNull(),
+    sourceId: integer("source_id").notNull(),
+    suggestedProjectId: integer("suggested_project_id")
+      .notNull()
+      .references(() => projects.id),
+    confidence: integer("confidence"),
+    suggestionReason: text("suggestion_reason"),
+    status: text("status").notNull().default("pending"),
+    reviewedBy: integer("reviewed_by").references(() => users.id),
+    reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
+    reviewReason: text("review_reason"),
+    version: integer("version").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_legacy_assignment_unique").on(
+      table.sourceType,
+      table.sourceId,
+      table.suggestedProjectId
+    ),
+    index("idx_legacy_assignment_inbox").on(table.customerGroupId, table.status, table.id),
+  ]
+);
+
+export const projectSourceLinks = sqliteTable(
+  "project_source_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    customerGroupId: integer("customer_group_id")
+      .notNull()
+      .references(() => customerGroups.id),
+    sourceType: text("source_type").notNull(),
+    sourceId: integer("source_id").notNull(),
+    visibility: text("visibility").notNull().default("project"),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_project_source_unique").on(table.projectId, table.sourceType, table.sourceId),
+    index("idx_project_source_lookup").on(table.sourceType, table.sourceId, table.projectId),
+    index("idx_project_source_customer").on(table.customerGroupId, table.id),
+  ]
+);
+
 // ── POC Scenarios ───────────────────────────────────────
 
 export const pocScenarios = sqliteTable("poc_scenarios", {

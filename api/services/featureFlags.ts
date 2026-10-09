@@ -19,3 +19,12 @@ export function assertProjectSpaceEnabled() {
   }
 }
 
+export function assertLegacyAssignmentEnabled() {
+  if (!env.featureLegacyAssignment) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "历史资料归属功能当前未启用",
+    });
+  }
+}
+

@@ -22,6 +22,22 @@ export const env = {
     process.env.FEATURE_PROJECT_SPACE,
     process.env.NODE_ENV === "production"
   ),
+  featureProjectMemoryWrite: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_MEMORY_WRITE,
+    process.env.NODE_ENV === "production"
+  ),
+  featureProjectMemoryWorker: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_MEMORY_WORKER,
+    process.env.NODE_ENV === "production"
+  ),
+  featureProjectMemorySearch: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_MEMORY_SEARCH,
+    process.env.NODE_ENV === "production"
+  ),
+  featureLegacyAssignment: resolveFeatureFlag(
+    process.env.FEATURE_LEGACY_ASSIGNMENT,
+    process.env.NODE_ENV === "production"
+  ),
 };
 
 export function resolveFeatureFlag(value: string | undefined, isProduction: boolean) {
