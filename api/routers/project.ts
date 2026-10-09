@@ -7,11 +7,14 @@ import {
   ProjectUpdateSchema,
 } from "@contracts/project";
 import { createRouter, protectedQuery } from "../middleware";
+import { env } from "../lib/env";
 import {
   getActiveMembership,
   getProjectOverviewCounts,
+  getProjectDisplay,
   getProjectRow,
   listProjectMembers,
+  listApprovedProjectUsers,
   listProjects,
   listProjectStateHistory,
 } from "../repositories/projectRepository";
@@ -43,12 +46,15 @@ async function detailFor(user: { id: number; role: string }, projectId: number) 
     throw new TRPCError({ code: "NOT_FOUND", message: "项目不存在或无权访问" });
   }
   const membership = user.role === "admin" ? null : await getActiveMembership(projectId, user.id);
-  const [members, history] = await Promise.all([
+  const [members, history, display] = await Promise.all([
     listProjectMembers(projectId),
     listProjectStateHistory(projectId),
+    getProjectDisplay(currentActor, projectId),
   ]);
   return {
     project,
+    customerName: display?.customerName ?? '',
+    ownerName: display?.ownerName ?? '',
     members,
     history,
     abilities: {
@@ -59,6 +65,17 @@ async function detailFor(user: { id: number; role: string }, projectId: number) 
 }
 
 export const projectRouter = createRouter({
+  featureFlags: protectedQuery.query(() => ({
+    projectSpace: env.featureProjectSpace,
+    legacyAssignment: env.featureLegacyAssignment,
+    projectMemoryWrite: env.featureProjectMemoryWrite,
+    projectMemorySearch: env.featureProjectMemorySearch,
+  })),
+
+  availableMembers: protectedQuery.query(() => {
+    assertProjectSpaceEnabled();
+    return listApprovedProjectUsers();
+  }),
   list: protectedQuery
     .input(
       z.object({
@@ -68,6 +85,7 @@ export const projectRouter = createRouter({
         businessType: ProjectBusinessTypeSchema.optional(),
         status: ProjectStatusSchema.optional(),
         ownerUserId: z.number().int().positive().optional(),
+        search: z.string().trim().max(100).optional(),
       })
     )
     .query(({ input, ctx }) => {

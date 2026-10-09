@@ -73,9 +73,18 @@ export async function suggestLegacyAssignments(
     customerGroupId: source.customerGroupId,
     limit: 100,
   });
+  const editableProjects = (
+    await Promise.all(
+      result.items.map(async (project) => {
+        if (actor.role === "admin") return project;
+        const membership = await getMembership(project.id, actor.id);
+        return canEditProject(actor, project, membership) ? project : null;
+      })
+    )
+  ).filter((project): project is NonNullable<typeof project> => project !== null);
   return {
     source,
-    projects: result.items.map((project) => ({
+    projects: editableProjects.map((project) => ({
       id: project.id,
       code: project.code,
       name: project.name,

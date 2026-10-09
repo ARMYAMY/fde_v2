@@ -19,6 +19,7 @@ export type ProjectListInput = {
   businessType?: "opportunity" | "project";
   status?: "active" | "on_hold" | "completed" | "archived";
   ownerUserId?: number;
+  search?: string;
 };
 
 function projectScope(actor: ProjectActor): SQL | undefined {
@@ -48,6 +49,16 @@ export async function listProjects(actor: ProjectActor, input: ProjectListInput)
   if (input.businessType != null) filters.push(eq(projects.businessType, input.businessType));
   if (input.status != null) filters.push(eq(projects.status, input.status));
   if (input.ownerUserId != null) filters.push(eq(projects.ownerUserId, input.ownerUserId));
+  if (input.search?.trim()) {
+    const pattern = `%${input.search.trim()}%`;
+    filters.push(
+      or(
+        sql`${projects.name} LIKE ${pattern}`,
+        sql`${projects.code} LIKE ${pattern}`,
+        sql`${customerGroups.name} LIKE ${pattern}`
+      )!
+    );
+  }
 
   const rows = await getDb()
     .select({
@@ -55,6 +66,13 @@ export async function listProjects(actor: ProjectActor, input: ProjectListInput)
       customerName: customerGroups.name,
       ownerUsername: users.username,
       ownerDisplayName: users.displayName,
+      nextAction: sql<string | null>`(
+        SELECT ai.content FROM action_items ai
+        WHERE ai.project_id = ${projects.id}
+          AND ai.status IN ('open','in_progress')
+        ORDER BY (ai.due_date IS NULL), ai.due_date, ai.id
+        LIMIT 1
+      )`,
     })
     .from(projects)
     .innerJoin(customerGroups, eq(customerGroups.id, projects.customerGroupId))
@@ -67,6 +85,7 @@ export async function listProjects(actor: ProjectActor, input: ProjectListInput)
     ...row.project,
     customerName: row.customerName,
     ownerName: row.ownerDisplayName || row.ownerUsername,
+    nextAction: row.nextAction,
   }));
   return { items, nextCursor: hasMore ? items.at(-1)?.id : undefined };
 }
@@ -79,6 +98,27 @@ export async function getProjectRow(actor: ProjectActor, projectId: number) {
     .where(and(eq(projects.id, projectId), ...(scope ? [scope] : [])))
     .limit(1);
   return rows[0] ?? null;
+}
+
+export async function getProjectDisplay(actor: ProjectActor, projectId: number) {
+  const scope = projectScope(actor);
+  const rows = await getDb()
+    .select({
+      customerName: customerGroups.name,
+      ownerUsername: users.username,
+      ownerDisplayName: users.displayName,
+    })
+    .from(projects)
+    .innerJoin(customerGroups, eq(customerGroups.id, projects.customerGroupId))
+    .innerJoin(users, eq(users.id, projects.ownerUserId))
+    .where(and(eq(projects.id, projectId), ...(scope ? [scope] : [])))
+    .limit(1);
+  return rows[0]
+    ? {
+        customerName: rows[0].customerName,
+        ownerName: rows[0].ownerDisplayName || rows[0].ownerUsername,
+      }
+    : null;
 }
 
 export async function getActiveMembership(projectId: number, userId: number) {
@@ -112,6 +152,19 @@ export async function listProjectMembers(projectId: number) {
     .innerJoin(users, eq(users.id, projectMembers.userId))
     .where(and(eq(projectMembers.projectId, projectId), sql`${projectMembers.leftAt} IS NULL`))
     .orderBy(projectMembers.id);
+}
+
+export async function listApprovedProjectUsers() {
+  return getDb()
+    .select({
+      id: users.id,
+      username: users.username,
+      displayName: users.displayName,
+      role: users.role,
+    })
+    .from(users)
+    .where(eq(users.status, "approved"))
+    .orderBy(users.displayName, users.username);
 }
 
 export async function listProjectStateHistory(projectId: number, limit = 50) {

@@ -20,6 +20,7 @@ import {
   UserCircle,
   ShieldCheck,
   ListChecks,
+  FolderKanban,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
@@ -27,6 +28,7 @@ import { trpc } from '@/providers/trpc';
 
 const navItems = [
   { path: '/dashboard', label: '工作台', icon: LayoutDashboard },
+  { path: '/projects', label: '项目', icon: FolderKanban, projectFeature: true },
   { path: '/my-tasks', label: '我的任务', icon: ListChecks },
   { path: '/weekly-report', label: '周报', icon: BarChart3 },
   { path: '/customers', label: '客户总览', icon: Users },
@@ -67,6 +69,14 @@ export default function AppShell() {
     retry: false,
   });
   const activeTaskCount = taskStatsQuery.data?.totalOpen ?? 0;
+  const projectFlagsQuery = trpc.project.featureFlags.useQuery(undefined, {
+    enabled: isLoggedIn,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const visibleNavItems = navItems.filter(
+    item => !item.projectFeature || projectFlagsQuery.data?.projectSpace === true,
+  );
 
   // Fetch customers for quick access sidebar
   const customersQuery = trpc.customer.list.useQuery(undefined, {
@@ -116,7 +126,7 @@ export default function AppShell() {
 
         {/* Nav */}
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navItems.map(item => (
+          {visibleNavItems.map(item => (
             <NavLink
               key={item.path}
               to={item.path}
