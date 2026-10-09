@@ -18,6 +18,7 @@ import {
 import { getDb } from "../queries/connection";
 import { getActiveMembership, getProjectRow } from "../repositories/projectRepository";
 import { canEditProject, canManageProject, type ProjectActor } from "./projectPolicy";
+import { enqueueDomainEvent } from "./domainOutbox";
 
 type ProjectRow = typeof projects.$inferSelect;
 type ProjectTx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
@@ -178,6 +179,13 @@ export async function createProject(
       customerGroupId: created.customerGroupId,
       ownerUserId: created.ownerUserId,
     });
+    enqueueDomainEvent(tx, {
+      eventType: "project.created",
+      aggregateType: "project",
+      aggregateId: created.id,
+      aggregateVersion: created.version,
+      payload: { projectId: created.id, customerGroupId: created.customerGroupId },
+    });
     return created;
   });
 }
@@ -225,6 +233,13 @@ export async function updateProject(
         { accessLevel: input.accessLevel }
       );
     }
+    enqueueDomainEvent(tx, {
+      eventType: "project.updated",
+      aggregateType: "project",
+      aggregateId: project.id,
+      aggregateVersion: project.version + 1,
+      payload: { projectId: project.id, changedFields: Object.keys(changes) },
+    });
     return after;
   });
 }
@@ -313,6 +328,13 @@ function mutateProjectState(
     const after = { ...project, ...changes, version: project.version + 1 };
     writeStateHistory(tx, project.id, changeType, actor.id, project, after, reason);
     writeAudit(tx, actor.id, "project", project.id, `project.${changeType}`, project, after);
+    enqueueDomainEvent(tx, {
+      eventType: `project.${changeType}`,
+      aggregateType: "project",
+      aggregateId: project.id,
+      aggregateVersion: project.version + 1,
+      payload: { projectId: project.id, reason },
+    });
     return after;
   });
 }
@@ -354,6 +376,13 @@ export async function addProjectMember(
       projectId: project.id,
       userId: input.userId,
       role: input.role,
+    });
+    enqueueDomainEvent(tx, {
+      eventType: "project.members.changed",
+      aggregateType: "project",
+      aggregateId: project.id,
+      aggregateVersion: project.version + 1,
+      payload: { projectId: project.id, memberId: member.id, action: "added" },
     });
     return { member, projectVersion: project.version + 1 };
   });
@@ -406,6 +435,13 @@ export async function updateProjectMember(
       role: input.role,
       canViewConfidential: input.canViewConfidential ? 1 : 0,
     });
+    enqueueDomainEvent(tx, {
+      eventType: "project.members.changed",
+      aggregateType: "project",
+      aggregateId: project.id,
+      aggregateVersion: project.version + 1,
+      payload: { projectId: project.id, memberId: member.id, action: "updated" },
+    });
     return { success: true as const, projectVersion: project.version + 1 };
   });
 }
@@ -444,6 +480,13 @@ export async function removeProjectMember(
       .run();
     writeAudit(tx, actor.id, "project_member", member.id, "project.member_removed", member, {
       leftAt: new Date().toISOString(),
+    });
+    enqueueDomainEvent(tx, {
+      eventType: "project.members.changed",
+      aggregateType: "project",
+      aggregateId: project.id,
+      aggregateVersion: project.version + 1,
+      payload: { projectId: project.id, memberId: member.id, action: "removed" },
     });
     return { success: true as const, projectVersion: project.version + 1 };
   });

@@ -22,6 +22,7 @@ import {
 } from "../repositories/projectRepository";
 import { canEditProject, type ProjectActor } from "./projectPolicy";
 import { assertCanReadVisitRawData } from "./visitAccessPolicy";
+import { enqueueDomainEvent } from "./domainOutbox";
 
 type ProjectTx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
@@ -283,6 +284,18 @@ export async function confirmLegacyAssignment(
         source: "human",
       })
       .run();
+    enqueueDomainEvent(tx, {
+      eventType: "project.source_link.confirmed",
+      aggregateType: "project",
+      aggregateId: project.id,
+      aggregateVersion: project.version + 1,
+      payload: {
+        projectId: project.id,
+        sourceType: input.sourceType,
+        sourceId: input.sourceId,
+        assignmentMode: source.assignmentMode,
+      },
+    });
     return { success: true as const, changed: true, projectVersion: project.version + 1 };
   });
 }

@@ -591,6 +591,73 @@ export const auditLogs = sqliteTable("audit_logs", {
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
 
+// ── Durable Outbox and Background Jobs ─────────────────
+
+export const domainOutbox = sqliteTable(
+  "domain_outbox",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    eventType: text("event_type").notNull(),
+    aggregateType: text("aggregate_type").notNull(),
+    aggregateId: integer("aggregate_id").notNull(),
+    aggregateVersion: integer("aggregate_version").notNull(),
+    uniqueKey: text("unique_key").notNull(),
+    payloadJson: text("payload_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(8),
+    availableAt: integer("available_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    lockedAt: integer("locked_at", { mode: "timestamp" }),
+    runToken: text("run_token"),
+    lastError: text("last_error"),
+    processedAt: integer("processed_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_domain_outbox_unique_key").on(table.uniqueKey),
+    index("idx_domain_outbox_claim").on(table.status, table.availableAt, table.id),
+    index("idx_domain_outbox_aggregate").on(
+      table.aggregateType,
+      table.aggregateId,
+      table.aggregateVersion
+    ),
+  ]
+);
+
+export const backgroundJobs = sqliteTable(
+  "background_jobs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    jobType: text("job_type").notNull(),
+    businessKey: text("business_key").notNull(),
+    payloadJson: text("payload_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    resultJson: text("result_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    status: text("status").notNull().default("pending"),
+    progress: integer("progress").notNull().default(0),
+    step: text("step").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(5),
+    availableAt: integer("available_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    lockedAt: integer("locked_at", { mode: "timestamp" }),
+    runToken: text("run_token"),
+    lastError: text("last_error"),
+    createdBy: integer("created_by").references(() => users.id),
+    completedAt: integer("completed_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_background_jobs_business_key").on(table.businessKey),
+    index("idx_background_jobs_claim").on(table.status, table.availableAt, table.id),
+    index("idx_background_jobs_type_status").on(table.jobType, table.status, table.id),
+  ]
+);
+
 // ── Knowledge Chunks（可信知识问答检索源；FTS5 索引由迁移脚本创建）──
 
 export const knowledgeChunks = sqliteTable("knowledge_chunks", {

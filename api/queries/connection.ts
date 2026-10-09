@@ -10,6 +10,9 @@ const DB_PATH = process.env.DATABASE_PATH || "fde_training.db";
 let instance: ReturnType<typeof drizzle<typeof fullSchema>>;
 let sqliteClient: Database.Database;
 
+export type AppDatabase = ReturnType<typeof drizzle<typeof fullSchema>>;
+export type AppTransaction = Parameters<Parameters<AppDatabase["transaction"]>[0]>[0];
+
 type PragmaClient = Pick<Database.Database, "pragma">;
 
 export function configureSqliteClient(client: PragmaClient) {

@@ -72,6 +72,17 @@ if (env.isProduction) {
     console.log("[AnalysisWorker] visit AI analysis disabled by feature flag");
   }
 
+  if (env.featureProjectMemoryWorker) {
+    const { recoverWorkspaceWork, startWorkspaceWorker } = await import("./services/workspaceWorker");
+    recoverWorkspaceWork()
+      .then((result) => console.log(`[WorkspaceWorker] recovered ${JSON.stringify(result)}`))
+      .catch((error) => console.error("[WorkspaceWorker] recovery error:", error));
+    // 第一批暂无项目记忆处理器；空注册表不会领取或丢弃任何事件。
+    startWorkspaceWorker();
+  } else {
+    console.log("[WorkspaceWorker] disabled by feature flag");
+  }
+
   // 里程碑提醒独立于 AI 服务：启动后与每 30 分钟执行一次，幂等生成任务。
   const { checkDueMilestones } = await import("./services/milestoneService");
   const checkMilestones = () =>
