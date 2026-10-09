@@ -1,13 +1,10 @@
 import { z } from "zod";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
-import { SignJWT } from "jose";
 import { createRouter, publicQuery, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { users, loginLogs } from "@db/schema";
 import { eq } from "drizzle-orm";
-import { JWT_SECRET } from "../context";
-
-const TOKEN_TTL_SECONDS = 7 * 24 * 3600; // 7 天
+import { issueAccessToken } from "../services/authToken";
 const LEGACY_SALT = "ai-fde-salt-2026";
 
 // ── 密码哈希：scrypt（新）与 legacy sha256（旧，兼容迁移）──
@@ -29,15 +26,6 @@ function verifyPassword(password: string, stored: string): { ok: boolean; needUp
   // legacy: sha256(password + 固定盐)
   const legacy = createHash("sha256").update(password + LEGACY_SALT).digest("hex");
   return { ok: legacy === stored, needUpgrade: legacy === stored };
-}
-
-async function issueToken(userId: number, tokenVersion: number): Promise<string> {
-  return new SignJWT({ tv: tokenVersion })
-    .setProtectedHeader({ alg: "HS256" })
-    .setSubject(String(userId))
-    .setIssuedAt()
-    .setExpirationTime(`${TOKEN_TTL_SECONDS}s`)
-    .sign(JWT_SECRET);
 }
 
 function clientIp(req: Request): string {
@@ -129,7 +117,7 @@ export const authRouter = createRouter({
         success: 1,
       });
 
-      const token = await issueToken(u.id, u.tokenVersion);
+      const token = await issueAccessToken(u.id, u.tokenVersion);
       return {
         token,
         user: {

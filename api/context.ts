@@ -1,8 +1,8 @@
 import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
-import { jwtVerify } from "jose";
 import { getDb } from "./queries/connection";
 import { users } from "@db/schema";
 import { eq } from "drizzle-orm";
+import { verifyAccessToken } from "./services/authToken";
 
 export type SessionUser = {
   id: number;
@@ -17,12 +17,6 @@ export type TrpcContext = {
   user: SessionUser | null;
 };
 
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.APP_SECRET || "fde-training-secret-2026"
-);
-
-export { JWT_SECRET };
-
 export async function createContext(
   opts: FetchCreateContextFnOptions,
 ): Promise<TrpcContext> {
@@ -33,20 +27,18 @@ export async function createContext(
   if (!match) return base;
 
   try {
-    const { payload } = await jwtVerify(match[1], JWT_SECRET);
-    const userId = Number(payload.sub);
-    const tokenVersion = Number(payload.tv ?? -1);
-    if (!userId || tokenVersion < 0) return base;
+    const token = await verifyAccessToken(match[1]);
+    if (!token) return base;
 
     // 校验用户存在、已批准、token 版本一致（禁用/踢人立即生效）
     const db = getDb();
     const rows = await db
       .select()
       .from(users)
-      .where(eq(users.id, userId))
+      .where(eq(users.id, token.userId))
       .limit(1);
     const u = rows[0];
-    if (!u || u.status !== "approved" || u.tokenVersion !== tokenVersion) {
+    if (!u || u.status !== "approved" || u.tokenVersion !== token.tokenVersion) {
       return base;
     }
 

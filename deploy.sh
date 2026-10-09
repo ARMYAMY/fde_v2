@@ -9,8 +9,18 @@ echo "========================================"
 APP_DIR="/home/aihotel/fde-app"
 NODE_DIR="/home/aihotel/node20"
 DB_PATH="$APP_DIR/fde_training.db"
-APP_SECRET="fde-training-secret-$(date +%s)"
 PORT=3000
+: "${APP_SECRET:?APP_SECRET must be set to a random value of at least 32 bytes}"
+if [ "$(printf %s "$APP_SECRET" | wc -c)" -lt 32 ]; then
+    echo "APP_SECRET must be at least 32 bytes" >&2
+    exit 1
+fi
+case "$APP_SECRET" in
+    fde-training-secret|fde-training-secret-*)
+        echo "APP_SECRET uses a forbidden historical default" >&2
+        exit 1
+        ;;
+esac
 
 # 设置 PATH
 export PATH="$NODE_DIR/bin:$PATH"

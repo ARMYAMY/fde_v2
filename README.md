@@ -31,7 +31,7 @@ git push -u origin main
 6. 选择你上传的仓库
 7. Railway 会自动检测 `nixpacks.toml` 并构建
 8. 在服务 Variables 中添加:
-   - `APP_SECRET` = 任意随机字符串
+   - `APP_SECRET` = 至少32字节的随机字符串；不要使用仓库示例值或固定团队密码
 9. 点击 Deploy
 
 ### 3. 数据库初始化

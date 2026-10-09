@@ -1,12 +1,44 @@
 import "dotenv/config";
 
+const MIN_APP_SECRET_BYTES = 32;
+const FORBIDDEN_APP_SECRETS = new Set([
+  "fde-training-secret",
+  "fde-training-secret-2026",
+]);
+
 function envVar(name: string, defaultValue = ""): string {
   return process.env[name] ?? defaultValue;
 }
 
 export const env = {
   appId: envVar("APP_ID"),
-  appSecret: envVar("APP_SECRET"),
   isProduction: process.env.NODE_ENV === "production",
   databaseUrl: envVar("DATABASE_URL"),
 };
+
+export function validateAppSecret(value: string | undefined): string {
+  const secret = value?.trim() ?? "";
+  if (!secret) {
+    throw new Error("APP_SECRET is required");
+  }
+  if (Buffer.byteLength(secret, "utf8") < MIN_APP_SECRET_BYTES) {
+    throw new Error(`APP_SECRET must be at least ${MIN_APP_SECRET_BYTES} bytes`);
+  }
+  if (FORBIDDEN_APP_SECRETS.has(secret) || secret.startsWith("fde-training-secret-")) {
+    throw new Error("APP_SECRET uses a forbidden historical default");
+  }
+  return secret;
+}
+
+let appSecretBytes: Uint8Array | null = null;
+
+export function getAppSecretBytes(): Uint8Array {
+  if (!appSecretBytes) {
+    appSecretBytes = new TextEncoder().encode(validateAppSecret(process.env.APP_SECRET));
+  }
+  return appSecretBytes;
+}
+
+export function assertRuntimeEnv(): void {
+  getAppSecretBytes();
+}

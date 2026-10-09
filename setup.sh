@@ -2,6 +2,7 @@
 # AI FDE 部署脚本 - 在服务器后台运行
 cd /home/aihotel/fde-app
 export PATH=/home/aihotel/node20/bin:$PATH
+: "${APP_SECRET:?APP_SECRET must be set to a random value of at least 32 bytes}"
 
 # 写入日志
 exec > setup.log 2>&1
@@ -25,16 +26,15 @@ fi
 
 # 3. 配置环境变量
 echo "[2/3] 配置环境变量..."
-cat > .env << 'EOF'
+cat > .env << EOF
 DATABASE_PATH=/home/aihotel/fde-app/fde_training.db
-APP_SECRET=fde-training-secret-2026
+APP_SECRET=$APP_SECRET
 NODE_ENV=production
 EOF
 
 # 4. 启动服务
 echo "[3/3] 启动服务..."
 export DATABASE_PATH=/home/aihotel/fde-app/fde_training.db
-export APP_SECRET=fde-training-secret-2026
 export NODE_ENV=production
 
 # 杀掉旧进程
