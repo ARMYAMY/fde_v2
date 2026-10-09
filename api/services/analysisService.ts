@@ -23,6 +23,7 @@ import {
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import { buildDeltaPrompt, buildSummaryPrompt } from "../prompts/visitAnalysis";
 import { getCompensationAction, handleTaskFailure } from "./analysisTaskLifecycle";
+import { updateAnalysisTask } from "./analysisTaskStore";
 
 // ── 工具 ──────────────────────────────────────────────────
 
@@ -58,28 +59,6 @@ function locateEvidence(transcript: string, quote: string): { start: number; end
     return { start: idx2, end: idx2 + loose.length };
   }
   return { start: idx, end: idx + cleaned.length };
-}
-
-async function updateTask(
-  taskId: number,
-  patch: Partial<{
-    status: "pending" | "running" | "done" | "failed";
-    progress: number;
-    step: string;
-    resultId: number;
-    errorMsg: string;
-  }>
-) {
-  const db = getDb();
-  const data: Record<string, unknown> = { ...patch };
-  if (patch.status === "running") {
-    data.startedAt = new Date();
-    data.completedAt = null;
-  }
-  if (patch.status === "done" || patch.status === "failed") {
-    data.completedAt = new Date();
-  }
-  await db.update(analysisTasks).set(data).where(eq(analysisTasks.id, taskId));
 }
 
 // ── 环比输入指纹 ──────────────────────────────────────────
@@ -119,7 +98,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
   const customerId = task.customerId;
 
   try {
-    await updateTask(taskId, { status: "running", step: "loading", progress: 5 });
+    await updateAnalysisTask(taskId, { step: "loading", progress: 5 });
 
     // 1. 加载拜访与原稿
     const custRows = await db.select().from(customers).where(eq(customers.id, customerId)).limit(1);
@@ -147,7 +126,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
         )
       );
 
-    await updateTask(taskId, { step: "summary", progress: 20 });
+    await updateAnalysisTask(taskId, { step: "summary", progress: 20 });
 
     // 3. Step A：生成总结
     const summary = await chatJson(
@@ -166,7 +145,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       { maxAttempts: 2 }
     );
 
-    await updateTask(taskId, { step: "action_items", progress: 55 });
+    await updateAnalysisTask(taskId, { step: "action_items", progress: 55 });
 
     // 4. 承诺入库：指纹去重 + AI 判重（existingItemId），绝不自动删除旧承诺
     const commitments: { list: VisitSummary["commitments"]["byCustomer"]; owner: "customer" | "us" }[] = [
@@ -249,7 +228,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
     }
 
     // 5. Step B：环比（找上一次拜访的 current 总结，人工确认优先）
-    await updateTask(taskId, { step: "delta", progress: 70 });
+    await updateAnalysisTask(taskId, { step: "delta", progress: 70 });
 
     const groupVisits = await db
       .select({ id: customers.id, visitAt: customers.visitAt, createdAt: customers.createdAt })
@@ -318,7 +297,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       }
     }
 
-    await updateTask(taskId, { step: "saving", progress: 90 });
+    await updateAnalysisTask(taskId, { step: "saving", progress: 90 });
 
     // 6. 保存总结（版本化，只插不改）
     const inputHash = computeInputHash({
@@ -361,11 +340,12 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
     // 7. stale 标记：本组内后续拜访的 current 总结输入已过期
     await markLaterSummariesStale(customer.customerGroupId, currentVisit);
 
-    await updateTask(taskId, {
+    await updateAnalysisTask(taskId, {
       status: "done",
       progress: 100,
       step: "done",
       resultId: inserted[0].id,
+      completedAt: new Date(),
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

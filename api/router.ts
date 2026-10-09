@@ -15,7 +15,6 @@ import {
 import { stageRouter } from "./routers/stage";
 import { weeklyProgressRouter } from "./routers/weeklyProgress";
 import { milestoneRouter } from "./routers/milestone";
-import { generateTaskRouter } from "./routers/generateTask";
 import { staffRouter, staffProjectRouter } from "./routers/staff";
 import { aggregateRouter } from "./routers/aggregate";
 import { weeklyReportRouter } from "./routers/weeklyReport";
@@ -41,7 +40,6 @@ export const appRouter = createRouter({
   stage: stageRouter,
   weeklyProgress: weeklyProgressRouter,
   milestone: milestoneRouter,
-  generateTask: generateTaskRouter,
   staff: staffRouter,
   staffProject: staffProjectRouter,
   aggregate: aggregateRouter,

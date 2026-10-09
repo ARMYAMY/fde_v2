@@ -468,6 +468,9 @@ export const analysisTasks = sqliteTable("analysis_tasks", {
   errorMsg: text("error_msg"),
   // 已失败的执行次数；达到上限后保持 failed，等待人工重试。
   retryCount: integer("retry_count").notNull().default(0),
+  createdBy: integer("created_by"),
+  version: integer("version").notNull().default(0),
   startedAt: integer("started_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
   completedAt: integer("completed_at", { mode: "timestamp" }),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });

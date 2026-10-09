@@ -5,12 +5,13 @@
  * 进程重启后由 recoverPendingTasks 恢复持久化任务；补偿扫描只负责
  * 为从未创建过任务的历史拜访补建任务。
  */
-import { eq, or } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import { analysisTasks } from "@db/schema";
 import { getDb } from "../queries/connection";
 import { runVisitAnalysis } from "./analysisService";
 import { runVisitBrief } from "./briefService";
 import { getFailureTransition, MAX_TASK_ATTEMPTS } from "./analysisTaskLifecycle";
+import { claimAnalysisTask } from "./analysisTaskStore";
 
 const queue: number[] = [];
 let running = false;
@@ -41,6 +42,8 @@ export async function recoverPendingTasks(): Promise<{ queued: number; failed: n
           step: "failed",
           errorMsg: task.errorMsg || "任务已达到最大尝试次数",
           completedAt: new Date(),
+          version: sql`${analysisTasks.version} + 1`,
+          updatedAt: new Date(),
         })
         .where(eq(analysisTasks.id, task.id));
       failed++;
@@ -59,6 +62,8 @@ export async function recoverPendingTasks(): Promise<{ queued: number; failed: n
             progress: 0,
             errorMsg: "服务重启时发现任务执行中断",
             completedAt: new Date(),
+            version: sql`${analysisTasks.version} + 1`,
+            updatedAt: new Date(),
           })
           .where(eq(analysisTasks.id, task.id));
         failed++;
@@ -74,6 +79,8 @@ export async function recoverPendingTasks(): Promise<{ queued: number; failed: n
           progress: 0,
           errorMsg: "服务重启时发现任务执行中断，已恢复排队",
           completedAt: null,
+          version: sql`${analysisTasks.version} + 1`,
+          updatedAt: new Date(),
         })
         .where(eq(analysisTasks.id, task.id));
     }
@@ -93,13 +100,8 @@ async function pump() {
       const taskId = queue.shift()!;
       activeTaskId = taskId;
       try {
-        const rows = await getDb()
-          .select()
-          .from(analysisTasks)
-          .where(eq(analysisTasks.id, taskId))
-          .limit(1);
-        const task = rows[0];
-        if (!task || task.status === "done" || task.status === "failed") continue;
+        const task = await claimAnalysisTask(taskId);
+        if (!task) continue;
 
         if (task.type === "visit_analysis") {
           await runVisitAnalysis(taskId);

@@ -3,7 +3,6 @@ import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
   customers,
-  users,
   pocScenarios,
   painPoints,
   aiOpportunities,
@@ -289,7 +288,7 @@ export const customerRouter = createRouter({
         visitAt: z.number().int().optional(),         // 真实拜访时间（unix 秒）
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
 
       // Check slug uniqueness
@@ -302,18 +301,8 @@ export const customerRouter = createRouter({
         throw new Error("该客户标识已存在，请修改拜访信息后重试");
       }
 
-      // Look up user name if userId is provided
-      let createdByName: string | null = null;
-      if (input.userId) {
-        const userResult = await db
-          .select({ displayName: users.displayName, username: users.username })
-          .from(users)
-          .where(eq(users.id, input.userId))
-          .limit(1);
-        if (userResult.length > 0) {
-          createdByName = userResult[0].displayName || userResult[0].username;
-        }
-      }
+      // 创建人必须来自已认证上下文；兼容字段 input.userId 不作为授权依据。
+      const createdByName = ctx.user.displayName || ctx.user.username;
 
       // v2.1：解析/创建客户分组（稳定客户身份）
       let customerGroupId: number | null = input.customerGroupId ?? null;
@@ -373,7 +362,7 @@ export const customerRouter = createRouter({
         summary: input.summary || "",
         data: input.data,
         source: "upload",
-        userId: input.userId || null,
+        userId: ctx.user.id,
         createdByName: createdByName,
         meetingContext: meetingContext,
         visitNumber: input.visitNumber || null,
@@ -538,7 +527,12 @@ export const customerRouter = createRouter({
         });
         const t = await db
           .insert(analysisTasks)
-          .values({ type: "visit_analysis", customerId, status: "pending" })
+          .values({
+            type: "visit_analysis",
+            customerId,
+            status: "pending",
+            createdBy: ctx.user.id,
+          })
           .returning({ id: analysisTasks.id });
         analysisTaskId = t[0].id;
       }
