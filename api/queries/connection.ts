@@ -10,9 +10,19 @@ const DB_PATH = process.env.DATABASE_PATH || "fde_training.db";
 let instance: ReturnType<typeof drizzle<typeof fullSchema>>;
 let sqliteClient: Database.Database;
 
+type PragmaClient = Pick<Database.Database, "pragma">;
+
+export function configureSqliteClient(client: PragmaClient) {
+  client.pragma("foreign_keys = ON");
+  client.pragma("busy_timeout = 5000");
+  client.pragma("journal_mode = WAL");
+  client.pragma("synchronous = NORMAL");
+}
+
 export function getSqliteClient() {
   if (!sqliteClient) {
     sqliteClient = new Database(DB_PATH);
+    configureSqliteClient(sqliteClient);
   }
   return sqliteClient;
 }
