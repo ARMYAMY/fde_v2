@@ -154,6 +154,7 @@ export default function ProjectList() {
     },
   ], []);
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table is the selected table engine.
   const table = useReactTable({
     data: projects.data?.items ?? [],
     columns,

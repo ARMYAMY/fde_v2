@@ -181,7 +181,10 @@ export async function recoverStaleJobs(now = new Date()) {
       })
       .where(and(eq(backgroundJobs.id, job.id), eq(backgroundJobs.status, "running")))
       .run();
-    if (result.changes === 1) exhausted ? failed++ : recovered++;
+    if (result.changes === 1) {
+      if (exhausted) failed++;
+      else recovered++;
+    }
   }
   return { recovered, failed };
 }

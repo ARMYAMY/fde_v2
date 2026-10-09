@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   ArrowLeft,
@@ -58,17 +58,6 @@ export default function ProjectOverview() {
   const availableMembers = trpc.project.availableMembers.useQuery(undefined, { retry: false });
   const data = overview.data;
 
-  useEffect(() => {
-    if (data?.project) {
-      setEdit({
-        name: data.project.name,
-        objective: data.project.objective ?? '',
-        accessLevel: data.project.accessLevel,
-        riskLevel: data.project.riskLevel,
-      });
-    }
-  }, [data?.project]);
-
   const refresh = async () => {
     await Promise.all([
       utils.project.get.invalidate({ projectId }),
@@ -115,6 +104,15 @@ export default function ProjectOverview() {
   }
 
   const { project, counts, abilities } = data;
+  const openSettings = () => {
+    setEdit({
+      name: project.name,
+      objective: project.objective ?? '',
+      accessLevel: project.accessLevel,
+      riskLevel: project.riskLevel,
+    });
+    setSettingsOpen(true);
+  };
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -127,7 +125,7 @@ export default function ProjectOverview() {
           </div>
           <p className="mt-1 text-sm text-slate-500">{project.code} · {data.customerName} · 负责人 {data.ownerName}</p>
         </div>
-        {abilities.canEdit && <Button variant="outline" onClick={() => setSettingsOpen(true)}><Settings />项目设置</Button>}
+        {abilities.canEdit && <Button variant="outline" onClick={openSettings}><Settings />项目设置</Button>}
       </div>
 
       {message && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{message}</div>}

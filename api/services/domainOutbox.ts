@@ -153,7 +153,10 @@ export async function recoverStaleOutbox(now = new Date()) {
       })
       .where(and(eq(domainOutbox.id, item.id), eq(domainOutbox.status, "processing")))
       .run();
-    if (result.changes === 1) exhausted ? failed++ : recovered++;
+    if (result.changes === 1) {
+      if (exhausted) failed++;
+      else recovered++;
+    }
   }
   return { recovered, failed };
 }

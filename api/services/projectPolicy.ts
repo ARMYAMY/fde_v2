@@ -1,3 +1,5 @@
+import { AbilityBuilder, createMongoAbility, type MongoAbility } from "@casl/ability";
+
 export type ProjectActor = { id: number; role: string };
 export type ProjectResource = {
   ownerUserId: number;
@@ -8,20 +10,40 @@ export type ProjectMembership = {
   canViewConfidential: number;
 } | null;
 
+type ProjectAction = "read" | "edit" | "manage";
+type ProjectAbility = MongoAbility<[ProjectAction, "Project"]>;
+
+export function buildProjectAbility(
+  actor: ProjectActor,
+  project: ProjectResource,
+  membership: ProjectMembership
+): ProjectAbility {
+  const { can, build } = new AbilityBuilder<ProjectAbility>(createMongoAbility);
+  if (actor.role === "admin") {
+    can("manage", "Project");
+    can("edit", "Project");
+    can("read", "Project");
+    return build();
+  }
+
+  const isOwner = project.ownerUserId === actor.id || membership?.role === "owner";
+  const canRead =
+    project.accessLevel === "internal" ||
+    (project.accessLevel === "restricted" && membership !== null) ||
+    (project.accessLevel === "confidential" &&
+      (isOwner || membership?.canViewConfidential === 1));
+  if (canRead) can("read", "Project");
+  if (canRead && membership && membership.role !== "observer") can("edit", "Project");
+  if (project.ownerUserId === actor.id) can("manage", "Project");
+  return build();
+}
+
 export function canReadProject(
   actor: ProjectActor,
   project: ProjectResource,
   membership: ProjectMembership
 ) {
-  if (actor.role === "admin") return true;
-  if (project.accessLevel === "internal") return true;
-  if (!membership) return false;
-  if (project.accessLevel === "restricted") return true;
-  return (
-    project.ownerUserId === actor.id ||
-    membership.role === "owner" ||
-    membership.canViewConfidential === 1
-  );
+  return buildProjectAbility(actor, project, membership).can("read", "Project");
 }
 
 export function canEditProject(
@@ -29,12 +51,10 @@ export function canEditProject(
   project: ProjectResource,
   membership: ProjectMembership
 ) {
-  if (actor.role === "admin") return true;
-  if (!canReadProject(actor, project, membership) || !membership) return false;
-  return membership.role !== "observer";
+  return buildProjectAbility(actor, project, membership).can("edit", "Project");
 }
 
 export function canManageProject(actor: ProjectActor, project: ProjectResource) {
-  return actor.role === "admin" || project.ownerUserId === actor.id;
+  return buildProjectAbility(actor, project, null).can("manage", "Project");
 }
 
