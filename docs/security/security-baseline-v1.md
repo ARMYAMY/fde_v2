@@ -21,6 +21,7 @@
 - AI 功能开关：生产显式启用 `VISIT_AI_ANALYSIS_ENABLED=true`；缺失时生产默认关闭。
 - 数据库备份：`/root/fde-app-dev/backups/security-baseline-pre-20261009.db`
 - 迁移验证副本：`/root/fde-app-dev/backups/security-baseline-migration-test-20261009.db`
+- 端到端验收副本：`/root/fde-app-dev/backups/security-baseline-e2e-20261009.db`
 - 旧构建备份：`/root/fde-app-dev/backups/dist-security-pre-20261009/`
 - 旧 watchdog 备份：`/root/fde-app-dev/backups/watchdog-security-pre-20261009.sh`
 
@@ -42,6 +43,10 @@
 - 18890 首页：HTTP 200，加载最终资源 `index-D0KOMbFc.js`。
 - `generateTask.updateProgress`：HTTP 404，公开执行写入口不存在。
 - 未登录访问 `candidate.inbox`：HTTP 401。
+- 隔离副本端到端验证：禁用后旧 Token 失效、重新启用后旧 Token 不复活、重新登录成功。
+- 隔离副本端到端验证：候选接受成功，重复接受返回冲突且只产生一个正式行动项。
+- 隔离副本端到端验证：`attach_evidence` 仅更新证据和建议，未改变正文、归属、截止日期、正式优先级或状态。
+- 隔离副本端到端验证：无审核权限成员读取候选证据返回 403，审计记录完整。
 - 缺失密钥启动：失败关闭，退出码 1。
 - 历史默认密钥启动：失败关闭，退出码 1。
 - 运行时密钥长度：96 字节；未记录密钥内容。
