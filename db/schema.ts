@@ -12,7 +12,7 @@ export const users = sqliteTable("users", {
   passwordHash: text("password_hash").notNull(),
   displayName: text("display_name"),
   role: text("role").notNull().default("user"),
-  status: text("status").notNull().default("pending"), // pending / approved / rejected
+  status: text("status").notNull().default("pending"), // pending / approved / rejected / disabled
   tokenVersion: integer("token_version").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
@@ -382,6 +382,20 @@ export const actionItemEvents = sqliteTable("action_item_events", {
   oldValueJson: text("old_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
   newValueJson: text("new_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
   createdBy: integer("created_by").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+});
+
+// ── Audit Logs（安全与关键业务操作的统一审计）─────────────
+
+export const auditLogs = sqliteTable("audit_logs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  actorUserId: integer("actor_user_id"),
+  entityType: text("entity_type").notNull(),
+  entityId: integer("entity_id").notNull(),
+  action: text("action").notNull(),
+  beforeJson: text("before_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  afterJson: text("after_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  source: text("source").notNull().default("human"),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
 
