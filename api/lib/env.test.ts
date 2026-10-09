@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveVisitAiAnalysisEnabled, validateAppSecret } from "./env";
+import { resolveFeatureFlag, resolveVisitAiAnalysisEnabled, validateAppSecret } from "./env";
 
 describe("validateAppSecret", () => {
   it("rejects missing, short and historical defaults", () => {
@@ -25,5 +25,17 @@ describe("resolveVisitAiAnalysisEnabled", () => {
   it("keeps local development usable unless explicitly disabled", () => {
     expect(resolveVisitAiAnalysisEnabled(undefined, false)).toBe(true);
     expect(resolveVisitAiAnalysisEnabled("false", false)).toBe(false);
+  });
+});
+
+describe("resolveFeatureFlag", () => {
+  it("keeps unreleased features disabled by default in production", () => {
+    expect(resolveFeatureFlag(undefined, true)).toBe(false);
+    expect(resolveFeatureFlag("true", true)).toBe(true);
+  });
+
+  it("keeps local development available unless explicitly disabled", () => {
+    expect(resolveFeatureFlag(undefined, false)).toBe(true);
+    expect(resolveFeatureFlag("false", false)).toBe(false);
   });
 });

@@ -10,3 +10,12 @@ export function assertVisitAiAnalysisEnabled() {
   }
 }
 
+export function assertProjectSpaceEnabled() {
+  if (!env.featureProjectSpace) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "项目空间功能当前未启用",
+    });
+  }
+}
+
