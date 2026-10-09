@@ -11,7 +11,7 @@ export const PROMPT_VERSIONS = {
 
 // 证据：引文必填；字符偏移由后端反向搜索定位后补充，不由 AI 提供
 export const EvidenceSchema = z.object({
-  quote: z.string(),
+  quote: z.string().trim().min(1),
 });
 
 export type Evidence = z.infer<typeof EvidenceSchema>;
@@ -54,6 +54,23 @@ export const VisitSummarySchema = z.object({
 });
 
 export type VisitSummary = z.infer<typeof VisitSummarySchema>;
+
+// AI 抽取候选的类型化载荷。公共候选表通过 type + version 判别，
+// 本安全基线只实现行动项，后续类型不能复用或猜测这些专用字段。
+export const ActionItemCandidatePayloadSchema = z.object({
+  type: z.literal("action_item"),
+  version: z.literal(1),
+  content: z.string().trim().min(1),
+  owner: z.enum(["customer", "us"]),
+  dueDate: z.string().nullable(),
+  suggestedRole: z
+    .enum(["sales", "technical", "project_manager", "customer_owner"])
+    .nullable(),
+  suggestedPriority: z.enum(["high", "medium", "normal"]).nullable(),
+  suggestionReason: z.string().nullable(),
+});
+
+export type ActionItemCandidatePayload = z.infer<typeof ActionItemCandidatePayloadSchema>;
 
 // 环比：6 维度分别判断，总评仅作摘要
 export const TrendEnum = z.enum(["↑", "→", "↓"]);

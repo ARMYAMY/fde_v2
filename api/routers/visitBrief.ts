@@ -5,12 +5,14 @@ import { getDb } from "../queries/connection";
 import { analysisTasks, customerGroups, visitBriefs } from "@db/schema";
 import { enqueueAnalysis } from "../services/analysisWorker";
 import { retryFailedTask } from "../services/analysisTaskLifecycle";
+import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
 
 export const visitBriefRouter = createRouter({
   // ── 生成简报（异步任务）──
   generate: protectedQuery
     .input(z.object({ customerGroupId: z.number().int() }))
     .mutation(async ({ input, ctx }) => {
+      assertVisitAiAnalysisEnabled();
       const db = getDb();
       const group = await db
         .select({ id: customerGroups.id })

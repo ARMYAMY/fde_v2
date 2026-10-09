@@ -14,7 +14,17 @@ export const env = {
   appId: envVar("APP_ID"),
   isProduction: process.env.NODE_ENV === "production",
   databaseUrl: envVar("DATABASE_URL"),
+  visitAiAnalysisEnabled: resolveVisitAiAnalysisEnabled(
+    process.env.VISIT_AI_ANALYSIS_ENABLED,
+    process.env.NODE_ENV === "production"
+  ),
 };
+
+export function resolveVisitAiAnalysisEnabled(value: string | undefined, isProduction: boolean) {
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return !isProduction;
+}
 
 export function validateAppSecret(value: string | undefined): string {
   const secret = value?.trim() ?? "";

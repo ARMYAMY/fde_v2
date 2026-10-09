@@ -9,12 +9,14 @@ import {
   assertCanReadVisitRawData,
   assertCanReviewVisit,
 } from "../services/visitAccessPolicy";
+import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
 
 export const visitAnalysisRouter = createRouter({
   // ── 手动触发分析（幂等：已有 current 版本需 force）──
   analyze: protectedQuery
     .input(z.object({ customerId: z.number().int(), force: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
+      assertVisitAiAnalysisEnabled();
       await assertCanReadVisitRawData(ctx.user, input.customerId);
       const db = getDb();
       const existing = await db
@@ -162,6 +164,7 @@ export const visitAnalysisRouter = createRouter({
   regenerate: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
     .mutation(async ({ input, ctx }) => {
+      assertVisitAiAnalysisEnabled();
       await assertCanReadVisitRawData(ctx.user, input.customerId);
       const db = getDb();
       const t = await db
@@ -239,6 +242,11 @@ export const visitAnalysisRouter = createRouter({
           source: input.source,
         });
       }
+      try {
+        assertVisitAiAnalysisEnabled();
+      } catch {
+        return { taskId: null, analysisDisabled: true as const };
+      }
       const t = await db
         .insert(analysisTasks)
         .values({
@@ -249,7 +257,7 @@ export const visitAnalysisRouter = createRouter({
         })
         .returning({ id: analysisTasks.id });
       enqueueAnalysis(t[0].id);
-      return { taskId: t[0].id };
+      return { taskId: t[0].id, analysisDisabled: false as const };
     }),
 
   // ── 查看某次拜访的原稿（供"查看原文"定位）──

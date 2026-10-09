@@ -5,12 +5,13 @@
  * 所有 AI 产物版本化、可追溯；AI 建议与事实状态物理分离。
  */
 import { createHash } from "crypto";
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { getDb } from "../queries/connection";
 import {
   actionItems,
   analysisTasks,
   customers,
+  extractionCandidates,
   transcripts,
   visitSummaries,
 } from "@db/schema";
@@ -18,32 +19,19 @@ import {
   PROMPT_VERSIONS,
   VisitDeltaSchema,
   VisitSummarySchema,
+  type ActionItemCandidatePayload,
   type VisitSummary,
 } from "@contracts/visitAnalysis";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import { buildDeltaPrompt, buildSummaryPrompt } from "../prompts/visitAnalysis";
 import { getCompensationAction, handleTaskFailure } from "./analysisTaskLifecycle";
 import { updateAnalysisTask } from "./analysisTaskStore";
+import { makeActionItemFingerprint, makeCandidateDedupeKey } from "./candidateDedupe";
 
 // ── 工具 ──────────────────────────────────────────────────
 
 function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex").slice(0, 32);
-}
-
-/** 承诺内容规范化（用于去重指纹） */
-function normalizeContent(s: string): string {
-  return s.trim().toLowerCase().replace(/[\s　，。,.、；;：:]/g, "");
-}
-
-function makeFingerprint(params: {
-  groupId: number;
-  owner: string;
-  content: string;
-}): string {
-  // 注意：不含 sourceVisitId——同一承诺在后续拜访被再次提到时，应识别为同一条，
-  // 而不是新建。同客户+同归属+同内容 即同一承诺。
-  return sha256(`${params.groupId}|${params.owner}|${normalizeContent(params.content)}`);
 }
 
 /** 证据反向定位：在原稿中搜索引文，返回字符偏移 */
@@ -147,82 +135,65 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
 
     await updateAnalysisTask(taskId, { step: "action_items", progress: 55 });
 
-    // 4. 承诺入库：指纹去重 + AI 判重（existingItemId），绝不自动删除旧承诺
+    // 4. 只生成候选，不写正式 action_items。AI 判重只决定候选操作语义。
     const commitments: { list: VisitSummary["commitments"]["byCustomer"]; owner: "customer" | "us" }[] = [
       { list: summary.commitments.byCustomer, owner: "customer" },
       { list: summary.commitments.byUs, owner: "us" },
     ];
-
+    const candidateDrafts: Array<{
+      operation: "create" | "attach_evidence";
+      targetEntityId: number | null;
+      payload: ActionItemCandidatePayload;
+      evidenceQuote: string;
+      evidenceStart: number | null;
+      evidenceEnd: number | null;
+      dedupeKey: string;
+    }> = [];
     for (const { list, owner } of commitments) {
       for (const c of list) {
-        // 4a. AI 判重命中：只更新证据，不新建
-        if (c.existingItemId != null) {
-          const existing = openItems.find((i) => i.id === c.existingItemId);
-          if (existing) {
-            await db
-              .update(actionItems)
-              .set({
-                proposedEvidence: c.evidence.quote,
-                proposedAssigneeRole: c.suggestedRole,
-                proposedPriority: c.suggestedPriority,
-                assignmentProposalReason: c.suggestionReason,
-                updatedAt: new Date(),
-                version: sql`${actionItems.version} + 1`,
-              })
-              .where(eq(actionItems.id, existing.id));
-            continue;
-          }
-        }
-        // 4b. 指纹去重（跨拜访）
-        const fingerprint = makeFingerprint({
+        const fingerprint = makeActionItemFingerprint({
           groupId: customer.customerGroupId,
           owner,
           content: c.content,
         });
-        const dup = await db
-          .select({ id: actionItems.id })
-          .from(actionItems)
-          .where(eq(actionItems.fingerprint, fingerprint))
-          .limit(1);
-        if (dup.length > 0) {
-          // 已有同一条：更新证据引用到最新原稿，不新建
-          const loc = locateEvidence(transcript, c.evidence.quote);
-          await db
-            .update(actionItems)
-            .set({
-              evidenceQuote: c.evidence.quote,
-              evidenceStart: loc?.start ?? null,
-              evidenceEnd: loc?.end ?? null,
-              proposedEvidence: c.evidence.quote,
-              proposedAssigneeRole: c.suggestedRole,
-              proposedPriority: c.suggestedPriority,
-              assignmentProposalReason: c.suggestionReason,
-              updatedAt: new Date(),
-              version: sql`${actionItems.version} + 1`,
-            })
-            .where(eq(actionItems.id, dup[0].id));
-          continue;
-        }
-
+        const explicitTarget =
+          c.existingItemId == null
+            ? null
+            : openItems.find((item) => item.id === c.existingItemId) ?? null;
+        const fingerprintTarget = openItems.find((item) => item.fingerprint === fingerprint) ?? null;
+        const target = explicitTarget ?? fingerprintTarget;
         const loc = locateEvidence(transcript, c.evidence.quote);
-        await db.insert(actionItems).values({
-          customerGroupId: customer.customerGroupId,
-          sourceVisitId: customerId,
-          fingerprint,
+        // 不能在原稿中定位的“引文”不具备证据资格，不进入可接受候选。
+        if (!loc) continue;
+        const payload: ActionItemCandidatePayload = {
+          type: "action_item",
+          version: 1,
           content: c.content,
           owner,
           dueDate: c.dueDate,
-          status: "open",
-          statusSource: "ai",
-          priority: "normal",
-          sourceType: "visit_commitment",
-          sourceRefId: customerId,
-          proposedAssigneeRole: c.suggestedRole,
-          proposedPriority: c.suggestedPriority,
-          assignmentProposalReason: c.suggestionReason,
+          suggestedRole: c.suggestedRole,
+          suggestedPriority: c.suggestedPriority,
+          suggestionReason: c.suggestionReason,
+        };
+        const operation = target ? "attach_evidence" : "create";
+        const targetEntityId = target?.id ?? null;
+        candidateDrafts.push({
+          operation,
+          targetEntityId,
+          payload,
           evidenceQuote: c.evidence.quote,
-          evidenceStart: loc?.start ?? null,
-          evidenceEnd: loc?.end ?? null,
+          evidenceStart: loc.start,
+          evidenceEnd: loc.end,
+          dedupeKey: makeCandidateDedupeKey({
+            sourceVisitId: customerId,
+            candidateType: "action_item",
+            operation,
+            targetEntityId,
+            payload,
+            evidenceQuote: c.evidence.quote,
+            evidenceStart: loc.start,
+            evidenceEnd: loc.end,
+          }),
         });
       }
     }
@@ -281,18 +252,6 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
         );
         delta = deltaResult as Record<string, unknown>;
 
-        // 5b. 对 delta.stalled 关联的承诺写 AI 建议（不动事实状态）
-        for (const s of deltaResult.stalled) {
-          if (s.relatedActionItemId == null) continue;
-          await db
-            .update(actionItems)
-            .set({
-              proposedStatus: null, // 停滞 ≠ 完成建议，仅记录"本次未见兑现证据"
-              proposedEvidence: s.content,
-              updatedAt: new Date(),
-            })
-            .where(eq(actionItems.id, s.relatedActionItemId));
-        }
         break;
       }
     }
@@ -308,11 +267,6 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       promptVersion: `${PROMPT_VERSIONS.visitSummary}+${PROMPT_VERSIONS.visitDelta}`,
     });
 
-    await db
-      .update(visitSummaries)
-      .set({ isCurrent: 0 })
-      .where(and(eq(visitSummaries.customerId, customerId), eq(visitSummaries.isCurrent, 1)));
-
     const versionRows = await db
       .select({ version: visitSummaries.version })
       .from(visitSummaries)
@@ -321,21 +275,51 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       .limit(1);
     const nextVersion = (versionRows[0]?.version ?? 0) + 1;
 
-    const inserted = await db
-      .insert(visitSummaries)
-      .values({
-        customerId,
-        version: nextVersion,
-        isCurrent: 1,
-        summaryJson: summary as Record<string, unknown>,
-        deltaJson: delta,
-        promptVersion: `${PROMPT_VERSIONS.visitSummary}+${PROMPT_VERSIONS.visitDelta}`,
-        model: LLM_CONFIG.model,
-        inputHash,
-        stale: 0,
-        status: "done",
-      })
-      .returning({ id: visitSummaries.id });
+    const inserted = db.transaction((tx) => {
+      tx.update(visitSummaries)
+        .set({ isCurrent: 0 })
+        .where(and(eq(visitSummaries.customerId, customerId), eq(visitSummaries.isCurrent, 1)))
+        .run();
+      const saved = tx
+        .insert(visitSummaries)
+        .values({
+          customerId,
+          version: nextVersion,
+          isCurrent: 1,
+          summaryJson: summary as Record<string, unknown>,
+          deltaJson: delta,
+          promptVersion: `${PROMPT_VERSIONS.visitSummary}+${PROMPT_VERSIONS.visitDelta}`,
+          model: LLM_CONFIG.model,
+          inputHash,
+          stale: 0,
+          status: "done",
+        })
+        .returning({ id: visitSummaries.id })
+        .get();
+      for (const candidate of candidateDrafts) {
+        tx.insert(extractionCandidates)
+          .values({
+            candidateType: "action_item",
+            operation: candidate.operation,
+            customerGroupId: customer.customerGroupId!,
+            sourceVisitId: customerId,
+            sourceSummaryId: saved.id,
+            targetEntityId: candidate.targetEntityId,
+            payloadVersion: candidate.payload.version,
+            payloadJson: candidate.payload as unknown as Record<string, unknown>,
+            evidenceQuote: candidate.evidenceQuote,
+            evidenceStart: candidate.evidenceStart,
+            evidenceEnd: candidate.evidenceEnd,
+            dedupeKey: candidate.dedupeKey,
+            status: "pending",
+            model: LLM_CONFIG.model,
+            promptVersion: PROMPT_VERSIONS.visitSummary,
+          })
+          .onConflictDoNothing({ target: extractionCandidates.dedupeKey })
+          .run();
+      }
+      return saved;
+    });
 
     // 7. stale 标记：本组内后续拜访的 current 总结输入已过期
     await markLaterSummariesStale(customer.customerGroupId, currentVisit);
@@ -344,7 +328,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       status: "done",
       progress: 100,
       step: "done",
-      resultId: inserted[0].id,
+      resultId: inserted.id,
       completedAt: new Date(),
     });
   } catch (err) {
@@ -479,4 +463,4 @@ export async function compensateMissingAnalyses(): Promise<number> {
   return created;
 }
 
-export { locateEvidence, makeFingerprint, normalizeContent };
+export { locateEvidence };

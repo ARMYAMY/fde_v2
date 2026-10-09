@@ -1,0 +1,12 @@
+import { TRPCError } from "@trpc/server";
+import { env } from "../lib/env";
+
+export function assertVisitAiAnalysisEnabled() {
+  if (!env.visitAiAnalysisEnabled) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "拜访AI分析功能当前已关闭，原始资料仍会正常保存",
+    });
+  }
+}
+

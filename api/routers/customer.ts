@@ -22,6 +22,7 @@ import {
 } from "@db/schema";
 import { and, eq } from "drizzle-orm";
 import { enqueueAnalysis } from "../services/analysisWorker";
+import { env } from "../lib/env";
 
 export const customerRouter = createRouter({
   // ── List all customers ────────────────────────────
@@ -525,16 +526,18 @@ export const customerRouter = createRouter({
           content: input.transcriptText,
           source: input.transcriptSource || "upload",
         });
-        const t = await db
-          .insert(analysisTasks)
-          .values({
-            type: "visit_analysis",
-            customerId,
-            status: "pending",
-            createdBy: ctx.user.id,
-          })
-          .returning({ id: analysisTasks.id });
-        analysisTaskId = t[0].id;
+        if (env.visitAiAnalysisEnabled) {
+          const t = await db
+            .insert(analysisTasks)
+            .values({
+              type: "visit_analysis",
+              customerId,
+              status: "pending",
+              createdBy: ctx.user.id,
+            })
+            .returning({ id: analysisTasks.id });
+          analysisTaskId = t[0].id;
+        }
       }
 
       // 异步触发（不阻塞响应；进程崩溃由补偿扫描兜底）
@@ -542,6 +545,12 @@ export const customerRouter = createRouter({
         enqueueAnalysis(analysisTaskId);
       }
 
-      return { success: true, customerId, slug: input.slug, analysisTaskId };
+      return {
+        success: true,
+        customerId,
+        slug: input.slug,
+        analysisTaskId,
+        analysisDisabled: !!input.transcriptText?.trim() && !env.visitAiAnalysisEnabled,
+      };
     }),
 });
