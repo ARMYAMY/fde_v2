@@ -10,3 +10,21 @@ export function assertVisitAiAnalysisEnabled() {
   }
 }
 
+export function assertProjectSpaceEnabled() {
+  if (!env.featureProjectSpace) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "项目空间功能当前未启用",
+    });
+  }
+}
+
+export function assertLegacyAssignmentEnabled() {
+  if (!env.featureLegacyAssignment) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "历史资料归属功能当前未启用",
+    });
+  }
+}
+

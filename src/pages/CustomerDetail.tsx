@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
+import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
 import {
   ArrowLeft, Target, AlertTriangle, MessageSquareQuote, HelpCircle,
   Zap, FileText, Pencil, Check, X,
@@ -255,6 +256,9 @@ export default function CustomerDetail() {
             <div className="flex gap-2">
               {customer?.customerGroupId != null && (
                 <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} />
+              )}
+              {customer?.customerGroupId != null && (
+                <LegacyRecordsDrawer customerGroupId={customer.customerGroupId} />
               )}
               {sortedVisits.length > 1 && (
                 <button

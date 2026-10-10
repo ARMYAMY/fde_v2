@@ -5,6 +5,7 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 
 // ── Users ───────────────────────────────────────────────
 
@@ -65,6 +66,149 @@ export const customerGroups = sqliteTable("customer_groups", {
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
+
+// ── Workspace Projects（客户与项目分离的项目空间）───────
+
+export const projects = sqliteTable(
+  "projects",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    code: text("code").notNull(),
+    customerGroupId: integer("customer_group_id")
+      .notNull()
+      .references(() => customerGroups.id),
+    name: text("name").notNull(),
+    businessType: text("business_type").notNull().default("opportunity"),
+    stageId: integer("stage_id"),
+    status: text("status").notNull().default("active"),
+    accessLevel: text("access_level").notNull().default("internal"),
+    objective: text("objective"),
+    ownerUserId: integer("owner_user_id")
+      .notNull()
+      .references(() => users.id),
+    riskLevel: text("risk_level").notNull().default("low"),
+    version: integer("version").notNull().default(0),
+    memoryRevision: integer("memory_revision").notNull().default(0),
+    summaryStatus: text("summary_status").notNull().default("stale"),
+    summaryGeneratedFromRevision: integer("summary_generated_from_revision"),
+    startAt: integer("start_at", { mode: "timestamp" }),
+    dueAt: integer("due_at", { mode: "timestamp" }),
+    completedAt: integer("completed_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_projects_code").on(table.code),
+    index("idx_projects_customer_status").on(table.customerGroupId, table.status, table.id),
+    index("idx_projects_owner_status").on(table.ownerUserId, table.status, table.id),
+    index("idx_projects_updated").on(table.updatedAt, table.id),
+  ]
+);
+
+export const projectMembers = sqliteTable(
+  "project_members",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    role: text("role").notNull(),
+    canViewConfidential: integer("can_view_confidential").notNull().default(0),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    joinedAt: integer("joined_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    leftAt: integer("left_at", { mode: "timestamp" }),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_project_members_active")
+      .on(table.projectId, table.userId)
+      .where(sql`${table.leftAt} IS NULL`),
+    index("idx_project_members_user_active").on(table.userId, table.leftAt, table.projectId),
+  ]
+);
+
+export const projectStateHistory = sqliteTable(
+  "project_state_history",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    changeType: text("change_type").notNull(),
+    beforeJson: text("before_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    afterJson: text("after_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    reason: text("reason"),
+    changedBy: integer("changed_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [index("idx_project_state_history_project").on(table.projectId, table.id)]
+);
+
+// ── Workspace legacy evidence assignments ──────────────
+
+export const legacyRecordAssignments = sqliteTable(
+  "legacy_record_assignments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    customerGroupId: integer("customer_group_id")
+      .notNull()
+      .references(() => customerGroups.id),
+    sourceType: text("source_type").notNull(),
+    sourceId: integer("source_id").notNull(),
+    suggestedProjectId: integer("suggested_project_id")
+      .notNull()
+      .references(() => projects.id),
+    confidence: integer("confidence"),
+    suggestionReason: text("suggestion_reason"),
+    status: text("status").notNull().default("pending"),
+    reviewedBy: integer("reviewed_by").references(() => users.id),
+    reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
+    reviewReason: text("review_reason"),
+    version: integer("version").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_legacy_assignment_unique").on(
+      table.sourceType,
+      table.sourceId,
+      table.suggestedProjectId
+    ),
+    index("idx_legacy_assignment_inbox").on(table.customerGroupId, table.status, table.id),
+  ]
+);
+
+export const projectSourceLinks = sqliteTable(
+  "project_source_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    customerGroupId: integer("customer_group_id")
+      .notNull()
+      .references(() => customerGroups.id),
+    sourceType: text("source_type").notNull(),
+    sourceId: integer("source_id").notNull(),
+    visibility: text("visibility").notNull().default("project"),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_project_source_unique").on(table.projectId, table.sourceType, table.sourceId),
+    index("idx_project_source_lookup").on(table.sourceType, table.sourceId, table.projectId),
+    index("idx_project_source_customer").on(table.customerGroupId, table.id),
+  ]
+);
 
 // ── POC Scenarios ───────────────────────────────────────
 
@@ -224,6 +368,7 @@ export const customerStageHistory = sqliteTable("customer_stage_history", {
 export const weeklyProgress = sqliteTable("weekly_progress", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   customerId: integer("customer_id").notNull(),
+  projectId: integer("project_id"),
   weekStart: text("week_start").notNull(),
   customerDynamic: text("customer_dynamic"),
   ourAction: text("our_action"),
@@ -270,6 +415,7 @@ export const milestones = sqliteTable("milestones", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   customerId: integer("customer_id").notNull(),
   customerGroupId: integer("customer_group_id"),
+  projectId: integer("project_id"),
   type: text("type").notNull().default("milestone"),
   title: text("title").notNull(),
   date: text("date").notNull(),
@@ -312,6 +458,7 @@ export const transcripts = sqliteTable("transcripts", {
 export const actionItems = sqliteTable("action_items", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   customerGroupId: integer("customer_group_id").notNull(),
+  projectId: integer("project_id"),
   sourceVisitId: integer("source_visit_id").notNull(), // 提出承诺的那次拜访（customers.id）
   sourceSummaryId: integer("source_summary_id"),       // 由哪版总结抽取
   fingerprint: text("fingerprint").notNull().unique(), // 去重指纹：groupId + owner + 规范化内容 + sourceVisitId
@@ -443,6 +590,73 @@ export const auditLogs = sqliteTable("audit_logs", {
   source: text("source").notNull().default("human"),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
 });
+
+// ── Durable Outbox and Background Jobs ─────────────────
+
+export const domainOutbox = sqliteTable(
+  "domain_outbox",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    eventType: text("event_type").notNull(),
+    aggregateType: text("aggregate_type").notNull(),
+    aggregateId: integer("aggregate_id").notNull(),
+    aggregateVersion: integer("aggregate_version").notNull(),
+    uniqueKey: text("unique_key").notNull(),
+    payloadJson: text("payload_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(8),
+    availableAt: integer("available_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    lockedAt: integer("locked_at", { mode: "timestamp" }),
+    runToken: text("run_token"),
+    lastError: text("last_error"),
+    processedAt: integer("processed_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_domain_outbox_unique_key").on(table.uniqueKey),
+    index("idx_domain_outbox_claim").on(table.status, table.availableAt, table.id),
+    index("idx_domain_outbox_aggregate").on(
+      table.aggregateType,
+      table.aggregateId,
+      table.aggregateVersion
+    ),
+  ]
+);
+
+export const backgroundJobs = sqliteTable(
+  "background_jobs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    jobType: text("job_type").notNull(),
+    businessKey: text("business_key").notNull(),
+    payloadJson: text("payload_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    resultJson: text("result_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    status: text("status").notNull().default("pending"),
+    progress: integer("progress").notNull().default(0),
+    step: text("step").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(5),
+    availableAt: integer("available_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    lockedAt: integer("locked_at", { mode: "timestamp" }),
+    runToken: text("run_token"),
+    lastError: text("last_error"),
+    createdBy: integer("created_by").references(() => users.id),
+    completedAt: integer("completed_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_background_jobs_business_key").on(table.businessKey),
+    index("idx_background_jobs_claim").on(table.status, table.availableAt, table.id),
+    index("idx_background_jobs_type_status").on(table.jobType, table.status, table.id),
+  ]
+);
 
 // ── Knowledge Chunks（可信知识问答检索源；FTS5 索引由迁移脚本创建）──
 

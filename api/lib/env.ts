@@ -18,7 +18,33 @@ export const env = {
     process.env.VISIT_AI_ANALYSIS_ENABLED,
     process.env.NODE_ENV === "production"
   ),
+  featureProjectSpace: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_SPACE,
+    process.env.NODE_ENV === "production"
+  ),
+  featureProjectMemoryWrite: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_MEMORY_WRITE,
+    process.env.NODE_ENV === "production"
+  ),
+  featureProjectMemoryWorker: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_MEMORY_WORKER,
+    process.env.NODE_ENV === "production"
+  ),
+  featureProjectMemorySearch: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_MEMORY_SEARCH,
+    process.env.NODE_ENV === "production"
+  ),
+  featureLegacyAssignment: resolveFeatureFlag(
+    process.env.FEATURE_LEGACY_ASSIGNMENT,
+    process.env.NODE_ENV === "production"
+  ),
 };
+
+export function resolveFeatureFlag(value: string | undefined, isProduction: boolean) {
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return !isProduction;
+}
 
 export function resolveVisitAiAnalysisEnabled(value: string | undefined, isProduction: boolean) {
   if (value === "true") return true;
