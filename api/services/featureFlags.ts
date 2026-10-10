@@ -28,3 +28,12 @@ export function assertLegacyAssignmentEnabled() {
   }
 }
 
+export function assertProjectMemoryWriteEnabled() {
+  if (!env.featureProjectMemoryWrite) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "项目记忆写入功能当前未启用",
+    });
+  }
+}
+

@@ -38,6 +38,7 @@ export const env = {
     process.env.FEATURE_LEGACY_ASSIGNMENT,
     process.env.NODE_ENV === "production"
   ),
+  projectFileRoot: envVar("PROJECT_FILE_ROOT"),
 };
 
 export function resolveFeatureFlag(value: string | undefined, isProduction: boolean) {

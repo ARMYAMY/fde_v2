@@ -17,6 +17,8 @@ import { trpc } from '@/providers/trpc';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ProjectMemoryPanel } from '@/components/project/ProjectMemoryPanel';
 import {
   Sheet,
   SheetContent,
@@ -56,6 +58,7 @@ export default function ProjectOverview() {
     { enabled: Number.isInteger(projectId) && projectId > 0, retry: false },
   );
   const availableMembers = trpc.project.availableMembers.useQuery(undefined, { retry: false });
+  const featureFlags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
   const data = overview.data;
 
   const refresh = async () => {
@@ -131,6 +134,14 @@ export default function ProjectOverview() {
       {message && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{message}</div>}
       {mutationError && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{mutationError.message}</div>}
 
+      <Tabs defaultValue="overview" className="gap-4">
+        <TabsList className="h-auto w-full justify-start overflow-x-auto bg-slate-100 p-1 sm:w-fit">
+          <TabsTrigger value="overview">概览</TabsTrigger>
+          {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="timeline">时间线</TabsTrigger>}
+          {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="facts">需求与决策</TabsTrigger>}
+          {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="sources">会议与资料</TabsTrigger>}
+        </TabsList>
+        <TabsContent value="overview" className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Metric title="待办事项" value={counts.actionItems.open} detail={`共 ${counts.actionItems.total} 项`} icon={CheckCircle2} />
         <Metric title="待完成里程碑" value={counts.milestones.upcoming} detail={`共 ${counts.milestones.total} 个`} icon={Clock3} />
@@ -146,6 +157,11 @@ export default function ProjectOverview() {
         </div>
         <Card className="h-fit"><CardHeader><CardTitle className="flex items-center gap-2 text-base"><Users className="h-4 w-4" />项目成员</CardTitle></CardHeader><CardContent className="space-y-3">{data.members.map(member => <div key={member.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-3"><div><p className="text-sm font-medium text-slate-800">{member.displayName || member.username}</p><p className="text-xs text-slate-500">{member.userId === project.ownerUserId ? '负责人 · ' : ''}{roleText[member.role] ?? member.role}</p></div>{member.canViewConfidential === 1 && <span className="text-[10px] text-purple-600">可看机密</span>}</div>)}</CardContent></Card>
       </div>
+        </TabsContent>
+        {featureFlags.data?.projectMemoryWrite && <TabsContent value="timeline"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="timeline" onChanged={refresh} /></TabsContent>}
+        {featureFlags.data?.projectMemoryWrite && <TabsContent value="facts"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="facts" onChanged={refresh} /></TabsContent>}
+        {featureFlags.data?.projectMemoryWrite && <TabsContent value="sources"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="sources" onChanged={refresh} /></TabsContent>}
+      </Tabs>
 
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
