@@ -55,6 +55,9 @@ export default function ProjectList() {
     name: '',
     businessType: 'opportunity' as 'opportunity' | 'project',
     ownerUserId: String(user?.id ?? ''),
+    ownerMemberRole: 'fde' as 'sales' | 'fde' | 'developer' | 'reviewer' | 'observer',
+    stageId: '',
+    riskLevel: 'low' as 'low' | 'medium' | 'high',
     objective: '',
   });
 
@@ -62,6 +65,10 @@ export default function ProjectList() {
   const enabled = flags.data?.projectSpace === true;
   const customers = trpc.customerGroup.list.useQuery(undefined, { enabled, retry: false });
   const members = trpc.project.availableMembers.useQuery(undefined, { enabled, retry: false });
+  const stages = trpc.stage.list.useQuery(
+    { stageType: form.businessType },
+    { enabled, retry: false },
+  );
   const projects = trpc.project.list.useQuery(
     {
       cursor: cursorStack.at(-1),
@@ -83,6 +90,14 @@ export default function ProjectList() {
       setForm(current => ({ ...current, ownerUserId: String(user.id) }));
     }
   }, [form.ownerUserId, user?.id]);
+
+  useEffect(() => {
+    const rows = stages.data ?? [];
+    if (rows.length > 0 && !rows.some(stage => String(stage.id) === form.stageId)) {
+      const preferred = rows.find(stage => stage.isDefault === 1) ?? rows[0];
+      setForm(current => ({ ...current, stageId: String(preferred.id) }));
+    }
+  }, [form.stageId, stages.data]);
 
   const createProject = trpc.project.create.useMutation({
     onSuccess: async project => {
@@ -234,12 +249,17 @@ export default function ProjectList() {
               <label className="block text-sm">类型<select value={form.businessType} onChange={event => setForm(current => ({ ...current, businessType: event.target.value as 'opportunity' | 'project' }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="opportunity">商机</option><option value="project">项目</option></select></label>
               <label className="block text-sm">负责人<select value={form.ownerUserId} disabled={!isAdmin} onChange={event => setForm(current => ({ ...current, ownerUserId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3 disabled:bg-slate-50">{(members.data ?? []).map(member => <option key={member.id} value={member.id}>{member.displayName || member.username}</option>)}</select></label>
             </div>
+            <div className="grid grid-cols-3 gap-3">
+              <label className="block text-sm">阶段<select value={form.stageId} onChange={event => setForm(current => ({ ...current, stageId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3">{(stages.data ?? []).map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label>
+              <label className="block text-sm">负责人职责<select value={form.ownerMemberRole} onChange={event => setForm(current => ({ ...current, ownerMemberRole: event.target.value as typeof current.ownerMemberRole }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="sales">销售</option><option value="fde">FDE</option><option value="developer">开发</option><option value="reviewer">审核人</option><option value="observer">观察者</option></select></label>
+              <label className="block text-sm">风险<select value={form.riskLevel} onChange={event => setForm(current => ({ ...current, riskLevel: event.target.value as typeof current.riskLevel }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
+            </div>
             <label className="block text-sm">目标<textarea value={form.objective} onChange={event => setForm(current => ({ ...current, objective: event.target.value }))} rows={3} className="mt-1 w-full rounded-md border p-3 text-sm" placeholder="客户希望解决什么问题？" /></label>
             {createProject.error && <p className="text-sm text-red-600">{createProject.error.message}</p>}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
-            <Button disabled={!form.customerGroupId || !form.name.trim() || !form.ownerUserId || createProject.isPending} onClick={() => createProject.mutate({ customerGroupId: Number(form.customerGroupId), name: form.name, businessType: form.businessType, ownerUserId: Number(form.ownerUserId), objective: form.objective || null, accessLevel: 'internal', riskLevel: 'low' })}>{createProject.isPending ? <Loader2 className="animate-spin" /> : <Plus />}创建</Button>
+            <Button disabled={!form.customerGroupId || !form.name.trim() || !form.ownerUserId || !form.stageId || createProject.isPending} onClick={() => createProject.mutate({ customerGroupId: Number(form.customerGroupId), name: form.name, businessType: form.businessType, ownerUserId: Number(form.ownerUserId), ownerMemberRole: form.ownerMemberRole, stageId: Number(form.stageId), objective: form.objective || null, accessLevel: 'internal', riskLevel: form.riskLevel })}>{createProject.isPending ? <Loader2 className="animate-spin" /> : <Plus />}创建</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

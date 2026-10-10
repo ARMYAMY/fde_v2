@@ -162,7 +162,8 @@ export async function createProject(
       .values({
         projectId: created.id,
         userId: input.ownerUserId,
-        role: "owner",
+        // 负责人身份由 projects.owner_user_id 决定；成员角色记录实际工作职责。
+        role: input.ownerMemberRole ?? "fde",
         canViewConfidential: 1,
         createdBy: actor.id,
       })
@@ -413,9 +414,6 @@ export async function updateProjectMember(
       .limit(1)
       .get();
     if (!member) throw new TRPCError({ code: "NOT_FOUND", message: "项目成员不存在" });
-    if (member.role === "owner") {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "不能通过成员接口修改项目负责人" });
-    }
     const projectUpdate = tx
       .update(projects)
       .set({ version: sql`${projects.version} + 1`, updatedAt: new Date() })
