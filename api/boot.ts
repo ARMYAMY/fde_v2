@@ -5,6 +5,7 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
 import { assertRuntimeEnv, env } from "./lib/env";
+import { projectFiles } from "./routes/projectFiles";
 
 assertRuntimeEnv();
 
@@ -26,6 +27,9 @@ const trpcHandler = async (c: any) => {
 // Match both /api/trpc and /api/trpc/xxx paths
 app.all("/api/trpc", trpcHandler);
 app.all("/api/trpc/*", trpcHandler);
+
+// File bytes use two narrow authenticated routes; all business metadata stays in tRPC.
+app.route("/api/project-files", projectFiles);
 
 // 404 fallback for unmatched /api/* paths
 app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
