@@ -4,6 +4,7 @@ import {
   auditLogs,
   customerGroups,
   projectMembers,
+  projectEvents,
   projects,
   projectStateHistory,
   stages,
@@ -76,8 +77,24 @@ function writeStateHistory(
   afterJson: Record<string, unknown> | null,
   reason?: string | null
 ) {
-  tx.insert(projectStateHistory)
+  const history = tx.insert(projectStateHistory)
     .values({ projectId, changeType, changedBy: actorId, beforeJson, afterJson, reason })
+    .returning()
+    .get();
+  tx.insert(projectEvents)
+    .values({
+      projectId,
+      eventType: "project_state",
+      title: `项目变化：${changeType}`,
+      summary: reason ?? null,
+      occurredAt: history.createdAt ?? new Date(),
+      sourceState: "human",
+      targetType: "project",
+      targetId: projectId,
+      uniqueKey: `project_state_history:${history.id}`,
+      createdBy: actorId,
+    })
+    .onConflictDoNothing()
     .run();
 }
 

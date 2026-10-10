@@ -27,6 +27,9 @@ import { candidateRouter } from "./routers/candidate";
 import { projectRouter } from "./routers/project";
 import { legacyRecordsRouter } from "./routers/legacyRecords";
 import { workspaceOpsRouter } from "./routers/workspaceOps";
+import { projectMemoryRouter } from "./routers/projectMemory";
+import { requirementRouter } from "./routers/requirement";
+import { decisionRouter } from "./routers/decision";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -57,6 +60,9 @@ export const appRouter = createRouter({
   project: projectRouter,
   legacyRecords: legacyRecordsRouter,
   workspaceOps: workspaceOpsRouter,
+  projectMemory: projectMemoryRouter,
+  requirement: requirementRouter,
+  decision: decisionRouter,
 });
 
 export type AppRouter = typeof appRouter;
