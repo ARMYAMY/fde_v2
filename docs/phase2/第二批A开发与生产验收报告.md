@@ -2,7 +2,8 @@
 
 > 验收日期：2026-10-10  
 > 范围：无AI版项目记忆  
-> GitHub：PR #3，合并提交`56253e8698a329b68a812703e6d88e06f6f94f45`
+> GitHub：PR #3（底座）与PR #4（界面收口）  
+> 最终合并提交：`b5136a8ccd1d9781eb1e7fa638fea7508d11cabd`
 
 ## 1. 已上线能力
 
@@ -64,7 +65,7 @@
 
 ## 5. 生产发布与验收
 
-- 18890发布目录：`/root/fde-app-dev/releases/workspace-56253e8-memory`
+- 18890最终发布目录：`/root/fde-app-dev/releases/workspace-b5136a8-memory`
 - 项目文件目录：`/root/fde-app-dev/project-files`
 - `FEATURE_PROJECT_MEMORY_WRITE=true`
 - `FEATURE_PROJECT_MEMORY_WORKER=false`
