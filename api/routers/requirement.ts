@@ -3,9 +3,11 @@ import { and, desc, eq, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   evidenceLinks,
+  projectTaskRequirementLinks,
   requirementRevisions,
   requirements,
   sourceDocuments,
+  users,
 } from "@db/schema";
 import { createRouter, protectedQuery } from "../middleware";
 import {
@@ -94,11 +96,18 @@ export const requirementRouter = createRouter({
         input.projectId,
         "read"
       );
-      return database()
-        .select()
+      const rows = await database()
+        .select({
+          requirement: requirements,
+          ownerName: sql<string | null>`coalesce(${users.displayName}, ${users.username})`,
+          taskCount: sql<number>`(select count(*) from ${projectTaskRequirementLinks} ptrl where ptrl.requirement_id = ${requirements.id})`,
+          sourceCount: sql<number>`(select count(*) from ${evidenceLinks} el where el.entity_type = 'requirement' and el.entity_id = ${requirements.id})`,
+        })
         .from(requirements)
+        .leftJoin(users, eq(users.id, requirements.ownerUserId))
         .where(eq(requirements.projectId, input.projectId))
         .orderBy(desc(requirements.id));
+      return rows.map(row => ({ ...row.requirement, ownerName: row.ownerName, taskCount: row.taskCount, sourceCount: row.sourceCount }));
     }),
   get: protectedQuery
     .input(z.object({ requirementId: z.number().int().positive() }))

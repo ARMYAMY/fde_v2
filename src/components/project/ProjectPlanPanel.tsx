@@ -1,0 +1,276 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CalendarDays,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleDashed,
+  ListTodo,
+  Plus,
+  UserRoundX,
+} from "lucide-react";
+import { trpc } from "@/providers/trpc";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+
+type Props = {
+  projectId: number;
+  projectVersion: number;
+  canEdit: boolean;
+  canManage: boolean;
+  focusRequirementId?: number | null;
+  onChanged: () => Promise<void>;
+};
+
+type Status = "not_started" | "in_progress" | "blocked" | "done" | "cancelled";
+
+const STATUS: Record<string, { label: string; className: string }> = {
+  not_started: { label: "未开始", className: "border-slate-200 bg-slate-50 text-slate-600" },
+  in_progress: { label: "进行中", className: "border-blue-200 bg-blue-50 text-blue-700" },
+  blocked: { label: "已阻塞", className: "border-red-200 bg-red-50 text-red-700" },
+  done: { label: "已完成", className: "border-emerald-200 bg-emerald-50 text-emerald-700" },
+  cancelled: { label: "已取消", className: "border-slate-200 bg-slate-100 text-slate-500" },
+};
+
+const PRIORITY: Record<string, string> = { high: "高", medium: "中", low: "低" };
+
+const blankTask = {
+  title: "",
+  phaseId: "",
+  ownerUserId: "",
+  priority: "medium",
+  plannedStartDate: "",
+  plannedEndDate: "",
+  expectedOutcome: "",
+  dependencyNote: "",
+  notes: "",
+  requirementIds: [] as number[],
+};
+
+export function ProjectPlanPanel({ projectId, projectVersion, canEdit, canManage, focusRequirementId, onChanged }: Props) {
+  const utils = trpc.useUtils();
+  const plan = trpc.projectPlan.list.useQuery({ projectId }, { retry: false });
+  const requirements = trpc.requirement.list.useQuery({ projectId }, { retry: false });
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [phaseOpen, setPhaseOpen] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
+  const [phase, setPhase] = useState({ title: "", plannedStartDate: "", plannedEndDate: "", expectedOutcome: "" });
+  const [task, setTask] = useState(blankTask);
+  const [error, setError] = useState("");
+
+  const refresh = async () => {
+    await Promise.all([
+      utils.projectPlan.list.invalidate({ projectId }),
+      utils.projectPlan.myTasks.invalidate(),
+      utils.requirement.list.invalidate({ projectId }),
+      utils.projectMemory.timeline.invalidate(),
+      utils.projectMemory.progressTimeline.invalidate(),
+      onChanged(),
+    ]);
+  };
+  const run = async (work: () => Promise<unknown>, after?: () => void) => {
+    setError("");
+    try {
+      await work();
+      await refresh();
+      after?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "操作失败");
+    }
+  };
+
+  const createPhase = trpc.projectPlan.createPhase.useMutation();
+  const createTasks = trpc.projectPlan.createTasks.useMutation();
+  const assignTask = trpc.projectPlan.assignTask.useMutation();
+  const changeStatus = trpc.projectPlan.changeTaskStatus.useMutation();
+  const linkRequirement = trpc.projectPlan.linkRequirement.useMutation();
+
+  const allTasks = useMemo(() => [
+    ...(plan.data?.phases.flatMap(item => item.tasks) ?? []),
+    ...(plan.data?.unassignedTasks ?? []),
+  ], [plan.data]);
+  const selectedTask = allTasks.find(item => item.id === selectedTaskId) ?? null;
+  const confirmedRequirements = (requirements.data ?? []).filter(item => !["proposed", "rejected"].includes(item.status));
+
+  useEffect(() => {
+    if (!focusRequirementId || !canEdit) return;
+    setTask(current => ({ ...current, requirementIds: [focusRequirementId] }));
+    setTaskOpen(true);
+  }, [focusRequirementId, canEdit]);
+
+  if (plan.isLoading) return <div className="py-16 text-center text-sm text-slate-500">正在加载项目计划…</div>;
+  if (plan.error) return <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{plan.error.message}</div>;
+
+  const summary = plan.data?.summary ?? { overallProgress: 0, currentPhase: null, overdue: 0, unassigned: 0, total: 0, completed: 0 };
+  const openTaskCreator = (phaseId?: number) => {
+    setTask({ ...blankTask, phaseId: phaseId ? String(phaseId) : "" });
+    setTaskOpen(true);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-slate-200 bg-gradient-to-r from-white via-slate-50 to-blue-50 p-5 shadow-sm">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <p className="text-sm font-medium text-slate-500">项目执行概况</p>
+            <div className="mt-1 flex items-end gap-3">
+              <span className="text-3xl font-bold tracking-tight text-slate-900">{summary.overallProgress}%</span>
+              <span className="pb-1 text-sm text-slate-500">已完成 {summary.completed}/{summary.total} 项任务</span>
+            </div>
+            <Progress value={summary.overallProgress} className="mt-3 h-2.5 max-w-xl bg-slate-200 [&_[data-slot=progress-indicator]]:bg-gradient-to-r [&_[data-slot=progress-indicator]]:from-blue-500 [&_[data-slot=progress-indicator]]:to-emerald-500" />
+          </div>
+          {canEdit && <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setPhaseOpen(true)}><Plus />新增阶段</Button>
+            <Button onClick={() => openTaskCreator()}><Plus />新增任务</Button>
+          </div>}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Metric icon={CircleDashed} label="当前阶段" value={summary.currentPhase || "暂无"} tone="blue" />
+        <Metric icon={ListTodo} label="执行任务" value={`${summary.total}项`} tone="slate" />
+        <Metric icon={AlertTriangle} label="逾期任务" value={summary.overdue ? `${summary.overdue}项` : "暂无"} tone={summary.overdue ? "red" : "slate"} />
+        <Metric icon={UserRoundX} label="待分配" value={summary.unassigned ? `${summary.unassigned}项` : "暂无"} tone={summary.unassigned ? "amber" : "slate"} />
+      </div>
+
+      {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+
+      {!plan.data?.phases.length && !plan.data?.unassignedTasks.length ? (
+        <Card><CardContent className="py-16 text-center">
+          <CalendarDays className="mx-auto h-10 w-10 text-slate-300" />
+          <h3 className="mt-3 font-semibold text-slate-800">还没有项目计划</h3>
+          <p className="mt-1 text-sm text-slate-500">先建立一个阶段，再把已确认需求拆成具体任务。</p>
+          {canEdit && <Button className="mt-5" onClick={() => setPhaseOpen(true)}><Plus />创建第一个阶段</Button>}
+        </CardContent></Card>
+      ) : (
+        <Card className="overflow-hidden border-slate-200 shadow-sm">
+          <Table>
+            <TableHeader className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur">
+              <TableRow>
+                <TableHead className="min-w-[300px] pl-4">阶段与任务</TableHead>
+                <TableHead>负责人</TableHead>
+                <TableHead>计划时间</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead className="min-w-[150px]">进度</TableHead>
+                <TableHead>关联需求</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {plan.data?.phases.map((item, phaseIndex) => {
+                const isCollapsed = collapsed.has(item.id);
+                return [
+                  <TableRow key={`phase-${item.id}`} className="bg-slate-50/80 hover:bg-slate-100">
+                    <TableCell className="pl-4">
+                      <button className="flex items-center gap-2 text-left" onClick={() => setCollapsed(current => {
+                        const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
+                      })}>
+                        {isCollapsed ? <ChevronRight className="h-4 w-4 text-slate-400" /> : <ChevronDown className="h-4 w-4 text-slate-400" />}
+                        <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{phaseIndex + 1}</span>
+                        <span className="font-semibold text-slate-900">{item.title}</span>
+                        <span className="text-xs text-slate-400">{item.tasks.length}项任务</span>
+                      </button>
+                    </TableCell>
+                    <TableCell className="text-slate-500">—</TableCell>
+                    <TableCell className="text-sm text-slate-600"><DateRange start={item.plannedStartDate} end={item.plannedEndDate} /></TableCell>
+                    <TableCell><StatusBadge status={item.status} /></TableCell>
+                    <TableCell><div className="flex items-center gap-2"><Progress value={item.progress} className="h-2 w-24" /><span className="text-xs tabular-nums text-slate-500">{item.progress}%</span></div></TableCell>
+                    <TableCell>{canEdit && <Button size="sm" variant="ghost" onClick={() => openTaskCreator(item.id)}><Plus />任务</Button>}</TableCell>
+                  </TableRow>,
+                  ...(!isCollapsed ? item.tasks.map((taskItem, taskIndex) => <TaskRow key={`task-${taskItem.id}`} number={`${phaseIndex + 1}.${taskIndex + 1}`} task={taskItem} onOpen={() => setSelectedTaskId(taskItem.id)} />) : []),
+                ];
+              })}
+              {!!plan.data?.unassignedTasks.length && <TableRow className="bg-amber-50/60"><TableCell colSpan={6} className="pl-4 font-semibold text-amber-800">待安排阶段的任务</TableCell></TableRow>}
+              {plan.data?.unassignedTasks.map((taskItem, index) => <TaskRow key={`orphan-${taskItem.id}`} number={`—.${index + 1}`} task={taskItem} onOpen={() => setSelectedTaskId(taskItem.id)} />)}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+
+      <Sheet open={phaseOpen} onOpenChange={setPhaseOpen}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+          <SheetHeader><SheetTitle>新增项目阶段</SheetTitle><SheetDescription>阶段用于组织任务，完成度将由子任务自动计算。</SheetDescription></SheetHeader>
+          <div className="space-y-4 px-4 pb-8">
+            <label className="block text-sm font-medium">阶段名称<Input className="mt-1" value={phase.title} onChange={event => setPhase(v => ({ ...v, title: event.target.value }))} placeholder="例如：需求确认" /></label>
+            <div className="grid grid-cols-2 gap-3"><label className="text-sm font-medium">计划开始<Input type="date" className="mt-1" value={phase.plannedStartDate} onChange={event => setPhase(v => ({ ...v, plannedStartDate: event.target.value }))} /></label><label className="text-sm font-medium">计划完成<Input type="date" className="mt-1" value={phase.plannedEndDate} onChange={event => setPhase(v => ({ ...v, plannedEndDate: event.target.value }))} /></label></div>
+            <label className="block text-sm font-medium">预期阶段成果<Textarea className="mt-1" value={phase.expectedOutcome} onChange={event => setPhase(v => ({ ...v, expectedOutcome: event.target.value }))} /></label>
+            <Button className="w-full" disabled={!phase.title.trim() || createPhase.isPending} onClick={() => run(() => createPhase.mutateAsync({ projectId, expectedProjectVersion: projectVersion, title: phase.title, plannedStartDate: phase.plannedStartDate || null, plannedEndDate: phase.plannedEndDate || null, expectedOutcome: phase.expectedOutcome || null }), () => { setPhaseOpen(false); setPhase({ title: "", plannedStartDate: "", plannedEndDate: "", expectedOutcome: "" }); })}>创建阶段</Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={taskOpen} onOpenChange={setTaskOpen}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+          <SheetHeader><SheetTitle>新增执行任务</SheetTitle><SheetDescription>任务可以关联一条或多条已确认需求，并分配给项目成员。</SheetDescription></SheetHeader>
+          <div className="space-y-4 px-4 pb-8">
+            <label className="block text-sm font-medium">任务名称<Input className="mt-1" value={task.title} onChange={event => setTask(v => ({ ...v, title: event.target.value }))} /></label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-sm font-medium">所属阶段<select className="mt-1 h-10 w-full rounded-md border bg-white px-3" value={task.phaseId} onChange={event => setTask(v => ({ ...v, phaseId: event.target.value }))}><option value="">暂不分阶段</option>{plan.data?.phases.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+              <label className="text-sm font-medium">负责人<select disabled={!canManage} className="mt-1 h-10 w-full rounded-md border bg-white px-3 disabled:bg-slate-50" value={task.ownerUserId} onChange={event => setTask(v => ({ ...v, ownerUserId: event.target.value }))}><option value="">待分配</option>{plan.data?.members.map(member => <option key={member.userId} value={member.userId}>{member.displayName || member.username}</option>)}</select></label>
+            </div>
+            <div className="grid grid-cols-2 gap-3"><label className="text-sm font-medium">计划开始<Input type="date" className="mt-1" value={task.plannedStartDate} onChange={event => setTask(v => ({ ...v, plannedStartDate: event.target.value }))} /></label><label className="text-sm font-medium">计划完成<Input type="date" className="mt-1" value={task.plannedEndDate} onChange={event => setTask(v => ({ ...v, plannedEndDate: event.target.value }))} /></label></div>
+            <label className="block text-sm font-medium">优先级<select className="mt-1 h-10 w-full rounded-md border bg-white px-3" value={task.priority} onChange={event => setTask(v => ({ ...v, priority: event.target.value }))}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></label>
+            <label className="block text-sm font-medium">预期成果<Textarea className="mt-1" value={task.expectedOutcome} onChange={event => setTask(v => ({ ...v, expectedOutcome: event.target.value }))} /></label>
+            {!!confirmedRequirements.length && <fieldset className="space-y-2"><legend className="text-sm font-medium">关联需求</legend><div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border p-3">{confirmedRequirements.map(item => <label key={item.id} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={task.requirementIds.includes(item.id)} onChange={event => setTask(v => ({ ...v, requirementIds: event.target.checked ? [...v.requirementIds, item.id] : v.requirementIds.filter(id => id !== item.id) }))} /><span><strong>{item.code}</strong> {item.title}</span></label>)}</div></fieldset>}
+            <Button className="w-full" disabled={!task.title.trim() || createTasks.isPending} onClick={() => run(() => createTasks.mutateAsync({ projectId, phaseId: task.phaseId ? Number(task.phaseId) : null, expectedProjectVersion: projectVersion, tasks: [{ title: task.title, ownerUserId: task.ownerUserId ? Number(task.ownerUserId) : null, priority: task.priority as "high" | "medium" | "low", plannedStartDate: task.plannedStartDate || null, plannedEndDate: task.plannedEndDate || null, expectedOutcome: task.expectedOutcome || null, dependencyNote: task.dependencyNote || null, notes: task.notes || null, requirementIds: task.requirementIds }] }), () => { setTaskOpen(false); setTask(blankTask); })}>创建任务</Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={!!selectedTask} onOpenChange={open => !open && setSelectedTaskId(null)}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+          {selectedTask && <>
+            <SheetHeader><SheetTitle>{selectedTask.code} {selectedTask.title}</SheetTitle><SheetDescription>查看任务执行情况、关联需求并更新负责人或状态。</SheetDescription></SheetHeader>
+            <div className="space-y-5 px-4 pb-8">
+              <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-sm"><div><p className="text-xs text-slate-500">负责人</p><p className="mt-1 font-medium">{selectedTask.ownerName || "待分配"}</p></div><div><p className="text-xs text-slate-500">计划时间</p><p className="mt-1 font-medium"><DateRange start={selectedTask.plannedStartDate} end={selectedTask.plannedEndDate} /></p></div><div><p className="text-xs text-slate-500">状态</p><div className="mt-1"><StatusBadge status={selectedTask.status} /></div></div><div><p className="text-xs text-slate-500">优先级</p><p className="mt-1 font-medium">{PRIORITY[selectedTask.priority] ?? selectedTask.priority}</p></div></div>
+              {selectedTask.expectedOutcome && <section><h4 className="text-sm font-semibold">预期成果</h4><p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-600">{selectedTask.expectedOutcome}</p></section>}
+              <section><h4 className="text-sm font-semibold">关联需求</h4><div className="mt-2 flex flex-wrap gap-2">{selectedTask.requirements.length ? selectedTask.requirements.map(item => <Badge key={item.id} variant="secondary">{item.code} {item.title}</Badge>) : <span className="text-sm text-slate-400">暂未关联</span>}</div>{canEdit && <select className="mt-3 h-9 w-full rounded-md border bg-white px-3 text-sm" defaultValue="" onChange={event => { if (event.target.value) run(() => linkRequirement.mutateAsync({ taskId: selectedTask.id, requirementId: Number(event.target.value), expectedProjectVersion: projectVersion })); }}><option value="">关联其他已确认需求…</option>{confirmedRequirements.filter(req => !selectedTask.requirements.some(link => link.id === req.id)).map(req => <option key={req.id} value={req.id}>{req.code} {req.title}</option>)}</select>}</section>
+              {canManage && <section><h4 className="text-sm font-semibold">任务负责人</h4><select className="mt-2 h-10 w-full rounded-md border bg-white px-3" value={selectedTask.ownerUserId ?? ""} onChange={event => run(() => assignTask.mutateAsync({ taskId: selectedTask.id, ownerUserId: event.target.value ? Number(event.target.value) : null, expectedVersion: selectedTask.version, expectedProjectVersion: projectVersion }))}><option value="">待分配</option>{plan.data?.members.map(member => <option key={member.userId} value={member.userId}>{member.displayName || member.username}</option>)}</select></section>}
+              <section><h4 className="text-sm font-semibold">更新执行状态</h4><div className="mt-2 grid grid-cols-2 gap-2">{(["not_started", "in_progress", "blocked", "done"] as Status[]).map(status => <Button key={status} variant={selectedTask.status === status ? "default" : "outline"} disabled={changeStatus.isPending} onClick={() => {
+                let blockerNote: string | null = null; let actualOutcome: string | null = null;
+                if (status === "blocked") { blockerNote = window.prompt("请填写阻塞原因")?.trim() || null; if (!blockerNote) return; }
+                if (status === "done") actualOutcome = window.prompt("可以补充实际完成成果（可留空）")?.trim() || null;
+                run(() => changeStatus.mutateAsync({ taskId: selectedTask.id, status, expectedVersion: selectedTask.version, expectedProjectVersion: projectVersion, blockerNote, actualOutcome }));
+              }}>{STATUS[status].label}</Button>)}</div></section>
+              {selectedTask.blockerNote && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">阻塞原因：{selectedTask.blockerNote}</div>}
+            </div>
+          </>}
+        </SheetContent>
+      </Sheet>
+    </div>
+  );
+}
+
+function TaskRow({ number, task, onOpen }: { number: string; task: { id: number; title: string; ownerName: string | null; plannedStartDate: string | null; plannedEndDate: string | null; status: string; progress: number; priority: string; requirements: Array<{ id: number; code: string; title: string }> }; onOpen: () => void }) {
+  return <TableRow className="cursor-pointer bg-white" onClick={onOpen}>
+    <TableCell className="pl-10"><div className="flex items-center gap-2"><span className="w-10 text-xs tabular-nums text-slate-400">{number}</span><span className="font-medium text-slate-800">{task.title}</span>{task.priority === "high" && <Badge className="bg-red-50 text-red-700 hover:bg-red-50">高</Badge>}</div></TableCell>
+    <TableCell>{task.ownerName || <span className="text-amber-600">待分配</span>}</TableCell>
+    <TableCell className="text-sm text-slate-600"><DateRange start={task.plannedStartDate} end={task.plannedEndDate} /></TableCell>
+    <TableCell><StatusBadge status={task.status} /></TableCell>
+    <TableCell><div className="flex items-center gap-2"><Progress value={task.progress} className="h-2 w-24" /><span className="text-xs tabular-nums text-slate-500">{task.progress}%</span></div></TableCell>
+    <TableCell><div className="flex max-w-[220px] flex-wrap gap-1">{task.requirements.slice(0, 2).map(item => <Badge key={item.id} variant="outline" className="font-normal">{item.code}</Badge>)}{task.requirements.length > 2 && <span className="text-xs text-slate-400">+{task.requirements.length - 2}</span>}</div></TableCell>
+  </TableRow>;
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const value = STATUS[status] ?? { label: status, className: "border-slate-200 bg-slate-50 text-slate-600" };
+  return <Badge variant="outline" className={value.className}>{value.label}</Badge>;
+}
+
+function DateRange({ start, end }: { start?: string | null; end?: string | null }) {
+  if (!start && !end) return <>未设置</>;
+  const short = (value?: string | null) => value ? value.slice(5).replace("-", "/") : "—";
+  return <>{short(start)}—{short(end)}</>;
+}
+
+function Metric({ icon: Icon, label, value, tone }: { icon: typeof CheckCircle2; label: string; value: string; tone: "blue" | "red" | "amber" | "slate" }) {
+  const colors = { blue: "bg-blue-50 text-blue-600", red: "bg-red-50 text-red-600", amber: "bg-amber-50 text-amber-600", slate: "bg-slate-100 text-slate-500" };
+  return <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center gap-3 p-4"><div className={`rounded-xl p-2.5 ${colors[tone]}`}><Icon className="h-5 w-5" /></div><div className="min-w-0"><p className="text-xs text-slate-500">{label}</p><p className="truncate text-lg font-bold text-slate-900">{value}</p></div></CardContent></Card>;
+}

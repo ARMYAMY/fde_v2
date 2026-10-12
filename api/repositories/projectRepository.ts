@@ -4,6 +4,7 @@ import {
   customerGroups,
   milestones,
   projectMembers,
+  projectPlanItems,
   projects,
   projectStateHistory,
   users,
@@ -177,7 +178,7 @@ export async function listProjectStateHistory(projectId: number, limit = 50) {
 }
 
 export async function getProjectOverviewCounts(projectId: number) {
-  const [taskRows, milestoneRows, progressRows] = await Promise.all([
+  const [taskRows, planTaskRows, milestoneRows, progressRows] = await Promise.all([
     getDb()
       .select({
         total: sql<number>`count(*)`,
@@ -185,6 +186,13 @@ export async function getProjectOverviewCounts(projectId: number) {
       })
       .from(actionItems)
       .where(eq(actionItems.projectId, projectId)),
+    getDb()
+      .select({
+        total: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' then 1 else 0 end)`,
+        open: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' and ${projectPlanItems.status} in ('not_started','in_progress','blocked') then 1 else 0 end)`,
+      })
+      .from(projectPlanItems)
+      .where(eq(projectPlanItems.projectId, projectId)),
     getDb()
       .select({
         total: sql<number>`count(*)`,
@@ -201,6 +209,10 @@ export async function getProjectOverviewCounts(projectId: number) {
     actionItems: {
       total: taskRows[0]?.total ?? 0,
       open: taskRows[0]?.open ?? 0,
+    },
+    projectTasks: {
+      total: planTaskRows[0]?.total ?? 0,
+      open: planTaskRows[0]?.open ?? 0,
     },
     milestones: {
       total: milestoneRows[0]?.total ?? 0,

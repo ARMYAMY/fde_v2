@@ -319,6 +319,77 @@ export const requirementRevisions = sqliteTable(
   ]
 );
 
+// ── Workspace project plan（阶段、任务与需求执行关系）────
+
+export const projectPlanItems = sqliteTable(
+  "project_plan_items",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    parentId: integer("parent_id"),
+    itemType: text("item_type").notNull(), // phase / task
+    code: text("code").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    ownerUserId: integer("owner_user_id").references(() => users.id),
+    assignedBy: integer("assigned_by").references(() => users.id),
+    assignedAt: integer("assigned_at", { mode: "timestamp" }),
+    priority: text("priority").notNull().default("medium"),
+    status: text("status").notNull().default("not_started"),
+    progress: integer("progress").notNull().default(0),
+    plannedStartDate: text("planned_start_date"),
+    plannedEndDate: text("planned_end_date"),
+    actualStartAt: integer("actual_start_at", { mode: "timestamp" }),
+    actualEndAt: integer("actual_end_at", { mode: "timestamp" }),
+    estimatedDays: integer("estimated_days"),
+    expectedOutcome: text("expected_outcome"),
+    actualOutcome: text("actual_outcome"),
+    dependencyNote: text("dependency_note"),
+    blockerNote: text("blocker_note"),
+    notes: text("notes"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    version: integer("version").notNull().default(0),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_project_plan_code").on(table.projectId, table.code),
+    index("idx_project_plan_hierarchy").on(table.projectId, table.parentId, table.sortOrder, table.id),
+    index("idx_project_plan_owner_status").on(table.ownerUserId, table.status, table.id),
+  ]
+);
+
+export const projectTaskRequirementLinks = sqliteTable(
+  "project_task_requirement_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    taskId: integer("task_id").notNull().references(() => projectPlanItems.id),
+    requirementId: integer("requirement_id").notNull().references(() => requirements.id),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_project_task_requirement_unique").on(table.taskId, table.requirementId),
+    index("idx_project_task_requirement_project").on(table.projectId, table.requirementId, table.taskId),
+  ]
+);
+
+export const projectPlanItemEvents = sqliteTable(
+  "project_plan_item_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    itemId: integer("item_id").notNull().references(() => projectPlanItems.id),
+    eventType: text("event_type").notNull(),
+    oldValueJson: text("old_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    newValueJson: text("new_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [index("idx_project_plan_events_item").on(table.itemId, table.id)]
+);
+
 export const decisions = sqliteTable(
   "decisions",
   {

@@ -100,8 +100,9 @@ function Timeline({ projectId, timelineDigestEnabled }: Props) {
     const params = new URLSearchParams();
     if (type === "source_document") params.set("tab", "sources");
     else {
-      params.set("tab", "facts");
-      params.set("type", type === "decision" ? "decision" : "requirement");
+      const normalized = type === "decision" ? "decision" : "requirement";
+      params.set("tab", normalized === "decision" ? "decisions" : "requirements");
+      params.set("type", normalized);
     }
     if (id) params.set("id", String(id));
     navigate({ search: params.toString() });
@@ -587,7 +588,9 @@ function Facts({
   focusId,
 }: Props) {
   const utils = trpc.useUtils();
-  const [tab, setTab] = useState<"requirements" | "decisions">("requirements");
+  const [tab, setTab] = useState<"requirements" | "decisions">(
+    focusType === "decision" ? "decisions" : "requirements"
+  );
   const requirements = trpc.requirement.list.useQuery(
     { projectId },
     { retry: false }
@@ -683,7 +686,7 @@ function Facts({
   }, [focusType, focusId, requirements.data, decisions.data]);
   return (
     <div className="space-y-4">
-      <div className="inline-flex rounded-lg bg-slate-100 p-1">
+      {focusType !== "decision" && <div className="inline-flex rounded-lg bg-slate-100 p-1">
         <Button
           size="sm"
           variant={tab === "requirements" ? "default" : "ghost"}
@@ -698,7 +701,7 @@ function Facts({
         >
           决策
         </Button>
-      </div>
+      </div>}
       {error && (
         <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
           {error}

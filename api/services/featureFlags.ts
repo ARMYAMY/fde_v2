@@ -46,3 +46,12 @@ export function assertProjectTimelineDigestEnabled() {
   }
 }
 
+export function assertProjectPlanEnabled() {
+  if (!env.featureProjectPlan) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "项目计划功能当前未启用",
+    });
+  }
+}
+

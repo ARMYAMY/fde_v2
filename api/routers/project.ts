@@ -71,6 +71,7 @@ export const projectRouter = createRouter({
     projectMemoryWrite: env.featureProjectMemoryWrite,
     projectMemorySearch: env.featureProjectMemorySearch,
     projectTimelineDigest: env.featureProjectTimelineDigest,
+    projectPlan: env.featureProjectPlan,
   })),
 
   availableMembers: protectedQuery.query(() => {
