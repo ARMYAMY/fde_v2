@@ -258,6 +258,10 @@ export const projectEvents = sqliteTable(
     sourceState: text("source_state").notNull().default("human"),
     targetType: text("target_type"),
     targetId: integer("target_id"),
+    actionType: text("action_type"),
+    importance: text("importance"),
+    batchKey: text("batch_key"),
+    metadataJson: text("metadata_json", { mode: "json" }).$type<Record<string, unknown>>(),
     uniqueKey: text("unique_key").notNull(),
     createdBy: integer("created_by").references(() => users.id),
     createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
@@ -266,6 +270,7 @@ export const projectEvents = sqliteTable(
     uniqueIndex("idx_project_events_unique_key").on(table.uniqueKey),
     index("idx_project_events_timeline").on(table.projectId, table.occurredAt, table.id),
     index("idx_project_events_type").on(table.projectId, table.eventType, table.id),
+    index("idx_project_events_batch").on(table.projectId, table.batchKey),
   ]
 );
 

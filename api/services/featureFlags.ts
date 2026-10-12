@@ -37,3 +37,12 @@ export function assertProjectMemoryWriteEnabled() {
   }
 }
 
+export function assertProjectTimelineDigestEnabled() {
+  if (!env.featureProjectTimelineDigest) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "项目进展视图当前未启用",
+    });
+  }
+}
+
