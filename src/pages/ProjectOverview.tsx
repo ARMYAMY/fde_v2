@@ -28,6 +28,7 @@ import { ProjectPlanPanel } from '@/components/project/ProjectPlanPanel';
 import { ProjectRequirementsTable } from '@/components/project/ProjectRequirementsTable';
 import { ProjectAiInbox } from '@/components/project/ProjectAiInbox';
 import { ProjectAiSummary } from '@/components/project/ProjectAiSummary';
+import { ProjectMemoryInsights } from '@/components/project/ProjectMemoryInsights';
 import {
   Sheet,
   SheetContent,
@@ -179,6 +180,7 @@ export default function ProjectOverview() {
           <Card><CardHeader><CardTitle className="text-base">项目目标</CardTitle></CardHeader><CardContent><p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{project.objective || '尚未填写项目目标。负责人可在项目设置中补充。'}</p></CardContent></Card>
           <Card><CardHeader><CardTitle className="text-base">当前项目记忆状态</CardTitle></CardHeader><CardContent className="space-y-2 text-sm text-slate-600"><p>当前修订号：{project.memoryRevision}</p><p>摘要状态：{project.summaryStatus === 'stale' ? '需要重新生成' : project.summaryStatus}</p><p className="rounded-lg bg-blue-50 p-3 text-blue-700">AI只会生成待确认建议；未经负责人确认，不会修改需求、决策、任务或项目状态。</p></CardContent></Card>
           <ProjectAiSummary projectId={projectId} canManage={abilities.canManage} enabled={featureFlags.data?.projectMemoryAiAvailable === true} />
+          <ProjectMemoryInsights projectId={projectId} canManage={abilities.canManage} aiEnabled={featureFlags.data?.projectMemoryAiAvailable === true} searchEnabled={featureFlags.data?.projectMemorySearch === true} />
           <Card><CardHeader><CardTitle className="text-base">最近状态变化</CardTitle></CardHeader><CardContent>{data.history.length === 0 ? <p className="text-sm text-slate-500">暂无状态变化</p> : <div className="space-y-3">{data.history.slice(0, 12).map(item => <div key={item.id} className="border-l-2 border-slate-200 pl-3"><p className="text-sm font-medium text-slate-800">{item.changeType}</p><p className="text-xs text-slate-500">{item.reason || '系统记录'} · {item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN') : ''}</p></div>)}</div>}</CardContent></Card>
         </div>
         <Card className="h-fit"><CardHeader><CardTitle className="flex items-center gap-2 text-base"><Users className="h-4 w-4" />项目成员</CardTitle></CardHeader><CardContent className="space-y-3">{data.members.map(member => <div key={member.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-3"><div><p className="text-sm font-medium text-slate-800">{member.displayName || member.username}</p><p className="text-xs text-slate-500">{member.userId === project.ownerUserId ? '负责人 · ' : ''}{roleText[member.role] ?? member.role}</p></div>{member.canViewConfidential === 1 && <span className="text-[10px] text-purple-600">可看机密</span>}</div>)}</CardContent></Card>
