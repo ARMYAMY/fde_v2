@@ -16,6 +16,7 @@ import {
   writeMemoryChange,
 } from "../services/projectMemoryAccess";
 import { buildProgressTimeline } from "../services/projectTimelineDigest";
+import { projectMemoryAiProcedures } from "./projectMemoryAiProcedures";
 
 const SourceType = z.enum([
   "meeting",
@@ -50,6 +51,7 @@ function publicSource<T extends typeof sourceDocuments.$inferSelect>(
 }
 
 export const projectMemoryRouter = createRouter({
+  ...projectMemoryAiProcedures,
   progressTimeline: protectedQuery
     .input(
       z.object({

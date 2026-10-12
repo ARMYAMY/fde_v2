@@ -81,8 +81,8 @@ if (env.isProduction) {
     recoverWorkspaceWork()
       .then((result) => console.log(`[WorkspaceWorker] recovered ${JSON.stringify(result)}`))
       .catch((error) => console.error("[WorkspaceWorker] recovery error:", error));
-    // 第一批暂无项目记忆处理器；空注册表不会领取或丢弃任何事件。
-    startWorkspaceWorker();
+    const { workspaceAiJobHandlers } = await import("./services/projectMemoryAi");
+    startWorkspaceWorker({ jobHandlers: workspaceAiJobHandlers });
   } else {
     console.log("[WorkspaceWorker] disabled by feature flag");
   }
