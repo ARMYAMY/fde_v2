@@ -10,7 +10,7 @@ import {
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { projects, sourceDocuments } from "@db/schema";
+import { sourceDocuments } from "@db/schema";
 import { getSessionUserFromRequest } from "../context";
 import { env } from "../lib/env";
 import {
