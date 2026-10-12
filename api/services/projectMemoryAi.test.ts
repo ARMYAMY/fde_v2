@@ -20,17 +20,33 @@ describe("project AI candidate contracts", () => {
   });
 
   it("rejects candidates without evidence", () => {
-    expect(ProjectAiCandidateSchema.safeParse({ ...requirement, evidenceQuote: "" }).success).toBe(false);
+    expect(
+      ProjectAiCandidateSchema.safeParse({ ...requirement, evidenceQuote: "" })
+        .success
+    ).toBe(false);
   });
 
   it("uses deterministic normalization without semantic merging", () => {
-    expect(candidateDedupeKey(1, requirement)).toBe(candidateDedupeKey(1, { ...requirement, evidenceQuote: "  邮件中未出现的字段留空，不填、不猜测。  " }));
-    expect(candidateDedupeKey(1, requirement)).not.toBe(candidateDedupeKey(1, { ...requirement, evidenceQuote: "缺失字段为空" }));
+    expect(candidateDedupeKey(1, requirement)).toBe(
+      candidateDedupeKey(1, {
+        ...requirement,
+        evidenceQuote: "  邮件中未出现的字段留空，不填、不猜测。  ",
+      })
+    );
+    expect(candidateDedupeKey(1, requirement)).not.toBe(
+      candidateDedupeKey(1, { ...requirement, evidenceQuote: "缺失字段为空" })
+    );
   });
 
   it("drops model claims that cannot be located in source text", () => {
-    expect(quoteExists("要求：邮件中未出现的字段留空，不填、不猜测。", requirement.evidenceQuote)).toBe(true);
-    expect(quoteExists("要求按JSON返回", requirement.evidenceQuote)).toBe(false);
+    expect(
+      quoteExists(
+        "要求：邮件中未出现的字段留空，不填、不猜测。",
+        requirement.evidenceQuote
+      )
+    ).toBe(true);
+    expect(quoteExists("要求按JSON返回", requirement.evidenceQuote)).toBe(
+      false
+    );
   });
 });
-
