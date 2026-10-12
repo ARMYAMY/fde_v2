@@ -246,6 +246,159 @@ export const sourceDocuments = sqliteTable(
   ]
 );
 
+export const sourceDocumentExtractions = sqliteTable(
+  "source_document_extractions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceDocumentId: integer("source_document_id").notNull().references(() => sourceDocuments.id),
+    version: integer("version").notNull().default(1),
+    status: text("status").notNull().default("pending"),
+    parserType: text("parser_type").notNull(),
+    parserVersion: text("parser_version").notNull(),
+    fileSha256: text("file_sha256"),
+    contentText: text("content_text"),
+    locatorJson: text("locator_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    confidence: integer("confidence"),
+    pageCount: integer("page_count"),
+    sheetNamesJson: text("sheet_names_json", { mode: "json" }).$type<string[] | null>(),
+    characterCount: integer("character_count").notNull().default(0),
+    requiresReview: integer("requires_review").notNull().default(0),
+    reviewedBy: integer("reviewed_by").references(() => users.id),
+    reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_source_extractions_version").on(table.sourceDocumentId, table.version),
+    index("idx_source_extractions_status").on(table.status, table.id),
+  ]
+);
+
+export const projectAiRuns = sqliteTable(
+  "project_ai_runs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    status: text("status").notNull().default("pending"),
+    sourceScopeJson: text("source_scope_json", { mode: "json" }).notNull().$type<number[]>(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    inputHash: text("input_hash").notNull(),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    startedAt: integer("started_at", { mode: "timestamp" }),
+    completedAt: integer("completed_at", { mode: "timestamp" }),
+    errorMessage: text("error_message"),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_project_ai_runs_input").on(table.projectId, table.inputHash, table.promptVersion),
+    index("idx_project_ai_runs_status").on(table.projectId, table.status, table.id),
+  ]
+);
+
+export const projectAiCandidates = sqliteTable(
+  "project_ai_candidates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    aiRunId: integer("ai_run_id").notNull().references(() => projectAiRuns.id),
+    candidateType: text("candidate_type").notNull(),
+    payloadVersion: integer("payload_version").notNull().default(1),
+    payloadJson: text("payload_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    sourceDocumentId: integer("source_document_id").notNull().references(() => sourceDocuments.id),
+    evidenceQuote: text("evidence_quote").notNull(),
+    evidenceLocatorJson: text("evidence_locator_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    duplicateOfType: text("duplicate_of_type"),
+    duplicateOfId: integer("duplicate_of_id"),
+    dedupeKey: text("dedupe_key").notNull(),
+    status: text("status").notNull().default("pending"),
+    targetMode: text("target_mode"),
+    acceptedEntityType: text("accepted_entity_type"),
+    acceptedEntityId: integer("accepted_entity_id"),
+    reviewedBy: integer("reviewed_by").references(() => users.id),
+    reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
+    reviewReason: text("review_reason"),
+    version: integer("version").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_project_ai_candidates_dedupe").on(table.dedupeKey),
+    index("idx_project_ai_candidates_inbox").on(table.projectId, table.status, table.candidateType, table.id),
+  ]
+);
+
+export const projectStakeholders = sqliteTable(
+  "project_stakeholders",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    name: text("name").notNull(),
+    title: text("title"),
+    projectRole: text("project_role"),
+    concerns: text("concerns"),
+    influence: text("influence").notNull().default("medium"),
+    attitude: text("attitude").notNull().default("neutral"),
+    lastInteractionAt: integer("last_interaction_at", { mode: "timestamp" }),
+    sourceDocumentId: integer("source_document_id").references(() => sourceDocuments.id),
+    version: integer("version").notNull().default(0),
+    archivedAt: integer("archived_at", { mode: "timestamp" }),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [index("idx_project_stakeholders_project").on(table.projectId, table.archivedAt, table.id)]
+);
+
+export const projectRisks = sqliteTable(
+  "project_risks",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    code: text("code").notNull(),
+    description: text("description").notNull(),
+    impact: text("impact"),
+    likelihood: text("likelihood").notNull().default("medium"),
+    mitigation: text("mitigation"),
+    ownerUserId: integer("owner_user_id").references(() => users.id),
+    status: text("status").notNull().default("open"),
+    sourceDocumentId: integer("source_document_id").references(() => sourceDocuments.id),
+    version: integer("version").notNull().default(0),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_project_risks_code").on(table.projectId, table.code),
+    index("idx_project_risks_status").on(table.projectId, table.status, table.id),
+  ]
+);
+
+export const projectSummaries = sqliteTable(
+  "project_summaries",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    memoryRevision: integer("memory_revision").notNull(),
+    status: text("status").notNull().default("pending"),
+    summaryJson: text("summary_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    evidenceJson: text("evidence_json", { mode: "json" }).$type<Record<string, unknown>[] | null>(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    errorMessage: text("error_message"),
+    createdBy: integer("created_by").references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    completedAt: integer("completed_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    uniqueIndex("idx_project_summaries_revision").on(table.projectId, table.memoryRevision),
+    index("idx_project_summaries_status").on(table.projectId, table.status, table.id),
+  ]
+);
+
 export const projectEvents = sqliteTable(
   "project_events",
   {
