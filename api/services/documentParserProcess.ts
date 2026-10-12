@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath as resolveFileUrlPath } from "node:url";
 import type { ParsedDocument } from "./documentParser";
 
 export function parseInChildProcess(filePath: string): Promise<ParsedDocument> {
-  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const currentDir = path.dirname(resolveFileUrlPath(import.meta.url));
   const workerPath = path.resolve(currentDir, "document-parser-child.js");
   return new Promise((resolve, reject) => {
     const child = spawn(
