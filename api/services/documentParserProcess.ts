@@ -5,7 +5,14 @@ import type { ParsedDocument } from "./documentParser";
 
 export function parseInChildProcess(filePath: string): Promise<ParsedDocument> {
   const currentDir = path.dirname(resolveFileUrlPath(import.meta.url));
-  const workerPath = path.resolve(currentDir, "document-parser-child.js");
+  const configuredWorkerPath =
+    process.env.PROJECT_DOCUMENT_PARSER_PATH?.trim();
+  if (configuredWorkerPath && !path.isAbsolute(configuredWorkerPath)) {
+    throw new Error("PROJECT_DOCUMENT_PARSER_PATH must be absolute");
+  }
+  const workerPath =
+    configuredWorkerPath ||
+    path.resolve(currentDir, "document-parser-child.js");
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
