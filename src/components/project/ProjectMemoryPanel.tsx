@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { SourceAiControls } from "./SourceAiControls";
 
 type Props = {
   projectId: number;
@@ -270,8 +271,9 @@ function timelineIcon(category: string) {
   return <Activity className="h-4 w-4 text-emerald-600" />;
 }
 
-function Sources({ projectId, projectVersion, canEdit, onChanged, focusId }: Props) {
+function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, focusId }: Props) {
   const utils = trpc.useUtils();
+  const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
   const sources = trpc.projectMemory.listSources.useQuery(
     { projectId, includeArchived: false },
     { retry: false }
@@ -449,6 +451,14 @@ function Sources({ projectId, projectVersion, canEdit, onChanged, focusId }: Pro
                       打开外部资料
                     </a>
                   )}
+                  <SourceAiControls
+                    projectId={projectId}
+                    sourceDocumentId={item.id}
+                    canView={sources.data.canReadRaw}
+                    canManage={canManage}
+                    parseEnabled={flags.data?.projectDocumentParseAvailable === true}
+                    aiEnabled={flags.data?.projectMemoryAiAvailable === true}
+                  />
                 </div>
               ))}
             </div>
