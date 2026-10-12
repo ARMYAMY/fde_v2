@@ -6,15 +6,25 @@ import path from "path";
 
 type App = Hono<{ Bindings: HttpBindings }>;
 
-export function serveStaticFiles(app: App) {
-  // Try multiple possible paths for dist/public
-  const possiblePaths = [
-    path.resolve(__dirname, "../dist/public"),
-    path.resolve(__dirname, "../../dist/public"),
-    path.resolve(__dirname, "../../../dist/public"),
-    path.resolve(process.cwd(), "dist/public"),
-    path.resolve(process.cwd(), "public"),
+export function getStaticPathCandidates(
+  bundleDir = __dirname,
+  cwd = process.cwd(),
+) {
+  return [
+    // A packaged release keeps boot.js and public/ next to each other. Prefer
+    // that release-local frontend so an older cwd/dist/public cannot shadow it.
+    path.resolve(bundleDir, "public"),
+    path.resolve(cwd, "dist/public"),
+    path.resolve(cwd, "public"),
+    // Retain the historical layouts as fallbacks for local and older builds.
+    path.resolve(bundleDir, "../dist/public"),
+    path.resolve(bundleDir, "../../dist/public"),
+    path.resolve(bundleDir, "../../../dist/public"),
   ];
+}
+
+export function serveStaticFiles(app: App) {
+  const possiblePaths = getStaticPathCandidates();
 
   let distPath = possiblePaths[0];
   for (const p of possiblePaths) {
