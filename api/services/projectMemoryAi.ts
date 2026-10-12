@@ -23,6 +23,7 @@ import {
   type ProjectAiCandidate,
 } from "@contracts/projectMemoryAi";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
+import type { AppTransaction } from "../queries/connection";
 import { projectFileRoot } from "../routes/projectFiles";
 import { database, writeMemoryChange } from "./projectMemoryAccess";
 import { PARSER_VERSION } from "./documentParserConstants";
@@ -47,6 +48,13 @@ const hash = (value: string) =>
 const normalize = (value: string) =>
   value.normalize("NFKC").trim().replace(/\s+/g, " ");
 
+export function candidateReviewPayload(payload: Record<string, unknown>) {
+  const display = { ...payload };
+  delete display.evidenceQuote;
+  delete display.evidenceLocator;
+  return display;
+}
+
 export function candidateDedupeKey(
   projectId: number,
   candidate: ProjectAiCandidate
@@ -63,7 +71,7 @@ export function quoteExists(text: string, quote: string) {
 }
 
 function findCandidateDuplicate(
-  tx: any,
+  tx: AppTransaction,
   projectId: number,
   candidate: ProjectAiCandidate
 ): { type: string; id: number } | null {
@@ -403,7 +411,7 @@ evidenceLocator会由系统依据原文重新计算，你仍需输出合法结�
 }
 
 function nextCode(
-  tx: any,
+  tx: AppTransaction,
   table:
     | typeof requirements
     | typeof decisions
@@ -425,7 +433,7 @@ function nextCode(
   return `${prefix}-${String(Number.isFinite(value) ? value : 1).padStart(3, "0")}`;
 }
 
-export function acceptProjectCandidate(input: {
+type AcceptProjectCandidateInput = {
   candidate: typeof projectAiCandidates.$inferSelect;
   project: typeof projects.$inferSelect;
   actorId: number;
@@ -433,198 +441,258 @@ export function acceptProjectCandidate(input: {
   targetMode?: "draft" | "confirm";
   phaseId?: number;
   ownerUserId?: number | null;
-}) {
-  return database().transaction(tx => {
-    let entityType: string = input.payload.type;
-    let entityId = 0;
-    let title = "";
-    if (input.payload.type === "requirement") {
-      const confirmed = input.targetMode === "confirm";
-      const row = tx
-        .insert(requirements)
-        .values({
-          projectId: input.project.id,
-          code: nextCode(tx, requirements, input.project.id, "REQ"),
-          title: input.payload.title,
-          customerStatement: input.payload.customerStatement,
-          businessValue: input.payload.businessValue,
-          priority: input.payload.priority,
-          status: confirmed ? "confirmed" : "proposed",
-          confirmationNote: confirmed ? "由项目负责人确认AI候选" : null,
-          confirmedBy: confirmed ? input.actorId : null,
-          confirmedAt: confirmed ? new Date() : null,
-          createdBy: input.actorId,
-        })
-        .returning()
-        .get();
-      entityId = row.id;
-      title = `${confirmed ? "确认" : "保存"}需求：${row.code} ${row.title}`;
-    } else if (input.payload.type === "decision") {
-      const confirmed = input.targetMode === "confirm";
-      const row = tx
-        .insert(decisions)
-        .values({
-          projectId: input.project.id,
-          code: nextCode(tx, decisions, input.project.id, "DEC"),
-          title: input.payload.title,
-          problem: input.payload.problem,
-          finalChoice: input.payload.finalChoice,
-          rationale: input.payload.rationale,
-          status: confirmed ? "confirmed" : "proposed",
-          confirmationNote: confirmed ? "由项目负责人确认AI候选" : null,
-          confirmedBy: confirmed ? input.actorId : null,
-          confirmedAt: confirmed ? new Date() : null,
-          createdBy: input.actorId,
-        })
-        .returning()
-        .get();
-      for (const option of input.payload.options)
-        tx.insert(decisionOptions)
-          .values({
-            decisionId: row.id,
-            title: option.title,
-            pros: option.pros,
-            cons: option.cons,
-            rejectionReason: option.rejectionReason,
-          })
-          .run();
-      entityId = row.id;
-      title = `${confirmed ? "确认" : "保存"}决策：${row.code} ${row.title}`;
-    } else if (input.payload.type === "action_item") {
-      if (!input.phaseId) throw new Error("行动项确认时必须选择项目阶段");
-      const phase = tx
-        .select()
-        .from(projectPlanItems)
-        .where(
-          and(
-            eq(projectPlanItems.id, input.phaseId),
-            eq(projectPlanItems.projectId, input.project.id),
-            eq(projectPlanItems.itemType, "phase")
-          )
-        )
-        .get();
-      if (!phase) throw new Error("所选项目阶段不存在");
-      const row = tx
-        .insert(projectPlanItems)
-        .values({
-          projectId: input.project.id,
-          parentId: input.phaseId,
-          itemType: "task",
-          code: nextCode(tx, projectPlanItems, input.project.id, "TASK"),
-          title: input.payload.title,
-          description: input.payload.description,
-          ownerUserId: input.ownerUserId ?? null,
-          assignedBy: input.ownerUserId ? input.actorId : null,
-          assignedAt: input.ownerUserId ? new Date() : null,
-          priority: input.payload.priority,
-          plannedEndDate: input.payload.dueDate,
-          createdBy: input.actorId,
-        })
-        .returning()
-        .get();
-      entityType = "project_task";
-      entityId = row.id;
-      title = `创建任务：${row.code} ${row.title}`;
-    } else if (input.payload.type === "risk") {
-      const row = tx
-        .insert(projectRisks)
-        .values({
-          projectId: input.project.id,
-          code: nextCode(tx, projectRisks, input.project.id, "RISK"),
-          description: input.payload.description,
-          impact: input.payload.impact,
-          likelihood: input.payload.likelihood,
-          mitigation: input.payload.mitigation,
-          ownerUserId: input.ownerUserId ?? null,
-          sourceDocumentId: input.payload.sourceDocumentId,
-          createdBy: input.actorId,
-        })
-        .returning()
-        .get();
-      entityId = row.id;
-      title = `确认风险：${row.code} ${row.description.slice(0, 80)}`;
-    } else {
-      const row = tx
-        .insert(projectStakeholders)
-        .values({
-          projectId: input.project.id,
-          name: input.payload.name,
-          title: input.payload.title,
-          projectRole: input.payload.projectRole,
-          concerns: input.payload.concerns,
-          influence: input.payload.influence,
-          attitude: input.payload.attitude,
-          sourceDocumentId: input.payload.sourceDocumentId,
-          createdBy: input.actorId,
-        })
-        .returning()
-        .get();
-      entityId = row.id;
-      title = `确认关键人：${row.name}`;
-    }
-    tx.insert(evidenceLinks)
+};
+
+function acceptProjectCandidateInTransaction(
+  tx: AppTransaction,
+  input: AcceptProjectCandidateInput
+) {
+  let entityType: string = input.payload.type;
+  let entityId = 0;
+  let title = "";
+  if (input.payload.type === "requirement") {
+    const confirmed = input.targetMode === "confirm";
+    const row = tx
+      .insert(requirements)
       .values({
         projectId: input.project.id,
-        entityType,
-        entityId,
+        code: nextCode(tx, requirements, input.project.id, "REQ"),
+        title: input.payload.title,
+        customerStatement: input.payload.customerStatement,
+        businessValue: input.payload.businessValue,
+        priority: input.payload.priority,
+        status: confirmed ? "confirmed" : "proposed",
+        confirmationNote: confirmed ? "由项目负责人确认AI候选" : null,
+        confirmedBy: confirmed ? input.actorId : null,
+        confirmedAt: confirmed ? new Date() : null,
+        createdBy: input.actorId,
+      })
+      .returning()
+      .get();
+    entityId = row.id;
+    title = `${confirmed ? "确认" : "保存"}需求：${row.code} ${row.title}`;
+  } else if (input.payload.type === "decision") {
+    const confirmed = input.targetMode === "confirm";
+    const row = tx
+      .insert(decisions)
+      .values({
+        projectId: input.project.id,
+        code: nextCode(tx, decisions, input.project.id, "DEC"),
+        title: input.payload.title,
+        problem: input.payload.problem,
+        finalChoice: input.payload.finalChoice,
+        rationale: input.payload.rationale,
+        status: confirmed ? "confirmed" : "proposed",
+        confirmationNote: confirmed ? "由项目负责人确认AI候选" : null,
+        confirmedBy: confirmed ? input.actorId : null,
+        confirmedAt: confirmed ? new Date() : null,
+        createdBy: input.actorId,
+      })
+      .returning()
+      .get();
+    for (const option of input.payload.options)
+      tx.insert(decisionOptions)
+        .values({
+          decisionId: row.id,
+          title: option.title,
+          pros: option.pros,
+          cons: option.cons,
+          rejectionReason: option.rejectionReason,
+        })
+        .run();
+    entityId = row.id;
+    title = `${confirmed ? "确认" : "保存"}决策：${row.code} ${row.title}`;
+  } else if (input.payload.type === "action_item") {
+    if (!input.phaseId) throw new Error("行动项确认时必须选择项目阶段");
+    const phase = tx
+      .select()
+      .from(projectPlanItems)
+      .where(
+        and(
+          eq(projectPlanItems.id, input.phaseId),
+          eq(projectPlanItems.projectId, input.project.id),
+          eq(projectPlanItems.itemType, "phase")
+        )
+      )
+      .get();
+    if (!phase) throw new Error("所选项目阶段不存在");
+    const row = tx
+      .insert(projectPlanItems)
+      .values({
+        projectId: input.project.id,
+        parentId: input.phaseId,
+        itemType: "task",
+        code: nextCode(tx, projectPlanItems, input.project.id, "TASK"),
+        title: input.payload.title,
+        description: input.payload.description,
+        ownerUserId: input.ownerUserId ?? null,
+        assignedBy: input.ownerUserId ? input.actorId : null,
+        assignedAt: input.ownerUserId ? new Date() : null,
+        priority: input.payload.priority,
+        plannedEndDate: input.payload.dueDate,
+        createdBy: input.actorId,
+      })
+      .returning()
+      .get();
+    entityType = "project_task";
+    entityId = row.id;
+    title = `创建任务：${row.code} ${row.title}`;
+  } else if (input.payload.type === "risk") {
+    const row = tx
+      .insert(projectRisks)
+      .values({
+        projectId: input.project.id,
+        code: nextCode(tx, projectRisks, input.project.id, "RISK"),
+        description: input.payload.description,
+        impact: input.payload.impact,
+        likelihood: input.payload.likelihood,
+        mitigation: input.payload.mitigation,
+        ownerUserId: input.ownerUserId ?? null,
         sourceDocumentId: input.payload.sourceDocumentId,
         createdBy: input.actorId,
       })
-      .onConflictDoNothing()
-      .run();
-    const nextRevision = writeMemoryChange(tx, {
-      project: input.project,
-      actorId: input.actorId,
-      entityType,
-      entityId,
-      action: `${entityType}.ai_candidate_accepted`,
-      eventType: entityType === "project_task" ? "project_state" : entityType,
-      title,
-      summary: input.payload.evidenceQuote,
-      uniqueKey: `project-ai-candidate:${input.candidate.id}:accepted`,
-      beforeJson: { candidateId: input.candidate.id },
-      afterJson: { sourceDocumentId: input.payload.sourceDocumentId },
-    });
-    const updated = tx
-      .update(projectAiCandidates)
-      .set({
-        status: "accepted",
-        targetMode: input.targetMode ?? "confirm",
-        payloadJson: input.payload as unknown as Record<string, unknown>,
-        evidenceQuote: input.payload.evidenceQuote,
-        evidenceLocatorJson: input.payload.evidenceLocator as Record<
-          string,
-          unknown
-        >,
-        acceptedEntityType: entityType,
-        acceptedEntityId: entityId,
-        reviewedBy: input.actorId,
-        reviewedAt: new Date(),
-        version: sql`${projectAiCandidates.version} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(projectAiCandidates.id, input.candidate.id),
-          eq(projectAiCandidates.status, "pending"),
-          eq(projectAiCandidates.version, input.candidate.version)
-        )
-      )
-      .run();
-    if (updated.changes !== 1) throw new Error("候选已被其他人处理");
-    tx.insert(backgroundJobs)
+      .returning()
+      .get();
+    entityId = row.id;
+    title = `确认风险：${row.code} ${row.description.slice(0, 80)}`;
+  } else {
+    const row = tx
+      .insert(projectStakeholders)
       .values({
-        jobType: "project_summary_generate",
-        businessKey: `project-summary:${input.project.id}:${nextRevision}:${PROJECT_SUMMARY_PROMPT_VERSION}`,
-        payloadJson: {
-          projectId: input.project.id,
-          memoryRevision: nextRevision,
-        },
+        projectId: input.project.id,
+        name: input.payload.name,
+        title: input.payload.title,
+        projectRole: input.payload.projectRole,
+        concerns: input.payload.concerns,
+        influence: input.payload.influence,
+        attitude: input.payload.attitude,
+        sourceDocumentId: input.payload.sourceDocumentId,
         createdBy: input.actorId,
       })
-      .onConflictDoNothing()
-      .run();
-    return { entityType, entityId, nextRevision };
+      .returning()
+      .get();
+    entityId = row.id;
+    title = `确认关键人：${row.name}`;
+  }
+  tx.insert(evidenceLinks)
+    .values({
+      projectId: input.project.id,
+      entityType,
+      entityId,
+      sourceDocumentId: input.payload.sourceDocumentId,
+      createdBy: input.actorId,
+    })
+    .onConflictDoNothing()
+    .run();
+  const nextRevision = writeMemoryChange(tx, {
+    project: input.project,
+    actorId: input.actorId,
+    entityType,
+    entityId,
+    action: `${entityType}.ai_candidate_accepted`,
+    eventType: entityType === "project_task" ? "project_state" : entityType,
+    title,
+    summary: input.payload.evidenceQuote,
+    uniqueKey: `project-ai-candidate:${input.candidate.id}:accepted`,
+    beforeJson: { candidateId: input.candidate.id },
+    afterJson: { sourceDocumentId: input.payload.sourceDocumentId },
+  });
+  const updated = tx
+    .update(projectAiCandidates)
+    .set({
+      status: "accepted",
+      targetMode: input.targetMode ?? "confirm",
+      payloadJson: input.payload as unknown as Record<string, unknown>,
+      evidenceQuote: input.payload.evidenceQuote,
+      evidenceLocatorJson: input.payload.evidenceLocator as Record<
+        string,
+        unknown
+      >,
+      acceptedEntityType: entityType,
+      acceptedEntityId: entityId,
+      reviewedBy: input.actorId,
+      reviewedAt: new Date(),
+      version: sql`${projectAiCandidates.version} + 1`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(projectAiCandidates.id, input.candidate.id),
+        eq(projectAiCandidates.status, "pending"),
+        eq(projectAiCandidates.version, input.candidate.version)
+      )
+    )
+    .run();
+  if (updated.changes !== 1) throw new Error("候选已被其他人处理");
+  return { entityType, entityId, nextRevision };
+}
+
+function enqueueSummaryAfterReview(
+  tx: AppTransaction,
+  projectId: number,
+  memoryRevision: number,
+  actorId: number
+) {
+  tx.insert(backgroundJobs)
+    .values({
+      jobType: "project_summary_generate",
+      businessKey: `project-summary:${projectId}:${memoryRevision}:${PROJECT_SUMMARY_PROMPT_VERSION}`,
+      payloadJson: { projectId, memoryRevision },
+      createdBy: actorId,
+    })
+    .onConflictDoNothing()
+    .run();
+}
+
+export function acceptProjectCandidate(input: AcceptProjectCandidateInput) {
+  return database().transaction(tx => {
+    const result = acceptProjectCandidateInTransaction(tx, input);
+    enqueueSummaryAfterReview(
+      tx,
+      input.project.id,
+      result.nextRevision,
+      input.actorId
+    );
+    return result;
+  });
+}
+
+export function acceptProjectCandidatesBatch(input: {
+  project: typeof projects.$inferSelect;
+  actorId: number;
+  items: Array<{
+    candidate: typeof projectAiCandidates.$inferSelect;
+    payload: ProjectAiCandidate;
+  }>;
+  targetMode?: "draft" | "confirm";
+  phaseId?: number;
+  ownerUserId?: number | null;
+}) {
+  if (!input.items.length) throw new Error("请至少选择一条AI建议");
+  return database().transaction(tx => {
+    const results = input.items.map((item, index) =>
+      acceptProjectCandidateInTransaction(tx, {
+        candidate: item.candidate,
+        payload: item.payload,
+        project: {
+          ...input.project,
+          version: input.project.version + index,
+          memoryRevision: input.project.memoryRevision + index,
+        },
+        actorId: input.actorId,
+        targetMode: input.targetMode,
+        phaseId: input.phaseId,
+        ownerUserId: input.ownerUserId,
+      })
+    );
+    const finalRevision = results.at(-1)!.nextRevision;
+    enqueueSummaryAfterReview(
+      tx,
+      input.project.id,
+      finalRevision,
+      input.actorId
+    );
+    return { results, nextRevision: finalRevision };
   });
 }
 

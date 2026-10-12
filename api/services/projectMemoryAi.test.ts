@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ProjectAiCandidateSchema } from "@contracts/projectMemoryAi";
-import { candidateDedupeKey, quoteExists } from "./projectMemoryAi";
+import {
+  candidateDedupeKey,
+  candidateReviewPayload,
+  quoteExists,
+} from "./projectMemoryAi";
 
 const requirement = {
   type: "requirement" as const,
@@ -48,5 +52,12 @@ describe("project AI candidate contracts", () => {
     expect(quoteExists("要求按JSON返回", requirement.evidenceQuote)).toBe(
       false
     );
+  });
+
+  it("keeps evidence out of the default review card payload", () => {
+    const display = candidateReviewPayload(requirement);
+    expect(display).not.toHaveProperty("evidenceQuote");
+    expect(display).not.toHaveProperty("evidenceLocator");
+    expect(display.title).toBe("缺失字段保持为空");
   });
 });
