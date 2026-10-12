@@ -4,8 +4,13 @@ import {
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
+  BarChart3,
   BookOpenCheck,
+  Bot,
   Boxes,
+  Briefcase,
+  FileArchive,
+  FolderKanban,
   GitBranch,
   Check,
   CheckCircle2,
@@ -13,6 +18,7 @@ import {
   ChevronRight,
   CircleDot,
   ClipboardCheck,
+  ClipboardList,
   Clock3,
   Code2,
   ExternalLink,
@@ -20,26 +26,35 @@ import {
   FileText,
   GitCommitHorizontal,
   GitMerge,
+  Gavel,
   History,
+  HelpCircle,
   LayoutDashboard,
+  Lightbulb,
   Link2,
   ListChecks,
+  MessageSquareQuote,
+  Mic,
   PackageCheck,
-  PanelLeftClose,
   PlayCircle,
   Plus,
   RefreshCcw,
   Rocket,
   Search,
+  Settings,
   Settings2,
   ShieldCheck,
   Sparkles,
   TestTube2,
   UserRoundCheck,
+  UserCircle,
   Users,
   Wrench,
   X,
 } from 'lucide-react';
+import { WorkspaceFrame, type WorkspaceFrameNavItem } from '@/components/layout/WorkspaceFrame';
+import { ProjectTabsBar, type ProjectTabItem } from '@/components/project/ProjectTabsBar';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { initialAssets, initialCandidates, initialRepositoryEvents, initialVersions } from './mockData';
 import type {
   AssetCandidate,
@@ -89,30 +104,24 @@ const roleCanManage = (role: DemoRole) => role === 'admin' || role === 'owner';
 
 type Modal = 'create-version' | 'link-event' | 'accept-version' | 'reuse-asset' | null;
 
-const navGroups: Array<{ title: string; items: Array<{ page: PrototypePage; label: string; icon: typeof LayoutDashboard }> }> = [
-  {
-    title: '宜运项目',
-    items: [
-      { page: 'overview', label: '项目全景', icon: LayoutDashboard },
-      { page: 'delivery', label: '交付版本', icon: PackageCheck },
-      { page: 'github', label: '代码同步', icon: GitBranch },
-      { page: 'trace', label: '交付追溯', icon: Link2 },
-      { page: 'retrospective', label: '项目复盘', icon: BookOpenCheck },
-      { page: 'candidates', label: '资产候选', icon: Sparkles },
-    ],
-  },
-  {
-    title: '团队资产',
-    items: [
-      { page: 'assets', label: '资产中心', icon: Boxes },
-      { page: 'review', label: '资产审核', icon: ClipboardCheck },
-      { page: 'reuse', label: '新项目复用', icon: Rocket },
-    ],
-  },
+const prototypeNavItems: WorkspaceFrameNavItem[] = [
+  { path: '/dashboard', label: '工作台', icon: LayoutDashboard },
+  { path: '/projects', label: '项目', icon: FolderKanban },
+  { path: '/my-tasks', label: '我的任务', icon: ListChecks, badge: 4 },
+  { path: '/assets', label: '资产中心', icon: Boxes, planned: true },
+  { path: '/weekly-report', label: '周报', icon: BarChart3 },
+  { path: '/customers', label: '客户总览', icon: Users },
+  { path: '/staff', label: '人员资源库', icon: UserCircle },
+  { path: '/scenarios', label: '场景机会库', icon: Lightbulb },
+  { path: '/talk-tracks', label: '话术库', icon: MessageSquareQuote },
+  { path: '/faq', label: 'FAQ中心', icon: HelpCircle },
+  { path: '/search', label: '全局搜索', icon: Search },
+  { path: '/process-recording', label: '知识包生成', icon: Mic },
+  { path: '/settings', label: 'API设置', icon: Settings },
 ];
 
 export function WorkspaceFuturePrototype() {
-  const [page, setPage] = useState<PrototypePage>('overview');
+  const [page, setPage] = useState<PrototypePage>('projects');
   const [role, setRole] = useState<DemoRole>('owner');
   const [versions, setVersions] = useState(initialVersions);
   const [selectedVersionId, setSelectedVersionId] = useState('v10');
@@ -124,12 +133,11 @@ export function WorkspaceFuturePrototype() {
   const [modal, setModal] = useState<Modal>(null);
   const [linkingEventId, setLinkingEventId] = useState<string | null>(null);
   const [toast, setToast] = useState('');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideDone, setGuideDone] = useState<number[]>([]);
 
   const selectedVersion = versions.find(item => item.id === selectedVersionId) ?? versions[0];
   const selectedAsset = assets.find(item => item.id === selectedAssetId) ?? assets[0];
-  const unmatchedCount = events.filter(item => item.status === 'unmatched').length;
-  const pendingReviewCount = candidates.filter(item => item.status === 'pending_review').length;
 
   const notify = (message: string) => {
     setToast(message);
@@ -154,7 +162,8 @@ export function WorkspaceFuturePrototype() {
     setRetrospectiveComplete(true);
     setSelectedVersionId('v10');
     setSelectedAssetId('asset1');
-    setPage('overview');
+    setPage('projects');
+    setGuideDone([]);
     setModal(null);
     notify('演示数据已恢复');
   };
@@ -254,74 +263,46 @@ export function WorkspaceFuturePrototype() {
     approveCandidate,
   };
 
-  return (
-    <div className="flex min-h-screen bg-[#f5f6fa] text-slate-900">
-      <aside className={`${sidebarOpen ? 'w-[252px]' : 'w-[76px]'} fixed inset-y-0 left-0 z-30 hidden border-r border-slate-200 bg-white transition-all lg:flex lg:flex-col`}>
-        <div className="flex h-[72px] items-center gap-3 border-b border-slate-100 px-5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#ed1c24] text-sm font-black text-white shadow-sm">FDE</div>
-          {sidebarOpen && <div className="min-w-0"><p className="font-bold text-slate-900">Workspace</p><p className="truncate text-[11px] text-slate-400">未来版统一产品原型</p></div>}
-        </div>
-        <div className="prototype-scrollbar flex-1 overflow-y-auto p-3">
-          {navGroups.map(group => <div key={group.title} className="mb-6">
-            {sidebarOpen && <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-slate-400">{group.title}</p>}
-            <div className="space-y-1">
-              {group.items.map(item => {
-                const active = item.page === page || (item.page === 'delivery' && page === 'version-detail') || (item.page === 'assets' && page === 'asset-detail');
-                const count = item.page === 'github' ? unmatchedCount : item.page === 'review' ? pendingReviewCount : 0;
-                return <button key={item.page} onClick={() => setPage(item.page)} title={item.label} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition ${active ? 'bg-red-50 font-semibold text-[#d9151d]' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}>
-                  <item.icon className="h-[18px] w-[18px] shrink-0" />
-                  {sidebarOpen && <><span className="flex-1 text-left">{item.label}</span>{count > 0 && <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] text-white">{count}</span>}</>}
-                </button>;
-              })}
-            </div>
-          </div>)}
-        </div>
-        <button onClick={() => setSidebarOpen(value => !value)} className="m-3 flex items-center justify-center gap-2 rounded-xl border border-slate-200 py-2 text-xs text-slate-500 hover:bg-slate-50">
-          <PanelLeftClose className={`h-4 w-4 transition ${sidebarOpen ? '' : 'rotate-180'}`} />{sidebarOpen && '收起导航'}
-        </button>
-      </aside>
+  const activePath = page === 'assets' || page === 'review' || page === 'asset-detail' || page === 'reuse' ? '/assets'
+    : page === 'dashboard' ? '/dashboard'
+      : page === 'projects' || ['overview', 'plan', 'timeline', 'requirements', 'decisions', 'sources', 'delivery', 'version-detail', 'github', 'trace', 'retrospective', 'candidates', 'ai-inbox'].includes(page) ? '/projects'
+        : `/${page}`;
 
-      <div className={`${sidebarOpen ? 'lg:ml-[252px]' : 'lg:ml-[76px]'} min-w-0 flex-1 transition-all`}>
-        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-          <div className="flex min-h-[72px] flex-wrap items-center gap-3 px-4 py-3 lg:px-7">
-            <div className="flex-1">
-              <div className="flex items-center gap-2"><span className="rounded-md bg-violet-100 px-2 py-1 text-[11px] font-semibold text-violet-700">本地原型</span><span className="text-xs text-slate-400">不连接生产数据</span></div>
-              <p className="mt-1 text-sm font-semibold text-slate-800">Cargoplus宜运邮件处理智能体系统</p>
-            </div>
-            <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
-              当前角色
-              <select value={role} onChange={event => setRole(event.target.value as DemoRole)} className="bg-transparent font-semibold text-slate-800 outline-none">
-                {Object.entries(roleLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            <button onClick={resetDemo} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"><RefreshCcw className="h-4 w-4" />重置演示数据</button>
-          </div>
-        </header>
+  const navigateMain = (path: string) => {
+    if (path === '/projects') setPage('projects');
+    else if (path === '/assets') setPage('assets');
+    else if (path === '/dashboard') setPage('dashboard');
+    else notify('这是现有工作台功能，本原型重点演示新增板块');
+  };
 
-        <main className="mx-auto max-w-[1500px] p-4 lg:p-7">
-          <div className="prototype-enter">
-            {page === 'overview' && <OverviewPage {...contentProps} />}
-            {page === 'delivery' && <DeliveryPage {...contentProps} />}
-            {page === 'version-detail' && selectedVersion && <VersionDetailPage {...contentProps} />}
-            {page === 'github' && <GithubPage {...contentProps} />}
-            {page === 'trace' && <TracePage {...contentProps} />}
-            {page === 'retrospective' && <RetrospectivePage {...contentProps} />}
-            {page === 'candidates' && <CandidatesPage {...contentProps} />}
-            {page === 'assets' && <AssetsPage {...contentProps} />}
-            {page === 'review' && <ReviewPage {...contentProps} />}
-            {page === 'asset-detail' && selectedAsset && <AssetDetailPage {...contentProps} />}
-            {page === 'reuse' && <ReusePage {...contentProps} />}
-          </div>
-        </main>
+  const headerRight = <div className="flex flex-wrap items-center justify-end gap-2">
+    <span className="rounded-md bg-violet-100 px-2 py-1 text-[11px] font-semibold text-violet-700">本地原型</span>
+    <span className="hidden text-xs text-slate-400 sm:inline">所有操作均为模拟，不影响生产数据</span>
+    <button onClick={() => setGuideOpen(true)} className="flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-600"><HelpCircle className="h-4 w-4" />如何体验</button>
+    <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">角色<select aria-label="当前角色" value={role} onChange={event => setRole(event.target.value as DemoRole)} className="bg-transparent font-semibold text-slate-800 outline-none">{Object.entries(roleLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+    <button onClick={resetDemo} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"><RefreshCcw className="h-4 w-4" />重置</button>
+  </div>;
+
+  const sidebarExtra = <div className="mt-4 border-t border-slate-100 pt-4"><p className="mb-2 px-3 text-[10px] uppercase tracking-wider text-slate-400">客户快速访问</p>{['宜运', '万耀企龙', '国金证券'].map(customer => <button key={customer} onClick={() => customer === '宜运' ? setPage('overview') : notify('本原型仅准备了宜运项目数据')} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800"><Briefcase className="h-4 w-4" />{customer}</button>)}</div>;
+  const sidebarFooter = <div><div className="flex items-center gap-2"><div className="flex h-7 w-7 items-center justify-center rounded-full bg-red-50 text-xs font-bold text-red-600">陈</div><div><p className="text-xs font-medium text-slate-700">陈家韵</p><p className="text-[10px] text-slate-400">{roleLabels[role]} · 模拟身份</p></div></div><p className="mt-2 text-[10px] text-slate-400">本地原型 · 不连接生产</p></div>;
+
+  return <WorkspaceFrame navItems={prototypeNavItems} activePath={activePath} onNavigate={navigateMain} sidebarExtra={sidebarExtra} sidebarFooter={sidebarFooter} headerRight={headerRight}>
+    <div className="mx-auto max-w-[1500px] space-y-4">
+      <div className="rounded-xl border border-red-100 bg-white px-4 py-3 text-sm text-slate-600 shadow-sm"><span className="mr-2 rounded-full bg-red-100 px-2 py-1 text-[10px] font-bold text-red-600">新增规划</span>这是在当前FDE工作台基础上增加的新能力。带有“新增规划”标识的区域尚未进入生产系统。</div>
+      <div className="prototype-enter">
+        {page === 'dashboard' && <ExistingDashboard onOpenProject={() => setPage('projects')} />}
+        {page === 'projects' && <PrototypeProjectList onOpenProject={() => setPage('overview')} />}
+        {['overview', 'plan', 'timeline', 'requirements', 'decisions', 'sources', 'delivery', 'version-detail', 'github', 'trace', 'retrospective', 'candidates', 'ai-inbox'].includes(page) && <IntegratedProjectPage page={page} {...contentProps} />}
+        {['assets', 'review', 'asset-detail', 'reuse'].includes(page) && <IntegratedAssetCenter page={page} {...contentProps} />}
       </div>
-
-      {toast && <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-xl"><CheckCircle2 className="h-4 w-4 text-emerald-400" />{toast}</div>}
-      {modal === 'create-version' && <CreateVersionModal onClose={() => setModal(null)} onCreate={createVersion} />}
-      {modal === 'link-event' && <LinkEventModal event={events.find(item => item.id === linkingEventId)} onClose={() => setModal(null)} onConfirm={linkRepositoryEvent} />}
-      {modal === 'accept-version' && selectedVersion && <AcceptVersionModal version={selectedVersion} onClose={() => setModal(null)} onConfirm={acceptVersion} />}
-      {modal === 'reuse-asset' && selectedAsset && <ReuseAssetModal asset={selectedAsset} onClose={() => setModal(null)} onConfirm={reuseAsset} />}
     </div>
-  );
+    {guideOpen && <ExperienceGuide done={guideDone} onToggle={step => setGuideDone(current => current.includes(step) ? current.filter(item => item !== step) : [...current, step])} onClose={() => setGuideOpen(false)} onGo={target => { setPage(target); setGuideOpen(false); }} />}
+    {toast && <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-xl"><CheckCircle2 className="h-4 w-4 text-emerald-400" />{toast}</div>}
+    {modal === 'create-version' && <CreateVersionModal onClose={() => setModal(null)} onCreate={createVersion} />}
+    {modal === 'link-event' && <LinkEventModal event={events.find(item => item.id === linkingEventId)} onClose={() => setModal(null)} onConfirm={linkRepositoryEvent} />}
+    {modal === 'accept-version' && selectedVersion && <AcceptVersionModal version={selectedVersion} onClose={() => setModal(null)} onConfirm={acceptVersion} />}
+    {modal === 'reuse-asset' && selectedAsset && <ReuseAssetModal asset={selectedAsset} onClose={() => setModal(null)} onConfirm={reuseAsset} />}
+  </WorkspaceFrame>;
 }
 
 type PageProps = {
@@ -344,45 +325,97 @@ type PageProps = {
   approveCandidate: (candidate: AssetCandidate) => void;
 };
 
+function ExistingDashboard({ onOpenProject }: { onOpenProject: () => void }) {
+  return <div className="space-y-5"><PageHeading eyebrow="已有功能" title="工作台" description="沿用当前工作台入口；新增能力会汇总为少量待办，不改变现有工作方式。" />
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><Metric icon={FolderKanban} label="进行中项目" value="6" detail="其中1个需要关注" tone="red" /><Metric icon={ListChecks} label="我的任务" value="4" detail="1项今天到期" tone="blue" /><Metric icon={Bot} label="AI待确认" value="5" detail="来自宜运项目资料" tone="violet" /><Metric icon={AlertTriangle} label="项目风险" value="2" detail="暂无高风险项目" tone="amber" /></div>
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><div><h2 className="font-bold">我的进行中项目</h2><p className="mt-1 text-xs text-slate-500">仍然从这里进入项目空间</p></div><button onClick={onOpenProject} className="text-sm font-semibold text-red-600">查看全部项目 →</button></div><button onClick={onOpenProject} className="mt-4 flex w-full items-center justify-between rounded-xl border border-slate-100 p-4 text-left hover:bg-slate-50"><div><p className="font-semibold">Cargoplus宜运邮件处理智能体系统</p><p className="mt-1 text-xs text-slate-400">需求确认 · 负责人 陈家韵 · 最近更新 今天</p></div><ChevronRight className="h-5 w-5 text-slate-300" /></button></section>
+  </div>;
+}
+
+function PrototypeProjectList({ onOpenProject }: { onOpenProject: () => void }) {
+  return <div className="space-y-5"><div className="flex flex-wrap items-end justify-between gap-3"><div><div className="flex items-center gap-2"><h1 className="text-2xl font-bold text-slate-900">项目</h1><ExistingBadge /></div><p className="mt-1 text-sm text-slate-500">一个客户可以拥有多个商机和项目，历史资料不会被强制归入虚构项目。</p></div><button className="flex items-center gap-2 rounded-lg bg-[#ed1c24] px-4 py-2.5 text-sm font-semibold text-white"><Plus className="h-4 w-4" />新建商机或项目</button></div>
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="grid gap-3 md:grid-cols-[1fr_150px_150px_180px]"><div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" /><input className="h-10 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-sm" placeholder="搜索项目编号、名称或客户" /></div>{['全部类型', '进行中', '全部客户'].map(item => <div key={item} className="flex h-10 items-center justify-between rounded-lg border border-slate-200 px-3 text-sm text-slate-600">{item}<ChevronDown className="h-4 w-4" /></div>)}</div></section>
+    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div className="grid grid-cols-[130px_1.5fr_90px_110px_100px_1fr_80px_100px] gap-3 border-b bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-500"><span>项目编号</span><span>项目</span><span>类型</span><span>负责人</span><span>状态</span><span>下一步</span><span>风险</span><span>最近更新</span></div><button onClick={onOpenProject} className="grid w-full grid-cols-[130px_1.5fr_90px_110px_100px_1fr_80px_100px] items-center gap-3 px-4 py-4 text-left text-sm hover:bg-red-50/40"><span className="font-mono text-xs text-slate-500">FDE-2026-0001</span><span><strong className="block text-slate-900">Cargoplus宜运邮件处理智能体系统</strong><span className="text-xs text-slate-400">宜运</span></span><span className="text-blue-700">项目</span><span>陈家韵</span><span>进行中</span><span className="truncate text-slate-600">确认第一阶段交付与复盘</span><span className="text-amber-700">中</span><span className="text-slate-400">今天</span></button></section>
+    <p className="rounded-xl bg-blue-50 p-4 text-sm text-blue-800"><strong>体验入口：</strong>点击宜运项目，先看到现有项目页面，再在同一页面中体验新增的“交付”和“项目复盘”。</p>
+  </div>;
+}
+
+function IntegratedProjectPage({ page, ...props }: PageProps & { page: PrototypePage }) {
+  const activeTab = page === 'version-detail' || page === 'github' || page === 'trace' ? 'delivery' : page === 'candidates' ? 'retrospective' : page;
+  const tabs: ProjectTabItem[] = [
+    { value: 'overview', label: '概览' },
+    { value: 'plan', label: '项目计划', icon: ListChecks },
+    { value: 'timeline', label: '项目进展', icon: Clock3 },
+    { value: 'requirements', label: '需求', icon: ClipboardList },
+    { value: 'decisions', label: '决策', icon: Gavel },
+    { value: 'sources', label: '会议与资料', icon: FileArchive },
+    { value: 'delivery', label: '交付', icon: PackageCheck, planned: true },
+    { value: 'retrospective', label: '项目复盘', icon: BookOpenCheck, planned: true },
+    { value: 'ai-inbox', label: '待确认', icon: Bot, accent: 'violet' },
+  ];
+  return <div className="space-y-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><button onClick={() => props.setPage('projects')} className="mb-2 flex items-center gap-1 text-sm text-slate-500 hover:text-slate-900"><ArrowLeft className="h-4 w-4" />项目列表</button><div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-bold text-slate-900">Cargoplus宜运邮件处理智能体系统</h1><span className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">项目</span><span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">进行中</span><MockBadge /></div><p className="mt-1 text-sm text-slate-500">FDE-2026-0001 · 宜运 · 负责人 陈家韵</p></div><button onClick={() => props.notify('项目设置沿用现有功能；正式开发时将在这里增加GitHub仓库绑定')} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><Settings2 className="h-4 w-4" />项目设置</button></div>
+    <Tabs value={activeTab} onValueChange={value => props.setPage(value as PrototypePage)}><ProjectTabsBar items={tabs} />
+      <TabsContent value="overview" className="mt-4"><OverviewPage {...props} /></TabsContent>
+      <TabsContent value="plan" className="mt-4"><ExistingProjectPanel kind="plan" /></TabsContent>
+      <TabsContent value="timeline" className="mt-4"><ExistingProjectPanel kind="timeline" /></TabsContent>
+      <TabsContent value="requirements" className="mt-4"><ExistingProjectPanel kind="requirements" onTrace={() => props.setPage('trace')} /></TabsContent>
+      <TabsContent value="decisions" className="mt-4"><ExistingProjectPanel kind="decisions" /></TabsContent>
+      <TabsContent value="sources" className="mt-4"><ExistingProjectPanel kind="sources" /></TabsContent>
+      <TabsContent value="delivery" className="mt-4">{page === 'version-detail' && props.selectedVersion ? <VersionDetailPage {...props} /> : page === 'github' ? <GithubPage {...props} /> : page === 'trace' ? <TracePage {...props} /> : <DeliveryPage {...props} />}</TabsContent>
+      <TabsContent value="retrospective" className="mt-4">{page === 'candidates' ? <CandidatesPage {...props} /> : <RetrospectivePage {...props} />}</TabsContent>
+      <TabsContent value="ai-inbox" className="mt-4"><ExistingProjectPanel kind="ai-inbox" /></TabsContent>
+    </Tabs>
+  </div>;
+}
+
+function ExistingProjectPanel({ kind, onTrace }: { kind: 'plan' | 'timeline' | 'requirements' | 'decisions' | 'sources' | 'ai-inbox'; onTrace?: () => void }) {
+  const content = {
+    plan: { title: '项目计划', text: '需求确认、POC验证、第一阶段交付三个阶段正在按现有计划推进。', rows: ['需求确认 · 已完成', 'POC验证 · 已完成', '第一阶段交付 · 进行中'] },
+    timeline: { title: '项目进展', text: '集中展示已经发生的关键进展，底层操作仍可展开查看。', rows: ['10月12日 · 完成第一阶段交付梳理', '10月10日 · 验收测试52项全部通过', '9月26日 · V0.2发布到内部测试环境'] },
+    requirements: { title: '需求台账', text: '每条需求有独立状态、负责人、来源和修订记录。', rows: ['REQ-001 · 支持PDF、图片、Excel和Word · 已交付', 'REQ-003 · 提取主单字段和箱明细 · 已交付', 'REQ-004 · 原文缺失字段保持为空 · 已交付'] },
+    decisions: { title: '决策', text: '保留最终方案、决策依据和未采用方案的原因。', rows: ['DEC-002 · 采用多格式统一解析流程 · 已确认', 'DEC-004 · 缺失字段不推测不补写 · 已确认'] },
+    sources: { title: '会议与资料', text: '原始资料和人工摘要继续按照当前权限规则管理。', rows: ['国际物流邮件智能分析系统PRD V0.1', 'CargoPlus邮件处理智能体第一阶段交付说明'] },
+    'ai-inbox': { title: 'AI待确认', text: 'AI只提出带证据的建议，负责人确认后才进入正式项目数据。', rows: ['需求候选 2项', '风险候选 1项', '任务候选 2项'] },
+  }[kind];
+  return <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center gap-2"><ExistingBadge /><h2 className="font-bold">{content.title}</h2></div><p className="mt-2 text-sm text-slate-500">{content.text}</p><div className="mt-4 space-y-2">{content.rows.map(row => <div key={row} className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm"><span>{row}</span>{kind === 'requirements' && onTrace && <button onClick={onTrace} className="text-xs font-semibold text-red-600">查看交付追溯</button>}</div>)}</div></section>;
+}
+
+function IntegratedAssetCenter({ page, ...props }: PageProps & { page: PrototypePage }) {
+  const canReview = props.role === 'admin';
+  const view = page === 'review' && canReview ? 'review' : page === 'reuse' ? 'reuse' : 'assets';
+  if (page === 'asset-detail') return <AssetDetailPage {...props} />;
+  return <div className="space-y-5"><div className="flex flex-wrap items-end justify-between gap-3"><div><div className="flex items-center gap-2"><h1 className="text-2xl font-bold">资产中心</h1><PlannedBadge /></div><p className="mt-1 text-sm text-slate-500">集中管理经过项目验证、可以被其他项目复用的团队能力。</p></div></div><div className="flex gap-2 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm"><FilterButton active={view === 'assets'} onClick={() => props.setPage('assets')}>正式资产</FilterButton>{canReview && <FilterButton active={view === 'review'} onClick={() => props.setPage('review')}>待审核 {props.candidates.filter(item => item.status === 'pending_review').length}</FilterButton>}<FilterButton active={false} onClick={() => props.notify('需要重新验证的资产会在正式资产列表中醒目标记')}>需要重新验证 1</FilterButton><FilterButton active={view === 'reuse'} onClick={() => props.setPage('reuse')}>新项目复用体验</FilterButton></div>{view === 'review' ? <ReviewPage {...props} /> : view === 'reuse' ? <ReusePage {...props} /> : <AssetsPage {...props} />}</div>;
+}
+
+function ExperienceGuide({ done, onToggle, onClose, onGo }: { done: number[]; onToggle: (step: number) => void; onClose: () => void; onGo: (target: PrototypePage) => void }) {
+  const steps: Array<{ title: string; purpose: string; target: PrototypePage }> = [
+    { title: '进入宜运项目', purpose: '确认新增能力仍在原项目空间中。', target: 'projects' },
+    { title: '查看现有需求台账', purpose: '理解交付版本关联的是哪些正式需求。', target: 'requirements' },
+    { title: '打开交付查看V1.0', purpose: '快速看清一版到底交付了什么。', target: 'delivery' },
+    { title: '查看交付追溯', purpose: '从需求追到代码、测试和客户反馈。', target: 'trace' },
+    { title: '创建V1.1草稿', purpose: '体验最小化的版本创建流程。', target: 'delivery' },
+    { title: '处理GitHub待关联', purpose: '确认无法自动归属的代码记录。', target: 'github' },
+    { title: '检查客户验收条件', purpose: '测试失败或资料缺失时不能误验收。', target: 'version-detail' },
+    { title: '完成项目复盘', purpose: '把经验和问题从项目中沉淀出来。', target: 'retrospective' },
+    { title: '提交资产候选', purpose: '负责人判断什么值得团队复用。', target: 'candidates' },
+    { title: '管理员审核资产', purpose: '避免未经验证的内容进入正式资产库。', target: 'review' },
+    { title: '在新项目中引用资产', purpose: '体验资产复用并记录实际效果。', target: 'reuse' },
+  ];
+  return <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/30"><button aria-label="关闭体验说明" className="flex-1" onClick={onClose} /><aside className="prototype-enter prototype-scrollbar h-full w-full max-w-md overflow-y-auto bg-white p-5 shadow-2xl"><div className="flex items-start justify-between"><div><p className="text-xs font-bold text-red-600">15分钟体验路线</p><h2 className="mt-1 text-xl font-bold">如何使用这个原型</h2><p className="mt-2 text-sm leading-6 text-slate-500">按顺序体验即可。完成后勾选，所有操作都只影响模拟数据。</p></div><button onClick={onClose} className="rounded-lg bg-slate-100 p-2"><X className="h-4 w-4" /></button></div><div className="mt-5 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-emerald-500 transition-all" style={{ width: `${done.length / steps.length * 100}%` }} /></div><p className="mt-2 text-xs text-slate-400">已完成 {done.length}/{steps.length}</p><div className="mt-5 space-y-3">{steps.map((step, index) => <div key={step.title} className={`rounded-xl border p-3 ${done.includes(index) ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200'}`}><div className="flex items-start gap-3"><button onClick={() => onToggle(index)} className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border ${done.includes(index) ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300'}`}>{done.includes(index) && <Check className="h-3 w-3" />}</button><div className="flex-1"><p className="text-sm font-semibold">{index + 1}. {step.title}</p><p className="mt-1 text-xs leading-5 text-slate-500">{step.purpose}</p></div><button onClick={() => onGo(step.target)} className="text-xs font-semibold text-red-600">前往</button></div></div>)}</div></aside></div>;
+}
+
+function ExistingBadge() { return <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-500">已有功能</span>; }
+function PlannedBadge() { return <span className="rounded-full bg-red-100 px-2 py-1 text-[10px] font-semibold text-red-600">新增规划</span>; }
+function MockBadge() { return <span className="rounded-full bg-violet-100 px-2 py-1 text-[10px] font-semibold text-violet-700">模拟数据</span>; }
+
 function OverviewPage({ versions, events, candidates, assets, setPage, openVersion }: PageProps) {
   const current = versions.find(item => item.status === 'accepted') ?? versions[0];
-  const journeySteps: Array<[string, string, typeof ListChecks, PrototypePage]> = [
-    ['需求', '4项已交付', ListChecks, 'trace'],
-    ['代码', '3条已关联', Code2, 'github'],
-    ['测试', '52项通过', TestTube2, 'version-detail'],
-    ['部署', '验收环境正常', Rocket, 'version-detail'],
-    ['验收', '客户已确认', BadgeCheck, 'retrospective'],
-    ['复盘', '已提炼5项候选', BookOpenCheck, 'candidates'],
-    ['资产', '3项正式资产', Boxes, 'assets'],
-    ['复用', '可推荐给新项目', Sparkles, 'reuse'],
-  ];
-  return <div className="space-y-6">
-    <PageHeading eyebrow="统一产品原型" title="从客户需求到团队资产，一条链路看清" description="这不是新的填表系统，而是把项目已经产生的需求、代码、测试、交付和经验自动组织起来。" />
-    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-      <Metric icon={PackageCheck} label="当前正式版本" value={current?.versionNo ?? '暂无'} detail={current?.name ?? ''} tone="red" />
-      <Metric icon={GitMerge} label="待关联代码记录" value={events.filter(item => item.status === 'unmatched').length} detail="需要人工确认归属" tone="blue" />
-      <Metric icon={ClipboardCheck} label="待审核资产" value={candidates.filter(item => item.status === 'pending_review').length} detail="管理员审核后进入资产库" tone="violet" />
-      <Metric icon={Boxes} label="团队正式资产" value={assets.length} detail="包含稳定、试用和待验证" tone="green" />
-    </div>
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4"><div><h2 className="font-bold">完整业务闭环</h2><p className="mt-1 text-xs text-slate-500">点击任意环节进入对应页面</p></div><span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">第一阶段交付已验收</span></div>
-      <div className="prototype-scrollbar overflow-x-auto p-5">
-        <div className="flex min-w-[980px] items-center gap-2">
-          {journeySteps.map(([title, detail, Icon, target], index, all) => <div key={title} className="contents">
-            <button onClick={() => target === 'version-detail' ? openVersion(current?.id ?? 'v10') : setPage(target)} className="group min-w-[104px] rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md">
-              <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600 group-hover:bg-red-50 group-hover:text-red-600"><Icon className="h-5 w-5" /></div><p className="font-semibold">{title}</p><p className="mt-1 text-[11px] text-slate-500">{detail}</p>
-            </button>
-            {index < all.length - 1 && <ArrowRight className="h-4 w-4 shrink-0 text-slate-300" />}
-          </div>)}
-        </div>
-      </div>
-    </section>
-    <div className="grid gap-5 xl:grid-cols-[1.25fr_.75fr]">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between"><div><h2 className="font-bold">最新交付</h2><p className="mt-1 text-xs text-slate-500">本版交付内容和完整性一览</p></div><button onClick={() => openVersion(current?.id ?? 'v10')} className="text-sm font-medium text-red-600">查看详情 →</button></div>
-        {current && <div className="mt-5 rounded-2xl bg-slate-950 p-5 text-white"><div className="flex items-start justify-between"><div><p className="text-xs text-slate-400">{current.versionNo}</p><h3 className="mt-1 text-xl font-bold">{current.name}</h3></div><StatusPill status={current.status} /></div><p className="mt-4 max-w-3xl text-sm leading-6 text-slate-300">{current.scope}</p><div className="mt-5 grid grid-cols-4 gap-3 text-center"><MiniStat value={current.requirements.length} label="关联需求" /><MiniStat value={current.artifacts.length} label="交付物" /><MiniStat value={current.tests.reduce((sum, item) => sum + item.passed, 0)} label="通过测试" /><MiniStat value={current.knownIssues.length} label="已知问题" /></div></div>}
-      </section>
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-bold">现在最需要关注</h2><div className="mt-4 space-y-3"><AttentionItem tone="amber" title="3条代码记录待确认" text="无法自动判断属于哪个需求或版本。" action="去处理" onClick={() => setPage('github')} /><AttentionItem tone="violet" title="2项资产等待审核" text="审核后才能供其他项目正式复用。" action="去审核" onClick={() => setPage('review')} /><AttentionItem tone="blue" title="1项资产需要重新验证" text="最近验证已超过90天，默认不再优先推荐。" action="查看" onClick={() => setPage('assets')} /></div></section>
+  return <div className="space-y-4"><div className="flex items-center gap-2"><ExistingBadge /><p className="text-xs text-slate-500">概览保留现有信息结构，只增加少量交付与复用提示。</p></div>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Metric icon={ListChecks} label="项目任务" value="6" detail="共9项" tone="blue" /><Metric icon={CheckCircle2} label="行动事项" value="3" detail="共7项" tone="green" /><Metric icon={Clock3} label="待完成里程碑" value="1" detail="共3个" tone="amber" /><Metric icon={ShieldCheck} label="风险等级" value="中" detail="资料修订 18" tone="red" /></div>
+    <div className="grid gap-4 lg:grid-cols-[2fr_1fr]"><div className="space-y-4"><Section title="项目目标" icon={FolderKanban}><p className="text-sm leading-7 text-slate-700">解决国际物流邮件及附件人工处理效率低、易出错的问题；支持从PDF、图片、Excel和Word中提取约定信息，以JSON结构返回，原文没有的信息保持为空。</p></Section><Section title="当前项目记忆状态" icon={Bot}><div className="space-y-2 text-sm text-slate-600"><p>当前修订号：18</p><p>摘要状态：已更新</p><p className="rounded-lg bg-blue-50 p-3 text-blue-700">AI只会生成待确认建议；未经负责人确认，不会修改需求、决策、任务或项目状态。</p></div></Section>
+      <section className="rounded-2xl border border-red-100 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-center justify-between gap-3"><div><div className="flex items-center gap-2"><PlannedBadge /><h2 className="font-bold">最新交付</h2></div><p className="mt-1 text-xs text-slate-500">在概览中补充最重要的交付状态，不替代原有内容。</p></div><button onClick={() => openVersion(current?.id ?? 'v10')} className="text-sm font-semibold text-red-600">查看{current?.versionNo}详情 →</button></div>{current && <div className="mt-4 flex flex-wrap items-center gap-4 rounded-xl bg-slate-950 p-4 text-white"><div className="flex-1"><p className="text-xs text-slate-400">{current.versionNo}</p><p className="mt-1 font-bold">{current.name}</p></div><StatusPill status={current.status} /><div className="text-right text-xs text-slate-300">{current.tests.reduce((sum, item) => sum + item.passed, 0)}项测试通过<br />{current.requirements.length}项需求已关联</div></div>}</section>
+      <section className="rounded-2xl border border-violet-100 bg-white p-5 shadow-sm"><div className="flex items-center gap-2"><PlannedBadge /><h2 className="font-bold">可复用资产推荐</h2></div><p className="mt-2 text-sm text-slate-500">项目概览只显示与当前项目最相关的少量资产。</p><div className="mt-4 grid gap-3 sm:grid-cols-2">{assets.slice(0, 2).map(asset => <button key={asset.id} onClick={() => setPage('assets')} className="rounded-xl bg-violet-50 p-3 text-left"><p className="text-sm font-semibold text-violet-900">{asset.name}</p><p className="mt-1 text-xs text-violet-600">{asset.version} · 使用{asset.usages.length}次</p></button>)}</div></section></div>
+      <div className="space-y-4"><Section title="项目成员" icon={Users}><div className="space-y-3">{[['陈家韵', '负责人 · FDE'], ['刘明', '开发'], ['王琪', '审核人']].map(([name, role]) => <div key={name} className="flex items-center justify-between rounded-lg bg-slate-50 p-3"><p className="text-sm font-medium">{name}</p><p className="text-xs text-slate-500">{role}</p></div>)}</div></Section><Section title="需要关注" icon={AlertTriangle}><div className="space-y-3"><AttentionItem tone="amber" title={`${events.filter(item => item.status === 'unmatched').length}条代码记录待确认`} text="在交付标签内处理" action="去交付" onClick={() => setPage('delivery')} /><AttentionItem tone="violet" title={`${candidates.filter(item => item.status === 'pending_review').length}项资产等待审核`} text="管理员在资产中心处理" action="查看" onClick={() => setPage('assets')} /></div></Section></div>
     </div>
   </div>;
 }
@@ -491,21 +524,21 @@ function ReviewPage({ role, candidates, approveCandidate }: PageProps) {
   </div>;
 }
 
-function AssetDetailPage({ selectedAsset: asset, setPage, setModal }: PageProps) {
+function AssetDetailPage({ selectedAsset: asset, setPage, setModal, role }: PageProps) {
   if (!asset) return null;
   return <div className="space-y-6"><button onClick={() => setPage('assets')} className="flex items-center gap-2 text-sm text-slate-500 hover:text-slate-900"><ArrowLeft className="h-4 w-4" />返回资产中心</button>
-    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-5"><div className="max-w-3xl"><div className="flex items-center gap-2"><span className="text-xs font-semibold text-slate-400">{asset.code}</span><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${assetStatusLabels[asset.status].tone}`}>{assetStatusLabels[asset.status].label}</span></div><h1 className="mt-3 text-2xl font-black">{asset.name}</h1><p className="mt-3 text-sm leading-7 text-slate-600">{asset.description}</p></div><button onClick={() => setModal('reuse-asset')} className="flex items-center gap-2 rounded-xl bg-[#ed1c24] px-5 py-3 text-sm font-semibold text-white shadow-sm"><Rocket className="h-4 w-4" />引用到新项目</button></div><div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><DetailMetric label="当前版本" value={asset.version} /><DetailMetric label="成熟度" value={`${asset.maturity}%`} /><DetailMetric label="历史使用" value={`${asset.usages.length}个项目`} /><DetailMetric label="最近验证" value={asset.lastValidatedAt} /></div></section>
+    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-5"><div className="max-w-3xl"><div className="flex items-center gap-2"><span className="text-xs font-semibold text-slate-400">{asset.code}</span><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${assetStatusLabels[asset.status].tone}`}>{assetStatusLabels[asset.status].label}</span></div><h1 className="mt-3 text-2xl font-black">{asset.name}</h1><p className="mt-3 text-sm leading-7 text-slate-600">{asset.description}</p></div>{roleCanEdit(role) && <button onClick={() => setModal('reuse-asset')} className="flex items-center gap-2 rounded-xl bg-[#ed1c24] px-5 py-3 text-sm font-semibold text-white shadow-sm"><Rocket className="h-4 w-4" />引用到新项目</button>}</div><div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><DetailMetric label="当前版本" value={asset.version} /><DetailMetric label="成熟度" value={`${asset.maturity}%`} /><DetailMetric label="历史使用" value={`${asset.usages.length}个项目`} /><DetailMetric label="最近验证" value={asset.lastValidatedAt} /></div></section>
     <div className="grid gap-5 xl:grid-cols-[1.2fr_.8fr]"><div className="space-y-5"><Section title="适用边界" icon={ShieldCheck}><div className="grid gap-3 md:grid-cols-2"><InfoBlock label="适用场景" value={asset.appliesTo} highlight /><InfoBlock label="不适用条件" value={asset.notFor} /></div></Section><Section title="版本历史" icon={History}><div className="space-y-3">{asset.versions.map(version => <div key={version.version} className="flex gap-4 rounded-xl border border-slate-100 p-4"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">{version.version.split('.')[0]}</div><div><p className="text-sm font-semibold">版本 {version.version}</p><p className="mt-1 text-xs text-slate-400">{version.publishedAt}</p><p className="mt-2 text-sm text-slate-600">{version.note}</p></div></div>)}</div></Section><Section title="使用项目与实际效果" icon={Rocket}><div className="space-y-3">{asset.usages.map((usage, index) => <div key={`${usage.project}-${index}`} className="rounded-xl bg-slate-50 p-4"><div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold">{usage.project}</p><span className="text-xs text-slate-400">{usage.usedAt}</span></div><p className="mt-2 text-xs text-slate-500">使用版本 {usage.version}</p><p className="mt-2 text-sm text-emerald-700">{usage.result}</p></div>)}</div></Section></div>
       <aside className="space-y-5"><Section title="负责人和熟悉人员" icon={Users}><div className="rounded-xl bg-red-50 p-4"><p className="text-xs text-red-500">正式维护人</p><p className="mt-1 font-bold text-red-900">{asset.maintainer}</p></div><div className="mt-4 flex flex-wrap gap-2">{asset.familiarPeople.map(person => <span key={person} className="rounded-full bg-slate-100 px-3 py-1.5 text-xs text-slate-700">{person}</span>)}</div></Section><Section title="来源追溯" icon={Link2}><p className="text-sm font-semibold">Cargoplus宜运邮件处理智能体系统</p><p className="mt-1 text-xs text-slate-400">来源版本 V1.0 · 第一阶段交付版</p><button onClick={() => setPage('trace')} className="mt-4 text-xs font-semibold text-red-600">查看项目证据链 →</button></Section></aside>
     </div>
   </div>;
 }
 
-function ReusePage({ assets, selectedAsset, openAsset, setModal }: PageProps) {
+function ReusePage({ assets, selectedAsset, openAsset, setModal, role }: PageProps) {
   const recommended = assets.filter(item => item.status === 'stable' || item.status === 'trial');
   return <div className="space-y-6"><PageHeading eyebrow="新项目复用推荐" title="华南供应链单据自动化" description="根据项目目标和资料类型，优先推荐近期验证、已有成功使用记录的团队资产。" />
     <section className="rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50 to-violet-50 p-5"><div className="flex gap-4"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-blue-600 shadow-sm"><Sparkles className="h-5 w-5" /></div><div><h2 className="font-bold text-slate-900">系统找到了 {recommended.length} 项高匹配资产</h2><p className="mt-1 text-sm leading-6 text-slate-600">项目同样需要处理PDF、Excel和图片，并要求结构化输出；优先复用宜运项目已经验证的解析与校验能力。</p></div></div></section>
-    <div className="grid gap-5 xl:grid-cols-[1fr_340px]"><div className="space-y-4">{recommended.map((asset, index) => <section key={asset.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex gap-4"><div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><AssetIcon type={asset.type} /></div><div><div className="flex items-center gap-2"><span className="text-[11px] font-semibold text-emerald-700">匹配度 {index === 0 ? '94%' : '87%'}</span><span className={`rounded-full px-2 py-0.5 text-[10px] ${assetStatusLabels[asset.status].tone}`}>{assetStatusLabels[asset.status].label}</span></div><h2 className="mt-1 text-lg font-bold">{asset.name}</h2><p className="mt-1 text-xs text-slate-400">{asset.version} · 最近验证 {asset.lastValidatedAt}</p></div></div><button onClick={() => { openAsset(asset.id); setModal('reuse-asset'); }} className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white">引用此资产</button></div><p className="mt-4 text-sm leading-6 text-slate-600">{asset.description}</p><div className="mt-4 flex flex-wrap gap-2"><span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs text-slate-600">已用于{asset.usages.length}个项目</span><span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs text-slate-600">维护人 {asset.maintainer}</span><span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs text-slate-600">成熟度 {asset.maturity}%</span></div></section>)}</div><aside><section className="sticky top-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-bold">引用后会记录什么</h2><div className="mt-4 space-y-4">{['采用的资产版本', '本项目使用目的', '是否进行定制修改', '实际使用效果', '遇到的问题和改进建议'].map((item, index) => <div key={item} className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold text-slate-500">{index + 1}</span><p className="text-sm text-slate-600">{item}</p></div>)}</div><p className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-800">这些反馈会回到资产详情，帮助团队判断它是否真正稳定、是否需要升级。</p>{selectedAsset && <button onClick={() => openAsset(selectedAsset.id)} className="mt-4 w-full text-xs font-semibold text-red-600">查看当前选中资产</button>}</section></aside></div>
+    <div className="grid gap-5 xl:grid-cols-[1fr_340px]"><div className="space-y-4">{recommended.map((asset, index) => <section key={asset.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex gap-4"><div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><AssetIcon type={asset.type} /></div><div><div className="flex items-center gap-2"><span className="text-[11px] font-semibold text-emerald-700">匹配度 {index === 0 ? '94%' : '87%'}</span><span className={`rounded-full px-2 py-0.5 text-[10px] ${assetStatusLabels[asset.status].tone}`}>{assetStatusLabels[asset.status].label}</span></div><h2 className="mt-1 text-lg font-bold">{asset.name}</h2><p className="mt-1 text-xs text-slate-400">{asset.version} · 最近验证 {asset.lastValidatedAt}</p></div></div>{roleCanEdit(role) && <button onClick={() => { openAsset(asset.id); setModal('reuse-asset'); }} className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white">引用此资产</button>}</div><p className="mt-4 text-sm leading-6 text-slate-600">{asset.description}</p><div className="mt-4 flex flex-wrap gap-2"><span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs text-slate-600">已用于{asset.usages.length}个项目</span><span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs text-slate-600">维护人 {asset.maintainer}</span><span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs text-slate-600">成熟度 {asset.maturity}%</span></div></section>)}</div><aside><section className="sticky top-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-bold">引用后会记录什么</h2><div className="mt-4 space-y-4">{['采用的资产版本', '本项目使用目的', '是否进行定制修改', '实际使用效果', '遇到的问题和改进建议'].map((item, index) => <div key={item} className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold text-slate-500">{index + 1}</span><p className="text-sm text-slate-600">{item}</p></div>)}</div><p className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-800">这些反馈会回到资产详情，帮助团队判断它是否真正稳定、是否需要升级。</p>{selectedAsset && <button onClick={() => openAsset(selectedAsset.id)} className="mt-4 w-full text-xs font-semibold text-red-600">查看当前选中资产</button>}</section></aside></div>
   </div>;
 }
 
@@ -553,7 +586,6 @@ function CandidateStatus({ status }: { status: AssetCandidate['status'] }) {
 function PrimaryButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) { return <button onClick={onClick} className="flex items-center gap-2 rounded-xl bg-[#ed1c24] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#d9151d]">{children}</button>; }
 function SecondaryDarkButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) { return <button onClick={onClick} className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">{children}</button>; }
 function FilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button onClick={onClick} className={`rounded-xl px-4 py-2 text-sm font-medium ${active ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-600'}`}>{children}</button>; }
-function MiniStat({ value, label }: { value: string | number; label: string }) { return <div className="rounded-xl bg-white/5 px-2 py-3"><p className="font-bold">{value}</p><p className="mt-1 text-[10px] text-slate-400">{label}</p></div>; }
 function DetailMetric({ label, value }: { label: string; value: string }) { return <div className="p-4"><p className="text-xs text-slate-400">{label}</p><p className="mt-1 truncate text-sm font-semibold text-slate-800">{value}</p></div>; }
 function InfoBlock({ label, value, highlight = false }: { label: string; value: string; highlight?: boolean }) { return <div className={`rounded-xl p-3 ${highlight ? 'bg-emerald-50' : 'bg-slate-50'}`}><p className={`text-[11px] ${highlight ? 'text-emerald-600' : 'text-slate-400'}`}>{label}</p><p className={`mt-1 text-sm leading-6 ${highlight ? 'text-emerald-900' : 'text-slate-700'}`}>{value}</p></div>; }
 function EmptyCompact({ text }: { text: string }) { return <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-400">{text}</div>; }

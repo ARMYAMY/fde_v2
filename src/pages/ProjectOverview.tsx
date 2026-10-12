@@ -22,7 +22,8 @@ import { trpc } from '@/providers/trpc';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { ProjectTabsBar, type ProjectTabItem } from '@/components/project/ProjectTabsBar';
 import { ProjectMemoryPanel } from '@/components/project/ProjectMemoryPanel';
 import { ProjectPlanPanel } from '@/components/project/ProjectPlanPanel';
 import { ProjectRequirementsTable } from '@/components/project/ProjectRequirementsTable';
@@ -124,6 +125,17 @@ export default function ProjectOverview() {
   }
 
   const { project, counts, abilities } = data;
+  const projectTabs: ProjectTabItem[] = [
+    { value: 'overview', label: '概览' },
+    ...(featureFlags.data?.projectPlan ? [{ value: 'plan', label: '项目计划', icon: ListTree }] : []),
+    ...(featureFlags.data?.projectMemoryWrite ? [
+      { value: 'timeline', label: '项目进展', icon: Clock3 },
+      { value: 'requirements', label: '需求', icon: ClipboardList },
+      { value: 'decisions', label: '决策', icon: Gavel },
+      { value: 'sources', label: '会议与资料', icon: FileArchive },
+    ] : []),
+    ...(featureFlags.data?.projectMemoryAiAvailable && abilities.canManage ? [{ value: 'ai-inbox', label: '待确认', icon: Bot, accent: 'violet' as const }] : []),
+  ];
   const openSettings = () => {
     setEdit({
       name: project.name,
@@ -158,15 +170,7 @@ export default function ProjectOverview() {
         next.delete('id');
         setSearchParams(next);
       }} className="gap-4">
-        <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm sm:w-fit">
-          <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="overview">概览</TabsTrigger>
-          {featureFlags.data?.projectPlan && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="plan"><ListTree className="h-4 w-4" />项目计划</TabsTrigger>}
-          {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="timeline"><Clock3 className="h-4 w-4" />项目进展</TabsTrigger>}
-          {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="requirements"><ClipboardList className="h-4 w-4" />需求</TabsTrigger>}
-          {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="decisions"><Gavel className="h-4 w-4" />决策</TabsTrigger>}
-          {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="sources"><FileArchive className="h-4 w-4" />会议与资料</TabsTrigger>}
-          {featureFlags.data?.projectMemoryAiAvailable && abilities.canManage && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-violet-50 data-[state=active]:text-violet-700" value="ai-inbox"><Bot className="h-4 w-4" />待确认</TabsTrigger>}
-        </TabsList>
+        <ProjectTabsBar items={projectTabs} />
         <TabsContent value="overview" className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Metric title="项目任务" value={counts.projectTasks.open} detail={`共 ${counts.projectTasks.total} 项`} icon={ListTree} />

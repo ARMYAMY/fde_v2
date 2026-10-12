@@ -1,7 +1,15 @@
 export type DemoRole = 'admin' | 'owner' | 'member' | 'viewer';
 
 export type PrototypePage =
+  | 'dashboard'
+  | 'projects'
   | 'overview'
+  | 'plan'
+  | 'timeline'
+  | 'requirements'
+  | 'decisions'
+  | 'sources'
+  | 'ai-inbox'
   | 'delivery'
   | 'version-detail'
   | 'github'
