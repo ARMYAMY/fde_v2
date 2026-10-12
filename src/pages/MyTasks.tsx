@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { AlertCircle, CalendarDays, CheckCircle2, Clock3, ListChecks } from 'lucide-react';
+import { AlertCircle, CalendarDays, CheckCircle2, Clock3, FolderKanban, ListChecks } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent } from '@/components/ui/card';
 
@@ -32,6 +32,7 @@ export default function MyTasks() {
   const [tab, setTab] = useState<TaskTab>('open');
   const [error, setError] = useState('');
   const utils = trpc.useUtils();
+  const featureFlags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
   const input =
     tab === 'assigned_by_me'
       ? { filter: 'assigned_by_me' as const }
@@ -40,27 +41,59 @@ export default function MyTasks() {
     refetchOnWindowFocus: true,
   });
   const statsQuery = trpc.actionItem.myStats.useQuery();
+  const projectTaskInput = tab === 'assigned_by_me'
+    ? { assignedByMe: true }
+    : { statuses: tab === 'open' ? ['not_started' as const] : tab === 'in_progress' ? ['in_progress' as const, 'blocked' as const] : ['done' as const], assignedByMe: false };
+  const projectTasksQuery = trpc.projectPlan.myTasks.useQuery(projectTaskInput, { enabled: featureFlags.data?.projectPlan === true, refetchOnWindowFocus: true });
+  const activeProjectTasksQuery = trpc.projectPlan.myTasks.useQuery(
+    { statuses: ['not_started', 'in_progress', 'blocked'], assignedByMe: false },
+    { enabled: featureFlags.data?.projectPlan === true, refetchOnWindowFocus: true },
+  );
   const statusMutation = trpc.actionItem.updateStatus.useMutation({
     onSuccess: async () => {
       setError('');
       await Promise.all([
         utils.actionItem.listMyTasks.invalidate(),
         utils.actionItem.myStats.invalidate(),
+        utils.projectPlan.myTasks.invalidate(),
+      ]);
+    },
+    onError: (err) => setError(err.message),
+  });
+  const projectStatusMutation = trpc.projectPlan.changeTaskStatus.useMutation({
+    onSuccess: async () => {
+      setError('');
+      await Promise.all([
+        utils.projectPlan.myTasks.invalidate(),
+        utils.projectPlan.list.invalidate(),
+        utils.projectMemory.progressTimeline.invalidate(),
       ]);
     },
     onError: (err) => setError(err.message),
   });
 
-  const stats = statsQuery.data ?? {
+  const legacyStats = statsQuery.data ?? {
     totalOpen: 0,
     overdueCount: 0,
     dueTodayCount: 0,
     highPriorityCount: 0,
   };
+  const activeProjectTasks = activeProjectTasksQuery.data ?? [];
+  const today = new Date().toLocaleDateString('en-CA');
+  const stats = {
+    totalOpen: legacyStats.totalOpen + activeProjectTasks.length,
+    overdueCount: legacyStats.overdueCount + activeProjectTasks.filter(item => item.overdue).length,
+    dueTodayCount: legacyStats.dueTodayCount + activeProjectTasks.filter(item => item.plannedEndDate === today).length,
+    highPriorityCount: legacyStats.highPriorityCount + activeProjectTasks.filter(item => item.priority === 'high').length,
+  };
   const tasks = tasksQuery.data ?? [];
+  const projectTasks = projectTasksQuery.data ?? [];
 
   const changeStatus = (task: (typeof tasks)[number], status: 'in_progress' | 'done' | 'open') => {
     statusMutation.mutate({ itemId: task.id, status, expectedVersion: task.version });
+  };
+  const changeProjectStatus = (task: (typeof projectTasks)[number], status: 'not_started' | 'in_progress' | 'done') => {
+    projectStatusMutation.mutate({ taskId: task.id, status, expectedVersion: task.version, expectedProjectVersion: task.projectVersion });
   };
 
   return (
@@ -102,9 +135,9 @@ export default function MyTasks() {
         </div>
       )}
 
-      {tasksQuery.isLoading ? (
+      {tasksQuery.isLoading || (featureFlags.data?.projectPlan && projectTasksQuery.isLoading) ? (
         <div className="text-sm text-slate-500 py-10 text-center">正在加载任务…</div>
-      ) : tasks.length === 0 ? (
+      ) : tasks.length === 0 && projectTasks.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center text-sm text-slate-500">
             当前页签没有任务。
@@ -112,6 +145,27 @@ export default function MyTasks() {
         </Card>
       ) : (
         <div className="space-y-3">
+          {projectTasks.map((task) => {
+            const priority = PRIORITY_LABELS[task.priority] ?? PRIORITY_LABELS.normal;
+            return <Card key={`project-${task.id}`} className={task.overdue ? 'border-red-200' : 'border-blue-200'}>
+              <CardContent className="p-4">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link to={`/projects/${task.projectId}?tab=plan`} className="inline-flex items-center gap-1 text-sm font-medium text-blue-700 hover:underline"><FolderKanban className="h-3.5 w-3.5" />{task.projectName}</Link>
+                      <span className={`rounded-full px-2 py-0.5 text-xs ${priority.className}`}>{priority.label}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs ${task.status === 'blocked' ? 'bg-red-50 text-red-700' : task.status === 'done' ? 'bg-emerald-50 text-emerald-700' : task.status === 'in_progress' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'}`}>{task.status === 'not_started' ? '待处理' : task.status === 'in_progress' ? '进行中' : task.status === 'blocked' ? '已阻塞' : task.status === 'done' ? '已完成' : task.status}</span>
+                    </div>
+                    <p className="text-sm font-medium leading-relaxed text-slate-800">{task.title}</p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500"><span>客户：{task.customerName}</span>{task.plannedEndDate && <span className={task.overdue ? 'font-medium text-red-600' : ''}>截止：{task.plannedEndDate}{task.overdue ? '（已逾期）' : ''}</span>}<span>来源：项目计划</span></div>
+                    {task.blockerNote && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">阻塞：{task.blockerNote}</p>}
+                  </div>
+                  {task.status !== 'done' && task.status !== 'cancelled' && <div className="flex flex-shrink-0 gap-2">{task.status === 'not_started' && <button onClick={() => changeProjectStatus(task, 'in_progress')} disabled={projectStatusMutation.isPending} className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs text-blue-700 hover:bg-blue-50 disabled:opacity-50">开始处理</button>}<button onClick={() => changeProjectStatus(task, 'done')} disabled={projectStatusMutation.isPending} className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-3 py-1.5 text-xs text-white hover:bg-green-700 disabled:opacity-50"><CheckCircle2 className="h-3.5 w-3.5" />完成</button></div>}
+                  {task.status === 'done' && tab !== 'assigned_by_me' && <button onClick={() => changeProjectStatus(task, 'not_started')} disabled={projectStatusMutation.isPending} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50">重新打开</button>}
+                </div>
+              </CardContent>
+            </Card>;
+          })}
           {tasks.map((task) => {
             const priority = PRIORITY_LABELS[task.priority] ?? PRIORITY_LABELS.normal;
             const isOverdue = task.overdueDays != null;

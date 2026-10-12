@@ -5,7 +5,11 @@ import {
   Archive,
   BriefcaseBusiness,
   CheckCircle2,
+  ClipboardList,
   Clock3,
+  FileArchive,
+  Gavel,
+  ListTree,
   Loader2,
   PauseCircle,
   Settings,
@@ -19,6 +23,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ProjectMemoryPanel } from '@/components/project/ProjectMemoryPanel';
+import { ProjectPlanPanel } from '@/components/project/ProjectPlanPanel';
+import { ProjectRequirementsTable } from '@/components/project/ProjectRequirementsTable';
 import {
   Sheet,
   SheetContent,
@@ -98,9 +104,11 @@ export default function ProjectOverview() {
   const mutationError = updateProject.error || convertProject.error || changeStatus.error || archiveProject.error || addMember.error || updateMember.error || removeMember.error;
   const busy = updateProject.isPending || convertProject.isPending || changeStatus.isPending || archiveProject.isPending || addMember.isPending || updateMember.isPending || removeMember.isPending;
   const requestedTab = searchParams.get('tab');
-  const activeTab = ['overview', 'timeline', 'facts', 'sources'].includes(requestedTab ?? '') ? requestedTab! : 'overview';
+  const normalizedTab = requestedTab === 'facts' ? 'requirements' : requestedTab;
+  const activeTab = ['overview', 'plan', 'timeline', 'requirements', 'decisions', 'sources'].includes(normalizedTab ?? '') ? normalizedTab! : 'overview';
   const focusType = searchParams.get('type');
   const focusId = Number(searchParams.get('id')) || null;
+  const focusRequirementId = Number(searchParams.get('requirement')) || null;
 
   if (overview.isLoading) {
     return <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>;
@@ -146,17 +154,19 @@ export default function ProjectOverview() {
         next.delete('id');
         setSearchParams(next);
       }} className="gap-4">
-        <TabsList className="h-auto w-full justify-start overflow-x-auto bg-slate-100 p-1 sm:w-fit">
-          <TabsTrigger value="overview">概览</TabsTrigger>
-          {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="timeline">项目进展</TabsTrigger>}
-          {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="facts">需求与决策</TabsTrigger>}
-          {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="sources">会议与资料</TabsTrigger>}
+        <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm sm:w-fit">
+          <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="overview">概览</TabsTrigger>
+          {featureFlags.data?.projectPlan && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="plan"><ListTree className="h-4 w-4" />项目计划</TabsTrigger>}
+          {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="timeline"><Clock3 className="h-4 w-4" />项目进展</TabsTrigger>}
+          {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="requirements"><ClipboardList className="h-4 w-4" />需求</TabsTrigger>}
+          {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="decisions"><Gavel className="h-4 w-4" />决策</TabsTrigger>}
+          {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="sources"><FileArchive className="h-4 w-4" />会议与资料</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview" className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Metric title="待办事项" value={counts.actionItems.open} detail={`共 ${counts.actionItems.total} 项`} icon={CheckCircle2} />
+        <Metric title="项目任务" value={counts.projectTasks.open} detail={`共 ${counts.projectTasks.total} 项`} icon={ListTree} />
+        <Metric title="行动事项" value={counts.actionItems.open} detail={`共 ${counts.actionItems.total} 项`} icon={CheckCircle2} />
         <Metric title="待完成里程碑" value={counts.milestones.upcoming} detail={`共 ${counts.milestones.total} 个`} icon={Clock3} />
-        <Metric title="周进展记录" value={counts.weeklyProgress} detail="已关联到本项目" icon={BriefcaseBusiness} />
         <Metric title="风险等级" value={project.riskLevel === 'high' ? '高' : project.riskLevel === 'medium' ? '中' : '低'} detail={`资料修订 ${project.memoryRevision}`} icon={ShieldAlert} />
       </div>
 
@@ -169,8 +179,10 @@ export default function ProjectOverview() {
         <Card className="h-fit"><CardHeader><CardTitle className="flex items-center gap-2 text-base"><Users className="h-4 w-4" />项目成员</CardTitle></CardHeader><CardContent className="space-y-3">{data.members.map(member => <div key={member.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-3"><div><p className="text-sm font-medium text-slate-800">{member.displayName || member.username}</p><p className="text-xs text-slate-500">{member.userId === project.ownerUserId ? '负责人 · ' : ''}{roleText[member.role] ?? member.role}</p></div>{member.canViewConfidential === 1 && <span className="text-[10px] text-purple-600">可看机密</span>}</div>)}</CardContent></Card>
       </div>
         </TabsContent>
+        {featureFlags.data?.projectPlan && <TabsContent value="plan"><ProjectPlanPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} focusRequirementId={focusRequirementId} onChanged={refresh} /></TabsContent>}
         {featureFlags.data?.projectMemoryWrite && <TabsContent value="timeline"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="timeline" timelineDigestEnabled={featureFlags.data?.projectTimelineDigest} onChanged={refresh} /></TabsContent>}
-        {featureFlags.data?.projectMemoryWrite && <TabsContent value="facts"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="facts" focusType={focusType} focusId={focusId} onChanged={refresh} /></TabsContent>}
+        {featureFlags.data?.projectMemoryWrite && <TabsContent value="requirements"><ProjectRequirementsTable projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} projectPlanEnabled={!!featureFlags.data?.projectPlan} members={data.members} focusId={focusType === 'requirement' ? focusId : null} onChanged={refresh} /></TabsContent>}
+        {featureFlags.data?.projectMemoryWrite && <TabsContent value="decisions"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="facts" focusType="decision" focusId={focusType === 'decision' ? focusId : null} onChanged={refresh} /></TabsContent>}
         {featureFlags.data?.projectMemoryWrite && <TabsContent value="sources"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="sources" focusType={focusType} focusId={focusId} onChanged={refresh} /></TabsContent>}
       </Tabs>
 
