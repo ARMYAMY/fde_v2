@@ -125,7 +125,17 @@ export async function handleCandidateExtractJob(payload: Record<string, unknown>
     await progress(20, "整理证据文本");
     const evidencePack = [...latest.values()].map(({ source, extraction }) => `\n=== SOURCE ${source.id}: ${source.title} ===\n${(extraction.contentText ?? "").slice(0, 100_000)}`).join("\n").slice(0, 240_000);
     const output = await chatJson([
-      { role: "system", content: `你是项目资料提取助手。只依据给定资料提取 requirement、decision、action_item、risk、stakeholder 五类候选。每条必须逐字引用资料中真实存在的 evidenceQuote，并提供对应 sourceDocumentId 与位置。讨论中的设想不能当作已确认决策。没有证据就不要输出。输出严格JSON：{candidates:[...]}` },
+      { role: "system", content: `你是项目资料提取助手。只依据给定资料提取候选。每条必须逐字引用资料中真实存在的 evidenceQuote，并使用标题中 SOURCE 后的数字作为 sourceDocumentId。讨论中的设想不能当作已确认决策；没有证据就不要输出。
+
+只输出以下严格JSON结构：
+{"candidates":[
+  {"type":"requirement","version":1,"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","customerStatement":null,"businessValue":null,"priority":"high|medium|low"},
+  {"type":"decision","version":1,"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","problem":null,"finalChoice":null,"rationale":null,"options":[{"title":"...","pros":null,"cons":null,"rejectionReason":null}]},
+  {"type":"action_item","version":1,"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","description":null,"suggestedOwnerName":null,"dueDate":null,"priority":"high|medium|low"},
+  {"type":"risk","version":1,"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"description":"...","impact":null,"likelihood":"high|medium|low","mitigation":null},
+  {"type":"stakeholder","version":1,"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"name":"...","title":null,"projectRole":null,"concerns":null,"influence":"high|medium|low","attitude":"supportive|neutral|opposed|unknown"}
+]}
+evidenceLocator会由系统依据原文重新计算，你仍需输出合法结构。日期必须是YYYY-MM-DD或null。` },
       { role: "user", content: evidencePack },
     ], ProjectAiOutputSchema, { temperature: 0.1, maxTokens: 12000, maxAttempts: 2 });
     await progress(75, "校验证据位置");
