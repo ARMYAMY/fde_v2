@@ -29,7 +29,13 @@ export function rebuildProjectMemorySearch(projectId: number) {
 
 export function searchProjectMemory(projectId: number, query: string, limit: number, canReadRaw: boolean) {
   const db = getSqliteClient(); const rawFilter = canReadRaw ? "" : " AND c.raw_only=0";
-  const pattern = `%${query.trim().toLowerCase()}%`;
+  const normalized = query.trim();
+  if ([...normalized].length >= 3) {
+    const match = `"${normalized.replace(/"/g, '""')}"`;
+    const rows = db.prepare(`SELECT c.id,c.source_type sourceType,c.source_id sourceId,c.title,substr(c.content,1,500) excerpt,c.raw_only rawOnly FROM project_memory_search_fts JOIN project_memory_search_chunks c ON c.id=project_memory_search_fts.rowid WHERE project_memory_search_fts MATCH ? AND c.project_id=?${rawFilter} ORDER BY bm25(project_memory_search_fts,4.0,1.0) LIMIT ?`).all(match, projectId, limit);
+    if (rows.length) return rows;
+  }
+  const pattern = `%${normalized.toLowerCase()}%`;
   return db.prepare(`SELECT c.id,c.source_type sourceType,c.source_id sourceId,c.title,substr(c.content,1,500) excerpt,c.raw_only rawOnly FROM project_memory_search_chunks c WHERE c.project_id=?${rawFilter} AND (lower(c.title) LIKE ? OR lower(c.content) LIKE ?) ORDER BY c.updated_at DESC,c.id DESC LIMIT ?`).all(projectId, pattern, pattern, limit);
 }
 
