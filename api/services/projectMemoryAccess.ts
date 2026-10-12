@@ -26,6 +26,10 @@ export function writeMemoryChange(tx: AppTransaction, input: {
   entityId: number;
   action: string;
   eventType: string;
+  actionType?: string;
+  importance?: "key" | "normal" | "detail";
+  batchKey?: string | null;
+  metadata?: Record<string, unknown> | null;
   title: string;
   summary?: string | null;
   occurredAt?: Date;
@@ -60,6 +64,10 @@ export function writeMemoryChange(tx: AppTransaction, input: {
     occurredAt: input.occurredAt ?? new Date(),
     targetType: input.entityType,
     targetId: input.entityId,
+    actionType: input.actionType ?? input.action,
+    importance: input.importance ?? inferImportance(input.action),
+    batchKey: input.batchKey ?? null,
+    metadataJson: input.metadata ?? null,
     uniqueKey: input.uniqueKey,
     createdBy: input.actorId,
   }).onConflictDoNothing().run();
@@ -74,8 +82,18 @@ export function writeMemoryChange(tx: AppTransaction, input: {
   return nextRevision;
 }
 
+function inferImportance(action: string): "key" | "normal" | "detail" {
+  if (/\.(confirmed|cancelled|superseded|rejected|status_changed|archived)$/.test(action)) return "key";
+  if (/\.(source_linked|source_unlinked|option_created|option_updated|option_removed)$/.test(action)) return "detail";
+  return "normal";
+}
+
 export function projectActor(user: { id: number; role: string }): ProjectActor {
   return { id: user.id, role: user.role };
+}
+
+export function activityBatchKey(projectId: number, actorId: number, activityId?: string | null) {
+  return activityId ? `${projectId}:${actorId}:${activityId}` : null;
 }
 
 export function database() {

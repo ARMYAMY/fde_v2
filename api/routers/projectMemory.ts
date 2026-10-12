@@ -1,18 +1,21 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { projectEvents, sourceDocuments } from "@db/schema";
+import { decisions, projectEvents, requirements, sourceDocuments, users } from "@db/schema";
 import { createRouter, protectedQuery } from "../middleware";
 import {
   assertProjectSpaceEnabled,
   assertProjectMemoryWriteEnabled,
+  assertProjectTimelineDigestEnabled,
 } from "../services/featureFlags";
 import {
   database,
+  activityBatchKey,
   projectActor,
   requireProjectAccess,
   writeMemoryChange,
 } from "../services/projectMemoryAccess";
+import { buildProgressTimeline } from "../services/projectTimelineDigest";
 
 const SourceType = z.enum([
   "meeting",
@@ -28,6 +31,7 @@ const baseSource = z.object({
   summary: z.string().trim().max(2000).nullable().optional(),
   occurredAt: z.coerce.date(),
   expectedProjectVersion: z.number().int().nonnegative(),
+  activityId: z.string().uuid().optional(),
 });
 
 function publicSource<T extends typeof sourceDocuments.$inferSelect>(
@@ -46,6 +50,106 @@ function publicSource<T extends typeof sourceDocuments.$inferSelect>(
 }
 
 export const projectMemoryRouter = createRouter({
+  progressTimeline: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        categories: z
+          .array(z.enum(["source", "requirement", "decision", "project_state"]))
+          .max(4)
+          .optional(),
+        cursor: z
+          .object({
+            occurredAt: z.coerce.date(),
+            eventId: z.number().int().positive(),
+          })
+          .optional(),
+        limit: z.number().int().min(1).max(50).default(20),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      assertProjectTimelineDigestEnabled();
+      await requireProjectAccess(projectActor(ctx.user), input.projectId, "read");
+      const filters = [eq(projectEvents.projectId, input.projectId)];
+      if (input.categories?.length) filters.push(inArray(projectEvents.eventType, input.categories));
+      if (input.cursor) {
+        filters.push(
+          or(
+            lt(projectEvents.occurredAt, input.cursor.occurredAt),
+            and(
+              eq(projectEvents.occurredAt, input.cursor.occurredAt),
+              lt(projectEvents.id, input.cursor.eventId),
+            ),
+          )!,
+        );
+      }
+      const raw = await database()
+        .select({
+          id: projectEvents.id,
+          eventType: projectEvents.eventType,
+          title: projectEvents.title,
+          summary: projectEvents.summary,
+          occurredAt: projectEvents.occurredAt,
+          targetType: projectEvents.targetType,
+          targetId: projectEvents.targetId,
+          uniqueKey: projectEvents.uniqueKey,
+          createdBy: projectEvents.createdBy,
+          actorName: users.displayName,
+          actorUsername: users.username,
+          actionType: projectEvents.actionType,
+          importance: projectEvents.importance,
+          batchKey: projectEvents.batchKey,
+          metadataJson: projectEvents.metadataJson,
+        })
+        .from(projectEvents)
+        .leftJoin(users, eq(users.id, projectEvents.createdBy))
+        .where(and(...filters))
+        .orderBy(desc(projectEvents.occurredAt), desc(projectEvents.id))
+        .limit(Math.min(input.limit * 50 + 1, 1001));
+
+      const rows = raw.slice(0, 1000).map(item => ({
+        ...item,
+        actorName: item.actorName ?? item.actorUsername,
+      }));
+      const requirementIds = [...new Set(rows.filter(item => item.targetType === "requirement" && item.targetId).map(item => item.targetId!))];
+      const decisionIds = [...new Set(rows.filter(item => item.targetType === "decision" && item.targetId).map(item => item.targetId!))];
+      const sourceIds = [...new Set(rows.flatMap(item => {
+        if (item.targetType === "source_document" && item.targetId) return [item.targetId];
+        const match = item.uniqueKey.match(/:source:(\d+)/);
+        return match ? [Number(match[1])] : [];
+      }))];
+      const [reqRows, decRows, sourceRows, summaryRows] = await Promise.all([
+        requirementIds.length
+          ? database().select({ type: sql<string>`'requirement'`, id: requirements.id, code: requirements.code, title: requirements.title, status: requirements.status }).from(requirements).where(inArray(requirements.id, requirementIds))
+          : [],
+        decisionIds.length
+          ? database().select({ type: sql<string>`'decision'`, id: decisions.id, code: decisions.code, title: decisions.title, status: decisions.status }).from(decisions).where(inArray(decisions.id, decisionIds))
+          : [],
+        sourceIds.length
+          ? database().select({ id: sourceDocuments.id, title: sourceDocuments.title }).from(sourceDocuments).where(inArray(sourceDocuments.id, sourceIds))
+          : [],
+        Promise.all([
+          database().select({ value: sql<number>`count(*)` }).from(requirements).where(and(eq(requirements.projectId, input.projectId), eq(requirements.status, "proposed"))),
+          database().select({ value: sql<number>`count(*)` }).from(decisions).where(and(eq(decisions.projectId, input.projectId), eq(decisions.status, "proposed"))),
+          database().select({ value: sql<number>`count(*)` }).from(sourceDocuments).where(and(eq(sourceDocuments.projectId, input.projectId), sql`${sourceDocuments.archivedAt} IS NULL`)),
+        ]),
+      ]);
+      const groups = buildProgressTimeline(rows, [...reqRows, ...decRows], sourceRows);
+      const items = groups.slice(0, input.limit);
+      const last = items.at(-1);
+      return {
+        items,
+        summary: {
+          pendingRequirements: summaryRows[0][0]?.value ?? 0,
+          pendingDecisions: summaryRows[1][0]?.value ?? 0,
+          sourceCount: summaryRows[2][0]?.value ?? 0,
+          latestProgressAt: groups[0]?.occurredAt,
+        },
+        nextCursor: groups.length > input.limit && last ? last.cursor : undefined,
+      };
+    }),
+
   timeline: protectedQuery
     .input(
       z.object({
@@ -179,6 +283,7 @@ export const projectMemoryRouter = createRouter({
           summary: created.summary,
           occurredAt: created.occurredAt,
           uniqueKey: `source:${created.id}:v0`,
+          batchKey: activityBatchKey(input.projectId, ctx.user.id, input.activityId),
           afterJson: {
             id: created.id,
             sourceType: created.sourceType,
@@ -234,6 +339,7 @@ export const projectMemoryRouter = createRouter({
           summary: created.summary,
           occurredAt: created.occurredAt,
           uniqueKey: `source:${created.id}:v0`,
+          batchKey: activityBatchKey(input.projectId, ctx.user.id, input.activityId),
           afterJson: { id: created.id, externalUrl: created.externalUrl },
         });
         return created;

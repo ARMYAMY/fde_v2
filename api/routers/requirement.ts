@@ -14,6 +14,7 @@ import {
 } from "../services/featureFlags";
 import {
   database,
+  activityBatchKey,
   projectActor,
   requireProjectAccess,
   writeMemoryChange,
@@ -132,6 +133,7 @@ export const requirementRouter = createRouter({
       fields.extend({
         projectId: z.number().int().positive(),
         expectedProjectVersion: z.number().int().nonnegative(),
+        activityId: z.string().uuid().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -170,6 +172,7 @@ export const requirementRouter = createRouter({
           eventType: "requirement",
           title: `创建需求草稿：${created.code} ${created.title}`,
           uniqueKey: `requirement:${created.id}:v0`,
+          batchKey: activityBatchKey(input.projectId, ctx.user.id, input.activityId),
           afterJson: snapshot(created),
         });
         return created;
@@ -445,6 +448,7 @@ export const requirementRouter = createRouter({
         requirementId: z.number().int().positive(),
         sourceDocumentId: z.number().int().positive(),
         expectedProjectVersion: z.number().int().nonnegative(),
+        activityId: z.string().uuid().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -498,6 +502,7 @@ export const requirementRouter = createRouter({
             title: `需求关联资料：${loaded.current.code}`,
             summary: source[0].title,
             uniqueKey: `requirement:${loaded.current.id}:source:${input.sourceDocumentId}`,
+            batchKey: activityBatchKey(loaded.current.projectId, ctx.user.id, input.activityId),
           });
         return { linked: link.changes === 1 };
       });
