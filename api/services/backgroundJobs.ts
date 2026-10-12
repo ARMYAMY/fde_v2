@@ -78,7 +78,7 @@ export async function updateJobProgress(
   const boundedProgress = Math.max(0, Math.min(100, Math.trunc(progress)));
   const result = await getDb()
     .update(backgroundJobs)
-    .set({ progress: boundedProgress, step: step.slice(0, 200), updatedAt: new Date() })
+    .set({ progress: boundedProgress, step: step.slice(0, 200), lockedAt: new Date(), updatedAt: new Date() })
     .where(
       and(
         eq(backgroundJobs.id, jobId),

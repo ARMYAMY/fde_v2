@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Archive,
   BriefcaseBusiness,
+  Bot,
   CheckCircle2,
   ClipboardList,
   Clock3,
@@ -25,6 +26,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ProjectMemoryPanel } from '@/components/project/ProjectMemoryPanel';
 import { ProjectPlanPanel } from '@/components/project/ProjectPlanPanel';
 import { ProjectRequirementsTable } from '@/components/project/ProjectRequirementsTable';
+import { ProjectAiInbox } from '@/components/project/ProjectAiInbox';
+import { ProjectAiSummary } from '@/components/project/ProjectAiSummary';
+import { ProjectMemoryInsights } from '@/components/project/ProjectMemoryInsights';
 import {
   Sheet,
   SheetContent,
@@ -105,7 +109,7 @@ export default function ProjectOverview() {
   const busy = updateProject.isPending || convertProject.isPending || changeStatus.isPending || archiveProject.isPending || addMember.isPending || updateMember.isPending || removeMember.isPending;
   const requestedTab = searchParams.get('tab');
   const normalizedTab = requestedTab === 'facts' ? 'requirements' : requestedTab;
-  const activeTab = ['overview', 'plan', 'timeline', 'requirements', 'decisions', 'sources'].includes(normalizedTab ?? '') ? normalizedTab! : 'overview';
+  const activeTab = ['overview', 'plan', 'timeline', 'requirements', 'decisions', 'sources', 'ai-inbox'].includes(normalizedTab ?? '') ? normalizedTab! : 'overview';
   const focusType = searchParams.get('type');
   const focusId = Number(searchParams.get('id')) || null;
   const focusRequirementId = Number(searchParams.get('requirement')) || null;
@@ -161,6 +165,7 @@ export default function ProjectOverview() {
           {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="requirements"><ClipboardList className="h-4 w-4" />需求</TabsTrigger>}
           {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="decisions"><Gavel className="h-4 w-4" />决策</TabsTrigger>}
           {featureFlags.data?.projectMemoryWrite && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-red-50 data-[state=active]:text-red-600" value="sources"><FileArchive className="h-4 w-4" />会议与资料</TabsTrigger>}
+          {featureFlags.data?.projectMemoryAiAvailable && abilities.canManage && <TabsTrigger className="gap-1.5 px-4 data-[state=active]:bg-violet-50 data-[state=active]:text-violet-700" value="ai-inbox"><Bot className="h-4 w-4" />待确认</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview" className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -173,7 +178,9 @@ export default function ProjectOverview() {
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
         <div className="space-y-4">
           <Card><CardHeader><CardTitle className="text-base">项目目标</CardTitle></CardHeader><CardContent><p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{project.objective || '尚未填写项目目标。负责人可在项目设置中补充。'}</p></CardContent></Card>
-          <Card><CardHeader><CardTitle className="text-base">当前项目记忆状态</CardTitle></CardHeader><CardContent className="space-y-2 text-sm text-slate-600"><p>当前修订号：{project.memoryRevision}</p><p>摘要状态：{project.summaryStatus === 'stale' ? '需要重新生成' : project.summaryStatus}</p><p className="rounded-lg bg-amber-50 p-3 text-amber-700">第一批只搭建项目记忆底座，AI项目摘要会在下一批接入。现有正式资料不会被AI自动覆盖。</p></CardContent></Card>
+          <Card><CardHeader><CardTitle className="text-base">当前项目记忆状态</CardTitle></CardHeader><CardContent className="space-y-2 text-sm text-slate-600"><p>当前修订号：{project.memoryRevision}</p><p>摘要状态：{project.summaryStatus === 'stale' ? '需要重新生成' : project.summaryStatus}</p><p className="rounded-lg bg-blue-50 p-3 text-blue-700">AI只会生成待确认建议；未经负责人确认，不会修改需求、决策、任务或项目状态。</p></CardContent></Card>
+          <ProjectAiSummary projectId={projectId} canManage={abilities.canManage} enabled={featureFlags.data?.projectMemoryAiAvailable === true} />
+          <ProjectMemoryInsights projectId={projectId} canManage={abilities.canManage} aiEnabled={featureFlags.data?.projectMemoryAiAvailable === true} searchEnabled={featureFlags.data?.projectMemorySearch === true} />
           <Card><CardHeader><CardTitle className="text-base">最近状态变化</CardTitle></CardHeader><CardContent>{data.history.length === 0 ? <p className="text-sm text-slate-500">暂无状态变化</p> : <div className="space-y-3">{data.history.slice(0, 12).map(item => <div key={item.id} className="border-l-2 border-slate-200 pl-3"><p className="text-sm font-medium text-slate-800">{item.changeType}</p><p className="text-xs text-slate-500">{item.reason || '系统记录'} · {item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN') : ''}</p></div>)}</div>}</CardContent></Card>
         </div>
         <Card className="h-fit"><CardHeader><CardTitle className="flex items-center gap-2 text-base"><Users className="h-4 w-4" />项目成员</CardTitle></CardHeader><CardContent className="space-y-3">{data.members.map(member => <div key={member.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-3"><div><p className="text-sm font-medium text-slate-800">{member.displayName || member.username}</p><p className="text-xs text-slate-500">{member.userId === project.ownerUserId ? '负责人 · ' : ''}{roleText[member.role] ?? member.role}</p></div>{member.canViewConfidential === 1 && <span className="text-[10px] text-purple-600">可看机密</span>}</div>)}</CardContent></Card>
@@ -184,6 +191,7 @@ export default function ProjectOverview() {
         {featureFlags.data?.projectMemoryWrite && <TabsContent value="requirements"><ProjectRequirementsTable projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} projectPlanEnabled={!!featureFlags.data?.projectPlan} members={data.members} focusId={focusType === 'requirement' ? focusId : null} onChanged={refresh} /></TabsContent>}
         {featureFlags.data?.projectMemoryWrite && <TabsContent value="decisions"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="facts" focusType="decision" focusId={focusType === 'decision' ? focusId : null} onChanged={refresh} /></TabsContent>}
         {featureFlags.data?.projectMemoryWrite && <TabsContent value="sources"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="sources" focusType={focusType} focusId={focusId} onChanged={refresh} /></TabsContent>}
+        {featureFlags.data?.projectMemoryAiAvailable && abilities.canManage && <TabsContent value="ai-inbox"><ProjectAiInbox projectId={projectId} onChanged={refresh} /></TabsContent>}
       </Tabs>
 
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>

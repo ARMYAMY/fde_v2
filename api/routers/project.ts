@@ -65,11 +65,16 @@ async function detailFor(user: { id: number; role: string }, projectId: number) 
 }
 
 export const projectRouter = createRouter({
-  featureFlags: protectedQuery.query(() => ({
+  featureFlags: protectedQuery.query(({ ctx }) => ({
     projectSpace: env.featureProjectSpace,
     legacyAssignment: env.featureLegacyAssignment,
     projectMemoryWrite: env.featureProjectMemoryWrite,
     projectMemorySearch: env.featureProjectMemorySearch,
+    projectDocumentParse: env.featureProjectDocumentParse,
+    projectMemoryAi: env.featureProjectMemoryAi,
+    projectMemoryAiAudience: env.projectMemoryAiAudience,
+    projectMemoryAiAvailable: env.featureProjectMemoryAi && (env.projectMemoryAiAudience === "owners" || ctx.user.role === "admin"),
+    projectDocumentParseAvailable: env.featureProjectDocumentParse && (env.projectMemoryAiAudience === "owners" || ctx.user.role === "admin"),
     projectTimelineDigest: env.featureProjectTimelineDigest,
     projectPlan: env.featureProjectPlan,
   })),

@@ -34,6 +34,15 @@ export const env = {
     process.env.FEATURE_PROJECT_MEMORY_SEARCH,
     process.env.NODE_ENV === "production"
   ),
+  featureProjectDocumentParse: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_DOCUMENT_PARSE,
+    process.env.NODE_ENV === "production"
+  ),
+  featureProjectMemoryAi: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_MEMORY_AI,
+    process.env.NODE_ENV === "production"
+  ),
+  projectMemoryAiAudience: process.env.PROJECT_MEMORY_AI_AUDIENCE === "owners" ? "owners" as const : "admin" as const,
   featureProjectTimelineDigest: resolveFeatureFlag(
     process.env.FEATURE_PROJECT_TIMELINE_DIGEST,
     process.env.NODE_ENV === "production"
