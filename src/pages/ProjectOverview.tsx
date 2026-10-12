@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   Archive,
@@ -46,6 +46,7 @@ const roleText: Record<string, string> = {
 export default function ProjectOverview() {
   const params = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const projectId = Number(params.projectId);
   const utils = trpc.useUtils();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -96,6 +97,10 @@ export default function ProjectOverview() {
   const selectableMembers = (availableMembers.data ?? []).filter(member => !existingUserIds.has(member.id));
   const mutationError = updateProject.error || convertProject.error || changeStatus.error || archiveProject.error || addMember.error || updateMember.error || removeMember.error;
   const busy = updateProject.isPending || convertProject.isPending || changeStatus.isPending || archiveProject.isPending || addMember.isPending || updateMember.isPending || removeMember.isPending;
+  const requestedTab = searchParams.get('tab');
+  const activeTab = ['overview', 'timeline', 'facts', 'sources'].includes(requestedTab ?? '') ? requestedTab! : 'overview';
+  const focusType = searchParams.get('type');
+  const focusId = Number(searchParams.get('id')) || null;
 
   if (overview.isLoading) {
     return <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>;
@@ -134,10 +139,16 @@ export default function ProjectOverview() {
       {message && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{message}</div>}
       {mutationError && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{mutationError.message}</div>}
 
-      <Tabs defaultValue="overview" className="gap-4">
+      <Tabs value={activeTab} onValueChange={tab => {
+        const next = new URLSearchParams(searchParams);
+        if (tab === 'overview') next.delete('tab'); else next.set('tab', tab);
+        next.delete('type');
+        next.delete('id');
+        setSearchParams(next);
+      }} className="gap-4">
         <TabsList className="h-auto w-full justify-start overflow-x-auto bg-slate-100 p-1 sm:w-fit">
           <TabsTrigger value="overview">概览</TabsTrigger>
-          {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="timeline">时间线</TabsTrigger>}
+          {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="timeline">项目进展</TabsTrigger>}
           {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="facts">需求与决策</TabsTrigger>}
           {featureFlags.data?.projectMemoryWrite && <TabsTrigger value="sources">会议与资料</TabsTrigger>}
         </TabsList>
@@ -158,9 +169,9 @@ export default function ProjectOverview() {
         <Card className="h-fit"><CardHeader><CardTitle className="flex items-center gap-2 text-base"><Users className="h-4 w-4" />项目成员</CardTitle></CardHeader><CardContent className="space-y-3">{data.members.map(member => <div key={member.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-3"><div><p className="text-sm font-medium text-slate-800">{member.displayName || member.username}</p><p className="text-xs text-slate-500">{member.userId === project.ownerUserId ? '负责人 · ' : ''}{roleText[member.role] ?? member.role}</p></div>{member.canViewConfidential === 1 && <span className="text-[10px] text-purple-600">可看机密</span>}</div>)}</CardContent></Card>
       </div>
         </TabsContent>
-        {featureFlags.data?.projectMemoryWrite && <TabsContent value="timeline"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="timeline" onChanged={refresh} /></TabsContent>}
-        {featureFlags.data?.projectMemoryWrite && <TabsContent value="facts"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="facts" onChanged={refresh} /></TabsContent>}
-        {featureFlags.data?.projectMemoryWrite && <TabsContent value="sources"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="sources" onChanged={refresh} /></TabsContent>}
+        {featureFlags.data?.projectMemoryWrite && <TabsContent value="timeline"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="timeline" timelineDigestEnabled={featureFlags.data?.projectTimelineDigest} onChanged={refresh} /></TabsContent>}
+        {featureFlags.data?.projectMemoryWrite && <TabsContent value="facts"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="facts" focusType={focusType} focusId={focusId} onChanged={refresh} /></TabsContent>}
+        {featureFlags.data?.projectMemoryWrite && <TabsContent value="sources"><ProjectMemoryPanel projectId={projectId} projectVersion={project.version} canEdit={abilities.canEdit} canManage={abilities.canManage} mode="sources" focusType={focusType} focusId={focusId} onChanged={refresh} /></TabsContent>}
       </Tabs>
 
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>

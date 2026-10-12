@@ -91,6 +91,8 @@ function writeStateHistory(
       sourceState: "human",
       targetType: "project",
       targetId: projectId,
+      actionType: `project.${changeType}`,
+      importance: "key",
       uniqueKey: `project_state_history:${history.id}`,
       createdBy: actorId,
     })

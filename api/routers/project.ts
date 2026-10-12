@@ -70,6 +70,7 @@ export const projectRouter = createRouter({
     legacyAssignment: env.featureLegacyAssignment,
     projectMemoryWrite: env.featureProjectMemoryWrite,
     projectMemorySearch: env.featureProjectMemorySearch,
+    projectTimelineDigest: env.featureProjectTimelineDigest,
   })),
 
   availableMembers: protectedQuery.query(() => {

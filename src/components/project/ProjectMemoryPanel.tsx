@@ -1,5 +1,18 @@
-import { useMemo, useState } from "react";
-import { Download, FileText, Link2, Loader2, Plus, Upload } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
+import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileText,
+  Gavel,
+  Link2,
+  ListChecks,
+  Loader2,
+  Plus,
+  Upload,
+} from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +27,9 @@ type Props = {
   canManage: boolean;
   mode: "timeline" | "facts" | "sources";
   onChanged: () => Promise<void>;
+  timelineDigestEnabled?: boolean;
+  focusType?: string | null;
+  focusId?: number | null;
 };
 const statusText: Record<string, string> = {
   proposed: "草稿",
@@ -45,61 +61,215 @@ export function ProjectMemoryPanel(props: Props) {
   return <Sources {...props} />;
 }
 
-function Timeline({ projectId }: Props) {
-  const [type, setType] = useState("");
-  const timeline = trpc.projectMemory.timeline.useQuery(
-    { projectId, eventTypes: type ? [type] : undefined, limit: 50 },
-    { retry: false }
+const eventTypeText: Record<string, string> = {
+  source: "会议与资料",
+  requirement: "需求",
+  decision: "决策",
+  project_state: "项目变化",
+  mixed: "综合进展",
+};
+
+function Timeline({ projectId, timelineDigestEnabled }: Props) {
+  const navigate = useNavigate();
+  const [view, setView] = useState<"progress" | "audit">(
+    timelineDigestEnabled ? "progress" : "audit",
   );
+  const [filter, setFilter] = useState("key");
+  const [auditType, setAuditType] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!timelineDigestEnabled) setView("audit");
+  }, [timelineDigestEnabled]);
+  const categories = ["source", "requirement", "decision", "project_state"].includes(filter)
+    ? [filter as "source" | "requirement" | "decision" | "project_state"]
+    : undefined;
+  const progress = trpc.projectMemory.progressTimeline.useQuery(
+    { projectId, categories, limit: 50 },
+    { enabled: Boolean(timelineDigestEnabled && view === "progress"), retry: false },
+  );
+  const timeline = trpc.projectMemory.timeline.useQuery(
+    { projectId, eventTypes: auditType ? [auditType] : undefined, limit: 100 },
+    { enabled: view === "audit", retry: false },
+  );
+  const progressItems = (progress.data?.items ?? []).filter(item =>
+    filter === "key" ? !item.detailOnly : true,
+  );
+  const auditGroups = useMemo(() => groupByDate(timeline.data?.items ?? []), [timeline.data?.items]);
+  const progressGroups = useMemo(() => groupByDate(progressItems), [progressItems]);
+  const goTo = (type: string, id?: number) => {
+    const params = new URLSearchParams();
+    if (type === "source_document") params.set("tab", "sources");
+    else {
+      params.set("tab", "facts");
+      params.set("type", type === "decision" ? "decision" : "requirement");
+    }
+    if (id) params.set("id", String(id));
+    navigate({ search: params.toString() });
+  };
   return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle>项目时间线</CardTitle>
-        <select
-          className="h-9 rounded-md border bg-white px-3 text-sm"
-          value={type}
-          onChange={e => setType(e.target.value)}
-        >
-          <option value="">全部事件</option>
-          <option value="source">资料</option>
-          <option value="requirement">需求</option>
-          <option value="decision">决策</option>
-          <option value="project_state">项目状态</option>
-        </select>
-      </CardHeader>
-      <CardContent>
-        {timeline.isLoading ? (
-          <Loader2 className="mx-auto animate-spin" />
-        ) : !timeline.data?.items.length ? (
-          <Empty text="还没有时间线事件。添加第一份资料后，这里会自动记录全过程。" />
-        ) : (
-          <div className="space-y-1">
-            {timeline.data.items.map(item => (
-              <div
-                key={item.id}
-                className="relative border-l-2 border-blue-100 py-3 pl-5"
-              >
-                <span className="absolute -left-[5px] top-5 h-2 w-2 rounded-full bg-blue-500" />
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-medium text-slate-900">{item.title}</p>
-                  <Badge variant="outline">{item.eventType}</Badge>
-                </div>
-                {item.summary && (
-                  <p className="mt-1 text-sm text-slate-600">{item.summary}</p>
-                )}
-                <p className="mt-1 text-xs text-slate-400">
-                  {new Date(item.occurredAt).toLocaleString("zh-CN")}
-                </p>
-              </div>
-            ))}
-          </div>
+    <div className="space-y-4">
+      <div className="inline-flex rounded-lg bg-slate-100 p-1">
+        {timelineDigestEnabled && (
+          <Button size="sm" variant={view === "progress" ? "default" : "ghost"} onClick={() => setView("progress")}>
+            项目进展
+          </Button>
         )}
-      </CardContent>
-    </Card>
+        <Button size="sm" variant={view === "audit" ? "default" : "ghost"} onClick={() => setView("audit")}>
+          完整记录
+        </Button>
+      </div>
+
+      {view === "progress" ? (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <TimelineMetric label="最近更新" value={progress.data?.summary.latestProgressAt ? formatDate(progress.data.summary.latestProgressAt) : "暂无"} />
+            <TimelineMetric label="待确认需求" value={progress.data?.summary.pendingRequirements ? `${progress.data.summary.pendingRequirements}项` : "暂无"} />
+            <TimelineMetric label="待确认决策" value={progress.data?.summary.pendingDecisions ? `${progress.data.summary.pendingDecisions}项` : "暂无"} />
+            <TimelineMetric label="项目资料" value={progress.data?.summary.sourceCount ? `${progress.data.summary.sourceCount}份` : "暂无"} />
+          </div>
+          <Card>
+            <CardHeader className="gap-3">
+              <CardTitle>项目进展</CardTitle>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  ["key", "关键进展"],
+                  ["all", "全部动态"],
+                  ["source", "会议资料"],
+                  ["requirement", "需求"],
+                  ["decision", "决策"],
+                  ["project_state", "项目变化"],
+                ].map(([value, label]) => (
+                  <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"} onClick={() => setFilter(value)}>
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </CardHeader>
+            <CardContent>
+              {progress.isLoading ? (
+                <Loader2 className="mx-auto animate-spin" />
+              ) : !progressItems.length ? (
+                <Empty text="还没有项目进展。添加第一份会议或项目资料后，这里会自动形成项目记录。" />
+              ) : (
+                <div className="space-y-7">
+                  {progressGroups.map(group => (
+                    <section key={group.date} className="space-y-3">
+                      <h3 className="text-sm font-semibold text-slate-500">{group.date}</h3>
+                      {group.items.map(item => {
+                        const open = expanded.has(item.groupId);
+                        return (
+                          <article key={item.groupId} className={`rounded-xl border-l-4 bg-white p-4 shadow-sm ${timelineColor(item.category, item.importance)}`}>
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {timelineIcon(item.category)}
+                                  <h4 className="font-semibold text-slate-900">{item.title}</h4>
+                                  <Badge variant="outline">{eventTypeText[item.category] ?? "项目进展"}</Badge>
+                                  {item.statusLabel && <Badge variant="secondary">{item.statusLabel}</Badge>}
+                                </div>
+                                {item.summary && <p className="mt-2 text-sm leading-6 text-slate-600">{item.summary}</p>}
+                              </div>
+                              <time className="shrink-0 text-xs text-slate-400">{formatTime(item.occurredAt)}</time>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                              {item.counts.requirements > 0 && <span className="rounded-full bg-purple-50 px-2.5 py-1 text-purple-700">{item.counts.requirements}项需求</span>}
+                              {item.counts.decisions > 0 && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-700">{item.counts.decisions}项决策</span>}
+                              {item.counts.sources > 0 && <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700">{item.counts.sources}份来源资料</span>}
+                            </div>
+                            <div className="mt-4 flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
+                              <p className="text-xs text-slate-500">操作人：{item.actor?.name ?? "系统"}</p>
+                              <div className="flex flex-wrap gap-2">
+                                {item.targetRefs.some(ref => ref.type === "requirement" || ref.type === "decision") && (
+                                  <Button size="sm" variant="outline" onClick={() => {
+                                    const ref = item.targetRefs.find(target => target.type === "requirement" || target.type === "decision");
+                                    goTo(ref?.type ?? "requirement", item.targetRefs.length === 1 ? ref?.id : undefined);
+                                  }}>查看需求与决策</Button>
+                                )}
+                                {item.sourceRefs.length > 0 && <Button size="sm" variant="outline" onClick={() => goTo("source_document", item.sourceRefs.length === 1 ? item.sourceRefs[0].id : undefined)}>查看来源资料</Button>}
+                                <Button size="sm" variant="ghost" onClick={() => setExpanded(current => {
+                                  const next = new Set(current);
+                                  if (next.has(item.groupId)) next.delete(item.groupId); else next.add(item.groupId);
+                                  return next;
+                                })}>
+                                  {open ? <ChevronUp /> : <ChevronDown />}
+                                  {open ? "收起" : `展开${item.counts.details}条操作记录`}
+                                </Button>
+                              </div>
+                            </div>
+                            {open && (
+                              <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3">
+                                {item.details.slice(0, 10).map(detail => (
+                                  <div key={detail.id} className="flex gap-3 text-sm">
+                                    <span className="shrink-0 text-xs text-slate-400">{formatTime(detail.occurredAt)}</span>
+                                    <div><p className="text-slate-700">{detail.title}</p>{detail.summary && <p className="text-xs text-slate-500">{detail.summary}</p>}</div>
+                                  </div>
+                                ))}
+                                {item.details.length > 10 && <button className="text-xs text-blue-600" onClick={() => setView("audit")}>还有{item.details.length - 10}条，查看全部记录</button>}
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </section>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      ) : (
+        <Card>
+          <CardHeader className="flex-row items-center justify-between gap-3">
+            <div><CardTitle>完整记录</CardTitle><p className="mt-1 text-xs text-slate-500">用于审计和追溯，保留每一条操作。</p></div>
+            <select className="h-9 rounded-md border bg-white px-3 text-sm" value={auditType} onChange={e => setAuditType(e.target.value)}>
+              <option value="">全部记录</option><option value="source">会议与资料</option><option value="requirement">需求</option><option value="decision">决策</option><option value="project_state">项目变化</option>
+            </select>
+          </CardHeader>
+          <CardContent>
+            {timeline.isLoading ? <Loader2 className="mx-auto animate-spin" /> : !timeline.data?.items.length ? <Empty text="还没有操作记录。" /> : (
+              <div className="space-y-7">{auditGroups.map(group => <section key={group.date} className="space-y-1"><h3 className="mb-2 text-sm font-semibold text-slate-500">{group.date}</h3>{group.items.map(item => <div key={item.id} className="relative border-l-2 border-slate-200 py-3 pl-5"><span className="absolute -left-[5px] top-5 h-2 w-2 rounded-full bg-slate-400" /><div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{item.title}</p><Badge variant="outline">{eventTypeText[item.eventType] ?? "项目记录"}</Badge></div>{item.summary && <p className="mt-1 text-sm text-slate-600">{item.summary}</p>}<p className="mt-1 text-xs text-slate-400">{formatTime(item.occurredAt)}</p></div>)}</section>)}</div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
   );
 }
 
-function Sources({ projectId, projectVersion, canEdit, onChanged }: Props) {
+function TimelineMetric({ label, value }: { label: string; value: string }) {
+  return <div className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-lg font-semibold text-slate-900">{value}</p></div>;
+}
+
+function groupByDate<T extends { occurredAt: Date | string }>(items: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const date = new Date(item.occurredAt).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+    groups.set(date, [...(groups.get(date) ?? []), item]);
+  }
+  return [...groups.entries()].map(([date, values]) => ({ date, items: values }));
+}
+
+function formatDate(value: Date | string) {
+  return new Date(value).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+}
+function formatTime(value: Date | string) {
+  return new Date(value).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+function timelineColor(category: string, importance: string) {
+  if (importance === "key") return "border-l-emerald-500";
+  if (category === "decision") return "border-l-amber-500";
+  if (category === "requirement") return "border-l-purple-500";
+  if (category === "source") return "border-l-blue-500";
+  return "border-l-slate-400";
+}
+function timelineIcon(category: string) {
+  if (category === "decision") return <Gavel className="h-4 w-4 text-amber-600" />;
+  if (category === "requirement") return <ListChecks className="h-4 w-4 text-purple-600" />;
+  if (category === "source") return <FileText className="h-4 w-4 text-blue-600" />;
+  return <Activity className="h-4 w-4 text-emerald-600" />;
+}
+
+function Sources({ projectId, projectVersion, canEdit, onChanged, focusId }: Props) {
   const utils = trpc.useUtils();
   const sources = trpc.projectMemory.listSources.useQuery(
     { projectId, includeArchived: false },
@@ -118,6 +288,10 @@ function Sources({ projectId, projectVersion, canEdit, onChanged }: Props) {
     occurredAt: toLocalInput(),
     sourceType: "meeting",
   });
+  useEffect(() => {
+    if (!focusId) return;
+    requestAnimationFrame(() => document.getElementById(`source-${focusId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }, [focusId, sources.data]);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -126,6 +300,7 @@ function Sources({ projectId, projectVersion, canEdit, onChanged }: Props) {
       utils.projectMemory.listSources.invalidate({ projectId }),
       utils.projectMemory.storageUsage.invalidate({ projectId }),
       utils.projectMemory.timeline.invalidate(),
+      utils.projectMemory.progressTimeline.invalidate(),
       onChanged(),
     ]);
   };
@@ -224,7 +399,7 @@ function Sources({ projectId, projectVersion, canEdit, onChanged }: Props) {
           ) : (
             <div className="space-y-3">
               {sources.data.items.map(item => (
-                <div key={item.id} className="rounded-lg border p-4">
+                <div id={`source-${item.id}`} key={item.id} className={`rounded-lg border p-4 ${focusId === item.id ? "ring-2 ring-blue-400" : ""}`}>
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
@@ -408,6 +583,8 @@ function Facts({
   canEdit,
   canManage,
   onChanged,
+  focusType,
+  focusId,
 }: Props) {
   const utils = trpc.useUtils();
   const [tab, setTab] = useState<"requirements" | "decisions">("requirements");
@@ -442,6 +619,7 @@ function Facts({
       utils.requirement.list.invalidate({ projectId }),
       utils.decision.list.invalidate({ projectId }),
       utils.projectMemory.timeline.invalidate(),
+      utils.projectMemory.progressTimeline.invalidate(),
       onChanged(),
     ]);
   };
@@ -497,6 +675,12 @@ function Facts({
     () => sources.data?.items ?? [],
     [sources.data]
   );
+  useEffect(() => {
+    if (focusType === "decision") setTab("decisions");
+    if (focusType === "requirement") setTab("requirements");
+    if (!focusId) return;
+    requestAnimationFrame(() => document.getElementById(`${focusType}-${focusId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }, [focusType, focusId, requirements.data, decisions.data]);
   return (
     <div className="space-y-4">
       <div className="inline-flex rounded-lg bg-slate-100 p-1">
@@ -532,7 +716,7 @@ function Facts({
               ) : (
                 <div className="space-y-3">
                   {requirements.data.map(item => (
-                    <div key={item.id} className="rounded-lg border p-4">
+                    <div id={`requirement-${item.id}`} key={item.id} className={`rounded-lg border p-4 ${focusType === "requirement" && focusId === item.id ? "ring-2 ring-purple-400" : ""}`}>
                       <div className="flex items-center gap-2">
                         <strong>
                           {item.code} · {item.title}
@@ -772,7 +956,7 @@ function Facts({
               ) : (
                 <div className="space-y-3">
                   {decisions.data.map(item => (
-                    <div key={item.id} className="rounded-lg border p-4">
+                    <div id={`decision-${item.id}`} key={item.id} className={`rounded-lg border p-4 ${focusType === "decision" && focusId === item.id ? "ring-2 ring-amber-400" : ""}`}>
                       <div className="flex items-center gap-2">
                         <strong>
                           {item.code} · {item.title}

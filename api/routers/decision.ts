@@ -14,6 +14,7 @@ import {
 } from "../services/featureFlags";
 import {
   database,
+  activityBatchKey,
   projectActor,
   requireProjectAccess,
   writeMemoryChange,
@@ -136,6 +137,7 @@ export const decisionRouter = createRouter({
       decisionFields.extend({
         projectId: z.number().int().positive(),
         expectedProjectVersion: z.number().int().nonnegative(),
+        activityId: z.string().uuid().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -174,6 +176,7 @@ export const decisionRouter = createRouter({
           eventType: "decision",
           title: `创建决策草稿：${created.code} ${created.title}`,
           uniqueKey: `decision:${created.id}:v0`,
+          batchKey: activityBatchKey(input.projectId, ctx.user.id, input.activityId),
           afterJson: snap(created),
         });
         return created;
@@ -746,6 +749,7 @@ export const decisionRouter = createRouter({
         decisionId: z.number().int().positive(),
         sourceDocumentId: z.number().int().positive(),
         expectedProjectVersion: z.number().int().nonnegative(),
+        activityId: z.string().uuid().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -795,6 +799,7 @@ export const decisionRouter = createRouter({
             title: `决策关联资料：${loaded.current.code}`,
             summary: source[0].title,
             uniqueKey: `decision:${loaded.current.id}:source:${input.sourceDocumentId}`,
+            batchKey: activityBatchKey(loaded.current.projectId, ctx.user.id, input.activityId),
           });
         return { linked: link.changes === 1 };
       });

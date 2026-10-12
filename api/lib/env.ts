@@ -34,6 +34,10 @@ export const env = {
     process.env.FEATURE_PROJECT_MEMORY_SEARCH,
     process.env.NODE_ENV === "production"
   ),
+  featureProjectTimelineDigest: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_TIMELINE_DIGEST,
+    process.env.NODE_ENV === "production"
+  ),
   featureLegacyAssignment: resolveFeatureFlag(
     process.env.FEATURE_LEGACY_ASSIGNMENT,
     process.env.NODE_ENV === "production"
