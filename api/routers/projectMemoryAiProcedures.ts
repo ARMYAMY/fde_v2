@@ -92,7 +92,7 @@ const aiReviewBatchSchema = z.object({
 async function sourceAndAccess(
   user: { id: number; role: string },
   sourceDocumentId: number,
-  mode: "read" | "manage"
+  mode: "read" | "edit" | "manage"
 ) {
   const rows = await database()
     .select()
@@ -255,7 +255,7 @@ export const projectMemoryAiProcedures = {
       const { source } = await sourceAndAccess(
         ctx.user,
         input.sourceDocumentId,
-        "manage"
+        "edit"
       );
       if (source.externalUrl && !source.contentText && !source.storageKey)
         throw new TRPCError({
@@ -344,7 +344,7 @@ export const projectMemoryAiProcedures = {
       await requireProjectAccess(
         projectActor(ctx.user),
         rows[0].source.projectId,
-        "manage"
+        "edit"
       );
       const result = await database()
         .update(sourceDocumentExtractions)
@@ -408,7 +408,7 @@ export const projectMemoryAiProcedures = {
       const access = await requireProjectAccess(
         projectActor(ctx.user),
         input.projectId,
-        "manage"
+        "edit"
       );
       if (access.project.memoryRevision !== input.expectedMemoryRevision)
         throw new TRPCError({
@@ -525,7 +525,7 @@ export const projectMemoryAiProcedures = {
       const access = await requireProjectAccess(
         projectActor(ctx.user),
         input.projectId,
-        "manage"
+        "edit"
       );
       const sourceIds = [...new Set(input.sourceDocumentIds)].sort(
         (a, b) => a - b
@@ -629,11 +629,7 @@ export const projectMemoryAiProcedures = {
         .then(rows => rows[0]);
       if (!run)
         throw new TRPCError({ code: "NOT_FOUND", message: "AI分析任务不存在" });
-      await requireProjectAccess(
-        projectActor(ctx.user),
-        run.projectId,
-        "manage"
-      );
+      await requireProjectAccess(projectActor(ctx.user), run.projectId, "edit");
       const jobs = await database()
         .select()
         .from(backgroundJobs)
@@ -662,7 +658,7 @@ export const projectMemoryAiProcedures = {
             await requireProjectAccess(
               projectActor(ctx.user),
               run.projectId,
-              "manage"
+              "edit"
             )
           ).project.memoryRevision,
       };
@@ -682,7 +678,7 @@ export const projectMemoryAiProcedures = {
       await requireProjectAccess(
         projectActor(ctx.user),
         input.projectId,
-        "manage"
+        "edit"
       );
       const filters = [
         eq(projectAiCandidates.projectId, input.projectId),
@@ -712,7 +708,7 @@ export const projectMemoryAiProcedures = {
       await requireProjectAccess(
         projectActor(ctx.user),
         input.projectId,
-        "manage"
+        "edit"
       );
       const statuses =
         input.view === "pending" ? ["pending"] : ["accepted", "rejected"];
@@ -903,7 +899,7 @@ export const projectMemoryAiProcedures = {
       await requireProjectAccess(
         projectActor(ctx.user),
         rows[0].candidate.projectId,
-        "manage"
+        "edit"
       );
       return {
         sourceDocumentId: rows[0].candidate.sourceDocumentId,

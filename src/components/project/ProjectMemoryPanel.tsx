@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   Activity,
+  Archive,
   Bot,
   ChevronDown,
   ChevronUp,
@@ -11,6 +12,7 @@ import {
   Link2,
   ListChecks,
   Loader2,
+  Pencil,
   Plus,
   Upload,
 } from "lucide-react";
@@ -804,7 +806,6 @@ function Sources({
   projectVersion,
   memoryRevision = 0,
   canEdit,
-  canManage,
   onChanged,
   focusId,
 }: Props) {
@@ -840,6 +841,13 @@ function Sources({
     new Set()
   );
   const [organizeRunId, setOrganizeRunId] = useState<number | null>(null);
+  const [editingSource, setEditingSource] = useState<{
+    id: number;
+    version: number;
+    title: string;
+    summary: string;
+    occurredAt: string;
+  } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const organize = trpc.projectMemory.requestProjectOrganize.useMutation({
@@ -882,6 +890,8 @@ function Sources({
       await refresh();
     },
   });
+  const updateSource = trpc.projectMemory.updateSourceMetadata.useMutation();
+  const archiveSource = trpc.projectMemory.archiveSource.useMutation();
   const submit = async () => {
     setError("");
     try {
@@ -943,7 +953,7 @@ function Sources({
         setFiles([]);
         setForm(v => ({ ...v, title: "", summary: "" }));
         if (
-          canManage &&
+          canEdit &&
           flags.data?.projectAiOrganizerAvailable &&
           uploadedSourceIds.length
         ) {
@@ -1023,7 +1033,7 @@ function Sources({
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 gap-3">
-                        {canManage &&
+                        {canEdit &&
                           flags.data?.projectAiOrganizerAvailable &&
                           !item.externalUrl && (
                             <input
@@ -1060,21 +1070,79 @@ function Sources({
                           </p>
                         </div>
                       </div>
-                      {sources.data.canReadRaw && item.storageKey && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            download(
-                              item.id,
-                              item.originalFileName || item.title
-                            )
-                          }
-                        >
-                          <Download />
-                          下载
-                        </Button>
-                      )}
+                      <div className="flex shrink-0 flex-wrap gap-1">
+                        {sources.data.canReadRaw && item.storageKey && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              download(
+                                item.id,
+                                item.originalFileName || item.title
+                              )
+                            }
+                          >
+                            <Download />
+                            下载
+                          </Button>
+                        )}
+                        {canEdit && (
+                          <>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              aria-label="编辑资料信息"
+                              onClick={() => {
+                                const occurredAt = new Date(item.occurredAt);
+                                occurredAt.setMinutes(
+                                  occurredAt.getMinutes() -
+                                    occurredAt.getTimezoneOffset()
+                                );
+                                setEditingSource({
+                                  id: item.id,
+                                  version: item.version,
+                                  title: item.title,
+                                  summary: item.summary ?? "",
+                                  occurredAt: occurredAt
+                                    .toISOString()
+                                    .slice(0, 16),
+                                });
+                              }}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="text-slate-500 hover:text-red-600"
+                              aria-label="归档资料"
+                              onClick={async () => {
+                                if (
+                                  !window.confirm(
+                                    `确认归档《${item.title}》？归档后不再出现在当前资料列表，原文和审计记录仍会保留。`
+                                  )
+                                )
+                                  return;
+                                setError("");
+                                try {
+                                  await archiveSource.mutateAsync({
+                                    sourceDocumentId: item.id,
+                                    expectedVersion: item.version,
+                                    expectedProjectVersion: projectVersion,
+                                  });
+                                  await refresh();
+                                } catch (e) {
+                                  setError(
+                                    e instanceof Error ? e.message : "归档失败"
+                                  );
+                                }
+                              }}
+                            >
+                              <Archive className="h-4 w-4" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
                     </div>
                     {sources.data.canReadRaw && item.contentText && (
                       <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs">
@@ -1096,7 +1164,7 @@ function Sources({
                       projectId={projectId}
                       sourceDocumentId={item.id}
                       canView={sources.data.canReadRaw}
-                      canManage={canManage}
+                      canManage={canEdit}
                       parseEnabled={
                         flags.data?.projectDocumentParseAvailable === true
                       }
@@ -1104,7 +1172,7 @@ function Sources({
                     />
                   </div>
                 ))}
-                {canManage && flags.data?.projectAiOrganizerAvailable && (
+                {canEdit && flags.data?.projectAiOrganizerAvailable && (
                   <div className="sticky bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-white/95 p-3 shadow-lg backdrop-blur">
                     <div>
                       <p className="text-sm font-medium text-violet-900">
@@ -1267,13 +1335,13 @@ function Sources({
                 >
                   {busy ? <Loader2 className="animate-spin" /> : <Plus />}
                   {kind === "file"
-                    ? canManage && flags.data?.projectAiOrganizerAvailable
+                    ? canEdit && flags.data?.projectAiOrganizerAvailable
                       ? "上传并让AI整理项目"
                       : "上传文件"
                     : "保存资料"}
                 </Button>
                 {kind === "file" &&
-                  canManage &&
+                  canEdit &&
                   flags.data?.projectAiOrganizerAvailable && (
                     <p className="text-xs text-violet-600">
                       批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“待确认”中审核。
@@ -1294,6 +1362,99 @@ function Sources({
           </CardContent>
         </Card>
       </div>
+      <Dialog
+        open={editingSource !== null}
+        onOpenChange={open => !open && setEditingSource(null)}
+      >
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>编辑资料信息</DialogTitle>
+          </DialogHeader>
+          {editingSource && (
+            <div className="space-y-4">
+              <label className="block text-sm font-medium">
+                资料标题
+                <Input
+                  className="mt-1"
+                  value={editingSource.title}
+                  onChange={event =>
+                    setEditingSource(current =>
+                      current
+                        ? { ...current, title: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                人工摘要
+                <Textarea
+                  className="mt-1 min-h-28"
+                  value={editingSource.summary}
+                  onChange={event =>
+                    setEditingSource(current =>
+                      current
+                        ? { ...current, summary: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                发生时间
+                <Input
+                  type="datetime-local"
+                  className="mt-1"
+                  value={editingSource.occurredAt}
+                  onChange={event =>
+                    setEditingSource(current =>
+                      current
+                        ? { ...current, occurredAt: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              {error && <p className="text-sm text-red-600">{error}</p>}
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => setEditingSource(null)}
+                >
+                  取消
+                </Button>
+                <Button
+                  disabled={
+                    !editingSource.title.trim() || updateSource.isPending
+                  }
+                  onClick={async () => {
+                    setError("");
+                    try {
+                      await updateSource.mutateAsync({
+                        sourceDocumentId: editingSource.id,
+                        expectedVersion: editingSource.version,
+                        expectedProjectVersion: projectVersion,
+                        title: editingSource.title,
+                        summary: editingSource.summary || null,
+                        occurredAt: new Date(editingSource.occurredAt),
+                      });
+                      setEditingSource(null);
+                      await refresh();
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "保存失败");
+                    }
+                  }}
+                >
+                  {updateSource.isPending && (
+                    <Loader2 className="animate-spin" />
+                  )}
+                  保存资料信息
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -1336,6 +1497,15 @@ function Facts({
     finalChoice: "",
     rationale: "",
   });
+  const [editingDecision, setEditingDecision] = useState<{
+    id: number;
+    version: number;
+    title: string;
+    background: string;
+    problem: string;
+    finalChoice: string;
+    rationale: string;
+  } | null>(null);
   const [error, setError] = useState("");
   const refresh = async () => {
     await Promise.all([
@@ -1790,34 +1960,19 @@ function Facts({
                             size="sm"
                             variant="outline"
                             onClick={() => {
-                              const title = window.prompt(
-                                "修改决策标题",
-                                item.title
-                              );
-                              if (!title?.trim()) return;
-                              const finalChoice =
-                                window.prompt(
-                                  "最终方案",
-                                  item.finalChoice ?? ""
-                                ) ?? item.finalChoice;
-                              const rationale =
-                                window.prompt(
-                                  "决策依据",
-                                  item.rationale ?? ""
-                                ) ?? item.rationale;
-                              run(() =>
-                                updateDec.mutateAsync({
-                                  decisionId: item.id,
-                                  expectedVersion: item.version,
-                                  expectedProjectVersion: projectVersion,
-                                  title,
-                                  finalChoice,
-                                  rationale,
-                                })
-                              );
+                              setEditingDecision({
+                                id: item.id,
+                                version: item.version,
+                                title: item.title,
+                                background: item.background ?? "",
+                                problem: item.problem ?? "",
+                                finalChoice: item.finalChoice ?? "",
+                                rationale: item.rationale ?? "",
+                              });
                             }}
                           >
-                            编辑草稿
+                            <Pencil className="h-4 w-4" />
+                            编辑决策
                           </Button>
                         )}
                         {canManage &&
@@ -1987,6 +2142,124 @@ function Facts({
           </Card>
         </div>
       )}
+      <Dialog
+        open={editingDecision !== null}
+        onOpenChange={open => !open && setEditingDecision(null)}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>编辑决策草稿</DialogTitle>
+          </DialogHeader>
+          {editingDecision && (
+            <div className="space-y-4">
+              <label className="block text-sm font-medium">
+                决策名称
+                <Input
+                  className="mt-1"
+                  value={editingDecision.title}
+                  onChange={event =>
+                    setEditingDecision(current =>
+                      current
+                        ? { ...current, title: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                决策背景
+                <Textarea
+                  className="mt-1"
+                  value={editingDecision.background}
+                  onChange={event =>
+                    setEditingDecision(current =>
+                      current
+                        ? { ...current, background: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                要解决的问题
+                <Textarea
+                  className="mt-1"
+                  value={editingDecision.problem}
+                  onChange={event =>
+                    setEditingDecision(current =>
+                      current
+                        ? { ...current, problem: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                最终方案
+                <Textarea
+                  className="mt-1"
+                  value={editingDecision.finalChoice}
+                  onChange={event =>
+                    setEditingDecision(current =>
+                      current
+                        ? { ...current, finalChoice: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                决策依据
+                <Textarea
+                  className="mt-1"
+                  value={editingDecision.rationale}
+                  onChange={event =>
+                    setEditingDecision(current =>
+                      current
+                        ? { ...current, rationale: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              <p className="rounded-lg bg-blue-50 p-3 text-xs leading-5 text-blue-700">
+                候选方案在决策卡片的“查看候选方案与证据”中单独维护。
+              </p>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => setEditingDecision(null)}
+                >
+                  取消
+                </Button>
+                <Button
+                  disabled={
+                    !editingDecision.title.trim() || updateDec.isPending
+                  }
+                  onClick={() =>
+                    run(async () => {
+                      await updateDec.mutateAsync({
+                        decisionId: editingDecision.id,
+                        expectedVersion: editingDecision.version,
+                        expectedProjectVersion: projectVersion,
+                        title: editingDecision.title,
+                        background: editingDecision.background || null,
+                        problem: editingDecision.problem || null,
+                        finalChoice: editingDecision.finalChoice || null,
+                        rationale: editingDecision.rationale || null,
+                      });
+                      setEditingDecision(null);
+                    })
+                  }
+                >
+                  {updateDec.isPending && <Loader2 className="animate-spin" />}
+                  保存决策
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -2053,6 +2326,17 @@ function DecisionDetails({
   run: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const [optionDraft, setOptionDraft] = useState<{
+    id: number | null;
+    version: number;
+    title: string;
+    pros: string;
+    cons: string;
+    cost: string;
+    risk: string;
+    selected: boolean;
+    rejectionReason: string;
+  } | null>(null);
   const utils = trpc.useUtils();
   const detail = trpc.decision.get.useQuery(
     { decisionId },
@@ -2063,6 +2347,29 @@ function DecisionDetails({
       await utils.decision.get.invalidate({ decisionId });
       await onChanged();
     },
+  });
+  const updateOption = trpc.decision.updateOption.useMutation({
+    onSuccess: async () => {
+      await utils.decision.get.invalidate({ decisionId });
+      await onChanged();
+    },
+  });
+  const removeOption = trpc.decision.removeDraftOption.useMutation({
+    onSuccess: async () => {
+      await utils.decision.get.invalidate({ decisionId });
+      await onChanged();
+    },
+  });
+  const blankOption = () => ({
+    id: null,
+    version: 0,
+    title: "",
+    pros: "",
+    cons: "",
+    cost: "",
+    risk: "",
+    selected: false,
+    rejectionReason: "",
   });
   return (
     <div className="mt-3 border-t pt-2">
@@ -2078,29 +2385,9 @@ function DecisionDetails({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => {
-              const title = window.prompt("候选方案名称");
-              if (!title?.trim()) return;
-              const pros = window.prompt("优点（可选）") || null;
-              const cons = window.prompt("缺点（可选）") || null;
-              const rejectionReason =
-                window.prompt("若不采用，请填写原因（可选）") || null;
-              run(() =>
-                addOption.mutateAsync({
-                  decisionId,
-                  expectedDecisionVersion: decisionVersion,
-                  expectedProjectVersion: projectVersion,
-                  title,
-                  pros,
-                  cons,
-                  cost: null,
-                  risk: null,
-                  selected: false,
-                  rejectionReason,
-                })
-              );
-            }}
+            onClick={() => setOptionDraft(blankOption())}
           >
+            <Plus className="h-4 w-4" />
             添加候选方案
           </Button>
         )}
@@ -2128,6 +2415,49 @@ function DecisionDetails({
                   {option.rejectionReason && (
                     <p>未采用原因：{option.rejectionReason}</p>
                   )}
+                  {canEdit && (
+                    <div className="mt-3 flex gap-2 border-t pt-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          setOptionDraft({
+                            id: option.id,
+                            version: option.version,
+                            title: option.title,
+                            pros: option.pros ?? "",
+                            cons: option.cons ?? "",
+                            cost: option.cost ?? "",
+                            risk: option.risk ?? "",
+                            selected: option.selected === 1,
+                            rejectionReason: option.rejectionReason ?? "",
+                          })
+                        }
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        编辑
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-600"
+                        disabled={removeOption.isPending}
+                        onClick={() => {
+                          if (!window.confirm("确认删除这个草稿候选方案？"))
+                            return;
+                          run(() =>
+                            removeOption.mutateAsync({
+                              optionId: option.id,
+                              expectedDecisionVersion: decisionVersion,
+                              expectedProjectVersion: projectVersion,
+                            })
+                          );
+                        }}
+                      >
+                        删除
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -2136,6 +2466,143 @@ function DecisionDetails({
           )}
         </div>
       )}
+      <Dialog
+        open={optionDraft !== null}
+        onOpenChange={value => !value && setOptionDraft(null)}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              {optionDraft?.id ? "编辑候选方案" : "添加候选方案"}
+            </DialogTitle>
+          </DialogHeader>
+          {optionDraft && (
+            <div className="space-y-4">
+              <label className="block text-sm font-medium">
+                方案名称
+                <Input
+                  className="mt-1"
+                  value={optionDraft.title}
+                  onChange={event =>
+                    setOptionDraft(current =>
+                      current
+                        ? { ...current, title: event.target.value }
+                        : current
+                    )
+                  }
+                />
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {[
+                  ["pros", "优点"],
+                  ["cons", "缺点"],
+                  ["cost", "成本"],
+                  ["risk", "风险"],
+                ].map(([key, label]) => (
+                  <label key={key} className="block text-sm font-medium">
+                    {label}
+                    <Textarea
+                      className="mt-1"
+                      value={
+                        optionDraft[key as "pros" | "cons" | "cost" | "risk"]
+                      }
+                      onChange={event =>
+                        setOptionDraft(current =>
+                          current
+                            ? { ...current, [key]: event.target.value }
+                            : current
+                        )
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={optionDraft.selected}
+                  onChange={event =>
+                    setOptionDraft(current =>
+                      current
+                        ? { ...current, selected: event.target.checked }
+                        : current
+                    )
+                  }
+                />
+                标记为拟采用方案
+              </label>
+              {!optionDraft.selected && (
+                <label className="block text-sm font-medium">
+                  未采用原因
+                  <Textarea
+                    className="mt-1"
+                    value={optionDraft.rejectionReason}
+                    onChange={event =>
+                      setOptionDraft(current =>
+                        current
+                          ? {
+                              ...current,
+                              rejectionReason: event.target.value,
+                            }
+                          : current
+                      )
+                    }
+                  />
+                </label>
+              )}
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setOptionDraft(null)}>
+                  取消
+                </Button>
+                <Button
+                  disabled={
+                    !optionDraft.title.trim() ||
+                    addOption.isPending ||
+                    updateOption.isPending
+                  }
+                  onClick={() =>
+                    run(async () => {
+                      const values = {
+                        title: optionDraft.title,
+                        pros: optionDraft.pros || null,
+                        cons: optionDraft.cons || null,
+                        cost: optionDraft.cost || null,
+                        risk: optionDraft.risk || null,
+                        selected: optionDraft.selected,
+                        rejectionReason: optionDraft.selected
+                          ? null
+                          : optionDraft.rejectionReason || null,
+                      };
+                      if (optionDraft.id) {
+                        await updateOption.mutateAsync({
+                          optionId: optionDraft.id,
+                          expectedVersion: optionDraft.version,
+                          expectedDecisionVersion: decisionVersion,
+                          expectedProjectVersion: projectVersion,
+                          ...values,
+                        });
+                      } else {
+                        await addOption.mutateAsync({
+                          decisionId,
+                          expectedDecisionVersion: decisionVersion,
+                          expectedProjectVersion: projectVersion,
+                          ...values,
+                        });
+                      }
+                      setOptionDraft(null);
+                    })
+                  }
+                >
+                  {(addOption.isPending || updateOption.isPending) && (
+                    <Loader2 className="animate-spin" />
+                  )}
+                  保存候选方案
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -930,6 +930,7 @@ export function ProjectAiInbox({
   projectId,
   memoryRevision,
   organizerEnabled,
+  canManage,
   members,
   onUpload,
   onChanged,
@@ -937,6 +938,7 @@ export function ProjectAiInbox({
   projectId: number;
   memoryRevision: number;
   organizerEnabled: boolean;
+  canManage: boolean;
   members: Array<{
     userId: number;
     displayName: string | null;
@@ -1160,6 +1162,12 @@ export function ProjectAiInbox({
         </div>
       </div>
 
+      {!canManage && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+          你可以上传资料并查看AI整理建议；只有项目负责人或管理员可以确认、拒绝并写入正式项目。
+        </div>
+      )}
+
       {notice && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <span className="flex items-center gap-2">
@@ -1236,7 +1244,8 @@ export function ProjectAiInbox({
         ))}
       </div>
 
-      {view === "pending" &&
+      {canManage &&
+        view === "pending" &&
         !type &&
         organizerEnabled &&
         eligibleItems.length > 0 && (
@@ -1274,7 +1283,7 @@ export function ProjectAiInbox({
           </div>
         )}
 
-      {view === "pending" && type && eligibleItems.length > 0 && (
+      {canManage && view === "pending" && type && eligibleItems.length > 0 && (
         <div className="sticky top-2 z-10 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-2 text-sm">
@@ -1392,7 +1401,9 @@ export function ProjectAiInbox({
               <Sparkles className="h-7 w-7" />
             </div>
             <h3 className="mt-5 text-xl font-bold text-slate-900">
-              {view === "pending" ? "把项目资料交给AI先整理" : "还没有已处理记录"}
+              {view === "pending"
+                ? "把项目资料交给AI先整理"
+                : "还没有已处理记录"}
             </h3>
             <p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-slate-600">
               {view === "pending"
@@ -1432,7 +1443,8 @@ export function ProjectAiInbox({
               >
                 <CardContent className="p-0">
                   <div className="flex gap-3 p-4 sm:p-5">
-                    {view === "pending" &&
+                    {canManage &&
+                      view === "pending" &&
                       !candidate.duplicateOfId &&
                       !["conflict", "possible_duplicate"].includes(
                         candidate.operationType
@@ -1599,7 +1611,7 @@ export function ProjectAiInbox({
                               </Button>
                             )}
                         </div>
-                      ) : (
+                      ) : canManage ? (
                         <div className="mt-4 space-y-3">
                           {candidateType === "action_item" && (
                             <select
@@ -1742,6 +1754,10 @@ export function ProjectAiInbox({
                               <X /> 拒绝
                             </Button>
                           </div>
+                        </div>
+                      ) : (
+                        <div className="mt-4 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-700">
+                          等待项目负责人或管理员审核。
                         </div>
                       )}
                     </div>
