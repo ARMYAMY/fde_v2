@@ -16,6 +16,7 @@ import {
   PackageCheck,
   ShieldAlert,
   Sparkles,
+  Upload,
   Users,
   X,
 } from "lucide-react";
@@ -930,6 +931,7 @@ export function ProjectAiInbox({
   memoryRevision,
   organizerEnabled,
   members,
+  onUpload,
   onChanged,
 }: {
   projectId: number;
@@ -940,6 +942,7 @@ export function ProjectAiInbox({
     displayName: string | null;
     username: string;
   }>;
+  onUpload: () => void;
   onChanged: () => Promise<void>;
 }) {
   const navigate = useNavigate();
@@ -1383,11 +1386,25 @@ export function ProjectAiInbox({
           <Loader2 className="animate-spin" />
         </div>
       ) : !items.length ? (
-        <Card>
-          <CardContent className="p-10 text-center text-sm text-slate-500">
-            {view === "pending"
-              ? "当前没有待处理的AI建议。"
-              : "还没有已处理记录。"}
+        <Card className="overflow-hidden border-violet-200">
+          <CardContent className="bg-gradient-to-br from-violet-50 via-white to-blue-50 p-10 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-600 text-white shadow-lg">
+              <Sparkles className="h-7 w-7" />
+            </div>
+            <h3 className="mt-5 text-xl font-bold text-slate-900">
+              {view === "pending" ? "把项目资料交给AI先整理" : "还没有已处理记录"}
+            </h3>
+            <p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+              {view === "pending"
+                ? "上传会议纪要、PRD、方案或交付说明，AI会一次性整理项目概览、需求、决策、计划、任务、进展、风险、关键人和交付草稿，再由负责人统一审核。"
+                : "处理过的AI建议会保留在这里，方便追溯审核结果。"}
+            </p>
+            {view === "pending" && organizerEnabled && (
+              <Button className="mt-6" onClick={onUpload}>
+                <Upload className="h-4 w-4" />
+                上传资料并让AI整理项目
+              </Button>
+            )}
           </CardContent>
         </Card>
       ) : (

@@ -6,6 +6,7 @@ import {
   projectAiCandidates,
   projectMembers,
   projectPlanItems,
+  projectRisks,
   projects,
   projectStateHistory,
   stages,
@@ -199,7 +200,14 @@ export async function listProjectStateHistory(projectId: number, limit = 50) {
 }
 
 export async function getProjectOverviewCounts(projectId: number) {
-  const [taskRows, planTaskRows, milestoneRows, progressRows, candidateRows] =
+  const [
+    taskRows,
+    planTaskRows,
+    milestoneRows,
+    progressRows,
+    candidateRows,
+    riskRows,
+  ] =
     await Promise.all([
       getDb()
         .select({
@@ -212,6 +220,9 @@ export async function getProjectOverviewCounts(projectId: number) {
         .select({
           total: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' then 1 else 0 end)`,
           open: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' and ${projectPlanItems.status} in ('not_started','in_progress','blocked') then 1 else 0 end)`,
+          inProgress: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' and ${projectPlanItems.status} = 'in_progress' then 1 else 0 end)`,
+          blocked: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' and ${projectPlanItems.status} = 'blocked' then 1 else 0 end)`,
+          unassigned: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' and ${projectPlanItems.ownerUserId} is null and ${projectPlanItems.status} not in ('done','cancelled') then 1 else 0 end)`,
         })
         .from(projectPlanItems)
         .where(eq(projectPlanItems.projectId, projectId)),
@@ -235,6 +246,12 @@ export async function getProjectOverviewCounts(projectId: number) {
             eq(projectAiCandidates.status, "pending")
           )
         ),
+      getDb()
+        .select({
+          open: sql<number>`sum(case when ${projectRisks.status} <> 'closed' then 1 else 0 end)`,
+        })
+        .from(projectRisks)
+        .where(eq(projectRisks.projectId, projectId)),
     ]);
   return {
     actionItems: {
@@ -244,6 +261,9 @@ export async function getProjectOverviewCounts(projectId: number) {
     projectTasks: {
       total: planTaskRows[0]?.total ?? 0,
       open: planTaskRows[0]?.open ?? 0,
+      inProgress: planTaskRows[0]?.inProgress ?? 0,
+      blocked: planTaskRows[0]?.blocked ?? 0,
+      unassigned: planTaskRows[0]?.unassigned ?? 0,
     },
     milestones: {
       total: milestoneRows[0]?.total ?? 0,
@@ -251,6 +271,7 @@ export async function getProjectOverviewCounts(projectId: number) {
     },
     weeklyProgress: progressRows[0]?.total ?? 0,
     pendingAiCandidates: candidateRows[0]?.pending ?? 0,
+    openRisks: riskRows[0]?.open ?? 0,
   };
 }
 
