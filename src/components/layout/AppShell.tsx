@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import {
   BarChart3,
+  Boxes,
   Briefcase,
   FolderKanban,
   HelpCircle,
@@ -21,12 +22,14 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { trpc } from '@/providers/trpc';
+import { MOSAIC_ASSET_CENTER_URL } from '@/config/externalApps';
 import { WorkspaceFrame, type WorkspaceFrameNavItem } from './WorkspaceFrame';
 
-const navItems = [
+const navItems: Array<WorkspaceFrameNavItem & { projectFeature?: boolean }> = [
   { path: '/dashboard', label: '工作台', icon: LayoutDashboard },
   { path: '/projects', label: '项目', icon: FolderKanban, projectFeature: true },
   { path: '/my-tasks', label: '我的任务', icon: ListChecks },
+  { path: '/assets', label: '资产中心', icon: Boxes, externalUrl: MOSAIC_ASSET_CENTER_URL, externalLabel: '外部应用' },
   { path: '/weekly-report', label: '周报', icon: BarChart3 },
   { path: '/customers', label: '客户总览', icon: Users },
   { path: '/staff', label: '人员资源库', icon: UserCircle },

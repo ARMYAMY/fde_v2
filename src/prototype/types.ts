@@ -13,16 +13,9 @@ export type PrototypePage =
   | 'delivery'
   | 'version-detail'
   | 'github'
-  | 'trace'
-  | 'retrospective'
-  | 'candidates'
-  | 'assets'
-  | 'review'
-  | 'asset-detail'
-  | 'reuse';
+  | 'trace';
 
 export type DeliveryStatus = 'draft' | 'testing' | 'released' | 'accepted' | 'deprecated';
-export type AssetStatus = 'candidate' | 'pending_review' | 'trial' | 'stable' | 'needs_validation' | 'expired' | 'archived';
 
 export type RequirementRef = {
   id: string;
@@ -72,41 +65,4 @@ export type RepositoryEvent = {
   status: 'linked' | 'unmatched';
   versionId?: string;
   requirementId?: string;
-};
-
-export type AssetCandidate = {
-  id: string;
-  name: string;
-  type: 'prompt' | 'workflow' | 'module' | 'test_set' | 'script';
-  problem: string;
-  appliesTo: string;
-  notFor: string;
-  sourceVersion: string;
-  maintainer: string;
-  status: 'candidate' | 'pending_review' | 'approved' | 'rejected';
-};
-
-export type AssetUsage = {
-  project: string;
-  version: string;
-  result: string;
-  usedAt: string;
-};
-
-export type ReusableAsset = {
-  id: string;
-  code: string;
-  name: string;
-  type: AssetCandidate['type'];
-  status: AssetStatus;
-  maturity: number;
-  version: string;
-  description: string;
-  appliesTo: string;
-  notFor: string;
-  maintainer: string;
-  familiarPeople: string[];
-  lastValidatedAt: string;
-  versions: Array<{ version: string; publishedAt: string; note: string }>;
-  usages: AssetUsage[];
 };

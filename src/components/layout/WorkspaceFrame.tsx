@@ -1,5 +1,5 @@
 import { useState, type ComponentType, type ReactNode } from 'react';
-import { ChevronRight, Menu, X } from 'lucide-react';
+import { ChevronRight, ExternalLink, Menu, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export type WorkspaceFrameNavItem = {
@@ -8,6 +8,8 @@ export type WorkspaceFrameNavItem = {
   icon: ComponentType<{ className?: string }>;
   badge?: number;
   planned?: boolean;
+  externalUrl?: string;
+  externalLabel?: string;
 };
 
 type WorkspaceFrameProps = {
@@ -49,15 +51,23 @@ export function WorkspaceFrame({
           <button aria-label="关闭侧边栏" className="text-slate-400 hover:text-slate-600 lg:hidden" onClick={() => setSidebarOpen(false)}><X className="h-5 w-5" /></button>
         </div>
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {navItems.map(item => <button key={item.path} onClick={() => { onNavigate(item.path); setSidebarOpen(false); }} className={cn(
-            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors',
-            isActive(item.path) ? 'bg-[#ed1c24]/10 font-medium text-[#ed1c24]' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800',
-          )}>
-            <item.icon className="h-[18px] w-[18px] shrink-0" /><span>{item.label}</span>
-            {item.planned && <span className="ml-auto rounded-full bg-red-50 px-1.5 py-0.5 text-[9px] font-semibold text-red-600">新增规划</span>}
-            {!item.planned && item.badge !== undefined && item.badge > 0 && <span className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-medium text-white">{item.badge > 99 ? '99+' : item.badge}</span>}
-            {!item.planned && !(item.badge !== undefined && item.badge > 0) && isActive(item.path) && <ChevronRight className="ml-auto h-3.5 w-3.5" />}
-          </button>)}
+          {navItems.map(item => {
+            const external = Boolean(item.externalUrl);
+            const active = !external && isActive(item.path);
+            const className = cn(
+              'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors',
+              active ? 'bg-[#ed1c24]/10 font-medium text-[#ed1c24]' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800',
+            );
+            const content = <>
+              <item.icon className="h-[18px] w-[18px] shrink-0" /><span>{item.label}</span>
+              {external && <span className="ml-auto flex items-center gap-1 rounded-full bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-600">{item.externalLabel ?? '外部应用'}<ExternalLink className="h-2.5 w-2.5" /></span>}
+              {!external && item.planned && <span className="ml-auto rounded-full bg-red-50 px-1.5 py-0.5 text-[9px] font-semibold text-red-600">新增规划</span>}
+              {!external && !item.planned && item.badge !== undefined && item.badge > 0 && <span className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-medium text-white">{item.badge > 99 ? '99+' : item.badge}</span>}
+              {!external && !item.planned && !(item.badge !== undefined && item.badge > 0) && active && <ChevronRight className="ml-auto h-3.5 w-3.5" />}
+            </>;
+            return external ? <a key={item.path} href={item.externalUrl} target="_blank" rel="noopener noreferrer" aria-label={`${item.label}（在新标签打开）`} onClick={() => setSidebarOpen(false)} className={className}>{content}</a>
+              : <button key={item.path} onClick={() => { onNavigate(item.path); setSidebarOpen(false); }} className={className}>{content}</button>;
+          })}
           {sidebarExtra}
         </nav>
         {sidebarFooter && <div className="border-t border-slate-100 px-4 py-3">{sidebarFooter}</div>}
