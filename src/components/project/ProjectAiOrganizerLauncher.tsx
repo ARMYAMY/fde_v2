@@ -1,0 +1,290 @@
+import { useEffect, useState } from "react";
+import { Bot, CheckCircle2, FileText, Loader2, Sparkles, Upload } from "lucide-react";
+import { trpc } from "@/providers/trpc";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+
+const ACCEPTED_FILE_TYPES = ".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
+
+export function ProjectAiOrganizerHero({
+  canUpload,
+  enabled,
+  compact = false,
+  onUpload,
+}: {
+  canUpload: boolean;
+  enabled: boolean;
+  compact?: boolean;
+  onUpload: () => void;
+}) {
+  return (
+    <section
+      className={`rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm ${compact ? "p-4" : "p-5"}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-semibold text-violet-100">
+            <Sparkles className="h-4 w-4" />
+            AI项目助理
+          </div>
+          <h2 className={`${compact ? "mt-1 text-lg" : "mt-2 text-xl"} font-black`}>
+            上传资料，自动整理整个项目
+          </h2>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-violet-100">
+            从会议纪要、PRD、方案和交付说明中形成项目概览、需求、决策、计划、任务、进展、风险、关键人和交付建议，统一审核后再写入。
+          </p>
+        </div>
+        {canUpload && enabled ? (
+          <Button
+            className="bg-white text-violet-700 shadow-sm hover:bg-violet-50"
+            onClick={onUpload}
+          >
+            <Upload className="h-4 w-4" />
+            上传资料并让AI整理项目
+          </Button>
+        ) : (
+          <span className="rounded-xl bg-white/15 px-4 py-2 text-sm text-violet-50">
+            {!enabled ? "AI整理功能暂未向当前账号开放" : "你可以查看结果，上传整理需要项目成员权限"}
+          </span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function ProjectAiUploadDialog({
+  open,
+  onOpenChange,
+  projectId,
+  projectVersion,
+  memoryRevision,
+  onChanged,
+  onReview,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  projectId: number;
+  projectVersion: number;
+  memoryRevision: number;
+  onChanged: () => Promise<void>;
+  onReview: () => void;
+}) {
+  const [files, setFiles] = useState<File[]>([]);
+  const [summary, setSummary] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [uploaded, setUploaded] = useState(0);
+  const [runId, setRunId] = useState<number | null>(null);
+  const [localError, setLocalError] = useState("");
+  const organize = trpc.projectMemory.requestProjectOrganize.useMutation();
+  const runStatus = trpc.projectMemory.aiRunStatus.useQuery(
+    { aiRunId: runId ?? 1 },
+    {
+      enabled: runId !== null,
+      retry: false,
+      refetchInterval: query =>
+        ["done", "failed", "waiting_review"].includes(
+          query.state.data?.run.status ?? ""
+        )
+          ? false
+          : 2500,
+    }
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setFiles([]);
+    setSummary("");
+    setUploaded(0);
+    setRunId(null);
+    setLocalError("");
+  }, [open]);
+
+  const start = async () => {
+    if (!files.length) return;
+    setUploading(true);
+    setLocalError("");
+    setUploaded(0);
+    try {
+      let nextVersion = projectVersion;
+      let nextRevision = memoryRevision;
+      const sourceDocumentIds: number[] = [];
+      for (const currentFile of files) {
+        const body = new FormData();
+        body.append("file", currentFile);
+        body.append("projectId", String(projectId));
+        body.append("expectedProjectVersion", String(nextVersion));
+        body.append("title", currentFile.name.replace(/\.[^.]+$/, ""));
+        body.append("summary", summary);
+        body.append("occurredAt", new Date().toISOString());
+        const token = localStorage.getItem("ai_fde_token");
+        const response = await fetch("/api/project-files/upload", {
+          method: "POST",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body,
+        });
+        const result = await response.json();
+        if (!response.ok)
+          throw new Error(result.error || `上传《${currentFile.name}》失败`);
+        sourceDocumentIds.push(result.item.id);
+        if (!result.duplicate) {
+          nextVersion = result.projectVersion;
+          nextRevision = result.memoryRevision;
+        }
+        setUploaded(current => current + 1);
+      }
+      const run = await organize.mutateAsync({
+        projectId,
+        sourceDocumentIds,
+        expectedMemoryRevision: nextRevision,
+      });
+      setRunId(run.id);
+      await onChanged();
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : "上传或AI整理失败");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const status = runStatus.data?.run.status;
+  const finished = status === "done";
+  const waitingReview = status === "waiting_review";
+  const failed = status === "failed";
+  const busy = uploading || organize.isPending || (runId !== null && !finished && !waitingReview && !failed);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-xl">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-600 text-white">
+              <Bot className="h-5 w-5" />
+            </span>
+            上传资料并让AI整理项目
+          </DialogTitle>
+          <DialogDescription className="leading-6">
+            一次最多上传20份资料。系统会自动保存、解析并对照现有项目生成增量建议；未经负责人确认，不会写入正式项目数据。
+          </DialogDescription>
+        </DialogHeader>
+
+        {!runId ? (
+          <div className="space-y-4 py-2">
+            <label className="flex cursor-pointer flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/50 px-5 py-9 text-center hover:bg-violet-50">
+              <Upload className="h-7 w-7 text-violet-600" />
+              <div>
+                <p className="font-semibold text-slate-900">
+                  {files.length ? `已选择 ${files.length} 份资料` : "选择项目资料"}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  支持PDF、Word、Excel和图片，单份不超过10MB
+                </p>
+              </div>
+              <input
+                className="hidden"
+                type="file"
+                multiple
+                accept={ACCEPTED_FILE_TYPES}
+                disabled={busy}
+                onChange={event =>
+                  setFiles(Array.from(event.target.files ?? []).slice(0, 20))
+                }
+              />
+            </label>
+            {files.length > 0 && (
+              <div className="max-h-44 space-y-2 overflow-y-auto rounded-xl border border-slate-200 p-3">
+                {files.map(file => (
+                  <div key={`${file.name}-${file.size}`} className="flex items-center justify-between gap-3 text-sm">
+                    <span className="flex min-w-0 items-center gap-2 text-slate-700">
+                      <FileText className="h-4 w-4 shrink-0 text-violet-500" />
+                      <span className="truncate">{file.name}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-slate-400">
+                      {(file.size / 1024 / 1024).toFixed(2)}MB
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Textarea
+              placeholder="可选：补充这批资料的背景，帮助AI理解本次整理重点"
+              value={summary}
+              onChange={event => setSummary(event.target.value)}
+            />
+          </div>
+        ) : (
+          <div className="space-y-4 py-3">
+            <div className="rounded-2xl border border-violet-200 bg-violet-50 p-5">
+              <div className="flex items-center gap-3">
+                {finished ? (
+                  <CheckCircle2 className="h-6 w-6 text-emerald-600" />
+                ) : failed ? (
+                  <Bot className="h-6 w-6 text-red-600" />
+                ) : (
+                  <Loader2 className="h-6 w-6 animate-spin text-violet-600" />
+                )}
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    {finished
+                      ? "AI整理完成，等待你审核"
+                      : waitingReview
+                        ? "解析结果需要人工确认"
+                        : failed
+                          ? "AI整理失败"
+                          : "正在解析并整理项目"}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {failed
+                      ? runStatus.data?.run.errorMessage || "请稍后重试"
+                      : `${runStatus.data?.step || "准备资料"} · ${runStatus.data?.progress ?? 0}%`}
+                  </p>
+                </div>
+              </div>
+              {!failed && (
+                <div className="mt-4 h-2 overflow-hidden rounded-full bg-white">
+                  <div
+                    className="h-full rounded-full bg-violet-600 transition-all"
+                    style={{ width: `${Math.max(4, runStatus.data?.progress ?? 0)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+            <p className="text-sm leading-6 text-slate-600">
+              已上传 {uploaded || files.length} 份资料。AI结果会按项目概览、需求、决策、阶段、任务、进展、风险、关键人和交付分别进入审核区。
+            </p>
+          </div>
+        )}
+
+        {(localError || organize.error || runStatus.error) && (
+          <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            {localError || organize.error?.message || runStatus.error?.message}
+          </p>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={uploading}>
+            {finished ? "稍后审核" : "关闭"}
+          </Button>
+          {!runId ? (
+            <Button disabled={!files.length || busy} onClick={start}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {uploading ? `正在上传 ${uploaded}/${files.length}` : "上传并开始AI整理"}
+            </Button>
+          ) : finished ? (
+            <Button onClick={onReview}>
+              <CheckCircle2 className="h-4 w-4" />
+              进入AI审核
+            </Button>
+          ) : null}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

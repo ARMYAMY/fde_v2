@@ -14,9 +14,10 @@ import {
   Loader2,
   PauseCircle,
   PackageCheck,
-  Settings,
+  Pencil,
   ShieldAlert,
   UserPlus,
+  UserRoundCheck,
   Users,
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
@@ -35,6 +36,10 @@ import { ProjectAiInbox } from "@/components/project/ProjectAiInbox";
 import { ProjectAiSummary } from "@/components/project/ProjectAiSummary";
 import { ProjectMemoryInsights } from "@/components/project/ProjectMemoryInsights";
 import { ProjectDeliveryPanel } from "@/components/project/ProjectDeliveryPanel";
+import {
+  ProjectAiOrganizerHero,
+  ProjectAiUploadDialog,
+} from "@/components/project/ProjectAiOrganizerLauncher";
 import {
   Sheet,
   SheetContent,
@@ -72,6 +77,7 @@ export default function ProjectOverview() {
   const projectId = Number(params.projectId);
   const utils = trpc.useUtils();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aiUploadOpen, setAiUploadOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [edit, setEdit] = useState({
     name: "",
@@ -97,6 +103,16 @@ export default function ProjectOverview() {
   const featureFlags = trpc.project.featureFlags.useQuery(undefined, {
     retry: false,
   });
+  const deliveryOverview = trpc.delivery.listVersions.useQuery(
+    { projectId },
+    {
+      enabled:
+        Number.isInteger(projectId) &&
+        projectId > 0 &&
+        featureFlags.data?.projectDelivery === true,
+      retry: false,
+    }
+  );
   const data = overview.data;
 
   const refresh = async () => {
@@ -104,6 +120,7 @@ export default function ProjectOverview() {
       utils.project.get.invalidate({ projectId }),
       utils.project.getOverview.invalidate({ projectId }),
       utils.project.list.invalidate(),
+      utils.delivery.listVersions.invalidate({ projectId }),
     ]);
   };
   const onSuccess = async (text: string) => {
@@ -312,8 +329,8 @@ export default function ProjectOverview() {
         </div>
         {abilities.canEdit && (
           <Button variant="outline" onClick={openSettings}>
-            <Settings />
-            项目设置
+            <Pencil />
+            编辑项目
           </Button>
         )}
       </div>
@@ -343,36 +360,41 @@ export default function ProjectOverview() {
       >
         <ProjectTabsBar items={projectTabs} />
         <TabsContent value="overview" className="space-y-4">
+          <ProjectAiOrganizerHero
+            canUpload={abilities.canManage}
+            enabled={
+              featureFlags.data?.projectAiOrganizerAvailable === true
+            }
+            onUpload={() => setAiUploadOpen(true)}
+          />
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Metric
               title="项目任务"
-              value={counts.projectTasks.open}
-              detail={`共 ${counts.projectTasks.total} 项`}
+              value={counts.projectTasks.total}
+              detail={`${Math.max(0, counts.projectTasks.total - counts.projectTasks.open)}项已完成`}
               icon={ListTree}
+              tone="blue"
             />
             <Metric
-              title="行动事项"
-              value={counts.actionItems.open}
-              detail={`共 ${counts.actionItems.total} 项`}
-              icon={CheckCircle2}
+              title="待分配"
+              value={counts.projectTasks.unassigned}
+              detail="需求负责人和任务执行人分开"
+              icon={UserRoundCheck}
+              tone="amber"
             />
             <Metric
-              title="待完成里程碑"
-              value={counts.milestones.upcoming}
-              detail={`共 ${counts.milestones.total} 个`}
+              title="进行中任务"
+              value={counts.projectTasks.inProgress}
+              detail={`${counts.projectTasks.blocked}项阻塞`}
               icon={Clock3}
+              tone="green"
             />
             <Metric
-              title="风险等级"
-              value={
-                project.riskLevel === "high"
-                  ? "高"
-                  : project.riskLevel === "medium"
-                    ? "中"
-                    : "低"
-              }
-              detail={`资料修订 ${project.memoryRevision}`}
+              title="开放风险"
+              value={counts.openRisks}
+              detail={`项目风险等级：${riskText[project.riskLevel] ?? project.riskLevel}`}
               icon={ShieldAlert}
+              tone="red"
             />
           </div>
 
@@ -426,6 +448,67 @@ export default function ProjectOverview() {
                 aiEnabled={featureFlags.data?.projectMemoryAiAvailable === true}
                 searchEnabled={featureFlags.data?.projectMemorySearch === true}
               />
+              {featureFlags.data?.projectDelivery && (
+                <Card className="rounded-2xl border-red-100 shadow-sm">
+                  <CardHeader className="flex-row items-center justify-between space-y-0">
+                    <div>
+                      <CardTitle className="text-base">最新交付</CardTitle>
+                      <p className="mt-1 text-xs text-slate-500">
+                        需求、交付物、测试、部署和客户验收围绕版本统一管理。
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-red-600"
+                      onClick={() => {
+                        const next = new URLSearchParams(searchParams);
+                        next.set("tab", "delivery");
+                        setSearchParams(next);
+                      }}
+                    >
+                      查看交付
+                    </Button>
+                  </CardHeader>
+                  <CardContent>
+                    {deliveryOverview.data?.[0] ? (
+                      <div className="flex flex-wrap items-center gap-4 rounded-xl bg-slate-950 p-4 text-white">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs text-slate-400">
+                            {deliveryOverview.data[0].versionNo}
+                          </p>
+                          <p className="mt-1 truncate font-bold">
+                            {deliveryOverview.data[0].name}
+                          </p>
+                        </div>
+                        <span className="rounded-full bg-white/10 px-3 py-1 text-xs">
+                          {deliveryOverview.data[0].status === "accepted"
+                            ? "客户已验收"
+                            : deliveryOverview.data[0].status === "released"
+                              ? "已发布"
+                              : deliveryOverview.data[0].status === "testing"
+                                ? "测试中"
+                                : "草稿"}
+                        </span>
+                        <div className="text-right text-xs text-slate-300">
+                          {deliveryOverview.data[0].tests?.reduce(
+                            (sum, item) => sum + item.passedCount,
+                            0
+                          ) ?? 0}
+                          项测试通过
+                          <br />
+                          {deliveryOverview.data[0].requirementLinks?.length ?? 0}
+                          项需求已关联
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-sm text-slate-500">
+                        暂无交付版本。可以在“交付”中创建，也可以让AI根据交付说明生成草稿。
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
               <Card>
                 <CardHeader>
                   <CardTitle className="text-base">最近状态变化</CardTitle>
@@ -456,39 +539,80 @@ export default function ProjectOverview() {
                 </CardContent>
               </Card>
             </div>
-            <Card className="h-fit">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Users className="h-4 w-4" />
-                  项目成员
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {data.members.map(member => (
-                  <div
-                    key={member.id}
-                    className="flex items-center justify-between rounded-lg bg-slate-50 p-3"
-                  >
-                    <div>
-                      <p className="text-sm font-medium text-slate-800">
-                        {member.displayName || member.username}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {member.userId === project.ownerUserId
-                          ? "负责人 · "
-                          : ""}
-                        {roleText[member.role] ?? member.role}
-                      </p>
+            <div className="space-y-4">
+              <Card className="h-fit rounded-2xl shadow-sm">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <Users className="h-4 w-4" />
+                    项目成员
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {data.members.map(member => (
+                    <div
+                      key={member.id}
+                      className="flex items-center justify-between rounded-lg bg-slate-50 p-3"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-slate-800">
+                          {member.displayName || member.username}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {member.userId === project.ownerUserId
+                            ? "负责人 · "
+                            : ""}
+                          {roleText[member.role] ?? member.role}
+                        </p>
+                      </div>
+                      {member.canViewConfidential === 1 && (
+                        <span className="text-[10px] text-purple-600">
+                          可看机密
+                        </span>
+                      )}
                     </div>
-                    {member.canViewConfidential === 1 && (
-                      <span className="text-[10px] text-purple-600">
-                        可看机密
-                      </span>
+                  ))}
+                </CardContent>
+              </Card>
+              <Card className="rounded-2xl shadow-sm">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <ShieldAlert className="h-4 w-4" />
+                    需要关注
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {counts.projectTasks.unassigned > 0 && (
+                    <AttentionItem
+                      title={`${counts.projectTasks.unassigned}项任务待分配`}
+                      detail="由项目负责人或管理员安排执行人"
+                      action="去项目计划"
+                      onClick={() => {
+                        const next = new URLSearchParams(searchParams);
+                        next.set("tab", "plan");
+                        setSearchParams(next);
+                      }}
+                    />
+                  )}
+                  {counts.pendingAiCandidates > 0 && (
+                    <AttentionItem
+                      title={`${counts.pendingAiCandidates}条AI建议待审核`}
+                      detail="确认后才会写入正式项目数据"
+                      action="去AI整理"
+                      tone="violet"
+                      onClick={() => {
+                        const next = new URLSearchParams(searchParams);
+                        next.set("tab", "ai-inbox");
+                        setSearchParams(next);
+                      }}
+                    />
+                  )}
+                  {!counts.projectTasks.unassigned &&
+                    !counts.pendingAiCandidates && (
+                      <p className="text-sm text-slate-500">当前没有需要立即处理的事项。</p>
                     )}
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            </div>
           </div>
         </TabsContent>
         {featureFlags.data?.projectPlan && (
@@ -547,7 +671,15 @@ export default function ProjectOverview() {
           </TabsContent>
         )}
         {featureFlags.data?.projectMemoryWrite && (
-          <TabsContent value="sources">
+          <TabsContent value="sources" className="space-y-4">
+            <ProjectAiOrganizerHero
+              compact
+              canUpload={abilities.canManage}
+              enabled={
+                featureFlags.data?.projectAiOrganizerAvailable === true
+              }
+              onUpload={() => setAiUploadOpen(true)}
+            />
             <ProjectMemoryPanel
               projectId={projectId}
               projectVersion={project.version}
@@ -583,11 +715,27 @@ export default function ProjectOverview() {
                 featureFlags.data?.projectAiOrganizerAvailable === true
               }
               members={data.members}
+              onUpload={() => setAiUploadOpen(true)}
               onChanged={refresh}
             />
           </TabsContent>
         )}
       </Tabs>
+
+      <ProjectAiUploadDialog
+        open={aiUploadOpen}
+        onOpenChange={setAiUploadOpen}
+        projectId={projectId}
+        projectVersion={project.version}
+        memoryRevision={project.memoryRevision}
+        onChanged={refresh}
+        onReview={() => {
+          setAiUploadOpen(false);
+          const next = new URLSearchParams(searchParams);
+          next.set("tab", "ai-inbox");
+          setSearchParams(next);
+        }}
+      />
 
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
@@ -968,16 +1116,24 @@ function Metric({
   value,
   detail,
   icon: Icon,
+  tone = "blue",
 }: {
   title: string;
   value: string | number;
   detail: string;
   icon: typeof Clock3;
+  tone?: "blue" | "amber" | "green" | "red";
 }) {
+  const toneClass = {
+    blue: "bg-blue-50 text-blue-600",
+    amber: "bg-amber-50 text-amber-600",
+    green: "bg-emerald-50 text-emerald-600",
+    red: "bg-red-50 text-red-600",
+  }[tone];
   return (
-    <Card>
+    <Card className="rounded-2xl border-slate-200 shadow-sm">
       <CardContent className="flex items-center gap-3 p-4">
-        <div className="rounded-lg bg-blue-50 p-2 text-blue-600">
+        <div className={`rounded-xl p-2.5 ${toneClass}`}>
           <Icon className="h-5 w-5" />
         </div>
         <div>
@@ -987,5 +1143,41 @@ function Metric({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function AttentionItem({
+  title,
+  detail,
+  action,
+  tone = "amber",
+  onClick,
+}: {
+  title: string;
+  detail: string;
+  action: string;
+  tone?: "amber" | "violet";
+  onClick: () => void;
+}) {
+  return (
+    <div
+      className={`rounded-xl border p-3 ${
+        tone === "violet"
+          ? "border-violet-200 bg-violet-50"
+          : "border-amber-200 bg-amber-50"
+      }`}
+    >
+      <p className="text-sm font-semibold text-slate-900">{title}</p>
+      <p className="mt-1 text-xs leading-5 text-slate-500">{detail}</p>
+      <button
+        type="button"
+        className={`mt-2 text-xs font-semibold ${
+          tone === "violet" ? "text-violet-700" : "text-amber-700"
+        }`}
+        onClick={onClick}
+      >
+        {action} →
+      </button>
+    </div>
   );
 }
