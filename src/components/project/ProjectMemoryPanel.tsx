@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { SourceAiControls } from "./SourceAiControls";
+import { ProjectPageHeader } from "./ProjectPageChrome";
 
 type Props = {
   projectId: number;
@@ -218,20 +219,18 @@ function Timeline({
   };
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
-        <div>
-          <h2 className="font-semibold text-slate-900">阶段简报</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            系统变化会自动形成进展；项目成员也可以补充阶段性的完成、阻塞和下一步。
-          </p>
-        </div>
-        {canEdit && (
-          <Button onClick={() => openProgressEditor()}>
-            <Plus />
-            记录进展
-          </Button>
-        )}
-      </div>
+      <ProjectPageHeader
+        title="项目进展"
+        description="把系统变化、AI确认简报和人工记录整理成可读进展；完整操作仍保留用于追溯。"
+        action={
+          canEdit ? (
+            <Button onClick={() => openProgressEditor()}>
+              <Plus />
+              记录进展
+            </Button>
+          ) : undefined
+        }
+      />
       {(progressUpdates.data?.length ?? 0) > 0 && (
         <div className="grid gap-3 lg:grid-cols-2">
           {progressUpdates.data?.slice(0, 4).map(item => (
@@ -987,287 +986,314 @@ function Sources({
     uploading ||
     organize.isPending;
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
-      <Card>
-        <CardHeader>
-          <CardTitle>会议与资料</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {!sources.data?.items.length ? (
-            <Empty text="还没有项目资料。项目成员可以添加第一份会议纪要、链接或文件。" />
-          ) : (
-            <div className="space-y-3">
-              {sources.data.items.map(item => (
-                <div
-                  id={`source-${item.id}`}
-                  key={item.id}
-                  className={`rounded-lg border p-4 ${focusId === item.id ? "ring-2 ring-blue-400" : ""}`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 gap-3">
-                      {canManage &&
-                        flags.data?.projectAiOrganizerAvailable &&
-                        !item.externalUrl && (
-                          <input
-                            type="checkbox"
-                            className="mt-1 h-4 w-4"
-                            checked={selectedSources.has(item.id)}
-                            onChange={() =>
-                              setSelectedSources(current => {
-                                const next = new Set(current);
-                                if (next.has(item.id)) next.delete(item.id);
-                                else next.add(item.id);
-                                return next;
-                              })
-                            }
-                            aria-label={`选择${item.title}进行AI整理`}
-                          />
-                        )}
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="font-medium">{item.title}</p>
-                          <Badge variant="secondary">
-                            {sourceText[item.sourceType] ?? item.sourceType}
-                          </Badge>
+    <div className="space-y-5">
+      <ProjectPageHeader
+        title="会议与资料"
+        description="会议纪要、项目文件和人工记录统一保存在这里，也可以选择资料让AI整理项目。"
+        action={
+          canEdit ? (
+            <Button
+              onClick={() =>
+                document
+                  .getElementById("project-source-create")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+            >
+              <Plus />
+              添加资料
+            </Button>
+          ) : undefined
+        }
+      />
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
+        <Card>
+          <CardHeader>
+            <CardTitle>项目资料</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!sources.data?.items.length ? (
+              <Empty text="还没有项目资料。项目成员可以添加第一份会议纪要、链接或文件。" />
+            ) : (
+              <div className="space-y-3">
+                {sources.data.items.map(item => (
+                  <div
+                    id={`source-${item.id}`}
+                    key={item.id}
+                    className={`rounded-lg border p-4 ${focusId === item.id ? "ring-2 ring-blue-400" : ""}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 gap-3">
+                        {canManage &&
+                          flags.data?.projectAiOrganizerAvailable &&
+                          !item.externalUrl && (
+                            <input
+                              type="checkbox"
+                              className="mt-1 h-4 w-4"
+                              checked={selectedSources.has(item.id)}
+                              onChange={() =>
+                                setSelectedSources(current => {
+                                  const next = new Set(current);
+                                  if (next.has(item.id)) next.delete(item.id);
+                                  else next.add(item.id);
+                                  return next;
+                                })
+                              }
+                              aria-label={`选择${item.title}进行AI整理`}
+                            />
+                          )}
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="font-medium">{item.title}</p>
+                            <Badge variant="secondary">
+                              {sourceText[item.sourceType] ?? item.sourceType}
+                            </Badge>
+                          </div>
+                          <p className="mt-1 text-sm text-slate-600">
+                            {item.summary || "未填写摘要"}
+                          </p>
+                          <p className="mt-2 text-xs text-slate-400">
+                            发生于{" "}
+                            {new Date(item.occurredAt).toLocaleString("zh-CN")}
+                            {item.fileSize
+                              ? ` · ${(item.fileSize / 1024 / 1024).toFixed(2)}MB`
+                              : ""}
+                          </p>
                         </div>
-                        <p className="mt-1 text-sm text-slate-600">
-                          {item.summary || "未填写摘要"}
-                        </p>
-                        <p className="mt-2 text-xs text-slate-400">
-                          发生于{" "}
-                          {new Date(item.occurredAt).toLocaleString("zh-CN")}
-                          {item.fileSize
-                            ? ` · ${(item.fileSize / 1024 / 1024).toFixed(2)}MB`
-                            : ""}
-                        </p>
                       </div>
+                      {sources.data.canReadRaw && item.storageKey && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            download(
+                              item.id,
+                              item.originalFileName || item.title
+                            )
+                          }
+                        >
+                          <Download />
+                          下载
+                        </Button>
+                      )}
                     </div>
-                    {sources.data.canReadRaw && item.storageKey && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          download(item.id, item.originalFileName || item.title)
-                        }
+                    {sources.data.canReadRaw && item.contentText && (
+                      <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs">
+                        {item.contentText}
+                      </pre>
+                    )}
+                    {sources.data.canReadRaw && item.externalUrl && (
+                      <a
+                        className="mt-3 inline-flex items-center gap-1 text-sm text-blue-600"
+                        href={item.externalUrl}
+                        target="_blank"
+                        rel="noreferrer"
                       >
-                        <Download />
-                        下载
-                      </Button>
+                        <Link2 className="h-4 w-4" />
+                        打开外部资料
+                      </a>
                     )}
+                    <SourceAiControls
+                      projectId={projectId}
+                      sourceDocumentId={item.id}
+                      canView={sources.data.canReadRaw}
+                      canManage={canManage}
+                      parseEnabled={
+                        flags.data?.projectDocumentParseAvailable === true
+                      }
+                      aiEnabled={flags.data?.projectMemoryAiAvailable === true}
+                    />
                   </div>
-                  {sources.data.canReadRaw && item.contentText && (
-                    <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs">
-                      {item.contentText}
-                    </pre>
-                  )}
-                  {sources.data.canReadRaw && item.externalUrl && (
-                    <a
-                      className="mt-3 inline-flex items-center gap-1 text-sm text-blue-600"
-                      href={item.externalUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <Link2 className="h-4 w-4" />
-                      打开外部资料
-                    </a>
-                  )}
-                  <SourceAiControls
-                    projectId={projectId}
-                    sourceDocumentId={item.id}
-                    canView={sources.data.canReadRaw}
-                    canManage={canManage}
-                    parseEnabled={
-                      flags.data?.projectDocumentParseAvailable === true
-                    }
-                    aiEnabled={flags.data?.projectMemoryAiAvailable === true}
-                  />
-                </div>
-              ))}
-              {canManage && flags.data?.projectAiOrganizerAvailable && (
-                <div className="sticky bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-white/95 p-3 shadow-lg backdrop-blur">
-                  <div>
-                    <p className="text-sm font-medium text-violet-900">
-                      已选择 {selectedSources.size} 份资料
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      系统会自动解析，并对照当前项目生成增量建议。
-                    </p>
-                  </div>
-                  <Button
-                    disabled={!selectedSources.size || organize.isPending}
-                    onClick={() =>
-                      organize.mutate({
-                        projectId,
-                        sourceDocumentIds: [...selectedSources],
-                        expectedMemoryRevision: memoryRevision,
-                      })
-                    }
-                  >
-                    {organize.isPending ? (
-                      <Loader2 className="animate-spin" />
-                    ) : (
-                      <Bot />
-                    )}
-                    让AI整理项目
-                  </Button>
-                </div>
-              )}
-              {organizeRunId && (
-                <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800">
-                  {organizeStatus.data?.run.status === "done"
-                    ? "AI整理已完成，请前往“待确认”审核。"
-                    : organizeStatus.data?.run.status === "waiting_review"
-                      ? "部分OCR结果需要确认，确认解析后系统会自动继续。"
-                      : organizeStatus.data?.run.status === "failed"
-                        ? `整理失败：${organizeStatus.data.run.errorMessage ?? "请稍后重试"}`
-                        : `正在整理项目：${organizeStatus.data?.progress ?? 0}% ${organizeStatus.data?.step ?? ""}`}
-                </div>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      <Card className="h-fit">
-        <CardHeader>
-          <CardTitle>添加资料</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {!canEdit ? (
-            <p className="text-sm text-slate-500">
-              你可以查看摘要；原文和新增资料仅对项目成员开放。
-            </p>
-          ) : (
-            <>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
-                {(["text", "link", "file"] as const).map(value => (
-                  <Button
-                    key={value}
-                    variant={kind === value ? "default" : "ghost"}
-                    size="sm"
-                    onClick={() => setKind(value)}
-                  >
-                    {value === "text"
-                      ? "文本"
-                      : value === "link"
-                        ? "链接"
-                        : "文件"}
-                  </Button>
                 ))}
+                {canManage && flags.data?.projectAiOrganizerAvailable && (
+                  <div className="sticky bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-white/95 p-3 shadow-lg backdrop-blur">
+                    <div>
+                      <p className="text-sm font-medium text-violet-900">
+                        已选择 {selectedSources.size} 份资料
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        系统会自动解析，并对照当前项目生成增量建议。
+                      </p>
+                    </div>
+                    <Button
+                      disabled={!selectedSources.size || organize.isPending}
+                      onClick={() =>
+                        organize.mutate({
+                          projectId,
+                          sourceDocumentIds: [...selectedSources],
+                          expectedMemoryRevision: memoryRevision,
+                        })
+                      }
+                    >
+                      {organize.isPending ? (
+                        <Loader2 className="animate-spin" />
+                      ) : (
+                        <Bot />
+                      )}
+                      让AI整理项目
+                    </Button>
+                  </div>
+                )}
+                {organizeRunId && (
+                  <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800">
+                    {organizeStatus.data?.run.status === "done"
+                      ? "AI整理已完成，请前往“待确认”审核。"
+                      : organizeStatus.data?.run.status === "waiting_review"
+                        ? "部分OCR结果需要确认，确认解析后系统会自动继续。"
+                        : organizeStatus.data?.run.status === "failed"
+                          ? `整理失败：${organizeStatus.data.run.errorMessage ?? "请稍后重试"}`
+                          : `正在整理项目：${organizeStatus.data?.progress ?? 0}% ${organizeStatus.data?.step ?? ""}`}
+                  </div>
+                )}
               </div>
-              <Input
-                placeholder="资料标题"
-                value={form.title}
-                onChange={e => setForm(v => ({ ...v, title: e.target.value }))}
-              />
-              <Textarea
-                placeholder="人工摘要（建议填写）"
-                value={form.summary}
-                onChange={e =>
-                  setForm(v => ({ ...v, summary: e.target.value }))
-                }
-              />
-              <label className="block text-xs text-slate-500">
-                发生时间
+            )}
+          </CardContent>
+        </Card>
+        <Card id="project-source-create" className="h-fit scroll-mt-28">
+          <CardHeader>
+            <CardTitle>添加资料</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {!canEdit ? (
+              <p className="text-sm text-slate-500">
+                你可以查看摘要；原文和新增资料仅对项目成员开放。
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+                  {(["text", "link", "file"] as const).map(value => (
+                    <Button
+                      key={value}
+                      variant={kind === value ? "default" : "ghost"}
+                      size="sm"
+                      onClick={() => setKind(value)}
+                    >
+                      {value === "text"
+                        ? "文本"
+                        : value === "link"
+                          ? "链接"
+                          : "文件"}
+                    </Button>
+                  ))}
+                </div>
                 <Input
-                  type="datetime-local"
-                  className="mt-1"
-                  value={form.occurredAt}
+                  placeholder="资料标题"
+                  value={form.title}
                   onChange={e =>
-                    setForm(v => ({ ...v, occurredAt: e.target.value }))
+                    setForm(v => ({ ...v, title: e.target.value }))
                   }
                 />
-              </label>
-              {kind === "text" && (
-                <>
-                  <select
-                    className="h-10 w-full rounded-md border bg-white px-3 text-sm"
-                    value={form.sourceType}
-                    onChange={e =>
-                      setForm(v => ({ ...v, sourceType: e.target.value }))
-                    }
-                  >
-                    <option value="meeting">会议文本</option>
-                    <option value="note">手工笔记</option>
-                    <option value="email_summary">邮件摘要</option>
-                    <option value="test_report">测试报告</option>
-                    <option value="other">其他</option>
-                  </select>
-                  <Textarea
-                    className="min-h-40"
-                    placeholder="粘贴正文"
-                    value={form.content}
-                    onChange={e =>
-                      setForm(v => ({ ...v, content: e.target.value }))
-                    }
-                  />
-                </>
-              )}
-              {kind === "link" && (
-                <Input
-                  placeholder="https://..."
-                  value={form.url}
-                  onChange={e => setForm(v => ({ ...v, url: e.target.value }))}
+                <Textarea
+                  placeholder="人工摘要（建议填写）"
+                  value={form.summary}
+                  onChange={e =>
+                    setForm(v => ({ ...v, summary: e.target.value }))
+                  }
                 />
-              )}{" "}
-              {kind === "file" && (
-                <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-slate-500">
-                  <Upload />
-                  <span>
-                    {files.length
-                      ? `已选择 ${files.length} 个文件`
-                      : "选择最多20份 PDF、Office 或图片（单份≤10MB）"}
-                  </span>
-                  <input
-                    className="hidden"
-                    type="file"
-                    multiple
-                    accept=".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp"
+                <label className="block text-xs text-slate-500">
+                  发生时间
+                  <Input
+                    type="datetime-local"
+                    className="mt-1"
+                    value={form.occurredAt}
                     onChange={e =>
-                      setFiles(Array.from(e.target.files ?? []).slice(0, 20))
+                      setForm(v => ({ ...v, occurredAt: e.target.value }))
                     }
                   />
                 </label>
-              )}
-              {error && <p className="text-sm text-red-600">{error}</p>}
-              <Button
-                className="w-full"
-                disabled={
-                  busy ||
-                  (!form.title.trim() && kind !== "file") ||
-                  (kind === "text" && !form.content.trim()) ||
-                  (kind === "link" && !form.url.trim()) ||
-                  (kind === "file" && !files.length)
-                }
-                onClick={submit}
-              >
-                {busy ? <Loader2 className="animate-spin" /> : <Plus />}
-                {kind === "file"
-                  ? canManage && flags.data?.projectAiOrganizerAvailable
-                    ? "上传并让AI整理项目"
-                    : "上传文件"
-                  : "保存资料"}
-              </Button>
-              {kind === "file" &&
-                canManage &&
-                flags.data?.projectAiOrganizerAvailable && (
-                  <p className="text-xs text-violet-600">
-                    批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“待确认”中审核。
+                {kind === "text" && (
+                  <>
+                    <select
+                      className="h-10 w-full rounded-md border bg-white px-3 text-sm"
+                      value={form.sourceType}
+                      onChange={e =>
+                        setForm(v => ({ ...v, sourceType: e.target.value }))
+                      }
+                    >
+                      <option value="meeting">会议文本</option>
+                      <option value="note">手工笔记</option>
+                      <option value="email_summary">邮件摘要</option>
+                      <option value="test_report">测试报告</option>
+                      <option value="other">其他</option>
+                    </select>
+                    <Textarea
+                      className="min-h-40"
+                      placeholder="粘贴正文"
+                      value={form.content}
+                      onChange={e =>
+                        setForm(v => ({ ...v, content: e.target.value }))
+                      }
+                    />
+                  </>
+                )}
+                {kind === "link" && (
+                  <Input
+                    placeholder="https://..."
+                    value={form.url}
+                    onChange={e =>
+                      setForm(v => ({ ...v, url: e.target.value }))
+                    }
+                  />
+                )}{" "}
+                {kind === "file" && (
+                  <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-slate-500">
+                    <Upload />
+                    <span>
+                      {files.length
+                        ? `已选择 ${files.length} 个文件`
+                        : "选择最多20份 PDF、Office 或图片（单份≤10MB）"}
+                    </span>
+                    <input
+                      className="hidden"
+                      type="file"
+                      multiple
+                      accept=".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp"
+                      onChange={e =>
+                        setFiles(Array.from(e.target.files ?? []).slice(0, 20))
+                      }
+                    />
+                  </label>
+                )}
+                {error && <p className="text-sm text-red-600">{error}</p>}
+                <Button
+                  className="w-full"
+                  disabled={
+                    busy ||
+                    (!form.title.trim() && kind !== "file") ||
+                    (kind === "text" && !form.content.trim()) ||
+                    (kind === "link" && !form.url.trim()) ||
+                    (kind === "file" && !files.length)
+                  }
+                  onClick={submit}
+                >
+                  {busy ? <Loader2 className="animate-spin" /> : <Plus />}
+                  {kind === "file"
+                    ? canManage && flags.data?.projectAiOrganizerAvailable
+                      ? "上传并让AI整理项目"
+                      : "上传文件"
+                    : "保存资料"}
+                </Button>
+                {kind === "file" &&
+                  canManage &&
+                  flags.data?.projectAiOrganizerAvailable && (
+                    <p className="text-xs text-violet-600">
+                      批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“待确认”中审核。
+                    </p>
+                  )}
+                {(organize.error || organizeStatus.error) && (
+                  <p className="text-sm text-red-600">
+                    {organize.error?.message || organizeStatus.error?.message}
                   </p>
                 )}
-              {(organize.error || organizeStatus.error) && (
-                <p className="text-sm text-red-600">
-                  {organize.error?.message || organizeStatus.error?.message}
+                <p className="text-xs text-slate-400">
+                  文件用量：
+                  {((usage.data?.usedBytes ?? 0) / 1024 / 1024).toFixed(1)}MB /
+                  200MB。原文件会安全保存；启动AI整理后，系统会自动解析并生成待审核建议。
                 </p>
-              )}
-              <p className="text-xs text-slate-400">
-                文件用量：
-                {((usage.data?.usedBytes ?? 0) / 1024 / 1024).toFixed(1)}MB /
-                200MB。原文件会安全保存；启动AI整理后，系统会自动解析并生成待审核建议。
-              </p>
-            </>
-          )}
-        </CardContent>
-      </Card>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }
@@ -1388,6 +1414,26 @@ function Facts({
   }, [focusType, focusId, requirements.data, decisions.data]);
   return (
     <div className="space-y-4">
+      {focusType === "decision" && (
+        <ProjectPageHeader
+          title="决策记录"
+          description="保留决策背景、最终选择、判断依据和未采用方案，方便后续追溯。"
+          action={
+            canEdit ? (
+              <Button
+                onClick={() =>
+                  document
+                    .getElementById("project-decision-create")
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" })
+                }
+              >
+                <Plus />
+                新增决策
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
       {focusType !== "decision" && (
         <div className="inline-flex rounded-lg bg-slate-100 p-1">
           <Button
@@ -1869,7 +1915,7 @@ function Facts({
               )}
             </CardContent>
           </Card>
-          <Card className="h-fit">
+          <Card id="project-decision-create" className="h-fit scroll-mt-28">
             <CardHeader>
               <CardTitle>创建决策草稿</CardTitle>
             </CardHeader>

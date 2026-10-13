@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { ProjectGithubPanel } from "./ProjectGithubPanel";
+import { ProjectMiniMetric, ProjectPageHeader } from "./ProjectPageChrome";
 
 type Member = { userId: number; username: string; displayName: string | null };
 type Props = {
@@ -184,6 +185,16 @@ export function ProjectDeliveryPanel({
       missing: checks.filter(item => !item.ok).map(item => item.label),
     };
   }, [selected]);
+  const deliveryStats = useMemo(() => {
+    const items = versions.data ?? [];
+    return {
+      total: items.length,
+      accepted: items.filter(item => item.status === "accepted").length,
+      incomplete: items.filter(item => item.warnings.length > 0).length,
+      failedTests:
+        selected?.tests.reduce((sum, item) => sum + item.failedCount, 0) ?? 0,
+    };
+  }, [selected, versions.data]);
 
   const refresh = async () => {
     await Promise.all([
@@ -394,19 +405,47 @@ export function ProjectDeliveryPanel({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">交付版本</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            按版本整理需求、交付物、测试、部署和客户验收。
-          </p>
-        </div>
-        {canEdit && (
-          <Button onClick={openCreate}>
-            <Plus />
-            创建交付版本
-          </Button>
-        )}
+      <ProjectPageHeader
+        title="交付版本"
+        description="按版本整理需求、交付物、测试、部署和客户验收，缺少的信息会明确提示。"
+        action={
+          canEdit ? (
+            <Button onClick={openCreate}>
+              <Plus />
+              创建交付版本
+            </Button>
+          ) : undefined
+        }
+      />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <ProjectMiniMetric
+          label="交付版本"
+          value={`${deliveryStats.total}个`}
+        />
+        <ProjectMiniMetric
+          label="客户已验收"
+          value={
+            deliveryStats.accepted ? `${deliveryStats.accepted}个` : "暂无"
+          }
+        />
+        <ProjectMiniMetric
+          label="当前版本失败测试"
+          value={
+            deliveryStats.failedTests
+              ? `${deliveryStats.failedTests}项`
+              : "暂无"
+          }
+          warn={deliveryStats.failedTests > 0}
+        />
+        <ProjectMiniMetric
+          label="待补完整信息"
+          value={
+            deliveryStats.incomplete
+              ? `${deliveryStats.incomplete}个版本`
+              : "暂无"
+          }
+          warn={deliveryStats.incomplete > 0}
+        />
       </div>
       {githubEnabled && (
         <ProjectGithubPanel

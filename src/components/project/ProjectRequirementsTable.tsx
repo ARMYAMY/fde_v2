@@ -28,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { ProjectPageHeader } from "./ProjectPageChrome";
 
 type Member = {
   userId: number;
@@ -219,20 +220,18 @@ export function ProjectRequirementsTable(props: Props) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">需求台账</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            集中查看每条需求的当前状态、负责人、来源和执行任务。
-          </p>
-        </div>
-        {props.canEdit && (
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus />
-            新增需求
-          </Button>
-        )}
-      </div>
+      <ProjectPageHeader
+        title="需求台账"
+        description="需求负责人管理业务责任，执行任务可以再分配给不同项目成员。"
+        action={
+          props.canEdit ? (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus />
+              新增需求
+            </Button>
+          ) : undefined
+        }
+      />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         {[
