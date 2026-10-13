@@ -17,6 +17,7 @@ import {
   requireProjectAccess,
   writeMemoryChange,
 } from "../services/projectMemoryAccess";
+import { listProjectMembers } from "../repositories/projectRepository";
 
 const Status = z.enum([
   "draft",
@@ -61,6 +62,16 @@ function assertProjectVersion(actual: number, expected: number) {
     throw new TRPCError({
       code: "CONFLICT",
       message: "项目已更新，请刷新后重试",
+    });
+}
+
+async function assertDeliveryOwner(projectId: number, userId?: number | null) {
+  if (!userId) return;
+  const members = await listProjectMembers(projectId);
+  if (!members.some(member => member.userId === userId))
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "交付负责人必须是当前项目成员",
     });
 }
 
@@ -214,6 +225,29 @@ export const deliveryRouter = createRouter({
         access.project.version,
         input.expectedProjectVersion
       );
+      await assertDeliveryOwner(input.projectId, input.ownerUserId);
+      const requirementIds = [...new Set(input.requirementIds)];
+      if (requirementIds.length) {
+        const found = await database()
+          .select({ id: requirements.id, status: requirements.status })
+          .from(requirements)
+          .where(
+            and(
+              eq(requirements.projectId, input.projectId),
+              inArray(requirements.id, requirementIds)
+            )
+          );
+        if (found.length !== requirementIds.length)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "部分需求不存在或不属于当前项目",
+          });
+        if (found.some(item => item.status === "rejected"))
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "已拒绝需求不能关联交付版本",
+          });
+      }
       return database().transaction(tx => {
         const created = tx
           .insert(deliveryVersions)
@@ -228,7 +262,7 @@ export const deliveryRouter = createRouter({
           })
           .returning()
           .get();
-        for (const requirementId of [...new Set(input.requirementIds)])
+        for (const requirementId of requirementIds)
           tx.insert(deliveryRequirementLinks)
             .values({
               projectId: input.projectId,
@@ -292,6 +326,7 @@ export const deliveryRouter = createRouter({
           code: "BAD_REQUEST",
           message: "已验收或废弃版本不可直接修改",
         });
+      await assertDeliveryOwner(loaded.current.projectId, input.ownerUserId);
       const {
         deliveryVersionId,
         expectedVersion,
@@ -329,6 +364,98 @@ export const deliveryRouter = createRouter({
           uniqueKey: `delivery:${deliveryVersionId}:v${expectedVersion + 1}`,
           beforeJson: { name: loaded.current.name },
           afterJson: changes,
+        });
+        return { ok: true };
+      });
+    }),
+
+  setRequirements: protectedQuery
+    .input(
+      z.object({
+        deliveryVersionId: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+        expectedProjectVersion: z.number().int().nonnegative(),
+        requirementIds: z.array(z.number().int().positive()).max(100),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectDeliveryEnabled();
+      const loaded = await loadVersion(
+        ctx.user,
+        input.deliveryVersionId,
+        "edit"
+      );
+      assertProjectVersion(
+        loaded.access.project.version,
+        input.expectedProjectVersion
+      );
+      const requirementIds = [...new Set(input.requirementIds)];
+      if (requirementIds.length) {
+        const found = await database()
+          .select({ id: requirements.id, status: requirements.status })
+          .from(requirements)
+          .where(
+            and(
+              eq(requirements.projectId, loaded.current.projectId),
+              inArray(requirements.id, requirementIds)
+            )
+          );
+        if (found.length !== requirementIds.length)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "部分需求不存在或不属于当前项目",
+          });
+        if (found.some(item => item.status === "rejected"))
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "已拒绝需求不能关联交付版本",
+          });
+      }
+      return database().transaction(tx => {
+        const updated = tx
+          .update(deliveryVersions)
+          .set({
+            version: sql`${deliveryVersions.version} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(deliveryVersions.id, loaded.current.id),
+              eq(deliveryVersions.version, input.expectedVersion)
+            )
+          )
+          .run();
+        if (updated.changes !== 1)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "交付版本已被其他人更新",
+          });
+        tx.delete(deliveryRequirementLinks)
+          .where(
+            eq(deliveryRequirementLinks.deliveryVersionId, loaded.current.id)
+          )
+          .run();
+        for (const requirementId of requirementIds)
+          tx.insert(deliveryRequirementLinks)
+            .values({
+              projectId: loaded.current.projectId,
+              deliveryVersionId: loaded.current.id,
+              requirementId,
+              createdBy: ctx.user.id,
+            })
+            .run();
+        writeMemoryChange(tx, {
+          project: loaded.access.project,
+          actorId: ctx.user.id,
+          entityType: "delivery_version",
+          entityId: loaded.current.id,
+          action: "delivery.requirements_updated",
+          eventType: "delivery",
+          importance: "normal",
+          title: `更新交付需求：${loaded.current.versionNo}`,
+          summary: `已关联${requirementIds.length}条需求`,
+          uniqueKey: `delivery:${loaded.current.id}:requirements:v${input.expectedVersion + 1}`,
+          afterJson: { requirementIds },
         });
         return { ok: true };
       });
@@ -543,7 +670,11 @@ export const deliveryRouter = createRouter({
           message: "不允许的交付状态变化",
         });
       if (input.status === "accepted") {
-        const [tests, deployments, links] = await Promise.all([
+        const [artifacts, tests, deployments, links] = await Promise.all([
+          database()
+            .select({ id: deliveryArtifacts.id })
+            .from(deliveryArtifacts)
+            .where(eq(deliveryArtifacts.deliveryVersionId, loaded.current.id)),
           database()
             .select()
             .from(deliveryTestRecords)
@@ -570,6 +701,11 @@ export const deliveryRouter = createRouter({
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "存在失败测试或尚未填写测试记录",
+          });
+        if (!artifacts.length)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "客户验收前必须至少添加一个交付物",
           });
         if (!links.length)
           throw new TRPCError({

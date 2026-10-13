@@ -13,6 +13,7 @@ import {
   ListTree,
   Loader2,
   PauseCircle,
+  PackageCheck,
   Settings,
   ShieldAlert,
   UserPlus,
@@ -33,6 +34,7 @@ import { ProjectRequirementsTable } from "@/components/project/ProjectRequiremen
 import { ProjectAiInbox } from "@/components/project/ProjectAiInbox";
 import { ProjectAiSummary } from "@/components/project/ProjectAiSummary";
 import { ProjectMemoryInsights } from "@/components/project/ProjectMemoryInsights";
+import { ProjectDeliveryPanel } from "@/components/project/ProjectDeliveryPanel";
 import {
   Sheet,
   SheetContent,
@@ -162,6 +164,7 @@ export default function ProjectOverview() {
     "requirements",
     "decisions",
     "sources",
+    "delivery",
     "ai-inbox",
   ].includes(normalizedTab ?? "")
     ? normalizedTab!
@@ -209,6 +212,9 @@ export default function ProjectOverview() {
           { value: "decisions", label: "决策", icon: Gavel },
           { value: "sources", label: "会议与资料", icon: FileArchive },
         ]
+      : []),
+    ...(featureFlags.data?.projectDelivery
+      ? [{ value: "delivery", label: "交付", icon: PackageCheck }]
       : []),
     ...(featureFlags.data?.projectMemoryAiAvailable && abilities.canManage
       ? [
@@ -506,6 +512,18 @@ export default function ProjectOverview() {
               mode="sources"
               focusType={focusType}
               focusId={focusId}
+              onChanged={refresh}
+            />
+          </TabsContent>
+        )}
+        {featureFlags.data?.projectDelivery && (
+          <TabsContent value="delivery">
+            <ProjectDeliveryPanel
+              projectId={projectId}
+              projectVersion={project.version}
+              canEdit={abilities.canEdit}
+              canManage={abilities.canManage}
+              members={data.members}
               onChanged={refresh}
             />
           </TabsContent>
