@@ -1241,8 +1241,10 @@ function Sources({
                 onClick={submit}
               >
                 {busy ? <Loader2 className="animate-spin" /> : <Plus />}
-                {kind === "file" && files.length > 1
-                  ? "上传并自动整理"
+                {kind === "file"
+                  ? canManage && flags.data?.projectAiOrganizerAvailable
+                    ? "上传并让AI整理项目"
+                    : "上传文件"
                   : "保存资料"}
               </Button>
               {kind === "file" &&
@@ -1260,7 +1262,7 @@ function Sources({
               <p className="text-xs text-slate-400">
                 文件用量：
                 {((usage.data?.usedBytes ?? 0) / 1024 / 1024).toFixed(1)}MB /
-                200MB。本阶段只保存原件和人工摘要，不自动解析。
+                200MB。原文件会安全保存；启动AI整理后，系统会自动解析并生成待审核建议。
               </p>
             </>
           )}
