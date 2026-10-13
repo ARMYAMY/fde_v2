@@ -368,7 +368,10 @@ export default function ProjectOverview() {
               />
               <ProjectMemoryInsights
                 projectId={projectId}
+                projectVersion={project.version}
+                canEdit={abilities.canEdit}
                 canManage={abilities.canManage}
+                memoryEnabled={featureFlags.data?.projectMemoryWrite === true}
                 aiEnabled={featureFlags.data?.projectMemoryAiAvailable === true}
                 searchEnabled={featureFlags.data?.projectMemorySearch === true}
               />

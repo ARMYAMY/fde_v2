@@ -3,7 +3,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { projectStakeholders } from "@db/schema";
 import { createRouter, protectedQuery } from "../middleware";
-import { assertProjectMemoryAiEnabled } from "../services/featureFlags";
+import { assertProjectMemoryWriteEnabled } from "../services/featureFlags";
 import {
   database,
   projectActor,
@@ -18,6 +18,7 @@ const fields = z.object({
   concerns: z.string().trim().max(5000).nullable().optional(),
   influence: z.enum(["high", "medium", "low"]).optional(),
   attitude: z.enum(["supportive", "neutral", "opposed", "unknown"]).optional(),
+  lastInteractionAt: z.coerce.date().nullable().optional(),
 });
 
 export const projectStakeholderRouter = createRouter({
@@ -47,6 +48,60 @@ export const projectStakeholderRouter = createRouter({
         )
         .orderBy(desc(projectStakeholders.id));
     }),
+  create: protectedQuery
+    .input(
+      fields.required({ name: true }).extend({
+        projectId: z.number().int().positive(),
+        expectedProjectVersion: z.number().int().nonnegative(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectMemoryWriteEnabled();
+      const access = await requireProjectAccess(
+        projectActor(ctx.user),
+        input.projectId,
+        "edit"
+      );
+      if (access.project.version !== input.expectedProjectVersion)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "项目已更新，请刷新后重试",
+        });
+      return database().transaction(tx => {
+        const created = tx
+          .insert(projectStakeholders)
+          .values({
+            projectId: input.projectId,
+            name: input.name,
+            title: input.title ?? null,
+            projectRole: input.projectRole ?? null,
+            concerns: input.concerns ?? null,
+            influence: input.influence ?? "medium",
+            attitude: input.attitude ?? "neutral",
+            lastInteractionAt: input.lastInteractionAt ?? null,
+            createdBy: ctx.user.id,
+          })
+          .returning()
+          .get();
+        writeMemoryChange(tx, {
+          project: access.project,
+          actorId: ctx.user.id,
+          entityType: "stakeholder",
+          entityId: created.id,
+          action: "stakeholder.created",
+          eventType: "project_state",
+          title: `新增项目关键人：${created.name}`,
+          summary: created.projectRole,
+          uniqueKey: `project-stakeholder:${created.id}:v0`,
+          afterJson: {
+            name: created.name,
+            title: created.title,
+            projectRole: created.projectRole,
+          },
+        });
+        return created;
+      });
+    }),
   update: protectedQuery
     .input(
       fields.extend({
@@ -55,7 +110,7 @@ export const projectStakeholderRouter = createRouter({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      assertProjectMemoryAiEnabled();
+      assertProjectMemoryWriteEnabled();
       const rows = await database()
         .select()
         .from(projectStakeholders)
@@ -66,7 +121,7 @@ export const projectStakeholderRouter = createRouter({
       const access = await requireProjectAccess(
         projectActor(ctx.user),
         rows[0].projectId,
-        "manage"
+        "edit"
       );
       return database().transaction(tx => {
         const result = tx
@@ -110,7 +165,7 @@ export const projectStakeholderRouter = createRouter({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      assertProjectMemoryAiEnabled();
+      assertProjectMemoryWriteEnabled();
       const rows = await database()
         .select()
         .from(projectStakeholders)
