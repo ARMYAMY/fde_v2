@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Eye,
   FileText,
   Gavel,
   Link2,
@@ -32,6 +33,7 @@ import {
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
@@ -850,6 +852,7 @@ function Sources({
     new Set()
   );
   const [organizeRunId, setOrganizeRunId] = useState<number | null>(null);
+  const [selectedSourceId, setSelectedSourceId] = useState<number | null>(null);
   const [editingSource, setEditingSource] = useState<{
     id: number;
     version: number;
@@ -1005,34 +1008,10 @@ function Sources({
     createLink.isPending ||
     uploading ||
     organize.isPending;
+  const selectedSource =
+    sources.data?.items.find(item => item.id === selectedSourceId) ?? null;
   return (
     <div className="space-y-5">
-      {canEdit && flags.data?.projectAiOrganizerAvailable && (
-        <section className="rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-50 to-blue-50 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <Bot className="h-5 w-5 text-violet-600" />
-                <h2 className="font-bold text-slate-900">
-                  让AI一次整理整个项目
-                </h2>
-              </div>
-              <p className="mt-2 text-sm text-slate-600">
-                AI是辅助入口；会议与资料仍可由项目成员手工新增、编辑和归档。
-              </p>
-            </div>
-            <Button
-              onClick={() => {
-                setKind("file");
-                setCreateOpen(true);
-              }}
-            >
-              <Upload />
-              上传资料并让AI整理
-            </Button>
-          </div>
-        </section>
-      )}
       <ProjectPageHeader
         title="会议与资料"
         description="原文件不可覆盖；替换时创建新资料版本。"
@@ -1114,110 +1093,20 @@ function Sources({
                           </p>
                         </div>
                       </div>
-                      <div className="flex shrink-0 flex-wrap gap-1">
-                        {sources.data.canReadRaw && item.storageKey && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              download(
-                                item.id,
-                                item.originalFileName || item.title
-                              )
-                            }
-                          >
-                            <Download />
-                            下载
-                          </Button>
-                        )}
-                        {canEdit && (
-                          <>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              aria-label="编辑资料信息"
-                              onClick={() => {
-                                const occurredAt = new Date(item.occurredAt);
-                                occurredAt.setMinutes(
-                                  occurredAt.getMinutes() -
-                                    occurredAt.getTimezoneOffset()
-                                );
-                                setEditingSource({
-                                  id: item.id,
-                                  version: item.version,
-                                  title: item.title,
-                                  summary: item.summary ?? "",
-                                  occurredAt: occurredAt
-                                    .toISOString()
-                                    .slice(0, 16),
-                                });
-                              }}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="text-slate-500 hover:text-red-600"
-                              aria-label="归档资料"
-                              onClick={async () => {
-                                if (
-                                  !window.confirm(
-                                    `确认归档《${item.title}》？归档后不再出现在当前资料列表，原文和审计记录仍会保留。`
-                                  )
-                                )
-                                  return;
-                                setError("");
-                                try {
-                                  await archiveSource.mutateAsync({
-                                    sourceDocumentId: item.id,
-                                    expectedVersion: item.version,
-                                    expectedProjectVersion: projectVersion,
-                                  });
-                                  await refresh();
-                                } catch (e) {
-                                  setError(
-                                    e instanceof Error ? e.message : "归档失败"
-                                  );
-                                }
-                              }}
-                            >
-                              <Archive className="h-4 w-4" />
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    {sources.data.canReadRaw && item.contentText && (
-                      <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs">
-                        {item.contentText}
-                      </pre>
-                    )}
-                    {sources.data.canReadRaw && item.externalUrl && (
-                      <a
-                        className="mt-3 inline-flex items-center gap-1 text-sm text-blue-600"
-                        href={item.externalUrl}
-                        target="_blank"
-                        rel="noreferrer"
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => setSelectedSourceId(item.id)}
                       >
-                        <Link2 className="h-4 w-4" />
-                        打开外部资料
-                      </a>
-                    )}
-                    <SourceAiControls
-                      projectId={projectId}
-                      sourceDocumentId={item.id}
-                      canView={sources.data.canReadRaw}
-                      canManage={canEdit}
-                      parseEnabled={
-                        flags.data?.projectDocumentParseAvailable === true
-                      }
-                      aiEnabled={flags.data?.projectMemoryAiAvailable === true}
-                    />
+                        <Eye className="h-4 w-4" />
+                        查看详情
+                      </Button>
+                    </div>
                   </div>
                 ))}
                 {canEdit && flags.data?.projectAiOrganizerAvailable && (
-                  <div className="sticky bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-white/95 p-3 shadow-lg backdrop-blur">
+                  <div className="sticky bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-white/95 p-3 shadow-lg backdrop-blur lg:col-span-2">
                     <div>
                       <p className="text-sm font-medium text-violet-900">
                         已选择 {selectedSources.size} 份资料
@@ -1246,7 +1135,7 @@ function Sources({
                   </div>
                 )}
                 {organizeRunId && (
-                  <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800">
+                  <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800 lg:col-span-2">
                     {organizeStatus.data?.run.status === "done"
                       ? "AI整理已完成，请前往“待确认”审核。"
                       : organizeStatus.data?.run.status === "waiting_review"
@@ -1412,15 +1301,154 @@ function Sources({
         </Sheet>
       </div>
       <Sheet
+        open={selectedSource !== null}
+        onOpenChange={open => !open && setSelectedSourceId(null)}
+      >
+        <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-xl">
+          {selectedSource && (
+            <>
+              <SheetHeader className="border-b px-6 py-5 text-left">
+                <div className="flex items-center gap-2 pr-10">
+                  <Badge variant="secondary">
+                    {sourceText[selectedSource.sourceType] ??
+                      selectedSource.sourceType}
+                  </Badge>
+                  <span className="text-xs text-slate-400">
+                    {new Date(selectedSource.occurredAt).toLocaleString(
+                      "zh-CN"
+                    )}
+                  </span>
+                </div>
+                <SheetTitle className="pr-10 text-xl">
+                  {selectedSource.title}
+                </SheetTitle>
+                <SheetDescription className="leading-6">
+                  {selectedSource.summary || "尚未填写资料摘要。"}
+                </SheetDescription>
+              </SheetHeader>
+              <div className="space-y-5 px-6 py-5">
+                {sources.data?.canReadRaw && selectedSource.contentText && (
+                  <section>
+                    <h3 className="mb-2 text-sm font-semibold text-slate-900">
+                      资料正文
+                    </h3>
+                    <pre className="max-h-[42vh] overflow-auto whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                      {selectedSource.contentText}
+                    </pre>
+                  </section>
+                )}
+                {sources.data?.canReadRaw && selectedSource.externalUrl && (
+                  <a
+                    className="inline-flex items-center gap-2 text-sm font-medium text-blue-600"
+                    href={selectedSource.externalUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <Link2 className="h-4 w-4" />
+                    打开外部资料
+                  </a>
+                )}
+                <SourceAiControls
+                  projectId={projectId}
+                  sourceDocumentId={selectedSource.id}
+                  canView={sources.data?.canReadRaw === true}
+                  canManage={canEdit}
+                  parseEnabled={
+                    flags.data?.projectDocumentParseAvailable === true
+                  }
+                  aiEnabled={flags.data?.projectMemoryAiAvailable === true}
+                />
+                <div className="flex flex-wrap justify-end gap-2 border-t pt-5">
+                  {sources.data?.canReadRaw && selectedSource.storageKey && (
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        download(
+                          selectedSource.id,
+                          selectedSource.originalFileName ||
+                            selectedSource.title
+                        )
+                      }
+                    >
+                      <Download className="h-4 w-4" />
+                      下载原文件
+                    </Button>
+                  )}
+                  {canEdit && (
+                    <>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          const occurredAt = new Date(
+                            selectedSource.occurredAt
+                          );
+                          occurredAt.setMinutes(
+                            occurredAt.getMinutes() -
+                              occurredAt.getTimezoneOffset()
+                          );
+                          setSelectedSourceId(null);
+                          setEditingSource({
+                            id: selectedSource.id,
+                            version: selectedSource.version,
+                            title: selectedSource.title,
+                            summary: selectedSource.summary ?? "",
+                            occurredAt: occurredAt.toISOString().slice(0, 16),
+                          });
+                        }}
+                      >
+                        <Pencil className="h-4 w-4" />
+                        编辑资料信息
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="text-slate-600 hover:text-red-600"
+                        onClick={async () => {
+                          if (
+                            !window.confirm(
+                              `确认归档《${selectedSource.title}》？归档后不再出现在当前资料列表，原文和审计记录仍会保留。`
+                            )
+                          )
+                            return;
+                          setError("");
+                          try {
+                            await archiveSource.mutateAsync({
+                              sourceDocumentId: selectedSource.id,
+                              expectedVersion: selectedSource.version,
+                              expectedProjectVersion: projectVersion,
+                            });
+                            setSelectedSourceId(null);
+                            await refresh();
+                          } catch (e) {
+                            setError(
+                              e instanceof Error ? e.message : "归档失败"
+                            );
+                          }
+                        }}
+                      >
+                        <Archive className="h-4 w-4" />
+                        归档资料
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
+      <Sheet
         open={editingSource !== null}
         onOpenChange={open => !open && setEditingSource(null)}
       >
-        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-          <SheetHeader>
+        <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-xl">
+          <SheetHeader className="border-b px-6 py-5 text-left">
             <SheetTitle>编辑资料信息</SheetTitle>
+            <SheetDescription>
+              修改标题、摘要和发生时间，不会覆盖原始文件。
+            </SheetDescription>
           </SheetHeader>
           {editingSource && (
-            <div className="space-y-4">
+            <div className="space-y-4 px-6 py-5">
               <label className="block text-sm font-medium">
                 资料标题
                 <Input
@@ -1550,6 +1578,7 @@ function Facts({
   const [editingDecision, setEditingDecision] = useState<{
     id: number;
     version: number;
+    status: string;
     title: string;
     background: string;
     problem: string;
@@ -1603,9 +1632,6 @@ function Facts({
   const confirmDec = trpc.decision.confirm.useMutation({ onSuccess: refresh });
   const cancelDec = trpc.decision.cancel.useMutation({ onSuccess: refresh });
   const updateDec = trpc.decision.update.useMutation({ onSuccess: refresh });
-  const supersedeDec = trpc.decision.supersede.useMutation({
-    onSuccess: refresh,
-  });
   const linkDec = trpc.decision.linkSource.useMutation({ onSuccess: refresh });
   const run = async (fn: () => Promise<unknown>) => {
     setError("");
@@ -1633,12 +1659,15 @@ function Facts({
         ?.scrollIntoView({ behavior: "smooth", block: "center" })
     );
   }, [focusType, focusId, requirements.data, decisions.data]);
+  const liveEditingDecision = editingDecision
+    ? decisions.data?.find(item => item.id === editingDecision.id)
+    : null;
   return (
     <div className="space-y-4">
       {focusType === "decision" && (
         <ProjectPageHeader
-          title="决策记录"
-          description="保留决策背景、最终选择、判断依据和未采用方案，方便后续追溯。"
+          title="决策"
+          description="已确认决策不直接覆盖；需要变化时创建修订或替代决策。"
           action={
             canEdit ? (
               <Button onClick={() => setCreateDecisionOpen(true)}>
@@ -1954,154 +1983,17 @@ function Facts({
                         />
                       </div>
                       {item.finalChoice && (
-                        <p className="mt-2 text-sm">
-                          <span className="text-slate-500">最终方案：</span>
+                        <p className="mt-3 text-sm leading-6 text-slate-700">
                           {item.finalChoice}
                         </p>
                       )}
                       {item.rationale && (
-                        <p className="mt-1 text-sm">
-                          <span className="text-slate-500">依据：</span>
+                        <div className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-500">
+                          <strong>依据：</strong>
                           {item.rationale}
-                        </p>
+                        </div>
                       )}
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {canEdit &&
-                          item.status === "proposed" &&
-                          sourceOptions.length > 0 && (
-                            <select
-                              className="h-8 rounded border px-2 text-xs"
-                              defaultValue=""
-                              onChange={e => {
-                                if (e.target.value)
-                                  run(() =>
-                                    linkDec.mutateAsync({
-                                      decisionId: item.id,
-                                      sourceDocumentId: Number(e.target.value),
-                                      expectedProjectVersion: projectVersion,
-                                    })
-                                  );
-                              }}
-                            >
-                              <option value="">关联来源资料…</option>
-                              {sourceOptions.map(s => (
-                                <option key={s.id} value={s.id}>
-                                  {s.title}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        {canManage && item.status === "proposed" && (
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              const note =
-                                window.prompt(
-                                  "若尚未关联来源资料，请填写人工确认说明；已关联可留空。"
-                                ) ?? "";
-                              run(() =>
-                                confirmDec.mutateAsync({
-                                  decisionId: item.id,
-                                  expectedVersion: item.version,
-                                  expectedProjectVersion: projectVersion,
-                                  confirmationNote: note || null,
-                                })
-                              );
-                            }}
-                          >
-                            确认决策
-                          </Button>
-                        )}
-                        {canEdit && item.status === "proposed" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setEditingDecision({
-                                id: item.id,
-                                version: item.version,
-                                title: item.title,
-                                background: item.background ?? "",
-                                problem: item.problem ?? "",
-                                finalChoice: item.finalChoice ?? "",
-                                rationale: item.rationale ?? "",
-                              });
-                            }}
-                          >
-                            <Pencil className="h-4 w-4" />
-                            编辑决策
-                          </Button>
-                        )}
-                        {canManage &&
-                          item.status === "confirmed" &&
-                          decisions.data.some(
-                            candidate =>
-                              candidate.id !== item.id &&
-                              candidate.status === "confirmed"
-                          ) && (
-                            <select
-                              className="h-8 rounded border px-2 text-xs"
-                              defaultValue=""
-                              onChange={e => {
-                                const replacement = decisions.data.find(
-                                  candidate =>
-                                    candidate.id === Number(e.target.value)
-                                );
-                                if (!replacement) return;
-                                const reason = window.prompt("请填写替代原因");
-                                if (!reason) return;
-                                run(() =>
-                                  supersedeDec.mutateAsync({
-                                    decisionId: item.id,
-                                    replacementDecisionId: replacement.id,
-                                    expectedVersion: item.version,
-                                    replacementExpectedVersion:
-                                      replacement.version,
-                                    expectedProjectVersion: projectVersion,
-                                    reason,
-                                  })
-                                );
-                              }}
-                            >
-                              <option value="">标记为被另一决策替代…</option>
-                              {decisions.data
-                                .filter(
-                                  candidate =>
-                                    candidate.id !== item.id &&
-                                    candidate.status === "confirmed"
-                                )
-                                .map(candidate => (
-                                  <option
-                                    key={candidate.id}
-                                    value={candidate.id}
-                                  >
-                                    {candidate.code} · {candidate.title}
-                                  </option>
-                                ))}
-                            </select>
-                          )}
-                        {canManage &&
-                          ["proposed", "confirmed"].includes(item.status) && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                const reason = window.prompt("请填写取消原因");
-                                if (reason)
-                                  run(() =>
-                                    cancelDec.mutateAsync({
-                                      decisionId: item.id,
-                                      expectedVersion: item.version,
-                                      expectedProjectVersion: projectVersion,
-                                      reason,
-                                    })
-                                  );
-                              }}
-                            >
-                              取消
-                            </Button>
-                          )}
-                      </div>
+                      <DecisionCardMeta decisionId={item.id} />
                       {item.supersededByDecisionId && (
                         <p className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-700">
                           已被{" "}
@@ -2113,14 +2005,47 @@ function Facts({
                           替代；原记录继续保留。
                         </p>
                       )}
-                      <DecisionDetails
-                        decisionId={item.id}
-                        decisionVersion={item.version}
-                        projectVersion={projectVersion}
-                        canEdit={canEdit && item.status === "proposed"}
-                        onChanged={refresh}
-                        run={run}
-                      />
+                      {canEdit && item.status === "proposed" && (
+                        <Button
+                          className="mt-4"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setEditingDecision({
+                              id: item.id,
+                              version: item.version,
+                              status: item.status,
+                              title: item.title,
+                              background: item.background ?? "",
+                              problem: item.problem ?? "",
+                              finalChoice: item.finalChoice ?? "",
+                              rationale: item.rationale ?? "",
+                            })
+                          }
+                        >
+                          <Pencil className="h-4 w-4" />
+                          编辑草稿
+                        </Button>
+                      )}
+                      {canEdit && item.status === "confirmed" && (
+                        <Button
+                          className="mt-4"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setDec({
+                              title: `${item.title}（修订）`,
+                              background: item.background ?? "",
+                              problem: item.problem ?? "",
+                              finalChoice: item.finalChoice ?? "",
+                              rationale: item.rationale ?? "",
+                            });
+                            setCreateDecisionOpen(true);
+                          }}
+                        >
+                          创建修订
+                        </Button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2128,72 +2053,90 @@ function Facts({
             </CardContent>
           </Card>
           <Sheet open={createDecisionOpen} onOpenChange={setCreateDecisionOpen}>
-            <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
-              <SheetHeader>
-                <SheetTitle>创建决策草稿</SheetTitle>
+            <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-xl">
+              <SheetHeader className="border-b px-6 py-5 text-left">
+                <SheetTitle>新增决策</SheetTitle>
+                <SheetDescription>
+                  候选方案和未采用原因会一起保留。
+                </SheetDescription>
               </SheetHeader>
-              <div className="space-y-3">
+              <div className="space-y-4 px-6 py-5">
                 {!canEdit ? (
                   <p className="text-sm text-slate-500">
                     仅项目成员可以创建草稿。
                   </p>
                 ) : (
                   <>
-                    <Input
-                      placeholder="决策标题"
+                    <DecisionTextField
+                      label="决策名称"
                       value={dec.title}
-                      onChange={e =>
-                        setDec(v => ({ ...v, title: e.target.value }))
-                      }
+                      onChange={value => setDec(v => ({ ...v, title: value }))}
                     />
-                    <Textarea
-                      placeholder="背景"
-                      value={dec.background}
-                      onChange={e =>
-                        setDec(v => ({ ...v, background: e.target.value }))
-                      }
-                    />
-                    <Textarea
-                      placeholder="要解决的问题"
+                    <DecisionTextField
+                      label="要解决的问题"
+                      multiline
                       value={dec.problem}
-                      onChange={e =>
-                        setDec(v => ({ ...v, problem: e.target.value }))
+                      onChange={value =>
+                        setDec(v => ({ ...v, problem: value }))
                       }
                     />
-                    <Textarea
-                      placeholder="最终方案（确认前必填）"
+                    <DecisionTextField
+                      label="背景"
+                      multiline
+                      value={dec.background}
+                      onChange={value =>
+                        setDec(v => ({ ...v, background: value }))
+                      }
+                    />
+                    <DecisionTextField
+                      label="最终方案"
+                      multiline
                       value={dec.finalChoice}
-                      onChange={e =>
-                        setDec(v => ({ ...v, finalChoice: e.target.value }))
+                      onChange={value =>
+                        setDec(v => ({ ...v, finalChoice: value }))
                       }
                     />
-                    <Textarea
-                      placeholder="决策依据（确认前必填）"
+                    <DecisionTextField
+                      label="决策依据"
+                      multiline
                       value={dec.rationale}
-                      onChange={e =>
-                        setDec(v => ({ ...v, rationale: e.target.value }))
+                      onChange={value =>
+                        setDec(v => ({ ...v, rationale: value }))
                       }
                     />
-                    <Button
-                      className="w-full"
-                      disabled={!dec.title.trim() || createDec.isPending}
-                      onClick={() =>
-                        run(() =>
-                          createDec.mutateAsync({
-                            projectId,
-                            expectedProjectVersion: projectVersion,
-                            title: dec.title,
-                            background: dec.background || null,
-                            problem: dec.problem || null,
-                            finalChoice: dec.finalChoice || null,
-                            rationale: dec.rationale || null,
-                          })
-                        )
-                      }
-                    >
-                      <Plus />
-                      创建草稿
-                    </Button>
+                    <div className="rounded-xl border border-dashed border-slate-200 p-4">
+                      <p className="font-medium text-slate-800">候选方案</p>
+                      <p className="mt-1 text-xs leading-5 text-slate-500">
+                        先保存草稿，页面会自动进入编辑状态，再补充各方案的优点、缺点、成本、风险和未采用原因。
+                      </p>
+                    </div>
+                    <div className="flex justify-end gap-2 border-t pt-5">
+                      <Button
+                        variant="outline"
+                        onClick={() => setCreateDecisionOpen(false)}
+                      >
+                        取消
+                      </Button>
+                      <Button
+                        disabled={!dec.title.trim() || createDec.isPending}
+                        onClick={() =>
+                          run(() =>
+                            createDec.mutateAsync({
+                              projectId,
+                              expectedProjectVersion: projectVersion,
+                              title: dec.title,
+                              background: dec.background || null,
+                              problem: dec.problem || null,
+                              finalChoice: dec.finalChoice || null,
+                              rationale: dec.rationale || null,
+                            })
+                          )
+                        }
+                      >
+                        <Plus />
+                        保存决策草稿
+                      </Button>
+                    </div>
                   </>
                 )}
               </div>
@@ -2205,86 +2148,124 @@ function Facts({
         open={editingDecision !== null}
         onOpenChange={open => !open && setEditingDecision(null)}
       >
-        <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
-          <SheetHeader>
+        <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-xl">
+          <SheetHeader className="border-b px-6 py-5 text-left">
             <SheetTitle>编辑决策草稿</SheetTitle>
+            <SheetDescription>
+              统一维护决策内容、来源证据和候选方案。
+            </SheetDescription>
           </SheetHeader>
           {editingDecision && (
-            <div className="space-y-4">
-              <label className="block text-sm font-medium">
-                决策名称
-                <Input
-                  className="mt-1"
-                  value={editingDecision.title}
-                  onChange={event =>
-                    setEditingDecision(current =>
-                      current
-                        ? { ...current, title: event.target.value }
-                        : current
-                    )
-                  }
-                />
-              </label>
-              <label className="block text-sm font-medium">
-                决策背景
-                <Textarea
-                  className="mt-1"
-                  value={editingDecision.background}
-                  onChange={event =>
-                    setEditingDecision(current =>
-                      current
-                        ? { ...current, background: event.target.value }
-                        : current
-                    )
-                  }
-                />
-              </label>
-              <label className="block text-sm font-medium">
-                要解决的问题
-                <Textarea
-                  className="mt-1"
-                  value={editingDecision.problem}
-                  onChange={event =>
-                    setEditingDecision(current =>
-                      current
-                        ? { ...current, problem: event.target.value }
-                        : current
-                    )
-                  }
-                />
-              </label>
-              <label className="block text-sm font-medium">
-                最终方案
-                <Textarea
-                  className="mt-1"
-                  value={editingDecision.finalChoice}
-                  onChange={event =>
-                    setEditingDecision(current =>
-                      current
-                        ? { ...current, finalChoice: event.target.value }
-                        : current
-                    )
-                  }
-                />
-              </label>
-              <label className="block text-sm font-medium">
-                决策依据
-                <Textarea
-                  className="mt-1"
-                  value={editingDecision.rationale}
-                  onChange={event =>
-                    setEditingDecision(current =>
-                      current
-                        ? { ...current, rationale: event.target.value }
-                        : current
-                    )
-                  }
-                />
-              </label>
-              <p className="rounded-lg bg-blue-50 p-3 text-xs leading-5 text-blue-700">
-                候选方案在决策卡片的“查看候选方案与证据”中单独维护。
-              </p>
-              <DialogFooter>
+            <div className="space-y-4 px-6 py-5">
+              <DecisionTextField
+                label="决策名称"
+                value={editingDecision.title}
+                onChange={value =>
+                  setEditingDecision(current =>
+                    current ? { ...current, title: value } : current
+                  )
+                }
+              />
+              <DecisionTextField
+                label="要解决的问题"
+                multiline
+                value={editingDecision.problem}
+                onChange={value =>
+                  setEditingDecision(current =>
+                    current ? { ...current, problem: value } : current
+                  )
+                }
+              />
+              <DecisionTextField
+                label="背景"
+                multiline
+                value={editingDecision.background}
+                onChange={value =>
+                  setEditingDecision(current =>
+                    current ? { ...current, background: value } : current
+                  )
+                }
+              />
+              <DecisionTextField
+                label="最终方案"
+                multiline
+                value={editingDecision.finalChoice}
+                onChange={value =>
+                  setEditingDecision(current =>
+                    current ? { ...current, finalChoice: value } : current
+                  )
+                }
+              />
+              <DecisionTextField
+                label="决策依据"
+                multiline
+                value={editingDecision.rationale}
+                onChange={value =>
+                  setEditingDecision(current =>
+                    current ? { ...current, rationale: value } : current
+                  )
+                }
+              />
+              {sourceOptions.length > 0 && (
+                <label className="block text-sm font-medium">
+                  关联来源资料
+                  <select
+                    className="mt-1 h-10 w-full rounded-md border bg-white px-3 text-sm"
+                    defaultValue=""
+                    onChange={event => {
+                      if (!event.target.value) return;
+                      run(() =>
+                        linkDec.mutateAsync({
+                          decisionId: editingDecision.id,
+                          sourceDocumentId: Number(event.target.value),
+                          expectedProjectVersion: projectVersion,
+                        })
+                      );
+                      event.target.value = "";
+                    }}
+                  >
+                    <option value="">选择需要关联的资料…</option>
+                    {sourceOptions.map(source => (
+                      <option key={source.id} value={source.id}>
+                        {source.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <DecisionDetails
+                decisionId={editingDecision.id}
+                decisionVersion={editingDecision.version}
+                projectVersion={projectVersion}
+                canEdit={canEdit}
+                onChanged={refresh}
+                run={run}
+                embedded
+              />
+              <div className="flex flex-wrap justify-end gap-2 border-t pt-5">
+                {canManage && (
+                  <Button
+                    variant="outline"
+                    className="mr-auto text-slate-600 hover:text-red-600"
+                    onClick={() => {
+                      const reason = window.prompt("请填写取消原因");
+                      if (!reason) return;
+                      run(async () => {
+                        await cancelDec.mutateAsync({
+                          decisionId: editingDecision.id,
+                          expectedVersion:
+                            liveEditingDecision?.version ??
+                            editingDecision.version,
+                          expectedProjectVersion: projectVersion,
+                          reason,
+                        });
+                        setEditingDecision(null);
+                      });
+                    }}
+                  >
+                    取消该决策
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   onClick={() => setEditingDecision(null)}
@@ -2299,7 +2280,9 @@ function Facts({
                     run(async () => {
                       await updateDec.mutateAsync({
                         decisionId: editingDecision.id,
-                        expectedVersion: editingDecision.version,
+                        expectedVersion:
+                          liveEditingDecision?.version ??
+                          editingDecision.version,
                         expectedProjectVersion: projectVersion,
                         title: editingDecision.title,
                         background: editingDecision.background || null,
@@ -2314,7 +2297,48 @@ function Facts({
                   {updateDec.isPending && <Loader2 className="animate-spin" />}
                   保存决策
                 </Button>
-              </DialogFooter>
+                {canManage && (
+                  <Button
+                    disabled={
+                      !editingDecision.finalChoice.trim() ||
+                      !editingDecision.rationale.trim() ||
+                      confirmDec.isPending
+                    }
+                    onClick={() => {
+                      const note =
+                        window.prompt(
+                          "若尚未关联来源资料，请填写人工确认说明；已关联可留空。"
+                        ) ?? "";
+                      run(async () => {
+                        await updateDec.mutateAsync({
+                          decisionId: editingDecision.id,
+                          expectedVersion:
+                            liveEditingDecision?.version ??
+                            editingDecision.version,
+                          expectedProjectVersion: projectVersion,
+                          title: editingDecision.title,
+                          background: editingDecision.background || null,
+                          problem: editingDecision.problem || null,
+                          finalChoice: editingDecision.finalChoice || null,
+                          rationale: editingDecision.rationale || null,
+                        });
+                        await refresh();
+                        await confirmDec.mutateAsync({
+                          decisionId: editingDecision.id,
+                          expectedVersion:
+                            (liveEditingDecision?.version ??
+                              editingDecision.version) + 1,
+                          expectedProjectVersion: projectVersion + 1,
+                          confirmationNote: note || null,
+                        });
+                        setEditingDecision(null);
+                      });
+                    }}
+                  >
+                    确认决策
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </SheetContent>
@@ -2369,6 +2393,48 @@ function RequirementDetails({ requirementId }: { requirementId: number }) {
   );
 }
 
+function DecisionTextField({
+  label,
+  value,
+  onChange,
+  multiline = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  multiline?: boolean;
+}) {
+  return (
+    <label className="block text-sm font-medium text-slate-700">
+      {label}
+      {multiline ? (
+        <Textarea
+          className="mt-1 min-h-24"
+          value={value}
+          onChange={event => onChange(event.target.value)}
+        />
+      ) : (
+        <Input
+          className="mt-1"
+          value={value}
+          onChange={event => onChange(event.target.value)}
+        />
+      )}
+    </label>
+  );
+}
+
+function DecisionCardMeta({ decisionId }: { decisionId: number }) {
+  const detail = trpc.decision.get.useQuery({ decisionId }, { retry: false });
+  const sourceNames = detail.data?.sources.map(source => source.title) ?? [];
+  return (
+    <p className="mt-3 text-xs leading-5 text-slate-400">
+      {detail.data?.options.length ?? 0}个候选方案 · 来源：
+      {sourceNames.length ? sourceNames.join("、") : "人工录入"}
+    </p>
+  );
+}
+
 function DecisionDetails({
   decisionId,
   decisionVersion,
@@ -2376,6 +2442,7 @@ function DecisionDetails({
   canEdit,
   onChanged,
   run,
+  embedded = false,
 }: {
   decisionId: number;
   decisionVersion: number;
@@ -2383,6 +2450,7 @@ function DecisionDetails({
   canEdit: boolean;
   onChanged: () => Promise<void>;
   run: (fn: () => Promise<unknown>) => Promise<void>;
+  embedded?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [optionDraft, setOptionDraft] = useState<{
@@ -2399,7 +2467,7 @@ function DecisionDetails({
   const utils = trpc.useUtils();
   const detail = trpc.decision.get.useQuery(
     { decisionId },
-    { enabled: open, retry: false }
+    { enabled: embedded || open, retry: false }
   );
   const addOption = trpc.decision.addOption.useMutation({
     onSuccess: async () => {
@@ -2430,16 +2498,17 @@ function DecisionDetails({
     selected: false,
     rejectionReason: "",
   });
-  return (
-    <div className="mt-3 border-t pt-2">
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setOpen(value => !value)}
-        >
-          {open ? "收起方案与证据" : "查看候选方案与证据"}
-        </Button>
+  const currentDecisionVersion = detail.data?.version ?? decisionVersion;
+  const detailContent = (
+    <div className="space-y-3 text-xs text-slate-600">
+      <p>
+        来源资料：
+        {detail.data?.sources.length
+          ? detail.data.sources.map(source => source.title).join("、")
+          : "未关联（确认前需补充资料或人工确认说明）"}
+      </p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="font-semibold text-slate-800">候选方案</p>
         {canEdit && (
           <Button
             size="sm"
@@ -2451,79 +2520,88 @@ function DecisionDetails({
           </Button>
         )}
       </div>
-      {open && (
-        <div className="mt-2 space-y-2 text-xs text-slate-600">
-          <p>
-            来源资料：
-            {detail.data?.sources.length
-              ? detail.data.sources.map(source => source.title).join("、")
-              : "未关联（可能使用人工确认说明）"}
-          </p>
-          {detail.data?.options.length ? (
-            <div className="grid gap-2 sm:grid-cols-2">
-              {detail.data.options.map(option => (
-                <div key={option.id} className="rounded bg-slate-50 p-3">
-                  <p className="font-medium text-slate-800">
-                    {option.title}
-                    {option.selected === 1 ? "（采用）" : ""}
-                  </p>
-                  {option.pros && <p className="mt-1">优点：{option.pros}</p>}
-                  {option.cons && <p>缺点：{option.cons}</p>}
-                  {option.cost && <p>成本：{option.cost}</p>}
-                  {option.risk && <p>风险：{option.risk}</p>}
-                  {option.rejectionReason && (
-                    <p>未采用原因：{option.rejectionReason}</p>
-                  )}
-                  {canEdit && (
-                    <div className="mt-3 flex gap-2 border-t pt-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          setOptionDraft({
-                            id: option.id,
-                            version: option.version,
-                            title: option.title,
-                            pros: option.pros ?? "",
-                            cons: option.cons ?? "",
-                            cost: option.cost ?? "",
-                            risk: option.risk ?? "",
-                            selected: option.selected === 1,
-                            rejectionReason: option.rejectionReason ?? "",
-                          })
-                        }
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        编辑
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-red-600"
-                        disabled={removeOption.isPending}
-                        onClick={() => {
-                          if (!window.confirm("确认删除这个草稿候选方案？"))
-                            return;
-                          run(() =>
-                            removeOption.mutateAsync({
-                              optionId: option.id,
-                              expectedDecisionVersion: decisionVersion,
-                              expectedProjectVersion: projectVersion,
-                            })
-                          );
-                        }}
-                      >
-                        删除
-                      </Button>
-                    </div>
-                  )}
+      {detail.data?.options.length ? (
+        <div className="grid gap-2">
+          {detail.data.options.map(option => (
+            <div key={option.id} className="rounded-xl bg-slate-50 p-3">
+              <p className="font-medium text-slate-800">
+                {option.title}
+                {option.selected === 1 ? "（采用）" : ""}
+              </p>
+              {option.pros && <p className="mt-1">优点：{option.pros}</p>}
+              {option.cons && <p>缺点：{option.cons}</p>}
+              {option.cost && <p>成本：{option.cost}</p>}
+              {option.risk && <p>风险：{option.risk}</p>}
+              {option.rejectionReason && (
+                <p>未采用原因：{option.rejectionReason}</p>
+              )}
+              {canEdit && (
+                <div className="mt-3 flex gap-2 border-t pt-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      setOptionDraft({
+                        id: option.id,
+                        version: option.version,
+                        title: option.title,
+                        pros: option.pros ?? "",
+                        cons: option.cons ?? "",
+                        cost: option.cost ?? "",
+                        risk: option.risk ?? "",
+                        selected: option.selected === 1,
+                        rejectionReason: option.rejectionReason ?? "",
+                      })
+                    }
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    编辑
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-red-600"
+                    disabled={removeOption.isPending}
+                    onClick={() => {
+                      if (!window.confirm("确认删除这个草稿候选方案？")) return;
+                      run(() =>
+                        removeOption.mutateAsync({
+                          optionId: option.id,
+                          expectedDecisionVersion: currentDecisionVersion,
+                          expectedProjectVersion: projectVersion,
+                        })
+                      );
+                    }}
+                  >
+                    删除
+                  </Button>
                 </div>
-              ))}
+              )}
             </div>
-          ) : (
-            <p>尚未记录候选方案。</p>
-          )}
+          ))}
         </div>
+      ) : (
+        <p className="rounded-xl border border-dashed p-4 text-slate-500">
+          尚未记录候选方案。
+        </p>
+      )}
+    </div>
+  );
+  return (
+    <div className={embedded ? "border-t pt-5" : "mt-3 border-t pt-2"}>
+      {embedded ? (
+        detailContent
+      ) : (
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setOpen(value => !value)}
+          >
+            {open ? "收起方案与证据" : "查看候选方案与证据"}
+          </Button>
+          {open && <div className="mt-2">{detailContent}</div>}
+        </>
       )}
       <Dialog
         open={optionDraft !== null}
@@ -2636,14 +2714,14 @@ function DecisionDetails({
                         await updateOption.mutateAsync({
                           optionId: optionDraft.id,
                           expectedVersion: optionDraft.version,
-                          expectedDecisionVersion: decisionVersion,
+                          expectedDecisionVersion: currentDecisionVersion,
                           expectedProjectVersion: projectVersion,
                           ...values,
                         });
                       } else {
                         await addOption.mutateAsync({
                           decisionId,
-                          expectedDecisionVersion: decisionVersion,
+                          expectedDecisionVersion: currentDecisionVersion,
                           expectedProjectVersion: projectVersion,
                           ...values,
                         });
