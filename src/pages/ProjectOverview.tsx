@@ -359,12 +359,10 @@ export default function ProjectOverview() {
         className="gap-4"
       >
         <ProjectTabsBar items={projectTabs} />
-        <TabsContent value="overview" className="space-y-4">
+        <TabsContent value="overview" className="mt-4 space-y-4">
           <ProjectAiOrganizerHero
             canUpload={abilities.canManage}
-            enabled={
-              featureFlags.data?.projectAiOrganizerAvailable === true
-            }
+            enabled={featureFlags.data?.projectAiOrganizerAvailable === true}
             onUpload={() => setAiUploadOpen(true)}
           />
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -497,7 +495,8 @@ export default function ProjectOverview() {
                           ) ?? 0}
                           项测试通过
                           <br />
-                          {deliveryOverview.data[0].requirementLinks?.length ?? 0}
+                          {deliveryOverview.data[0].requirementLinks?.length ??
+                            0}
                           项需求已关联
                         </div>
                       </div>
@@ -608,7 +607,9 @@ export default function ProjectOverview() {
                   )}
                   {!counts.projectTasks.unassigned &&
                     !counts.pendingAiCandidates && (
-                      <p className="text-sm text-slate-500">当前没有需要立即处理的事项。</p>
+                      <p className="text-sm text-slate-500">
+                        当前没有需要立即处理的事项。
+                      </p>
                     )}
                 </CardContent>
               </Card>
@@ -616,7 +617,7 @@ export default function ProjectOverview() {
           </div>
         </TabsContent>
         {featureFlags.data?.projectPlan && (
-          <TabsContent value="plan">
+          <TabsContent value="plan" className="mt-4">
             <ProjectPlanPanel
               projectId={projectId}
               projectVersion={project.version}
@@ -628,7 +629,7 @@ export default function ProjectOverview() {
           </TabsContent>
         )}
         {featureFlags.data?.projectMemoryWrite && (
-          <TabsContent value="timeline">
+          <TabsContent value="timeline" className="mt-4">
             <ProjectMemoryPanel
               projectId={projectId}
               projectVersion={project.version}
@@ -642,7 +643,7 @@ export default function ProjectOverview() {
           </TabsContent>
         )}
         {featureFlags.data?.projectMemoryWrite && (
-          <TabsContent value="requirements">
+          <TabsContent value="requirements" className="mt-4">
             <ProjectRequirementsTable
               projectId={projectId}
               projectVersion={project.version}
@@ -656,7 +657,7 @@ export default function ProjectOverview() {
           </TabsContent>
         )}
         {featureFlags.data?.projectMemoryWrite && (
-          <TabsContent value="decisions">
+          <TabsContent value="decisions" className="mt-4">
             <ProjectMemoryPanel
               projectId={projectId}
               projectVersion={project.version}
@@ -671,13 +672,11 @@ export default function ProjectOverview() {
           </TabsContent>
         )}
         {featureFlags.data?.projectMemoryWrite && (
-          <TabsContent value="sources" className="space-y-4">
+          <TabsContent value="sources" className="mt-4 space-y-4">
             <ProjectAiOrganizerHero
               compact
               canUpload={abilities.canManage}
-              enabled={
-                featureFlags.data?.projectAiOrganizerAvailable === true
-              }
+              enabled={featureFlags.data?.projectAiOrganizerAvailable === true}
               onUpload={() => setAiUploadOpen(true)}
             />
             <ProjectMemoryPanel
@@ -694,7 +693,7 @@ export default function ProjectOverview() {
           </TabsContent>
         )}
         {featureFlags.data?.projectDelivery && (
-          <TabsContent value="delivery">
+          <TabsContent value="delivery" className="mt-4">
             <ProjectDeliveryPanel
               projectId={projectId}
               projectVersion={project.version}
@@ -707,7 +706,7 @@ export default function ProjectOverview() {
           </TabsContent>
         )}
         {featureFlags.data?.projectMemoryAiAvailable && abilities.canManage && (
-          <TabsContent value="ai-inbox">
+          <TabsContent value="ai-inbox" className="mt-4">
             <ProjectAiInbox
               projectId={projectId}
               memoryRevision={project.memoryRevision}

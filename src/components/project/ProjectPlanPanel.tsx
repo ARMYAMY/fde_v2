@@ -1,16 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  CircleDashed,
-  ListTodo,
   Pencil,
   Plus,
   Unlink,
-  UserRoundX,
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Badge } from "@/components/ui/badge";
@@ -34,6 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { ProjectMiniMetric, ProjectPageHeader } from "./ProjectPageChrome";
 
 type Props = {
   projectId: number;
@@ -267,24 +264,11 @@ export function ProjectPlanPanel({
 
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-slate-200 bg-gradient-to-r from-white via-slate-50 to-blue-50 p-5 shadow-sm">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="text-sm font-medium text-slate-500">项目执行概况</p>
-            <div className="mt-1 flex items-end gap-3">
-              <span className="text-3xl font-bold tracking-tight text-slate-900">
-                {summary.overallProgress}%
-              </span>
-              <span className="pb-1 text-sm text-slate-500">
-                已完成 {summary.completed}/{summary.total} 项任务
-              </span>
-            </div>
-            <Progress
-              value={summary.overallProgress}
-              className="mt-3 h-2.5 max-w-xl bg-slate-200 [&_[data-slot=progress-indicator]]:bg-gradient-to-r [&_[data-slot=progress-indicator]]:from-blue-500 [&_[data-slot=progress-indicator]]:to-emerald-500"
-            />
-          </div>
-          {canEdit && (
+      <ProjectPageHeader
+        title="项目计划"
+        description="阶段和任务始终可以人工维护；AI确认的内容会进入同一张表。"
+        action={
+          canEdit ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => openPhaseEditor()}>
                 <Plus />
@@ -295,35 +279,41 @@ export function ProjectPlanPanel({
                 新增任务
               </Button>
             </div>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Metric
-          icon={CircleDashed}
-          label="当前阶段"
-          value={summary.currentPhase || "暂无"}
-          tone="blue"
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <ProjectMiniMetric
+          label="阶段"
+          value={`${plan.data?.phases.length ?? 0}个`}
         />
-        <Metric
-          icon={ListTodo}
-          label="执行任务"
-          value={`${summary.total}项`}
-          tone="slate"
+        <ProjectMiniMetric label="任务" value={`${summary.total}项`} />
+        <ProjectMiniMetric label="已完成" value={`${summary.completed}项`} />
+        <ProjectMiniMetric
+          label="阻塞"
+          value={
+            allTasks.some(item => item.status === "blocked")
+              ? `${allTasks.filter(item => item.status === "blocked").length}项`
+              : "暂无"
+          }
+          warn={allTasks.some(item => item.status === "blocked")}
         />
-        <Metric
-          icon={AlertTriangle}
-          label="逾期任务"
-          value={summary.overdue ? `${summary.overdue}项` : "暂无"}
-          tone={summary.overdue ? "red" : "slate"}
-        />
-        <Metric
-          icon={UserRoundX}
+        <ProjectMiniMetric
           label="待分配"
           value={summary.unassigned ? `${summary.unassigned}项` : "暂无"}
-          tone={summary.unassigned ? "amber" : "slate"}
+          warn={summary.unassigned > 0}
         />
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
+          <span>整体完成度 · 当前阶段：{summary.currentPhase || "暂无"}</span>
+          <span className="font-semibold text-slate-700">
+            {summary.overallProgress}%
+          </span>
+        </div>
+        <Progress value={summary.overallProgress} className="mt-2 h-2" />
       </div>
 
       {error && (
@@ -1455,37 +1445,5 @@ function DateRange({
     <>
       {short(start)}—{short(end)}
     </>
-  );
-}
-
-function Metric({
-  icon: Icon,
-  label,
-  value,
-  tone,
-}: {
-  icon: typeof CheckCircle2;
-  label: string;
-  value: string;
-  tone: "blue" | "red" | "amber" | "slate";
-}) {
-  const colors = {
-    blue: "bg-blue-50 text-blue-600",
-    red: "bg-red-50 text-red-600",
-    amber: "bg-amber-50 text-amber-600",
-    slate: "bg-slate-100 text-slate-500",
-  };
-  return (
-    <Card className="border-slate-200 shadow-sm">
-      <CardContent className="flex items-center gap-3 p-4">
-        <div className={`rounded-xl p-2.5 ${colors[tone]}`}>
-          <Icon className="h-5 w-5" />
-        </div>
-        <div className="min-w-0">
-          <p className="text-xs text-slate-500">{label}</p>
-          <p className="truncate text-lg font-bold text-slate-900">{value}</p>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
