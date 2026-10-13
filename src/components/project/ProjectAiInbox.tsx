@@ -780,6 +780,12 @@ export function ProjectAiInbox({
   const [notice, setNotice] = useState<{ text: string; href?: string } | null>(
     null
   );
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewResult, setPreviewResult] = useState<{
+    selectedCount: number;
+    willWrite: Array<{ type: string; count: number }>;
+    warnings: string[];
+  } | null>(null);
 
   const queue = trpc.projectMemory.aiReviewQueue.useQuery(
     { projectId, type, view },
@@ -794,6 +800,7 @@ export function ProjectAiInbox({
   const accept = trpc.projectMemory.acceptAiCandidate.useMutation();
   const batchAccept = trpc.projectMemory.batchAcceptAiCandidates.useMutation();
   const commitReview = trpc.projectMemory.commitAiReviewBatch.useMutation();
+  const previewReview = trpc.projectMemory.previewAiReviewBatch.useMutation();
   const reject = trpc.projectMemory.rejectAiCandidate.useMutation();
   const items = queue.data?.items ?? [];
   const selectedItems = items.filter(item => selected.has(item.id));
@@ -815,15 +822,33 @@ export function ProjectAiInbox({
   const busy =
     accept.isPending ||
     batchAccept.isPending ||
+    previewReview.isPending ||
     commitReview.isPending ||
     reject.isPending;
 
-  const commitSelected = async () => {
-    if (!selectedItems.length) return;
+  const reviewBatchInput = () => ({
+    projectId,
+    aiRunId: selectedItems[0].aiRunId,
+    expectedMemoryRevision: memoryRevision,
+    items: selectedItems.map(candidate => ({
+      candidateId: candidate.id,
+      expectedVersion: candidate.version,
+      targetMode:
+        candidate.candidateType === "requirement" ||
+        candidate.candidateType === "decision"
+          ? ("confirm" as const)
+          : undefined,
+      phaseId: phaseByCandidate[candidate.id],
+      ownerUserId: ownerByCandidate[candidate.id] || undefined,
+    })),
+  });
+
+  const validateSelected = () => {
+    if (!selectedItems.length) return false;
     const runIds = new Set(selectedItems.map(item => item.aiRunId));
     if (runIds.size !== 1) {
       setLocalError("一次只能确认同一批AI分析生成的建议，请先按批次处理");
-      return;
+      return false;
     }
     if (
       selectedItems.some(
@@ -833,24 +858,27 @@ export function ProjectAiInbox({
       )
     ) {
       setLocalError("冲突或可能重复的建议必须先逐条处理");
-      return;
+      return false;
     }
-    const result = await commitReview.mutateAsync({
-      projectId,
-      aiRunId: selectedItems[0].aiRunId,
-      expectedMemoryRevision: memoryRevision,
-      items: selectedItems.map(candidate => ({
-        candidateId: candidate.id,
-        expectedVersion: candidate.version,
-        targetMode:
-          candidate.candidateType === "requirement" ||
-          candidate.candidateType === "decision"
-            ? ("confirm" as const)
-            : undefined,
-        phaseId: phaseByCandidate[candidate.id],
-        ownerUserId: ownerByCandidate[candidate.id] || undefined,
-      })),
-    });
+    return true;
+  };
+
+  const previewSelected = async () => {
+    setLocalError("");
+    if (!validateSelected()) return;
+    try {
+      const result = await previewReview.mutateAsync(reviewBatchInput());
+      setPreviewResult(result);
+      setPreviewOpen(true);
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : "提交前检查失败");
+    }
+  };
+
+  const commitSelected = async () => {
+    if (!validateSelected()) return;
+    const result = await commitReview.mutateAsync(reviewBatchInput());
+    setPreviewOpen(false);
     setNotice({
       text: `已一次写入 ${result.results.length} 条项目更新`,
       href: `/projects/${projectId}?tab=timeline`,
@@ -1041,14 +1069,14 @@ export function ProjectAiInbox({
               </label>
               <Button
                 disabled={busy || selectedItems.length === 0}
-                onClick={commitSelected}
+                onClick={previewSelected}
               >
-                {commitReview.isPending ? (
+                {previewReview.isPending ? (
                   <Loader2 className="animate-spin" />
                 ) : (
                   <Check />
                 )}
-                确认并写入已选择内容
+                检查并写入已选择内容
               </Button>
             </div>
             <p className="mt-2 text-xs text-slate-500">
@@ -1521,6 +1549,57 @@ export function ProjectAiInbox({
           })}
         </div>
       )}
+
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认本次写入内容</DialogTitle>
+            <DialogDescription>
+              系统已完成权限、项目版本、证据、冲突和重复检查。确认后会一次写入正式项目。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm font-medium">
+              共选择 {previewResult?.selectedCount ?? 0} 条建议
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {(previewResult?.willWrite ?? []).map(item => {
+                const candidateType = item.type as CandidateType;
+                return (
+                  <div
+                    key={item.type}
+                    className="rounded-lg border bg-slate-50 p-3 text-sm"
+                  >
+                    <strong>
+                      {configs[candidateType]?.label ?? item.type}
+                    </strong>
+                    <p className="mt-1 text-slate-500">写入 {item.count} 条</p>
+                  </div>
+                );
+              })}
+            </div>
+            {!!previewResult?.warnings.length && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {previewResult.warnings.map(item => (
+                  <p key={item}>{item}</p>
+                ))}
+              </div>
+            )}
+            <p className="text-xs text-slate-500">
+              任意一项写入失败，本批内容会整体撤销，不会留下半套数据。
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPreviewOpen(false)}>
+              返回检查
+            </Button>
+            <Button disabled={commitReview.isPending} onClick={commitSelected}>
+              {commitReview.isPending && <Loader2 className="animate-spin" />}
+              确认并写入项目
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={editingId !== null}
