@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Pencil,
@@ -188,34 +187,15 @@ export function ProjectPlanPanel({
 
   useEffect(() => {
     if (!focusRequirementId || !canEdit) return;
-    setTask(current => ({ ...current, requirementIds: [focusRequirementId] }));
-    setTaskOpen(true);
-  }, [focusRequirementId, canEdit]);
-
-  useEffect(() => {
-    if (!selectedTask) return;
-    setTaskEdit({
-      id: selectedTask.id,
-      version: selectedTask.version,
-      title: selectedTask.title,
-      description: selectedTask.description ?? "",
-      phaseId: selectedTask.parentId ? String(selectedTask.parentId) : "",
-      priority: selectedTask.priority,
-      plannedStartDate: selectedTask.plannedStartDate ?? "",
-      plannedEndDate: selectedTask.plannedEndDate ?? "",
-      estimatedDays:
-        selectedTask.estimatedDays == null
-          ? ""
-          : String(selectedTask.estimatedDays),
-      expectedOutcome: selectedTask.expectedOutcome ?? "",
-      actualOutcome: selectedTask.actualOutcome ?? "",
-      dependencyNote: selectedTask.dependencyNote ?? "",
-      notes: selectedTask.notes ?? "",
-      status: selectedTask.status as Status,
-      progress: selectedTask.progress,
-      blockerNote: selectedTask.blockerNote ?? "",
+    const frame = requestAnimationFrame(() => {
+      setTask(current => ({
+        ...current,
+        requirementIds: [focusRequirementId],
+      }));
+      setTaskOpen(true);
     });
-  }, [selectedTask]);
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequirementId, canEdit]);
 
   if (plan.isLoading)
     return (
@@ -241,6 +221,28 @@ export function ProjectPlanPanel({
   const openTaskCreator = (phaseId?: number) => {
     setTask({ ...blankTask, phaseId: phaseId ? String(phaseId) : "" });
     setTaskOpen(true);
+  };
+  const openTaskEditor = (item: (typeof allTasks)[number]) => {
+    setTaskEdit({
+      id: item.id,
+      version: item.version,
+      title: item.title,
+      description: item.description ?? "",
+      phaseId: item.parentId ? String(item.parentId) : "",
+      priority: item.priority,
+      plannedStartDate: item.plannedStartDate ?? "",
+      plannedEndDate: item.plannedEndDate ?? "",
+      estimatedDays:
+        item.estimatedDays == null ? "" : String(item.estimatedDays),
+      expectedOutcome: item.expectedOutcome ?? "",
+      actualOutcome: item.actualOutcome ?? "",
+      dependencyNote: item.dependencyNote ?? "",
+      notes: item.notes ?? "",
+      status: item.status as Status,
+      progress: item.progress,
+      blockerNote: item.blockerNote ?? "",
+    });
+    setSelectedTaskId(item.id);
   };
   const openPhaseEditor = (
     item?: NonNullable<typeof plan.data>["phases"][number]
@@ -341,134 +343,160 @@ export function ProjectPlanPanel({
           </CardContent>
         </Card>
       ) : (
-        <Card className="overflow-hidden border-slate-200 shadow-sm">
-          <Table>
-            <TableHeader className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur">
-              <TableRow>
-                <TableHead className="min-w-[300px] pl-4">阶段与任务</TableHead>
-                <TableHead>负责人</TableHead>
-                <TableHead>计划时间</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead className="min-w-[150px]">进度</TableHead>
-                <TableHead>关联需求</TableHead>
-                <TableHead className="w-[110px]">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {plan.data?.phases.map((item, phaseIndex) => {
-                const isCollapsed = collapsed.has(item.id);
-                return [
-                  <TableRow
-                    key={`phase-${item.id}`}
-                    className="bg-slate-50/80 hover:bg-slate-100"
+        <div className="space-y-4">
+          {plan.data?.phases.map((item, phaseIndex) => {
+            const isCollapsed = collapsed.has(item.id);
+            return (
+              <Card
+                key={item.id}
+                className="overflow-hidden rounded-2xl border-slate-200 shadow-sm"
+              >
+                <div className="flex flex-col gap-4 border-b bg-slate-50/80 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <button
+                    className="flex min-w-0 items-center gap-3 text-left"
+                    onClick={() =>
+                      setCollapsed(current => {
+                        const next = new Set(current);
+                        if (next.has(item.id)) next.delete(item.id);
+                        else next.add(item.id);
+                        return next;
+                      })
+                    }
                   >
-                    <TableCell className="pl-4">
-                      <button
-                        className="flex items-center gap-2 text-left"
-                        onClick={() =>
-                          setCollapsed(current => {
-                            const next = new Set(current);
-                            if (next.has(item.id)) next.delete(item.id);
-                            else next.add(item.id);
-                            return next;
-                          })
-                        }
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="h-4 w-4 text-slate-400" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 text-slate-400" />
-                        )}
-                        <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs font-semibold text-slate-600">
-                          {phaseIndex + 1}
-                        </span>
-                        <span className="font-semibold text-slate-900">
-                          {item.title}
-                        </span>
-                        <span className="text-xs text-slate-400">
-                          {item.tasks.length}项任务
-                        </span>
-                      </button>
-                    </TableCell>
-                    <TableCell className="text-slate-500">—</TableCell>
-                    <TableCell className="text-sm text-slate-600">
-                      <DateRange
-                        start={item.plannedStartDate}
-                        end={item.plannedEndDate}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={item.status} />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Progress value={item.progress} className="h-2 w-24" />
-                        <span className="text-xs tabular-nums text-slate-500">
-                          {item.progress}%
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-slate-400">—</TableCell>
-                    <TableCell>
-                      <div className="flex gap-1">
-                        {canEdit && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => openTaskCreator(item.id)}
-                            >
-                              <Plus />
-                              任务
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              aria-label="编辑阶段"
-                              onClick={() => openPhaseEditor(item)}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>,
-                  ...(!isCollapsed
-                    ? item.tasks.map((taskItem, taskIndex) => (
-                        <TaskRow
-                          key={`task-${taskItem.id}`}
-                          number={`${phaseIndex + 1}.${taskIndex + 1}`}
-                          task={taskItem}
-                          onOpen={() => setSelectedTaskId(taskItem.id)}
-                          canEdit={canEdit}
+                    {isCollapsed ? (
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                    )}
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">
+                      {phaseIndex + 1}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate font-bold text-slate-900">
+                        {item.title}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-500">
+                        <DateRange
+                          start={item.plannedStartDate}
+                          end={item.plannedEndDate}
                         />
-                      ))
-                    : []),
-                ];
-              })}
-              {!!plan.data?.unassignedTasks.length && (
-                <TableRow className="bg-amber-50/60">
-                  <TableCell
-                    colSpan={7}
-                    className="pl-4 font-semibold text-amber-800"
-                  >
-                    待安排阶段的任务
-                  </TableCell>
-                </TableRow>
-              )}
-              {plan.data?.unassignedTasks.map((taskItem, index) => (
-                <TaskRow
-                  key={`orphan-${taskItem.id}`}
-                  number={`—.${index + 1}`}
-                  task={taskItem}
-                  onOpen={() => setSelectedTaskId(taskItem.id)}
-                  canEdit={canEdit}
-                />
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
+                        · {item.tasks.length}项任务
+                      </span>
+                    </span>
+                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <StatusBadge status={item.status} />
+                    <div className="flex items-center gap-2">
+                      <Progress value={item.progress} className="h-2 w-24" />
+                      <span className="text-xs tabular-nums text-slate-500">
+                        {item.progress}%
+                      </span>
+                    </div>
+                    {canEdit && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openTaskCreator(item.id)}
+                        >
+                          <Plus />
+                          添加任务
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          aria-label="编辑阶段"
+                          onClick={() => openPhaseEditor(item)}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {!isCollapsed && (
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader className="bg-white">
+                        <TableRow>
+                          <TableHead className="min-w-[260px] pl-4">
+                            任务编号与名称
+                          </TableHead>
+                          <TableHead>负责人</TableHead>
+                          <TableHead>计划时间</TableHead>
+                          <TableHead>状态</TableHead>
+                          <TableHead className="min-w-[150px]">进度</TableHead>
+                          <TableHead>关联需求</TableHead>
+                          <TableHead className="w-[110px]">操作</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {item.tasks.length ? (
+                          item.tasks.map((taskItem, taskIndex) => (
+                            <TaskRow
+                              key={`task-${taskItem.id}`}
+                              number={`${phaseIndex + 1}.${taskIndex + 1}`}
+                              task={taskItem}
+                              onOpen={() => openTaskEditor(taskItem)}
+                              canEdit={canEdit}
+                            />
+                          ))
+                        ) : (
+                          <TableRow>
+                            <TableCell
+                              colSpan={7}
+                              className="py-8 text-center text-sm text-slate-400"
+                            >
+                              这个阶段还没有任务
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </Card>
+            );
+          })}
+          {!!plan.data?.unassignedTasks.length && (
+            <Card className="overflow-hidden rounded-2xl border-amber-200 shadow-sm">
+              <div className="border-b border-amber-200 bg-amber-50 px-4 py-3">
+                <h3 className="font-bold text-amber-900">待安排阶段的任务</h3>
+                <p className="mt-1 text-xs text-amber-700">
+                  请将这些任务移入具体项目阶段，便于持续跟踪。
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="min-w-[260px] pl-4">
+                        任务编号与名称
+                      </TableHead>
+                      <TableHead>负责人</TableHead>
+                      <TableHead>计划时间</TableHead>
+                      <TableHead>状态</TableHead>
+                      <TableHead className="min-w-[150px]">进度</TableHead>
+                      <TableHead>关联需求</TableHead>
+                      <TableHead className="w-[110px]">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {plan.data?.unassignedTasks.map((taskItem, index) => (
+                      <TaskRow
+                        key={`orphan-${taskItem.id}`}
+                        number={`—.${index + 1}`}
+                        task={taskItem}
+                        onOpen={() => openTaskEditor(taskItem)}
+                        canEdit={canEdit}
+                      />
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </Card>
+          )}
+        </div>
       )}
 
       <Sheet open={phaseOpen} onOpenChange={setPhaseOpen}>

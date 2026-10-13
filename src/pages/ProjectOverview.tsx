@@ -239,7 +239,7 @@ export default function ProjectOverview() {
     ...(featureFlags.data?.projectDelivery
       ? [{ value: "delivery", label: "交付", icon: PackageCheck }]
       : []),
-    ...(featureFlags.data?.projectMemoryAiAvailable && abilities.canManage
+    ...(featureFlags.data?.projectMemoryAiAvailable && abilities.canEdit
       ? [
           {
             value: "ai-inbox",
@@ -361,7 +361,7 @@ export default function ProjectOverview() {
         <ProjectTabsBar items={projectTabs} />
         <TabsContent value="overview" className="mt-4 space-y-4">
           <ProjectAiOrganizerHero
-            canUpload={abilities.canManage}
+            canUpload={abilities.canEdit}
             enabled={featureFlags.data?.projectAiOrganizerAvailable === true}
             onUpload={() => setAiUploadOpen(true)}
           />
@@ -675,7 +675,7 @@ export default function ProjectOverview() {
           <TabsContent value="sources" className="mt-4 space-y-4">
             <ProjectAiOrganizerHero
               compact
-              canUpload={abilities.canManage}
+              canUpload={abilities.canEdit}
               enabled={featureFlags.data?.projectAiOrganizerAvailable === true}
               onUpload={() => setAiUploadOpen(true)}
             />
@@ -705,7 +705,7 @@ export default function ProjectOverview() {
             />
           </TabsContent>
         )}
-        {featureFlags.data?.projectMemoryAiAvailable && abilities.canManage && (
+        {featureFlags.data?.projectMemoryAiAvailable && abilities.canEdit && (
           <TabsContent value="ai-inbox" className="mt-4">
             <ProjectAiInbox
               projectId={projectId}
@@ -713,6 +713,7 @@ export default function ProjectOverview() {
               organizerEnabled={
                 featureFlags.data?.projectAiOrganizerAvailable === true
               }
+              canManage={abilities.canManage}
               members={data.members}
               onUpload={() => setAiUploadOpen(true)}
               onChanged={refresh}
