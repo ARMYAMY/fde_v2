@@ -1,12 +1,5 @@
-import { useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  Filter,
-  Link2,
-  Plus,
-  Search,
-  Sparkles,
-} from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, Link2, Pencil, Plus, Sparkles } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,7 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { ProjectPageHeader } from "./ProjectPageChrome";
+import { ProjectOriginBadge, ProjectPageHeader } from "./ProjectPageChrome";
 
 type Member = {
   userId: number;
@@ -45,6 +38,18 @@ type Props = {
   members: Member[];
   focusId?: number | null;
   onChanged: () => Promise<void>;
+};
+type ArrangeRequirement = {
+  id: number;
+  ownerUserId: number | null;
+  title: string;
+  customerStatement: string | null;
+  priority: string;
+  businessValue: string | null;
+};
+type EditRequirement = ArrangeRequirement & {
+  version: number;
+  status: string;
 };
 
 const STATUS: Record<string, { label: string; className: string }> = {
@@ -85,9 +90,8 @@ export function ProjectRequirementsTable(props: Props) {
     { projectId: props.projectId, includeArchived: false },
     { retry: false }
   );
-  const [status, setStatus] = useState("all");
-  const [search, setSearch] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [arrangeOpen, setArrangeOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(
     props.focusId ?? null
@@ -99,6 +103,17 @@ export function ProjectRequirementsTable(props: Props) {
     businessValue: "",
     priority: "medium",
     ownerUserId: "",
+  });
+  const [editForm, setEditForm] = useState({
+    id: 0,
+    version: 0,
+    status: "proposed",
+    title: "",
+    customerStatement: "",
+    businessValue: "",
+    priority: "medium",
+    ownerUserId: "",
+    changeReason: "",
   });
   const [arrange, setArrange] = useState({
     confirmationNote: "",
@@ -157,30 +172,7 @@ export function ProjectRequirementsTable(props: Props) {
   };
 
   const items = query.data ?? [];
-  const filtered = useMemo(
-    () =>
-      items.filter(item => {
-        if (status !== "all" && item.status !== status) return false;
-        const keyword = search.trim().toLowerCase();
-        return (
-          !keyword ||
-          `${item.code} ${item.title} ${item.customerStatement ?? ""}`
-            .toLowerCase()
-            .includes(keyword)
-        );
-      }),
-    [items, status, search]
-  );
-  const counts = useMemo(
-    () => ({
-      all: items.length,
-      proposed: items.filter(item => item.status === "proposed").length,
-      confirmed: items.filter(item => item.status === "confirmed").length,
-      in_progress: items.filter(item => item.status === "in_progress").length,
-      delivered: items.filter(item => item.status === "delivered").length,
-    }),
-    [items]
-  );
+  const filtered = items;
   const selected = details.data;
 
   const confirmRequirement = async () => {
@@ -198,24 +190,39 @@ export function ProjectRequirementsTable(props: Props) {
     );
   };
 
-  const openArrange = () => {
-    if (!selected) return;
+  const openArrange = (target: ArrangeRequirement | undefined = selected) => {
+    if (!target) return;
+    setSelectedId(target.id);
     setArrange({
       confirmationNote: "",
-      requirementOwnerUserId: selected.ownerUserId
-        ? String(selected.ownerUserId)
+      requirementOwnerUserId: target.ownerUserId
+        ? String(target.ownerUserId)
         : "",
-      title: `落实${selected.title}`,
-      description: selected.customerStatement ?? "",
+      title: `落实${target.title}`,
+      description: target.customerStatement ?? "",
       phaseId: "",
       ownerUserId: "",
-      priority: selected.priority,
+      priority: target.priority,
       plannedStartDate: "",
       plannedEndDate: "",
-      expectedOutcome: selected.businessValue ?? "",
+      expectedOutcome: target.businessValue ?? "",
       dependencyNote: "",
     });
     setArrangeOpen(true);
+  };
+  const openEdit = (target: EditRequirement) => {
+    setEditForm({
+      id: target.id,
+      version: target.version,
+      status: target.status,
+      title: target.title,
+      customerStatement: target.customerStatement ?? "",
+      businessValue: target.businessValue ?? "",
+      priority: target.priority,
+      ownerUserId: target.ownerUserId ? String(target.ownerUserId) : "",
+      changeReason: "",
+    });
+    setEditOpen(true);
   };
 
   return (
@@ -233,47 +240,13 @@ export function ProjectRequirementsTable(props: Props) {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        {[
-          ["all", "全部", counts.all],
-          ["proposed", "待确认", counts.proposed],
-          ["confirmed", "已确认", counts.confirmed],
-          ["in_progress", "实现中", counts.in_progress],
-          ["delivered", "已交付", counts.delivered],
-        ].map(([key, label, value]) => (
-          <button
-            key={String(key)}
-            onClick={() => setStatus(String(key))}
-            className={`rounded-xl border p-4 text-left transition-all ${status === key ? "border-red-300 bg-red-50 shadow-sm" : "border-slate-200 bg-white hover:border-slate-300"}`}
-          >
-            <p className="text-xs text-slate-500">{label}</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
-          </button>
-        ))}
-      </div>
-
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <Input
-            value={search}
-            onChange={event => setSearch(event.target.value)}
-            className="pl-9"
-            placeholder="搜索需求编号、标题或客户原话"
-          />
-        </div>
-        <div className="flex items-center gap-2 text-sm text-slate-500">
-          <Filter className="h-4 w-4" />
-          当前显示 {filtered.length} 条
-        </div>
-      </div>
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
         </div>
       )}
 
-      <Card className="overflow-hidden border-slate-200 shadow-sm">
+      <Card className="overflow-hidden rounded-2xl border-slate-200 shadow-sm">
         {!filtered.length ? (
           <CardContent className="py-16 text-center text-sm text-slate-500">
             {items.length
@@ -281,93 +254,134 @@ export function ProjectRequirementsTable(props: Props) {
               : "还没有需求。项目成员可以创建第一条需求。"}
           </CardContent>
         ) : (
-          <Table>
-            <TableHeader className="bg-slate-50">
-              <TableRow>
-                <TableHead className="pl-4">编号</TableHead>
-                <TableHead className="min-w-[280px]">需求名称</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead>优先级</TableHead>
-                <TableHead>负责人</TableHead>
-                <TableHead>任务</TableHead>
-                <TableHead>来源</TableHead>
-                <TableHead>最近更新</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.map(item => {
-                const state = STATUS[item.status] ?? {
-                  label: item.status,
-                  className: "",
-                };
-                const priority = PRIORITY[item.priority] ?? {
-                  label: item.priority,
-                  className: "",
-                };
-                return (
-                  <TableRow
-                    key={item.id}
-                    className="cursor-pointer"
-                    onClick={() => setSelectedId(item.id)}
-                  >
-                    <TableCell className="pl-4 font-mono text-xs font-semibold text-purple-700">
-                      {item.code}
-                    </TableCell>
-                    <TableCell>
-                      <p className="max-w-[420px] truncate font-medium text-slate-900">
-                        {item.title}
-                      </p>
-                      {item.customerStatement && (
-                        <p className="mt-1 max-w-[420px] truncate text-xs text-slate-400">
-                          {item.customerStatement}
+          <div className="overflow-x-auto">
+            <Table className="min-w-[1160px]">
+              <TableHeader className="bg-slate-50">
+                <TableRow>
+                  <TableHead className="pl-4">需求编号</TableHead>
+                  <TableHead className="min-w-[280px]">需求名称</TableHead>
+                  <TableHead>状态</TableHead>
+                  <TableHead>优先级</TableHead>
+                  <TableHead>负责人</TableHead>
+                  <TableHead>任务</TableHead>
+                  <TableHead>来源</TableHead>
+                  <TableHead>最近更新</TableHead>
+                  <TableHead>操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filtered.map(item => {
+                  const state = STATUS[item.status] ?? {
+                    label: item.status,
+                    className: "",
+                  };
+                  const priority = PRIORITY[item.priority] ?? {
+                    label: item.priority,
+                    className: "",
+                  };
+                  return (
+                    <TableRow key={item.id}>
+                      <TableCell className="pl-4 font-mono text-xs font-semibold text-purple-700">
+                        {item.code}
+                      </TableCell>
+                      <TableCell>
+                        <p className="max-w-[420px] truncate font-medium text-slate-900">
+                          {item.title}
                         </p>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className={state.className}>
-                        {state.label}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        className={`${priority.className} hover:${priority.className}`}
-                      >
-                        {priority.label}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      {item.ownerName || (
-                        <span className="text-slate-400">未指定</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <span
-                        className={
-                          item.taskCount
-                            ? "font-medium text-blue-700"
-                            : "text-amber-600"
-                        }
-                      >
-                        {item.taskCount ? `${item.taskCount}项` : "未拆分"}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      {item.sourceCount ? (
-                        `${item.sourceCount}份`
-                      ) : (
-                        <span className="text-slate-400">无</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs text-slate-500">
-                      {item.updatedAt
-                        ? new Date(item.updatedAt).toLocaleDateString("zh-CN")
-                        : "—"}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                        <div className="mt-1">
+                          <ProjectOriginBadge
+                            origin={
+                              item.confirmationNote?.includes("AI候选")
+                                ? "ai_confirmed"
+                                : "manual"
+                            }
+                          />
+                        </div>
+                        {item.customerStatement && (
+                          <p className="mt-1 max-w-[420px] truncate text-xs text-slate-400">
+                            {item.customerStatement}
+                          </p>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className={state.className}>
+                          {state.label}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          className={`${priority.className} hover:${priority.className}`}
+                        >
+                          {priority.label}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        {item.ownerName || (
+                          <span className="text-slate-400">未指定</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <span
+                          className={
+                            item.taskCount
+                              ? "font-medium text-blue-700"
+                              : "text-amber-600"
+                          }
+                        >
+                          {item.taskCount ? `${item.taskCount}项` : "未拆分"}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        {item.sourceCount ? (
+                          `${item.sourceCount}份`
+                        ) : (
+                          <span className="text-slate-400">无</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-slate-500">
+                        {item.updatedAt
+                          ? new Date(item.updatedAt).toLocaleDateString("zh-CN")
+                          : "—"}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col items-start gap-1.5 text-xs font-semibold">
+                          <button
+                            className="inline-flex items-center gap-1 text-slate-700 hover:text-red-600"
+                            onClick={() =>
+                              props.canEdit
+                                ? openEdit(item)
+                                : setSelectedId(item.id)
+                            }
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            {props.canEdit ? "编辑需求" : "查看需求"}
+                          </button>
+                          {props.canManage && !item.ownerName && (
+                            <button
+                              className="text-amber-700 hover:text-amber-800"
+                              onClick={() => openEdit(item)}
+                            >
+                              分配负责人
+                            </button>
+                          )}
+                          {props.canManage &&
+                            props.projectPlanEnabled &&
+                            (item.status === "proposed" || !item.taskCount) && (
+                              <button
+                                className="text-red-600 hover:text-red-700"
+                                onClick={() => openArrange(item)}
+                              >
+                                确认并安排任务
+                              </button>
+                            )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
         )}
       </Card>
 
@@ -477,6 +491,145 @@ export function ProjectRequirementsTable(props: Props) {
               }
             >
               创建需求草稿
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={editOpen} onOpenChange={setEditOpen}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+          <SheetHeader>
+            <SheetTitle>编辑需求</SheetTitle>
+            <SheetDescription>
+              AI确认写入和人工创建的需求都在这里继续维护。
+            </SheetDescription>
+          </SheetHeader>
+          <div className="space-y-4 px-4 pb-8">
+            <label className="block text-sm font-medium">
+              需求名称
+              <Input
+                className="mt-1"
+                value={editForm.title}
+                onChange={event =>
+                  setEditForm(current => ({
+                    ...current,
+                    title: event.target.value,
+                  }))
+                }
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              客户原始表述
+              <Textarea
+                className="mt-1 min-h-24"
+                value={editForm.customerStatement}
+                onChange={event =>
+                  setEditForm(current => ({
+                    ...current,
+                    customerStatement: event.target.value,
+                  }))
+                }
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              业务价值
+              <Textarea
+                className="mt-1 min-h-24"
+                value={editForm.businessValue}
+                onChange={event =>
+                  setEditForm(current => ({
+                    ...current,
+                    businessValue: event.target.value,
+                  }))
+                }
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-sm font-medium">
+                优先级
+                <select
+                  className="mt-1 h-10 w-full rounded-md border bg-white px-3"
+                  value={editForm.priority}
+                  onChange={event =>
+                    setEditForm(current => ({
+                      ...current,
+                      priority: event.target.value,
+                    }))
+                  }
+                >
+                  <option value="high">高</option>
+                  <option value="medium">中</option>
+                  <option value="low">低</option>
+                </select>
+              </label>
+              <label className="text-sm font-medium">
+                需求负责人
+                <select
+                  className="mt-1 h-10 w-full rounded-md border bg-white px-3"
+                  value={editForm.ownerUserId}
+                  disabled={!props.canManage}
+                  onChange={event =>
+                    setEditForm(current => ({
+                      ...current,
+                      ownerUserId: event.target.value,
+                    }))
+                  }
+                >
+                  <option value="">待分配</option>
+                  {props.members.map(member => (
+                    <option key={member.userId} value={member.userId}>
+                      {member.displayName || member.username}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {editForm.status !== "proposed" && (
+              <label className="block text-sm font-medium">
+                变更原因
+                <Textarea
+                  className="mt-1"
+                  value={editForm.changeReason}
+                  onChange={event =>
+                    setEditForm(current => ({
+                      ...current,
+                      changeReason: event.target.value,
+                    }))
+                  }
+                  placeholder="已确认需求的修改必须说明原因"
+                />
+              </label>
+            )}
+            <Button
+              className="w-full"
+              disabled={
+                !editForm.title.trim() ||
+                (editForm.status !== "proposed" &&
+                  !editForm.changeReason.trim()) ||
+                update.isPending
+              }
+              onClick={() =>
+                run(
+                  () =>
+                    update.mutateAsync({
+                      requirementId: editForm.id,
+                      expectedVersion: editForm.version,
+                      expectedProjectVersion: props.projectVersion,
+                      title: editForm.title,
+                      customerStatement:
+                        editForm.customerStatement.trim() || null,
+                      businessValue: editForm.businessValue.trim() || null,
+                      priority: editForm.priority as "high" | "medium" | "low",
+                      ownerUserId: editForm.ownerUserId
+                        ? Number(editForm.ownerUserId)
+                        : null,
+                      changeReason: editForm.changeReason.trim() || undefined,
+                    }),
+                  () => setEditOpen(false)
+                )
+              }
+            >
+              保存需求
             </Button>
           </div>
         </SheetContent>
@@ -604,7 +757,7 @@ export function ProjectRequirementsTable(props: Props) {
                         仅确认需求
                       </Button>
                       {props.projectPlanEnabled && (
-                        <Button onClick={openArrange}>
+                        <Button onClick={() => openArrange()}>
                           <Sparkles />
                           确认并安排任务
                         </Button>
@@ -668,29 +821,7 @@ export function ProjectRequirementsTable(props: Props) {
                   )}
                 {props.canEdit &&
                   !["delivered", "rejected"].includes(selected.status) && (
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        const title = window
-                          .prompt("修改需求名称", selected.title)
-                          ?.trim();
-                        if (!title) return;
-                        const reason =
-                          selected.status === "proposed"
-                            ? undefined
-                            : window.prompt("请填写本次变更原因")?.trim();
-                        if (selected.status !== "proposed" && !reason) return;
-                        run(() =>
-                          update.mutateAsync({
-                            requirementId: selected.id,
-                            expectedVersion: selected.version,
-                            expectedProjectVersion: props.projectVersion,
-                            title,
-                            changeReason: reason,
-                          })
-                        );
-                      }}
-                    >
+                    <Button variant="ghost" onClick={() => openEdit(selected)}>
                       编辑需求
                     </Button>
                   )}

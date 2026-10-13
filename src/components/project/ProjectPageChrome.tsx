@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 export function ProjectPageHeader({
   title,
@@ -29,19 +29,45 @@ export function ProjectMiniMetric({
   label,
   value,
   warn = false,
+  detail,
+  icon: Icon,
+  tone = "slate",
 }: {
   label: string;
   value: string | number;
   warn?: boolean;
+  detail?: string;
+  icon?: ComponentType<{ className?: string }>;
+  tone?: "red" | "blue" | "violet" | "green" | "amber" | "slate";
 }) {
+  const toneClass = {
+    red: "bg-red-50 text-red-600",
+    blue: "bg-blue-50 text-blue-600",
+    violet: "bg-violet-50 text-violet-600",
+    green: "bg-emerald-50 text-emerald-600",
+    amber: "bg-amber-50 text-amber-600",
+    slate: "bg-slate-100 text-slate-600",
+  }[tone];
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs text-slate-400">{label}</p>
-      <p
-        className={`mt-1 text-xl font-black ${warn ? "text-amber-600" : "text-slate-900"}`}
-      >
-        {value}
-      </p>
+      <div className="flex items-center gap-3">
+        {Icon && (
+          <div
+            className={`flex h-10 w-10 items-center justify-center rounded-xl ${toneClass}`}
+          >
+            <Icon className="h-5 w-5" />
+          </div>
+        )}
+        <div>
+          <p className="text-xs text-slate-400">{label}</p>
+          <p
+            className={`mt-1 text-xl font-black ${warn ? "text-amber-600" : "text-slate-900"}`}
+          >
+            {value}
+          </p>
+        </div>
+      </div>
+      {detail && <p className="mt-3 text-[11px] text-slate-400">{detail}</p>}
     </div>
   );
 }
