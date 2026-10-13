@@ -13,6 +13,7 @@ import {
   History,
   ListTodo,
   Loader2,
+  PackageCheck,
   ShieldAlert,
   Sparkles,
   Users,
@@ -43,7 +44,8 @@ type CandidateType =
   | "action_item"
   | "progress_update"
   | "risk"
-  | "stakeholder";
+  | "stakeholder"
+  | "delivery_draft";
 type ReviewView = "pending" | "processed";
 
 const candidateTypes: CandidateType[] = [
@@ -55,6 +57,7 @@ const candidateTypes: CandidateType[] = [
   "progress_update",
   "risk",
   "stakeholder",
+  "delivery_draft",
 ];
 
 const configs: Record<
@@ -114,6 +117,12 @@ const configs: Record<
     color: "border-emerald-200 bg-emerald-50 text-emerald-700",
     icon: Users,
   },
+  delivery_draft: {
+    label: "交付草稿",
+    destination: "交付版本",
+    color: "border-rose-200 bg-rose-50 text-rose-700",
+    icon: PackageCheck,
+  },
 };
 
 const priorityLabels: Record<string, string> = {
@@ -162,6 +171,7 @@ function destinationHref(
   if (type === "action_item") return `/projects/${projectId}?tab=plan`;
   if (type === "plan_phase") return `/projects/${projectId}?tab=plan`;
   if (type === "progress_update") return `/projects/${projectId}?tab=timeline`;
+  if (type === "delivery_draft") return `/projects/${projectId}?tab=delivery`;
   return `/projects/${projectId}?tab=overview`;
 }
 
@@ -272,6 +282,26 @@ function CandidateDetails({
           }
         />
         <DetailRow label="建议应对方式" value={payload.mitigation} />
+      </>
+    );
+  if (type === "delivery_draft")
+    return (
+      <>
+        <DetailRow label="版本号" value={payload.versionNo} />
+        <DetailRow label="交付范围" value={payload.scope} />
+        <DetailRow label="计划发布日期" value={payload.plannedReleaseDate} />
+        <DetailRow label="已知问题" value={payload.knownIssues} />
+        <DetailRow
+          label="交付物"
+          value={
+            Array.isArray(payload.artifacts)
+              ? payload.artifacts
+                  .map(item => (item as { name?: string }).name)
+                  .filter(Boolean)
+                  .join("、")
+              : null
+          }
+        />
       </>
     );
   return (
@@ -701,6 +731,162 @@ function CandidateEditFields({
         />
       </>
     );
+  if (type === "delivery_draft")
+    return (() => {
+      const artifacts = Array.isArray(draft.artifacts)
+        ? (draft.artifacts as Record<string, unknown>[])
+        : [];
+      const artifactTypeOptions = [
+        ["demo", "Demo"],
+        ["document", "文档"],
+        ["prompt", "Prompt"],
+        ["repository", "代码仓库"],
+        ["deployment", "部署说明"],
+        ["script", "脚本"],
+        ["other", "其他"],
+      ];
+      const changeArtifact = (index: number, key: string, value: string) =>
+        setDraft({
+          ...draft,
+          artifacts: artifacts.map((item, itemIndex) =>
+            itemIndex === index
+              ? {
+                  ...item,
+                  [key]:
+                    key === "artifactType" || key === "name"
+                      ? value
+                      : value || null,
+                }
+              : item
+          ),
+        });
+      return (
+        <>
+          <Field
+            label="版本号"
+            value={draft.versionNo}
+            onChange={v => update("versionNo", v)}
+          />
+          <Field
+            label="版本名称"
+            value={draft.name}
+            onChange={v => update("name", v)}
+          />
+          <Field
+            label="交付范围"
+            value={draft.scope}
+            onChange={v => update("scope", v)}
+            multiline
+          />
+          <Field
+            label="计划发布日期"
+            value={draft.plannedReleaseDate}
+            onChange={v => update("plannedReleaseDate", v)}
+          />
+          <Field
+            label="已知问题"
+            value={draft.knownIssues}
+            onChange={v => update("knownIssues", v)}
+            multiline
+          />
+          <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <Label>交付物</Label>
+                <p className="mt-1 text-xs text-slate-500">
+                  只保留资料中有明确依据的Demo、文档、Prompt或代码说明。
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    artifacts: [
+                      ...artifacts,
+                      {
+                        artifactType: "document",
+                        name: "",
+                        externalUrl: null,
+                        description: null,
+                      },
+                    ],
+                  })
+                }
+              >
+                新增交付物
+              </Button>
+            </div>
+            {artifacts.length === 0 ? (
+              <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-500">
+                暂无有证据支持的交付物，可确认草稿后在交付页人工补充。
+              </p>
+            ) : null}
+            {artifacts.map((artifact, index) => (
+              <div key={index} className="space-y-2 rounded-lg bg-slate-50 p-3">
+                <div className="flex items-center gap-2">
+                  <select
+                    className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    value={String(artifact.artifactType ?? "document")}
+                    onChange={event =>
+                      changeArtifact(index, "artifactType", event.target.value)
+                    }
+                  >
+                    {artifactTypeOptions.map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    placeholder="交付物名称"
+                    value={String(artifact.name ?? "")}
+                    onChange={event =>
+                      changeArtifact(index, "name", event.target.value)
+                    }
+                  />
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    aria-label="移除交付物"
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        artifacts: artifacts.filter(
+                          (_, itemIndex) => itemIndex !== index
+                        ),
+                      })
+                    }
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+                <Input
+                  placeholder="外部链接（可选）"
+                  value={String(artifact.externalUrl ?? "")}
+                  onChange={event =>
+                    changeArtifact(index, "externalUrl", event.target.value)
+                  }
+                />
+                <Textarea
+                  placeholder="交付物说明（可选）"
+                  value={String(artifact.description ?? "")}
+                  onChange={event =>
+                    changeArtifact(index, "description", event.target.value)
+                  }
+                />
+              </div>
+            ))}
+          </div>
+          <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800">
+            AI只预填有证据的交付内容。测试结果、部署地址、客户反馈和验收结论需在交付页人工补充。
+          </div>
+        </>
+      );
+    })();
   return (
     <>
       <Field
@@ -780,6 +966,12 @@ export function ProjectAiInbox({
   const [notice, setNotice] = useState<{ text: string; href?: string } | null>(
     null
   );
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewResult, setPreviewResult] = useState<{
+    selectedCount: number;
+    willWrite: Array<{ type: string; count: number }>;
+    warnings: string[];
+  } | null>(null);
 
   const queue = trpc.projectMemory.aiReviewQueue.useQuery(
     { projectId, type, view },
@@ -794,6 +986,7 @@ export function ProjectAiInbox({
   const accept = trpc.projectMemory.acceptAiCandidate.useMutation();
   const batchAccept = trpc.projectMemory.batchAcceptAiCandidates.useMutation();
   const commitReview = trpc.projectMemory.commitAiReviewBatch.useMutation();
+  const previewReview = trpc.projectMemory.previewAiReviewBatch.useMutation();
   const reject = trpc.projectMemory.rejectAiCandidate.useMutation();
   const items = queue.data?.items ?? [];
   const selectedItems = items.filter(item => selected.has(item.id));
@@ -815,15 +1008,33 @@ export function ProjectAiInbox({
   const busy =
     accept.isPending ||
     batchAccept.isPending ||
+    previewReview.isPending ||
     commitReview.isPending ||
     reject.isPending;
 
-  const commitSelected = async () => {
-    if (!selectedItems.length) return;
+  const reviewBatchInput = () => ({
+    projectId,
+    aiRunId: selectedItems[0].aiRunId,
+    expectedMemoryRevision: memoryRevision,
+    items: selectedItems.map(candidate => ({
+      candidateId: candidate.id,
+      expectedVersion: candidate.version,
+      targetMode:
+        candidate.candidateType === "requirement" ||
+        candidate.candidateType === "decision"
+          ? ("confirm" as const)
+          : undefined,
+      phaseId: phaseByCandidate[candidate.id],
+      ownerUserId: ownerByCandidate[candidate.id] || undefined,
+    })),
+  });
+
+  const validateSelected = () => {
+    if (!selectedItems.length) return false;
     const runIds = new Set(selectedItems.map(item => item.aiRunId));
     if (runIds.size !== 1) {
       setLocalError("一次只能确认同一批AI分析生成的建议，请先按批次处理");
-      return;
+      return false;
     }
     if (
       selectedItems.some(
@@ -833,24 +1044,27 @@ export function ProjectAiInbox({
       )
     ) {
       setLocalError("冲突或可能重复的建议必须先逐条处理");
-      return;
+      return false;
     }
-    const result = await commitReview.mutateAsync({
-      projectId,
-      aiRunId: selectedItems[0].aiRunId,
-      expectedMemoryRevision: memoryRevision,
-      items: selectedItems.map(candidate => ({
-        candidateId: candidate.id,
-        expectedVersion: candidate.version,
-        targetMode:
-          candidate.candidateType === "requirement" ||
-          candidate.candidateType === "decision"
-            ? ("confirm" as const)
-            : undefined,
-        phaseId: phaseByCandidate[candidate.id],
-        ownerUserId: ownerByCandidate[candidate.id] || undefined,
-      })),
-    });
+    return true;
+  };
+
+  const previewSelected = async () => {
+    setLocalError("");
+    if (!validateSelected()) return;
+    try {
+      const result = await previewReview.mutateAsync(reviewBatchInput());
+      setPreviewResult(result);
+      setPreviewOpen(true);
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : "提交前检查失败");
+    }
+  };
+
+  const commitSelected = async () => {
+    if (!validateSelected()) return;
+    const result = await commitReview.mutateAsync(reviewBatchInput());
+    setPreviewOpen(false);
     setNotice({
       text: `已一次写入 ${result.results.length} 条项目更新`,
       href: `/projects/${projectId}?tab=timeline`,
@@ -1041,14 +1255,14 @@ export function ProjectAiInbox({
               </label>
               <Button
                 disabled={busy || selectedItems.length === 0}
-                onClick={commitSelected}
+                onClick={previewSelected}
               >
-                {commitReview.isPending ? (
+                {previewReview.isPending ? (
                   <Loader2 className="animate-spin" />
                 ) : (
                   <Check />
                 )}
-                确认并写入已选择内容
+                检查并写入已选择内容
               </Button>
             </div>
             <p className="mt-2 text-xs text-slate-500">
@@ -1521,6 +1735,57 @@ export function ProjectAiInbox({
           })}
         </div>
       )}
+
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认本次写入内容</DialogTitle>
+            <DialogDescription>
+              系统已完成权限、项目版本、证据、冲突和重复检查。确认后会一次写入正式项目。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm font-medium">
+              共选择 {previewResult?.selectedCount ?? 0} 条建议
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {(previewResult?.willWrite ?? []).map(item => {
+                const candidateType = item.type as CandidateType;
+                return (
+                  <div
+                    key={item.type}
+                    className="rounded-lg border bg-slate-50 p-3 text-sm"
+                  >
+                    <strong>
+                      {configs[candidateType]?.label ?? item.type}
+                    </strong>
+                    <p className="mt-1 text-slate-500">写入 {item.count} 条</p>
+                  </div>
+                );
+              })}
+            </div>
+            {!!previewResult?.warnings.length && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {previewResult.warnings.map(item => (
+                  <p key={item}>{item}</p>
+                ))}
+              </div>
+            )}
+            <p className="text-xs text-slate-500">
+              任意一项写入失败，本批内容会整体撤销，不会留下半套数据。
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPreviewOpen(false)}>
+              返回检查
+            </Button>
+            <Button disabled={commitReview.isPending} onClick={commitSelected}>
+              {commitReview.isPending && <Loader2 className="animate-spin" />}
+              确认并写入项目
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={editingId !== null}

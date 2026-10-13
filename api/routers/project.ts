@@ -67,6 +67,8 @@ async function detailFor(
     project,
     customerName: display?.customerName ?? "",
     ownerName: display?.ownerName ?? "",
+    stageName: display?.stageName ?? null,
+    stageColor: display?.stageColor ?? null,
     members,
     history,
     abilities: {
@@ -98,6 +100,9 @@ export const projectRouter = createRouter({
       (env.projectMemoryAiAudience === "owners" || ctx.user.role === "admin"),
     projectTimelineDigest: env.featureProjectTimelineDigest,
     projectPlan: env.featureProjectPlan,
+    projectUiV2: env.featureProjectUiV2,
+    projectDelivery: env.featureProjectDelivery,
+    projectGithubSync: env.featureProjectGithubSync,
   })),
 
   availableMembers: protectedQuery.query(() => {

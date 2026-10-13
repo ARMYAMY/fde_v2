@@ -58,6 +58,21 @@ export const env = {
     process.env.FEATURE_PROJECT_PLAN,
     process.env.NODE_ENV === "production"
   ),
+  featureProjectUiV2: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_UI_V2,
+    process.env.NODE_ENV === "production"
+  ),
+  featureProjectDelivery: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_DELIVERY,
+    process.env.NODE_ENV === "production"
+  ),
+  featureProjectGithubSync: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_GITHUB_SYNC,
+    process.env.NODE_ENV === "production"
+  ),
+  githubReadToken: envVar("GITHUB_READ_TOKEN"),
+  githubApiBaseUrl: envVar("GITHUB_API_BASE_URL", "https://api.github.com"),
+  githubApiVersion: envVar("GITHUB_API_VERSION", "2026-03-10"),
   featureLegacyAssignment: resolveFeatureFlag(
     process.env.FEATURE_LEGACY_ASSIGNMENT,
     process.env.NODE_ENV === "production"

@@ -90,3 +90,21 @@ export function assertProjectPlanEnabled() {
     });
   }
 }
+
+export function assertProjectDeliveryEnabled() {
+  if (!env.featureProjectDelivery) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "项目交付版本功能当前未启用",
+    });
+  }
+}
+
+export function assertProjectGithubSyncEnabled() {
+  if (!env.featureProjectGithubSync) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "GitHub只读同步当前未启用",
+    });
+  }
+}

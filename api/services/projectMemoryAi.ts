@@ -5,6 +5,9 @@ import {
   backgroundJobs,
   decisionOptions,
   decisions,
+  deliveryArtifacts,
+  deliveryRequirementLinks,
+  deliveryVersions,
   evidenceLinks,
   projectAiCandidates,
   projectAiRuns,
@@ -25,6 +28,7 @@ import {
   ProjectSummarySchema,
   type ProjectAiCandidate,
 } from "@contracts/projectMemoryAi";
+import { env } from "../lib/env";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import type { AppTransaction } from "../queries/connection";
 import { projectFileRoot } from "../routes/projectFiles";
@@ -33,7 +37,7 @@ import { PARSER_VERSION } from "./documentParserConstants";
 import { parseInChildProcess } from "./documentParserProcess";
 import { rebuildProjectMemorySearch } from "./projectMemorySearch";
 
-export const PROJECT_AI_PROMPT_VERSION = "project-assistant-candidates-v2";
+export const PROJECT_AI_PROMPT_VERSION = "project-assistant-candidates-v3";
 export const PROJECT_SUMMARY_PROMPT_VERSION = "project-memory-summary-v1";
 export { PARSER_VERSION };
 
@@ -191,6 +195,20 @@ function findCandidateDuplicate(
       .limit(1)
       .get();
     return row ? { type: "stakeholder", id: row.id } : null;
+  }
+  if (candidate.type === "delivery_draft") {
+    const row = tx
+      .select({ id: deliveryVersions.id })
+      .from(deliveryVersions)
+      .where(
+        and(
+          eq(deliveryVersions.projectId, projectId),
+          eq(deliveryVersions.versionNo, candidate.versionNo)
+        )
+      )
+      .limit(1)
+      .get();
+    return row ? { type: "delivery_version", id: row.id } : null;
   }
   return null;
 }
@@ -599,9 +617,10 @@ export async function handleCandidateExtractJob(
   {"type":"action_item","version":1,"operation":"create|update|complete|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"task-1","dependsOnKeys":["phase-1"],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","description":null,"suggestedOwnerName":null,"phaseCandidateKey":"phase-1","phaseId":null,"requirementCandidateKeys":["req-1"],"requirementIds":[],"plannedStartDate":null,"dueDate":null,"priority":"high|medium|low","expectedOutcome":null,"dependencyNote":null},
   {"type":"progress_update","version":1,"operation":"create","targetEntityType":null,"targetEntityId":null,"candidateKey":"progress-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","completedItems":null,"inProgressItems":null,"blockers":null,"nextSteps":null,"occurredAt":null},
   {"type":"risk","version":1,"operation":"create|update|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"risk-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"description":"...","impact":null,"likelihood":"high|medium|low","mitigation":null},
-  {"type":"stakeholder","version":1,"operation":"create|update|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"person-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"name":"...","title":null,"projectRole":null,"concerns":null,"influence":"high|medium|low","attitude":"supportive|neutral|opposed|unknown"}
+  {"type":"stakeholder","version":1,"operation":"create|update|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"person-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"name":"...","title":null,"projectRole":null,"concerns":null,"influence":"high|medium|low","attitude":"supportive|neutral|opposed|unknown"},
+  {"type":"delivery_draft","version":1,"operation":"create","targetEntityType":null,"targetEntityId":null,"candidateKey":"delivery-1","dependsOnKeys":["req-1"],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"versionNo":"V0.1","name":"...","scope":"...","plannedReleaseDate":null,"knownIssues":null,"requirementCandidateKeys":["req-1"],"requirementIds":[],"artifacts":[{"artifactType":"demo|document|prompt|repository|deployment|script|other","name":"...","externalUrl":null,"description":null}]}
 ]}
-evidenceLocator会由系统依据原文重新计算，你仍需输出合法结构。日期必须是YYYY-MM-DD或null，occurredAt必须是ISO时间或null。下面会先给出当前正式项目快照，再给出本次资料。`,
+evidenceLocator会由系统依据原文重新计算，你仍需输出合法结构。日期必须是YYYY-MM-DD或null，occurredAt必须是ISO时间或null。交付草稿只能根据原文填写版本、范围、交付物和已知问题；不得生成测试结果、部署地址、客户反馈或验收结论。下面会先给出当前正式项目快照，再给出本次资料。`,
         },
         {
           role: "user",
@@ -613,6 +632,8 @@ evidenceLocator会由系统依据原文重新计算，你仍需输出合法结�
     );
     await progress(75, "校验证据位置");
     const accepted = output.candidates.flatMap(candidate => {
+      if (candidate.type === "delivery_draft" && !env.featureProjectDelivery)
+        return [];
       const source = latest.get(candidate.sourceDocumentId);
       const locator = source
         ? resolveEvidenceLocator(source.extraction, candidate.evidenceQuote)
@@ -716,6 +737,7 @@ type AcceptProjectCandidateInput = {
   targetMode?: "draft" | "confirm";
   phaseId?: number;
   ownerUserId?: number | null;
+  deliveryRequirementIds?: number[];
   batchKey?: string | null;
 };
 
@@ -1083,7 +1105,7 @@ function acceptProjectCandidateInTransaction(
           .get();
     entityId = row.id;
     title = `${existing ? "更新" : "确认"}风险：${row.code} ${row.description.slice(0, 80)}`;
-  } else {
+  } else if (input.payload.type === "stakeholder") {
     const existing =
       (input.payload.operation ?? "create") !== "create" &&
       input.payload.targetEntityId
@@ -1134,6 +1156,68 @@ function acceptProjectCandidateInTransaction(
           .get();
     entityId = row.id;
     title = `${existing ? "更新" : "确认"}关键人：${row.name}`;
+  } else {
+    if (!env.featureProjectDelivery)
+      throw new Error("项目交付版本功能当前未启用");
+    if ((input.payload.operation ?? "create") !== "create")
+      throw new Error("AI交付草稿暂不直接覆盖已有版本，请改为新建或手工合并");
+    const row = tx
+      .insert(deliveryVersions)
+      .values({
+        projectId: input.project.id,
+        versionNo: input.payload.versionNo,
+        name: input.payload.name,
+        scope: input.payload.scope,
+        status: "draft",
+        plannedReleaseDate: input.payload.plannedReleaseDate,
+        knownIssues: input.payload.knownIssues,
+        createdBy: input.actorId,
+      })
+      .returning()
+      .get();
+    for (const artifact of input.payload.artifacts)
+      tx.insert(deliveryArtifacts)
+        .values({
+          deliveryVersionId: row.id,
+          artifactType: artifact.artifactType,
+          name: artifact.name,
+          externalUrl: artifact.externalUrl,
+          description: artifact.description,
+          createdBy: input.actorId,
+        })
+        .run();
+    const requirementIds = [
+      ...new Set(
+        input.deliveryRequirementIds ?? input.payload.requirementIds ?? []
+      ),
+    ];
+    if (requirementIds.length) {
+      const validRequirements = tx
+        .select({ id: requirements.id })
+        .from(requirements)
+        .where(
+          and(
+            eq(requirements.projectId, input.project.id),
+            inArray(requirements.id, requirementIds)
+          )
+        )
+        .all();
+      if (validRequirements.length !== requirementIds.length)
+        throw new Error("部分交付需求不存在或不属于当前项目");
+      for (const requirementId of requirementIds)
+        tx.insert(deliveryRequirementLinks)
+          .values({
+            projectId: input.project.id,
+            deliveryVersionId: row.id,
+            requirementId,
+            createdBy: input.actorId,
+          })
+          .onConflictDoNothing()
+          .run();
+    }
+    entityType = "delivery_version";
+    entityId = row.id;
+    title = `创建AI交付草稿：${row.versionNo} ${row.name}`;
   }
   tx.insert(evidenceLinks)
     .values({
@@ -1302,6 +1386,7 @@ export function commitProjectReviewBatch(input: {
     progress_update: 5,
     risk: 6,
     stakeholder: 7,
+    delivery_draft: 8,
   };
   const ordered = [...input.items].sort(
     (a, b) => priority[a.payload.type] - priority[b.payload.type]
@@ -1321,6 +1406,7 @@ export function commitProjectReviewBatch(input: {
     }> = [];
     for (const [index, item] of ordered.entries()) {
       let phaseId = item.phaseId;
+      let deliveryRequirementIds: number[] | undefined;
       if (item.payload.type === "action_item") {
         phaseId =
           phaseId ??
@@ -1328,6 +1414,15 @@ export function commitProjectReviewBatch(input: {
           (item.payload.phaseCandidateKey
             ? acceptedByKey.get(item.payload.phaseCandidateKey)?.entityId
             : undefined);
+      }
+      if (item.payload.type === "delivery_draft") {
+        const requirementIds = new Set(item.payload.requirementIds ?? []);
+        for (const key of item.payload.requirementCandidateKeys ?? []) {
+          const dependency = acceptedByKey.get(key);
+          if (dependency?.entityType === "requirement")
+            requirementIds.add(dependency.entityId);
+        }
+        deliveryRequirementIds = [...requirementIds];
       }
       const accepted = acceptProjectCandidateInTransaction(tx, {
         candidate: item.candidate,
@@ -1341,6 +1436,7 @@ export function commitProjectReviewBatch(input: {
         targetMode: item.targetMode,
         phaseId,
         ownerUserId: item.ownerUserId,
+        deliveryRequirementIds,
         batchKey,
       });
       if (item.payload.candidateKey)

@@ -3,6 +3,8 @@ import { and, desc, eq, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   evidenceLinks,
+  projectPlanItemEvents,
+  projectPlanItems,
   projectTaskRequirementLinks,
   requirementRevisions,
   requirements,
@@ -12,6 +14,7 @@ import {
 import { createRouter, protectedQuery } from "../middleware";
 import {
   assertProjectMemoryWriteEnabled,
+  assertProjectPlanEnabled,
   assertProjectSpaceEnabled,
 } from "../services/featureFlags";
 import {
@@ -21,6 +24,7 @@ import {
   requireProjectAccess,
   writeMemoryChange,
 } from "../services/projectMemoryAccess";
+import { listProjectMembers } from "../repositories/projectRepository";
 
 const fields = z.object({
   title: z.string().trim().min(1).max(200),
@@ -86,6 +90,26 @@ function nextCode(
   return `REQ-${String(Number.isFinite(n) ? n : 1).padStart(3, "0")}`;
 }
 
+function nextTaskCode(
+  tx: Parameters<Parameters<ReturnType<typeof database>["transaction"]>[0]>[0],
+  projectId: number
+) {
+  const latest = tx
+    .select({ code: projectPlanItems.code })
+    .from(projectPlanItems)
+    .where(
+      and(
+        eq(projectPlanItems.projectId, projectId),
+        eq(projectPlanItems.itemType, "task")
+      )
+    )
+    .orderBy(desc(projectPlanItems.code))
+    .limit(1)
+    .get();
+  const n = latest ? Number.parseInt(latest.code.slice(5), 10) + 1 : 1;
+  return `TASK-${String(Number.isFinite(n) ? n : 1).padStart(3, "0")}`;
+}
+
 export const requirementRouter = createRouter({
   list: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))
@@ -99,7 +123,9 @@ export const requirementRouter = createRouter({
       const rows = await database()
         .select({
           requirement: requirements,
-          ownerName: sql<string | null>`coalesce(${users.displayName}, ${users.username})`,
+          ownerName: sql<
+            string | null
+          >`coalesce(${users.displayName}, ${users.username})`,
           taskCount: sql<number>`(select count(*) from ${projectTaskRequirementLinks} ptrl where ptrl.requirement_id = ${requirements.id})`,
           sourceCount: sql<number>`(select count(*) from ${evidenceLinks} el where el.entity_type = 'requirement' and el.entity_id = ${requirements.id})`,
         })
@@ -107,7 +133,12 @@ export const requirementRouter = createRouter({
         .leftJoin(users, eq(users.id, requirements.ownerUserId))
         .where(eq(requirements.projectId, input.projectId))
         .orderBy(desc(requirements.id));
-      return rows.map(row => ({ ...row.requirement, ownerName: row.ownerName, taskCount: row.taskCount, sourceCount: row.sourceCount }));
+      return rows.map(row => ({
+        ...row.requirement,
+        ownerName: row.ownerName,
+        taskCount: row.taskCount,
+        sourceCount: row.sourceCount,
+      }));
     }),
   get: protectedQuery
     .input(z.object({ requirementId: z.number().int().positive() }))
@@ -181,7 +212,11 @@ export const requirementRouter = createRouter({
           eventType: "requirement",
           title: `创建需求草稿：${created.code} ${created.title}`,
           uniqueKey: `requirement:${created.id}:v0`,
-          batchKey: activityBatchKey(input.projectId, ctx.user.id, input.activityId),
+          batchKey: activityBatchKey(
+            input.projectId,
+            ctx.user.id,
+            input.activityId
+          ),
           afterJson: snapshot(created),
         });
         return created;
@@ -189,14 +224,12 @@ export const requirementRouter = createRouter({
     }),
   update: protectedQuery
     .input(
-      fields
-        .partial()
-        .extend({
-          requirementId: z.number().int().positive(),
-          expectedVersion: z.number().int().nonnegative(),
-          expectedProjectVersion: z.number().int().nonnegative(),
-          changeReason: z.string().trim().max(1000).optional(),
-        })
+      fields.partial().extend({
+        requirementId: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+        expectedProjectVersion: z.number().int().nonnegative(),
+        changeReason: z.string().trim().max(1000).optional(),
+      })
     )
     .mutation(async ({ input, ctx }) => {
       assertProjectMemoryWriteEnabled();
@@ -364,6 +397,215 @@ export const requirementRouter = createRouter({
         return { ok: true };
       });
     }),
+  confirmAndCreateTask: protectedQuery
+    .input(
+      z.object({
+        requirementId: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+        expectedProjectVersion: z.number().int().nonnegative(),
+        confirmationNote: z.string().trim().max(1000).nullable().optional(),
+        requirementOwnerUserId: z
+          .number()
+          .int()
+          .positive()
+          .nullable()
+          .optional(),
+        task: z.object({
+          title: z.string().trim().min(1).max(200),
+          description: z.string().trim().max(5000).nullable().optional(),
+          phaseId: z.number().int().positive().nullable().optional(),
+          ownerUserId: z.number().int().positive().nullable().optional(),
+          priority: z.enum(["high", "medium", "low"]).default("medium"),
+          plannedStartDate: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .optional(),
+          plannedEndDate: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .optional(),
+          expectedOutcome: z.string().trim().max(5000).nullable().optional(),
+          dependencyNote: z.string().trim().max(5000).nullable().optional(),
+          notes: z.string().trim().max(5000).nullable().optional(),
+        }),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectMemoryWriteEnabled();
+      assertProjectPlanEnabled();
+      const loaded = await requirementWithAccess(
+        ctx.user,
+        input.requirementId,
+        "manage"
+      );
+      if (loaded.current.status !== "proposed")
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "只有需求草稿可以确认并安排任务",
+        });
+      if (loaded.access.project.version !== input.expectedProjectVersion)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "项目已更新，请刷新后重试",
+        });
+      const evidence = await database()
+        .select({ n: sql<number>`count(*)` })
+        .from(evidenceLinks)
+        .where(
+          and(
+            eq(evidenceLinks.entityType, "requirement"),
+            eq(evidenceLinks.entityId, loaded.current.id)
+          )
+        );
+      if (!evidence[0]?.n && !input.confirmationNote?.trim())
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "确认前请关联来源资料或填写人工确认说明",
+        });
+      const members = await listProjectMembers(loaded.current.projectId);
+      const memberIds = new Set(members.map(member => member.userId));
+      for (const userId of [
+        input.requirementOwnerUserId,
+        input.task.ownerUserId,
+      ]) {
+        if (userId && !memberIds.has(userId))
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "负责人必须是当前项目成员",
+          });
+      }
+      if (input.task.phaseId) {
+        const phase = await database()
+          .select({ id: projectPlanItems.id })
+          .from(projectPlanItems)
+          .where(
+            and(
+              eq(projectPlanItems.id, input.task.phaseId),
+              eq(projectPlanItems.projectId, loaded.current.projectId),
+              eq(projectPlanItems.itemType, "phase")
+            )
+          )
+          .limit(1);
+        if (!phase[0])
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "所选项目阶段不存在",
+          });
+      }
+      return database().transaction(tx => {
+        const now = new Date();
+        const confirmed = tx
+          .update(requirements)
+          .set({
+            status: "confirmed",
+            ownerUserId:
+              input.requirementOwnerUserId ?? loaded.current.ownerUserId,
+            confirmationNote: input.confirmationNote ?? null,
+            confirmedBy: ctx.user.id,
+            confirmedAt: now,
+            version: sql`${requirements.version} + 1`,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(requirements.id, loaded.current.id),
+              eq(requirements.version, input.expectedVersion),
+              eq(requirements.status, "proposed")
+            )
+          )
+          .run();
+        if (confirmed.changes !== 1)
+          throw new TRPCError({ code: "CONFLICT", message: "需求状态已变化" });
+
+        const maxOrder =
+          tx
+            .select({
+              value: sql<number>`coalesce(max(${projectPlanItems.sortOrder}), 0)`,
+            })
+            .from(projectPlanItems)
+            .where(
+              and(
+                eq(projectPlanItems.projectId, loaded.current.projectId),
+                input.task.phaseId
+                  ? eq(projectPlanItems.parentId, input.task.phaseId)
+                  : sql`${projectPlanItems.parentId} IS NULL`
+              )
+            )
+            .get()?.value ?? 0;
+        const task = tx
+          .insert(projectPlanItems)
+          .values({
+            projectId: loaded.current.projectId,
+            parentId: input.task.phaseId ?? null,
+            itemType: "task",
+            code: nextTaskCode(tx, loaded.current.projectId),
+            title: input.task.title,
+            description: input.task.description ?? null,
+            ownerUserId: input.task.ownerUserId ?? null,
+            assignedBy: input.task.ownerUserId ? ctx.user.id : null,
+            assignedAt: input.task.ownerUserId ? now : null,
+            priority: input.task.priority,
+            plannedStartDate: input.task.plannedStartDate ?? null,
+            plannedEndDate: input.task.plannedEndDate ?? null,
+            expectedOutcome: input.task.expectedOutcome ?? null,
+            dependencyNote: input.task.dependencyNote ?? null,
+            notes: input.task.notes ?? null,
+            sortOrder: maxOrder + 10,
+            createdBy: ctx.user.id,
+          })
+          .returning()
+          .get();
+        tx.insert(projectTaskRequirementLinks)
+          .values({
+            projectId: loaded.current.projectId,
+            taskId: task.id,
+            requirementId: loaded.current.id,
+            createdBy: ctx.user.id,
+          })
+          .run();
+        tx.insert(projectPlanItemEvents)
+          .values({
+            itemId: task.id,
+            eventType: "created",
+            newValueJson: {
+              code: task.code,
+              title: task.title,
+              ownerUserId: task.ownerUserId,
+              parentId: task.parentId,
+              status: task.status,
+            },
+            createdBy: ctx.user.id,
+          })
+          .run();
+        writeMemoryChange(tx, {
+          project: loaded.access.project,
+          actorId: ctx.user.id,
+          entityType: "requirement",
+          entityId: loaded.current.id,
+          action: "requirement.confirmed_and_task_created",
+          eventType: "requirement",
+          importance: "key",
+          title: `确认需求并安排任务：${loaded.current.code} ${loaded.current.title}`,
+          summary: `${task.code} ${task.title}${task.ownerUserId ? "已分配" : "待分配"}`,
+          uniqueKey: `requirement:${loaded.current.id}:confirmed:task:${task.id}`,
+          beforeJson: snapshot(loaded.current),
+          afterJson: {
+            ...snapshot(loaded.current),
+            status: "confirmed",
+            ownerUserId:
+              input.requirementOwnerUserId ?? loaded.current.ownerUserId,
+            taskId: task.id,
+          },
+        });
+        return {
+          requirementId: loaded.current.id,
+          taskId: task.id,
+          taskCode: task.code,
+        };
+      });
+    }),
   changeStatus: protectedQuery
     .input(
       z.object({
@@ -511,7 +753,11 @@ export const requirementRouter = createRouter({
             title: `需求关联资料：${loaded.current.code}`,
             summary: source[0].title,
             uniqueKey: `requirement:${loaded.current.id}:source:${input.sourceDocumentId}`,
-            batchKey: activityBatchKey(loaded.current.projectId, ctx.user.id, input.activityId),
+            batchKey: activityBatchKey(
+              loaded.current.projectId,
+              ctx.user.id,
+              input.activityId
+            ),
           });
         return { linked: link.changes === 1 };
       });
