@@ -33,6 +33,7 @@ import { decisionRouter } from "./routers/decision";
 import { projectPlanRouter } from "./routers/projectPlan";
 import { projectStakeholderRouter } from "./routers/projectStakeholder";
 import { projectRiskRouter } from "./routers/projectRisk";
+import { deliveryRouter } from "./routers/delivery";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -69,6 +70,7 @@ export const appRouter = createRouter({
   projectPlan: projectPlanRouter,
   projectStakeholder: projectStakeholderRouter,
   projectRisk: projectRiskRouter,
+  delivery: deliveryRouter,
 });
 
 export type AppRouter = typeof appRouter;

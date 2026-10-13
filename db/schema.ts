@@ -859,6 +859,355 @@ export const projectPlanItemEvents = sqliteTable(
   table => [index("idx_project_plan_events_item").on(table.itemId, table.id)]
 );
 
+// ── Workspace delivery chain ───────────────────────────
+
+export const deliveryVersions = sqliteTable(
+  "delivery_versions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    versionNo: text("version_no").notNull(),
+    name: text("name").notNull(),
+    scope: text("scope").notNull(),
+    status: text("status").notNull().default("draft"),
+    ownerUserId: integer("owner_user_id").references(() => users.id),
+    plannedReleaseDate: text("planned_release_date"),
+    releasedAt: integer("released_at", { mode: "timestamp" }),
+    deploymentEnvironment: text("deployment_environment"),
+    knownIssues: text("known_issues"),
+    customerFeedback: text("customer_feedback"),
+    acceptanceConclusion: text("acceptance_conclusion"),
+    acceptedAt: integer("accepted_at", { mode: "timestamp" }),
+    version: integer("version").notNull().default(0),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("idx_delivery_versions_project_no").on(
+      table.projectId,
+      table.versionNo
+    ),
+    index("idx_delivery_versions_project_status").on(
+      table.projectId,
+      table.status,
+      table.id
+    ),
+  ]
+);
+
+export const deliveryArtifacts = sqliteTable(
+  "delivery_artifacts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    deliveryVersionId: integer("delivery_version_id")
+      .notNull()
+      .references(() => deliveryVersions.id),
+    artifactType: text("artifact_type").notNull(),
+    name: text("name").notNull(),
+    externalUrl: text("external_url"),
+    description: text("description"),
+    version: integer("version").notNull().default(0),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    index("idx_delivery_artifacts_version").on(
+      table.deliveryVersionId,
+      table.id
+    ),
+  ]
+);
+
+export const deliveryTestRecords = sqliteTable(
+  "delivery_test_records",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    deliveryVersionId: integer("delivery_version_id")
+      .notNull()
+      .references(() => deliveryVersions.id),
+    name: text("name").notNull(),
+    testType: text("test_type").notNull().default("functional"),
+    scope: text("scope"),
+    environment: text("environment"),
+    passedCount: integer("passed_count").notNull().default(0),
+    failedCount: integer("failed_count").notNull().default(0),
+    conclusion: text("conclusion"),
+    executedAt: integer("executed_at", { mode: "timestamp" }),
+    version: integer("version").notNull().default(0),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    index("idx_delivery_tests_version").on(table.deliveryVersionId, table.id),
+  ]
+);
+
+export const deliveryRequirementLinks = sqliteTable(
+  "delivery_requirement_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    deliveryVersionId: integer("delivery_version_id")
+      .notNull()
+      .references(() => deliveryVersions.id),
+    requirementId: integer("requirement_id")
+      .notNull()
+      .references(() => requirements.id),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("idx_delivery_requirement_unique").on(
+      table.deliveryVersionId,
+      table.requirementId
+    ),
+    index("idx_delivery_requirement_project").on(
+      table.projectId,
+      table.requirementId
+    ),
+  ]
+);
+
+export const deliveryDecisionLinks = sqliteTable(
+  "delivery_decision_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    deliveryVersionId: integer("delivery_version_id")
+      .notNull()
+      .references(() => deliveryVersions.id),
+    decisionId: integer("decision_id")
+      .notNull()
+      .references(() => decisions.id),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("idx_delivery_decision_unique").on(
+      table.deliveryVersionId,
+      table.decisionId
+    ),
+  ]
+);
+
+export const deliveryTaskLinks = sqliteTable(
+  "delivery_task_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    deliveryVersionId: integer("delivery_version_id")
+      .notNull()
+      .references(() => deliveryVersions.id),
+    taskId: integer("task_id")
+      .notNull()
+      .references(() => projectPlanItems.id),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("idx_delivery_task_unique").on(
+      table.deliveryVersionId,
+      table.taskId
+    ),
+  ]
+);
+
+export const deploymentRecords = sqliteTable(
+  "deployment_records",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    deliveryVersionId: integer("delivery_version_id")
+      .notNull()
+      .references(() => deliveryVersions.id),
+    environmentType: text("environment_type").notNull(),
+    environmentName: text("environment_name").notNull(),
+    deploymentUrl: text("deployment_url"),
+    revision: text("revision"),
+    status: text("status").notNull().default("deployed"),
+    verificationConclusion: text("verification_conclusion"),
+    rollbackRevision: text("rollback_revision"),
+    deployedAt: integer("deployed_at", { mode: "timestamp" }).notNull(),
+    deployedBy: integer("deployed_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    index("idx_deployment_records_version").on(
+      table.deliveryVersionId,
+      table.deployedAt,
+      table.id
+    ),
+  ]
+);
+
+export const projectRepositories = sqliteTable(
+  "project_repositories",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    provider: text("provider").notNull().default("github"),
+    owner: text("owner").notNull(),
+    name: text("name").notNull(),
+    defaultBranch: text("default_branch").notNull().default("main"),
+    directoryFilter: text("directory_filter"),
+    status: text("status").notNull().default("active"),
+    lastSyncedAt: integer("last_synced_at", { mode: "timestamp" }),
+    lastError: text("last_error"),
+    version: integer("version").notNull().default(0),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("idx_project_repositories_unique").on(
+      table.projectId,
+      table.provider,
+      table.owner,
+      table.name
+    ),
+  ]
+);
+
+export const externalEvents = sqliteTable(
+  "external_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => projectRepositories.id),
+    externalId: text("external_id").notNull(),
+    eventType: text("event_type").notNull(),
+    title: text("title").notNull(),
+    url: text("url"),
+    author: text("author"),
+    sha: text("sha"),
+    occurredAt: integer("occurred_at", { mode: "timestamp" }).notNull(),
+    payloadJson: text("payload_json", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
+    linkStatus: text("link_status").notNull().default("unmatched"),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("idx_external_events_unique").on(
+      table.repositoryId,
+      table.externalId
+    ),
+    index("idx_external_events_inbox").on(
+      table.projectId,
+      table.linkStatus,
+      table.id
+    ),
+  ]
+);
+
+export const githubEventLinks = sqliteTable(
+  "github_event_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    externalEventId: integer("external_event_id")
+      .notNull()
+      .references(() => externalEvents.id),
+    targetType: text("target_type").notNull(),
+    targetId: integer("target_id").notNull(),
+    relationType: text("relation_type").notNull().default("implements"),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("idx_github_event_link_unique").on(
+      table.externalEventId,
+      table.targetType,
+      table.targetId,
+      table.relationType
+    ),
+  ]
+);
+
+export const integrationSyncState = sqliteTable(
+  "integration_sync_state",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => projectRepositories.id),
+    cursor: text("cursor"),
+    status: text("status").notNull().default("idle"),
+    lastError: text("last_error"),
+    lastStartedAt: integer("last_started_at", { mode: "timestamp" }),
+    lastCompletedAt: integer("last_completed_at", { mode: "timestamp" }),
+    version: integer("version").notNull().default(0),
+  },
+  table => [
+    uniqueIndex("idx_integration_sync_repository").on(table.repositoryId),
+  ]
+);
+
 export const decisions = sqliteTable(
   "decisions",
   {
