@@ -215,21 +215,24 @@ export const githubIntegrationRouter = createRouter({
           message: "当前仓库正在同步",
         });
       const startedAt = new Date();
-      await database()
-        .insert(integrationSyncState)
-        .values({
-          repositoryId: input.repositoryId,
+      const claimed = await database()
+        .update(integrationSyncState)
+        .set({
           status: "running",
+          lastError: null,
           lastStartedAt: startedAt,
+          version: sql`${integrationSyncState.version} + 1`,
         })
-        .onConflictDoUpdate({
-          target: integrationSyncState.repositoryId,
-          set: {
-            status: "running",
-            lastError: null,
-            lastStartedAt: startedAt,
-            version: sql`${integrationSyncState.version} + 1`,
-          },
+        .where(
+          and(
+            eq(integrationSyncState.repositoryId, input.repositoryId),
+            sql`${integrationSyncState.status} <> 'running'`
+          )
+        );
+      if (claimed.changes !== 1)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "当前仓库正在同步，请稍后刷新",
         });
       try {
         const events = await collectGitHubEvents({
