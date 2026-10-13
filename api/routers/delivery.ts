@@ -511,6 +511,87 @@ export const deliveryRouter = createRouter({
       });
     }),
 
+  updateArtifact: protectedQuery
+    .input(
+      z.object({
+        artifactId: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+        expectedProjectVersion: z.number().int().nonnegative(),
+        artifactType: ArtifactType,
+        name: z.string().trim().min(1).max(200),
+        externalUrl: z.string().url().max(2000).nullable().optional(),
+        description: z.string().trim().max(5000).nullable().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectDeliveryEnabled();
+      const artifact = await database()
+        .select()
+        .from(deliveryArtifacts)
+        .where(eq(deliveryArtifacts.id, input.artifactId))
+        .limit(1)
+        .then(rows => rows[0]);
+      if (!artifact)
+        throw new TRPCError({ code: "NOT_FOUND", message: "交付物不存在" });
+      const loaded = await loadVersion(
+        ctx.user,
+        artifact.deliveryVersionId,
+        "edit"
+      );
+      assertProjectVersion(
+        loaded.access.project.version,
+        input.expectedProjectVersion
+      );
+      if (["accepted", "deprecated"].includes(loaded.current.status))
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "已验收或废弃版本不可修改交付物",
+        });
+      return database().transaction(tx => {
+        const result = tx
+          .update(deliveryArtifacts)
+          .set({
+            artifactType: input.artifactType,
+            name: input.name,
+            externalUrl: input.externalUrl ?? null,
+            description: input.description ?? null,
+            version: sql`${deliveryArtifacts.version} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(deliveryArtifacts.id, artifact.id),
+              eq(deliveryArtifacts.version, input.expectedVersion)
+            )
+          )
+          .run();
+        if (result.changes !== 1)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "交付物已被其他人更新",
+          });
+        writeMemoryChange(tx, {
+          project: loaded.access.project,
+          actorId: ctx.user.id,
+          entityType: "delivery_artifact",
+          entityId: artifact.id,
+          action: "delivery.artifact_updated",
+          eventType: "delivery",
+          importance: "detail",
+          title: `更新交付物：${input.name}`,
+          uniqueKey: `delivery-artifact:${artifact.id}:v${input.expectedVersion + 1}`,
+          beforeJson: artifact,
+          afterJson: {
+            artifactType: input.artifactType,
+            name: input.name,
+            externalUrl: input.externalUrl ?? null,
+            description: input.description ?? null,
+          },
+        });
+        return { ok: true };
+      });
+    }),
+
   addTestRecord: protectedQuery
     .input(
       z.object({
@@ -566,6 +647,95 @@ export const deliveryRouter = createRouter({
           uniqueKey: `delivery-test:${created.id}:v0`,
         });
         return created;
+      });
+    }),
+
+  updateTestRecord: protectedQuery
+    .input(
+      z.object({
+        testRecordId: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+        expectedProjectVersion: z.number().int().nonnegative(),
+        name: z.string().trim().min(1).max(200),
+        testType: z.string().trim().min(1).max(50),
+        scope: z.string().trim().max(5000).nullable().optional(),
+        environment: z.string().trim().max(2000).nullable().optional(),
+        passedCount: z.number().int().min(0),
+        failedCount: z.number().int().min(0),
+        conclusion: z.string().trim().max(5000).nullable().optional(),
+        executedAt: z.coerce.date().nullable().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectDeliveryEnabled();
+      const testRecord = await database()
+        .select()
+        .from(deliveryTestRecords)
+        .where(eq(deliveryTestRecords.id, input.testRecordId))
+        .limit(1)
+        .then(rows => rows[0]);
+      if (!testRecord)
+        throw new TRPCError({ code: "NOT_FOUND", message: "测试记录不存在" });
+      const loaded = await loadVersion(
+        ctx.user,
+        testRecord.deliveryVersionId,
+        "edit"
+      );
+      assertProjectVersion(
+        loaded.access.project.version,
+        input.expectedProjectVersion
+      );
+      if (["accepted", "deprecated"].includes(loaded.current.status))
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "已验收或废弃版本不可修改测试记录",
+        });
+      return database().transaction(tx => {
+        const result = tx
+          .update(deliveryTestRecords)
+          .set({
+            name: input.name,
+            testType: input.testType,
+            scope: input.scope ?? null,
+            environment: input.environment ?? null,
+            passedCount: input.passedCount,
+            failedCount: input.failedCount,
+            conclusion: input.conclusion ?? null,
+            executedAt: input.executedAt ?? null,
+            version: sql`${deliveryTestRecords.version} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(deliveryTestRecords.id, testRecord.id),
+              eq(deliveryTestRecords.version, input.expectedVersion)
+            )
+          )
+          .run();
+        if (result.changes !== 1)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "测试记录已被其他人更新",
+          });
+        writeMemoryChange(tx, {
+          project: loaded.access.project,
+          actorId: ctx.user.id,
+          entityType: "test_record",
+          entityId: testRecord.id,
+          action: "delivery.test_updated",
+          eventType: "delivery",
+          title: `更新测试：${input.name}`,
+          summary: `${input.passedCount}项通过，${input.failedCount}项失败`,
+          uniqueKey: `delivery-test:${testRecord.id}:v${input.expectedVersion + 1}`,
+          beforeJson: testRecord,
+          afterJson: {
+            name: input.name,
+            passedCount: input.passedCount,
+            failedCount: input.failedCount,
+            conclusion: input.conclusion ?? null,
+          },
+        });
+        return { ok: true };
       });
     }),
 

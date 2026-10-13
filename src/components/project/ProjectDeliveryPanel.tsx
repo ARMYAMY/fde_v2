@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   CloudUpload,
   FileCode2,
+  Pencil,
   Plus,
   Rocket,
   TestTube2,
@@ -120,6 +121,10 @@ export function ProjectDeliveryPanel({
     "version" | "artifact" | "test" | "deployment" | "requirements" | null
   >(null);
   const [editingVersionId, setEditingVersionId] = useState<number | null>(null);
+  const [editingArtifactId, setEditingArtifactId] = useState<number | null>(
+    null
+  );
+  const [editingTestId, setEditingTestId] = useState<number | null>(null);
   const [versionForm, setVersionForm] = useState(blankVersion);
   const [artifactForm, setArtifactForm] = useState(blankArtifact);
   const [testForm, setTestForm] = useState(blankTest);
@@ -131,7 +136,9 @@ export function ProjectDeliveryPanel({
   const updateVersion = trpc.delivery.updateVersion.useMutation();
   const setRequirements = trpc.delivery.setRequirements.useMutation();
   const addArtifact = trpc.delivery.addArtifact.useMutation();
+  const updateArtifact = trpc.delivery.updateArtifact.useMutation();
   const addTest = trpc.delivery.addTestRecord.useMutation();
+  const updateTest = trpc.delivery.updateTestRecord.useMutation();
   const addDeployment = trpc.delivery.addDeployment.useMutation();
   const changeStatus = trpc.delivery.changeStatus.useMutation();
 
@@ -246,6 +253,119 @@ export function ProjectDeliveryPanel({
         });
         setSelectedId(created.id);
       },
+      () => setPanel(null)
+    );
+  };
+  const openCreateArtifact = () => {
+    setEditingArtifactId(null);
+    setArtifactForm(blankArtifact);
+    setPanel("artifact");
+  };
+  const openEditArtifact = (
+    item: NonNullable<typeof selected>["artifacts"][number]
+  ) => {
+    setEditingArtifactId(item.id);
+    setArtifactForm({
+      artifactType: item.artifactType,
+      name: item.name,
+      externalUrl: item.externalUrl ?? "",
+      description: item.description ?? "",
+    });
+    setPanel("artifact");
+  };
+  const saveArtifact = () => {
+    if (!selected) return;
+    const editing = selected.artifacts.find(
+      item => item.id === editingArtifactId
+    );
+    return run(
+      () =>
+        editing
+          ? updateArtifact.mutateAsync({
+              artifactId: editing.id,
+              expectedVersion: editing.version,
+              expectedProjectVersion: projectVersion,
+              artifactType: artifactForm.artifactType as
+                | "demo"
+                | "document"
+                | "prompt"
+                | "repository"
+                | "deployment"
+                | "script"
+                | "other",
+              name: artifactForm.name,
+              externalUrl: artifactForm.externalUrl || null,
+              description: artifactForm.description || null,
+            })
+          : addArtifact.mutateAsync({
+              deliveryVersionId: selected.id,
+              expectedProjectVersion: projectVersion,
+              artifactType: artifactForm.artifactType as
+                | "demo"
+                | "document"
+                | "prompt"
+                | "repository"
+                | "deployment"
+                | "script"
+                | "other",
+              name: artifactForm.name,
+              externalUrl: artifactForm.externalUrl || null,
+              description: artifactForm.description || null,
+            }),
+      () => setPanel(null)
+    );
+  };
+  const openCreateTest = () => {
+    setEditingTestId(null);
+    setTestForm(blankTest);
+    setPanel("test");
+  };
+  const openEditTest = (
+    item: NonNullable<typeof selected>["tests"][number]
+  ) => {
+    setEditingTestId(item.id);
+    setTestForm({
+      name: item.name,
+      testType: item.testType,
+      scope: item.scope ?? "",
+      environment: item.environment ?? "",
+      passedCount: String(item.passedCount),
+      failedCount: String(item.failedCount),
+      conclusion: item.conclusion ?? "",
+      executedAt: item.executedAt
+        ? new Date(item.executedAt).toISOString().slice(0, 10)
+        : "",
+    });
+    setPanel("test");
+  };
+  const saveTest = () => {
+    if (!selected) return;
+    const editing = selected.tests.find(item => item.id === editingTestId);
+    const values = {
+      expectedProjectVersion: projectVersion,
+      name: testForm.name,
+      testType: testForm.testType,
+      scope: testForm.scope || null,
+      environment: testForm.environment || null,
+      passedCount: Number(testForm.passedCount) || 0,
+      failedCount: Number(testForm.failedCount) || 0,
+      conclusion: testForm.conclusion || null,
+      executedAt: testForm.executedAt
+        ? new Date(`${testForm.executedAt}T00:00:00`)
+        : null,
+    };
+    return run(
+      () =>
+        editing
+          ? updateTest.mutateAsync({
+              testRecordId: editing.id,
+              expectedVersion: editing.version,
+              ...values,
+            })
+          : addTest.mutateAsync({
+              deliveryVersionId: selected.id,
+              ...values,
+            }),
       () => setPanel(null)
     );
   };
@@ -439,14 +559,7 @@ export function ProjectDeliveryPanel({
                   <Section
                     title="交付物"
                     icon={FileCode2}
-                    action={
-                      canEdit
-                        ? () => {
-                            setArtifactForm(blankArtifact);
-                            setPanel("artifact");
-                          }
-                        : undefined
-                    }
+                    action={canEdit ? openCreateArtifact : undefined}
                   >
                     {selected.artifacts.length ? (
                       <div className="space-y-2">
@@ -455,11 +568,27 @@ export function ProjectDeliveryPanel({
                             key={item.id}
                             className="rounded-lg border p-3 text-sm"
                           >
-                            <div className="flex justify-between gap-2">
+                            <div className="flex items-start justify-between gap-2">
                               <strong>{item.name}</strong>
-                              <Badge variant="secondary">
-                                {artifactLabel(item.artifactType)}
-                              </Badge>
+                              <div className="flex items-center gap-1">
+                                <Badge variant="secondary">
+                                  {artifactLabel(item.artifactType)}
+                                </Badge>
+                                {canEdit &&
+                                  !["accepted", "deprecated"].includes(
+                                    selected.status
+                                  ) && (
+                                    <Button
+                                      size="icon"
+                                      variant="ghost"
+                                      className="h-7 w-7"
+                                      aria-label={`编辑${item.name}`}
+                                      onClick={() => openEditArtifact(item)}
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
+                              </div>
                             </div>
                             {item.description && (
                               <p className="mt-1 text-slate-500">
@@ -486,14 +615,7 @@ export function ProjectDeliveryPanel({
                   <Section
                     title="测试记录"
                     icon={TestTube2}
-                    action={
-                      canEdit
-                        ? () => {
-                            setTestForm(blankTest);
-                            setPanel("test");
-                          }
-                        : undefined
-                    }
+                    action={canEdit ? openCreateTest : undefined}
                   >
                     {selected.tests.length ? (
                       <div className="space-y-2">
@@ -502,17 +624,34 @@ export function ProjectDeliveryPanel({
                             key={item.id}
                             className="rounded-lg border p-3 text-sm"
                           >
-                            <div className="flex justify-between">
+                            <div className="flex items-start justify-between gap-2">
                               <strong>{item.name}</strong>
-                              <span
-                                className={
-                                  item.failedCount
-                                    ? "text-red-600"
-                                    : "text-emerald-600"
-                                }
-                              >
-                                {item.passedCount}通过 / {item.failedCount}失败
-                              </span>
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className={
+                                    item.failedCount
+                                      ? "text-red-600"
+                                      : "text-emerald-600"
+                                  }
+                                >
+                                  {item.passedCount}通过 / {item.failedCount}
+                                  失败
+                                </span>
+                                {canEdit &&
+                                  !["accepted", "deprecated"].includes(
+                                    selected.status
+                                  ) && (
+                                    <Button
+                                      size="icon"
+                                      variant="ghost"
+                                      className="h-7 w-7"
+                                      aria-label={`编辑${item.name}`}
+                                      onClick={() => openEditTest(item)}
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
+                              </div>
                             </div>
                             {item.conclusion && (
                               <p className="mt-1 text-slate-500">
@@ -848,7 +987,9 @@ export function ProjectDeliveryPanel({
       >
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
-            <SheetTitle>添加交付物</SheetTitle>
+            <SheetTitle>
+              {editingArtifactId ? "编辑交付物" : "添加交付物"}
+            </SheetTitle>
             <SheetDescription>
               记录Demo、文档、Prompt、代码仓库或脚本。
             </SheetDescription>
@@ -914,30 +1055,9 @@ export function ProjectDeliveryPanel({
             <Button
               className="w-full"
               disabled={!selected || !artifactForm.name.trim()}
-              onClick={() =>
-                selected &&
-                run(
-                  () =>
-                    addArtifact.mutateAsync({
-                      deliveryVersionId: selected.id,
-                      expectedProjectVersion: projectVersion,
-                      artifactType: artifactForm.artifactType as
-                        | "demo"
-                        | "document"
-                        | "prompt"
-                        | "repository"
-                        | "deployment"
-                        | "script"
-                        | "other",
-                      name: artifactForm.name,
-                      externalUrl: artifactForm.externalUrl || null,
-                      description: artifactForm.description || null,
-                    }),
-                  () => setPanel(null)
-                )
-              }
+              onClick={saveArtifact}
             >
-              添加交付物
+              {editingArtifactId ? "保存交付物" : "添加交付物"}
             </Button>
           </div>
         </SheetContent>
@@ -948,7 +1068,9 @@ export function ProjectDeliveryPanel({
       >
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
-            <SheetTitle>添加测试记录</SheetTitle>
+            <SheetTitle>
+              {editingTestId ? "编辑测试记录" : "添加测试记录"}
+            </SheetTitle>
             <SheetDescription>
               必须填写真实执行结果；AI不能虚构测试数据。
             </SheetDescription>
@@ -1040,29 +1162,9 @@ export function ProjectDeliveryPanel({
             <Button
               className="w-full"
               disabled={!selected || !testForm.name.trim()}
-              onClick={() =>
-                selected &&
-                run(
-                  () =>
-                    addTest.mutateAsync({
-                      deliveryVersionId: selected.id,
-                      expectedProjectVersion: projectVersion,
-                      name: testForm.name,
-                      testType: testForm.testType,
-                      scope: testForm.scope || null,
-                      environment: testForm.environment || null,
-                      passedCount: Number(testForm.passedCount) || 0,
-                      failedCount: Number(testForm.failedCount) || 0,
-                      conclusion: testForm.conclusion || null,
-                      executedAt: testForm.executedAt
-                        ? new Date(`${testForm.executedAt}T00:00:00`)
-                        : null,
-                    }),
-                  () => setPanel(null)
-                )
-              }
+              onClick={saveTest}
             >
-              保存测试记录
+              {editingTestId ? "保存修改" : "保存测试记录"}
             </Button>
           </div>
         </SheetContent>
