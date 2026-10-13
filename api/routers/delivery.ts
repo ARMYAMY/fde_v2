@@ -3,10 +3,17 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   deliveryArtifacts,
+  deliveryDecisionLinks,
   deploymentRecords,
   deliveryRequirementLinks,
+  deliveryTaskLinks,
   deliveryTestRecords,
   deliveryVersions,
+  decisions,
+  externalEvents,
+  githubEventLinks,
+  projectPlanItems,
+  projectTaskRequirementLinks,
   requirements,
 } from "@db/schema";
 import { createRouter, protectedQuery } from "../middleware";
@@ -962,6 +969,125 @@ export const deliveryRouter = createRouter({
               link => link.deliveryVersionId === input.deliveryVersionId
             )
           : links;
-      return { links: filtered };
+      const versionIds = [
+        ...new Set(filtered.map(link => link.deliveryVersionId)),
+      ];
+      const requirementIds = [
+        ...new Set(filtered.map(link => link.requirementId)),
+      ];
+      if (!versionIds.length)
+        return {
+          requirements: [],
+          decisions: [],
+          tasks: [],
+          codeEvents: [],
+          versions: [],
+          tests: [],
+          deployments: [],
+        };
+      const [
+        requirementRows,
+        versionRows,
+        decisionLinks,
+        directTaskLinks,
+        requirementTaskLinks,
+        testRows,
+        deploymentRows,
+        eventLinks,
+      ] = await Promise.all([
+        requirementIds.length
+          ? database()
+              .select()
+              .from(requirements)
+              .where(inArray(requirements.id, requirementIds))
+          : [],
+        database()
+          .select()
+          .from(deliveryVersions)
+          .where(inArray(deliveryVersions.id, versionIds)),
+        database()
+          .select()
+          .from(deliveryDecisionLinks)
+          .where(inArray(deliveryDecisionLinks.deliveryVersionId, versionIds)),
+        database()
+          .select()
+          .from(deliveryTaskLinks)
+          .where(inArray(deliveryTaskLinks.deliveryVersionId, versionIds)),
+        requirementIds.length
+          ? database()
+              .select()
+              .from(projectTaskRequirementLinks)
+              .where(
+                and(
+                  eq(projectTaskRequirementLinks.projectId, input.projectId),
+                  inArray(
+                    projectTaskRequirementLinks.requirementId,
+                    requirementIds
+                  )
+                )
+              )
+          : [],
+        database()
+          .select()
+          .from(deliveryTestRecords)
+          .where(inArray(deliveryTestRecords.deliveryVersionId, versionIds)),
+        database()
+          .select()
+          .from(deploymentRecords)
+          .where(inArray(deploymentRecords.deliveryVersionId, versionIds)),
+        database()
+          .select()
+          .from(githubEventLinks)
+          .where(eq(githubEventLinks.projectId, input.projectId)),
+      ]);
+      const decisionIds = [
+        ...new Set(decisionLinks.map(link => link.decisionId)),
+      ];
+      const taskIds = [
+        ...new Set([
+          ...directTaskLinks.map(link => link.taskId),
+          ...requirementTaskLinks.map(link => link.taskId),
+        ]),
+      ];
+      const relevantEventLinks = eventLinks.filter(link => {
+        if (link.targetType === "requirement")
+          return requirementIds.includes(link.targetId);
+        if (link.targetType === "task") return taskIds.includes(link.targetId);
+        if (link.targetType === "delivery_version")
+          return versionIds.includes(link.targetId);
+        return false;
+      });
+      const externalEventIds = [
+        ...new Set(relevantEventLinks.map(link => link.externalEventId)),
+      ];
+      const [decisionRows, taskRows, eventRows] = await Promise.all([
+        decisionIds.length
+          ? database()
+              .select()
+              .from(decisions)
+              .where(inArray(decisions.id, decisionIds))
+          : [],
+        taskIds.length
+          ? database()
+              .select()
+              .from(projectPlanItems)
+              .where(inArray(projectPlanItems.id, taskIds))
+          : [],
+        externalEventIds.length
+          ? database()
+              .select()
+              .from(externalEvents)
+              .where(inArray(externalEvents.id, externalEventIds))
+          : [],
+      ]);
+      return {
+        requirements: requirementRows,
+        decisions: decisionRows,
+        tasks: taskRows,
+        codeEvents: eventRows,
+        versions: versionRows,
+        tests: testRows,
+        deployments: deploymentRows,
+      };
     }),
 });

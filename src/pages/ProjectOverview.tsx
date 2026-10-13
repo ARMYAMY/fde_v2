@@ -524,6 +524,7 @@ export default function ProjectOverview() {
               canEdit={abilities.canEdit}
               canManage={abilities.canManage}
               members={data.members}
+              githubEnabled={featureFlags.data?.projectGithubSync === true}
               onChanged={refresh}
             />
           </TabsContent>

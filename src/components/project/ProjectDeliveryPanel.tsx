@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   CloudUpload,
   FileCode2,
+  GitPullRequest,
   Pencil,
   Plus,
   Rocket,
@@ -25,6 +26,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { ProjectGithubPanel } from "./ProjectGithubPanel";
 
 type Member = { userId: number; username: string; displayName: string | null };
 type Props = {
@@ -33,6 +35,7 @@ type Props = {
   canEdit: boolean;
   canManage: boolean;
   members: Member[];
+  githubEnabled: boolean;
   onChanged: () => Promise<void>;
 };
 
@@ -101,6 +104,7 @@ export function ProjectDeliveryPanel({
   canEdit,
   canManage,
   members,
+  githubEnabled,
   onChanged,
 }: Props) {
   const utils = trpc.useUtils();
@@ -115,6 +119,10 @@ export function ProjectDeliveryPanel({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const detail = trpc.delivery.getVersion.useQuery(
     { deliveryVersionId: selectedId ?? 0 },
+    { enabled: !!selectedId, retry: false }
+  );
+  const trace = trpc.delivery.trace.useQuery(
+    { projectId, deliveryVersionId: selectedId ?? undefined },
     { enabled: !!selectedId, retry: false }
   );
   const [panel, setPanel] = useState<
@@ -181,6 +189,7 @@ export function ProjectDeliveryPanel({
     await Promise.all([
       utils.delivery.listVersions.invalidate({ projectId }),
       utils.delivery.getVersion.invalidate(),
+      utils.delivery.trace.invalidate(),
       utils.projectMemory.timeline.invalidate(),
       utils.projectMemory.progressTimeline.invalidate(),
       onChanged(),
@@ -399,6 +408,14 @@ export function ProjectDeliveryPanel({
           </Button>
         )}
       </div>
+      {githubEnabled && (
+        <ProjectGithubPanel
+          projectId={projectId}
+          projectVersion={projectVersion}
+          canManage={canManage}
+          onChanged={onChanged}
+        />
+      )}
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           {error}
@@ -521,6 +538,67 @@ export function ProjectDeliveryPanel({
                             {item}
                           </Badge>
                         ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-base">
+                      <GitPullRequest className="h-4 w-4" />
+                      需求实现链路
+                    </CardTitle>
+                    <p className="text-sm text-slate-500">
+                      根据正式关联自动生成，不需要重复录入。
+                    </p>
+                  </CardHeader>
+                  <CardContent>
+                    {trace.isLoading ? (
+                      <p className="text-sm text-slate-400">
+                        正在整理实现链路…
+                      </p>
+                    ) : (
+                      <div className="grid gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                        <TraceStep
+                          label="需求"
+                          count={trace.data?.requirements.length ?? 0}
+                          missing="尚未关联需求"
+                        />
+                        <TraceStep
+                          label="决策"
+                          count={trace.data?.decisions.length ?? 0}
+                          missing="尚未关联决策"
+                        />
+                        <TraceStep
+                          label="任务"
+                          count={trace.data?.tasks.length ?? 0}
+                          missing="尚未关联实现任务"
+                        />
+                        <TraceStep
+                          label="代码"
+                          count={trace.data?.codeEvents.length ?? 0}
+                          missing="尚未关联代码记录"
+                        />
+                        <TraceStep
+                          label="交付"
+                          count={trace.data?.versions.length ?? 0}
+                          missing="缺少交付版本"
+                        />
+                        <TraceStep
+                          label="测试"
+                          count={trace.data?.tests.length ?? 0}
+                          missing="缺少测试记录"
+                          warning={
+                            trace.data?.tests.some(
+                              item => item.failedCount > 0
+                            ) === true
+                          }
+                        />
+                        <TraceStep
+                          label="部署"
+                          count={trace.data?.deployments.length ?? 0}
+                          missing="尚未填写部署"
+                        />
                       </div>
                     )}
                   </CardContent>
@@ -1381,5 +1459,30 @@ function artifactLabel(value: string) {
         other: "其他",
       } as Record<string, string>
     )[value] ?? value
+  );
+}
+
+function TraceStep({
+  label,
+  count,
+  missing,
+  warning = false,
+}: {
+  label: string;
+  count: number;
+  missing: string;
+  warning?: boolean;
+}) {
+  return (
+    <div
+      className={`rounded-lg border p-3 ${warning ? "border-red-200 bg-red-50" : count ? "border-blue-100 bg-blue-50/50" : "border-dashed bg-slate-50"}`}
+    >
+      <p className="text-xs font-semibold text-slate-500">{label}</p>
+      <p
+        className={`mt-1 text-sm font-medium ${warning ? "text-red-700" : count ? "text-slate-900" : "text-slate-400"}`}
+      >
+        {count ? `${count}项${warning ? "，存在失败" : ""}` : missing}
+      </p>
+    </div>
   );
 }
