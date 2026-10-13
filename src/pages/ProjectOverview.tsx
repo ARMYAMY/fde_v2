@@ -59,6 +59,12 @@ const roleText: Record<string, string> = {
   observer: "观察者",
 };
 
+const riskText: Record<string, string> = {
+  low: "低风险",
+  medium: "中风险",
+  high: "高风险",
+};
+
 export default function ProjectOverview() {
   const params = useParams<{ projectId: string }>();
   const navigate = useNavigate();
@@ -220,7 +226,10 @@ export default function ProjectOverview() {
       ? [
           {
             value: "ai-inbox",
-            label: "待确认",
+            label:
+              counts.pendingAiCandidates > 0
+                ? `AI整理 (${counts.pendingAiCandidates})`
+                : "AI整理",
             icon: Bot,
             accent: "violet" as const,
           },
@@ -264,6 +273,42 @@ export default function ProjectOverview() {
           <p className="mt-1 text-sm text-slate-500">
             {project.code} · {data.customerName} · 负责人 {data.ownerName}
           </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className="rounded-full border px-2.5 py-1 font-medium"
+              style={{
+                borderColor: data.stageColor ?? "#cbd5e1",
+                color: data.stageColor ?? "#475569",
+                backgroundColor: data.stageColor
+                  ? `${data.stageColor}12`
+                  : "#f8fafc",
+              }}
+            >
+              当前阶段：{data.stageName ?? "未设置"}
+            </span>
+            <span
+              className={`rounded-full px-2.5 py-1 font-medium ${
+                project.riskLevel === "high"
+                  ? "bg-red-50 text-red-700"
+                  : project.riskLevel === "medium"
+                    ? "bg-amber-50 text-amber-700"
+                    : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              {riskText[project.riskLevel] ?? project.riskLevel}
+            </span>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">
+              最后更新：
+              {project.updatedAt
+                ? new Date(project.updatedAt).toLocaleString("zh-CN", {
+                    month: "numeric",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "暂无"}
+            </span>
+          </div>
         </div>
         {abilities.canEdit && (
           <Button variant="outline" onClick={openSettings}>

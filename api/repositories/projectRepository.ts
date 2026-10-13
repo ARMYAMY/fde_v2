@@ -3,10 +3,12 @@ import {
   actionItems,
   customerGroups,
   milestones,
+  projectAiCandidates,
   projectMembers,
   projectPlanItems,
   projects,
   projectStateHistory,
+  stages,
   users,
   weeklyProgress,
 } from "@db/schema";
@@ -41,15 +43,21 @@ function projectScope(actor: ProjectActor): SQL | undefined {
   )`;
 }
 
-export async function listProjects(actor: ProjectActor, input: ProjectListInput) {
+export async function listProjects(
+  actor: ProjectActor,
+  input: ProjectListInput
+) {
   const filters: SQL[] = [];
   const scope = projectScope(actor);
   if (scope) filters.push(scope);
   if (input.cursor != null) filters.push(lt(projects.id, input.cursor));
-  if (input.customerGroupId != null) filters.push(eq(projects.customerGroupId, input.customerGroupId));
-  if (input.businessType != null) filters.push(eq(projects.businessType, input.businessType));
+  if (input.customerGroupId != null)
+    filters.push(eq(projects.customerGroupId, input.customerGroupId));
+  if (input.businessType != null)
+    filters.push(eq(projects.businessType, input.businessType));
   if (input.status != null) filters.push(eq(projects.status, input.status));
-  if (input.ownerUserId != null) filters.push(eq(projects.ownerUserId, input.ownerUserId));
+  if (input.ownerUserId != null)
+    filters.push(eq(projects.ownerUserId, input.ownerUserId));
   if (input.search?.trim()) {
     const pattern = `%${input.search.trim()}%`;
     filters.push(
@@ -82,7 +90,7 @@ export async function listProjects(actor: ProjectActor, input: ProjectListInput)
     .orderBy(desc(projects.id))
     .limit(input.limit + 1);
   const hasMore = rows.length > input.limit;
-  const items = rows.slice(0, input.limit).map((row) => ({
+  const items = rows.slice(0, input.limit).map(row => ({
     ...row.project,
     customerName: row.customerName,
     ownerName: row.ownerDisplayName || row.ownerUsername,
@@ -101,23 +109,31 @@ export async function getProjectRow(actor: ProjectActor, projectId: number) {
   return rows[0] ?? null;
 }
 
-export async function getProjectDisplay(actor: ProjectActor, projectId: number) {
+export async function getProjectDisplay(
+  actor: ProjectActor,
+  projectId: number
+) {
   const scope = projectScope(actor);
   const rows = await getDb()
     .select({
       customerName: customerGroups.name,
       ownerUsername: users.username,
       ownerDisplayName: users.displayName,
+      stageName: stages.name,
+      stageColor: stages.color,
     })
     .from(projects)
     .innerJoin(customerGroups, eq(customerGroups.id, projects.customerGroupId))
     .innerJoin(users, eq(users.id, projects.ownerUserId))
+    .leftJoin(stages, eq(stages.id, projects.stageId))
     .where(and(eq(projects.id, projectId), ...(scope ? [scope] : [])))
     .limit(1);
   return rows[0]
     ? {
         customerName: rows[0].customerName,
         ownerName: rows[0].ownerDisplayName || rows[0].ownerUsername,
+        stageName: rows[0].stageName,
+        stageColor: rows[0].stageColor,
       }
     : null;
 }
@@ -151,7 +167,12 @@ export async function listProjectMembers(projectId: number) {
     })
     .from(projectMembers)
     .innerJoin(users, eq(users.id, projectMembers.userId))
-    .where(and(eq(projectMembers.projectId, projectId), sql`${projectMembers.leftAt} IS NULL`))
+    .where(
+      and(
+        eq(projectMembers.projectId, projectId),
+        sql`${projectMembers.leftAt} IS NULL`
+      )
+    )
     .orderBy(projectMembers.id);
 }
 
@@ -178,33 +199,43 @@ export async function listProjectStateHistory(projectId: number, limit = 50) {
 }
 
 export async function getProjectOverviewCounts(projectId: number) {
-  const [taskRows, planTaskRows, milestoneRows, progressRows] = await Promise.all([
-    getDb()
-      .select({
-        total: sql<number>`count(*)`,
-        open: sql<number>`sum(case when ${actionItems.status} in ('open', 'in_progress') then 1 else 0 end)`,
-      })
-      .from(actionItems)
-      .where(eq(actionItems.projectId, projectId)),
-    getDb()
-      .select({
-        total: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' then 1 else 0 end)`,
-        open: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' and ${projectPlanItems.status} in ('not_started','in_progress','blocked') then 1 else 0 end)`,
-      })
-      .from(projectPlanItems)
-      .where(eq(projectPlanItems.projectId, projectId)),
-    getDb()
-      .select({
-        total: sql<number>`count(*)`,
-        upcoming: sql<number>`sum(case when ${milestones.status} = 'upcoming' then 1 else 0 end)`,
-      })
-      .from(milestones)
-      .where(eq(milestones.projectId, projectId)),
-    getDb()
-      .select({ total: sql<number>`count(*)` })
-      .from(weeklyProgress)
-      .where(eq(weeklyProgress.projectId, projectId)),
-  ]);
+  const [taskRows, planTaskRows, milestoneRows, progressRows, candidateRows] =
+    await Promise.all([
+      getDb()
+        .select({
+          total: sql<number>`count(*)`,
+          open: sql<number>`sum(case when ${actionItems.status} in ('open', 'in_progress') then 1 else 0 end)`,
+        })
+        .from(actionItems)
+        .where(eq(actionItems.projectId, projectId)),
+      getDb()
+        .select({
+          total: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' then 1 else 0 end)`,
+          open: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' and ${projectPlanItems.status} in ('not_started','in_progress','blocked') then 1 else 0 end)`,
+        })
+        .from(projectPlanItems)
+        .where(eq(projectPlanItems.projectId, projectId)),
+      getDb()
+        .select({
+          total: sql<number>`count(*)`,
+          upcoming: sql<number>`sum(case when ${milestones.status} = 'upcoming' then 1 else 0 end)`,
+        })
+        .from(milestones)
+        .where(eq(milestones.projectId, projectId)),
+      getDb()
+        .select({ total: sql<number>`count(*)` })
+        .from(weeklyProgress)
+        .where(eq(weeklyProgress.projectId, projectId)),
+      getDb()
+        .select({ pending: sql<number>`count(*)` })
+        .from(projectAiCandidates)
+        .where(
+          and(
+            eq(projectAiCandidates.projectId, projectId),
+            eq(projectAiCandidates.status, "pending")
+          )
+        ),
+    ]);
   return {
     actionItems: {
       total: taskRows[0]?.total ?? 0,
@@ -219,8 +250,8 @@ export async function getProjectOverviewCounts(projectId: number) {
       upcoming: milestoneRows[0]?.upcoming ?? 0,
     },
     weeklyProgress: progressRows[0]?.total ?? 0,
+    pendingAiCandidates: candidateRows[0]?.pending ?? 0,
   };
 }
 
 export { projectScope };
-

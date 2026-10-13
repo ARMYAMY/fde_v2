@@ -67,6 +67,8 @@ async function detailFor(
     project,
     customerName: display?.customerName ?? "",
     ownerName: display?.ownerName ?? "",
+    stageName: display?.stageName ?? null,
+    stageColor: display?.stageColor ?? null,
     members,
     history,
     abilities: {
