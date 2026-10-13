@@ -33,19 +33,31 @@ import {
 } from "../services/projectService";
 
 const ProjectIdSchema = z.object({ projectId: z.number().int().positive() });
-const EditableMemberRoleSchema = z.enum(["sales", "fde", "developer", "reviewer", "observer"]);
+const EditableMemberRoleSchema = z.enum([
+  "sales",
+  "fde",
+  "developer",
+  "reviewer",
+  "observer",
+]);
 
 function actor(user: { id: number; role: string }) {
   return { id: user.id, role: user.role };
 }
 
-async function detailFor(user: { id: number; role: string }, projectId: number) {
+async function detailFor(
+  user: { id: number; role: string },
+  projectId: number
+) {
   const currentActor = actor(user);
   const project = await getProjectRow(currentActor, projectId);
   if (!project) {
     throw new TRPCError({ code: "NOT_FOUND", message: "项目不存在或无权访问" });
   }
-  const membership = user.role === "admin" ? null : await getActiveMembership(projectId, user.id);
+  const membership =
+    user.role === "admin"
+      ? null
+      : await getActiveMembership(projectId, user.id);
   const [members, history, display] = await Promise.all([
     listProjectMembers(projectId),
     listProjectStateHistory(projectId),
@@ -53,8 +65,8 @@ async function detailFor(user: { id: number; role: string }, projectId: number) 
   ]);
   return {
     project,
-    customerName: display?.customerName ?? '',
-    ownerName: display?.ownerName ?? '',
+    customerName: display?.customerName ?? "",
+    ownerName: display?.ownerName ?? "",
     members,
     history,
     abilities: {
@@ -72,9 +84,18 @@ export const projectRouter = createRouter({
     projectMemorySearch: env.featureProjectMemorySearch,
     projectDocumentParse: env.featureProjectDocumentParse,
     projectMemoryAi: env.featureProjectMemoryAi,
+    projectAiOrganizer: env.featureProjectAiOrganizer,
     projectMemoryAiAudience: env.projectMemoryAiAudience,
-    projectMemoryAiAvailable: env.featureProjectMemoryAi && (env.projectMemoryAiAudience === "owners" || ctx.user.role === "admin"),
-    projectDocumentParseAvailable: env.featureProjectDocumentParse && (env.projectMemoryAiAudience === "owners" || ctx.user.role === "admin"),
+    projectMemoryAiAvailable:
+      env.featureProjectMemoryAi &&
+      (env.projectMemoryAiAudience === "owners" || ctx.user.role === "admin"),
+    projectAiOrganizerAvailable:
+      env.featureProjectAiOrganizer &&
+      env.featureProjectMemoryAi &&
+      (env.projectMemoryAiAudience === "owners" || ctx.user.role === "admin"),
+    projectDocumentParseAvailable:
+      env.featureProjectDocumentParse &&
+      (env.projectMemoryAiAudience === "owners" || ctx.user.role === "admin"),
     projectTimelineDigest: env.featureProjectTimelineDigest,
     projectPlan: env.featureProjectPlan,
   })),
@@ -105,22 +126,28 @@ export const projectRouter = createRouter({
     return detailFor(ctx.user, input.projectId);
   }),
 
-  getOverview: protectedQuery.input(ProjectIdSchema).query(async ({ input, ctx }) => {
-    assertProjectSpaceEnabled();
-    const detail = await detailFor(ctx.user, input.projectId);
-    const counts = await getProjectOverviewCounts(input.projectId);
-    return { ...detail, counts };
-  }),
+  getOverview: protectedQuery
+    .input(ProjectIdSchema)
+    .query(async ({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      const detail = await detailFor(ctx.user, input.projectId);
+      const counts = await getProjectOverviewCounts(input.projectId);
+      return { ...detail, counts };
+    }),
 
-  create: protectedQuery.input(ProjectCreateSchema).mutation(({ input, ctx }) => {
-    assertProjectSpaceEnabled();
-    return createProject(actor(ctx.user), input);
-  }),
+  create: protectedQuery
+    .input(ProjectCreateSchema)
+    .mutation(({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      return createProject(actor(ctx.user), input);
+    }),
 
-  update: protectedQuery.input(ProjectUpdateSchema).mutation(({ input, ctx }) => {
-    assertProjectSpaceEnabled();
-    return updateProject(actor(ctx.user), input);
-  }),
+  update: protectedQuery
+    .input(ProjectUpdateSchema)
+    .mutation(({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      return updateProject(actor(ctx.user), input);
+    }),
 
   changeStage: protectedQuery
     .input(

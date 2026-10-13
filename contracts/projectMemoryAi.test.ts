@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ProjectAiOutputSchema } from "./projectMemoryAi";
 
-describe("five project memory candidate types", () => {
+describe("eight project assistant candidate types", () => {
   it("keeps each payload type strictly validated", () => {
     const base = {
       version: 1,
@@ -10,6 +10,17 @@ describe("five project memory candidate types", () => {
       evidenceLocator: { kind: "text", start: 0, end: 4 },
     };
     const candidates = [
+      {
+        ...base,
+        type: "project_profile",
+        operation: "update",
+        targetEntityType: "project",
+        targetEntityId: 1,
+        background: "项目背景",
+        objective: "项目目标",
+        scope: null,
+        currentSituation: null,
+      },
       {
         ...base,
         type: "requirement",
@@ -38,6 +49,25 @@ describe("five project memory candidate types", () => {
       },
       {
         ...base,
+        type: "plan_phase",
+        title: "需求确认",
+        description: null,
+        plannedStartDate: null,
+        plannedEndDate: null,
+        expectedOutcome: "完成需求基线",
+      },
+      {
+        ...base,
+        type: "progress_update",
+        title: "完成第一轮梳理",
+        completedItems: "已整理需求",
+        inProgressItems: null,
+        blockers: null,
+        nextSteps: "负责人确认",
+        occurredAt: null,
+      },
+      {
+        ...base,
         type: "risk",
         description: "风险",
         impact: null,
@@ -56,7 +86,7 @@ describe("five project memory candidate types", () => {
       },
     ];
     expect(ProjectAiOutputSchema.parse({ candidates }).candidates).toHaveLength(
-      5
+      8
     );
   });
 });

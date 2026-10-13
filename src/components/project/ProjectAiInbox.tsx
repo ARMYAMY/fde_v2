@@ -36,13 +36,23 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
 type CandidateType =
-  "requirement" | "decision" | "action_item" | "risk" | "stakeholder";
+  | "project_profile"
+  | "requirement"
+  | "decision"
+  | "plan_phase"
+  | "action_item"
+  | "progress_update"
+  | "risk"
+  | "stakeholder";
 type ReviewView = "pending" | "processed";
 
 const candidateTypes: CandidateType[] = [
+  "project_profile",
   "requirement",
   "decision",
+  "plan_phase",
   "action_item",
+  "progress_update",
   "risk",
   "stakeholder",
 ];
@@ -56,6 +66,12 @@ const configs: Record<
     icon: typeof ClipboardList;
   }
 > = {
+  project_profile: {
+    label: "项目概览",
+    destination: "项目概览",
+    color: "border-slate-200 bg-slate-50 text-slate-700",
+    icon: ClipboardList,
+  },
   requirement: {
     label: "需求",
     destination: "需求台账",
@@ -73,6 +89,18 @@ const configs: Record<
     destination: "项目计划",
     color: "border-blue-200 bg-blue-50 text-blue-700",
     icon: ListTodo,
+  },
+  plan_phase: {
+    label: "项目阶段",
+    destination: "项目计划",
+    color: "border-cyan-200 bg-cyan-50 text-cyan-700",
+    icon: ListTodo,
+  },
+  progress_update: {
+    label: "项目进展",
+    destination: "项目进展",
+    color: "border-indigo-200 bg-indigo-50 text-indigo-700",
+    icon: History,
   },
   risk: {
     label: "风险",
@@ -107,9 +135,20 @@ function text(value: unknown) {
 
 function payloadTitle(payload: Record<string, unknown>) {
   return String(
-    payload.title ?? payload.description ?? payload.name ?? "AI建议"
+    payload.title ??
+      payload.description ??
+      payload.name ??
+      (payload.type === "project_profile" ? "更新项目概览" : "AI建议")
   );
 }
+
+const operationLabels: Record<string, string> = {
+  create: "新增",
+  update: "更新",
+  complete: "资料显示已完成（状态不自动修改）",
+  conflict: "存在冲突",
+  possible_duplicate: "可能重复",
+};
 
 function destinationHref(
   projectId: number,
@@ -121,6 +160,8 @@ function destinationHref(
   if (type === "decision")
     return `/projects/${projectId}?tab=decisions${entityId ? `&type=decision&id=${entityId}` : ""}`;
   if (type === "action_item") return `/projects/${projectId}?tab=plan`;
+  if (type === "plan_phase") return `/projects/${projectId}?tab=plan`;
+  if (type === "progress_update") return `/projects/${projectId}?tab=timeline`;
   return `/projects/${projectId}?tab=overview`;
 }
 
@@ -153,6 +194,15 @@ function CandidateDetails({
   type: CandidateType;
   payload: Record<string, unknown>;
 }) {
+  if (type === "project_profile")
+    return (
+      <>
+        <DetailRow label="项目背景" value={payload.background} />
+        <DetailRow label="项目目标" value={payload.objective} />
+        <DetailRow label="项目范围" value={payload.scope} />
+        <DetailRow label="当前情况" value={payload.currentSituation} />
+      </>
+    );
   if (type === "requirement")
     return (
       <>
@@ -190,6 +240,25 @@ function CandidateDetails({
           label="建议优先级"
           value={priorityLabels[String(payload.priority)] ?? payload.priority}
         />
+      </>
+    );
+  if (type === "plan_phase")
+    return (
+      <>
+        <DetailRow label="阶段说明" value={payload.description} />
+        <DetailRow label="计划开始" value={payload.plannedStartDate} />
+        <DetailRow label="计划结束" value={payload.plannedEndDate} />
+        <DetailRow label="预期成果" value={payload.expectedOutcome} />
+      </>
+    );
+  if (type === "progress_update")
+    return (
+      <>
+        <DetailRow label="已完成" value={payload.completedItems} />
+        <DetailRow label="进行中" value={payload.inProgressItems} />
+        <DetailRow label="阻塞" value={payload.blockers} />
+        <DetailRow label="下一步" value={payload.nextSteps} />
+        <DetailRow label="发生时间" value={payload.occurredAt} />
       </>
     );
   if (type === "risk")
@@ -315,6 +384,35 @@ function CandidateEditFields({
       </select>
     </div>
   );
+  if (type === "project_profile")
+    return (
+      <>
+        <Field
+          label="项目背景"
+          value={draft.background}
+          onChange={v => update("background", v)}
+          multiline
+        />
+        <Field
+          label="项目目标"
+          value={draft.objective}
+          onChange={v => update("objective", v)}
+          multiline
+        />
+        <Field
+          label="项目范围"
+          value={draft.scope}
+          onChange={v => update("scope", v)}
+          multiline
+        />
+        <Field
+          label="当前情况"
+          value={draft.currentSituation}
+          onChange={v => update("currentSituation", v)}
+          multiline
+        />
+      </>
+    );
   if (type === "requirement")
     return (
       <>
@@ -368,6 +466,92 @@ function CandidateEditFields({
           onChange={v => update("rationale", v)}
           multiline
         />
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <Label>候选方案</Label>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  options: [
+                    ...(Array.isArray(draft.options) ? draft.options : []),
+                    {
+                      title: "",
+                      pros: null,
+                      cons: null,
+                      rejectionReason: null,
+                    },
+                  ],
+                })
+              }
+            >
+              新增方案
+            </Button>
+          </div>
+          {(Array.isArray(draft.options) ? draft.options : []).map(
+            (option, index) => {
+              const current = option as Record<string, unknown>;
+              const changeOption = (key: string, value: string) =>
+                setDraft({
+                  ...draft,
+                  options: (draft.options as Record<string, unknown>[]).map(
+                    (item, itemIndex) =>
+                      itemIndex === index
+                        ? { ...item, [key]: value || null }
+                        : item
+                  ),
+                });
+              return (
+                <div key={index} className="space-y-2 rounded-lg border p-3">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      placeholder="方案名称"
+                      value={String(current.title ?? "")}
+                      onChange={event =>
+                        changeOption("title", event.target.value)
+                      }
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      onClick={() =>
+                        setDraft({
+                          ...draft,
+                          options: (
+                            draft.options as Record<string, unknown>[]
+                          ).filter((_, itemIndex) => itemIndex !== index),
+                        })
+                      }
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <Textarea
+                    placeholder="优点"
+                    value={String(current.pros ?? "")}
+                    onChange={event => changeOption("pros", event.target.value)}
+                  />
+                  <Textarea
+                    placeholder="缺点"
+                    value={String(current.cons ?? "")}
+                    onChange={event => changeOption("cons", event.target.value)}
+                  />
+                  <Textarea
+                    placeholder="未采用原因"
+                    value={String(current.rejectionReason ?? "")}
+                    onChange={event =>
+                      changeOption("rejectionReason", event.target.value)
+                    }
+                  />
+                </div>
+              );
+            }
+          )}
+        </div>
       </>
     );
   if (type === "action_item")
@@ -390,6 +574,11 @@ function CandidateEditFields({
           onChange={v => update("suggestedOwnerName", v)}
         />
         <Field
+          label="计划开始日期"
+          value={draft.plannedStartDate}
+          onChange={v => update("plannedStartDate", v)}
+        />
+        <Field
           label="建议截止日期"
           value={draft.dueDate}
           onChange={v => update("dueDate", v)}
@@ -399,6 +588,89 @@ function CandidateEditFields({
           ["medium", "中"],
           ["low", "低"],
         ])}
+        <Field
+          label="预期成果"
+          value={draft.expectedOutcome}
+          onChange={v => update("expectedOutcome", v)}
+          multiline
+        />
+        <Field
+          label="依赖说明"
+          value={draft.dependencyNote}
+          onChange={v => update("dependencyNote", v)}
+          multiline
+        />
+      </>
+    );
+  if (type === "plan_phase")
+    return (
+      <>
+        <Field
+          label="阶段名称"
+          value={draft.title}
+          onChange={v => update("title", v)}
+        />
+        <Field
+          label="阶段说明"
+          value={draft.description}
+          onChange={v => update("description", v)}
+          multiline
+        />
+        <Field
+          label="计划开始日期"
+          value={draft.plannedStartDate}
+          onChange={v => update("plannedStartDate", v)}
+        />
+        <Field
+          label="计划结束日期"
+          value={draft.plannedEndDate}
+          onChange={v => update("plannedEndDate", v)}
+        />
+        <Field
+          label="预期成果"
+          value={draft.expectedOutcome}
+          onChange={v => update("expectedOutcome", v)}
+          multiline
+        />
+      </>
+    );
+  if (type === "progress_update")
+    return (
+      <>
+        <Field
+          label="进展标题"
+          value={draft.title}
+          onChange={v => update("title", v)}
+        />
+        <Field
+          label="已完成事项"
+          value={draft.completedItems}
+          onChange={v => update("completedItems", v)}
+          multiline
+        />
+        <Field
+          label="进行中事项"
+          value={draft.inProgressItems}
+          onChange={v => update("inProgressItems", v)}
+          multiline
+        />
+        <Field
+          label="阻塞"
+          value={draft.blockers}
+          onChange={v => update("blockers", v)}
+          multiline
+        />
+        <Field
+          label="下一步"
+          value={draft.nextSteps}
+          onChange={v => update("nextSteps", v)}
+          multiline
+        />
+        <Field
+          label="发生时间（ISO格式）"
+          value={draft.occurredAt}
+          onChange={v => update("occurredAt", v)}
+        />
       </>
     );
   if (type === "risk")
@@ -469,9 +741,19 @@ function CandidateEditFields({
 
 export function ProjectAiInbox({
   projectId,
+  memoryRevision,
+  organizerEnabled,
+  members,
   onChanged,
 }: {
   projectId: number;
+  memoryRevision: number;
+  organizerEnabled: boolean;
+  members: Array<{
+    userId: number;
+    displayName: string | null;
+    username: string;
+  }>;
   onChanged: () => Promise<void>;
 }) {
   const navigate = useNavigate();
@@ -486,6 +768,12 @@ export function ProjectAiInbox({
     Record<number, number>
   >({});
   const [batchPhaseId, setBatchPhaseId] = useState<number | undefined>();
+  const [ownerByCandidate, setOwnerByCandidate] = useState<
+    Record<number, number>
+  >({});
+  const [batchOwnerUserId, setBatchOwnerUserId] = useState<
+    number | undefined
+  >();
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<Record<string, unknown>>({});
   const [localError, setLocalError] = useState("");
@@ -505,10 +793,15 @@ export function ProjectAiInbox({
   const phases = useMemo(() => plan.data?.phases ?? [], [plan.data]);
   const accept = trpc.projectMemory.acceptAiCandidate.useMutation();
   const batchAccept = trpc.projectMemory.batchAcceptAiCandidates.useMutation();
+  const commitReview = trpc.projectMemory.commitAiReviewBatch.useMutation();
   const reject = trpc.projectMemory.rejectAiCandidate.useMutation();
   const items = queue.data?.items ?? [];
   const selectedItems = items.filter(item => selected.has(item.id));
-  const eligibleItems = items.filter(item => !item.duplicateOfId);
+  const eligibleItems = items.filter(
+    item =>
+      !item.duplicateOfId &&
+      !["conflict", "possible_duplicate"].includes(item.operationType)
+  );
 
   const refresh = async () => {
     setSelected(new Set());
@@ -519,7 +812,51 @@ export function ProjectAiInbox({
       onChanged(),
     ]);
   };
-  const busy = accept.isPending || batchAccept.isPending || reject.isPending;
+  const busy =
+    accept.isPending ||
+    batchAccept.isPending ||
+    commitReview.isPending ||
+    reject.isPending;
+
+  const commitSelected = async () => {
+    if (!selectedItems.length) return;
+    const runIds = new Set(selectedItems.map(item => item.aiRunId));
+    if (runIds.size !== 1) {
+      setLocalError("一次只能确认同一批AI分析生成的建议，请先按批次处理");
+      return;
+    }
+    if (
+      selectedItems.some(
+        item =>
+          item.duplicateOfId ||
+          ["conflict", "possible_duplicate"].includes(item.operationType)
+      )
+    ) {
+      setLocalError("冲突或可能重复的建议必须先逐条处理");
+      return;
+    }
+    const result = await commitReview.mutateAsync({
+      projectId,
+      aiRunId: selectedItems[0].aiRunId,
+      expectedMemoryRevision: memoryRevision,
+      items: selectedItems.map(candidate => ({
+        candidateId: candidate.id,
+        expectedVersion: candidate.version,
+        targetMode:
+          candidate.candidateType === "requirement" ||
+          candidate.candidateType === "decision"
+            ? ("confirm" as const)
+            : undefined,
+        phaseId: phaseByCandidate[candidate.id],
+        ownerUserId: ownerByCandidate[candidate.id] || undefined,
+      })),
+    });
+    setNotice({
+      text: `已一次写入 ${result.results.length} 条项目更新`,
+      href: `/projects/${projectId}?tab=timeline`,
+    });
+    await refresh();
+  };
 
   const acceptOne = async (
     candidate: (typeof items)[number],
@@ -532,6 +869,7 @@ export function ProjectAiInbox({
       targetMode,
       editedPayload,
       phaseId: phaseByCandidate[candidate.id],
+      ownerUserId: ownerByCandidate[candidate.id] || undefined,
     });
     const candidateType = candidate.candidateType as CandidateType;
     setNotice({
@@ -556,6 +894,7 @@ export function ProjectAiInbox({
       })),
       targetMode,
       phaseId: batchPhaseId,
+      ownerUserId: batchOwnerUserId,
     });
     setNotice({
       text: `已将 ${candidates.length} 条${configs[type].label}写入${configs[type].destination}`,
@@ -585,7 +924,7 @@ export function ProjectAiInbox({
         <p className="mt-1 text-sm leading-6 text-violet-700">
           这里是AI从项目资料中整理出的建议。请确认建议是否正确；确认后，系统会按类型写入对应的正式项目板块。
         </p>
-        <div className="mt-4 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-4 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
           {candidateTypes.map(candidateType => {
             const config = configs[candidateType];
             const Icon = config.icon;
@@ -680,6 +1019,44 @@ export function ProjectAiInbox({
         ))}
       </div>
 
+      {view === "pending" &&
+        !type &&
+        organizerEnabled &&
+        eligibleItems.length > 0 && (
+          <div className="sticky top-2 z-10 rounded-xl border border-violet-200 bg-white/95 p-3 shadow-sm backdrop-blur">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={selectedItems.length === eligibleItems.length}
+                  onCheckedChange={checked =>
+                    setSelected(
+                      checked
+                        ? new Set(eligibleItems.map(item => item.id))
+                        : new Set()
+                    )
+                  }
+                />
+                已选择 {selectedItems.length} / {eligibleItems.length}{" "}
+                条可安全写入建议
+              </label>
+              <Button
+                disabled={busy || selectedItems.length === 0}
+                onClick={commitSelected}
+              >
+                {commitReview.isPending ? (
+                  <Loader2 className="animate-spin" />
+                ) : (
+                  <Check />
+                )}
+                确认并写入已选择内容
+              </Button>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">
+              冲突与可能重复项不会进入批量确认；整批写入失败时不会留下半套数据。
+            </p>
+          </div>
+        )}
+
       {view === "pending" && type && eligibleItems.length > 0 && (
         <div className="sticky top-2 z-10 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -710,6 +1087,22 @@ export function ProjectAiInbox({
                   {phases.map(phase => (
                     <option key={phase.id} value={phase.id}>
                       {phase.code} · {phase.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {(type === "action_item" || type === "risk") && (
+                <select
+                  className="h-9 rounded-md border bg-white px-3 text-sm"
+                  value={batchOwnerUserId ?? ""}
+                  onChange={event =>
+                    setBatchOwnerUserId(Number(event.target.value) || undefined)
+                  }
+                >
+                  <option value="">负责人暂不分配</option>
+                  {members.map(member => (
+                    <option key={member.userId} value={member.userId}>
+                      {member.displayName || member.username}
                     </option>
                   ))}
                 </select>
@@ -790,6 +1183,15 @@ export function ProjectAiInbox({
             const config = configs[candidateType];
             const Icon = config.icon;
             const payload = candidate.payloadJson as Record<string, unknown>;
+            const currentValue = candidate.currentValue as Record<
+              string,
+              unknown
+            > | null;
+            const existingTargetId =
+              candidate.duplicateOfId ?? candidate.targetEntityId;
+            const needsDuplicateDecision =
+              Boolean(candidate.duplicateOfId) ||
+              candidate.operationType === "possible_duplicate";
             const evidenceOpen = expandedEvidence.has(candidate.id);
             const processed = candidate.status !== "pending";
             return (
@@ -799,13 +1201,17 @@ export function ProjectAiInbox({
               >
                 <CardContent className="p-0">
                   <div className="flex gap-3 p-4 sm:p-5">
-                    {view === "pending" && type && !candidate.duplicateOfId && (
-                      <Checkbox
-                        className="mt-1"
-                        checked={selected.has(candidate.id)}
-                        onCheckedChange={() => toggleSelected(candidate.id)}
-                      />
-                    )}
+                    {view === "pending" &&
+                      !candidate.duplicateOfId &&
+                      !["conflict", "possible_duplicate"].includes(
+                        candidate.operationType
+                      ) && (
+                        <Checkbox
+                          className="mt-1"
+                          checked={selected.has(candidate.id)}
+                          onCheckedChange={() => toggleSelected(candidate.id)}
+                        />
+                      )}
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
@@ -813,6 +1219,16 @@ export function ProjectAiInbox({
                             <Badge variant="outline" className={config.color}>
                               <Icon className="mr-1 h-3.5 w-3.5" />
                               AI识别的{config.label}
+                            </Badge>
+                            <Badge
+                              variant={
+                                candidate.operationType === "conflict"
+                                  ? "destructive"
+                                  : "secondary"
+                              }
+                            >
+                              {operationLabels[candidate.operationType] ??
+                                "新增"}
                             </Badge>
                             {processed && (
                               <Badge
@@ -840,18 +1256,51 @@ export function ProjectAiInbox({
                         </div>
                       </div>
 
+                      {currentValue && (
+                        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                          <p className="text-xs font-semibold text-amber-800">
+                            当前正式内容
+                          </p>
+                          <p className="mt-1 text-sm font-medium text-slate-900">
+                            {payloadTitle(currentValue)}
+                          </p>
+                          <div className="mt-2">
+                            <CandidateDetails
+                              type={candidateType}
+                              payload={
+                                candidateType === "action_item"
+                                  ? {
+                                      ...currentValue,
+                                      dueDate: currentValue.plannedEndDate,
+                                    }
+                                  : currentValue
+                              }
+                            />
+                          </div>
+                        </div>
+                      )}
                       <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/60 px-4">
+                        {currentValue && (
+                          <p className="pt-3 text-xs font-semibold text-violet-700">
+                            AI建议修改为
+                          </p>
+                        )}
                         <CandidateDetails
                           type={candidateType}
                           payload={payload}
                         />
                       </div>
 
-                      {candidate.duplicateOfId && (
+                      {(candidate.duplicateOfId ||
+                        ["conflict", "possible_duplicate"].includes(
+                          candidate.operationType
+                        )) && (
                         <div className="mt-3 flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
                           <span>
-                            系统发现可能重复的已有记录。请逐条检查后选择“关联到已有记录”，此项不会参加批量新建。
+                            {candidate.operationType === "conflict"
+                              ? "新资料与当前正式内容存在冲突，必须逐条核对，不能批量写入。"
+                              : "系统发现可能重复的已有记录。请逐条检查后关联已有内容或确认新建，此项不会参加批量写入。"}
                           </span>
                         </div>
                       )}
@@ -942,49 +1391,80 @@ export function ProjectAiInbox({
                               ))}
                             </select>
                           )}
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              size="sm"
-                              disabled={
-                                busy ||
-                                (candidateType === "action_item" &&
-                                  !phaseByCandidate[candidate.id])
-                              }
-                              onClick={() =>
-                                acceptOne(
-                                  candidate,
-                                  candidateType === "requirement" ||
-                                    candidateType === "decision"
-                                    ? "confirm"
-                                    : undefined
-                                )
+                          {(candidateType === "action_item" ||
+                            candidateType === "risk") && (
+                            <select
+                              className="h-9 w-full rounded-md border bg-white px-3 text-sm"
+                              value={ownerByCandidate[candidate.id] ?? ""}
+                              onChange={event =>
+                                setOwnerByCandidate(current => ({
+                                  ...current,
+                                  [candidate.id]: Number(event.target.value),
+                                }))
                               }
                             >
-                              <Check /> 确认并写入{config.destination}
-                            </Button>
-                            {(candidateType === "requirement" ||
-                              candidateType === "decision") && (
+                              <option value="">负责人暂不分配</option>
+                              {members.map(member => (
+                                <option
+                                  key={member.userId}
+                                  value={member.userId}
+                                >
+                                  {member.displayName || member.username}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            {!needsDuplicateDecision && (
+                              <Button
+                                size="sm"
+                                disabled={
+                                  busy ||
+                                  (candidateType === "action_item" &&
+                                    !phaseByCandidate[candidate.id])
+                                }
+                                onClick={() =>
+                                  acceptOne(
+                                    candidate,
+                                    candidateType === "requirement" ||
+                                      candidateType === "decision"
+                                      ? "confirm"
+                                      : undefined
+                                  )
+                                }
+                              >
+                                <Check />{" "}
+                                {candidate.operationType === "conflict"
+                                  ? "采用建议更新"
+                                  : `确认并写入${config.destination}`}
+                              </Button>
+                            )}
+                            {!needsDuplicateDecision &&
+                              (candidateType === "requirement" ||
+                                candidateType === "decision") && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy}
+                                  onClick={() => acceptOne(candidate, "draft")}
+                                >
+                                  保存为草稿
+                                </Button>
+                              )}
+                            {!needsDuplicateDecision && (
                               <Button
                                 size="sm"
                                 variant="outline"
                                 disabled={busy}
-                                onClick={() => acceptOne(candidate, "draft")}
+                                onClick={() => {
+                                  setEditingId(candidate.id);
+                                  setEditDraft({ ...payload });
+                                }}
                               >
-                                保存为草稿
+                                修改后确认
                               </Button>
                             )}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={busy}
-                              onClick={() => {
-                                setEditingId(candidate.id);
-                                setEditDraft({ ...payload });
-                              }}
-                            >
-                              修改后确认
-                            </Button>
-                            {candidate.duplicateOfId && (
+                            {needsDuplicateDecision && existingTargetId && (
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -993,14 +1473,14 @@ export function ProjectAiInbox({
                                   await accept.mutateAsync({
                                     candidateId: candidate.id,
                                     expectedVersion: candidate.version,
-                                    existingEntityId: candidate.duplicateOfId!,
+                                    existingEntityId: existingTargetId,
                                   });
                                   setNotice({
                                     text: `证据已关联到已有${config.label}`,
                                     href: destinationHref(
                                       projectId,
                                       candidateType,
-                                      candidate.duplicateOfId
+                                      existingTargetId
                                     ),
                                   });
                                   await refresh();
@@ -1130,12 +1610,14 @@ export function ProjectAiInbox({
       {(localError ||
         accept.error ||
         batchAccept.error ||
+        commitReview.error ||
         reject.error ||
         queue.error) && (
         <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
           {localError ||
             accept.error?.message ||
             batchAccept.error?.message ||
+            commitReview.error?.message ||
             reject.error?.message ||
             queue.error?.message}
         </p>

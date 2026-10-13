@@ -39,19 +39,37 @@ export function assertProjectMemoryWriteEnabled() {
 
 export function assertProjectDocumentParseEnabled() {
   if (!env.featureProjectDocumentParse) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "项目资料解析功能当前未启用" });
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "项目资料解析功能当前未启用",
+    });
   }
 }
 
 export function assertProjectMemoryAiEnabled() {
   if (!env.featureProjectMemoryAi) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "AI项目记忆功能当前未启用" });
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "AI项目记忆功能当前未启用",
+    });
+  }
+}
+
+export function assertProjectAiOrganizerEnabled() {
+  if (!env.featureProjectAiOrganizer) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "整体AI项目助理当前未启用",
+    });
   }
 }
 
 export function assertProjectMemorySearchEnabled() {
   if (!env.featureProjectMemorySearch) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "项目记忆搜索当前未启用" });
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "项目记忆搜索当前未启用",
+    });
   }
 }
 
@@ -72,4 +90,3 @@ export function assertProjectPlanEnabled() {
     });
   }
 }
-
