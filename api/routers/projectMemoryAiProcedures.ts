@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   backgroundJobs,
   decisions,
+  deliveryVersions,
   projectAiCandidates,
   projectAiRuns,
   projectPlanItems,
@@ -69,6 +70,7 @@ const candidateTypes = [
   "progress_update",
   "risk",
   "stakeholder",
+  "delivery_draft",
 ] as const;
 
 const aiReviewItemSchema = z.object({
@@ -755,6 +757,7 @@ export const projectMemoryAiProcedures = {
         planRows,
         riskRows,
         stakeholderRows,
+        deliveryRows,
       ] = await Promise.all([
         database()
           .select()
@@ -815,6 +818,17 @@ export const projectMemoryAiProcedures = {
                 )
               )
           : [],
+        targetIds.length
+          ? database()
+              .select()
+              .from(deliveryVersions)
+              .where(
+                and(
+                  eq(deliveryVersions.projectId, input.projectId),
+                  inArray(deliveryVersions.id, targetIds)
+                )
+              )
+          : [],
       ]);
       const currentTargets = new Map<string, Record<string, unknown>>();
       if (projectRows[0])
@@ -834,6 +848,8 @@ export const projectMemoryAiProcedures = {
       for (const row of riskRows) currentTargets.set(`risk:${row.id}`, row);
       for (const row of stakeholderRows)
         currentTargets.set(`stakeholder:${row.id}`, row);
+      for (const row of deliveryRows)
+        currentTargets.set(`delivery_draft:${row.id}`, row);
       const counts = Object.fromEntries(
         candidateTypes.map(type => [type, 0])
       ) as Record<(typeof candidateTypes)[number], number>;

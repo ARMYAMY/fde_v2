@@ -162,6 +162,43 @@ export const StakeholderCandidateSchema = z.object({
   attitude: z.enum(["supportive", "neutral", "opposed", "unknown"]),
 });
 
+export const DeliveryDraftCandidateSchema = z.object({
+  type: z.literal("delivery_draft"),
+  version: z.literal(1),
+  ...candidateBase,
+  versionNo: z.string().trim().min(1).max(50),
+  name: z.string().trim().min(1).max(200),
+  scope: z.string().trim().min(1).max(5000),
+  plannedReleaseDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+  knownIssues: z.string().trim().max(5000).nullable(),
+  requirementCandidateKeys: z
+    .array(z.string().trim().min(1).max(100))
+    .max(50)
+    .optional(),
+  requirementIds: z.array(z.number().int().positive()).max(50).optional(),
+  artifacts: z
+    .array(
+      z.object({
+        artifactType: z.enum([
+          "demo",
+          "document",
+          "prompt",
+          "repository",
+          "deployment",
+          "script",
+          "other",
+        ]),
+        name: z.string().trim().min(1).max(200),
+        externalUrl: z.string().url().max(2000).nullable(),
+        description: z.string().trim().max(5000).nullable(),
+      })
+    )
+    .max(50),
+});
+
 export const ProjectAiCandidateSchema = z.discriminatedUnion("type", [
   ProjectProfileCandidateSchema,
   RequirementCandidateSchema,
@@ -171,6 +208,7 @@ export const ProjectAiCandidateSchema = z.discriminatedUnion("type", [
   ProgressUpdateCandidateSchema,
   RiskCandidateSchema,
   StakeholderCandidateSchema,
+  DeliveryDraftCandidateSchema,
 ]);
 export type ProjectAiCandidate = z.infer<typeof ProjectAiCandidateSchema>;
 

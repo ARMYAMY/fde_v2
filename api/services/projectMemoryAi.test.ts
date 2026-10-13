@@ -76,4 +76,36 @@ describe("project AI candidate contracts", () => {
     expect(display).not.toHaveProperty("evidenceLocator");
     expect(display.title).toBe("缺失字段保持为空");
   });
+
+  it("validates delivery drafts without accepting fabricated delivery facts", () => {
+    const parsed = ProjectAiCandidateSchema.parse({
+      type: "delivery_draft",
+      version: 1,
+      sourceDocumentId: 9,
+      evidenceQuote: "本阶段交付字段提取优化版和使用说明。",
+      evidenceLocator: { kind: "docx", paragraph: 18, start: 80, end: 99 },
+      versionNo: "V0.2",
+      name: "字段提取优化版",
+      scope: "字段提取优化和使用说明",
+      plannedReleaseDate: null,
+      knownIssues: null,
+      requirementCandidateKeys: [],
+      requirementIds: [],
+      artifacts: [
+        {
+          artifactType: "document",
+          name: "使用说明",
+          externalUrl: null,
+          description: null,
+        },
+      ],
+      testResult: "全部通过",
+      deploymentUrl: "https://example.invalid",
+      acceptanceConclusion: "客户已验收",
+    });
+    expect(parsed.type).toBe("delivery_draft");
+    expect(parsed).not.toHaveProperty("testResult");
+    expect(parsed).not.toHaveProperty("deploymentUrl");
+    expect(parsed).not.toHaveProperty("acceptanceConclusion");
+  });
 });
