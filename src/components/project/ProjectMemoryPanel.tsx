@@ -29,9 +29,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Label } from "@/components/ui/label";
 import { SourceAiControls } from "./SourceAiControls";
-import { ProjectPageHeader } from "./ProjectPageChrome";
+import { ProjectOriginBadge, ProjectPageHeader } from "./ProjectPageChrome";
 
 type Props = {
   projectId: number;
@@ -166,7 +172,9 @@ function Timeline({
       ]);
     },
   });
-  const openProgressEditor = (item?: (typeof progressUpdates.data)[number]) => {
+  const openProgressEditor = (
+    item?: NonNullable<typeof progressUpdates.data>[number]
+  ) => {
     if (item) {
       const occurredAt = new Date(item.occurredAt);
       occurredAt.setMinutes(
@@ -820,6 +828,7 @@ function Sources({
     { retry: false }
   );
   const [kind, setKind] = useState<"text" | "link" | "file">("text");
+  const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({
     title: "",
     summary: "",
@@ -966,6 +975,7 @@ function Sources({
         }
         await refresh();
       }
+      setCreateOpen(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
     } finally {
@@ -997,39 +1007,73 @@ function Sources({
     organize.isPending;
   return (
     <div className="space-y-5">
+      {canEdit && flags.data?.projectAiOrganizerAvailable && (
+        <section className="rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-50 to-blue-50 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <Bot className="h-5 w-5 text-violet-600" />
+                <h2 className="font-bold text-slate-900">
+                  让AI一次整理整个项目
+                </h2>
+              </div>
+              <p className="mt-2 text-sm text-slate-600">
+                AI是辅助入口；会议与资料仍可由项目成员手工新增、编辑和归档。
+              </p>
+            </div>
+            <Button
+              onClick={() => {
+                setKind("file");
+                setCreateOpen(true);
+              }}
+            >
+              <Upload />
+              上传资料并让AI整理
+            </Button>
+          </div>
+        </section>
+      )}
       <ProjectPageHeader
         title="会议与资料"
-        description="会议纪要、项目文件和人工记录统一保存在这里，也可以选择资料让AI整理项目。"
+        description="原文件不可覆盖；替换时创建新资料版本。"
         action={
           canEdit ? (
-            <Button
-              onClick={() =>
-                document
-                  .getElementById("project-source-create")
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
-              }
-            >
-              <Plus />
-              添加资料
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setKind("file");
+                  setCreateOpen(true);
+                }}
+              >
+                <Upload />
+                上传文件
+              </Button>
+              <Button
+                onClick={() => {
+                  setKind("text");
+                  setCreateOpen(true);
+                }}
+              >
+                <Plus />
+                添加文本或链接
+              </Button>
+            </div>
           ) : undefined
         }
       />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
-        <Card>
-          <CardHeader>
-            <CardTitle>项目资料</CardTitle>
-          </CardHeader>
-          <CardContent>
+      <div className="space-y-4">
+        <Card className="border-0 bg-transparent shadow-none">
+          <CardContent className="p-0">
             {!sources.data?.items.length ? (
               <Empty text="还没有项目资料。项目成员可以添加第一份会议纪要、链接或文件。" />
             ) : (
-              <div className="space-y-3">
+              <div className="grid gap-4 pt-5 lg:grid-cols-2">
                 {sources.data.items.map(item => (
                   <div
                     id={`source-${item.id}`}
                     key={item.id}
-                    className={`rounded-lg border p-4 ${focusId === item.id ? "ring-2 ring-blue-400" : ""}`}
+                    className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ${focusId === item.id ? "ring-2 ring-blue-400" : ""}`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 gap-3">
@@ -1216,160 +1260,165 @@ function Sources({
             )}
           </CardContent>
         </Card>
-        <Card id="project-source-create" className="h-fit scroll-mt-28">
-          <CardHeader>
-            <CardTitle>添加资料</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {!canEdit ? (
-              <p className="text-sm text-slate-500">
-                你可以查看摘要；原文和新增资料仅对项目成员开放。
-              </p>
-            ) : (
-              <>
-                <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
-                  {(["text", "link", "file"] as const).map(value => (
-                    <Button
-                      key={value}
-                      variant={kind === value ? "default" : "ghost"}
-                      size="sm"
-                      onClick={() => setKind(value)}
-                    >
-                      {value === "text"
-                        ? "文本"
-                        : value === "link"
-                          ? "链接"
-                          : "文件"}
-                    </Button>
-                  ))}
-                </div>
-                <Input
-                  placeholder="资料标题"
-                  value={form.title}
-                  onChange={e =>
-                    setForm(v => ({ ...v, title: e.target.value }))
-                  }
-                />
-                <Textarea
-                  placeholder="人工摘要（建议填写）"
-                  value={form.summary}
-                  onChange={e =>
-                    setForm(v => ({ ...v, summary: e.target.value }))
-                  }
-                />
-                <label className="block text-xs text-slate-500">
-                  发生时间
+        <Sheet open={createOpen} onOpenChange={setCreateOpen}>
+          <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+            <SheetHeader>
+              <SheetTitle>添加会议与项目资料</SheetTitle>
+            </SheetHeader>
+            <div className="space-y-3">
+              {!canEdit ? (
+                <p className="text-sm text-slate-500">
+                  你可以查看摘要；原文和新增资料仅对项目成员开放。
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+                    {(["text", "link", "file"] as const).map(value => (
+                      <Button
+                        key={value}
+                        variant={kind === value ? "default" : "ghost"}
+                        size="sm"
+                        onClick={() => setKind(value)}
+                      >
+                        {value === "text"
+                          ? "文本"
+                          : value === "link"
+                            ? "链接"
+                            : "文件"}
+                      </Button>
+                    ))}
+                  </div>
                   <Input
-                    type="datetime-local"
-                    className="mt-1"
-                    value={form.occurredAt}
+                    placeholder="资料标题"
+                    value={form.title}
                     onChange={e =>
-                      setForm(v => ({ ...v, occurredAt: e.target.value }))
+                      setForm(v => ({ ...v, title: e.target.value }))
                     }
                   />
-                </label>
-                {kind === "text" && (
-                  <>
-                    <select
-                      className="h-10 w-full rounded-md border bg-white px-3 text-sm"
-                      value={form.sourceType}
-                      onChange={e =>
-                        setForm(v => ({ ...v, sourceType: e.target.value }))
-                      }
-                    >
-                      <option value="meeting">会议文本</option>
-                      <option value="note">手工笔记</option>
-                      <option value="email_summary">邮件摘要</option>
-                      <option value="test_report">测试报告</option>
-                      <option value="other">其他</option>
-                    </select>
-                    <Textarea
-                      className="min-h-40"
-                      placeholder="粘贴正文"
-                      value={form.content}
-                      onChange={e =>
-                        setForm(v => ({ ...v, content: e.target.value }))
-                      }
-                    />
-                  </>
-                )}
-                {kind === "link" && (
-                  <Input
-                    placeholder="https://..."
-                    value={form.url}
+                  <Textarea
+                    placeholder="人工摘要（建议填写）"
+                    value={form.summary}
                     onChange={e =>
-                      setForm(v => ({ ...v, url: e.target.value }))
+                      setForm(v => ({ ...v, summary: e.target.value }))
                     }
                   />
-                )}{" "}
-                {kind === "file" && (
-                  <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-slate-500">
-                    <Upload />
-                    <span>
-                      {files.length
-                        ? `已选择 ${files.length} 个文件`
-                        : "选择最多20份 PDF、Office 或图片（单份≤10MB）"}
-                    </span>
-                    <input
-                      className="hidden"
-                      type="file"
-                      multiple
-                      accept=".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp"
+                  <label className="block text-xs text-slate-500">
+                    发生时间
+                    <Input
+                      type="datetime-local"
+                      className="mt-1"
+                      value={form.occurredAt}
                       onChange={e =>
-                        setFiles(Array.from(e.target.files ?? []).slice(0, 20))
+                        setForm(v => ({ ...v, occurredAt: e.target.value }))
                       }
                     />
                   </label>
-                )}
-                {error && <p className="text-sm text-red-600">{error}</p>}
-                <Button
-                  className="w-full"
-                  disabled={
-                    busy ||
-                    (!form.title.trim() && kind !== "file") ||
-                    (kind === "text" && !form.content.trim()) ||
-                    (kind === "link" && !form.url.trim()) ||
-                    (kind === "file" && !files.length)
-                  }
-                  onClick={submit}
-                >
-                  {busy ? <Loader2 className="animate-spin" /> : <Plus />}
-                  {kind === "file"
-                    ? canEdit && flags.data?.projectAiOrganizerAvailable
-                      ? "上传并让AI整理项目"
-                      : "上传文件"
-                    : "保存资料"}
-                </Button>
-                {kind === "file" &&
-                  canEdit &&
-                  flags.data?.projectAiOrganizerAvailable && (
-                    <p className="text-xs text-violet-600">
-                      批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“待确认”中审核。
+                  {kind === "text" && (
+                    <>
+                      <select
+                        className="h-10 w-full rounded-md border bg-white px-3 text-sm"
+                        value={form.sourceType}
+                        onChange={e =>
+                          setForm(v => ({ ...v, sourceType: e.target.value }))
+                        }
+                      >
+                        <option value="meeting">会议文本</option>
+                        <option value="note">手工笔记</option>
+                        <option value="email_summary">邮件摘要</option>
+                        <option value="test_report">测试报告</option>
+                        <option value="other">其他</option>
+                      </select>
+                      <Textarea
+                        className="min-h-40"
+                        placeholder="粘贴正文"
+                        value={form.content}
+                        onChange={e =>
+                          setForm(v => ({ ...v, content: e.target.value }))
+                        }
+                      />
+                    </>
+                  )}
+                  {kind === "link" && (
+                    <Input
+                      placeholder="https://..."
+                      value={form.url}
+                      onChange={e =>
+                        setForm(v => ({ ...v, url: e.target.value }))
+                      }
+                    />
+                  )}{" "}
+                  {kind === "file" && (
+                    <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-slate-500">
+                      <Upload />
+                      <span>
+                        {files.length
+                          ? `已选择 ${files.length} 个文件`
+                          : "选择最多20份 PDF、Office 或图片（单份≤10MB）"}
+                      </span>
+                      <input
+                        className="hidden"
+                        type="file"
+                        multiple
+                        accept=".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp"
+                        onChange={e =>
+                          setFiles(
+                            Array.from(e.target.files ?? []).slice(0, 20)
+                          )
+                        }
+                      />
+                    </label>
+                  )}
+                  {error && <p className="text-sm text-red-600">{error}</p>}
+                  <Button
+                    className="w-full"
+                    disabled={
+                      busy ||
+                      (!form.title.trim() && kind !== "file") ||
+                      (kind === "text" && !form.content.trim()) ||
+                      (kind === "link" && !form.url.trim()) ||
+                      (kind === "file" && !files.length)
+                    }
+                    onClick={submit}
+                  >
+                    {busy ? <Loader2 className="animate-spin" /> : <Plus />}
+                    {kind === "file"
+                      ? canEdit && flags.data?.projectAiOrganizerAvailable
+                        ? "上传并让AI整理项目"
+                        : "上传文件"
+                      : "保存资料"}
+                  </Button>
+                  {kind === "file" &&
+                    canEdit &&
+                    flags.data?.projectAiOrganizerAvailable && (
+                      <p className="text-xs text-violet-600">
+                        批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“待确认”中审核。
+                      </p>
+                    )}
+                  {(organize.error || organizeStatus.error) && (
+                    <p className="text-sm text-red-600">
+                      {organize.error?.message || organizeStatus.error?.message}
                     </p>
                   )}
-                {(organize.error || organizeStatus.error) && (
-                  <p className="text-sm text-red-600">
-                    {organize.error?.message || organizeStatus.error?.message}
+                  <p className="text-xs text-slate-400">
+                    文件用量：
+                    {((usage.data?.usedBytes ?? 0) / 1024 / 1024).toFixed(1)}MB
+                    /
+                    200MB。原文件会安全保存；启动AI整理后，系统会自动解析并生成待审核建议。
                   </p>
-                )}
-                <p className="text-xs text-slate-400">
-                  文件用量：
-                  {((usage.data?.usedBytes ?? 0) / 1024 / 1024).toFixed(1)}MB /
-                  200MB。原文件会安全保存；启动AI整理后，系统会自动解析并生成待审核建议。
-                </p>
-              </>
-            )}
-          </CardContent>
-        </Card>
+                </>
+              )}
+            </div>
+          </SheetContent>
+        </Sheet>
       </div>
-      <Dialog
+      <Sheet
         open={editingSource !== null}
         onOpenChange={open => !open && setEditingSource(null)}
       >
-        <DialogContent className="sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>编辑资料信息</DialogTitle>
-          </DialogHeader>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+          <SheetHeader>
+            <SheetTitle>编辑资料信息</SheetTitle>
+          </SheetHeader>
           {editingSource && (
             <div className="space-y-4">
               <label className="block text-sm font-medium">
@@ -1453,8 +1502,8 @@ function Sources({
               </DialogFooter>
             </div>
           )}
-        </DialogContent>
-      </Dialog>
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
@@ -1497,6 +1546,7 @@ function Facts({
     finalChoice: "",
     rationale: "",
   });
+  const [createDecisionOpen, setCreateDecisionOpen] = useState(false);
   const [editingDecision, setEditingDecision] = useState<{
     id: number;
     version: number;
@@ -1546,6 +1596,7 @@ function Facts({
         finalChoice: "",
         rationale: "",
       });
+      setCreateDecisionOpen(false);
       await refresh();
     },
   });
@@ -1590,13 +1641,7 @@ function Facts({
           description="保留决策背景、最终选择、判断依据和未采用方案，方便后续追溯。"
           action={
             canEdit ? (
-              <Button
-                onClick={() =>
-                  document
-                    .getElementById("project-decision-create")
-                    ?.scrollIntoView({ behavior: "smooth", block: "start" })
-                }
-              >
+              <Button onClick={() => setCreateDecisionOpen(true)}>
                 <Plus />
                 新增决策
               </Button>
@@ -1628,16 +1673,16 @@ function Facts({
         </div>
       )}
       {visibleTab === "requirements" ? (
-        <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
-          <Card>
-            <CardHeader>
+        <div className="space-y-4">
+          <Card className="border-0 bg-transparent shadow-none">
+            <CardHeader className="hidden">
               <CardTitle>正式需求与草稿</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-0">
               {!requirements.data?.length ? (
                 <Empty text="还没有需求。项目成员可以创建第一条需求草稿。" />
               ) : (
-                <div className="space-y-3">
+                <div className="grid gap-4 lg:grid-cols-2">
                   {requirements.data.map(item => (
                     <div
                       id={`requirement-${item.id}`}
@@ -1872,29 +1917,41 @@ function Facts({
           </Card>
         </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
-          <Card>
-            <CardHeader>
+        <div className="space-y-4">
+          <Card className="border-0 bg-transparent shadow-none">
+            <CardHeader className="hidden">
               <CardTitle>决策记录</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-0">
               {!decisions.data?.length ? (
                 <Empty text="还没有决策。记录候选方案和选择依据，才能保留“为什么”。" />
               ) : (
-                <div className="space-y-3">
+                <div className="grid gap-4 lg:grid-cols-2">
                   {decisions.data.map(item => (
                     <div
                       id={`decision-${item.id}`}
                       key={item.id}
-                      className={`rounded-lg border p-4 ${focusType === "decision" && focusId === item.id ? "ring-2 ring-amber-400" : ""}`}
+                      className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ${focusType === "decision" && focusId === item.id ? "ring-2 ring-amber-400" : ""}`}
                     >
-                      <div className="flex items-center gap-2">
-                        <strong>
-                          {item.code} · {item.title}
-                        </strong>
-                        <Badge variant="outline">
-                          {statusText[item.status] ?? item.status}
-                        </Badge>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs text-slate-400">
+                              {item.code}
+                            </span>
+                            <Badge variant="outline">
+                              {statusText[item.status] ?? item.status}
+                            </Badge>
+                          </div>
+                          <strong className="mt-2 block">{item.title}</strong>
+                        </div>
+                        <ProjectOriginBadge
+                          origin={
+                            item.confirmationNote?.includes("AI候选")
+                              ? "ai_confirmed"
+                              : "manual"
+                          }
+                        />
                       </div>
                       {item.finalChoice && (
                         <p className="mt-2 text-sm">
@@ -2070,86 +2127,88 @@ function Facts({
               )}
             </CardContent>
           </Card>
-          <Card id="project-decision-create" className="h-fit scroll-mt-28">
-            <CardHeader>
-              <CardTitle>创建决策草稿</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {!canEdit ? (
-                <p className="text-sm text-slate-500">
-                  仅项目成员可以创建草稿。
-                </p>
-              ) : (
-                <>
-                  <Input
-                    placeholder="决策标题"
-                    value={dec.title}
-                    onChange={e =>
-                      setDec(v => ({ ...v, title: e.target.value }))
-                    }
-                  />
-                  <Textarea
-                    placeholder="背景"
-                    value={dec.background}
-                    onChange={e =>
-                      setDec(v => ({ ...v, background: e.target.value }))
-                    }
-                  />
-                  <Textarea
-                    placeholder="要解决的问题"
-                    value={dec.problem}
-                    onChange={e =>
-                      setDec(v => ({ ...v, problem: e.target.value }))
-                    }
-                  />
-                  <Textarea
-                    placeholder="最终方案（确认前必填）"
-                    value={dec.finalChoice}
-                    onChange={e =>
-                      setDec(v => ({ ...v, finalChoice: e.target.value }))
-                    }
-                  />
-                  <Textarea
-                    placeholder="决策依据（确认前必填）"
-                    value={dec.rationale}
-                    onChange={e =>
-                      setDec(v => ({ ...v, rationale: e.target.value }))
-                    }
-                  />
-                  <Button
-                    className="w-full"
-                    disabled={!dec.title.trim() || createDec.isPending}
-                    onClick={() =>
-                      run(() =>
-                        createDec.mutateAsync({
-                          projectId,
-                          expectedProjectVersion: projectVersion,
-                          title: dec.title,
-                          background: dec.background || null,
-                          problem: dec.problem || null,
-                          finalChoice: dec.finalChoice || null,
-                          rationale: dec.rationale || null,
-                        })
-                      )
-                    }
-                  >
-                    <Plus />
-                    创建草稿
-                  </Button>
-                </>
-              )}
-            </CardContent>
-          </Card>
+          <Sheet open={createDecisionOpen} onOpenChange={setCreateDecisionOpen}>
+            <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+              <SheetHeader>
+                <SheetTitle>创建决策草稿</SheetTitle>
+              </SheetHeader>
+              <div className="space-y-3">
+                {!canEdit ? (
+                  <p className="text-sm text-slate-500">
+                    仅项目成员可以创建草稿。
+                  </p>
+                ) : (
+                  <>
+                    <Input
+                      placeholder="决策标题"
+                      value={dec.title}
+                      onChange={e =>
+                        setDec(v => ({ ...v, title: e.target.value }))
+                      }
+                    />
+                    <Textarea
+                      placeholder="背景"
+                      value={dec.background}
+                      onChange={e =>
+                        setDec(v => ({ ...v, background: e.target.value }))
+                      }
+                    />
+                    <Textarea
+                      placeholder="要解决的问题"
+                      value={dec.problem}
+                      onChange={e =>
+                        setDec(v => ({ ...v, problem: e.target.value }))
+                      }
+                    />
+                    <Textarea
+                      placeholder="最终方案（确认前必填）"
+                      value={dec.finalChoice}
+                      onChange={e =>
+                        setDec(v => ({ ...v, finalChoice: e.target.value }))
+                      }
+                    />
+                    <Textarea
+                      placeholder="决策依据（确认前必填）"
+                      value={dec.rationale}
+                      onChange={e =>
+                        setDec(v => ({ ...v, rationale: e.target.value }))
+                      }
+                    />
+                    <Button
+                      className="w-full"
+                      disabled={!dec.title.trim() || createDec.isPending}
+                      onClick={() =>
+                        run(() =>
+                          createDec.mutateAsync({
+                            projectId,
+                            expectedProjectVersion: projectVersion,
+                            title: dec.title,
+                            background: dec.background || null,
+                            problem: dec.problem || null,
+                            finalChoice: dec.finalChoice || null,
+                            rationale: dec.rationale || null,
+                          })
+                        )
+                      }
+                    >
+                      <Plus />
+                      创建草稿
+                    </Button>
+                  </>
+                )}
+              </div>
+            </SheetContent>
+          </Sheet>
         </div>
       )}
-      <Dialog
+      <Sheet
         open={editingDecision !== null}
         onOpenChange={open => !open && setEditingDecision(null)}
       >
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>编辑决策草稿</DialogTitle>
-          </DialogHeader>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+          <SheetHeader>
+            <SheetTitle>编辑决策草稿</SheetTitle>
+          </SheetHeader>
           {editingDecision && (
             <div className="space-y-4">
               <label className="block text-sm font-medium">
@@ -2258,8 +2317,8 @@ function Facts({
               </DialogFooter>
             </div>
           )}
-        </DialogContent>
-      </Dialog>
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

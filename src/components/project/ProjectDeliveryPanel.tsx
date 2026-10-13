@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
+  ArrowLeft,
   AlertTriangle,
+  BadgeCheck,
   Box,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   CloudUpload,
   FileCode2,
@@ -17,7 +20,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
 import {
   Sheet,
   SheetContent,
@@ -151,10 +153,6 @@ export function ProjectDeliveryPanel({
   const addDeployment = trpc.delivery.addDeployment.useMutation();
   const changeStatus = trpc.delivery.changeStatus.useMutation();
 
-  useEffect(() => {
-    if (!selectedId && versions.data?.[0]) setSelectedId(versions.data[0].id);
-  }, [selectedId, versions.data]);
-
   const selected = detail.data;
   const readiness = useMemo(() => {
     if (!selected) return { value: 0, missing: [] as string[] };
@@ -191,10 +189,14 @@ export function ProjectDeliveryPanel({
       total: items.length,
       accepted: items.filter(item => item.status === "accepted").length,
       incomplete: items.filter(item => item.warnings.length > 0).length,
-      failedTests:
-        selected?.tests.reduce((sum, item) => sum + item.failedCount, 0) ?? 0,
+      failedTests: items.reduce(
+        (total, version) =>
+          total +
+          version.tests.reduce((sum, item) => sum + item.failedCount, 0),
+        0
+      ),
     };
-  }, [selected, versions.data]);
+  }, [versions.data]);
 
   const refresh = async () => {
     await Promise.all([
@@ -405,49 +407,55 @@ export function ProjectDeliveryPanel({
 
   return (
     <div className="space-y-5">
-      <ProjectPageHeader
-        title="交付版本"
-        description="按版本整理需求、交付物、测试、部署和客户验收，缺少的信息会明确提示。"
-        action={
-          canEdit ? (
-            <Button onClick={openCreate}>
-              <Plus />
-              创建交付版本
-            </Button>
-          ) : undefined
-        }
-      />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <ProjectMiniMetric
-          label="交付版本"
-          value={`${deliveryStats.total}个`}
-        />
-        <ProjectMiniMetric
-          label="客户已验收"
-          value={
-            deliveryStats.accepted ? `${deliveryStats.accepted}个` : "暂无"
-          }
-        />
-        <ProjectMiniMetric
-          label="当前版本失败测试"
-          value={
-            deliveryStats.failedTests
-              ? `${deliveryStats.failedTests}项`
-              : "暂无"
-          }
-          warn={deliveryStats.failedTests > 0}
-        />
-        <ProjectMiniMetric
-          label="待补完整信息"
-          value={
-            deliveryStats.incomplete
-              ? `${deliveryStats.incomplete}个版本`
-              : "暂无"
-          }
-          warn={deliveryStats.incomplete > 0}
-        />
-      </div>
-      {githubEnabled && (
+      {!selectedId && (
+        <>
+          <ProjectPageHeader
+            title="交付版本"
+            description="把需求、Demo、代码、测试、部署和客户反馈围绕版本组织起来。AI可以生成草稿，项目成员仍可继续补充。"
+            action={
+              canEdit ? (
+                <Button onClick={openCreate}>
+                  <Plus />
+                  创建交付版本
+                </Button>
+              ) : undefined
+            }
+          />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <ProjectMiniMetric
+              icon={Box}
+              tone="red"
+              label="交付版本"
+              value={deliveryStats.total}
+              detail="包含历史版本"
+            />
+            <ProjectMiniMetric
+              icon={BadgeCheck}
+              tone="green"
+              label="客户已验收"
+              value={deliveryStats.accepted}
+              detail="已完成交付闭环"
+            />
+            <ProjectMiniMetric
+              icon={TestTube2}
+              tone="amber"
+              label="测试失败项"
+              value={deliveryStats.failedTests}
+              detail="阻塞版本验收"
+              warn={deliveryStats.failedTests > 0}
+            />
+            <ProjectMiniMetric
+              icon={AlertTriangle}
+              tone="violet"
+              label="待补完整信息"
+              value={deliveryStats.incomplete}
+              detail="缺资料或存在问题"
+              warn={deliveryStats.incomplete > 0}
+            />
+          </div>
+        </>
+      )}
+      {!selectedId && githubEnabled && (
         <ProjectGithubPanel
           projectId={projectId}
           projectVersion={projectVersion}
@@ -477,38 +485,95 @@ export function ProjectDeliveryPanel({
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
-          <div className="space-y-2">
+        <div className="space-y-5">
+          <div className={selectedId ? "hidden" : "space-y-4"}>
             {versions.data.map(item => (
               <button
                 key={item.id}
                 onClick={() => setSelectedId(item.id)}
-                className={`w-full rounded-xl border p-4 text-left transition ${selectedId === item.id ? "border-red-300 bg-red-50 shadow-sm" : "border-slate-200 bg-white hover:border-slate-300"}`}
+                className="group grid w-full gap-5 rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md lg:grid-cols-[1fr_170px_170px_44px]"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <strong>{item.versionNo}</strong>
-                  <Badge
-                    variant="outline"
-                    className={
-                      (STATUS[item.status] ?? { className: "" }).className
-                    }
-                  >
-                    {(STATUS[item.status] ?? { label: item.status }).label}
-                  </Badge>
-                </div>
-                <p className="mt-1 font-medium text-slate-900">{item.name}</p>
-                <p className="mt-2 line-clamp-2 text-xs text-slate-500">
-                  {item.scope}
-                </p>
-                {item.warnings.length > 0 && (
-                  <p className="mt-2 text-xs text-amber-700">
-                    {item.warnings.length}项待补充
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-lg font-black text-slate-900">
+                      {item.versionNo}
+                    </span>
+                    <span className="font-semibold text-slate-800">
+                      {item.name}
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className={
+                        (STATUS[item.status] ?? { className: "" }).className
+                      }
+                    >
+                      {(STATUS[item.status] ?? { label: item.status }).label}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 line-clamp-2 text-sm leading-6 text-slate-500">
+                    {item.scope}
                   </p>
-                )}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {item.requirementLinks.slice(0, 4).map(link => (
+                      <span
+                        key={link.requirementId}
+                        className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] text-slate-600"
+                      >
+                        REQ-{String(link.requirementId).padStart(3, "0")}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">测试结果</p>
+                  <p className="mt-2 text-sm font-semibold text-slate-800">
+                    {item.tests.reduce(
+                      (sum, test) => sum + test.passedCount,
+                      0
+                    ) > 0
+                      ? `${item.tests.reduce((sum, test) => sum + test.passedCount, 0)}项通过`
+                      : "暂无测试"}
+                  </p>
+                  <p
+                    className={`mt-1 text-xs ${item.tests.some(test => test.failedCount > 0) ? "text-red-600" : "text-slate-400"}`}
+                  >
+                    {item.tests.some(test => test.failedCount > 0)
+                      ? `${item.tests.reduce((sum, test) => sum + test.failedCount, 0)}项失败`
+                      : "无失败项"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">完整度检查</p>
+                  {item.warnings.length ? (
+                    <>
+                      <p className="mt-2 text-sm font-medium text-amber-700">
+                        {item.warnings.length}项待补充
+                      </p>
+                      <p className="mt-1 line-clamp-1 text-xs text-slate-400">
+                        {item.warnings[0]}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="mt-2 flex items-center gap-1.5 text-sm font-medium text-emerald-700">
+                      <CheckCircle2 className="h-4 w-4" />
+                      资料完整
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center justify-end">
+                  <ChevronRight className="h-5 w-5 text-slate-300 transition group-hover:translate-x-1 group-hover:text-red-500" />
+                </div>
               </button>
             ))}
           </div>
-          <div>
+          <div className={selectedId ? "space-y-4" : "hidden"}>
+            <button
+              onClick={() => setSelectedId(null)}
+              className="flex items-center gap-2 text-sm text-slate-500 hover:text-slate-900"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              返回交付版本
+            </button>
             {detail.isLoading || !selected ? (
               <Card>
                 <CardContent className="py-20 text-center text-sm text-slate-400">
@@ -517,12 +582,12 @@ export function ProjectDeliveryPanel({
               </Card>
             ) : (
               <div className="space-y-4">
-                <Card className="border-slate-200">
-                  <CardHeader>
+                <Card className="overflow-hidden rounded-2xl border-slate-200 shadow-sm">
+                  <CardHeader className="bg-slate-950 px-6 py-6 text-white">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <div className="flex items-center gap-2">
-                          <CardTitle>
+                          <CardTitle className="text-2xl font-black text-white">
                             {selected.versionNo} · {selected.name}
                           </CardTitle>
                           <Badge
@@ -541,7 +606,7 @@ export function ProjectDeliveryPanel({
                             }
                           </Badge>
                         </div>
-                        <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                        <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm leading-6 text-slate-300">
                           {selected.scope}
                         </p>
                       </div>
@@ -549,24 +614,47 @@ export function ProjectDeliveryPanel({
                         !["accepted", "deprecated"].includes(
                           selected.status
                         ) && (
-                          <Button variant="outline" onClick={openEdit}>
+                          <Button
+                            variant="outline"
+                            className="border-slate-700 bg-slate-900 text-white hover:bg-slate-800 hover:text-white"
+                            onClick={openEdit}
+                          >
                             编辑版本
                           </Button>
                         )}
                     </div>
                   </CardHeader>
-                  <CardContent>
-                    <div className="flex items-center gap-3">
-                      <Progress
-                        value={readiness.value}
-                        className="h-2 flex-1"
+                  <CardContent className="p-0">
+                    <div className="grid divide-y divide-slate-100 md:grid-cols-4 md:divide-x md:divide-y-0">
+                      <DeliveryDetailMetric
+                        label="负责人"
+                        value={
+                          members.find(
+                            member => member.userId === selected.ownerUserId
+                          )?.displayName ||
+                          members.find(
+                            member => member.userId === selected.ownerUserId
+                          )?.username ||
+                          "待分配"
+                        }
                       />
-                      <span className="text-sm font-semibold">
-                        完整度 {readiness.value}%
-                      </span>
+                      <DeliveryDetailMetric
+                        label="计划发布日期"
+                        value={selected.plannedReleaseDate || "尚未填写"}
+                      />
+                      <DeliveryDetailMetric
+                        label="部署环境"
+                        value={
+                          selected.deployments[0]?.environmentName || "尚未配置"
+                        }
+                      />
+                      <DeliveryDetailMetric
+                        label="交付完整度"
+                        value={`${readiness.value}%`}
+                      />
                     </div>
                     {readiness.missing.length > 0 && (
-                      <div className="mt-3 flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-2 border-t border-slate-100 p-4">
                         {readiness.missing.map(item => (
                           <Badge
                             key={item}
@@ -1451,15 +1539,15 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <Card>
+    <Card className="rounded-2xl border-slate-200 shadow-sm">
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
-            <Icon className="h-4 w-4" />
+            <Icon className="h-5 w-5 text-slate-500" />
             {title}
           </CardTitle>
           {action && (
-            <Button size="sm" variant="ghost" onClick={action}>
+            <Button size="sm" variant="outline" onClick={action}>
               <Plus className="h-4 w-4" />
               {actionText}
             </Button>
@@ -1468,6 +1556,22 @@ function Section({
       </CardHeader>
       <CardContent>{children}</CardContent>
     </Card>
+  );
+}
+function DeliveryDetailMetric({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="p-4">
+      <p className="text-xs text-slate-400">{label}</p>
+      <p className="mt-1 truncate text-sm font-semibold text-slate-800">
+        {value}
+      </p>
+    </div>
   );
 }
 function Empty({ text }: { text: string }) {
