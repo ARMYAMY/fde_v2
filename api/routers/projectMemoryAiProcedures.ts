@@ -1,12 +1,18 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   backgroundJobs,
+  decisions,
   projectAiCandidates,
   projectAiRuns,
+  projectPlanItems,
+  projectRisks,
+  projectStakeholders,
   projectSummaries,
+  projects,
+  requirements,
   sourceDocumentExtractions,
   sourceDocuments,
   users,
@@ -21,6 +27,7 @@ import {
 } from "../services/backgroundJobs";
 import {
   assertProjectDocumentParseEnabled,
+  assertProjectAiOrganizerEnabled,
   assertProjectMemoryAiEnabled,
   assertProjectMemorySearchEnabled,
 } from "../services/featureFlags";
@@ -29,6 +36,7 @@ import {
   candidateReviewPayload,
   acceptProjectCandidate,
   acceptProjectCandidatesBatch,
+  commitProjectReviewBatch,
   attachProjectCandidateEvidence,
   quoteExists,
   PARSER_VERSION,
@@ -53,9 +61,12 @@ function assertAiAudience(user: { role: string }) {
 }
 
 const candidateTypes = [
+  "project_profile",
   "requirement",
   "decision",
   "action_item",
+  "plan_phase",
+  "progress_update",
   "risk",
   "stakeholder",
 ] as const;
@@ -199,7 +210,151 @@ export const projectMemoryAiProcedures = {
           code: "CONFLICT",
           message: "该解析结果无需确认或状态已变化",
         });
+      const waitingRuns = await database()
+        .select()
+        .from(projectAiRuns)
+        .where(
+          and(
+            eq(projectAiRuns.projectId, rows[0].source.projectId),
+            eq(projectAiRuns.status, "waiting_review")
+          )
+        );
+      for (const run of waitingRuns) {
+        if (!run.sourceScopeJson.includes(rows[0].source.id)) continue;
+        await database()
+          .update(projectAiRuns)
+          .set({ status: "parsing", updatedAt: new Date() })
+          .where(eq(projectAiRuns.id, run.id));
+        const job = await enqueueBackgroundJob({
+          jobType: "project_organize",
+          businessKey: `project-organize:${run.id}:${PROJECT_AI_PROMPT_VERSION}:resume:${input.extractionId}`,
+          payload: { aiRunId: run.id },
+          createdBy: ctx.user.id,
+          maxAttempts: 3,
+        });
+        if (job.status === "failed") await retryFailedJob(job.id);
+      }
       return { ok: true };
+    }),
+
+  requestProjectOrganize: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        sourceDocumentIds: z.array(z.number().int().positive()).min(1).max(20),
+        expectedMemoryRevision: z.number().int().nonnegative(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectDocumentParseEnabled();
+      assertProjectMemoryAiEnabled();
+      assertProjectAiOrganizerEnabled();
+      assertAiAudience(ctx.user);
+      const access = await requireProjectAccess(
+        projectActor(ctx.user),
+        input.projectId,
+        "manage"
+      );
+      if (access.project.memoryRevision !== input.expectedMemoryRevision)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "项目内容已更新，请刷新后重新发起整理",
+        });
+      const sourceIds = [...new Set(input.sourceDocumentIds)].sort(
+        (a, b) => a - b
+      );
+      const sources = await database()
+        .select()
+        .from(sourceDocuments)
+        .where(
+          and(
+            eq(sourceDocuments.projectId, input.projectId),
+            inArray(sourceDocuments.id, sourceIds),
+            sql`${sourceDocuments.archivedAt} IS NULL`
+          )
+        );
+      if (sources.length !== sourceIds.length)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "部分资料不存在或不属于当前项目",
+        });
+      const unsupported = sources.find(
+        source =>
+          source.externalUrl && !source.contentText && !source.storageKey
+      );
+      if (unsupported)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `资料《${unsupported.title}》是外部链接，请先粘贴正文或上传文件`,
+        });
+      const inputHash = createHash("sha256")
+        .update(
+          `${input.expectedMemoryRevision}|${sources
+            .sort((a, b) => a.id - b.id)
+            .map(
+              source =>
+                `${source.id}:${source.version}:${source.fileSha256 ?? "text"}`
+            )
+            .join("|")}`
+        )
+        .digest("hex");
+      const inserted = await database()
+        .insert(projectAiRuns)
+        .values({
+          projectId: input.projectId,
+          status: "parsing",
+          sourceScopeJson: sourceIds,
+          model: LLM_CONFIG.model,
+          promptVersion: PROJECT_AI_PROMPT_VERSION,
+          inputHash,
+          baseMemoryRevision: input.expectedMemoryRevision,
+          createdBy: ctx.user.id,
+        })
+        .onConflictDoNothing()
+        .run();
+      const run = await database()
+        .select()
+        .from(projectAiRuns)
+        .where(
+          and(
+            eq(projectAiRuns.projectId, input.projectId),
+            eq(projectAiRuns.inputHash, inputHash),
+            eq(projectAiRuns.promptVersion, PROJECT_AI_PROMPT_VERSION)
+          )
+        )
+        .limit(1)
+        .then(rows => rows[0]);
+      if (!run)
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "无法创建AI整理批次",
+        });
+      if (
+        inserted.changes === 0 &&
+        ["done", "pending", "running", "parsing", "waiting_review"].includes(
+          run.status
+        )
+      )
+        return run;
+      if (run.status === "failed")
+        await database()
+          .update(projectAiRuns)
+          .set({
+            status: "parsing",
+            errorMessage: null,
+            completedAt: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(projectAiRuns.id, run.id));
+      const job = await enqueueBackgroundJob({
+        jobType: "project_organize",
+        businessKey: `project-organize:${run.id}:${PROJECT_AI_PROMPT_VERSION}`,
+        payload: { aiRunId: run.id },
+        createdBy: ctx.user.id,
+        maxAttempts: 3,
+      });
+      if (job.status === "failed") await retryFailedJob(job.id);
+      return { ...run, status: "parsing" as const };
     }),
 
   requestAiAnalysis: protectedQuery
@@ -212,7 +367,7 @@ export const projectMemoryAiProcedures = {
     .mutation(async ({ input, ctx }) => {
       assertProjectMemoryAiEnabled();
       assertAiAudience(ctx.user);
-      await requireProjectAccess(
+      const access = await requireProjectAccess(
         projectActor(ctx.user),
         input.projectId,
         "manage"
@@ -268,6 +423,7 @@ export const projectMemoryAiProcedures = {
           model: LLM_CONFIG.model,
           promptVersion: PROJECT_AI_PROMPT_VERSION,
           inputHash,
+          baseMemoryRevision: access.project.memoryRevision,
           createdBy: ctx.user.id,
         })
         .onConflictDoNothing();
@@ -310,43 +466,58 @@ export const projectMemoryAiProcedures = {
   aiRunStatus: protectedQuery
     .input(z.object({ aiRunId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
-      const rows = await database()
-        .select({
-          run: projectAiRuns,
-          jobStatus: backgroundJobs.status,
-          progress: backgroundJobs.progress,
-          step: backgroundJobs.step,
-        })
+      const run = await database()
+        .select()
         .from(projectAiRuns)
-        .leftJoin(
-          backgroundJobs,
-          sql`${backgroundJobs.businessKey} = ${`project-candidates:`} || ${projectAiRuns.id} || ${`:${PROJECT_AI_PROMPT_VERSION}`}`
-        )
         .where(eq(projectAiRuns.id, input.aiRunId))
-        .limit(1);
-      if (!rows[0])
+        .limit(1)
+        .then(rows => rows[0]);
+      if (!run)
         throw new TRPCError({ code: "NOT_FOUND", message: "AI分析任务不存在" });
       await requireProjectAccess(
         projectActor(ctx.user),
-        rows[0].run.projectId,
+        run.projectId,
         "manage"
       );
-      return rows[0];
+      const jobs = await database()
+        .select()
+        .from(backgroundJobs)
+        .where(
+          or(
+            like(
+              backgroundJobs.businessKey,
+              `project-organize:${run.id}:${PROJECT_AI_PROMPT_VERSION}%`
+            ),
+            eq(
+              backgroundJobs.businessKey,
+              `project-candidates:${run.id}:${PROJECT_AI_PROMPT_VERSION}`
+            )
+          )
+        )
+        .orderBy(desc(backgroundJobs.id));
+      const job = jobs[0];
+      return {
+        run,
+        jobStatus: job?.status ?? null,
+        progress: job?.progress ?? (run.status === "done" ? 100 : 0),
+        step: job?.step ?? run.status,
+        stale:
+          run.baseMemoryRevision !==
+          (
+            await requireProjectAccess(
+              projectActor(ctx.user),
+              run.projectId,
+              "manage"
+            )
+          ).project.memoryRevision,
+      };
     }),
 
   aiInbox: protectedQuery
     .input(
       z.object({
         projectId: z.number().int().positive(),
-        type: z
-          .enum([
-            "requirement",
-            "decision",
-            "action_item",
-            "risk",
-            "stakeholder",
-          ])
-          .optional(),
+        type: z.enum(candidateTypes).optional(),
         status: z.enum(["pending", "accepted", "rejected"]).default("pending"),
       })
     )
@@ -421,6 +592,95 @@ export const projectMemoryAiProcedures = {
         .from(projectAiCandidates)
         .where(and(...baseFilters))
         .groupBy(projectAiCandidates.candidateType);
+      const targetIds = rows
+        .map(row => row.candidate.targetEntityId)
+        .filter((id): id is number => Boolean(id));
+      const [
+        projectRows,
+        requirementRows,
+        decisionRows,
+        planRows,
+        riskRows,
+        stakeholderRows,
+      ] = await Promise.all([
+        database()
+          .select()
+          .from(projects)
+          .where(eq(projects.id, input.projectId)),
+        targetIds.length
+          ? database()
+              .select()
+              .from(requirements)
+              .where(
+                and(
+                  eq(requirements.projectId, input.projectId),
+                  inArray(requirements.id, targetIds)
+                )
+              )
+          : [],
+        targetIds.length
+          ? database()
+              .select()
+              .from(decisions)
+              .where(
+                and(
+                  eq(decisions.projectId, input.projectId),
+                  inArray(decisions.id, targetIds)
+                )
+              )
+          : [],
+        targetIds.length
+          ? database()
+              .select()
+              .from(projectPlanItems)
+              .where(
+                and(
+                  eq(projectPlanItems.projectId, input.projectId),
+                  inArray(projectPlanItems.id, targetIds)
+                )
+              )
+          : [],
+        targetIds.length
+          ? database()
+              .select()
+              .from(projectRisks)
+              .where(
+                and(
+                  eq(projectRisks.projectId, input.projectId),
+                  inArray(projectRisks.id, targetIds)
+                )
+              )
+          : [],
+        targetIds.length
+          ? database()
+              .select()
+              .from(projectStakeholders)
+              .where(
+                and(
+                  eq(projectStakeholders.projectId, input.projectId),
+                  inArray(projectStakeholders.id, targetIds)
+                )
+              )
+          : [],
+      ]);
+      const currentTargets = new Map<string, Record<string, unknown>>();
+      if (projectRows[0])
+        currentTargets.set(
+          `project_profile:${projectRows[0].id}`,
+          projectRows[0]
+        );
+      for (const row of requirementRows)
+        currentTargets.set(`requirement:${row.id}`, row);
+      for (const row of decisionRows)
+        currentTargets.set(`decision:${row.id}`, row);
+      for (const row of planRows)
+        currentTargets.set(
+          `${row.itemType === "phase" ? "plan_phase" : "action_item"}:${row.id}`,
+          row
+        );
+      for (const row of riskRows) currentTargets.set(`risk:${row.id}`, row);
+      for (const row of stakeholderRows)
+        currentTargets.set(`stakeholder:${row.id}`, row);
       const counts = Object.fromEntries(
         candidateTypes.map(type => [type, 0])
       ) as Record<(typeof candidateTypes)[number], number>;
@@ -440,6 +700,12 @@ export const projectMemoryAiProcedures = {
           evidenceLocatorJson: undefined,
           reviewerName: extra.reviewerName ?? extra.reviewerUsername ?? null,
           sourceTitle: extra.sourceTitle,
+          currentValue:
+            candidate.targetEntityId != null
+              ? (currentTargets.get(
+                  `${candidate.candidateType}:${candidate.targetEntityId}`
+                ) ?? null)
+              : null,
         })),
         counts,
         total: Object.values(counts).reduce((sum, value) => sum + value, 0),
@@ -618,6 +884,174 @@ export const projectMemoryAiProcedures = {
       }
     }),
 
+  commitAiReviewBatch: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        aiRunId: z.number().int().positive(),
+        expectedMemoryRevision: z.number().int().nonnegative(),
+        items: z
+          .array(
+            z.object({
+              candidateId: z.number().int().positive(),
+              expectedVersion: z.number().int().nonnegative(),
+              editedPayload: z.unknown().optional(),
+              targetMode: z.enum(["draft", "confirm"]).optional(),
+              phaseId: z.number().int().positive().optional(),
+              ownerUserId: z.number().int().positive().nullable().optional(),
+            })
+          )
+          .min(1)
+          .max(100),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectMemoryAiEnabled();
+      assertProjectAiOrganizerEnabled();
+      assertAiAudience(ctx.user);
+      if (
+        new Set(input.items.map(item => item.candidateId)).size !==
+        input.items.length
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "选择项中存在重复候选",
+        });
+      const access = await requireProjectAccess(
+        projectActor(ctx.user),
+        input.projectId,
+        "manage"
+      );
+      if (access.project.memoryRevision !== input.expectedMemoryRevision)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "项目在分析后已发生变化，请重新分析或逐条合并",
+        });
+      const run = await database()
+        .select()
+        .from(projectAiRuns)
+        .where(
+          and(
+            eq(projectAiRuns.id, input.aiRunId),
+            eq(projectAiRuns.projectId, input.projectId)
+          )
+        )
+        .limit(1)
+        .then(rows => rows[0]);
+      if (!run || run.status !== "done")
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "AI分析尚未完成",
+        });
+      if (run.baseMemoryRevision !== input.expectedMemoryRevision)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "该批建议基于旧版本项目生成，请重新分析",
+        });
+      const members = await listProjectMembers(input.projectId);
+      const memberIds = new Set(members.map(member => member.userId));
+      const rows = await database()
+        .select()
+        .from(projectAiCandidates)
+        .where(
+          and(
+            eq(projectAiCandidates.projectId, input.projectId),
+            eq(projectAiCandidates.aiRunId, input.aiRunId),
+            inArray(
+              projectAiCandidates.id,
+              input.items.map(item => item.candidateId)
+            )
+          )
+        );
+      const byId = new Map(rows.map(row => [row.id, row]));
+      const parsedItems = [];
+      for (const requested of input.items) {
+        const candidate = byId.get(requested.candidateId);
+        if (!candidate)
+          throw new TRPCError({ code: "NOT_FOUND", message: "部分候选不存在" });
+        if (
+          candidate.status !== "pending" ||
+          candidate.version !== requested.expectedVersion
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "部分候选已被其他人处理",
+          });
+        if (
+          candidate.duplicateOfId ||
+          ["conflict", "possible_duplicate"].includes(candidate.operationType)
+        )
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "冲突或可能重复的建议必须逐条处理",
+          });
+        if (requested.ownerUserId && !memberIds.has(requested.ownerUserId))
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "负责人必须是当前项目成员",
+          });
+        const parsed = ProjectAiCandidateSchema.safeParse({
+          ...candidate.payloadJson,
+          ...(requested.editedPayload &&
+          typeof requested.editedPayload === "object"
+            ? requested.editedPayload
+            : {}),
+          sourceDocumentId: candidate.sourceDocumentId,
+          evidenceQuote: candidate.evidenceQuote,
+          evidenceLocator: candidate.evidenceLocatorJson,
+        });
+        if (!parsed.success || parsed.data.type !== candidate.candidateType)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "部分建议内容不符合数据规则",
+          });
+        const evidence = await database()
+          .select({ content: sourceDocumentExtractions.contentText })
+          .from(sourceDocumentExtractions)
+          .where(
+            and(
+              eq(
+                sourceDocumentExtractions.sourceDocumentId,
+                candidate.sourceDocumentId
+              ),
+              inArray(sourceDocumentExtractions.status, ["ready", "confirmed"])
+            )
+          )
+          .orderBy(desc(sourceDocumentExtractions.version))
+          .limit(1)
+          .then(values => values[0]);
+        if (
+          !evidence?.content ||
+          !quoteExists(evidence.content, candidate.evidenceQuote)
+        )
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "部分建议已无法定位原文证据",
+          });
+        parsedItems.push({
+          candidate,
+          payload: parsed.data,
+          targetMode: requested.targetMode,
+          phaseId: requested.phaseId,
+          ownerUserId: requested.ownerUserId,
+        });
+      }
+      try {
+        return commitProjectReviewBatch({
+          project: access.project,
+          actorId: ctx.user.id,
+          aiRunId: input.aiRunId,
+          items: parsedItems,
+        });
+      } catch (error) {
+        throw new TRPCError({
+          code: String(error).includes("其他人") ? "CONFLICT" : "BAD_REQUEST",
+          message:
+            error instanceof Error ? error.message : "确认并写入项目失败",
+        });
+      }
+    }),
+
   acceptAiCandidate: protectedQuery
     .input(
       z.object({
@@ -709,7 +1143,15 @@ export const projectMemoryAiProcedures = {
           message: "修改后的候选无法在解析正文中定位原文证据",
         });
       const entityType =
-        parsed.data.type === "action_item" ? "project_task" : parsed.data.type;
+        parsed.data.type === "project_profile"
+          ? "project"
+          : parsed.data.type === "action_item"
+            ? "project_task"
+            : parsed.data.type === "plan_phase"
+              ? "project_phase"
+              : parsed.data.type === "progress_update"
+                ? "project_progress"
+                : parsed.data.type;
       try {
         return input.existingEntityId
           ? attachProjectCandidateEvidence({

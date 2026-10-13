@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   Activity,
+  Bot,
   ChevronDown,
   ChevronUp,
   Download,
@@ -19,11 +20,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { SourceAiControls } from "./SourceAiControls";
 
 type Props = {
   projectId: number;
   projectVersion: number;
+  memoryRevision?: number;
   canEdit: boolean;
   canManage: boolean;
   mode: "timeline" | "facts" | "sources";
@@ -70,39 +80,137 @@ const eventTypeText: Record<string, string> = {
   mixed: "综合进展",
 };
 
-function Timeline({ projectId, timelineDigestEnabled }: Props) {
+function Timeline({
+  projectId,
+  projectVersion,
+  canEdit,
+  timelineDigestEnabled,
+  onChanged,
+}: Props) {
   const navigate = useNavigate();
+  const utils = trpc.useUtils();
   const [view, setView] = useState<"progress" | "audit">(
-    timelineDigestEnabled ? "progress" : "audit",
+    timelineDigestEnabled ? "progress" : "audit"
   );
+  const visibleView = timelineDigestEnabled ? view : "audit";
   const [filter, setFilter] = useState("key");
   const [auditType, setAuditType] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    if (!timelineDigestEnabled) setView("audit");
-  }, [timelineDigestEnabled]);
-  const categories = ["source", "requirement", "decision", "project_state"].includes(filter)
+  const [progressEditorOpen, setProgressEditorOpen] = useState(false);
+  const [editingProgress, setEditingProgress] = useState<{
+    id: number;
+    version: number;
+  } | null>(null);
+  const [progressForm, setProgressForm] = useState({
+    title: "",
+    completedItems: "",
+    inProgressItems: "",
+    blockers: "",
+    nextSteps: "",
+    occurredAt: toLocalInput(),
+  });
+  const categories = [
+    "source",
+    "requirement",
+    "decision",
+    "project_state",
+  ].includes(filter)
     ? [filter as "source" | "requirement" | "decision" | "project_state"]
     : undefined;
   const progress = trpc.projectMemory.progressTimeline.useQuery(
     { projectId, categories, limit: 50 },
-    { enabled: Boolean(timelineDigestEnabled && view === "progress"), retry: false },
+    {
+      enabled: Boolean(timelineDigestEnabled && visibleView === "progress"),
+      retry: false,
+    }
   );
   const timeline = trpc.projectMemory.timeline.useQuery(
     { projectId, eventTypes: auditType ? [auditType] : undefined, limit: 100 },
-    { enabled: view === "audit", retry: false },
+    { enabled: visibleView === "audit", retry: false }
   );
+  const progressUpdates = trpc.projectMemory.listProgressUpdates.useQuery(
+    { projectId },
+    { retry: false }
+  );
+  const createProgress = trpc.projectMemory.createProgressUpdate.useMutation({
+    onSuccess: async () => {
+      setProgressEditorOpen(false);
+      setProgressForm({
+        title: "",
+        completedItems: "",
+        inProgressItems: "",
+        blockers: "",
+        nextSteps: "",
+        occurredAt: toLocalInput(),
+      });
+      await Promise.all([
+        utils.projectMemory.listProgressUpdates.invalidate({ projectId }),
+        utils.projectMemory.progressTimeline.invalidate(),
+        utils.projectMemory.timeline.invalidate(),
+        onChanged(),
+      ]);
+    },
+  });
+  const updateProgress = trpc.projectMemory.updateProgressUpdate.useMutation({
+    onSuccess: async () => {
+      setProgressEditorOpen(false);
+      setEditingProgress(null);
+      await Promise.all([
+        utils.projectMemory.listProgressUpdates.invalidate({ projectId }),
+        utils.projectMemory.progressTimeline.invalidate(),
+        utils.projectMemory.timeline.invalidate(),
+        onChanged(),
+      ]);
+    },
+  });
+  const openProgressEditor = (item?: (typeof progressUpdates.data)[number]) => {
+    if (item) {
+      const occurredAt = new Date(item.occurredAt);
+      occurredAt.setMinutes(
+        occurredAt.getMinutes() - occurredAt.getTimezoneOffset()
+      );
+      setEditingProgress({ id: item.id, version: item.version });
+      setProgressForm({
+        title: item.title,
+        completedItems: item.completedItems ?? "",
+        inProgressItems: item.inProgressItems ?? "",
+        blockers: item.blockers ?? "",
+        nextSteps: item.nextSteps ?? "",
+        occurredAt: occurredAt.toISOString().slice(0, 16),
+      });
+    } else {
+      setEditingProgress(null);
+      setProgressForm({
+        title: "",
+        completedItems: "",
+        inProgressItems: "",
+        blockers: "",
+        nextSteps: "",
+        occurredAt: toLocalInput(),
+      });
+    }
+    setProgressEditorOpen(true);
+  };
   const progressItems = (progress.data?.items ?? []).filter(item =>
-    filter === "key" ? !item.detailOnly : true,
+    filter === "key" ? !item.detailOnly : true
   );
-  const auditGroups = useMemo(() => groupByDate(timeline.data?.items ?? []), [timeline.data?.items]);
-  const progressGroups = useMemo(() => groupByDate(progressItems), [progressItems]);
+  const auditGroups = useMemo(
+    () => groupByDate(timeline.data?.items ?? []),
+    [timeline.data?.items]
+  );
+  const progressGroups = useMemo(
+    () => groupByDate(progressItems),
+    [progressItems]
+  );
   const goTo = (type: string, id?: number) => {
     const params = new URLSearchParams();
     if (type === "source_document") params.set("tab", "sources");
     else {
       const normalized = type === "decision" ? "decision" : "requirement";
-      params.set("tab", normalized === "decision" ? "decisions" : "requirements");
+      params.set(
+        "tab",
+        normalized === "decision" ? "decisions" : "requirements"
+      );
       params.set("type", normalized);
     }
     if (id) params.set("id", String(id));
@@ -110,24 +218,138 @@ function Timeline({ projectId, timelineDigestEnabled }: Props) {
   };
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
+        <div>
+          <h2 className="font-semibold text-slate-900">阶段简报</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            系统变化会自动形成进展；项目成员也可以补充阶段性的完成、阻塞和下一步。
+          </p>
+        </div>
+        {canEdit && (
+          <Button onClick={() => openProgressEditor()}>
+            <Plus />
+            记录进展
+          </Button>
+        )}
+      </div>
+      {(progressUpdates.data?.length ?? 0) > 0 && (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {progressUpdates.data?.slice(0, 4).map(item => (
+            <Card key={item.id}>
+              <CardContent className="p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-medium text-slate-900">{item.title}</h3>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline">
+                      {item.origin === "ai_confirmed"
+                        ? "AI确认写入"
+                        : "人工记录"}
+                    </Badge>
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => openProgressEditor(item)}
+                      >
+                        编辑
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-3 space-y-1 text-sm text-slate-600">
+                  {item.completedItems && (
+                    <p>
+                      <span className="font-medium text-emerald-700">
+                        已完成：
+                      </span>
+                      {item.completedItems}
+                    </p>
+                  )}
+                  {item.inProgressItems && (
+                    <p>
+                      <span className="font-medium text-blue-700">
+                        进行中：
+                      </span>
+                      {item.inProgressItems}
+                    </p>
+                  )}
+                  {item.blockers && (
+                    <p>
+                      <span className="font-medium text-red-700">阻塞：</span>
+                      {item.blockers}
+                    </p>
+                  )}
+                  {item.nextSteps && (
+                    <p>
+                      <span className="font-medium text-violet-700">
+                        下一步：
+                      </span>
+                      {item.nextSteps}
+                    </p>
+                  )}
+                </div>
+                <p className="mt-3 text-xs text-slate-400">
+                  {new Date(item.occurredAt).toLocaleString("zh-CN")}
+                </p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
       <div className="inline-flex rounded-lg bg-slate-100 p-1">
         {timelineDigestEnabled && (
-          <Button size="sm" variant={view === "progress" ? "default" : "ghost"} onClick={() => setView("progress")}>
+          <Button
+            size="sm"
+            variant={visibleView === "progress" ? "default" : "ghost"}
+            onClick={() => setView("progress")}
+          >
             项目进展
           </Button>
         )}
-        <Button size="sm" variant={view === "audit" ? "default" : "ghost"} onClick={() => setView("audit")}>
+        <Button
+          size="sm"
+          variant={visibleView === "audit" ? "default" : "ghost"}
+          onClick={() => setView("audit")}
+        >
           完整记录
         </Button>
       </div>
 
-      {view === "progress" ? (
+      {visibleView === "progress" ? (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <TimelineMetric label="最近更新" value={progress.data?.summary.latestProgressAt ? formatDate(progress.data.summary.latestProgressAt) : "暂无"} />
-            <TimelineMetric label="待确认需求" value={progress.data?.summary.pendingRequirements ? `${progress.data.summary.pendingRequirements}项` : "暂无"} />
-            <TimelineMetric label="待确认决策" value={progress.data?.summary.pendingDecisions ? `${progress.data.summary.pendingDecisions}项` : "暂无"} />
-            <TimelineMetric label="项目资料" value={progress.data?.summary.sourceCount ? `${progress.data.summary.sourceCount}份` : "暂无"} />
+            <TimelineMetric
+              label="最近更新"
+              value={
+                progress.data?.summary.latestProgressAt
+                  ? formatDate(progress.data.summary.latestProgressAt)
+                  : "暂无"
+              }
+            />
+            <TimelineMetric
+              label="待确认需求"
+              value={
+                progress.data?.summary.pendingRequirements
+                  ? `${progress.data.summary.pendingRequirements}项`
+                  : "暂无"
+              }
+            />
+            <TimelineMetric
+              label="待确认决策"
+              value={
+                progress.data?.summary.pendingDecisions
+                  ? `${progress.data.summary.pendingDecisions}项`
+                  : "暂无"
+              }
+            />
+            <TimelineMetric
+              label="项目资料"
+              value={
+                progress.data?.summary.sourceCount
+                  ? `${progress.data.summary.sourceCount}份`
+                  : "暂无"
+              }
+            />
           </div>
           <Card>
             <CardHeader className="gap-3">
@@ -141,7 +363,12 @@ function Timeline({ projectId, timelineDigestEnabled }: Props) {
                   ["decision", "决策"],
                   ["project_state", "项目变化"],
                 ].map(([value, label]) => (
-                  <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"} onClick={() => setFilter(value)}>
+                  <Button
+                    key={value}
+                    size="sm"
+                    variant={filter === value ? "secondary" : "ghost"}
+                    onClick={() => setFilter(value)}
+                  >
                     {label}
                   </Button>
                 ))}
@@ -156,57 +383,156 @@ function Timeline({ projectId, timelineDigestEnabled }: Props) {
                 <div className="space-y-7">
                   {progressGroups.map(group => (
                     <section key={group.date} className="space-y-3">
-                      <h3 className="text-sm font-semibold text-slate-500">{group.date}</h3>
+                      <h3 className="text-sm font-semibold text-slate-500">
+                        {group.date}
+                      </h3>
                       {group.items.map(item => {
                         const open = expanded.has(item.groupId);
                         return (
-                          <article key={item.groupId} className={`rounded-xl border-l-4 bg-white p-4 shadow-sm ${timelineColor(item.category, item.importance)}`}>
+                          <article
+                            key={item.groupId}
+                            className={`rounded-xl border-l-4 bg-white p-4 shadow-sm ${timelineColor(item.category, item.importance)}`}
+                          >
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
                                   {timelineIcon(item.category)}
-                                  <h4 className="font-semibold text-slate-900">{item.title}</h4>
-                                  <Badge variant="outline">{eventTypeText[item.category] ?? "项目进展"}</Badge>
-                                  {item.statusLabel && <Badge variant="secondary">{item.statusLabel}</Badge>}
+                                  <h4 className="font-semibold text-slate-900">
+                                    {item.title}
+                                  </h4>
+                                  <Badge variant="outline">
+                                    {eventTypeText[item.category] ?? "项目进展"}
+                                  </Badge>
+                                  {item.statusLabel && (
+                                    <Badge variant="secondary">
+                                      {item.statusLabel}
+                                    </Badge>
+                                  )}
                                 </div>
-                                {item.summary && <p className="mt-2 text-sm leading-6 text-slate-600">{item.summary}</p>}
+                                {item.summary && (
+                                  <p className="mt-2 text-sm leading-6 text-slate-600">
+                                    {item.summary}
+                                  </p>
+                                )}
                               </div>
-                              <time className="shrink-0 text-xs text-slate-400">{formatTime(item.occurredAt)}</time>
+                              <time className="shrink-0 text-xs text-slate-400">
+                                {formatTime(item.occurredAt)}
+                              </time>
                             </div>
                             <div className="mt-3 flex flex-wrap gap-2 text-xs">
-                              {item.counts.requirements > 0 && <span className="rounded-full bg-purple-50 px-2.5 py-1 text-purple-700">{item.counts.requirements}项需求</span>}
-                              {item.counts.decisions > 0 && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-700">{item.counts.decisions}项决策</span>}
-                              {item.counts.sources > 0 && <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700">{item.counts.sources}份来源资料</span>}
+                              {item.counts.requirements > 0 && (
+                                <span className="rounded-full bg-purple-50 px-2.5 py-1 text-purple-700">
+                                  {item.counts.requirements}项需求
+                                </span>
+                              )}
+                              {item.counts.decisions > 0 && (
+                                <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-700">
+                                  {item.counts.decisions}项决策
+                                </span>
+                              )}
+                              {item.counts.sources > 0 && (
+                                <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700">
+                                  {item.counts.sources}份来源资料
+                                </span>
+                              )}
                             </div>
                             <div className="mt-4 flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
-                              <p className="text-xs text-slate-500">操作人：{item.actor?.name ?? "系统"}</p>
+                              <p className="text-xs text-slate-500">
+                                操作人：{item.actor?.name ?? "系统"}
+                              </p>
                               <div className="flex flex-wrap gap-2">
-                                {item.targetRefs.some(ref => ref.type === "requirement" || ref.type === "decision") && (
-                                  <Button size="sm" variant="outline" onClick={() => {
-                                    const ref = item.targetRefs.find(target => target.type === "requirement" || target.type === "decision");
-                                    goTo(ref?.type ?? "requirement", item.targetRefs.length === 1 ? ref?.id : undefined);
-                                  }}>查看需求与决策</Button>
+                                {item.targetRefs.some(
+                                  ref =>
+                                    ref.type === "requirement" ||
+                                    ref.type === "decision"
+                                ) && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      const ref = item.targetRefs.find(
+                                        target =>
+                                          target.type === "requirement" ||
+                                          target.type === "decision"
+                                      );
+                                      goTo(
+                                        ref?.type ?? "requirement",
+                                        item.targetRefs.length === 1
+                                          ? ref?.id
+                                          : undefined
+                                      );
+                                    }}
+                                  >
+                                    查看需求与决策
+                                  </Button>
                                 )}
-                                {item.sourceRefs.length > 0 && <Button size="sm" variant="outline" onClick={() => goTo("source_document", item.sourceRefs.length === 1 ? item.sourceRefs[0].id : undefined)}>查看来源资料</Button>}
-                                <Button size="sm" variant="ghost" onClick={() => setExpanded(current => {
-                                  const next = new Set(current);
-                                  if (next.has(item.groupId)) next.delete(item.groupId); else next.add(item.groupId);
-                                  return next;
-                                })}>
+                                {item.sourceRefs.length > 0 && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      goTo(
+                                        "source_document",
+                                        item.sourceRefs.length === 1
+                                          ? item.sourceRefs[0].id
+                                          : undefined
+                                      )
+                                    }
+                                  >
+                                    查看来源资料
+                                  </Button>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setExpanded(current => {
+                                      const next = new Set(current);
+                                      if (next.has(item.groupId))
+                                        next.delete(item.groupId);
+                                      else next.add(item.groupId);
+                                      return next;
+                                    })
+                                  }
+                                >
                                   {open ? <ChevronUp /> : <ChevronDown />}
-                                  {open ? "收起" : `展开${item.counts.details}条操作记录`}
+                                  {open
+                                    ? "收起"
+                                    : `展开${item.counts.details}条操作记录`}
                                 </Button>
                               </div>
                             </div>
                             {open && (
                               <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3">
                                 {item.details.slice(0, 10).map(detail => (
-                                  <div key={detail.id} className="flex gap-3 text-sm">
-                                    <span className="shrink-0 text-xs text-slate-400">{formatTime(detail.occurredAt)}</span>
-                                    <div><p className="text-slate-700">{detail.title}</p>{detail.summary && <p className="text-xs text-slate-500">{detail.summary}</p>}</div>
+                                  <div
+                                    key={detail.id}
+                                    className="flex gap-3 text-sm"
+                                  >
+                                    <span className="shrink-0 text-xs text-slate-400">
+                                      {formatTime(detail.occurredAt)}
+                                    </span>
+                                    <div>
+                                      <p className="text-slate-700">
+                                        {detail.title}
+                                      </p>
+                                      {detail.summary && (
+                                        <p className="text-xs text-slate-500">
+                                          {detail.summary}
+                                        </p>
+                                      )}
+                                    </div>
                                   </div>
                                 ))}
-                                {item.details.length > 10 && <button className="text-xs text-blue-600" onClick={() => setView("audit")}>还有{item.details.length - 10}条，查看全部记录</button>}
+                                {item.details.length > 10 && (
+                                  <button
+                                    className="text-xs text-blue-600"
+                                    onClick={() => setView("audit")}
+                                  >
+                                    还有{item.details.length - 10}
+                                    条，查看全部记录
+                                  </button>
+                                )}
                               </div>
                             )}
                           </article>
@@ -222,40 +548,240 @@ function Timeline({ projectId, timelineDigestEnabled }: Props) {
       ) : (
         <Card>
           <CardHeader className="flex-row items-center justify-between gap-3">
-            <div><CardTitle>完整记录</CardTitle><p className="mt-1 text-xs text-slate-500">用于审计和追溯，保留每一条操作。</p></div>
-            <select className="h-9 rounded-md border bg-white px-3 text-sm" value={auditType} onChange={e => setAuditType(e.target.value)}>
-              <option value="">全部记录</option><option value="source">会议与资料</option><option value="requirement">需求</option><option value="decision">决策</option><option value="project_state">项目变化</option>
+            <div>
+              <CardTitle>完整记录</CardTitle>
+              <p className="mt-1 text-xs text-slate-500">
+                用于审计和追溯，保留每一条操作。
+              </p>
+            </div>
+            <select
+              className="h-9 rounded-md border bg-white px-3 text-sm"
+              value={auditType}
+              onChange={e => setAuditType(e.target.value)}
+            >
+              <option value="">全部记录</option>
+              <option value="source">会议与资料</option>
+              <option value="requirement">需求</option>
+              <option value="decision">决策</option>
+              <option value="project_state">项目变化</option>
             </select>
           </CardHeader>
           <CardContent>
-            {timeline.isLoading ? <Loader2 className="mx-auto animate-spin" /> : !timeline.data?.items.length ? <Empty text="还没有操作记录。" /> : (
-              <div className="space-y-7">{auditGroups.map(group => <section key={group.date} className="space-y-1"><h3 className="mb-2 text-sm font-semibold text-slate-500">{group.date}</h3>{group.items.map(item => <div key={item.id} className="relative border-l-2 border-slate-200 py-3 pl-5"><span className="absolute -left-[5px] top-5 h-2 w-2 rounded-full bg-slate-400" /><div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{item.title}</p><Badge variant="outline">{eventTypeText[item.eventType] ?? "项目记录"}</Badge></div>{item.summary && <p className="mt-1 text-sm text-slate-600">{item.summary}</p>}<p className="mt-1 text-xs text-slate-400">{formatTime(item.occurredAt)}</p></div>)}</section>)}</div>
+            {timeline.isLoading ? (
+              <Loader2 className="mx-auto animate-spin" />
+            ) : !timeline.data?.items.length ? (
+              <Empty text="还没有操作记录。" />
+            ) : (
+              <div className="space-y-7">
+                {auditGroups.map(group => (
+                  <section key={group.date} className="space-y-1">
+                    <h3 className="mb-2 text-sm font-semibold text-slate-500">
+                      {group.date}
+                    </h3>
+                    {group.items.map(item => (
+                      <div
+                        key={item.id}
+                        className="relative border-l-2 border-slate-200 py-3 pl-5"
+                      >
+                        <span className="absolute -left-[5px] top-5 h-2 w-2 rounded-full bg-slate-400" />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-medium text-slate-900">
+                            {item.title}
+                          </p>
+                          <Badge variant="outline">
+                            {eventTypeText[item.eventType] ?? "项目记录"}
+                          </Badge>
+                        </div>
+                        {item.summary && (
+                          <p className="mt-1 text-sm text-slate-600">
+                            {item.summary}
+                          </p>
+                        )}
+                        <p className="mt-1 text-xs text-slate-400">
+                          {formatTime(item.occurredAt)}
+                        </p>
+                      </div>
+                    ))}
+                  </section>
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
       )}
+      <Dialog open={progressEditorOpen} onOpenChange={setProgressEditorOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              {editingProgress ? "编辑项目进展" : "记录项目进展"}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>进展标题</Label>
+              <Input
+                className="mt-1"
+                value={progressForm.title}
+                onChange={event =>
+                  setProgressForm(v => ({ ...v, title: event.target.value }))
+                }
+              />
+            </div>
+            <div>
+              <Label>已完成事项</Label>
+              <Textarea
+                className="mt-1"
+                value={progressForm.completedItems}
+                onChange={event =>
+                  setProgressForm(v => ({
+                    ...v,
+                    completedItems: event.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div>
+              <Label>进行中事项</Label>
+              <Textarea
+                className="mt-1"
+                value={progressForm.inProgressItems}
+                onChange={event =>
+                  setProgressForm(v => ({
+                    ...v,
+                    inProgressItems: event.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div>
+              <Label>阻塞</Label>
+              <Textarea
+                className="mt-1"
+                value={progressForm.blockers}
+                onChange={event =>
+                  setProgressForm(v => ({ ...v, blockers: event.target.value }))
+                }
+              />
+            </div>
+            <div>
+              <Label>下一步</Label>
+              <Textarea
+                className="mt-1"
+                value={progressForm.nextSteps}
+                onChange={event =>
+                  setProgressForm(v => ({
+                    ...v,
+                    nextSteps: event.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div>
+              <Label>发生时间</Label>
+              <Input
+                type="datetime-local"
+                className="mt-1"
+                value={progressForm.occurredAt}
+                onChange={event =>
+                  setProgressForm(v => ({
+                    ...v,
+                    occurredAt: event.target.value,
+                  }))
+                }
+              />
+            </div>
+            {(createProgress.error || updateProgress.error) && (
+              <p className="text-sm text-red-600">
+                {createProgress.error?.message || updateProgress.error?.message}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setProgressEditorOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              disabled={
+                !progressForm.title.trim() ||
+                createProgress.isPending ||
+                updateProgress.isPending
+              }
+              onClick={() => {
+                const values = {
+                  title: progressForm.title,
+                  completedItems: progressForm.completedItems || null,
+                  inProgressItems: progressForm.inProgressItems || null,
+                  blockers: progressForm.blockers || null,
+                  nextSteps: progressForm.nextSteps || null,
+                  occurredAt: new Date(progressForm.occurredAt),
+                };
+                if (editingProgress)
+                  updateProgress.mutate({
+                    progressId: editingProgress.id,
+                    expectedVersion: editingProgress.version,
+                    expectedProjectVersion: projectVersion,
+                    ...values,
+                  });
+                else
+                  createProgress.mutate({
+                    projectId,
+                    expectedProjectVersion: projectVersion,
+                    ...values,
+                  });
+              }}
+            >
+              {(createProgress.isPending || updateProgress.isPending) && (
+                <Loader2 className="animate-spin" />
+              )}
+              保存进展
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
 function TimelineMetric({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-lg font-semibold text-slate-900">{value}</p></div>;
+  return (
+    <div className="rounded-xl border bg-white p-4">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p className="mt-1 text-lg font-semibold text-slate-900">{value}</p>
+    </div>
+  );
 }
 
 function groupByDate<T extends { occurredAt: Date | string }>(items: T[]) {
   const groups = new Map<string, T[]>();
   for (const item of items) {
-    const date = new Date(item.occurredAt).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+    const date = new Date(item.occurredAt).toLocaleDateString("zh-CN", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
     groups.set(date, [...(groups.get(date) ?? []), item]);
   }
-  return [...groups.entries()].map(([date, values]) => ({ date, items: values }));
+  return [...groups.entries()].map(([date, values]) => ({
+    date,
+    items: values,
+  }));
 }
 
 function formatDate(value: Date | string) {
-  return new Date(value).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+  return new Date(value).toLocaleDateString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+  });
 }
 function formatTime(value: Date | string) {
-  return new Date(value).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return new Date(value).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 }
 function timelineColor(category: string, importance: string) {
   if (importance === "key") return "border-l-emerald-500";
@@ -265,13 +791,24 @@ function timelineColor(category: string, importance: string) {
   return "border-l-slate-400";
 }
 function timelineIcon(category: string) {
-  if (category === "decision") return <Gavel className="h-4 w-4 text-amber-600" />;
-  if (category === "requirement") return <ListChecks className="h-4 w-4 text-purple-600" />;
-  if (category === "source") return <FileText className="h-4 w-4 text-blue-600" />;
+  if (category === "decision")
+    return <Gavel className="h-4 w-4 text-amber-600" />;
+  if (category === "requirement")
+    return <ListChecks className="h-4 w-4 text-purple-600" />;
+  if (category === "source")
+    return <FileText className="h-4 w-4 text-blue-600" />;
   return <Activity className="h-4 w-4 text-emerald-600" />;
 }
 
-function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, focusId }: Props) {
+function Sources({
+  projectId,
+  projectVersion,
+  memoryRevision = 0,
+  canEdit,
+  canManage,
+  onChanged,
+  focusId,
+}: Props) {
   const utils = trpc.useUtils();
   const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
   const sources = trpc.projectMemory.listSources.useQuery(
@@ -293,11 +830,38 @@ function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, foc
   });
   useEffect(() => {
     if (!focusId) return;
-    requestAnimationFrame(() => document.getElementById(`source-${focusId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    requestAnimationFrame(() =>
+      document
+        .getElementById(`source-${focusId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" })
+    );
   }, [focusId, sources.data]);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [selectedSources, setSelectedSources] = useState<Set<number>>(
+    new Set()
+  );
+  const [organizeRunId, setOrganizeRunId] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+  const organize = trpc.projectMemory.requestProjectOrganize.useMutation({
+    onSuccess: run => {
+      setOrganizeRunId(run.id);
+      setSelectedSources(new Set());
+    },
+  });
+  const organizeStatus = trpc.projectMemory.aiRunStatus.useQuery(
+    { aiRunId: organizeRunId ?? 1 },
+    {
+      enabled: organizeRunId !== null,
+      retry: false,
+      refetchInterval: query =>
+        ["done", "failed", "waiting_review"].includes(
+          query.state.data?.run.status ?? ""
+        )
+          ? false
+          : 2500,
+    }
+  );
   const refresh = async () => {
     await Promise.all([
       utils.projectMemory.listSources.invalidate({ projectId }),
@@ -344,25 +908,53 @@ function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, foc
           expectedProjectVersion: projectVersion,
         });
       if (kind === "file") {
-        if (!file) throw new Error("请选择文件");
+        if (!files.length) throw new Error("请选择文件");
         setUploading(true);
-        const body = new FormData();
-        body.append("file", file);
-        body.append("projectId", String(projectId));
-        body.append("expectedProjectVersion", String(projectVersion));
-        body.append("title", form.title);
-        body.append("summary", form.summary);
-        body.append("occurredAt", new Date(form.occurredAt).toISOString());
-        const token = localStorage.getItem("ai_fde_token");
-        const response = await fetch("/api/project-files/upload", {
-          method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body,
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "上传失败");
-        setFile(null);
+        let nextVersion = projectVersion;
+        let nextRevision = memoryRevision;
+        const uploadedSourceIds: number[] = [];
+        for (const currentFile of files) {
+          const body = new FormData();
+          body.append("file", currentFile);
+          body.append("projectId", String(projectId));
+          body.append("expectedProjectVersion", String(nextVersion));
+          body.append(
+            "title",
+            files.length === 1 && form.title.trim()
+              ? form.title
+              : currentFile.name.replace(/\.[^.]+$/, "")
+          );
+          body.append("summary", form.summary);
+          body.append("occurredAt", new Date(form.occurredAt).toISOString());
+          const token = localStorage.getItem("ai_fde_token");
+          const response = await fetch("/api/project-files/upload", {
+            method: "POST",
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            body,
+          });
+          const result = await response.json();
+          if (!response.ok)
+            throw new Error(result.error || `上传${currentFile.name}失败`);
+          uploadedSourceIds.push(result.item.id);
+          if (!result.duplicate) {
+            nextVersion = result.projectVersion;
+            nextRevision = result.memoryRevision;
+          }
+        }
+        setFiles([]);
         setForm(v => ({ ...v, title: "", summary: "" }));
+        if (
+          canManage &&
+          flags.data?.projectAiOrganizerAvailable &&
+          uploadedSourceIds.length
+        ) {
+          const run = await organize.mutateAsync({
+            projectId,
+            sourceDocumentIds: uploadedSourceIds,
+            expectedMemoryRevision: nextRevision,
+          });
+          setOrganizeRunId(run.id);
+        }
         await refresh();
       }
     } catch (e) {
@@ -389,7 +981,11 @@ function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, foc
     a.click();
     URL.revokeObjectURL(url);
   };
-  const busy = createText.isPending || createLink.isPending || uploading;
+  const busy =
+    createText.isPending ||
+    createLink.isPending ||
+    uploading ||
+    organize.isPending;
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
       <Card>
@@ -402,25 +998,49 @@ function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, foc
           ) : (
             <div className="space-y-3">
               {sources.data.items.map(item => (
-                <div id={`source-${item.id}`} key={item.id} className={`rounded-lg border p-4 ${focusId === item.id ? "ring-2 ring-blue-400" : ""}`}>
+                <div
+                  id={`source-${item.id}`}
+                  key={item.id}
+                  className={`rounded-lg border p-4 ${focusId === item.id ? "ring-2 ring-blue-400" : ""}`}
+                >
                   <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="font-medium">{item.title}</p>
-                        <Badge variant="secondary">
-                          {sourceText[item.sourceType] ?? item.sourceType}
-                        </Badge>
+                    <div className="flex min-w-0 gap-3">
+                      {canManage &&
+                        flags.data?.projectAiOrganizerAvailable &&
+                        !item.externalUrl && (
+                          <input
+                            type="checkbox"
+                            className="mt-1 h-4 w-4"
+                            checked={selectedSources.has(item.id)}
+                            onChange={() =>
+                              setSelectedSources(current => {
+                                const next = new Set(current);
+                                if (next.has(item.id)) next.delete(item.id);
+                                else next.add(item.id);
+                                return next;
+                              })
+                            }
+                            aria-label={`选择${item.title}进行AI整理`}
+                          />
+                        )}
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <p className="font-medium">{item.title}</p>
+                          <Badge variant="secondary">
+                            {sourceText[item.sourceType] ?? item.sourceType}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 text-sm text-slate-600">
+                          {item.summary || "未填写摘要"}
+                        </p>
+                        <p className="mt-2 text-xs text-slate-400">
+                          发生于{" "}
+                          {new Date(item.occurredAt).toLocaleString("zh-CN")}
+                          {item.fileSize
+                            ? ` · ${(item.fileSize / 1024 / 1024).toFixed(2)}MB`
+                            : ""}
+                        </p>
                       </div>
-                      <p className="mt-1 text-sm text-slate-600">
-                        {item.summary || "未填写摘要"}
-                      </p>
-                      <p className="mt-2 text-xs text-slate-400">
-                        发生于{" "}
-                        {new Date(item.occurredAt).toLocaleString("zh-CN")}
-                        {item.fileSize
-                          ? ` · ${(item.fileSize / 1024 / 1024).toFixed(2)}MB`
-                          : ""}
-                      </p>
                     </div>
                     {sources.data.canReadRaw && item.storageKey && (
                       <Button
@@ -456,11 +1076,53 @@ function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, foc
                     sourceDocumentId={item.id}
                     canView={sources.data.canReadRaw}
                     canManage={canManage}
-                    parseEnabled={flags.data?.projectDocumentParseAvailable === true}
+                    parseEnabled={
+                      flags.data?.projectDocumentParseAvailable === true
+                    }
                     aiEnabled={flags.data?.projectMemoryAiAvailable === true}
                   />
                 </div>
               ))}
+              {canManage && flags.data?.projectAiOrganizerAvailable && (
+                <div className="sticky bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-white/95 p-3 shadow-lg backdrop-blur">
+                  <div>
+                    <p className="text-sm font-medium text-violet-900">
+                      已选择 {selectedSources.size} 份资料
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      系统会自动解析，并对照当前项目生成增量建议。
+                    </p>
+                  </div>
+                  <Button
+                    disabled={!selectedSources.size || organize.isPending}
+                    onClick={() =>
+                      organize.mutate({
+                        projectId,
+                        sourceDocumentIds: [...selectedSources],
+                        expectedMemoryRevision: memoryRevision,
+                      })
+                    }
+                  >
+                    {organize.isPending ? (
+                      <Loader2 className="animate-spin" />
+                    ) : (
+                      <Bot />
+                    )}
+                    让AI整理项目
+                  </Button>
+                </div>
+              )}
+              {organizeRunId && (
+                <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800">
+                  {organizeStatus.data?.run.status === "done"
+                    ? "AI整理已完成，请前往“待确认”审核。"
+                    : organizeStatus.data?.run.status === "waiting_review"
+                      ? "部分OCR结果需要确认，确认解析后系统会自动继续。"
+                      : organizeStatus.data?.run.status === "failed"
+                        ? `整理失败：${organizeStatus.data.run.errorMessage ?? "请稍后重试"}`
+                        : `正在整理项目：${organizeStatus.data?.progress ?? 0}% ${organizeStatus.data?.step ?? ""}`}
+                </div>
+              )}
             </div>
           )}
         </CardContent>
@@ -551,13 +1213,18 @@ function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, foc
                 <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-slate-500">
                   <Upload />
                   <span>
-                    {file ? file.name : "选择 PDF、Office 或图片（≤10MB）"}
+                    {files.length
+                      ? `已选择 ${files.length} 个文件`
+                      : "选择最多20份 PDF、Office 或图片（单份≤10MB）"}
                   </span>
                   <input
                     className="hidden"
                     type="file"
+                    multiple
                     accept=".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp"
-                    onChange={e => setFile(e.target.files?.[0] ?? null)}
+                    onChange={e =>
+                      setFiles(Array.from(e.target.files ?? []).slice(0, 20))
+                    }
                   />
                 </label>
               )}
@@ -566,15 +1233,30 @@ function Sources({ projectId, projectVersion, canEdit, canManage, onChanged, foc
                 className="w-full"
                 disabled={
                   busy ||
-                  !form.title.trim() ||
+                  (!form.title.trim() && kind !== "file") ||
                   (kind === "text" && !form.content.trim()) ||
                   (kind === "link" && !form.url.trim()) ||
-                  (kind === "file" && !file)
+                  (kind === "file" && !files.length)
                 }
                 onClick={submit}
               >
-                {busy ? <Loader2 className="animate-spin" /> : <Plus />}保存资料
+                {busy ? <Loader2 className="animate-spin" /> : <Plus />}
+                {kind === "file" && files.length > 1
+                  ? "上传并自动整理"
+                  : "保存资料"}
               </Button>
+              {kind === "file" &&
+                canManage &&
+                flags.data?.projectAiOrganizerAvailable && (
+                  <p className="text-xs text-violet-600">
+                    批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“待确认”中审核。
+                  </p>
+                )}
+              {(organize.error || organizeStatus.error) && (
+                <p className="text-sm text-red-600">
+                  {organize.error?.message || organizeStatus.error?.message}
+                </p>
+              )}
               <p className="text-xs text-slate-400">
                 文件用量：
                 {((usage.data?.usedBytes ?? 0) / 1024 / 1024).toFixed(1)}MB /
@@ -688,36 +1370,46 @@ function Facts({
     () => sources.data?.items ?? [],
     [sources.data]
   );
+  const visibleTab =
+    focusType === "decision"
+      ? "decisions"
+      : focusType === "requirement"
+        ? "requirements"
+        : tab;
   useEffect(() => {
-    if (focusType === "decision") setTab("decisions");
-    if (focusType === "requirement") setTab("requirements");
     if (!focusId) return;
-    requestAnimationFrame(() => document.getElementById(`${focusType}-${focusId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    requestAnimationFrame(() =>
+      document
+        .getElementById(`${focusType}-${focusId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" })
+    );
   }, [focusType, focusId, requirements.data, decisions.data]);
   return (
     <div className="space-y-4">
-      {focusType !== "decision" && <div className="inline-flex rounded-lg bg-slate-100 p-1">
-        <Button
-          size="sm"
-          variant={tab === "requirements" ? "default" : "ghost"}
-          onClick={() => setTab("requirements")}
-        >
-          需求
-        </Button>
-        <Button
-          size="sm"
-          variant={tab === "decisions" ? "default" : "ghost"}
-          onClick={() => setTab("decisions")}
-        >
-          决策
-        </Button>
-      </div>}
+      {focusType !== "decision" && (
+        <div className="inline-flex rounded-lg bg-slate-100 p-1">
+          <Button
+            size="sm"
+            variant={visibleTab === "requirements" ? "default" : "ghost"}
+            onClick={() => setTab("requirements")}
+          >
+            需求
+          </Button>
+          <Button
+            size="sm"
+            variant={visibleTab === "decisions" ? "default" : "ghost"}
+            onClick={() => setTab("decisions")}
+          >
+            决策
+          </Button>
+        </div>
+      )}
       {error && (
         <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
           {error}
         </div>
       )}
-      {tab === "requirements" ? (
+      {visibleTab === "requirements" ? (
         <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
           <Card>
             <CardHeader>
@@ -729,7 +1421,11 @@ function Facts({
               ) : (
                 <div className="space-y-3">
                   {requirements.data.map(item => (
-                    <div id={`requirement-${item.id}`} key={item.id} className={`rounded-lg border p-4 ${focusType === "requirement" && focusId === item.id ? "ring-2 ring-purple-400" : ""}`}>
+                    <div
+                      id={`requirement-${item.id}`}
+                      key={item.id}
+                      className={`rounded-lg border p-4 ${focusType === "requirement" && focusId === item.id ? "ring-2 ring-purple-400" : ""}`}
+                    >
                       <div className="flex items-center gap-2">
                         <strong>
                           {item.code} · {item.title}
@@ -969,7 +1665,11 @@ function Facts({
               ) : (
                 <div className="space-y-3">
                   {decisions.data.map(item => (
-                    <div id={`decision-${item.id}`} key={item.id} className={`rounded-lg border p-4 ${focusType === "decision" && focusId === item.id ? "ring-2 ring-amber-400" : ""}`}>
+                    <div
+                      id={`decision-${item.id}`}
+                      key={item.id}
+                      className={`rounded-lg border p-4 ${focusType === "decision" && focusId === item.id ? "ring-2 ring-amber-400" : ""}`}
+                    >
                       <div className="flex items-center gap-2">
                         <strong>
                           {item.code} · {item.title}

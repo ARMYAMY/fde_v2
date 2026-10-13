@@ -42,6 +42,22 @@ describe("project AI candidate contracts", () => {
     );
   });
 
+  it("does not let model-generated dependency keys break retry deduplication", () => {
+    expect(
+      candidateDedupeKey(1, {
+        ...requirement,
+        candidateKey: "req-a",
+        dependsOnKeys: ["phase-a"],
+      })
+    ).toBe(
+      candidateDedupeKey(1, {
+        ...requirement,
+        candidateKey: "req-b",
+        dependsOnKeys: ["phase-b"],
+      })
+    );
+  });
+
   it("drops model claims that cannot be located in source text", () => {
     expect(
       quoteExists(

@@ -17,7 +17,9 @@ export const users = sqliteTable("users", {
   role: text("role").notNull().default("user"),
   status: text("status").notNull().default("pending"), // pending / approved / rejected / disabled
   tokenVersion: integer("token_version").notNull().default(0),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Login Logs ──────────────────────────────────────────
@@ -28,7 +30,9 @@ export const loginLogs = sqliteTable("login_logs", {
   username: text("username").notNull(),
   ip: text("ip"),
   success: integer("success").notNull().default(1),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Customers ───────────────────────────────────────────
@@ -39,7 +43,9 @@ export const customers = sqliteTable("customers", {
   name: text("name").notNull(),
   industry: text("industry"),
   summary: text("summary"),
-  data: text("data", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+  data: text("data", { mode: "json" })
+    .notNull()
+    .$type<Record<string, unknown>>(),
   source: text("source").notNull().default("upload"),
   userId: integer("user_id"),
   createdByName: text("created_by_name"),
@@ -51,8 +57,12 @@ export const customers = sqliteTable("customers", {
   visitAt: integer("visit_at", { mode: "timestamp" }),
   // v2.1 新增：关联 customer_groups.id（稳定客户身份）
   customerGroupId: integer("customer_group_id"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Customer Groups（稳定客户身份，v2.1 新增）────────────
@@ -62,9 +72,15 @@ export const customerGroups = sqliteTable("customer_groups", {
   name: text("name").notNull(), // 展示名（可改，如客户改名）
   normalizedName: text("normalized_name").notNull().unique(), // 规范化名（去空格/大小写/全半角）
   // UI 的当前主要业务状态标签；不是多商机/多项目实体模型。
-  primaryBusinessState: text("primary_business_state").notNull().default("opportunity"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  primaryBusinessState: text("primary_business_state")
+    .notNull()
+    .default("opportunity"),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Workspace Projects（客户与项目分离的项目空间）───────
@@ -82,7 +98,10 @@ export const projects = sqliteTable(
     stageId: integer("stage_id"),
     status: text("status").notNull().default("active"),
     accessLevel: text("access_level").notNull().default("internal"),
+    background: text("background"),
     objective: text("objective"),
+    scope: text("scope"),
+    currentSituation: text("current_situation"),
     ownerUserId: integer("owner_user_id")
       .notNull()
       .references(() => users.id),
@@ -94,13 +113,25 @@ export const projects = sqliteTable(
     startAt: integer("start_at", { mode: "timestamp" }),
     dueAt: integer("due_at", { mode: "timestamp" }),
     completedAt: integer("completed_at", { mode: "timestamp" }),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_projects_code").on(table.code),
-    index("idx_projects_customer_status").on(table.customerGroupId, table.status, table.id),
-    index("idx_projects_owner_status").on(table.ownerUserId, table.status, table.id),
+    index("idx_projects_customer_status").on(
+      table.customerGroupId,
+      table.status,
+      table.id
+    ),
+    index("idx_projects_owner_status").on(
+      table.ownerUserId,
+      table.status,
+      table.id
+    ),
     index("idx_projects_updated").on(table.updatedAt, table.id),
   ]
 );
@@ -120,15 +151,23 @@ export const projectMembers = sqliteTable(
     createdBy: integer("created_by")
       .notNull()
       .references(() => users.id),
-    joinedAt: integer("joined_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    joinedAt: integer("joined_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
     leftAt: integer("left_at", { mode: "timestamp" }),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_project_members_active")
       .on(table.projectId, table.userId)
       .where(sql`${table.leftAt} IS NULL`),
-    index("idx_project_members_user_active").on(table.userId, table.leftAt, table.projectId),
+    index("idx_project_members_user_active").on(
+      table.userId,
+      table.leftAt,
+      table.projectId
+    ),
   ]
 );
 
@@ -140,15 +179,25 @@ export const projectStateHistory = sqliteTable(
       .notNull()
       .references(() => projects.id),
     changeType: text("change_type").notNull(),
-    beforeJson: text("before_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
-    afterJson: text("after_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    beforeJson: text("before_json", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
+    afterJson: text("after_json", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
     reason: text("reason"),
     changedBy: integer("changed_by")
       .notNull()
       .references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [index("idx_project_state_history_project").on(table.projectId, table.id)]
+  table => [
+    index("idx_project_state_history_project").on(table.projectId, table.id),
+  ]
 );
 
 // ── Workspace legacy evidence assignments ──────────────
@@ -172,16 +221,24 @@ export const legacyRecordAssignments = sqliteTable(
     reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
     reviewReason: text("review_reason"),
     version: integer("version").notNull().default(0),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_legacy_assignment_unique").on(
       table.sourceType,
       table.sourceId,
       table.suggestedProjectId
     ),
-    index("idx_legacy_assignment_inbox").on(table.customerGroupId, table.status, table.id),
+    index("idx_legacy_assignment_inbox").on(
+      table.customerGroupId,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -201,11 +258,21 @@ export const projectSourceLinks = sqliteTable(
     createdBy: integer("created_by")
       .notNull()
       .references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
-    uniqueIndex("idx_project_source_unique").on(table.projectId, table.sourceType, table.sourceId),
-    index("idx_project_source_lookup").on(table.sourceType, table.sourceId, table.projectId),
+  table => [
+    uniqueIndex("idx_project_source_unique").on(
+      table.projectId,
+      table.sourceType,
+      table.sourceId
+    ),
+    index("idx_project_source_lookup").on(
+      table.sourceType,
+      table.sourceId,
+      table.projectId
+    ),
     index("idx_project_source_customer").on(table.customerGroupId, table.id),
   ]
 );
@@ -216,8 +283,12 @@ export const sourceDocuments = sqliteTable(
   "source_documents",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
-    customerGroupId: integer("customer_group_id").notNull().references(() => customerGroups.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    customerGroupId: integer("customer_group_id")
+      .notNull()
+      .references(() => customerGroups.id),
     sourceType: text("source_type").notNull(),
     title: text("title").notNull(),
     summary: text("summary"),
@@ -231,14 +302,24 @@ export const sourceDocuments = sqliteTable(
     visibility: text("visibility").notNull().default("members"),
     occurredAt: integer("occurred_at", { mode: "timestamp" }).notNull(),
     replacesSourceDocumentId: integer("replaces_source_document_id"),
-    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
     version: integer("version").notNull().default(0),
     archivedAt: integer("archived_at", { mode: "timestamp" }),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
-    index("idx_source_documents_project_time").on(table.projectId, table.occurredAt, table.id),
+  table => [
+    index("idx_source_documents_project_time").on(
+      table.projectId,
+      table.occurredAt,
+      table.id
+    ),
     index("idx_source_documents_customer").on(table.customerGroupId, table.id),
     uniqueIndex("idx_source_documents_project_hash")
       .on(table.projectId, table.fileSha256)
@@ -250,28 +331,42 @@ export const sourceDocumentExtractions = sqliteTable(
   "source_document_extractions",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    sourceDocumentId: integer("source_document_id").notNull().references(() => sourceDocuments.id),
+    sourceDocumentId: integer("source_document_id")
+      .notNull()
+      .references(() => sourceDocuments.id),
     version: integer("version").notNull().default(1),
     status: text("status").notNull().default("pending"),
     parserType: text("parser_type").notNull(),
     parserVersion: text("parser_version").notNull(),
     fileSha256: text("file_sha256"),
     contentText: text("content_text"),
-    locatorJson: text("locator_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    locatorJson: text("locator_json", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
     confidence: integer("confidence"),
     pageCount: integer("page_count"),
-    sheetNamesJson: text("sheet_names_json", { mode: "json" }).$type<string[] | null>(),
+    sheetNamesJson: text("sheet_names_json", { mode: "json" }).$type<
+      string[] | null
+    >(),
     characterCount: integer("character_count").notNull().default(0),
     requiresReview: integer("requires_review").notNull().default(0),
     reviewedBy: integer("reviewed_by").references(() => users.id),
     reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
     errorCode: text("error_code"),
     errorMessage: text("error_message"),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
-    uniqueIndex("idx_source_extractions_version").on(table.sourceDocumentId, table.version),
+  table => [
+    uniqueIndex("idx_source_extractions_version").on(
+      table.sourceDocumentId,
+      table.version
+    ),
     index("idx_source_extractions_status").on(table.status, table.id),
   ]
 );
@@ -280,22 +375,41 @@ export const projectAiRuns = sqliteTable(
   "project_ai_runs",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     status: text("status").notNull().default("pending"),
-    sourceScopeJson: text("source_scope_json", { mode: "json" }).notNull().$type<number[]>(),
+    sourceScopeJson: text("source_scope_json", { mode: "json" })
+      .notNull()
+      .$type<number[]>(),
     model: text("model").notNull(),
     promptVersion: text("prompt_version").notNull(),
     inputHash: text("input_hash").notNull(),
-    createdBy: integer("created_by").notNull().references(() => users.id),
+    baseMemoryRevision: integer("base_memory_revision").notNull().default(0),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
     startedAt: integer("started_at", { mode: "timestamp" }),
     completedAt: integer("completed_at", { mode: "timestamp" }),
     errorMessage: text("error_message"),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
-    uniqueIndex("idx_project_ai_runs_input").on(table.projectId, table.inputHash, table.promptVersion),
-    index("idx_project_ai_runs_status").on(table.projectId, table.status, table.id),
+  table => [
+    uniqueIndex("idx_project_ai_runs_input").on(
+      table.projectId,
+      table.inputHash,
+      table.promptVersion
+    ),
+    index("idx_project_ai_runs_status").on(
+      table.projectId,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -303,14 +417,32 @@ export const projectAiCandidates = sqliteTable(
   "project_ai_candidates",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
-    aiRunId: integer("ai_run_id").notNull().references(() => projectAiRuns.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    aiRunId: integer("ai_run_id")
+      .notNull()
+      .references(() => projectAiRuns.id),
     candidateType: text("candidate_type").notNull(),
+    operationType: text("operation_type").notNull().default("create"),
+    targetEntityType: text("target_entity_type"),
+    targetEntityId: integer("target_entity_id"),
+    baseMemoryRevision: integer("base_memory_revision").notNull().default(0),
+    candidateKey: text("candidate_key"),
+    dependencyKeysJson: text("dependency_keys_json", { mode: "json" }).$type<
+      string[] | null
+    >(),
     payloadVersion: integer("payload_version").notNull().default(1),
-    payloadJson: text("payload_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
-    sourceDocumentId: integer("source_document_id").notNull().references(() => sourceDocuments.id),
+    payloadJson: text("payload_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    sourceDocumentId: integer("source_document_id")
+      .notNull()
+      .references(() => sourceDocuments.id),
     evidenceQuote: text("evidence_quote").notNull(),
-    evidenceLocatorJson: text("evidence_locator_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    evidenceLocatorJson: text("evidence_locator_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
     duplicateOfType: text("duplicate_of_type"),
     duplicateOfId: integer("duplicate_of_id"),
     dedupeKey: text("dedupe_key").notNull(),
@@ -322,12 +454,59 @@ export const projectAiCandidates = sqliteTable(
     reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
     reviewReason: text("review_reason"),
     version: integer("version").notNull().default(0),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_project_ai_candidates_dedupe").on(table.dedupeKey),
-    index("idx_project_ai_candidates_inbox").on(table.projectId, table.status, table.candidateType, table.id),
+    index("idx_project_ai_candidates_inbox").on(
+      table.projectId,
+      table.status,
+      table.candidateType,
+      table.id
+    ),
+  ]
+);
+
+export const projectProgressUpdates = sqliteTable(
+  "project_progress_updates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    title: text("title").notNull(),
+    completedItems: text("completed_items"),
+    inProgressItems: text("in_progress_items"),
+    blockers: text("blockers"),
+    nextSteps: text("next_steps"),
+    occurredAt: integer("occurred_at", { mode: "timestamp" }).notNull(),
+    sourceDocumentId: integer("source_document_id").references(
+      () => sourceDocuments.id
+    ),
+    origin: text("origin").notNull().default("manual"),
+    version: integer("version").notNull().default(0),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    index("idx_project_progress_project_time").on(
+      table.projectId,
+      table.occurredAt,
+      table.id
+    ),
+    index("idx_project_progress_source").on(table.sourceDocumentId, table.id),
   ]
 );
 
@@ -335,7 +514,9 @@ export const projectStakeholders = sqliteTable(
   "project_stakeholders",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     name: text("name").notNull(),
     title: text("title"),
     projectRole: text("project_role"),
@@ -343,21 +524,37 @@ export const projectStakeholders = sqliteTable(
     influence: text("influence").notNull().default("medium"),
     attitude: text("attitude").notNull().default("neutral"),
     lastInteractionAt: integer("last_interaction_at", { mode: "timestamp" }),
-    sourceDocumentId: integer("source_document_id").references(() => sourceDocuments.id),
+    sourceDocumentId: integer("source_document_id").references(
+      () => sourceDocuments.id
+    ),
     version: integer("version").notNull().default(0),
     archivedAt: integer("archived_at", { mode: "timestamp" }),
-    createdBy: integer("created_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [index("idx_project_stakeholders_project").on(table.projectId, table.archivedAt, table.id)]
+  table => [
+    index("idx_project_stakeholders_project").on(
+      table.projectId,
+      table.archivedAt,
+      table.id
+    ),
+  ]
 );
 
 export const projectRisks = sqliteTable(
   "project_risks",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     code: text("code").notNull(),
     description: text("description").notNull(),
     impact: text("impact"),
@@ -365,15 +562,27 @@ export const projectRisks = sqliteTable(
     mitigation: text("mitigation"),
     ownerUserId: integer("owner_user_id").references(() => users.id),
     status: text("status").notNull().default("open"),
-    sourceDocumentId: integer("source_document_id").references(() => sourceDocuments.id),
+    sourceDocumentId: integer("source_document_id").references(
+      () => sourceDocuments.id
+    ),
     version: integer("version").notNull().default(0),
-    createdBy: integer("created_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_project_risks_code").on(table.projectId, table.code),
-    index("idx_project_risks_status").on(table.projectId, table.status, table.id),
+    index("idx_project_risks_status").on(
+      table.projectId,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -381,21 +590,37 @@ export const projectSummaries = sqliteTable(
   "project_summaries",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     memoryRevision: integer("memory_revision").notNull(),
     status: text("status").notNull().default("pending"),
-    summaryJson: text("summary_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
-    evidenceJson: text("evidence_json", { mode: "json" }).$type<Record<string, unknown>[] | null>(),
+    summaryJson: text("summary_json", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
+    evidenceJson: text("evidence_json", { mode: "json" }).$type<
+      Record<string, unknown>[] | null
+    >(),
     model: text("model").notNull(),
     promptVersion: text("prompt_version").notNull(),
     errorMessage: text("error_message"),
     createdBy: integer("created_by").references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
     completedAt: integer("completed_at", { mode: "timestamp" }),
   },
-  (table) => [
-    uniqueIndex("idx_project_summaries_revision").on(table.projectId, table.memoryRevision),
-    index("idx_project_summaries_status").on(table.projectId, table.status, table.id),
+  table => [
+    uniqueIndex("idx_project_summaries_revision").on(
+      table.projectId,
+      table.memoryRevision
+    ),
+    index("idx_project_summaries_status").on(
+      table.projectId,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -403,7 +628,9 @@ export const projectEvents = sqliteTable(
   "project_events",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     eventType: text("event_type").notNull(),
     title: text("title").notNull(),
     summary: text("summary"),
@@ -414,15 +641,27 @@ export const projectEvents = sqliteTable(
     actionType: text("action_type"),
     importance: text("importance"),
     batchKey: text("batch_key"),
-    metadataJson: text("metadata_json", { mode: "json" }).$type<Record<string, unknown>>(),
+    metadataJson: text("metadata_json", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
     uniqueKey: text("unique_key").notNull(),
     createdBy: integer("created_by").references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_project_events_unique_key").on(table.uniqueKey),
-    index("idx_project_events_timeline").on(table.projectId, table.occurredAt, table.id),
-    index("idx_project_events_type").on(table.projectId, table.eventType, table.id),
+    index("idx_project_events_timeline").on(
+      table.projectId,
+      table.occurredAt,
+      table.id
+    ),
+    index("idx_project_events_type").on(
+      table.projectId,
+      table.eventType,
+      table.id
+    ),
     index("idx_project_events_batch").on(table.projectId, table.batchKey),
   ]
 );
@@ -431,7 +670,9 @@ export const requirements = sqliteTable(
   "requirements",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     code: text("code").notNull(),
     title: text("title").notNull(),
     customerStatement: text("customer_statement"),
@@ -444,13 +685,26 @@ export const requirements = sqliteTable(
     confirmedAt: integer("confirmed_at", { mode: "timestamp" }),
     rejectionReason: text("rejection_reason"),
     version: integer("version").notNull().default(0),
-    createdBy: integer("created_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
-    uniqueIndex("idx_requirements_project_code").on(table.projectId, table.code),
-    index("idx_requirements_project_status").on(table.projectId, table.status, table.id),
+  table => [
+    uniqueIndex("idx_requirements_project_code").on(
+      table.projectId,
+      table.code
+    ),
+    index("idx_requirements_project_status").on(
+      table.projectId,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -458,17 +712,33 @@ export const requirementRevisions = sqliteTable(
   "requirement_revisions",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    requirementId: integer("requirement_id").notNull().references(() => requirements.id),
+    requirementId: integer("requirement_id")
+      .notNull()
+      .references(() => requirements.id),
     revision: integer("revision").notNull(),
-    beforeJson: text("before_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
-    afterJson: text("after_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    beforeJson: text("before_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    afterJson: text("after_json", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
     changeReason: text("change_reason").notNull(),
-    changedBy: integer("changed_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    changedBy: integer("changed_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
-    uniqueIndex("idx_requirement_revisions_number").on(table.requirementId, table.revision),
-    index("idx_requirement_revisions_requirement").on(table.requirementId, table.id),
+  table => [
+    uniqueIndex("idx_requirement_revisions_number").on(
+      table.requirementId,
+      table.revision
+    ),
+    index("idx_requirement_revisions_requirement").on(
+      table.requirementId,
+      table.id
+    ),
   ]
 );
 
@@ -478,7 +748,9 @@ export const projectPlanItems = sqliteTable(
   "project_plan_items",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     parentId: integer("parent_id"),
     itemType: text("item_type").notNull(), // phase / task
     code: text("code").notNull(),
@@ -502,14 +774,29 @@ export const projectPlanItems = sqliteTable(
     notes: text("notes"),
     sortOrder: integer("sort_order").notNull().default(0),
     version: integer("version").notNull().default(0),
-    createdBy: integer("created_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_project_plan_code").on(table.projectId, table.code),
-    index("idx_project_plan_hierarchy").on(table.projectId, table.parentId, table.sortOrder, table.id),
-    index("idx_project_plan_owner_status").on(table.ownerUserId, table.status, table.id),
+    index("idx_project_plan_hierarchy").on(
+      table.projectId,
+      table.parentId,
+      table.sortOrder,
+      table.id
+    ),
+    index("idx_project_plan_owner_status").on(
+      table.ownerUserId,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -517,15 +804,32 @@ export const projectTaskRequirementLinks = sqliteTable(
   "project_task_requirement_links",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
-    taskId: integer("task_id").notNull().references(() => projectPlanItems.id),
-    requirementId: integer("requirement_id").notNull().references(() => requirements.id),
-    createdBy: integer("created_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
+    taskId: integer("task_id")
+      .notNull()
+      .references(() => projectPlanItems.id),
+    requirementId: integer("requirement_id")
+      .notNull()
+      .references(() => requirements.id),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
-    uniqueIndex("idx_project_task_requirement_unique").on(table.taskId, table.requirementId),
-    index("idx_project_task_requirement_project").on(table.projectId, table.requirementId, table.taskId),
+  table => [
+    uniqueIndex("idx_project_task_requirement_unique").on(
+      table.taskId,
+      table.requirementId
+    ),
+    index("idx_project_task_requirement_project").on(
+      table.projectId,
+      table.requirementId,
+      table.taskId
+    ),
   ]
 );
 
@@ -533,21 +837,35 @@ export const projectPlanItemEvents = sqliteTable(
   "project_plan_item_events",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    itemId: integer("item_id").notNull().references(() => projectPlanItems.id),
+    itemId: integer("item_id")
+      .notNull()
+      .references(() => projectPlanItems.id),
     eventType: text("event_type").notNull(),
-    oldValueJson: text("old_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
-    newValueJson: text("new_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
-    createdBy: integer("created_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    oldValueJson: text("old_value_json", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
+    newValueJson: text("new_value_json", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [index("idx_project_plan_events_item").on(table.itemId, table.id)]
+  table => [index("idx_project_plan_events_item").on(table.itemId, table.id)]
 );
 
 export const decisions = sqliteTable(
   "decisions",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     code: text("code").notNull(),
     title: text("title").notNull(),
     background: text("background"),
@@ -561,13 +879,23 @@ export const decisions = sqliteTable(
     supersededByDecisionId: integer("superseded_by_decision_id"),
     terminalReason: text("terminal_reason"),
     version: integer("version").notNull().default(0),
-    createdBy: integer("created_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_decisions_project_code").on(table.projectId, table.code),
-    index("idx_decisions_project_status").on(table.projectId, table.status, table.id),
+    index("idx_decisions_project_status").on(
+      table.projectId,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -575,7 +903,9 @@ export const decisionOptions = sqliteTable(
   "decision_options",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    decisionId: integer("decision_id").notNull().references(() => decisions.id),
+    decisionId: integer("decision_id")
+      .notNull()
+      .references(() => decisions.id),
     title: text("title").notNull(),
     pros: text("pros"),
     cons: text("cons"),
@@ -584,26 +914,48 @@ export const decisionOptions = sqliteTable(
     selected: integer("selected").notNull().default(0),
     rejectionReason: text("rejection_reason"),
     version: integer("version").notNull().default(0),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [index("idx_decision_options_decision").on(table.decisionId, table.id)]
+  table => [
+    index("idx_decision_options_decision").on(table.decisionId, table.id),
+  ]
 );
 
 export const evidenceLinks = sqliteTable(
   "evidence_links",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    projectId: integer("project_id").notNull().references(() => projects.id),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id),
     entityType: text("entity_type").notNull(),
     entityId: integer("entity_id").notNull(),
-    sourceDocumentId: integer("source_document_id").notNull().references(() => sourceDocuments.id),
-    createdBy: integer("created_by").notNull().references(() => users.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    sourceDocumentId: integer("source_document_id")
+      .notNull()
+      .references(() => sourceDocuments.id),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
-    uniqueIndex("idx_evidence_links_unique").on(table.entityType, table.entityId, table.sourceDocumentId),
-    index("idx_evidence_links_project").on(table.projectId, table.entityType, table.entityId),
+  table => [
+    uniqueIndex("idx_evidence_links_unique").on(
+      table.entityType,
+      table.entityId,
+      table.sourceDocumentId
+    ),
+    index("idx_evidence_links_project").on(
+      table.projectId,
+      table.entityType,
+      table.entityId
+    ),
   ]
 );
 
@@ -614,12 +966,28 @@ export const pocScenarios = sqliteTable("poc_scenarios", {
   customerId: integer("customer_id").notNull(),
   name: text("name").notNull(),
   goal: text("goal"),
-  successCriteria: text("success_criteria", { mode: "json" }).notNull().$type<string[]>().default([]),
-  steps: text("steps", { mode: "json" }).notNull().$type<string[]>().default([]),
-  keyPoints: text("key_points", { mode: "json" }).notNull().$type<string[]>().default([]),
-  likelyQuestions: text("likely_questions", { mode: "json" }).notNull().$type<string[]>().default([]),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  successCriteria: text("success_criteria", { mode: "json" })
+    .notNull()
+    .$type<string[]>()
+    .default([]),
+  steps: text("steps", { mode: "json" })
+    .notNull()
+    .$type<string[]>()
+    .default([]),
+  keyPoints: text("key_points", { mode: "json" })
+    .notNull()
+    .$type<string[]>()
+    .default([]),
+  likelyQuestions: text("likely_questions", { mode: "json" })
+    .notNull()
+    .$type<string[]>()
+    .default([]),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Pain Points ─────────────────────────────────────────
@@ -632,8 +1000,12 @@ export const painPoints = sqliteTable("pain_points", {
   urgency: text("urgency").notNull().default("medium"),
   evidenceQuote: text("evidence_quote"),
   evidenceConclusion: text("evidence_conclusion"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── AI Opportunities (Scene Library) ────────────────────
@@ -647,8 +1019,12 @@ export const aiOpportunities = sqliteTable("ai_opportunities", {
   value: text("value"),
   difficulty: text("difficulty"),
   risk: text("risk"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Talk Tracks ─────────────────────────────────────────
@@ -661,8 +1037,12 @@ export const talkTracks = sqliteTable("talk_tracks", {
   type: text("type").notNull().default("value_guidance"),
   intent: text("intent"),
   risk: text("risk"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── FAQ Items ───────────────────────────────────────────
@@ -673,9 +1053,15 @@ export const faqItems = sqliteTable("faq_items", {
   question: text("question").notNull(),
   answer: text("answer").notNull(),
   risk: text("risk").notNull().default("low"),
-  needsInternalConfirmation: integer("needs_internal_confirmation").notNull().default(0),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  needsInternalConfirmation: integer("needs_internal_confirmation")
+    .notNull()
+    .default(0),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Risk Items ──────────────────────────────────────────
@@ -687,8 +1073,12 @@ export const riskItems = sqliteTable("risk_items", {
   level: text("level").notNull().default("medium"),
   category: text("category").notNull().default("general"),
   mitigation: text("mitigation"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Stakeholders ────────────────────────────────────────
@@ -700,10 +1090,17 @@ export const stakeholders = sqliteTable("stakeholders", {
   speaker: text("speaker"),
   influence: text("influence").notNull().default("medium"),
   attitude: text("attitude"),
-  concerns: text("concerns", { mode: "json" }).notNull().$type<string[]>().default([]),
+  concerns: text("concerns", { mode: "json" })
+    .notNull()
+    .$type<string[]>()
+    .default([]),
   evidenceQuote: text("evidence_quote"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Open Questions ──────────────────────────────────────
@@ -712,8 +1109,12 @@ export const openQuestions = sqliteTable("open_questions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   customerId: integer("customer_id").notNull(),
   question: text("question").notNull(),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Generate Tasks (Background Processing) ──────────────
@@ -732,7 +1133,9 @@ export const generateTasks = sqliteTable("generate_tasks", {
   visitNumber: integer("visit_number"),
   visitPurpose: text("visit_purpose"),
   participants: text("participants"),
-  startedAt: integer("started_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  startedAt: integer("started_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
   completedAt: integer("completed_at", { mode: "timestamp" }),
 });
 
@@ -745,7 +1148,9 @@ export const stages = sqliteTable("stages", {
   color: text("color").notNull().default("#94a3b8"),
   isDefault: integer("is_default").notNull().default(0),
   stageType: text("stage_type").notNull().default("opportunity"), // opportunity / project
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Customer Stage History ──────────────────────────────
@@ -755,7 +1160,9 @@ export const customerStageHistory = sqliteTable("customer_stage_history", {
   customerId: integer("customer_id").notNull(),
   fromStageId: integer("from_stage_id"),
   toStageId: integer("to_stage_id").notNull(),
-  changedAt: integer("changed_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  changedAt: integer("changed_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
   changedBy: integer("changed_by"),
   note: text("note"),
 });
@@ -772,8 +1179,12 @@ export const weeklyProgress = sqliteTable("weekly_progress", {
   nextPlan: text("next_plan"),
   blockers: text("blockers"),
   resolution: text("resolution"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── FDE Staff (Personnel Resource Library) ──────────────
@@ -788,8 +1199,12 @@ export const fdeStaff = sqliteTable("fde_staff", {
   email: text("email"),
   entryDate: text("entry_date"),
   remark: text("remark"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── FDE Staff Projects (Assignment) ─────────────────────
@@ -803,7 +1218,9 @@ export const fdeStaffProjects = sqliteTable("fde_staff_projects", {
   startDate: text("start_date"),
   endDate: text("end_date"),
   status: text("status").notNull().default("进行中"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Milestones ──────────────────────────────────────────
@@ -818,8 +1235,12 @@ export const milestones = sqliteTable("milestones", {
   date: text("date").notNull(),
   status: text("status").notNull().default("upcoming"),
   note: text("note"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Weekly Reports (AI-generated team weekly report) ────
@@ -828,13 +1249,23 @@ export const weeklyReports = sqliteTable("weekly_reports", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   weekStart: text("week_start").notNull(),
   title: text("title"),
-  content: text("content", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
-  rawContent: text("raw_content", { mode: "json" }).$type<Record<string, unknown>>(),
-  aggregatedData: text("aggregated_data", { mode: "json" }).$type<Record<string, unknown>>(),
+  content: text("content", { mode: "json" })
+    .notNull()
+    .$type<Record<string, unknown>>(),
+  rawContent: text("raw_content", { mode: "json" }).$type<
+    Record<string, unknown>
+  >(),
+  aggregatedData: text("aggregated_data", { mode: "json" }).$type<
+    Record<string, unknown>
+  >(),
   status: text("status").notNull().default("draft"),
   createdBy: integer("created_by"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Transcripts（拜访原稿存储，v2.1 新增）────────────────
@@ -844,9 +1275,13 @@ export const transcripts = sqliteTable("transcripts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   customerId: integer("customer_id").notNull().unique(),
   content: text("content").notNull(),
-  segmentsJson: text("segments_json", { mode: "json" }).$type<unknown[] | null>(),
+  segmentsJson: text("segments_json", { mode: "json" }).$type<
+    unknown[] | null
+  >(),
   source: text("source").notNull().default("upload"), // upload（录音转写）/ paste（手动粘贴）
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Action Items（承诺/行动事项，v2.1 新增）───────────────
@@ -857,7 +1292,7 @@ export const actionItems = sqliteTable("action_items", {
   customerGroupId: integer("customer_group_id").notNull(),
   projectId: integer("project_id"),
   sourceVisitId: integer("source_visit_id").notNull(), // 提出承诺的那次拜访（customers.id）
-  sourceSummaryId: integer("source_summary_id"),       // 由哪版总结抽取
+  sourceSummaryId: integer("source_summary_id"), // 由哪版总结抽取
   fingerprint: text("fingerprint").notNull().unique(), // 去重指纹：groupId + owner + 规范化内容 + sourceVisitId
   content: text("content").notNull(),
   owner: text("owner").notNull(), // customer / us
@@ -889,8 +1324,12 @@ export const actionItems = sqliteTable("action_items", {
   evidenceQuote: text("evidence_quote"),
   evidenceStart: integer("evidence_start"),
   evidenceEnd: integer("evidence_end"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Business State History（商机/项目标签转换审计）──────────
@@ -904,7 +1343,9 @@ export const businessStateHistory = sqliteTable("business_state_history", {
   toStageId: integer("to_stage_id"),
   changedBy: integer("changed_by").notNull(),
   note: text("note"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Customer Group Role Assignments（客户组角色到系统用户）──
@@ -915,8 +1356,12 @@ export const groupRoleAssignments = sqliteTable("group_role_assignments", {
   role: text("role").notNull(), // sales / technical / project_manager
   userId: integer("user_id").notNull(),
   updatedBy: integer("updated_by").notNull(),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Action Item Events（任务变更审计，不做物理删除）────────
@@ -925,10 +1370,18 @@ export const actionItemEvents = sqliteTable("action_item_events", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   actionItemId: integer("action_item_id").notNull(),
   eventType: text("event_type").notNull(),
-  oldValueJson: text("old_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
-  newValueJson: text("new_value_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  oldValueJson: text("old_value_json", { mode: "json" }).$type<Record<
+    string,
+    unknown
+  > | null>(),
+  newValueJson: text("new_value_json", { mode: "json" }).$type<Record<
+    string,
+    unknown
+  > | null>(),
   createdBy: integer("created_by").notNull(),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── AI Extraction Candidates（AI建议先审核，再进入正式业务表）──
@@ -960,17 +1413,25 @@ export const extractionCandidates = sqliteTable(
     acceptedEntityType: text("accepted_entity_type"),
     acceptedEntityId: integer("accepted_entity_id"),
     version: integer("version").notNull().default(0),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_extraction_candidates_dedupe").on(table.dedupeKey),
     index("idx_extraction_candidates_inbox").on(
       table.customerGroupId,
       table.status,
       table.id
     ),
-    index("idx_extraction_candidates_visit").on(table.sourceVisitId, table.status, table.id),
+    index("idx_extraction_candidates_visit").on(
+      table.sourceVisitId,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -982,10 +1443,18 @@ export const auditLogs = sqliteTable("audit_logs", {
   entityType: text("entity_type").notNull(),
   entityId: integer("entity_id").notNull(),
   action: text("action").notNull(),
-  beforeJson: text("before_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
-  afterJson: text("after_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  beforeJson: text("before_json", { mode: "json" }).$type<Record<
+    string,
+    unknown
+  > | null>(),
+  afterJson: text("after_json", { mode: "json" }).$type<Record<
+    string,
+    unknown
+  > | null>(),
   source: text("source").notNull().default("human"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Durable Outbox and Background Jobs ─────────────────
@@ -1005,17 +1474,27 @@ export const domainOutbox = sqliteTable(
     status: text("status").notNull().default("pending"),
     attempts: integer("attempts").notNull().default(0),
     maxAttempts: integer("max_attempts").notNull().default(8),
-    availableAt: integer("available_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    availableAt: integer("available_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
     lockedAt: integer("locked_at", { mode: "timestamp" }),
     runToken: text("run_token"),
     lastError: text("last_error"),
     processedAt: integer("processed_at", { mode: "timestamp" }),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_domain_outbox_unique_key").on(table.uniqueKey),
-    index("idx_domain_outbox_claim").on(table.status, table.availableAt, table.id),
+    index("idx_domain_outbox_claim").on(
+      table.status,
+      table.availableAt,
+      table.id
+    ),
     index("idx_domain_outbox_aggregate").on(
       table.aggregateType,
       table.aggregateId,
@@ -1033,25 +1512,42 @@ export const backgroundJobs = sqliteTable(
     payloadJson: text("payload_json", { mode: "json" })
       .notNull()
       .$type<Record<string, unknown>>(),
-    resultJson: text("result_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    resultJson: text("result_json", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
     status: text("status").notNull().default("pending"),
     progress: integer("progress").notNull().default(0),
     step: text("step").notNull().default("queued"),
     attempts: integer("attempts").notNull().default(0),
     maxAttempts: integer("max_attempts").notNull().default(5),
-    availableAt: integer("available_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    availableAt: integer("available_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
     lockedAt: integer("locked_at", { mode: "timestamp" }),
     runToken: text("run_token"),
     lastError: text("last_error"),
     createdBy: integer("created_by").references(() => users.id),
     completedAt: integer("completed_at", { mode: "timestamp" }),
-    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
   },
-  (table) => [
+  table => [
     uniqueIndex("idx_background_jobs_business_key").on(table.businessKey),
-    index("idx_background_jobs_claim").on(table.status, table.availableAt, table.id),
-    index("idx_background_jobs_type_status").on(table.jobType, table.status, table.id),
+    index("idx_background_jobs_claim").on(
+      table.status,
+      table.availableAt,
+      table.id
+    ),
+    index("idx_background_jobs_type_status").on(
+      table.jobType,
+      table.status,
+      table.id
+    ),
   ]
 );
 
@@ -1070,7 +1566,9 @@ export const knowledgeChunks = sqliteTable("knowledge_chunks", {
   content: text("content").notNull(),
   contentHash: text("content_hash").notNull(),
   sourceUpdatedAt: integer("source_updated_at", { mode: "timestamp" }),
-  indexedAt: integer("indexed_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  indexedAt: integer("indexed_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
   visibility: text("visibility").notNull().default("internal"),
 });
 
@@ -1081,8 +1579,13 @@ export const visitSummaries = sqliteTable("visit_summaries", {
   customerId: integer("customer_id").notNull(), // 本次拜访（customers.id）
   version: integer("version").notNull().default(1),
   isCurrent: integer("is_current").notNull().default(1),
-  summaryJson: text("summary_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
-  deltaJson: text("delta_json", { mode: "json" }).$type<Record<string, unknown> | null>(),
+  summaryJson: text("summary_json", { mode: "json" })
+    .notNull()
+    .$type<Record<string, unknown>>(),
+  deltaJson: text("delta_json", { mode: "json" }).$type<Record<
+    string,
+    unknown
+  > | null>(),
   promptVersion: text("prompt_version").notNull(),
   model: text("model").notNull(),
   inputHash: text("input_hash").notNull(), // 输入指纹：输入变化 → stale
@@ -1090,7 +1593,9 @@ export const visitSummaries = sqliteTable("visit_summaries", {
   status: text("status").notNull().default("done"), // done / failed
   errorMsg: text("error_msg"),
   confirmState: text("confirm_state").notNull().default("ai_generated"), // ai_generated / human_confirmed / human_edited
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Visit Briefs（拜访前简报，v2.1 新增）─────────────────
@@ -1100,13 +1605,17 @@ export const visitBriefs = sqliteTable("visit_briefs", {
   customerGroupId: integer("customer_group_id").notNull(),
   version: integer("version").notNull().default(1),
   isCurrent: integer("is_current").notNull().default(1),
-  briefJson: text("brief_json", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+  briefJson: text("brief_json", { mode: "json" })
+    .notNull()
+    .$type<Record<string, unknown>>(),
   notes: text("notes"), // 人工备注
   promptVersion: text("prompt_version").notNull(),
   model: text("model").notNull(),
   status: text("status").notNull().default("done"),
   errorMsg: text("error_msg"),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });
 
 // ── Analysis Tasks（AI 分析异步任务，v2.1 新增）──────────
@@ -1115,7 +1624,7 @@ export const visitBriefs = sqliteTable("visit_briefs", {
 export const analysisTasks = sqliteTable("analysis_tasks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   type: text("type").notNull(), // visit_analysis / visit_brief
-  customerId: integer("customer_id"),   // visit_analysis 用（拜访）
+  customerId: integer("customer_id"), // visit_analysis 用（拜访）
   customerGroupId: integer("customer_group_id"), // visit_brief 用（客户分组）
   status: text("status").notNull().default("pending"), // pending / running / done / failed
   progress: integer("progress").notNull().default(0),
@@ -1126,7 +1635,11 @@ export const analysisTasks = sqliteTable("analysis_tasks", {
   retryCount: integer("retry_count").notNull().default(0),
   createdBy: integer("created_by"),
   version: integer("version").notNull().default(0),
-  startedAt: integer("started_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  startedAt: integer("started_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
   completedAt: integer("completed_at", { mode: "timestamp" }),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
 });

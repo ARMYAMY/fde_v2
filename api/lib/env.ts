@@ -42,7 +42,14 @@ export const env = {
     process.env.FEATURE_PROJECT_MEMORY_AI,
     process.env.NODE_ENV === "production"
   ),
-  projectMemoryAiAudience: process.env.PROJECT_MEMORY_AI_AUDIENCE === "owners" ? "owners" as const : "admin" as const,
+  featureProjectAiOrganizer: resolveFeatureFlag(
+    process.env.FEATURE_PROJECT_AI_ORGANIZER,
+    process.env.NODE_ENV === "production"
+  ),
+  projectMemoryAiAudience:
+    process.env.PROJECT_MEMORY_AI_AUDIENCE === "owners"
+      ? ("owners" as const)
+      : ("admin" as const),
   featureProjectTimelineDigest: resolveFeatureFlag(
     process.env.FEATURE_PROJECT_TIMELINE_DIGEST,
     process.env.NODE_ENV === "production"
@@ -58,13 +65,19 @@ export const env = {
   projectFileRoot: envVar("PROJECT_FILE_ROOT"),
 };
 
-export function resolveFeatureFlag(value: string | undefined, isProduction: boolean) {
+export function resolveFeatureFlag(
+  value: string | undefined,
+  isProduction: boolean
+) {
   if (value === "true") return true;
   if (value === "false") return false;
   return !isProduction;
 }
 
-export function resolveVisitAiAnalysisEnabled(value: string | undefined, isProduction: boolean) {
+export function resolveVisitAiAnalysisEnabled(
+  value: string | undefined,
+  isProduction: boolean
+) {
   if (value === "true") return true;
   if (value === "false") return false;
   return !isProduction;
@@ -76,9 +89,14 @@ export function validateAppSecret(value: string | undefined): string {
     throw new Error("APP_SECRET is required");
   }
   if (Buffer.byteLength(secret, "utf8") < MIN_APP_SECRET_BYTES) {
-    throw new Error(`APP_SECRET must be at least ${MIN_APP_SECRET_BYTES} bytes`);
+    throw new Error(
+      `APP_SECRET must be at least ${MIN_APP_SECRET_BYTES} bytes`
+    );
   }
-  if (FORBIDDEN_APP_SECRETS.has(secret) || secret.startsWith("fde-training-secret-")) {
+  if (
+    FORBIDDEN_APP_SECRETS.has(secret) ||
+    secret.startsWith("fde-training-secret-")
+  ) {
     throw new Error("APP_SECRET uses a forbidden historical default");
   }
   return secret;
@@ -88,7 +106,9 @@ let appSecretBytes: Uint8Array | null = null;
 
 export function getAppSecretBytes(): Uint8Array {
   if (!appSecretBytes) {
-    appSecretBytes = new TextEncoder().encode(validateAppSecret(process.env.APP_SECRET));
+    appSecretBytes = new TextEncoder().encode(
+      validateAppSecret(process.env.APP_SECRET)
+    );
   }
   return appSecretBytes;
 }

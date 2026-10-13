@@ -185,7 +185,7 @@ projectFiles.post("/upload", async c => {
         })
         .returning()
         .get();
-      writeMemoryChange(tx, {
+      const memoryRevision = writeMemoryChange(tx, {
         project: access.project,
         actorId: user.id,
         entityType: "source_document",
@@ -203,10 +203,14 @@ projectFiles.post("/upload", async c => {
           sha256: document.fileSha256,
         },
       });
-      return document;
+      return {
+        item: document,
+        projectVersion: access.project.version + 1,
+        memoryRevision,
+      };
     });
     finalPath = null;
-    return c.json({ item: created, duplicate: false }, 201);
+    return c.json({ ...created, duplicate: false }, 201);
   } catch (error) {
     if (temporaryPath) await unlink(temporaryPath).catch(() => undefined);
     if (finalPath) await unlink(finalPath).catch(() => undefined);

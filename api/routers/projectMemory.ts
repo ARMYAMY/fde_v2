@@ -1,7 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { decisions, projectEvents, requirements, sourceDocuments, users } from "@db/schema";
+import {
+  decisions,
+  projectEvents,
+  projectProgressUpdates,
+  requirements,
+  sourceDocuments,
+  users,
+} from "@db/schema";
 import { createRouter, protectedQuery } from "../middleware";
 import {
   assertProjectSpaceEnabled,
@@ -72,18 +79,23 @@ export const projectMemoryRouter = createRouter({
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
       assertProjectTimelineDigestEnabled();
-      await requireProjectAccess(projectActor(ctx.user), input.projectId, "read");
+      await requireProjectAccess(
+        projectActor(ctx.user),
+        input.projectId,
+        "read"
+      );
       const filters = [eq(projectEvents.projectId, input.projectId)];
-      if (input.categories?.length) filters.push(inArray(projectEvents.eventType, input.categories));
+      if (input.categories?.length)
+        filters.push(inArray(projectEvents.eventType, input.categories));
       if (input.cursor) {
         filters.push(
           or(
             lt(projectEvents.occurredAt, input.cursor.occurredAt),
             and(
               eq(projectEvents.occurredAt, input.cursor.occurredAt),
-              lt(projectEvents.id, input.cursor.eventId),
-            ),
-          )!,
+              lt(projectEvents.id, input.cursor.eventId)
+            )
+          )!
         );
       }
       const raw = await database()
@@ -114,30 +126,96 @@ export const projectMemoryRouter = createRouter({
         ...item,
         actorName: item.actorName ?? item.actorUsername,
       }));
-      const requirementIds = [...new Set(rows.filter(item => item.targetType === "requirement" && item.targetId).map(item => item.targetId!))];
-      const decisionIds = [...new Set(rows.filter(item => item.targetType === "decision" && item.targetId).map(item => item.targetId!))];
-      const sourceIds = [...new Set(rows.flatMap(item => {
-        if (item.targetType === "source_document" && item.targetId) return [item.targetId];
-        const match = item.uniqueKey.match(/:source:(\d+)/);
-        return match ? [Number(match[1])] : [];
-      }))];
+      const requirementIds = [
+        ...new Set(
+          rows
+            .filter(item => item.targetType === "requirement" && item.targetId)
+            .map(item => item.targetId!)
+        ),
+      ];
+      const decisionIds = [
+        ...new Set(
+          rows
+            .filter(item => item.targetType === "decision" && item.targetId)
+            .map(item => item.targetId!)
+        ),
+      ];
+      const sourceIds = [
+        ...new Set(
+          rows.flatMap(item => {
+            if (item.targetType === "source_document" && item.targetId)
+              return [item.targetId];
+            const match = item.uniqueKey.match(/:source:(\d+)/);
+            return match ? [Number(match[1])] : [];
+          })
+        ),
+      ];
       const [reqRows, decRows, sourceRows, summaryRows] = await Promise.all([
         requirementIds.length
-          ? database().select({ type: sql<string>`'requirement'`, id: requirements.id, code: requirements.code, title: requirements.title, status: requirements.status }).from(requirements).where(inArray(requirements.id, requirementIds))
+          ? database()
+              .select({
+                type: sql<string>`'requirement'`,
+                id: requirements.id,
+                code: requirements.code,
+                title: requirements.title,
+                status: requirements.status,
+              })
+              .from(requirements)
+              .where(inArray(requirements.id, requirementIds))
           : [],
         decisionIds.length
-          ? database().select({ type: sql<string>`'decision'`, id: decisions.id, code: decisions.code, title: decisions.title, status: decisions.status }).from(decisions).where(inArray(decisions.id, decisionIds))
+          ? database()
+              .select({
+                type: sql<string>`'decision'`,
+                id: decisions.id,
+                code: decisions.code,
+                title: decisions.title,
+                status: decisions.status,
+              })
+              .from(decisions)
+              .where(inArray(decisions.id, decisionIds))
           : [],
         sourceIds.length
-          ? database().select({ id: sourceDocuments.id, title: sourceDocuments.title }).from(sourceDocuments).where(inArray(sourceDocuments.id, sourceIds))
+          ? database()
+              .select({ id: sourceDocuments.id, title: sourceDocuments.title })
+              .from(sourceDocuments)
+              .where(inArray(sourceDocuments.id, sourceIds))
           : [],
         Promise.all([
-          database().select({ value: sql<number>`count(*)` }).from(requirements).where(and(eq(requirements.projectId, input.projectId), eq(requirements.status, "proposed"))),
-          database().select({ value: sql<number>`count(*)` }).from(decisions).where(and(eq(decisions.projectId, input.projectId), eq(decisions.status, "proposed"))),
-          database().select({ value: sql<number>`count(*)` }).from(sourceDocuments).where(and(eq(sourceDocuments.projectId, input.projectId), sql`${sourceDocuments.archivedAt} IS NULL`)),
+          database()
+            .select({ value: sql<number>`count(*)` })
+            .from(requirements)
+            .where(
+              and(
+                eq(requirements.projectId, input.projectId),
+                eq(requirements.status, "proposed")
+              )
+            ),
+          database()
+            .select({ value: sql<number>`count(*)` })
+            .from(decisions)
+            .where(
+              and(
+                eq(decisions.projectId, input.projectId),
+                eq(decisions.status, "proposed")
+              )
+            ),
+          database()
+            .select({ value: sql<number>`count(*)` })
+            .from(sourceDocuments)
+            .where(
+              and(
+                eq(sourceDocuments.projectId, input.projectId),
+                sql`${sourceDocuments.archivedAt} IS NULL`
+              )
+            ),
         ]),
       ]);
-      const groups = buildProgressTimeline(rows, [...reqRows, ...decRows], sourceRows);
+      const groups = buildProgressTimeline(
+        rows,
+        [...reqRows, ...decRows],
+        sourceRows
+      );
       const items = groups.slice(0, input.limit);
       const last = items.at(-1);
       return {
@@ -148,7 +226,8 @@ export const projectMemoryRouter = createRouter({
           sourceCount: summaryRows[2][0]?.value ?? 0,
           latestProgressAt: groups[0]?.occurredAt,
         },
-        nextCursor: groups.length > input.limit && last ? last.cursor : undefined,
+        nextCursor:
+          groups.length > input.limit && last ? last.cursor : undefined,
       };
     }),
 
@@ -285,7 +364,11 @@ export const projectMemoryRouter = createRouter({
           summary: created.summary,
           occurredAt: created.occurredAt,
           uniqueKey: `source:${created.id}:v0`,
-          batchKey: activityBatchKey(input.projectId, ctx.user.id, input.activityId),
+          batchKey: activityBatchKey(
+            input.projectId,
+            ctx.user.id,
+            input.activityId
+          ),
           afterJson: {
             id: created.id,
             sourceType: created.sourceType,
@@ -341,7 +424,11 @@ export const projectMemoryRouter = createRouter({
           summary: created.summary,
           occurredAt: created.occurredAt,
           uniqueKey: `source:${created.id}:v0`,
-          batchKey: activityBatchKey(input.projectId, ctx.user.id, input.activityId),
+          batchKey: activityBatchKey(
+            input.projectId,
+            ctx.user.id,
+            input.activityId
+          ),
           afterJson: { id: created.id, externalUrl: created.externalUrl },
         });
         return created;
@@ -475,6 +562,188 @@ export const projectMemoryRouter = createRouter({
           afterJson: { archivedAt: new Date().toISOString() },
         });
         return { ok: true };
+      });
+    }),
+
+  listProgressUpdates: protectedQuery
+    .input(z.object({ projectId: z.number().int().positive() }))
+    .query(async ({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      await requireProjectAccess(
+        projectActor(ctx.user),
+        input.projectId,
+        "read"
+      );
+      return database()
+        .select()
+        .from(projectProgressUpdates)
+        .where(eq(projectProgressUpdates.projectId, input.projectId))
+        .orderBy(
+          desc(projectProgressUpdates.occurredAt),
+          desc(projectProgressUpdates.id)
+        );
+    }),
+
+  createProgressUpdate: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        expectedProjectVersion: z.number().int().nonnegative(),
+        title: z.string().trim().min(1).max(200),
+        completedItems: z.string().trim().max(5000).nullable().optional(),
+        inProgressItems: z.string().trim().max(5000).nullable().optional(),
+        blockers: z.string().trim().max(5000).nullable().optional(),
+        nextSteps: z.string().trim().max(5000).nullable().optional(),
+        occurredAt: z.coerce.date(),
+        sourceDocumentId: z.number().int().positive().nullable().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectMemoryWriteEnabled();
+      const access = await requireProjectAccess(
+        projectActor(ctx.user),
+        input.projectId,
+        "edit"
+      );
+      if (access.project.version !== input.expectedProjectVersion)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "项目已更新，请刷新后重试",
+        });
+      if (input.sourceDocumentId) {
+        const source = await database()
+          .select({ id: sourceDocuments.id })
+          .from(sourceDocuments)
+          .where(
+            and(
+              eq(sourceDocuments.id, input.sourceDocumentId),
+              eq(sourceDocuments.projectId, input.projectId)
+            )
+          )
+          .limit(1);
+        if (!source[0])
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "来源资料不属于当前项目",
+          });
+      }
+      return database().transaction(tx => {
+        const created = tx
+          .insert(projectProgressUpdates)
+          .values({
+            projectId: input.projectId,
+            title: input.title,
+            completedItems: input.completedItems ?? null,
+            inProgressItems: input.inProgressItems ?? null,
+            blockers: input.blockers ?? null,
+            nextSteps: input.nextSteps ?? null,
+            occurredAt: input.occurredAt,
+            sourceDocumentId: input.sourceDocumentId ?? null,
+            origin: "manual",
+            createdBy: ctx.user.id,
+          })
+          .returning()
+          .get();
+        writeMemoryChange(tx, {
+          project: access.project,
+          actorId: ctx.user.id,
+          entityType: "project_progress",
+          entityId: created.id,
+          action: "project_progress.created",
+          eventType: "project_state",
+          title: `记录项目进展：${created.title}`,
+          summary: [
+            created.completedItems,
+            created.inProgressItems,
+            created.blockers,
+            created.nextSteps,
+          ]
+            .filter(Boolean)
+            .join("；"),
+          occurredAt: created.occurredAt,
+          uniqueKey: `project_progress:${created.id}:v0`,
+          afterJson: {
+            title: created.title,
+            sourceDocumentId: created.sourceDocumentId,
+          },
+        });
+        return created;
+      });
+    }),
+
+  updateProgressUpdate: protectedQuery
+    .input(
+      z.object({
+        progressId: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+        expectedProjectVersion: z.number().int().nonnegative(),
+        title: z.string().trim().min(1).max(200),
+        completedItems: z.string().trim().max(5000).nullable().optional(),
+        inProgressItems: z.string().trim().max(5000).nullable().optional(),
+        blockers: z.string().trim().max(5000).nullable().optional(),
+        nextSteps: z.string().trim().max(5000).nullable().optional(),
+        occurredAt: z.coerce.date(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertProjectMemoryWriteEnabled();
+      const current = await database()
+        .select()
+        .from(projectProgressUpdates)
+        .where(eq(projectProgressUpdates.id, input.progressId))
+        .limit(1)
+        .then(rows => rows[0]);
+      if (!current)
+        throw new TRPCError({ code: "NOT_FOUND", message: "项目进展不存在" });
+      const access = await requireProjectAccess(
+        projectActor(ctx.user),
+        current.projectId,
+        "edit"
+      );
+      if (access.project.version !== input.expectedProjectVersion)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "项目已更新，请刷新后重试",
+        });
+      return database().transaction(tx => {
+        const result = tx
+          .update(projectProgressUpdates)
+          .set({
+            title: input.title,
+            completedItems: input.completedItems ?? null,
+            inProgressItems: input.inProgressItems ?? null,
+            blockers: input.blockers ?? null,
+            nextSteps: input.nextSteps ?? null,
+            occurredAt: input.occurredAt,
+            version: sql`${projectProgressUpdates.version} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(projectProgressUpdates.id, current.id),
+              eq(projectProgressUpdates.version, input.expectedVersion)
+            )
+          )
+          .run();
+        if (result.changes !== 1)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "项目进展已被其他人更新",
+          });
+        writeMemoryChange(tx, {
+          project: access.project,
+          actorId: ctx.user.id,
+          entityType: "project_progress",
+          entityId: current.id,
+          action: "project_progress.updated",
+          eventType: "project_state",
+          title: `更新项目进展：${input.title}`,
+          occurredAt: input.occurredAt,
+          uniqueKey: `project_progress:${current.id}:v${current.version + 1}`,
+          beforeJson: { title: current.title },
+          afterJson: { title: input.title },
+        });
+        return { ...current, ...input, version: current.version + 1 };
       });
     }),
 
