@@ -416,16 +416,18 @@ export function ProjectPlanPanel({
                 </div>
                 {!isCollapsed && (
                   <div className="overflow-x-auto">
-                    <Table>
+                    <Table className="min-w-[1180px]">
                       <TableHeader className="bg-white">
                         <TableRow>
-                          <TableHead className="min-w-[260px] pl-4">
-                            任务编号与名称
+                          <TableHead className="pl-4">任务编号</TableHead>
+                          <TableHead className="min-w-[240px]">
+                            任务名称
                           </TableHead>
                           <TableHead>负责人</TableHead>
-                          <TableHead>计划时间</TableHead>
                           <TableHead>状态</TableHead>
+                          <TableHead>优先级</TableHead>
                           <TableHead className="min-w-[150px]">进度</TableHead>
+                          <TableHead>计划时间</TableHead>
                           <TableHead>关联需求</TableHead>
                           <TableHead className="w-[110px]">操作</TableHead>
                         </TableRow>
@@ -444,7 +446,7 @@ export function ProjectPlanPanel({
                         ) : (
                           <TableRow>
                             <TableCell
-                              colSpan={7}
+                              colSpan={9}
                               className="py-8 text-center text-sm text-slate-400"
                             >
                               这个阶段还没有任务
@@ -467,16 +469,16 @@ export function ProjectPlanPanel({
                 </p>
               </div>
               <div className="overflow-x-auto">
-                <Table>
+                <Table className="min-w-[1180px]">
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="min-w-[260px] pl-4">
-                        任务编号与名称
-                      </TableHead>
+                      <TableHead className="pl-4">任务编号</TableHead>
+                      <TableHead className="min-w-[240px]">任务名称</TableHead>
                       <TableHead>负责人</TableHead>
-                      <TableHead>计划时间</TableHead>
                       <TableHead>状态</TableHead>
+                      <TableHead>优先级</TableHead>
                       <TableHead className="min-w-[150px]">进度</TableHead>
+                      <TableHead>计划时间</TableHead>
                       <TableHead>关联需求</TableHead>
                       <TableHead className="w-[110px]">操作</TableHead>
                     </TableRow>
@@ -1371,28 +1373,23 @@ function TaskRow({
 }) {
   return (
     <TableRow className="cursor-pointer bg-white" onClick={onOpen}>
-      <TableCell className="pl-10">
-        <div className="flex items-center gap-2">
-          <span className="w-10 text-xs tabular-nums text-slate-400">
-            {number}
-          </span>
-          <div>
-            <p className="font-medium text-slate-800">{task.title}</p>
-            <p className="text-xs text-slate-400">{task.code}</p>
-          </div>
-          {task.priority === "high" && (
-            <Badge className="bg-red-50 text-red-700 hover:bg-red-50">高</Badge>
-          )}
-        </div>
+      <TableCell className="pl-4">
+        <p className="font-mono text-xs font-semibold text-slate-500">
+          {task.code}
+        </p>
+        <p className="mt-1 text-[10px] tabular-nums text-slate-300">{number}</p>
+      </TableCell>
+      <TableCell>
+        <p className="font-medium text-slate-800">{task.title}</p>
       </TableCell>
       <TableCell>
         {task.ownerName || <span className="text-amber-600">待分配</span>}
       </TableCell>
-      <TableCell className="text-sm text-slate-600">
-        <DateRange start={task.plannedStartDate} end={task.plannedEndDate} />
-      </TableCell>
       <TableCell>
         <StatusBadge status={task.status} />
+      </TableCell>
+      <TableCell>
+        <PriorityBadge priority={task.priority} />
       </TableCell>
       <TableCell>
         <div className="flex items-center gap-2">
@@ -1401,6 +1398,9 @@ function TaskRow({
             {task.progress}%
           </span>
         </div>
+      </TableCell>
+      <TableCell className="text-sm text-slate-600">
+        <DateRange start={task.plannedStartDate} end={task.plannedEndDate} />
       </TableCell>
       <TableCell>
         <div className="flex max-w-[220px] flex-wrap gap-1">
@@ -1429,6 +1429,31 @@ function TaskRow({
         </Button>
       </TableCell>
     </TableRow>
+  );
+}
+
+function PriorityBadge({ priority }: { priority: string }) {
+  const value = {
+    high: {
+      label: "高",
+      className: "border-red-200 bg-red-50 text-red-700",
+    },
+    medium: {
+      label: "中",
+      className: "border-amber-200 bg-amber-50 text-amber-700",
+    },
+    low: {
+      label: "低",
+      className: "border-slate-200 bg-slate-50 text-slate-600",
+    },
+  }[priority] ?? {
+    label: PRIORITY[priority] ?? priority,
+    className: "border-slate-200 bg-slate-50 text-slate-600",
+  };
+  return (
+    <Badge variant="outline" className={value.className}>
+      {value.label}
+    </Badge>
   );
 }
 
