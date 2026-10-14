@@ -1137,7 +1137,7 @@ function Sources({
                 {organizeRunId && (
                   <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800 lg:col-span-2">
                     {organizeStatus.data?.run.status === "done"
-                      ? "AI整理已完成，请前往“待确认”审核。"
+                      ? "AI整理已完成，请前往“AI整理”审核。"
                       : organizeStatus.data?.run.status === "waiting_review"
                         ? "部分OCR结果需要确认，确认解析后系统会自动继续。"
                         : organizeStatus.data?.run.status === "failed"
@@ -1280,7 +1280,7 @@ function Sources({
                     canEdit &&
                     flags.data?.projectAiOrganizerAvailable && (
                       <p className="text-xs text-violet-600">
-                        批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“待确认”中审核。
+                        批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“AI整理”中审核。
                       </p>
                     )}
                   {(organize.error || organizeStatus.error) && (
