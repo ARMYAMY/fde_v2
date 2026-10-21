@@ -9,6 +9,7 @@ import {
   vi,
 } from "vitest";
 import { eq } from "drizzle-orm";
+import { readFileSync } from "node:fs";
 import {
   generateSQLiteDrizzleJson,
   generateSQLiteMigration,
@@ -59,9 +60,25 @@ const when = new Date("2026-10-21T02:00:00Z");
 
 beforeAll(async () => {
   const empty = await generateSQLiteDrizzleJson({});
-  const current = await generateSQLiteDrizzleJson(schema);
+  const current = await generateSQLiteDrizzleJson(
+    Object.fromEntries(
+      Object.entries(schema).filter(([name]) => name !== "evidenceLinks")
+    )
+  );
   for (const statement of await generateSQLiteMigration(empty, current))
     sqlite.exec(statement);
+  // Use the shipped migration, including its CHECK constraint. ORM-only test
+  // databases omitted this production restriction and hid cross-type failures.
+  const migration = readFileSync(
+    new URL("../../db/migrate-workspace-memory.ts", import.meta.url),
+    "utf8"
+  );
+  const evidenceSql = migration.match(
+    /CREATE TABLE IF NOT EXISTS evidence_links \([\s\S]*?\n {4}\);[\s\S]*?CREATE INDEX IF NOT EXISTS idx_evidence_links_project[^;]*;/
+  )?.[0];
+  if (!evidenceSql)
+    throw new Error("Production evidence migration fixture is missing");
+  sqlite.exec(evidenceSql);
 }, 30_000);
 beforeEach(() => sqlite.exec("SAVEPOINT workflow_test"));
 afterEach(() =>
@@ -266,6 +283,18 @@ function snapshot() {
 describe("AI project review workflow on isolated SQLite", () => {
   it("writes all nine types, links tasks and deliveries, groups progress and remains manually editable", async () => {
     const f = fixture();
+    expect(() =>
+      db
+        .insert(schema.evidenceLinks)
+        .values({
+          projectId: f.project.id,
+          entityType: "project",
+          entityId: f.project.id,
+          sourceDocumentId: f.source.id,
+          createdBy: f.owner.id,
+        })
+        .run()
+    ).toThrow(/CHECK constraint/);
     const items = [
       f.add({
         type: "project_profile",
@@ -373,7 +402,26 @@ describe("AI project review workflow on isolated SQLite", () => {
     ).toHaveLength(1);
     expect(db.select().from(schema.auditLogs).all()).toHaveLength(9);
     expect(db.select().from(schema.domainOutbox).all()).toHaveLength(9);
-    expect(db.select().from(schema.evidenceLinks).all()).toHaveLength(9);
+    expect(db.select().from(schema.evidenceLinks).all()).toHaveLength(2);
+    const evidenceRows = db.select().from(schema.projectAiCandidates).all();
+    expect(evidenceRows).toHaveLength(9);
+    for (const result of accepted.results) {
+      const row = evidenceRows.find(
+        candidate => candidate.id === result.candidateId
+      )!;
+      expect(row.status).toBe("accepted");
+      expect(row.acceptedEntityType).toBe(result.entityType);
+      expect(row.acceptedEntityId).toBe(result.entityId);
+      expect(row.sourceDocumentId).toBe(f.source.id);
+      expect(row.evidenceQuote).toBe(evidenceQuote);
+      expect(
+        (
+          await f.ownerApi.projectMemory.aiCandidateEvidence({
+            candidateId: row.id,
+          })
+        ).evidenceQuote
+      ).toBe(evidenceQuote);
+    }
     expect(db.select().from(schema.backgroundJobs).all()).toHaveLength(1);
     await f.ownerApi.requirement.update({
       requirementId: req.id,
@@ -561,6 +609,45 @@ describe("AI project review workflow on isolated SQLite", () => {
     expect(db.select().from(schema.projectEvents).get()?.summary).toBe(
       evidenceQuote
     );
+  });
+
+  it("attaches evidence to an existing risk without changing the formal risk or the legacy evidence table", async () => {
+    const f = fixture();
+    const risk = db
+      .insert(schema.projectRisks)
+      .values({
+        projectId: f.project.id,
+        code: "RISK-001",
+        description: "原有风险描述",
+        likelihood: "medium",
+        createdBy: f.owner.id,
+      })
+      .returning()
+      .get();
+    const item = f.add({
+      type: "risk",
+      description: "AI补充风险说明",
+      impact: null,
+      likelihood: "medium",
+      mitigation: null,
+    });
+    await f.ownerApi.projectMemory.acceptAiCandidate({
+      ...item,
+      existingEntityId: risk.id,
+    });
+    expect(db.select().from(schema.projectRisks).get()).toEqual(risk);
+    expect(db.select().from(schema.evidenceLinks).all()).toHaveLength(0);
+    const accepted = db.select().from(schema.projectAiCandidates).get()!;
+    expect(accepted.acceptedEntityType).toBe("risk");
+    expect(accepted.acceptedEntityId).toBe(risk.id);
+    expect(accepted.sourceDocumentId).toBe(f.source.id);
+    expect(
+      (
+        await f.ownerApi.projectMemory.aiCandidateEvidence({
+          candidateId: item.candidateId,
+        })
+      ).evidenceQuote
+    ).toBe(evidenceQuote);
   });
 
   it("keeps requirement ownership distinct from task assignment and updates plan, my tasks and progress", async () => {

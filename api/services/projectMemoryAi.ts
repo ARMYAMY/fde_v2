@@ -1219,16 +1219,21 @@ function acceptProjectCandidateInTransaction(
     entityId = row.id;
     title = `创建AI交付草稿：${row.versionNo} ${row.name}`;
   }
-  tx.insert(evidenceLinks)
-    .values({
-      projectId: input.project.id,
-      entityType,
-      entityId,
-      sourceDocumentId: input.payload.sourceDocumentId,
-      createdBy: input.actorId,
-    })
-    .onConflictDoNothing()
-    .run();
+  // The shipped evidence_links table only supports requirements and decisions.
+  // Other types keep their source, quote and accepted-object relation in the
+  // accepted project_ai_candidates row below, in the same transaction.
+  if (entityType === "requirement" || entityType === "decision") {
+    tx.insert(evidenceLinks)
+      .values({
+        projectId: input.project.id,
+        entityType,
+        entityId,
+        sourceDocumentId: input.payload.sourceDocumentId,
+        createdBy: input.actorId,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
   const nextRevision = writeMemoryChange(tx, {
     project: input.project,
     actorId: input.actorId,
@@ -1666,16 +1671,18 @@ export function attachProjectCandidateEvidence(input: {
         .get();
     }
     if (!exists) throw new Error("要关联的正式对象不存在或不属于该项目");
-    tx.insert(evidenceLinks)
-      .values({
-        projectId: input.project.id,
-        entityType: input.entityType,
-        entityId: input.entityId,
-        sourceDocumentId: input.payload.sourceDocumentId,
-        createdBy: input.actorId,
-      })
-      .onConflictDoNothing()
-      .run();
+    if (input.entityType === "requirement" || input.entityType === "decision") {
+      tx.insert(evidenceLinks)
+        .values({
+          projectId: input.project.id,
+          entityType: input.entityType,
+          entityId: input.entityId,
+          sourceDocumentId: input.payload.sourceDocumentId,
+          createdBy: input.actorId,
+        })
+        .onConflictDoNothing()
+        .run();
+    }
     const nextRevision = writeMemoryChange(tx, {
       project: input.project,
       actorId: input.actorId,
