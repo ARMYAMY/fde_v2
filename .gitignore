@@ -1,5 +1,10 @@
 node_modules/
 dist/
+.local/
+.local-temp/
+.pnpm-store/
+本地资料/
+workspace-*-dist.tar.gz
 *.log
 *.db
 *.db.bak*

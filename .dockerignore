@@ -3,3 +3,8 @@ dist
 .git
 *.swp
 *.log
+.local
+.local-temp
+.pnpm-store
+本地资料
+workspace-*-dist.tar.gz
