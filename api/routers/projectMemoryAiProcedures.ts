@@ -38,6 +38,7 @@ import {
   acceptProjectCandidate,
   acceptProjectCandidatesBatch,
   commitProjectReviewBatch,
+  validateProjectReviewDependencies,
   attachProjectCandidateEvidence,
   quoteExists,
   PARSER_VERSION,
@@ -168,7 +169,13 @@ async function prepareAiReviewBatch(
       )
     );
   const byId = new Map(rows.map(row => [row.id, row]));
-  const parsedItems = [];
+  const parsedItems: Array<{
+    candidate: typeof projectAiCandidates.$inferSelect;
+    payload: z.infer<typeof ProjectAiCandidateSchema>;
+    targetMode?: "draft" | "confirm";
+    phaseId?: number;
+    ownerUserId?: number | null;
+  }> = [];
   const counts = Object.fromEntries(
     candidateTypes.map(type => [type, 0])
   ) as Record<(typeof candidateTypes)[number], number>;
@@ -241,6 +248,16 @@ async function prepareAiReviewBatch(
       targetMode: requested.targetMode,
       phaseId: requested.phaseId,
       ownerUserId: requested.ownerUserId,
+    });
+  }
+  try {
+    database().transaction(tx =>
+      validateProjectReviewDependencies(tx, input.projectId, parsedItems)
+    );
+  } catch (error) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: error instanceof Error ? error.message : "建议依赖检查失败",
     });
   }
   return { access, run, parsedItems, counts };

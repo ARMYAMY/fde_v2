@@ -1239,7 +1239,7 @@ function acceptProjectCandidateInTransaction(
       ? entityType
       : "project_state",
     title,
-    summary: input.payload.evidenceQuote,
+    summary: "AI建议已经审核，原文证据请在来源资料中查看。",
     batchKey: input.batchKey,
     uniqueKey: `project-ai-candidate:${input.candidate.id}:accepted`,
     beforeJson: { candidateId: input.candidate.id },
@@ -1394,6 +1394,7 @@ export function commitProjectReviewBatch(input: {
   const batchKey = `${input.project.id}:${input.actorId}:ai-run-${input.aiRunId}`;
 
   return database().transaction(tx => {
+    validateProjectReviewDependencies(tx, input.project.id, input.items);
     const acceptedByKey = new Map<
       string,
       { entityType: string; entityId: number }
@@ -1475,6 +1476,98 @@ export function commitProjectReviewBatch(input: {
     );
     return { results, nextRevision: finalRevision };
   });
+}
+
+// Preview and commit share these checks; commit repeats them inside its transaction.
+export function validateProjectReviewDependencies(
+  tx: AppTransaction,
+  projectId: number,
+  items: Array<{ payload: ProjectAiCandidate; phaseId?: number }>
+) {
+  const byKey = new Map<string, ProjectAiCandidate>();
+  for (const { payload } of items) {
+    if (!payload.candidateKey) continue;
+    if (byKey.has(payload.candidateKey))
+      throw new Error("建议的依赖标识重复，请重新分析");
+    byKey.set(payload.candidateKey, payload);
+  }
+  const requireDependency = (
+    key: string,
+    type?: ProjectAiCandidate["type"]
+  ) => {
+    const dependency = byKey.get(key);
+    if (!dependency || (type && dependency.type !== type))
+      throw new Error(
+        `缺少所需的依赖建议：${key}，请一并勾选或改为关联现有内容`
+      );
+  };
+  for (const { payload, phaseId } of items) {
+    for (const key of payload.dependsOnKeys ?? []) requireDependency(key);
+    if (payload.type === "action_item") {
+      let resolvedPhaseId = phaseId ?? payload.phaseId;
+      if (!resolvedPhaseId && payload.phaseCandidateKey) {
+        requireDependency(payload.phaseCandidateKey, "plan_phase");
+      } else {
+        if (
+          !resolvedPhaseId &&
+          payload.targetEntityId &&
+          payload.operation !== "create"
+        ) {
+          resolvedPhaseId = tx
+            .select({ parentId: projectPlanItems.parentId })
+            .from(projectPlanItems)
+            .where(
+              and(
+                eq(projectPlanItems.id, payload.targetEntityId),
+                eq(projectPlanItems.projectId, projectId),
+                eq(projectPlanItems.itemType, "task")
+              )
+            )
+            .get()?.parentId;
+        }
+        const phase =
+          resolvedPhaseId &&
+          tx
+            .select({ id: projectPlanItems.id })
+            .from(projectPlanItems)
+            .where(
+              and(
+                eq(projectPlanItems.id, resolvedPhaseId),
+                eq(projectPlanItems.projectId, projectId),
+                eq(projectPlanItems.itemType, "phase")
+              )
+            )
+            .get();
+        if (!phase)
+          throw new Error("任务必须关联当前项目的有效阶段，或同时勾选阶段建议");
+      }
+    }
+    if (payload.type === "action_item" || payload.type === "delivery_draft") {
+      for (const key of payload.requirementCandidateKeys ?? [])
+        requireDependency(key, "requirement");
+      const ids = [...new Set(payload.requirementIds ?? [])];
+      if (ids.length) {
+        const valid = tx
+          .select({ id: requirements.id })
+          .from(requirements)
+          .where(
+            and(
+              eq(requirements.projectId, projectId),
+              inArray(requirements.id, ids)
+            )
+          )
+          .all();
+        if (valid.length !== ids.length)
+          throw new Error("部分关联需求不存在或不属于当前项目");
+      }
+    }
+    if (payload.type === "delivery_draft") {
+      if (!env.featureProjectDelivery)
+        throw new Error("项目交付版本功能当前未启用");
+      if ((payload.operation ?? "create") !== "create")
+        throw new Error("AI交付草稿暂不直接覆盖已有版本，请改为新建或手工合并");
+    }
+  }
 }
 
 export function attachProjectCandidateEvidence(input: {
@@ -1594,7 +1687,7 @@ export function attachProjectCandidateEvidence(input: {
           ? "project_state"
           : input.entityType,
       title: "AI候选证据已关联到现有项目内容",
-      summary: input.payload.evidenceQuote,
+      summary: "已补充来源资料，原文证据请在资料详情中查看。",
       uniqueKey: `project-ai-candidate:${input.candidate.id}:attached:${input.entityType}:${input.entityId}`,
     });
     const updated = tx

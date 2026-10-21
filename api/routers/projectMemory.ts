@@ -57,6 +57,17 @@ function publicSource<T extends typeof sourceDocuments.$inferSelect>(
       };
 }
 
+function publicEvent<
+  T extends { actionType: string | null; summary: string | null },
+>(item: T, canReadRaw: boolean): T {
+  // Older AI events copied evidence quotes into summaries. Filter on read, too,
+  // so existing data remains safe without rewriting historical event records.
+  return !canReadRaw &&
+    /\.ai_(candidate_accepted|evidence_attached)$/.test(item.actionType ?? "")
+    ? { ...item, summary: "AI建议已审核，原文证据仅向有权限的项目成员开放。" }
+    : item;
+}
+
 export const projectMemoryRouter = createRouter({
   ...projectMemoryAiProcedures,
   progressTimeline: protectedQuery
@@ -79,7 +90,7 @@ export const projectMemoryRouter = createRouter({
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
       assertProjectTimelineDigestEnabled();
-      await requireProjectAccess(
+      const access = await requireProjectAccess(
         projectActor(ctx.user),
         input.projectId,
         "read"
@@ -123,7 +134,7 @@ export const projectMemoryRouter = createRouter({
         .limit(Math.min(input.limit * 50 + 1, 1001));
 
       const rows = raw.slice(0, 1000).map(item => ({
-        ...item,
+        ...publicEvent(item, access.canReadRaw),
         actorName: item.actorName ?? item.actorUsername,
       }));
       const requirementIds = [
@@ -247,7 +258,7 @@ export const projectMemoryRouter = createRouter({
     )
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      await requireProjectAccess(
+      const access = await requireProjectAccess(
         projectActor(ctx.user),
         input.projectId,
         "read"
@@ -276,7 +287,9 @@ export const projectMemoryRouter = createRouter({
         .where(and(...filters))
         .orderBy(desc(projectEvents.occurredAt), desc(projectEvents.id))
         .limit(input.limit + 1);
-      const items = rows.slice(0, input.limit);
+      const items = rows
+        .slice(0, input.limit)
+        .map(item => publicEvent(item, access.canReadRaw));
       const last = items.at(-1);
       return {
         items,
