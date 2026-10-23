@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   backgroundJobs,
@@ -716,7 +716,10 @@ export const projectMemoryAiProcedures = {
         projectId: z.number().int().positive(),
         type: z.enum(candidateTypes).optional(),
         view: z.enum(["pending", "processed"]).default("pending"),
-        limit: z.number().int().min(1).max(200).default(200),
+        scope: z.enum(["latest", "history", "all"]).optional(),
+        aiRunId: z.number().int().positive().optional(),
+        cursor: z.number().int().positive().optional(),
+        limit: z.number().int().min(1).max(200).default(50),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -727,16 +730,93 @@ export const projectMemoryAiProcedures = {
         input.projectId,
         "edit"
       );
+      const [runRows, sourceRows, runCounts] = await Promise.all([
+        database()
+          .select({
+            id: projectAiRuns.id,
+            status: projectAiRuns.status,
+            createdAt: projectAiRuns.createdAt,
+            baseMemoryRevision: projectAiRuns.baseMemoryRevision,
+            sourceScopeJson: projectAiRuns.sourceScopeJson,
+          })
+          .from(projectAiRuns)
+          .where(eq(projectAiRuns.projectId, input.projectId))
+          .orderBy(desc(projectAiRuns.createdAt), desc(projectAiRuns.id)),
+        database()
+          .select({ id: sourceDocuments.id, title: sourceDocuments.title })
+          .from(sourceDocuments)
+          .where(eq(sourceDocuments.projectId, input.projectId)),
+        database()
+          .select({
+            aiRunId: projectAiCandidates.aiRunId,
+            status: projectAiCandidates.status,
+            count: sql<number>`count(*)`,
+          })
+          .from(projectAiCandidates)
+          .where(eq(projectAiCandidates.projectId, input.projectId))
+          .groupBy(projectAiCandidates.aiRunId, projectAiCandidates.status),
+      ]);
+      const latestRunId = runRows[0]?.id ?? null;
+      const scope =
+        input.scope ?? (input.view === "pending" ? "latest" : "all");
+      if (input.aiRunId && !runRows.some(run => run.id === input.aiRunId))
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "分析批次不存在或不属于当前项目",
+        });
+      if (
+        input.aiRunId &&
+        ((scope === "latest" && input.aiRunId !== latestRunId) ||
+          (scope === "history" && input.aiRunId === latestRunId))
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "分析批次不属于当前查看范围",
+        });
+      const runs = runRows.map(run => {
+        const counts = runCounts.filter(count => count.aiRunId === run.id);
+        return {
+          ...run,
+          sources: sourceRows.filter(source =>
+            run.sourceScopeJson.includes(source.id)
+          ),
+          pendingCount: counts
+            .filter(count => count.status === "pending")
+            .reduce((sum, count) => sum + Number(count.count), 0),
+          processedCount: counts
+            .filter(count => count.status !== "pending")
+            .reduce((sum, count) => sum + Number(count.count), 0),
+        };
+      });
+      const latestPending = runs[0]?.pendingCount ?? 0;
+      const historicalPending = runCounts
+        .filter(
+          count => count.status === "pending" && count.aiRunId !== latestRunId
+        )
+        .reduce((sum, count) => sum + Number(count.count), 0);
+      const processedTotal = runCounts
+        .filter(count => count.status !== "pending")
+        .reduce((sum, count) => sum + Number(count.count), 0);
       const statuses =
         input.view === "pending" ? ["pending"] : ["accepted", "rejected"];
       const baseFilters = [
         eq(projectAiCandidates.projectId, input.projectId),
         inArray(projectAiCandidates.status, statuses),
       ];
+      if (scope === "latest")
+        baseFilters.push(
+          latestRunId ? eq(projectAiCandidates.aiRunId, latestRunId) : sql`0`
+        );
+      if (scope === "history" && latestRunId)
+        baseFilters.push(ne(projectAiCandidates.aiRunId, latestRunId));
+      if (input.aiRunId)
+        baseFilters.push(eq(projectAiCandidates.aiRunId, input.aiRunId));
       const listFilters = [...baseFilters];
       if (input.type)
         listFilters.push(eq(projectAiCandidates.candidateType, input.type));
-      const rows = await database()
+      if (input.cursor)
+        listFilters.push(lt(projectAiCandidates.id, input.cursor));
+      const pageRows = await database()
         .select({
           candidate: projectAiCandidates,
           sourceTitle: sourceDocuments.title,
@@ -751,7 +831,8 @@ export const projectMemoryAiProcedures = {
         .leftJoin(users, eq(users.id, projectAiCandidates.reviewedBy))
         .where(and(...listFilters))
         .orderBy(desc(projectAiCandidates.id))
-        .limit(input.limit);
+        .limit(input.limit + 1);
+      const rows = pageRows.slice(0, input.limit);
       const countRows = await database()
         .select({
           type: projectAiCandidates.candidateType,
@@ -891,6 +972,14 @@ export const projectMemoryAiProcedures = {
         })),
         counts,
         total: Object.values(counts).reduce((sum, value) => sum + value, 0),
+        nextCursor:
+          pageRows.length > input.limit ? rows.at(-1)?.candidate.id : undefined,
+        scope,
+        latestRunId,
+        runs,
+        latestPending,
+        historicalPending,
+        processedTotal,
       };
     }),
 
@@ -989,6 +1078,11 @@ export const projectMemoryAiProcedures = {
           )
         );
       const candidatesById = new Map(candidateRows.map(row => [row.id, row]));
+      if (new Set(candidateRows.map(row => row.aiRunId)).size > 1)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "不同分析批次不能混合批量确认，请先选择一个批次",
+        });
       const parsedItems = [];
       for (const requested of input.items) {
         const candidate = candidatesById.get(requested.candidateId);
@@ -1006,6 +1100,11 @@ export const projectMemoryAiProcedures = {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "一键确认只能处理同一类型的建议",
+          });
+        if (candidate.baseMemoryRevision !== access.project.memoryRevision)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "该批建议基于旧版本项目生成，请重新分析或逐条核对合并",
           });
         if (candidate.duplicateOfId)
           throw new TRPCError({

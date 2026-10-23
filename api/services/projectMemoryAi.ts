@@ -36,8 +36,13 @@ import { database, writeMemoryChange } from "./projectMemoryAccess";
 import { PARSER_VERSION } from "./documentParserConstants";
 import { parseInChildProcess } from "./documentParserProcess";
 import { rebuildProjectMemorySearch } from "./projectMemorySearch";
+import {
+  PROJECT_AI_PROMPT_VERSION,
+  PROJECT_REQUIREMENT_ORGANIZATION_RULES,
+  pendingRequirementContext,
+} from "./projectAiPrompt";
 
-export const PROJECT_AI_PROMPT_VERSION = "project-assistant-candidates-v3";
+export { PROJECT_AI_PROMPT_VERSION };
 export const PROJECT_SUMMARY_PROMPT_VERSION = "project-memory-summary-v1";
 export { PARSER_VERSION };
 
@@ -602,11 +607,30 @@ export async function handleCandidateExtractJob(
         occurredAt: row.occurredAt,
       })),
     });
+    const pendingRequirements = await database()
+      .select({
+        id: projectAiCandidates.id,
+        aiRunId: projectAiCandidates.aiRunId,
+        sourceDocumentId: projectAiCandidates.sourceDocumentId,
+        payloadJson: projectAiCandidates.payloadJson,
+      })
+      .from(projectAiCandidates)
+      .where(
+        and(
+          eq(projectAiCandidates.projectId, run.projectId),
+          eq(projectAiCandidates.candidateType, "requirement"),
+          eq(projectAiCandidates.status, "pending")
+        )
+      )
+      .orderBy(desc(projectAiCandidates.id))
+      .limit(200);
     const output = await chatJson(
       [
         {
           role: "system",
           content: `你是项目资料增量整理助手。只依据给定资料提取候选，并对照当前正式项目快照判断是新增、更新、完成、冲突或可能重复。每条必须逐字引用资料中真实存在的 evidenceQuote，并使用标题中 SOURCE 后的数字作为 sourceDocumentId。所有update、complete、conflict和possible_duplicate建议必须填写快照中真实存在且类型匹配的targetEntityId与targetEntityType；无法确定目标时只能输出create或不输出。讨论中的设想不能当作已确认决策；没有证据就不要输出。不得建议修改项目名称、客户、编号、负责人、权限、项目状态或正式项目阶段。资料没有明确人员和日期时必须返回null。
+
+${PROJECT_REQUIREMENT_ORGANIZATION_RULES}
 
 只输出以下严格JSON结构：
 {"candidates":[
@@ -624,7 +648,7 @@ evidenceLocator会由系统依据原文重新计算，你仍需输出合法结�
         },
         {
           role: "user",
-          content: `CURRENT PROJECT SNAPSHOT\n${projectSnapshot}\n\nNEW EVIDENCE\n${evidencePack}`,
+          content: `CURRENT PROJECT SNAPSHOT\n${projectSnapshot}\n\nPENDING REQUIREMENT SUGGESTIONS（非正式事实，仅供去重参考；有上下文长度限制，可能未包含全部历史细节，不得据此省略本次未覆盖的新信息）\n${JSON.stringify(pendingRequirementContext(pendingRequirements))}\n\nNEW EVIDENCE\n${evidencePack}`,
         },
       ],
       ProjectAiOutputSchema,
