@@ -50,7 +50,11 @@ vi.mock("../lib/env", async importOriginal => {
 
 import { appRouter } from "../router";
 import { getDb, getSqliteClient } from "../queries/connection";
-import { candidateDedupeKey } from "./projectMemoryAi";
+import {
+  candidateDedupeKey,
+  handleCandidateExtractJob,
+} from "./projectMemoryAi";
+import * as llm from "../lib/llm";
 
 const db = getDb();
 const sqlite = getSqliteClient();
@@ -158,6 +162,7 @@ function fixture() {
       status: "done",
       baseMemoryRevision: 0,
       createdBy: owner.id,
+      createdAt: when,
     })
     .returning()
     .get();
@@ -281,6 +286,240 @@ function snapshot() {
 }
 
 describe("AI project review workflow on isolated SQLite", () => {
+  function nextRun(f: ReturnType<typeof fixture>, status = "done") {
+    return db
+      .insert(schema.projectAiRuns)
+      .values({
+        projectId: f.project.id,
+        sourceScopeJson: [f.source.id],
+        model: "test-no-model-call",
+        promptVersion: "test-next-batch",
+        inputHash: "next-batch",
+        status,
+        baseMemoryRevision: 0,
+        createdBy: f.owner.id,
+        createdAt: new Date("2026-10-23T03:00:00Z"),
+      })
+      .returning()
+      .get();
+  }
+
+  function addInRun(
+    f: ReturnType<typeof fixture>,
+    runId: number,
+    title: string
+  ) {
+    const item = f.add({ ...requirement, title });
+    db.update(schema.projectAiCandidates)
+      .set({ aiRunId: runId })
+      .where(eq(schema.projectAiCandidates.id, item.candidateId))
+      .run();
+    return item;
+  }
+
+  it("defaults to the newest run and separates historical and type counts without mutating data", async () => {
+    const f = fixture();
+    f.add(requirement);
+    f.add({ ...requirement, title: "历史待审能力" });
+    const recent = nextRun(f);
+    const current = addInRun(f, recent.id, "本次业务能力");
+    const before = snapshot();
+    const originalCandidates = db
+      .select()
+      .from(schema.projectAiCandidates)
+      .all();
+    const latest = await f.ownerApi.projectMemory.aiReviewQueue({
+      projectId: f.project.id,
+    });
+    expect(latest.scope).toBe("latest");
+    expect(latest.latestRunId).toBe(recent.id);
+    expect(latest.items.map(item => item.id)).toEqual([current.candidateId]);
+    expect(latest.total).toBe(1);
+    expect(latest.counts.requirement).toBe(1);
+    expect(latest.latestPending).toBe(1);
+    expect(latest.historicalPending).toBe(2);
+    const history = await f.ownerApi.projectMemory.aiReviewQueue({
+      projectId: f.project.id,
+      scope: "history",
+    });
+    expect(history.total).toBe(2);
+    expect(history.items.every(item => item.aiRunId === f.run.id)).toBe(true);
+    const filtered = await f.ownerApi.projectMemory.aiReviewQueue({
+      projectId: f.project.id,
+      type: "decision",
+    });
+    expect(filtered.items).toHaveLength(0);
+    expect(filtered.total).toBe(1);
+    expect(filtered.counts.decision).toBe(0);
+    expect(latest.items[0].evidenceQuote).toBeUndefined();
+    expect(latest.items[0].payloadJson).not.toHaveProperty("evidenceQuote");
+    expect(history.items[0].evidenceQuote).toBeUndefined();
+    expect(snapshot()).toEqual(before);
+    expect(db.select().from(schema.projectAiCandidates).all()).toEqual(
+      originalCandidates
+    );
+  });
+
+  it.each(["done", "running", "failed", "waiting_review"])(
+    "does not backfill old candidates when the latest %s run has no suggestions",
+    async status => {
+      const f = fixture();
+      f.add(requirement);
+      const recent = nextRun(f, status);
+      const result = await f.ownerApi.projectMemory.aiReviewQueue({
+        projectId: f.project.id,
+      });
+      expect(result.latestRunId).toBe(recent.id);
+      expect(result.items).toHaveLength(0);
+      expect(result.latestPending).toBe(0);
+      expect(result.historicalPending).toBe(1);
+      expect(result.runs[0].status).toBe(status);
+    }
+  );
+
+  it("keeps a fully processed current run current, and retains historical pending items", async () => {
+    const f = fixture();
+    f.add(requirement);
+    const recent = nextRun(f);
+    const item = addInRun(f, recent.id, "已审阅能力");
+    db.update(schema.projectAiCandidates)
+      .set({ status: "rejected", reviewReason: "测试拒绝理由" })
+      .where(eq(schema.projectAiCandidates.id, item.candidateId))
+      .run();
+    const result = await f.ownerApi.projectMemory.aiReviewQueue({
+      projectId: f.project.id,
+    });
+    expect(result.items).toHaveLength(0);
+    expect(result.runs[0].processedCount).toBe(1);
+    expect(result.historicalPending).toBe(1);
+    const processed = await f.ownerApi.projectMemory.aiReviewQueue({
+      projectId: f.project.id,
+      view: "processed",
+    });
+    expect(processed.items.map(v => v.id)).toEqual([item.candidateId]);
+    expect(processed.processedTotal).toBe(1);
+  });
+
+  it("paginates historical suggestions without repeats, losses or changing totals", async () => {
+    const f = fixture();
+    const old = Array.from({ length: 5 }, (_, i) =>
+      f.add({ ...requirement, title: `历史能力${i}` })
+    );
+    nextRun(f);
+    const ids: number[] = [];
+    let cursor: number | undefined;
+    do {
+      const page = await f.ownerApi.projectMemory.aiReviewQueue({
+        projectId: f.project.id,
+        scope: "history",
+        aiRunId: f.run.id,
+        limit: 2,
+        cursor,
+      });
+      expect(page.total).toBe(5);
+      ids.push(...page.items.map(item => item.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(ids).toEqual(old.map(item => item.candidateId).reverse());
+    expect(new Set(ids).size).toBe(5);
+  });
+
+  it("checks project membership and rejects batch IDs from a different project or scope", async () => {
+    const f = fixture();
+    f.add(requirement);
+    const recent = nextRun(f);
+    await expect(
+      f.viewerApi.projectMemory.aiReviewQueue({ projectId: f.project.id })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      f.ownerApi.projectMemory.aiReviewQueue({
+        projectId: f.project.id,
+        scope: "history",
+        aiRunId: recent.id,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const other = db
+      .insert(schema.projects)
+      .values({
+        code: "TEST-OTHER",
+        name: "其他隔离项目",
+        customerGroupId: f.group.id,
+        ownerUserId: f.owner.id,
+      })
+      .returning()
+      .get();
+    const foreign = db
+      .insert(schema.projectAiRuns)
+      .values({
+        projectId: other.id,
+        sourceScopeJson: [],
+        model: "test",
+        promptVersion: "test",
+        inputHash: "other",
+        createdBy: f.owner.id,
+      })
+      .returning()
+      .get();
+    await expect(
+      f.ownerApi.projectMemory.aiReviewQueue({
+        projectId: f.project.id,
+        scope: "history",
+        aiRunId: foreign.id,
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("rejects mixed-run and stale single-type bulk review without partial writes", async () => {
+    const f = fixture();
+    const old = f.add(requirement);
+    const recent = nextRun(f);
+    const current = addInRun(f, recent.id, "本次业务能力");
+    const before = snapshot();
+    await expect(
+      f.ownerApi.projectMemory.batchAcceptAiCandidates({
+        projectId: f.project.id,
+        type: "requirement",
+        items: [old, current],
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(snapshot()).toEqual(before);
+    db.update(schema.projects)
+      .set({ version: 1, memoryRevision: 1 })
+      .where(eq(schema.projects.id, f.project.id))
+      .run();
+    const staleBefore = snapshot();
+    await expect(
+      f.ownerApi.projectMemory.batchAcceptAiCandidates({
+        projectId: f.project.id,
+        type: "requirement",
+        items: [current],
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(snapshot()).toEqual(staleBefore);
+  });
+
+  it("supplies pending requirements as non-formal comparison context during extraction", async () => {
+    const f = fixture();
+    const old = f.add(requirement);
+    const recent = nextRun(f);
+    const spy = vi.spyOn(llm, "chatJson").mockResolvedValue({ candidates: [] });
+    try {
+      await handleCandidateExtractJob({ aiRunId: recent.id }, async () => true);
+      const [messages] = spy.mock.calls[0];
+      expect(messages[0].content).toContain("可独立验收");
+      expect(messages[1].content).toContain("PENDING REQUIREMENT SUGGESTIONS");
+      expect(messages[1].content).toContain(
+        `"pendingCandidateId":${old.candidateId}`
+      );
+      expect(messages[1].content).toContain("pending_not_formal");
+      const rows = db.select().from(schema.projectAiCandidates).all();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe("pending");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("writes all nine types, links tasks and deliveries, groups progress and remains manually editable", async () => {
     const f = fixture();
     expect(() =>

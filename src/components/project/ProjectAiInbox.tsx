@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   ArrowRight,
@@ -217,7 +217,10 @@ function CandidateDetails({
   if (type === "requirement")
     return (
       <>
-        <DetailRow label="客户原始诉求" value={payload.customerStatement} />
+        <DetailRow
+          label="原始诉求、业务规则与验收条件"
+          value={payload.customerStatement}
+        />
         <DetailRow label="业务价值" value={payload.businessValue} />
         <DetailRow
           label="建议优先级"
@@ -361,17 +364,20 @@ function Field({
   onChange: (value: string) => void;
   multiline?: boolean;
 }) {
+  const fieldId = useId();
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
+      <Label htmlFor={fieldId}>{label}</Label>
       {multiline ? (
         <Textarea
+          id={fieldId}
           value={value == null ? "" : String(value)}
           onChange={event => onChange(event.target.value)}
           className="min-h-24"
         />
       ) : (
         <Input
+          id={fieldId}
           value={value == null ? "" : String(value)}
           onChange={event => onChange(event.target.value)}
         />
@@ -453,7 +459,7 @@ function CandidateEditFields({
           onChange={v => update("title", v)}
         />
         <Field
-          label="客户原始诉求"
+          label="原始诉求、业务规则与验收条件"
           value={draft.customerStatement}
           onChange={v => update("customerStatement", v)}
           multiline
@@ -950,6 +956,10 @@ export function ProjectAiInbox({
   const navigate = useNavigate();
   const utils = trpc.useUtils();
   const [view, setView] = useState<ReviewView>("pending");
+  const [pendingScope, setPendingScope] = useState<"latest" | "history">(
+    "latest"
+  );
+  const [historyRunId, setHistoryRunId] = useState<number | undefined>();
   const [type, setType] = useState<CandidateType | undefined>();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [expandedEvidence, setExpandedEvidence] = useState<Set<number>>(
@@ -978,9 +988,28 @@ export function ProjectAiInbox({
     warnings: string[];
   } | null>(null);
 
-  const queue = trpc.projectMemory.aiReviewQueue.useQuery(
-    { projectId, type, view },
-    { retry: false }
+  const queue = trpc.projectMemory.aiReviewQueue.useInfiniteQuery(
+    {
+      projectId,
+      type,
+      view,
+      scope: view === "processed" ? "all" : pendingScope,
+      aiRunId:
+        view === "pending" && pendingScope === "history"
+          ? historyRunId
+          : undefined,
+      limit: 50,
+    },
+    {
+      retry: false,
+      getNextPageParam: page => page.nextCursor,
+      refetchInterval: query =>
+        ["pending", "parsing", "running"].includes(
+          query.state.data?.pages[0]?.runs[0]?.status ?? ""
+        )
+          ? 3000
+          : false,
+    }
   );
   const editEvidence = trpc.projectMemory.aiCandidateEvidence.useQuery(
     { candidateId: editingId ?? 1 },
@@ -993,7 +1022,33 @@ export function ProjectAiInbox({
   const commitReview = trpc.projectMemory.commitAiReviewBatch.useMutation();
   const previewReview = trpc.projectMemory.previewAiReviewBatch.useMutation();
   const reject = trpc.projectMemory.rejectAiCandidate.useMutation();
-  const items = queue.data?.items ?? [];
+  const queueData = queue.data?.pages[0];
+  const items = queue.data?.pages.flatMap(page => page.items) ?? [];
+  const selectedRun = queueData?.runs.find(
+    run =>
+      run.id ===
+      (pendingScope === "history" ? historyRunId : queueData.latestRunId)
+  );
+  const runDate = (value: Date | string | null) =>
+    value
+      ? new Intl.DateTimeFormat("zh-CN", {
+          timeZone: "Asia/Shanghai",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(new Date(value))
+      : "时间未记录";
+  const changeView = (next: "latest" | "history" | "processed") => {
+    setView(next === "processed" ? "processed" : "pending");
+    if (next !== "processed") setPendingScope(next);
+    setType(undefined);
+    setSelected(new Set());
+    setExpandedEvidence(new Set());
+    setPreviewOpen(false);
+    setLocalError("");
+  };
   const selectedItems = items.filter(item => selected.has(item.id));
   const eligibleItems = items.filter(
     item =>
@@ -1104,6 +1159,16 @@ export function ProjectAiInbox({
   ) => {
     if (!type || !candidates.length) return;
     setLocalError("");
+    if (new Set(candidates.map(candidate => candidate.aiRunId)).size !== 1) {
+      setLocalError(
+        "请先选择一个历史分析批次，再批量确认；不同批次不能混合写入"
+      );
+      return;
+    }
+    if (candidates.length > 50) {
+      setLocalError("同类建议每次最多确认50条，请减少勾选数量");
+      return;
+    }
     await batchAccept.mutateAsync({
       projectId,
       type,
@@ -1134,33 +1199,25 @@ export function ProjectAiInbox({
   const editingCandidate = items.find(item => item.id === editingId);
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-50 via-white to-blue-50 p-5">
-        <div className="flex items-center gap-2 text-lg font-semibold text-violet-950">
+    <div
+      className="space-y-4 [&_button.bg-primary]:bg-red-700 [&_button.bg-primary:hover]:bg-red-800"
+      data-testid="ai-review-queue"
+    >
+      <section
+        className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+        aria-label="AI审核说明"
+      >
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-950">
           <Bot className="h-5 w-5" />
           AI审核中心
-        </div>
-        <p className="mt-1 text-sm leading-6 text-violet-700">
-          这里是AI从项目资料中整理出的建议。请确认建议是否正确；确认后，系统会按类型写入对应的正式项目板块。
+        </h2>
+        <p className="mt-1 hidden text-sm leading-6 text-slate-600 sm:block">
+          按分析批次核对建议，确认后写入对应项目板块。需求按业务能力归组，字段规则和验收条件保留在需求说明中。
         </p>
-        <div className="mt-4 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          {candidateTypes.map(candidateType => {
-            const config = configs[candidateType];
-            const Icon = config.icon;
-            return (
-              <div
-                key={candidateType}
-                className="flex items-center gap-2 rounded-lg border bg-white/80 px-3 py-2"
-              >
-                <Icon className="h-4 w-4 text-slate-500" />
-                <span>{config.label}</span>
-                <ArrowRight className="h-3 w-3 text-slate-300" />
-                <span className="text-slate-500">{config.destination}</span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+        <p className="mt-1 text-sm text-slate-600 sm:hidden">
+          本次与历史分开审核，确认后再写入项目。
+        </p>
+      </section>
 
       {!canManage && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
@@ -1188,36 +1245,139 @@ export function ProjectAiInbox({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <div className="flex gap-2">
+        <div
+          className="flex flex-wrap gap-2"
+          role="group"
+          aria-label="审核范围"
+        >
           <Button
-            variant={view === "pending" ? "default" : "outline"}
-            onClick={() => {
-              setView("pending");
-              setSelected(new Set());
-            }}
+            className="min-h-11 px-3 sm:min-h-0"
+            variant={
+              view === "pending" && pendingScope === "latest"
+                ? "default"
+                : "outline"
+            }
+            aria-pressed={view === "pending" && pendingScope === "latest"}
+            onClick={() => changeView("latest")}
           >
-            <Sparkles className="h-4 w-4" />
-            待处理 {view === "pending" ? (queue.data?.total ?? "") : ""}
+            <Sparkles className="hidden h-4 w-4 sm:block" />
+            本次分析 {queueData?.latestPending ?? "—"}
           </Button>
           <Button
-            variant={view === "processed" ? "default" : "outline"}
-            onClick={() => {
-              setView("processed");
-              setSelected(new Set());
-            }}
+            className="min-h-11 px-3 sm:min-h-0"
+            variant={
+              view === "pending" && pendingScope === "history"
+                ? "default"
+                : "outline"
+            }
+            aria-pressed={view === "pending" && pendingScope === "history"}
+            onClick={() => changeView("history")}
           >
-            <History className="h-4 w-4" />
-            已处理
+            <History className="hidden h-4 w-4 sm:block" />
+            历史待审 {queueData?.historicalPending ?? "—"}
+          </Button>
+          <Button
+            className="min-h-11 px-3 sm:min-h-0"
+            variant={view === "processed" ? "default" : "outline"}
+            aria-pressed={view === "processed"}
+            onClick={() => changeView("processed")}
+          >
+            <History className="hidden h-4 w-4 sm:block" />
+            已处理 {queueData?.processedTotal ?? "—"}
           </Button>
         </div>
         {view === "pending" && !type && (
-          <span className="text-xs text-slate-500">
+          <span className="hidden text-xs text-slate-500 sm:inline">
             选择一个类型后，可一键确认同类建议
           </span>
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      {view === "pending" && (
+        <section
+          className="space-y-2 rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700"
+          aria-label="当前分析范围"
+        >
+          {pendingScope === "latest" ? (
+            <>
+              <p className="font-medium text-slate-950">
+                {selectedRun
+                  ? `本次分析 · 第${selectedRun.id}批 · ${runDate(selectedRun.createdAt)}`
+                  : "尚未发起项目分析"}
+              </p>
+              <p className="break-words">
+                {selectedRun
+                  ? `来源：${selectedRun.sources.map(source => source.title).join("、") || "来源资料已不可用"}`
+                  : "上传资料或从“会议与资料”选择已有文件开始整理。"}
+              </p>
+              {selectedRun && (
+                <p className="hidden sm:block">
+                  本次待审 {queueData?.total ?? 0} 项；历史待审{" "}
+                  {queueData?.historicalPending ?? 0}{" "}
+                  项单独保留，不混入本次结果。
+                </p>
+              )}
+              {selectedRun &&
+                selectedRun.baseMemoryRevision !== memoryRevision && (
+                  <p className="text-amber-800">
+                    本批基于旧版本项目生成。请先核对当前内容；整批写入需要重新分析，历史建议不会自动覆盖正式数据。
+                  </p>
+                )}
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="font-medium text-slate-950">
+                  历史待审 · 不含最近一次分析
+                </p>
+                <label className="flex min-w-0 max-w-full items-center gap-2">
+                  <span className="shrink-0">分析批次</span>
+                  <select
+                    aria-label="选择历史分析批次"
+                    className="h-10 min-w-0 max-w-full rounded-md border border-slate-300 bg-white px-2 text-sm sm:max-w-sm"
+                    value={historyRunId ?? ""}
+                    onChange={event => {
+                      setHistoryRunId(Number(event.target.value) || undefined);
+                      setSelected(new Set());
+                      setType(undefined);
+                      setLocalError("");
+                    }}
+                  >
+                    <option value="">全部历史批次</option>
+                    {queueData?.runs
+                      .filter(
+                        run =>
+                          run.id !== queueData.latestRunId &&
+                          (run.pendingCount > 0 || run.id === historyRunId)
+                      )
+                      .map(run => (
+                        <option key={run.id} value={run.id}>
+                          第{run.id}批 · {runDate(run.createdAt)} · 待审
+                          {run.pendingCount}项
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              </div>
+              <p>
+                历史建议未删除、未自动接受，也不会被新版提示词重写。批量处理前请先选择一个分析批次。
+              </p>
+              {selectedRun && (
+                <p className="break-words">
+                  来源：
+                  {selectedRun.sources.map(source => source.title).join("、")}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      <div
+        className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible [&>button]:shrink-0"
+        role="group"
+        aria-label="建议板块筛选"
+      >
         <Button
           size="sm"
           variant={!type ? "default" : "outline"}
@@ -1226,7 +1386,7 @@ export function ProjectAiInbox({
             setSelected(new Set());
           }}
         >
-          全部 {queue.data?.total ?? 0}
+          全部 {queueData?.total ?? 0}
         </Button>
         {candidateTypes.map(candidateType => (
           <Button
@@ -1239,7 +1399,7 @@ export function ProjectAiInbox({
             }}
           >
             {configs[candidateType].label}{" "}
-            {queue.data?.counts[candidateType] ?? 0}
+            {queueData?.counts[candidateType] ?? 0}
           </Button>
         ))}
       </div>
@@ -1249,7 +1409,7 @@ export function ProjectAiInbox({
         !type &&
         organizerEnabled &&
         eligibleItems.length > 0 && (
-          <div className="sticky top-2 z-10 rounded-xl border border-violet-200 bg-white/95 p-3 shadow-sm backdrop-blur">
+          <div className="sticky top-2 z-10 rounded-xl border border-slate-200 bg-white p-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox
@@ -1262,8 +1422,8 @@ export function ProjectAiInbox({
                     )
                   }
                 />
-                已选择 {selectedItems.length} / {eligibleItems.length}{" "}
-                条可安全写入建议
+                已选择 {selectedItems.length} / {eligibleItems.length} 条
+                <span className="hidden sm:inline">可批量检查的建议</span>
               </label>
               <Button
                 disabled={busy || selectedItems.length === 0}
@@ -1274,17 +1434,18 @@ export function ProjectAiInbox({
                 ) : (
                   <Check />
                 )}
-                检查并写入已选择内容
+                <span className="sm:hidden">检查并写入</span>
+                <span className="hidden sm:inline">检查并写入已选择内容</span>
               </Button>
             </div>
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 hidden text-xs text-slate-500 sm:block">
               冲突与可能重复项不会进入批量确认；整批写入失败时不会留下半套数据。
             </p>
           </div>
         )}
 
       {canManage && view === "pending" && type && eligibleItems.length > 0 && (
-        <div className="sticky top-2 z-10 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur">
+        <div className="sticky top-2 z-10 rounded-xl border border-slate-200 bg-white p-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
@@ -1383,7 +1544,7 @@ export function ProjectAiInbox({
                   )
                 }
               >
-                一键确认本类全部 {eligibleItems.length} 条
+                确认当前显示的同类建议 {eligibleItems.length} 条
               </Button>
             </div>
           </div>
@@ -1395,27 +1556,73 @@ export function ProjectAiInbox({
           <Loader2 className="animate-spin" />
         </div>
       ) : !items.length ? (
-        <Card className="overflow-hidden border-violet-200">
-          <CardContent className="bg-gradient-to-br from-violet-50 via-white to-blue-50 p-10 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-600 text-white shadow-lg">
-              <Sparkles className="h-7 w-7" />
-            </div>
-            <h3 className="mt-5 text-xl font-bold text-slate-900">
-              {view === "pending"
-                ? "把项目资料交给AI先整理"
-                : "还没有已处理记录"}
+        <Card className="overflow-hidden border-slate-200 shadow-none">
+          <CardContent className="p-6">
+            <h3 className="text-base font-semibold text-slate-900">
+              {queue.error
+                ? "审核列表暂时无法加载"
+                : view === "processed"
+                  ? "暂无对应的已处理记录"
+                  : pendingScope === "history"
+                    ? "暂无对应的历史待审建议"
+                    : selectedRun?.status === "failed"
+                      ? "本次分析未完成"
+                      : selectedRun &&
+                          ["pending", "running", "parsing"].includes(
+                            selectedRun.status
+                          )
+                        ? "本次分析正在处理"
+                        : selectedRun?.status === "waiting_review"
+                          ? "本次分析等待解析结果确认"
+                          : !selectedRun
+                            ? "把项目资料交给AI先整理"
+                            : queueData?.latestPending === 0 &&
+                                selectedRun.processedCount > 0
+                              ? "本次建议已处理完"
+                              : "本次分析暂无对应的待审建议"}
             </h3>
-            <p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-slate-600">
-              {view === "pending"
-                ? "上传会议纪要、PRD、方案或交付说明，AI会一次性整理项目概览、需求、决策、计划、任务、进展、风险、关键人和交付草稿，再由负责人统一审核。"
-                : "处理过的AI建议会保留在这里，方便追溯审核结果。"}
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              {queue.error
+                ? "请重试加载，已有建议不会被删除。"
+                : view === "processed"
+                  ? "已处理内容按审核结果保留，可切换类型查看。"
+                  : pendingScope === "history"
+                    ? "历史待审与本次分析分开保留；没有符合当前筛选的建议。"
+                    : selectedRun
+                      ? "这里仅显示最近一次分析。历史待审不会自动补入本次列表，请单独进入“历史待审”查看。"
+                      : "上传项目资料或选择已有文件，生成待审核的项目更新建议。"}
             </p>
-            {view === "pending" && organizerEnabled && (
-              <Button className="mt-6" onClick={onUpload}>
-                <Upload className="h-4 w-4" />
-                上传资料并让AI整理项目
+            {queue.error ? (
+              <Button
+                className="mt-4"
+                variant="outline"
+                onClick={() => void queue.refetch()}
+              >
+                重试加载
               </Button>
+            ) : (
+              view === "pending" &&
+              pendingScope === "latest" &&
+              !selectedRun &&
+              organizerEnabled && (
+                <Button className="mt-4" onClick={onUpload}>
+                  <Upload className="h-4 w-4" />
+                  上传资料并让AI整理项目
+                </Button>
+              )
             )}
+            {view === "pending" &&
+              pendingScope === "latest" &&
+              !queue.error &&
+              (queueData?.historicalPending ?? 0) > 0 && (
+                <Button
+                  variant="outline"
+                  className="mt-4"
+                  onClick={() => changeView("history")}
+                >
+                  查看历史待审 {queueData?.historicalPending} 项
+                </Button>
+              )}
           </CardContent>
         </Card>
       ) : (
@@ -1439,7 +1646,10 @@ export function ProjectAiInbox({
             return (
               <Card
                 key={candidate.id}
-                className="overflow-hidden border-slate-200 shadow-sm"
+                data-testid="ai-suggestion-card"
+                data-run-id={candidate.aiRunId}
+                data-candidate-id={candidate.id}
+                className="overflow-hidden border-slate-200 shadow-none"
               >
                 <CardContent className="p-0">
                   <div className="flex gap-3 p-4 sm:p-5">
@@ -1456,6 +1666,9 @@ export function ProjectAiInbox({
                         />
                       )}
                     <div className="min-w-0 flex-1">
+                      <p className="mb-2 text-xs text-slate-600">
+                        第{candidate.aiRunId}批分析 · {candidate.sourceTitle}
+                      </p>
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
@@ -1766,6 +1979,27 @@ export function ProjectAiInbox({
               </Card>
             );
           })}
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+          <span>
+            已显示 {items.length} /{" "}
+            {type ? (queueData?.counts[type] ?? 0) : (queueData?.total ?? 0)} 项
+          </span>
+          {queue.hasNextPage && (
+            <Button
+              variant="outline"
+              disabled={queue.isFetchingNextPage}
+              onClick={() => void queue.fetchNextPage()}
+            >
+              {queue.isFetchingNextPage && (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              )}
+              加载更多建议
+            </Button>
+          )}
         </div>
       )}
 
