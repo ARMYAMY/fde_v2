@@ -1,0 +1,41 @@
+name: Isolated test foundation
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foundation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  foundation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare dependencies without project lifecycle scripts
+        run: docker build --file scripts/ci/Dockerfile --tag fde-test-tools .
+      - name: Test inside bounded offline container
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="${RUNNER_TEMP}/fde-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir "$source_dir"
+          git archive HEAD | tar -x -C "$source_dir"
+          docker image inspect fde-test-tools --format '{{.Id}}'
+          docker run --init --network none --read-only \
+            --cpus 2 --memory 3g --memory-swap 3g --pids-limit 256 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --ulimit nofile=2048:2048 --ulimit fsize=134217728:134217728 \
+            --tmpfs /scratch:rw,nosuid,nodev,size=1536m,mode=1777 \
+            --mount "type=bind,src=${source_dir},dst=/source,readonly" \
+            --workdir /scratch \
+            fde-test-tools \
+            timeout --kill-after=10s 600s bash /source/scripts/ci/container-entry.sh
