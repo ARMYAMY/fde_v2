@@ -53,8 +53,11 @@ import { getDb, getSqliteClient } from "../queries/connection";
 import {
   candidateDedupeKey,
   handleCandidateExtractJob,
+  handleSummaryJob,
+  PROJECT_SUMMARY_PROMPT_VERSION,
 } from "./projectMemoryAi";
 import * as llm from "../lib/llm";
+import { processJobBatch } from "./workspaceWorker";
 
 const db = getDb();
 const sqlite = getSqliteClient();
@@ -1045,5 +1048,534 @@ describe("AI project review workflow on isolated SQLite", () => {
     expect(trace.requirements).toHaveLength(1);
     expect(trace.tests[0].passedCount).toBe(10);
     expect(trace.deployments).toHaveLength(1);
+  });
+});
+
+describe("automatic project summaries using real JSON validation and isolated SQLite", () => {
+  const summary = {
+    objective: "形成可验收的验证结果",
+    currentProgress: ["正在准备验证"],
+    confirmedRequirements: ["已确认：缺失字段留空"],
+    confirmedDecisions: ["采用统一解析"],
+    currentTasks: ["待分配：验证附件"],
+    risksAndBlockers: [],
+    stakeholders: [],
+    nextActions: ["验证附件"],
+  };
+  const response = (value: unknown) =>
+    new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content:
+                typeof value === "string" ? value : JSON.stringify(value),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  const row = (projectId: number, revision: number) =>
+    db
+      .select()
+      .from(schema.projectSummaries)
+      .where(eq(schema.projectSummaries.projectId, projectId))
+      .all()
+      .find(s => s.memoryRevision === revision);
+  const readProject = (id: number) =>
+    db.select().from(schema.projects).where(eq(schema.projects.id, id)).get()!;
+  const setRevision = (id: number, revision: number) =>
+    db
+      .update(schema.projects)
+      .set({ memoryRevision: revision, summaryStatus: "stale" })
+      .where(eq(schema.projects.id, id))
+      .run();
+  const addSummary = (projectId: number, revision: number, status = "done") =>
+    db
+      .insert(schema.projectSummaries)
+      .values({
+        projectId,
+        memoryRevision: revision,
+        status,
+        model: "old-test-model",
+        promptVersion: "project-memory-summary-v1",
+        summaryJson:
+          status === "done" ? { ...summary, objective: "历史摘要" } : null,
+      })
+      .returning()
+      .get();
+
+  beforeEach(() => {
+    // Every fetch is replaced below; no real provider or production API is used.
+    vi.stubEnv("LLM_MOCK", "0");
+    vi.stubEnv("LLM_API_KEY", "isolated-summary-test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        throw new Error("Unexpected network call in summary test");
+      })
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("sends all eight fields and only formal facts, then saves evidence without changing business data", async () => {
+    const f = fixture();
+    db.update(schema.projects)
+      .set({ objective: "验证缺失字段", currentSituation: "准备验证" })
+      .where(eq(schema.projects.id, f.project.id))
+      .run();
+    for (const status of [
+      "proposed",
+      "confirmed",
+      "in_progress",
+      "delivered",
+      "rejected",
+    ])
+      db.insert(schema.requirements)
+        .values({
+          projectId: f.project.id,
+          code: `REQ-${status}`,
+          title: `requirement-${status}`,
+          status,
+          createdBy: f.owner.id,
+        })
+        .run();
+    for (const status of ["proposed", "confirmed", "cancelled", "superseded"])
+      db.insert(schema.decisions)
+        .values({
+          projectId: f.project.id,
+          code: `DEC-${status}`,
+          title: `decision-${status}`,
+          status,
+          createdBy: f.owner.id,
+        })
+        .run();
+    db.insert(schema.projectPlanItems)
+      .values({
+        projectId: f.project.id,
+        itemType: "task",
+        code: "TASK-summary",
+        title: "验证附件",
+        createdBy: f.owner.id,
+      })
+      .run();
+    f.add({ ...requirement, title: "pending-candidate-must-not-be-a-fact" });
+    const businessBefore = snapshot();
+    const fetchMock = vi.fn().mockResolvedValue(response(summary));
+    vi.stubGlobal("fetch", fetchMock);
+    await handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 },
+      async () => true
+    );
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    for (const key of Object.keys(summary))
+      expect(body.messages[0].content).toContain(key);
+    const facts = JSON.parse(body.messages[1].content).formalProjectFacts;
+    expect(
+      facts.requirements.map((r: { status: string }) => r.status).sort()
+    ).toEqual(["confirmed", "delivered", "in_progress"]);
+    expect(facts.decisions.map((d: { status: string }) => d.status)).toEqual([
+      "confirmed",
+    ]);
+    expect(body.messages[1].content).not.toContain(
+      "pending-candidate-must-not-be-a-fact"
+    );
+    expect(body.messages[1].content).not.toContain(evidenceQuote);
+    const saved = row(f.project.id, 0)!;
+    expect(saved.summaryJson).toEqual(summary);
+    expect(saved.status).toBe("done");
+    expect(saved.promptVersion).toBe(PROJECT_SUMMARY_PROMPT_VERSION);
+    expect(
+      saved.evidenceJson?.filter(e => e.type === "requirement")
+    ).toHaveLength(3);
+    expect(saved.evidenceJson?.filter(e => e.type === "decision")).toHaveLength(
+      1
+    );
+    expect(readProject(f.project.id)).toMatchObject({
+      memoryRevision: 0,
+      version: 0,
+      summaryStatus: "current",
+      summaryGeneratedFromRevision: 0,
+    });
+    const after = snapshot();
+    for (const table of [
+      "requirements",
+      "decisions",
+      "project_plan_items",
+      "project_ai_candidates",
+      "audit_logs",
+      "project_events",
+    ])
+      expect(after[table]).toEqual(businessBefore[table]);
+    expect(
+      db
+        .select()
+        .from(schema.backgroundJobs)
+        .all()
+        .filter(j => j.jobType === "project_search_index")
+    ).toHaveLength(1);
+    expect(
+      await f.ownerApi.projectMemory.getSummary({ projectId: f.project.id })
+    ).toMatchObject({ stale: false, item: { status: "done" } });
+  });
+
+  it("feeds missing-field errors back to the model and saves only the corrected result", async () => {
+    const f = fixture();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ objective: "缺少七个字段" }))
+      .mockResolvedValueOnce(
+        response(`\`\`\`json\n${JSON.stringify(summary)}\n\`\`\``)
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 },
+      async () => true
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retry = JSON.parse(fetchMock.mock.calls[1][1].body).messages;
+    expect(retry.at(-1).content).toContain("currentProgress");
+    expect(row(f.project.id, 0)?.summaryJson).toEqual(summary);
+  });
+
+  it("preserves the previous summary on invalid output and retries through the persistent job lifecycle", async () => {
+    const f = fixture();
+    const old = addSummary(f.project.id, 0);
+    setRevision(f.project.id, 1);
+    db.update(schema.projects)
+      .set({ summaryGeneratedFromRevision: 0 })
+      .where(eq(schema.projects.id, f.project.id))
+      .run();
+    addSummary(f.project.id, 1, "failed");
+    const job = db
+      .insert(schema.backgroundJobs)
+      .values({
+        jobType: "project_summary_generate",
+        businessKey: "summary-retry-test",
+        payloadJson: { projectId: f.project.id, memoryRevision: 1 },
+        maxAttempts: 3,
+      })
+      .returning()
+      .get();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ objective: "wrong shape" }))
+      .mockResolvedValueOnce(response({ ...summary, currentTasks: null }))
+      .mockResolvedValueOnce(response(summary));
+    vi.stubGlobal("fetch", fetchMock);
+    const handlers = {
+      project_summary_generate: (
+        j: { payloadJson: Record<string, unknown> },
+        p: (n: number, s: string) => Promise<boolean>
+      ) => handleSummaryJob(j.payloadJson, p),
+    };
+    expect(await processJobBatch(handlers, 1)).toEqual({
+      processed: 0,
+      failed: 1,
+    });
+    expect(row(f.project.id, 1)).toMatchObject({
+      status: "failed",
+      summaryJson: null,
+      promptVersion: PROJECT_SUMMARY_PROMPT_VERSION,
+    });
+    expect(row(f.project.id, 0)).toEqual(old);
+    expect(
+      await f.ownerApi.projectMemory.getSummary({ projectId: f.project.id })
+    ).toMatchObject({ stale: true, item: { memoryRevision: 0 } });
+    expect(readProject(f.project.id)).toMatchObject({
+      summaryStatus: "stale",
+      summaryGeneratedFromRevision: 0,
+    });
+    expect(
+      db
+        .select()
+        .from(schema.backgroundJobs)
+        .where(eq(schema.backgroundJobs.id, job.id))
+        .get()
+    ).toMatchObject({ status: "pending", step: "retry_waiting", attempts: 1 });
+    db.update(schema.backgroundJobs)
+      .set({ availableAt: new Date(0) })
+      .where(eq(schema.backgroundJobs.id, job.id))
+      .run();
+    expect(await processJobBatch(handlers, 1)).toEqual({
+      processed: 1,
+      failed: 0,
+    });
+    expect(row(f.project.id, 1)).toMatchObject({
+      status: "done",
+      errorMessage: null,
+      summaryJson: summary,
+    });
+    expect(row(f.project.id, 0)).toEqual(old);
+    expect(readProject(f.project.id)).toMatchObject({
+      summaryStatus: "current",
+      summaryGeneratedFromRevision: 1,
+    });
+    expect(
+      db
+        .select()
+        .from(schema.backgroundJobs)
+        .where(eq(schema.backgroundJobs.id, job.id))
+        .get()
+    ).toMatchObject({ status: "done", attempts: 2 });
+  });
+
+  it("skips outdated queued revisions instead of labelling new facts with an old revision", async () => {
+    const f = fixture();
+    setRevision(f.project.id, 2);
+    const before = readProject(f.project.id);
+    expect(
+      await handleSummaryJob(
+        { projectId: f.project.id, memoryRevision: 0 },
+        async () => true
+      )
+    ).toMatchObject({ skipped: "stale_revision" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(row(f.project.id, 0)).toBeUndefined();
+    expect(readProject(f.project.id)).toEqual(before);
+  });
+
+  it("retains a snapshot as history when the project changes during generation", async () => {
+    const f = fixture();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        setRevision(f.project.id, 1);
+        return response(summary);
+      })
+    );
+    await handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 },
+      async () => true
+    );
+    expect(row(f.project.id, 0)?.status).toBe("done");
+    expect(readProject(f.project.id)).toMatchObject({
+      memoryRevision: 1,
+      summaryStatus: "stale",
+      summaryGeneratedFromRevision: null,
+    });
+    expect(
+      await f.ownerApi.projectMemory.getSummary({ projectId: f.project.id })
+    ).toMatchObject({ stale: true });
+  });
+
+  it("never replaces a newer current summary with an older in-flight result", async () => {
+    const f = fixture();
+    let newer: ReturnType<typeof addSummary>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        setRevision(f.project.id, 1);
+        newer = addSummary(f.project.id, 1);
+        db.update(schema.projects)
+          .set({ summaryStatus: "current", summaryGeneratedFromRevision: 1 })
+          .where(eq(schema.projects.id, f.project.id))
+          .run();
+        return response(summary);
+      })
+    );
+    await handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 },
+      async () => true
+    );
+    expect(row(f.project.id, 0)?.status).toBe("done");
+    expect(row(f.project.id, 1)).toEqual(newer!);
+    expect(readProject(f.project.id)).toMatchObject({
+      summaryStatus: "current",
+      summaryGeneratedFromRevision: 1,
+    });
+    expect(
+      await f.ownerApi.projectMemory.getSummary({ projectId: f.project.id })
+    ).toMatchObject({ stale: false, item: { memoryRevision: 1 } });
+  });
+
+  it("reuses successful versions without another model request or rewriting history", async () => {
+    const f = fixture();
+    const old = addSummary(f.project.id, 0);
+    expect(
+      await handleSummaryJob(
+        { projectId: f.project.id, memoryRevision: 0 },
+        async () => true
+      )
+    ).toMatchObject({ skipped: "completed" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(row(f.project.id, 0)).toEqual(old);
+  });
+
+  it("accepts genuinely empty summaries without inventing placeholder facts", async () => {
+    const f = fixture();
+    const empty = Object.fromEntries(
+      Object.keys(summary).map(k => [k, k === "objective" ? "" : []])
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(empty)));
+    await handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 },
+      async () => true
+    );
+    expect(row(f.project.id, 0)?.summaryJson).toEqual(empty);
+    expect(row(f.project.id, 0)?.evidenceJson).toEqual([]);
+  });
+
+  it("rejects malformed JSON and over-limit fields instead of saving an empty success", async () => {
+    const f = fixture();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(response("not JSON"))
+        .mockResolvedValueOnce(
+          response({ ...summary, objective: "x".repeat(3001) })
+        )
+    );
+    await expect(
+      handleSummaryJob(
+        { projectId: f.project.id, memoryRevision: 0 },
+        async () => true
+      )
+    ).rejects.toThrow("校验失败");
+    expect(row(f.project.id, 0)).toMatchObject({
+      status: "failed",
+      summaryJson: null,
+    });
+    expect(readProject(f.project.id).summaryGeneratedFromRevision).toBeNull();
+  });
+
+  it("leaves manual project work available when the model is unavailable", async () => {
+    const f = fixture();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new Error("isolated provider unavailable"))
+    );
+    await expect(
+      handleSummaryJob(
+        { projectId: f.project.id, memoryRevision: 0 },
+        async () => true
+      )
+    ).rejects.toThrow("网络请求失败");
+    expect(row(f.project.id, 0)?.status).toBe("failed");
+    const overview = await f.ownerApi.project.getOverview({
+      projectId: f.project.id,
+    });
+    const created = await f.memberApi.requirement.create({
+      projectId: f.project.id,
+      title: "模型失败后仍能手工维护",
+      priority: "medium",
+      expectedProjectVersion: overview.project.version,
+    });
+    expect(created.title).toBe("模型失败后仍能手工维护");
+    expect(overview.project.id).toBe(f.project.id);
+    expect(row(f.project.id, 0)?.status).toBe("failed");
+  });
+
+  it("does not let a late failed attempt invalidate a concurrently successful version", async () => {
+    const f = fixture();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        db.update(schema.projectSummaries)
+          .set({ status: "done", summaryJson: summary, errorMessage: null })
+          .where(eq(schema.projectSummaries.projectId, f.project.id))
+          .run();
+        db.update(schema.projects)
+          .set({ summaryStatus: "current", summaryGeneratedFromRevision: 0 })
+          .where(eq(schema.projects.id, f.project.id))
+          .run();
+        throw new Error("late failed request");
+      })
+    );
+    await expect(
+      handleSummaryJob(
+        { projectId: f.project.id, memoryRevision: 0 },
+        async () => true
+      )
+    ).rejects.toThrow("网络请求失败");
+    expect(row(f.project.id, 0)).toMatchObject({
+      status: "done",
+      summaryJson: summary,
+      errorMessage: null,
+    });
+    expect(readProject(f.project.id)).toMatchObject({
+      summaryStatus: "current",
+      summaryGeneratedFromRevision: 0,
+    });
+  });
+
+  it("does not save an expired worker result", async () => {
+    const f = fixture();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(summary)));
+    await expect(
+      handleSummaryJob(
+        { projectId: f.project.id, memoryRevision: 0 },
+        async n => n !== 85
+      )
+    ).rejects.toThrow("执行权");
+    expect(row(f.project.id, 0)).toMatchObject({
+      status: "failed",
+      summaryJson: null,
+    });
+    expect(readProject(f.project.id).summaryStatus).not.toBe("current");
+  });
+
+  it("rolls back summary and current-pointer changes together if index enqueue fails", async () => {
+    const f = fixture();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async () => response(summary))
+    );
+    sqlite.exec(
+      "CREATE TEMP TRIGGER summary_index_failure BEFORE INSERT ON background_jobs WHEN NEW.job_type='project_search_index' BEGIN SELECT RAISE(ABORT, 'isolated index failure'); END"
+    );
+    try {
+      await expect(
+        handleSummaryJob(
+          { projectId: f.project.id, memoryRevision: 0 },
+          async () => true
+        )
+      ).rejects.toThrow("isolated index failure");
+      expect(row(f.project.id, 0)).toMatchObject({
+        status: "failed",
+        summaryJson: null,
+      });
+      expect(readProject(f.project.id)).toMatchObject({
+        summaryStatus: "stale",
+        summaryGeneratedFromRevision: null,
+      });
+    } finally {
+      sqlite.exec("DROP TRIGGER summary_index_failure");
+    }
+    await handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 },
+      async () => true
+    );
+    expect(row(f.project.id, 0)?.status).toBe("done");
+  });
+
+  it("keeps member/viewer regeneration forbidden and validates job identifiers", async () => {
+    const f = fixture();
+    for (const api of [f.memberApi, f.viewerApi])
+      await expect(
+        api.projectMemory.regenerateSummary({ projectId: f.project.id })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const memoryRevision of [-1, NaN, 0.5])
+      await expect(
+        handleSummaryJob(
+          { projectId: f.project.id, memoryRevision },
+          async () => true
+        )
+      ).rejects.toThrow("无效");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(db.select().from(schema.projectSummaries).all()).toHaveLength(0);
+    await f.ownerApi.projectMemory.regenerateSummary({
+      projectId: f.project.id,
+    });
+    expect(
+      db.select().from(schema.backgroundJobs).get()?.businessKey
+    ).toContain(PROJECT_SUMMARY_PROMPT_VERSION);
+    expect(sqlite.pragma("quick_check", { simple: true })).toBe("ok");
+    expect(sqlite.pragma("foreign_key_check")).toHaveLength(0);
   });
 });

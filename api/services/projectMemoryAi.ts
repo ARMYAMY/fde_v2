@@ -41,9 +41,13 @@ import {
   PROJECT_REQUIREMENT_ORGANIZATION_RULES,
   pendingRequirementContext,
 } from "./projectAiPrompt";
+import {
+  PROJECT_SUMMARY_PROMPT_VERSION,
+  projectSummaryMessages,
+} from "./projectSummaryPrompt";
 
 export { PROJECT_AI_PROMPT_VERSION };
-export const PROJECT_SUMMARY_PROMPT_VERSION = "project-memory-summary-v1";
+export { PROJECT_SUMMARY_PROMPT_VERSION };
 export { PARSER_VERSION };
 
 const canonical = (value: unknown): string => {
@@ -1769,82 +1773,134 @@ export async function handleSummaryJob(
 ) {
   const projectId = Number(payload.projectId);
   const memoryRevision = Number(payload.memoryRevision);
-  const [project] = await database()
-    .select()
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .limit(1);
-  if (!project) throw new Error("项目不存在");
-  await database()
-    .insert(projectSummaries)
-    .values({
-      projectId,
-      memoryRevision,
-      status: "pending",
-      model: LLM_CONFIG.model,
-      promptVersion: PROJECT_SUMMARY_PROMPT_VERSION,
-    })
-    .onConflictDoNothing();
+  if (
+    !Number.isSafeInteger(projectId) ||
+    projectId <= 0 ||
+    !Number.isSafeInteger(memoryRevision) ||
+    memoryRevision < 0
+  )
+    throw new Error("无效的项目ID或摘要修订号");
+
+  // Read the revision and all facts in one SQLite snapshot. An old queued job
+  // must not read today's facts and label them with yesterday's revision.
+  const snapshot = database().transaction(tx => {
+    const project = tx
+      .select()
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .get();
+    if (!project) throw new Error("项目不存在");
+    const existing = tx
+      .select()
+      .from(projectSummaries)
+      .where(
+        and(
+          eq(projectSummaries.projectId, projectId),
+          eq(projectSummaries.memoryRevision, memoryRevision)
+        )
+      )
+      .get();
+    if (existing?.status === "done") return { kind: "completed" as const };
+    if (project.memoryRevision !== memoryRevision)
+      return { kind: "stale_revision" as const };
+    const reqs = tx
+      .select()
+      .from(requirements)
+      .where(
+        and(
+          eq(requirements.projectId, projectId),
+          inArray(requirements.status, [
+            "confirmed",
+            "in_progress",
+            "delivered",
+          ])
+        )
+      )
+      .all();
+    const decs = tx
+      .select()
+      .from(decisions)
+      .where(
+        and(
+          eq(decisions.projectId, projectId),
+          eq(decisions.status, "confirmed")
+        )
+      )
+      .all();
+    const tasks = tx
+      .select()
+      .from(projectPlanItems)
+      .where(
+        and(
+          eq(projectPlanItems.projectId, projectId),
+          eq(projectPlanItems.itemType, "task")
+        )
+      )
+      .all();
+    const risks = tx
+      .select()
+      .from(projectRisks)
+      .where(
+        and(
+          eq(projectRisks.projectId, projectId),
+          inArray(projectRisks.status, ["open", "mitigating"])
+        )
+      )
+      .all();
+    const stakeholders = tx
+      .select()
+      .from(projectStakeholders)
+      .where(
+        and(
+          eq(projectStakeholders.projectId, projectId),
+          sql`${projectStakeholders.archivedAt} IS NULL`
+        )
+      )
+      .all();
+    const progressUpdates = tx
+      .select()
+      .from(projectProgressUpdates)
+      .where(eq(projectProgressUpdates.projectId, projectId))
+      .orderBy(desc(projectProgressUpdates.occurredAt))
+      .limit(20)
+      .all();
+    tx.insert(projectSummaries)
+      .values({
+        projectId,
+        memoryRevision,
+        status: "pending",
+        model: LLM_CONFIG.model,
+        promptVersion: PROJECT_SUMMARY_PROMPT_VERSION,
+      })
+      .onConflictDoUpdate({
+        target: [projectSummaries.projectId, projectSummaries.memoryRevision],
+        set: {
+          status: "pending",
+          model: LLM_CONFIG.model,
+          promptVersion: PROJECT_SUMMARY_PROMPT_VERSION,
+          errorMessage: null,
+          completedAt: null,
+        },
+      })
+      .run();
+    return {
+      kind: "ready" as const,
+      project,
+      reqs,
+      decs,
+      tasks,
+      risks,
+      stakeholders,
+      progressUpdates,
+    };
+  });
+  if (snapshot.kind !== "ready")
+    return { projectId, memoryRevision, skipped: snapshot.kind };
+  const { project, reqs, decs, tasks, risks, stakeholders, progressUpdates } =
+    snapshot;
   try {
-    await progress(20, "读取已确认项目事实");
-    const [reqs, decs, tasks, risks, stakeholders, progressUpdates] =
-      await Promise.all([
-        database()
-          .select()
-          .from(requirements)
-          .where(
-            and(
-              eq(requirements.projectId, projectId),
-              inArray(requirements.status, [
-                "confirmed",
-                "in_progress",
-                "delivered",
-              ])
-            )
-          ),
-        database()
-          .select()
-          .from(decisions)
-          .where(
-            and(
-              eq(decisions.projectId, projectId),
-              eq(decisions.status, "confirmed")
-            )
-          ),
-        database()
-          .select()
-          .from(projectPlanItems)
-          .where(
-            and(
-              eq(projectPlanItems.projectId, projectId),
-              eq(projectPlanItems.itemType, "task")
-            )
-          ),
-        database()
-          .select()
-          .from(projectRisks)
-          .where(
-            and(
-              eq(projectRisks.projectId, projectId),
-              inArray(projectRisks.status, ["open", "mitigating"])
-            )
-          ),
-        database()
-          .select()
-          .from(projectStakeholders)
-          .where(
-            and(
-              eq(projectStakeholders.projectId, projectId),
-              sql`${projectStakeholders.archivedAt} IS NULL`
-            )
-          ),
-        database()
-          .select()
-          .from(projectProgressUpdates)
-          .where(eq(projectProgressUpdates.projectId, projectId))
-          .orderBy(desc(projectProgressUpdates.occurredAt))
-          .limit(20),
-      ]);
+    if (!(await progress(20, "读取已确认项目事实")))
+      throw new Error("摘要任务执行权已失效");
     const facts = {
       background: project.background ?? "",
       objective: project.objective ?? "",
@@ -1858,20 +1914,15 @@ export async function handleSummaryJob(
       progressUpdates,
     };
     const summary = await chatJson(
-      [
-        {
-          role: "system",
-          content:
-            "只根据给定的人工确认项目事实生成结构化项目摘要。不得补充不存在的信息。",
-        },
-        { role: "user", content: JSON.stringify(facts) },
-      ],
+      projectSummaryMessages(facts),
       ProjectSummarySchema,
       { temperature: 0.1, maxTokens: 4000 }
     );
-    await progress(85, "保存摘要版本");
+    if (!(await progress(85, "保存摘要版本")))
+      throw new Error("摘要任务执行权已失效");
     database().transaction(tx => {
-      tx.update(projectSummaries)
+      const saved = tx
+        .update(projectSummaries)
         .set({
           status: "done",
           summaryJson: summary,
@@ -1892,10 +1943,13 @@ export async function handleSummaryJob(
         .where(
           and(
             eq(projectSummaries.projectId, projectId),
-            eq(projectSummaries.memoryRevision, memoryRevision)
+            eq(projectSummaries.memoryRevision, memoryRevision),
+            sql`${projectSummaries.status} <> 'done'`
           )
         )
         .run();
+      // A retried or late worker cannot replace a successfully saved version.
+      if (saved.changes !== 1) return;
       if (project.memoryRevision === memoryRevision)
         tx.update(projects)
           .set({
@@ -1933,7 +1987,8 @@ export async function handleSummaryJob(
       .where(
         and(
           eq(projectSummaries.projectId, projectId),
-          eq(projectSummaries.memoryRevision, memoryRevision)
+          eq(projectSummaries.memoryRevision, memoryRevision),
+          sql`${projectSummaries.status} <> 'done'`
         )
       );
     throw error;
