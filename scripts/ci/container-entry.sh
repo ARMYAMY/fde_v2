@@ -4,8 +4,8 @@ set -euo pipefail
 # This runs only in the hosted runner's offline, resource-limited container.
 # The disposable workspace is the only writable tree; nothing is removed.
 mkdir /scratch/workspace /scratch/tmp /scratch/home /scratch/cache
-cp -a /source/. /scratch/workspace/
-cp -a /dependencies/node_modules /scratch/workspace/node_modules
+cp -a --no-preserve=ownership /source/. /scratch/workspace/
+cp -a --no-preserve=ownership /dependencies/node_modules /scratch/workspace/node_modules
 cd /scratch/workspace
 
 # The image prepared packages without running install hooks. Build the native

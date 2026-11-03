@@ -20,6 +20,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          clean: false
       - name: Prepare dependencies without project lifecycle scripts
         run: docker build --file scripts/ci/Dockerfile --tag fde-test-tools .
       - name: Test inside bounded offline container

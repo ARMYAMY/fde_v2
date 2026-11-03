@@ -93,3 +93,85 @@ describe("real HTTP identity and token lifecycle",()=>{
     expect(missing.status).toBe(404);expect(missing.headers.get("content-type")).toContain("application/json");
   });
 });
+
+function projectFixture() {
+  const admin=addUser("project-admin","admin");
+  const owner=addUser("project-owner"), member=addUser("project-member"), viewer=addUser("team-viewer");
+  const group=db.insert(schema.customerGroups).values({name:"Synthetic customer",normalizedName:"synthetic-customer"}).returning().get();
+  const project=db.insert(schema.projects).values({code:"FIXTURE-001",name:"Synthetic project",customerGroupId:group.id,ownerUserId:owner.id}).returning().get();
+  for(const user of [owner,member])db.insert(schema.projectMembers).values({projectId:project.id,userId:user.id,role:user.id===owner.id?"owner":"developer",createdBy:admin.id}).run();
+  const source=db.insert(schema.sourceDocuments).values({
+    projectId:project.id,customerGroupId:group.id,sourceType:"meeting",title:"Public fixture title",summary:"Public fixture summary",
+    contentText:"Private fixture body",externalUrl:"https://fixture.invalid/private",storageKey:"fixture-protected-key",originalFileName:"private-fixture.pdf",
+    occurredAt:new Date("2026-11-01T00:00:00Z"),createdBy:member.id,
+  }).returning().get();
+  const input={projectId:project.id,title:"New fixture text",sourceType:"meeting" as const,contentText:"Synthetic new body",occurredAt:new Date("2026-11-02T00:00:00Z"),expectedProjectVersion:0};
+  return {admin,owner,member,viewer,project,source,input};
+}
+
+describe("real HTTP project data boundaries",()=>{
+  it("allows admin, owner and member raw access while ordinary team members only receive summaries",async()=>{
+    const f=projectFixture();
+    for(const user of [f.admin,f.owner,f.member]) {
+      const result=await api(await login(user.username)).projectMemory.listSources.query({projectId:f.project.id});
+      expect(result.canReadRaw).toBe(true);
+      expect(result.items[0].contentText).toBe("Private fixture body");
+    }
+    const viewer=api(await login(f.viewer.username));
+    const result=await viewer.projectMemory.listSources.query({projectId:f.project.id});
+    expect(result.canReadRaw).toBe(false);
+    expect(result.items[0]).toMatchObject({title:"Public fixture title",summary:"Public fixture summary",contentText:null,externalUrl:null,storageKey:null,originalFileName:null});
+    expect(JSON.stringify(result)).not.toContain("Private fixture body");
+    expect(JSON.stringify(result)).not.toContain("fixture-protected-key");
+  });
+  it("denies unrelated users private-project data and protected downloads",async()=>{
+    const f=projectFixture();const token=await login(f.viewer.username);
+    const response=await app.request(`/api/project-files/${f.source.id}/download`,{headers:{Authorization:`Bearer ${token}`}});
+    expect(response.status).toBe(403);
+    db.update(schema.projects).set({accessLevel:"restricted"}).where(eq(schema.projects.id,f.project.id)).run();
+    await expect(api(token).projectMemory.listSources.query({projectId:f.project.id})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    const foreign=db.insert(schema.projects).values({code:"FIXTURE-002",name:"Unrelated private project",customerGroupId:f.project.customerGroupId,ownerUserId:f.admin.id,accessLevel:"restricted"}).returning().get();
+    await expect(api(await login(f.member.username)).projectMemory.listSources.query({projectId:foreign.id})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+  });
+  it("denies ordinary team writes without creating business, audit or outbox records",async()=>{
+    const f=projectFixture();
+    await expect(api(await login(f.viewer.username)).projectMemory.createTextSource.mutate(f.input)).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(0);
+    expect(db.select().from(schema.domainOutbox).all()).toHaveLength(0);
+    expect(db.select().from(schema.projects).get()).toMatchObject({version:0,memoryRevision:0});
+  });
+  it("commits member writes with audit/event/outbox/revision and rejects a stale retry without partial writes",async()=>{
+    const f=projectFixture();const member=api(await login(f.member.username));
+    const created=await member.projectMemory.createTextSource.mutate(f.input);
+    expect(created.projectId).toBe(f.project.id);
+    await expect(member.projectMemory.createTextSource.mutate({...f.input,title:"Stale retry"})).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(2);
+    expect(db.select().from(schema.auditLogs).get()).toMatchObject({actorUserId:f.member.id,entityId:created.id,action:"source.created"});
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(1);
+    expect(db.select().from(schema.domainOutbox).all()).toHaveLength(1);
+    expect(db.select().from(schema.projects).get()).toMatchObject({version:1,memoryRevision:1});
+  });
+  it("rolls back the entire write if the durable outbox cannot be saved",async()=>{
+    const f=projectFixture();
+    // Fault injection in the owned fixture database, not in the application.
+    sqlite.exec("CREATE TRIGGER fixture_outbox_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'fixture outbox failure'); END");
+    await expect(api(await login(f.member.username)).projectMemory.createTextSource.mutate(f.input)).rejects.toMatchObject({data:{code:"INTERNAL_SERVER_ERROR"}});
+    expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(0);
+    expect(db.select().from(schema.domainOutbox).all()).toHaveLength(0);
+    expect(db.select().from(schema.projects).get()).toMatchObject({version:0,memoryRevision:0});
+    expect(sqlite.pragma("quick_check",{simple:true})).toBe("ok");
+    expect(sqlite.pragma("foreign_key_check")).toHaveLength(0);
+  });
+  it("does not expose browser task-result writes through the removed legacy route",async()=>{
+    const user=addUser("fixture-browser");
+    const response=await app.request("/api/trpc/generateTask.updateProgress",{
+      method:"POST",headers:{Authorization:`Bearer ${await login(user.username)}`,"content-type":"application/json"},
+      body:JSON.stringify({json:{id:1,status:"done",resultJson:{forged:true},rawResponse:"forged fixture"}}),
+    });
+    expect(response.status).toBe(404);
+  });
+});
