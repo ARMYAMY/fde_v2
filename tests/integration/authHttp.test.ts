@@ -174,4 +174,20 @@ describe("real HTTP project data boundaries",()=>{
     });
     expect(response.status).toBe(404);
   });
+  it.each(["owner","admin"] as const)("allows only a project %s or admin to confirm a requirement",async(role)=>{
+    const f=projectFixture();
+    const requirement=db.insert(schema.requirements).values({projectId:f.project.id,code:"REQ-FIXTURE-001",title:"Synthetic review",createdBy:f.member.id}).returning().get();
+    const input={requirementId:requirement.id,expectedVersion:0,expectedProjectVersion:0,confirmationNote:"Synthetic human confirmation"};
+    for(const user of [f.member,f.viewer])
+      await expect(api(await login(user.username)).requirement.confirm.mutate(input)).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    expect(db.select().from(schema.requirements).get()?.status).toBe("proposed");
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+    const actor=f[role];
+    await api(await login(actor.username)).requirement.confirm.mutate(input);
+    expect(db.select().from(schema.requirements).get()).toMatchObject({status:"confirmed",version:1,confirmedBy:actor.id});
+    expect(db.select().from(schema.projects).get()).toMatchObject({version:1,memoryRevision:1});
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(1);
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(1);
+    expect(db.select().from(schema.domainOutbox).all()).toHaveLength(1);
+  });
 });

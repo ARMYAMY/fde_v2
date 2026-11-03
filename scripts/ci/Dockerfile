@@ -1,4 +1,4 @@
-FROM node:24-bookworm
+FROM node:24-bookworm@sha256:e7add2a490bb17d97b485b8641bd88455fff7839ade0f5eba493c3508124d413
 
 # Preparation downloads only. No repository code or dependency lifecycle runs.
 RUN npm install --global pnpm@9.15.9 --ignore-scripts

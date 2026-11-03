@@ -35,7 +35,7 @@ jobs:
             --cpus 2 --memory 3g --memory-swap 3g --pids-limit 256 \
             --cap-drop ALL --security-opt no-new-privileges \
             --ulimit nofile=2048:2048 --ulimit fsize=134217728:134217728 \
-            --tmpfs /scratch:rw,nosuid,nodev,size=1536m,mode=1777 \
+            --tmpfs /scratch:rw,exec,nosuid,nodev,size=1536m,mode=1777 \
             --mount "type=bind,src=${source_dir},dst=/source,readonly" \
             --workdir /scratch \
             fde-test-tools \
