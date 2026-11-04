@@ -33,3 +33,21 @@ if log.exists():
             print(f"Retained synthetic test report: {name.decode('ascii')}")
     if all_passed and retained != {b"coverage-summary.json", b"browser-results.json"}:
         raise ValueError("Passing run is missing required reports")
+    summary = ["## 远程质量检查", "", "测试、编译和浏览器均在GitHub临时环境执行。", ""]
+    coverage_file = output / "coverage-summary.json"
+    if coverage_file.exists():
+        coverage = json.loads(coverage_file.read_text())
+        total = coverage["total"]
+        summary += [f"API与契约：行覆盖率 **{total['lines']['pct']}%**，分支覆盖率 **{total['branches']['pct']}%**。", "", "该统计不包含前端或浏览器执行过程；整体覆盖仍需提高。", "", "| 关键文件 | 行覆盖率 | 分支覆盖率 |", "| --- | --- | --- |"]
+        policy = json.loads(pathlib.Path("tests/coverage-baseline.json").read_text())
+        for name in policy["files"]:
+            values = next((value for key, value in coverage.items() if key.endswith("/" + name)), None)
+            if values:
+                summary.append(f"| {name} | {values['lines']['pct']}% | {values['branches']['pct']}% |")
+    browser_file = output / "browser-results.json"
+    if browser_file.exists():
+        stats = json.loads(browser_file.read_text())["stats"]
+        summary += ["", f"浏览器：通过 **{stats['expected']}**，失败 **{stats['unexpected']}**，跳过 **{stats['skipped']}**，重试后通过 **{stats['flaky']}**。"]
+    summary += ["", "附件为虚构数据的覆盖率与浏览器JSON报告，保留7天。生产服务未访问或改动。"]
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
+        target.write("\n".join(summary) + "\n")

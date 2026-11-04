@@ -16,7 +16,15 @@ process.on("exit",()=>{
       fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
       const before=fs.fstatSync(fd);
       if(!before.isFile() || before.nlink!==1 || before.size>2*1024*1024)throw Error("Unsafe report file");
-      const data=fs.readFileSync(fd),after=fs.fstatSync(fd);
+      const data=Buffer.alloc(before.size);
+      let offset=0;
+      while(offset<data.length) {
+        const count=fs.readSync(fd,data,offset,data.length-offset,offset);
+        if(!count)throw Error("Report shortened while reading");
+        offset+=count;
+      }
+      if(fs.readSync(fd,Buffer.alloc(1),0,1,before.size))throw Error("Report grew while reading");
+      const after=fs.fstatSync(fd);
       if(data.length!==before.size || after.size!==before.size || after.ino!==before.ino || after.mtimeMs!==before.mtimeMs)throw Error("Report changed while reading");
       JSON.parse(data.toString("utf8"));
       const frame=Buffer.from(`FDE_REPORT ${name} ${data.toString("base64")}\n`);

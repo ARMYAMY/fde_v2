@@ -15,6 +15,12 @@ async function project(page:Page,tab="overview",id=1) {
 test.beforeEach(async({page})=>{
   await page.route("**/*",route=>new URL(route.request().url()).origin==="http://127.0.0.1:4197"?route.continue():route.abort());
 });
+test.afterEach(async({page},info)=>{
+  if(info.status!==info.expectedStatus && !page.isClosed()) {
+    const state=(await page.locator("body").ariaSnapshot()).slice(0,32_000);
+    await info.attach("synthetic-page-state",{body:Buffer.from(state),contentType:"text/plain"});
+  }
+});
 
 test("real login rejects a disabled account",async({page})=>{
   await page.goto("/#/login");
@@ -37,6 +43,7 @@ test("owner creates a requirement, assigns distinct responsibilities and sees th
   await expect(row).toContainText("待分配");
   await row.getByRole("button",{name:/安排任务/}).click();
   drawer=page.getByRole("dialog");
+  await expect(drawer.getByRole("heading",{name:"确认需求并安排任务",exact:true})).toBeVisible();
   await drawer.getByLabel("需求负责人",{exact:true}).selectOption({label:"fixture-owner"});
   await drawer.getByLabel("执行负责人",{exact:true}).selectOption({label:"fixture-member"});
   await drawer.getByLabel("人工确认说明",{exact:true}).fill("已核对测试资料，同意执行");
