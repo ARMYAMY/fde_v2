@@ -24,6 +24,13 @@ jobs:
           clean: false
       - name: Prepare dependencies without project lifecycle scripts
         run: docker build --file scripts/ci/Dockerfile --tag fde-test-tools .
+      - name: Checkout approved frontend type baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7d1290af4f341605d27837755d36ca42abc3d502
+          path: .ci-type-baseline
+          persist-credentials: false
+          clean: false
       - name: Test inside bounded offline container
         shell: bash
         run: |
@@ -31,6 +38,11 @@ jobs:
           source_dir="${RUNNER_TEMP}/fde-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir "$source_dir"
           git archive HEAD | tar -x -C "$source_dir"
+          baseline_dir="${RUNNER_TEMP}/fde-type-baseline-${GITHUB_RUN_ID}"
+          mkdir "$baseline_dir"
+          test "$(git -C .ci-type-baseline rev-parse HEAD)" = 7d1290af4f341605d27837755d36ca42abc3d502
+          git -C .ci-type-baseline archive HEAD | tar -x -C "$baseline_dir"
+          printf '%s\n' 7d1290af4f341605d27837755d36ca42abc3d502 > "$baseline_dir/approved-commit.txt"
           docker image inspect fde-test-tools --format '{{.Id}}'
           docker run --name fde-checks --init --network none --read-only \
             --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 --shm-size 256m \
@@ -38,6 +50,7 @@ jobs:
             --ulimit nofile=2048:2048 --ulimit fsize=134217728:134217728 \
             --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
             --mount "type=bind,src=${source_dir},dst=/source,readonly" \
+            --mount "type=bind,src=${baseline_dir},dst=/type-baseline-source,readonly" \
             --workdir /scratch \
             fde-test-tools \
             timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh | tee "${RUNNER_TEMP}/fde-checks.log"
