@@ -22,9 +22,9 @@ jobs:
           clean: false
       - run: docker build --progress=plain --file scripts/ci/Dockerfile.lock .
   foundation:
-    if: false # Resume once the remotely generated lockfile is committed.
+    if: false # Dependency preparation only; no tests are counted in this run.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout without persisted credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -41,12 +41,23 @@ jobs:
           mkdir "$source_dir"
           git archive HEAD | tar -x -C "$source_dir"
           docker image inspect fde-test-tools --format '{{.Id}}'
-          docker run --init --network none --read-only \
-            --cpus 2 --memory 3g --memory-swap 3g --pids-limit 256 \
+          docker run --name fde-checks --init --network none --read-only \
+            --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 --shm-size 256m \
             --cap-drop ALL --security-opt no-new-privileges \
             --ulimit nofile=2048:2048 --ulimit fsize=134217728:134217728 \
-            --tmpfs /scratch:rw,exec,nosuid,nodev,size=1536m,mode=1777 \
+            --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
             --mount "type=bind,src=${source_dir},dst=/source,readonly" \
             --workdir /scratch \
             fde-test-tools \
-            timeout --kill-after=10s 600s bash /source/scripts/ci/container-entry.sh
+            timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh
+      - name: Collect bounded synthetic reports after container exit
+        if: always()
+        run: python3 scripts/ci/collect-reports.py
+      - name: Retain test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-test-reports
+          path: ${{ runner.temp }}/fde-test-reports/*.json
+          if-no-files-found: ignore
+          retention-days: 7
