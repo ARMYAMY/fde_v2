@@ -36,7 +36,7 @@ function filePath(root:string,record:FileRecord){
 function records(database:string):FileRecord[]{
   const db=new Database(insideRun(database),{readonly:true,fileMustExist:true});
   try{
-    if(db.pragma("quick_check",{simple:true})!=="ok"||db.pragma("foreign_key_check").length)throw Error("Restored database integrity failed");
+    if(db.pragma("quick_check",{simple:true})!=="ok"||(db.pragma("foreign_key_check") as unknown[]).length)throw Error("Restored database integrity failed");
     const rows=db.prepare("SELECT id AS sourceId,project_id AS projectId,storage_key AS key,file_size AS bytes,file_sha256 AS sha256 FROM source_documents WHERE storage_key IS NOT NULL ORDER BY id").all();
     return rows.map(row=>fileSchema.parse(row));
   }finally{db.close();}
