@@ -114,6 +114,11 @@ export default function ProjectOverview() {
     }
   );
   const data = overview.data;
+  const latestAiQueue = trpc.projectMemory.aiReviewQueue.useQuery(
+    { projectId, scope: "latest", limit: 1 },
+    { enabled: Boolean(data?.abilities.canEdit && featureFlags.data?.projectMemoryAiAvailable), retry: false }
+  );
+  const latestPendingAi = latestAiQueue.data?.latestPending ?? 0;
 
   const refresh = async () => {
     await Promise.all([
@@ -244,8 +249,8 @@ export default function ProjectOverview() {
           {
             value: "ai-inbox",
             label:
-              counts.pendingAiCandidates > 0
-                ? `AI整理 (${counts.pendingAiCandidates})`
+              latestPendingAi > 0
+                ? `AI整理 (${latestPendingAi})`
                 : "AI整理",
             icon: Bot,
             accent: "violet" as const,
@@ -423,9 +428,7 @@ export default function ProjectOverview() {
                   <p>当前修订号：{project.memoryRevision}</p>
                   <p>
                     摘要状态：
-                    {project.summaryStatus === "stale"
-                      ? "需要重新生成"
-                      : project.summaryStatus}
+                    {({ stale: "需要重新生成", current: "已更新", pending: "待生成", running: "生成中", failed: "生成失败" } as Record<string, string>)[project.summaryStatus] ?? "暂无摘要"}
                   </p>
                   <p className="rounded-lg bg-blue-50 p-3 text-blue-700">
                     AI只会生成待确认建议；未经负责人确认，不会修改需求、决策、任务或项目状态。
@@ -438,6 +441,7 @@ export default function ProjectOverview() {
                 enabled={featureFlags.data?.projectMemoryAiAvailable === true}
               />
               <ProjectMemoryInsights
+                members={data.members}
                 projectId={projectId}
                 projectVersion={project.version}
                 canEdit={abilities.canEdit}
@@ -592,10 +596,10 @@ export default function ProjectOverview() {
                       }}
                     />
                   )}
-                  {counts.pendingAiCandidates > 0 && (
+                  {latestPendingAi > 0 && (
                     <AttentionItem
-                      title={`${counts.pendingAiCandidates}条AI建议待审核`}
-                      detail="确认后才会写入正式项目数据"
+                      title={`${latestPendingAi}条本次AI建议待审核`}
+                      detail={`历史待审${latestAiQueue.data?.historicalPending ?? 0}条，可在AI整理中单独查看`}
                       action="去AI整理"
                       tone="violet"
                       onClick={() => {
@@ -606,7 +610,7 @@ export default function ProjectOverview() {
                     />
                   )}
                   {!counts.projectTasks.unassigned &&
-                    !counts.pendingAiCandidates && (
+                    !latestPendingAi && (
                       <p className="text-sm text-slate-500">
                         当前没有需要立即处理的事项。
                       </p>

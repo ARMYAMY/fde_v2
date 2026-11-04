@@ -87,6 +87,8 @@ const eventTypeText: Record<string, string> = {
   source: "会议与资料",
   requirement: "需求",
   decision: "决策",
+  task: "任务",
+  delivery: "交付",
   project_state: "项目变化",
   mixed: "综合进展",
 };
@@ -124,9 +126,11 @@ function Timeline({
     "source",
     "requirement",
     "decision",
+    "task",
+    "delivery",
     "project_state",
   ].includes(filter)
-    ? [filter as "source" | "requirement" | "decision" | "project_state"]
+    ? [filter as "source" | "requirement" | "decision" | "task" | "delivery" | "project_state"]
     : undefined;
   const progress = trpc.projectMemory.progressTimeline.useQuery(
     { projectId, categories, limit: 50 },
@@ -218,14 +222,12 @@ function Timeline({
   const goTo = (type: string, id?: number) => {
     const params = new URLSearchParams();
     if (type === "source_document") params.set("tab", "sources");
-    else {
-      const normalized = type === "decision" ? "decision" : "requirement";
-      params.set(
-        "tab",
-        normalized === "decision" ? "decisions" : "requirements"
-      );
-      params.set("type", normalized);
-    }
+    else if (["project_plan_item", "project_task", "project_phase"].includes(type)) { params.set("tab", "plan"); params.set("type", "task"); }
+    else if (type === "delivery_version") params.set("tab", "delivery");
+    else if (type === "decision" || type === "requirement") {
+      params.set("tab", type === "decision" ? "decisions" : "requirements");
+      params.set("type", type);
+    } else params.set("tab", "overview");
     if (id) params.set("id", String(id));
     navigate({ search: params.toString() });
   };
@@ -372,6 +374,8 @@ function Timeline({
                   ["source", "会议资料"],
                   ["requirement", "需求"],
                   ["decision", "决策"],
+                  ["task", "任务"],
+                  ["delivery", "交付"],
                   ["project_state", "项目变化"],
                 ].map(([value, label]) => (
                   <Button
@@ -431,6 +435,8 @@ function Timeline({
                               </time>
                             </div>
                             <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                              {!!item.counts.tasks && <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700">{item.counts.tasks}项计划与任务</span>}
+                              {!!item.counts.deliveries && <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">{item.counts.deliveries}个交付版本</span>}
                               {item.counts.requirements > 0 && (
                                 <span className="rounded-full bg-purple-50 px-2.5 py-1 text-purple-700">
                                   {item.counts.requirements}项需求
@@ -452,6 +458,11 @@ function Timeline({
                                 操作人：{item.actor?.name ?? "系统"}
                               </p>
                               <div className="flex flex-wrap gap-2">
+                                {item.targetRefs.filter(ref => ["project_plan_item", "project_task", "project_phase", "delivery_version"].includes(ref.type)).map(ref => (
+                                  <Button key={`${ref.type}-${ref.id}`} size="sm" variant="outline" onClick={() => goTo(ref.type, ref.id)}>
+                                    {ref.type === "delivery_version" ? "查看交付版本" : "查看项目计划"}
+                                  </Button>
+                                ))}
                                 {item.targetRefs.some(
                                   ref =>
                                     ref.type === "requirement" ||
@@ -629,8 +640,9 @@ function Timeline({
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label>进展标题</Label>
+              <Label htmlFor="progress-title">进展标题</Label>
               <Input
+                id="progress-title"
                 className="mt-1"
                 value={progressForm.title}
                 onChange={event =>
@@ -639,8 +651,9 @@ function Timeline({
               />
             </div>
             <div>
-              <Label>已完成事项</Label>
+              <Label htmlFor="progress-completed">已完成事项</Label>
               <Textarea
+                id="progress-completed"
                 className="mt-1"
                 value={progressForm.completedItems}
                 onChange={event =>
@@ -652,8 +665,9 @@ function Timeline({
               />
             </div>
             <div>
-              <Label>进行中事项</Label>
+              <Label htmlFor="progress-current">进行中事项</Label>
               <Textarea
+                id="progress-current"
                 className="mt-1"
                 value={progressForm.inProgressItems}
                 onChange={event =>
@@ -665,8 +679,9 @@ function Timeline({
               />
             </div>
             <div>
-              <Label>阻塞</Label>
+              <Label htmlFor="progress-blockers">阻塞</Label>
               <Textarea
+                id="progress-blockers"
                 className="mt-1"
                 value={progressForm.blockers}
                 onChange={event =>
@@ -675,8 +690,9 @@ function Timeline({
               />
             </div>
             <div>
-              <Label>下一步</Label>
+              <Label htmlFor="progress-next">下一步</Label>
               <Textarea
+                id="progress-next"
                 className="mt-1"
                 value={progressForm.nextSteps}
                 onChange={event =>
@@ -688,8 +704,9 @@ function Timeline({
               />
             </div>
             <div>
-              <Label>发生时间</Label>
+              <Label htmlFor="progress-occurred">发生时间</Label>
               <Input
+                id="progress-occurred"
                 type="datetime-local"
                 className="mt-1"
                 value={progressForm.occurredAt}

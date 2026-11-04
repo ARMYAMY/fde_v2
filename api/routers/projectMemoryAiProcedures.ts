@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { missingSuggestionDependencies } from "@contracts/projectAiDependencies";
 import { and, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -963,9 +964,11 @@ export const projectMemoryAiProcedures = {
             row.value
           );
       }
+      const dependencyRows = rows.length ? await database().select({ aiRunId: projectAiCandidates.aiRunId, payload: projectAiCandidates.payloadJson }).from(projectAiCandidates).where(and(eq(projectAiCandidates.projectId, input.projectId), inArray(projectAiCandidates.aiRunId, [...new Set(rows.map(row => row.candidate.aiRunId))]), eq(projectAiCandidates.status, "pending"))) : [];
       return {
         items: rows.map(({ candidate, ...extra }) => ({
           ...candidate,
+          missingDependencyKeys: missingSuggestionDependencies(candidate.payloadJson as unknown as Parameters<typeof missingSuggestionDependencies>[0], dependencyRows.filter(row => row.aiRunId === candidate.aiRunId).map(row => row.payload as unknown as Parameters<typeof missingSuggestionDependencies>[0])),
           payloadJson: candidateReviewPayload(candidate.payloadJson),
           evidenceQuote: undefined,
           evidenceLocatorJson: undefined,

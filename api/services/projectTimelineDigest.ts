@@ -1,4 +1,4 @@
-export type TimelineCategory = "source" | "requirement" | "decision" | "project_state";
+export type TimelineCategory = "source" | "requirement" | "decision" | "task" | "delivery" | "project_state";
 export type TimelineImportance = "key" | "normal" | "detail";
 
 export type TimelineEventRow = {
@@ -42,6 +42,8 @@ export type ProgressTimelineGroup = {
     sources: number;
     requirements: number;
     decisions: number;
+    tasks?: number;
+    deliveries?: number;
     details: number;
   };
   targetRefs: TimelineTargetRef[];
@@ -59,8 +61,11 @@ const KEY_PATTERN = /(confirmed|cancelled|superseded|rejected|delivered|status:|
 const DETAIL_PATTERN = /(:source:|:option:|source_(linked|unlinked)|option_(created|updated|removed))/;
 const TEN_MINUTES = 10 * 60 * 1000;
 
-function categoryOf(value: string): TimelineCategory {
-  if (value === "source" || value === "requirement" || value === "decision" || value === "project_state") return value;
+function categoryOf(event: TimelineEventRow): TimelineCategory {
+  const value = event.eventType;
+  if (["project_plan_item", "project_task", "project_phase"].includes(event.targetType ?? "") || event.actionType?.startsWith("project_plan.")) return "task";
+  if (event.targetType === "delivery_version") return "delivery";
+  if (value === "source" || value === "requirement" || value === "decision" || value === "delivery" || value === "task" || value === "project_state") return value;
   return "project_state";
 }
 
@@ -104,6 +109,7 @@ function groupTitle(
   counts: ProgressTimelineGroup["counts"],
 ) {
   if (importance === "key" && events.length === 1) return events[0].title;
+  if ((counts.tasks || counts.deliveries) && (counts.requirements || counts.decisions)) return "完成一轮项目整理";
   if (counts.requirements && counts.decisions) return "完成一轮需求与决策梳理";
   if (counts.requirements) return `整理出${counts.requirements}项需求`;
   if (counts.decisions) return `整理出${counts.decisions}项项目决策`;
@@ -125,6 +131,8 @@ function groupSummary(
   }
   if (counts.requirements) parts.push(`整理出${counts.requirements}项业务需求`);
   if (counts.decisions) parts.push(`形成${counts.decisions}项项目决策`);
+  if (counts.tasks) parts.push(`更新${counts.tasks}项计划与任务`);
+  if (counts.deliveries) parts.push(`更新${counts.deliveries}个交付版本`);
   if (!parts.length && events[0]?.summary) parts.push(events[0].summary);
   const pending: string[] = [];
   if (pendingRequirements) pending.push(`${pendingRequirements}项需求`);
@@ -151,7 +159,7 @@ export function buildProgressTimeline(
   return [...buckets.entries()]
     .map(([groupId, raw]) => {
       const ordered = [...raw].sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || b.id - a.id);
-      const categories = new Set(ordered.map(item => categoryOf(item.eventType)));
+      const categories = new Set(ordered.map(categoryOf));
       const importance = ordered.some(item => classifyTimelineEvent(item) === "key") ? "key" : "normal";
       const targets = uniqueBy(
         ordered.flatMap(item => {
@@ -172,6 +180,8 @@ export function buildProgressTimeline(
         sources: sources.length,
         requirements: requirements.length,
         decisions: decisions.length,
+        ...(targets.some(item => ["project_task", "project_phase", "project_plan_item"].includes(item.type)) ? { tasks: targets.filter(item => ["project_task", "project_phase", "project_plan_item"].includes(item.type)).length } : {}),
+        ...(targets.some(item => item.type === "delivery_version") ? { deliveries: targets.filter(item => item.type === "delivery_version").length } : {}),
         details: ordered.length,
       };
       const pendingRequirements = requirements.filter(item => item.status === "proposed").length;

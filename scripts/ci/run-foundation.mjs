@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 // tmpfs disappears when the container exits. Export only bounded reports
 // through stdout; the host validates the frames after docker run has finished.
 process.on("exit",()=>{
-  for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json"]) {
+  for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json","project-parity-review.json"]) {
     const filename=path.join("/scratch/reports",name);
     if(!fs.existsSync(filename))continue;
     let fd;

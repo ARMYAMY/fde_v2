@@ -1016,6 +1016,7 @@ export function ProjectAiInbox({
     { enabled: editingId !== null, retry: false }
   );
   const plan = trpc.projectPlan.list.useQuery({ projectId }, { retry: false });
+  const formalRequirements = trpc.requirement.list.useQuery({ projectId }, { retry: false });
   const phases = useMemo(() => plan.data?.phases ?? [], [plan.data]);
   const accept = trpc.projectMemory.acceptAiCandidate.useMutation();
   const batchAccept = trpc.projectMemory.batchAcceptAiCandidates.useMutation();
@@ -1052,6 +1053,7 @@ export function ProjectAiInbox({
   const selectedItems = items.filter(item => selected.has(item.id));
   const eligibleItems = items.filter(
     item =>
+      item.missingDependencyKeys.length === 0 &&
       !item.duplicateOfId &&
       !["conflict", "possible_duplicate"].includes(item.operationType)
   );
@@ -1099,11 +1101,12 @@ export function ProjectAiInbox({
     if (
       selectedItems.some(
         item =>
+          item.missingDependencyKeys.length > 0 ||
           item.duplicateOfId ||
           ["conflict", "possible_duplicate"].includes(item.operationType)
       )
     ) {
-      setLocalError("冲突或可能重复的建议必须先逐条处理");
+      setLocalError("关联不完整、冲突或可能重复的建议必须先逐条修改，不能直接批量写入");
       return false;
     }
     return true;
@@ -1414,6 +1417,7 @@ export function ProjectAiInbox({
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox
                   checked={selectedItems.length === eligibleItems.length}
+                  aria-label="全选可批量确认的建议"
                   onCheckedChange={checked =>
                     setSelected(
                       checked
@@ -1655,17 +1659,20 @@ export function ProjectAiInbox({
                   <div className="flex gap-3 p-4 sm:p-5">
                     {canManage &&
                       view === "pending" &&
+                      candidate.missingDependencyKeys.length === 0 &&
                       !candidate.duplicateOfId &&
                       !["conflict", "possible_duplicate"].includes(
                         candidate.operationType
                       ) && (
                         <Checkbox
+                          aria-label={`选择${payloadTitle(payload)}`}
                           className="mt-1"
                           checked={selected.has(candidate.id)}
                           onCheckedChange={() => toggleSelected(candidate.id)}
                         />
                       )}
                     <div className="min-w-0 flex-1">
+                      {candidate.missingDependencyKeys.length > 0 && <p className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800" role="status">关联建议不完整：部分依赖未通过校验、已被处理或不在本批中。请修改后关联现有需求和阶段，不能直接批量确认。</p>}
                       <p className="mb-2 text-xs text-slate-600">
                         第{candidate.aiRunId}批分析 · {candidate.sourceTitle}
                       </p>
@@ -2073,7 +2080,18 @@ export function ProjectAiInbox({
                 setDraft={setEditDraft}
               />
               {editingCandidate.candidateType === "action_item" && (
+                <label className="block text-sm">
+                  <input type="checkbox" className="mr-2" checked={Array.isArray(editDraft.dependsOnKeys) && editDraft.dependsOnKeys.length === 0 && editDraft.phaseCandidateKey === null && Array.isArray(editDraft.requirementCandidateKeys) && editDraft.requirementCandidateKeys.length === 0} onChange={event => { if (event.target.checked) setEditDraft(current => ({ ...current, dependsOnKeys: [], phaseCandidateKey: null, requirementCandidateKeys: [], requirementIds: [] })); }} />
+                  改为手工安排关联与依赖
+                  <p className="mt-1 text-xs text-slate-500">勾选后，用下方选择的正式阶段和需求替换本批建议关联；原有依赖说明保留供人工核对。</p>
+                </label>
+              )}
+              {editingCandidate.candidateType === "action_item" && Array.isArray(editDraft.requirementCandidateKeys) && editDraft.requirementCandidateKeys.length === 0 && (
+                <fieldset className="space-y-2 rounded-lg border p-3"><legend className="text-sm font-medium">关联已有需求</legend>{formalRequirements.data?.filter(item => item.status !== "rejected").map(item => <label key={item.id} className="block text-sm"><input type="checkbox" className="mr-2" checked={Array.isArray(editDraft.requirementIds) && editDraft.requirementIds.includes(item.id)} onChange={event => setEditDraft(current => ({ ...current, requirementIds: event.target.checked ? [...(Array.isArray(current.requirementIds) ? current.requirementIds : []), item.id] : (Array.isArray(current.requirementIds) ? current.requirementIds : []).filter(id => id !== item.id) }))} />{item.code} · {item.title}</label>)}</fieldset>
+              )}
+              {editingCandidate.candidateType === "action_item" && (
                 <select
+                  aria-label="任务所属项目阶段"
                   className="h-9 w-full rounded-md border bg-white px-3 text-sm"
                   value={phaseByCandidate[editingCandidate.id] ?? ""}
                   onChange={event =>

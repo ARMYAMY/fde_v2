@@ -22,6 +22,7 @@ export function ProjectMemoryInsights({
   memoryEnabled,
   aiEnabled,
   searchEnabled,
+  members,
 }: {
   projectId: number;
   projectVersion: number;
@@ -30,6 +31,7 @@ export function ProjectMemoryInsights({
   memoryEnabled: boolean;
   aiEnabled: boolean;
   searchEnabled: boolean;
+  members: Array<{ userId: number; username: string; displayName: string | null }>;
 }) {
   const [query, setQuery] = useState("");
   const utils = trpc.useUtils();
@@ -64,8 +66,8 @@ export function ProjectMemoryInsights({
     { projectId, includeArchived: false },
     { enabled: memoryEnabled, retry: false }
   );
-  const inbox = trpc.projectMemory.aiInbox.useQuery(
-    { projectId, status: "pending" },
+  const inbox = trpc.projectMemory.aiReviewQueue.useQuery(
+    { projectId, scope: "latest", limit: 1 },
     { enabled: aiEnabled && canManage, retry: false }
   );
   const search = trpc.projectMemory.search.useQuery(
@@ -180,7 +182,7 @@ export function ProjectMemoryInsights({
             <div className="rounded-lg bg-violet-50 p-3">
               <p className="text-xs text-violet-600">待确认建议</p>
               <p className="mt-1 text-xl font-bold text-violet-800">
-                {canManage ? (inbox.data?.length ?? 0) : "—"}
+                {canManage ? (inbox.data?.total ?? 0) : "—"}
               </p>
             </div>
           </div>
@@ -340,6 +342,18 @@ export function ProjectMemoryInsights({
               </select>
             </label>
             <label className="block text-sm font-medium">
+              风险负责人
+              <select
+                className="mt-1 h-10 w-full rounded-md border bg-white px-3"
+                value={riskForm.ownerUserId}
+                disabled={!canManage}
+                onChange={event => setRiskForm(v => ({ ...v, ownerUserId: event.target.value }))}
+              >
+                <option value="">待分配</option>
+                {members.map(member => <option key={member.userId} value={member.userId}>{member.displayName || member.username}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
               应对方式
               <Textarea
                 className="mt-1"
@@ -364,7 +378,7 @@ export function ProjectMemoryInsights({
                           likelihood: riskForm.likelihood as
                             "high" | "medium" | "low",
                           mitigation: riskForm.mitigation || null,
-                          ownerUserId: null,
+                          ...(canManage ? { ownerUserId: riskForm.ownerUserId ? Number(riskForm.ownerUserId) : null } : {}),
                         })
                       : createRisk.mutateAsync({
                           projectId,
@@ -374,7 +388,7 @@ export function ProjectMemoryInsights({
                           likelihood: riskForm.likelihood as
                             "high" | "medium" | "low",
                           mitigation: riskForm.mitigation || null,
-                          ownerUserId: null,
+                          ownerUserId: canManage && riskForm.ownerUserId ? Number(riskForm.ownerUserId) : null,
                         }),
                   () => setRiskOpen(false)
                 )

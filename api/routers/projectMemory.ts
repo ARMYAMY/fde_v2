@@ -75,8 +75,8 @@ export const projectMemoryRouter = createRouter({
       z.object({
         projectId: z.number().int().positive(),
         categories: z
-          .array(z.enum(["source", "requirement", "decision", "project_state"]))
-          .max(4)
+          .array(z.enum(["source", "requirement", "decision", "task", "delivery", "project_state"]))
+          .max(6)
           .optional(),
         cursor: z
           .object({
@@ -96,8 +96,15 @@ export const projectMemoryRouter = createRouter({
         "read"
       );
       const filters = [eq(projectEvents.projectId, input.projectId)];
-      if (input.categories?.length)
-        filters.push(inArray(projectEvents.eventType, input.categories));
+      if (input.categories?.length) {
+        const taskEvent = sql`(${projectEvents.eventType} = 'task' OR ${projectEvents.targetType} IN ('project_plan_item', 'project_task', 'project_phase') OR ${projectEvents.actionType} LIKE 'project_plan.%')`;
+        const deliveryEvent = sql`(${projectEvents.eventType} = 'delivery' OR ${projectEvents.targetType} = 'delivery_version')`;
+        filters.push(or(...input.categories.map(category => category === "task"
+          ? taskEvent
+          : category === "delivery" ? deliveryEvent : category === "project_state"
+            ? sql`${projectEvents.eventType} = 'project_state' AND NOT coalesce(${taskEvent}, 0) AND NOT coalesce(${deliveryEvent}, 0)`
+            : eq(projectEvents.eventType, category)))!);
+      }
       if (input.cursor) {
         filters.push(
           or(

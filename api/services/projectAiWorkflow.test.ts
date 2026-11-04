@@ -252,6 +252,42 @@ const phase = {
   expectedOutcome: "形成验证结论",
   candidateKey: "phase",
 };
+
+describe("acceptance regressions from real review", () => {
+  it("reports a discarded requirement dependency even on a filtered one-item page", async () => {
+    const f=fixture();f.add(phase);f.add(task);
+    const before=snapshot();
+    const page=await f.ownerApi.projectMemory.aiReviewQueue({projectId:f.project.id,type:"action_item",limit:1});
+    expect(page.items).toHaveLength(1);expect(page.items[0].missingDependencyKeys).toEqual(["req"]);
+    await expect(f.viewerApi.projectMemory.aiReviewQueue({projectId:f.project.id})).rejects.toMatchObject({code:"FORBIDDEN"});
+    expect(snapshot()).toEqual(before);
+  });
+  it("does not silently lose task dependencies through single-item confirmation", async () => {
+    const f=fixture();const item=f.add(task);
+    const phaseRow=db.insert(schema.projectPlanItems).values({projectId:f.project.id,itemType:"phase",code:"PHASE-001",title:"既有阶段",createdBy:f.owner.id}).returning().get();
+    const before=snapshot();
+    await expect(f.ownerApi.projectMemory.acceptAiCandidate({...item,phaseId:phaseRow.id})).rejects.toThrow(/关联|审核/);
+    expect(snapshot()).toEqual(before);
+  });
+  it("preserves explicit formal requirement links after a human replaces unavailable suggestions", async () => {
+    const f=fixture();const item=f.add(task);
+    const phaseRow=db.insert(schema.projectPlanItems).values({projectId:f.project.id,itemType:"phase",code:"PHASE-001",title:"既有阶段",createdBy:f.owner.id}).returning().get();
+    const req=db.insert(schema.requirements).values({projectId:f.project.id,code:"REQ-001",title:"既有需求",createdBy:f.owner.id}).returning().get();
+    const original=db.select().from(schema.projectAiCandidates).where(eq(schema.projectAiCandidates.id,item.candidateId)).get()!;
+    const result=await f.ownerApi.projectMemory.acceptAiCandidate({...item,phaseId:phaseRow.id,editedPayload:{...original.payloadJson,dependsOnKeys:[],phaseCandidateKey:null,requirementCandidateKeys:[],requirementIds:[req.id]}});
+    expect(db.select().from(schema.projectTaskRequirementLinks).get()).toMatchObject({projectId:f.project.id,taskId:result.entityId,requirementId:req.id});
+    expect(db.select().from(schema.projectAiCandidates).where(eq(schema.projectAiCandidates.id,item.candidateId)).get()).toMatchObject({status:"accepted",evidenceQuote});
+  });
+  it("filters historical manual and AI task/delivery events without rewriting old records", async () => {
+    const f=fixture();
+    for(const [eventType,targetType,title] of [["project_state","project_task","AI任务变化"],["project_state","project_plan_item","人工计划变化"],["project_state","delivery_version","AI交付变化"],["delivery","delivery_version","人工交付变化"],["project_state","project","项目阶段变化"]])db.insert(schema.projectEvents).values({projectId:f.project.id,eventType,targetType,targetId:1,title,uniqueKey:title,createdBy:f.owner.id}).run();
+    const titles=async(category:"task"|"delivery"|"project_state")=>(await f.ownerApi.projectMemory.progressTimeline({projectId:f.project.id,categories:[category]})).items.flatMap(item=>item.details.map(detail=>detail.title)).sort();
+    expect(await titles("task")).toEqual(["AI任务变化","人工计划变化"].sort());
+    expect(await titles("delivery")).toEqual(["AI交付变化","人工交付变化"].sort());
+    expect(await titles("project_state")).toEqual(["项目阶段变化"]);
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(5);
+  });
+});
 const task = {
   type: "action_item",
   title: "验证缺失字段",

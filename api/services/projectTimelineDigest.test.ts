@@ -23,6 +23,13 @@ function event(partial: Partial<TimelineEventRow> & Pick<TimelineEventRow, "id" 
 }
 
 describe("project timeline digest", () => {
+  it("keeps manual/AI tasks and deliveries in their business categories", () => {
+    for (const [targetType, category] of [["project_plan_item", "task"], ["project_task", "task"], ["project_phase", "task"], ["delivery_version", "delivery"]]) {
+      const [group] = buildProgressTimeline([event({ id: 1, eventType: "project_state", targetType, targetId: 5, title: "业务变化", uniqueKey: "fixture:1" })], [], []);
+      expect(group.category).toBe(category);
+      expect(group.targetRefs).toEqual([{ type: targetType, id: 5 }]);
+    }
+  });
   it("classifies historical detail and key events without rewriting them", () => {
     expect(classifyTimelineEvent(event({ id: 1, eventType: "decision", title: "关联", uniqueKey: "decision:5:source:2" }))).toBe("detail");
     expect(classifyTimelineEvent(event({ id: 2, eventType: "decision", title: "确认", uniqueKey: "decision:5:confirmed" }))).toBe("key");

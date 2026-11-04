@@ -791,6 +791,7 @@ type AcceptProjectCandidateInput = {
   ownerUserId?: number | null;
   deliveryRequirementIds?: number[];
   batchKey?: string | null;
+  dependenciesResolved?: boolean;
 };
 
 function acceptProjectCandidateInTransaction(
@@ -1009,6 +1010,8 @@ function acceptProjectCandidateInTransaction(
     entityId = row.id;
     title = `${existing ? "更新" : "创建"}项目阶段：${row.code} ${row.title}`;
   } else if (input.payload.type === "action_item") {
+    if (!input.dependenciesResolved && ((input.payload.dependsOnKeys?.length ?? 0) > 0 || input.payload.phaseCandidateKey || (input.payload.requirementCandidateKeys?.length ?? 0) > 0))
+      throw new Error("任务关联本批建议，请一并审核，或修改后手工关联现有阶段和需求");
     const existing =
       (input.payload.operation ?? "create") !== "create" &&
       input.payload.targetEntityId
@@ -1084,6 +1087,11 @@ function acceptProjectCandidateInTransaction(
           .get();
     entityType = "project_task";
     entityId = row.id;
+    for (const requirementId of [...new Set(input.payload.requirementIds ?? [])]) {
+      const requirement = tx.select({ id: requirements.id }).from(requirements).where(and(eq(requirements.id, requirementId), eq(requirements.projectId, input.project.id))).get();
+      if (!requirement) throw new Error("关联需求不存在或不属于当前项目");
+      tx.insert(projectTaskRequirementLinks).values({ projectId: input.project.id, taskId: row.id, requirementId, createdBy: input.actorId }).onConflictDoNothing().run();
+    }
     title = `${existing ? "更新" : "创建"}任务：${row.code} ${row.title}`;
   } else if (input.payload.type === "progress_update") {
     const row = tx
@@ -1496,6 +1504,7 @@ export function commitProjectReviewBatch(input: {
         ownerUserId: item.ownerUserId,
         deliveryRequirementIds,
         batchKey,
+        dependenciesResolved: true,
       });
       if (item.payload.candidateKey)
         acceptedByKey.set(item.payload.candidateKey, accepted);
