@@ -63,6 +63,19 @@ async function effect(key:string) {
 async function execute():Promise<unknown> {
   const id=input.id ?? 1,token=input.token ?? "fixture-stale-token";
   switch(input.operation) {
+    case "restore_read": {
+      const [{createApp},{issueAccessToken},{createTRPCProxyClient,httpBatchLink},{default:superjson},{createHash}]=await Promise.all([
+        import("../../api/app"),import("../../api/services/authToken"),import("@trpc/client"),import("superjson"),import("node:crypto"),
+      ]);
+      const app=createApp();
+      const token=await issueAccessToken(1,0);
+      const request=async(id:number,sourceId=1)=>app.fetch(new Request(`http://fixture.invalid/api/project-files/${sourceId}/download`,{headers:{Authorization:`Bearer ${await issueAccessToken(id,0)}`}}));
+      const owner=await request(1),viewer=await request(2),disabled=await request(3),archived=await request(1,2);
+      const client=(jwt:string)=>createTRPCProxyClient<import("../../api/router").AppRouter>({links:[httpBatchLink({url:"http://fixture.invalid/api/trpc",transformer:superjson,headers:{Authorization:`Bearer ${jwt}`},fetch:async(url,init)=>app.fetch(new Request(String(url),init))})]});
+      const ownerApi=client(token),viewerApi=client(await issueAccessToken(2,0));
+      const overview=await ownerApi.project.getOverview.query({projectId:1}),sources=await viewerApi.projectMemory.listSources.query({projectId:1}),requirements=await ownerApi.requirement.list.query({projectId:1});
+      return {ownerStatus:owner.status,ownerSha256:createHash("sha256").update(new Uint8Array(await owner.arrayBuffer())).digest("hex"),viewerStatus:viewer.status,disabledStatus:disabled.status,archivedStatus:archived.status,sourceCount:sources.items.length,viewerRawRedacted:!sources.canReadRaw&&sources.items.every(s=>!s.contentText&&!s.storageKey),projectVersion:overview.project.version,memoryRevision:overview.project.memoryRevision,requirementCount:requirements.length};
+    }
     case "claim_job": return jobs.claimNextJob(["fixture_job"]);
     case "claim_outbox": return outbox.claimNextOutbox(["fixture_event"]);
     case "enqueue_job": return jobs.enqueueBackgroundJob({jobType:"fixture_job",businessKey:"fixture-dedup",payload:{synthetic:true}});

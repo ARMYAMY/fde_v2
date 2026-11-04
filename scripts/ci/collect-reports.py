@@ -1,4 +1,4 @@
-"""Validate two bounded report frames after the isolated container stops."""
+"""Validate bounded allowlisted report frames after the isolated container stops."""
 import base64
 import json
 import os
@@ -22,7 +22,7 @@ if log.exists():
                     all_passed = True
                 continue
             prefix, name, encoded = line.strip().split(b" ", 2)
-            if name not in (b"coverage-summary.json", b"browser-results.json"):
+            if name not in (b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"):
                 raise ValueError("Unexpected report name")
             data = base64.b64decode(encoded, validate=True)
             if len(data) > 2 * 1024 * 1024 or not isinstance(json.loads(data), dict):
@@ -31,7 +31,7 @@ if log.exists():
                 target.write(data)
             retained.add(name)
             print(f"Retained synthetic test report: {name.decode('ascii')}")
-    if all_passed and retained != {b"coverage-summary.json", b"browser-results.json"}:
+    if all_passed and retained != {b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"}:
         raise ValueError("Passing run is missing required reports")
     summary = ["## 远程质量检查", "", "测试、编译和浏览器均在GitHub临时环境执行。", ""]
     coverage_file = output / "coverage-summary.json"
@@ -48,6 +48,10 @@ if log.exists():
     if browser_file.exists():
         stats = json.loads(browser_file.read_text())["stats"]
         summary += ["", f"浏览器：通过 **{stats['expected']}**，失败 **{stats['unexpected']}**，跳过 **{stats['skipped']}**，重试后通过 **{stats['flaky']}**。"]
-    summary += ["", "附件为虚构数据的覆盖率与浏览器JSON报告，保留7天。生产服务未访问或改动。"]
+    type_file = output / "frontend-type-report.json"
+    if type_file.exists():
+        types = json.loads(type_file.read_text())
+        summary += ["", f"前端类型：历史基线 **{types['baselineCount']}**，当前 **{types['currentCount']}**，新增 **{types['newCount']}**。历史问题未宣称已清零。"]
+    summary += ["", "附件为覆盖率、浏览器及前端类型JSON报告，保留7天。生产服务未访问或改动。"]
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
         target.write("\n".join(summary) + "\n")

@@ -52,9 +52,8 @@ async function rawChatCompletion(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3 * 60 * 1000); // 3 分钟超时
 
-  let response: Response;
   try {
-    response = await fetch(`${LLM_CONFIG.baseUrl}/v1/chat/completions`, {
+    const response = await fetch(`${LLM_CONFIG.baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -68,31 +67,31 @@ async function rawChatCompletion(
       }),
       signal: controller.signal,
     });
-  } catch (err) {
-    throw new LlmError(
-      `LLM 网络请求失败：${err instanceof Error ? err.message : String(err)}`,
-      "network"
-    );
+    if (!response.ok) {
+      // Provider diagnostics can echo submitted text or authorization details.
+      // Keep the actionable HTTP status, never the upstream response body.
+      void response.body?.cancel().catch(() => undefined);
+      throw new LlmError(`LLM 服务返回 ${response.status}，请稍后重试或联系管理员`, "provider");
+    }
+    const data = (await response.json()) as {
+      choices?: { message?: { content?: string } }[];
+    } | null;
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim()) {
+      throw new LlmError("LLM 返回内容为空", "provider");
+    }
+    return content;
+  } catch (error) {
+    if (error instanceof LlmError) throw error;
+    if (error instanceof SyntaxError) throw new LlmError("LLM 服务返回无效JSON响应", "provider");
+    // Arbitrary transport exception text may also contain provider credentials.
+    throw new LlmError(controller.signal.aborted
+      ? "LLM 网络请求失败：请求超时"
+      : "LLM 网络请求失败：连接或响应中断", "network");
   } finally {
+    // Receiving headers does not complete the request: bound body reads, too.
     clearTimeout(timer);
   }
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new LlmError(
-      `LLM 服务返回 ${response.status}：${body.slice(0, 200)}`,
-      "provider"
-    );
-  }
-
-  const data = (await response.json()) as {
-    choices?: { message?: { content?: string } }[];
-  };
-  const content = data.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new LlmError("LLM 返回内容为空", "provider");
-  }
-  return content;
 }
 
 /** 从 AI 输出中提取 JSON（容忍 ```json 代码块和前后杂文本） */
