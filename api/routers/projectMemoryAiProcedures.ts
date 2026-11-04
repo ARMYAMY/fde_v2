@@ -19,6 +19,7 @@ import {
   users,
 } from "@db/schema";
 import { ProjectAiCandidateSchema } from "@contracts/projectMemoryAi";
+import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure } from "@contracts/documentParsing";
 import { protectedQuery } from "../middleware";
 import { env } from "../lib/env";
 import { LLM_CONFIG } from "../lib/llm";
@@ -285,6 +286,10 @@ export const projectMemoryAiProcedures = {
         .where(eq(sourceDocumentExtractions.sourceDocumentId, source.id))
         .orderBy(desc(sourceDocumentExtractions.version))
         .limit(1);
+      if (latest[0]?.status === "failed" && latest[0].parserVersion === PARSER_VERSION &&
+          latest[0].fileSha256 === (source.fileSha256 ?? null) &&
+          (isInvalidPdfStructure(latest[0].errorCode) || isInvalidPdfStructure(latest[0].errorMessage)))
+        throw new TRPCError({ code: "BAD_REQUEST", message: INVALID_PDF_MESSAGE });
       if (
         latest[0] &&
         latest[0].parserVersion === PARSER_VERSION &&
@@ -336,7 +341,10 @@ export const projectMemoryAiProcedures = {
         )
         .orderBy(desc(sourceDocumentExtractions.version))
         .limit(1);
-      return rows[0] ?? null;
+      const extraction = rows[0];
+      return extraction && (isInvalidPdfStructure(extraction.errorCode) || isInvalidPdfStructure(extraction.errorMessage))
+        ? { ...extraction, errorCode: INVALID_PDF_CODE, errorMessage: INVALID_PDF_MESSAGE }
+        : extraction ?? null;
     }),
 
   confirmParse: protectedQuery

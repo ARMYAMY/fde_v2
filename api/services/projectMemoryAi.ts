@@ -29,6 +29,8 @@ import {
   type ProjectAiCandidate,
 } from "@contracts/projectMemoryAi";
 import { env } from "../lib/env";
+import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure } from "@contracts/documentParsing";
+import { NonRetryableJobError } from "./backgroundJobs";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import type { AppTransaction } from "../queries/connection";
 import { projectFileRoot } from "../routes/projectFiles";
@@ -41,9 +43,13 @@ import {
   PROJECT_REQUIREMENT_ORGANIZATION_RULES,
   pendingRequirementContext,
 } from "./projectAiPrompt";
+import {
+  PROJECT_SUMMARY_PROMPT_VERSION,
+  projectSummaryMessages,
+} from "./projectSummaryPrompt";
 
 export { PROJECT_AI_PROMPT_VERSION };
-export const PROJECT_SUMMARY_PROMPT_VERSION = "project-memory-summary-v1";
+export { PROJECT_SUMMARY_PROMPT_VERSION };
 export { PARSER_VERSION };
 
 const canonical = (value: unknown): string => {
@@ -326,21 +332,22 @@ export async function handleDocumentParseJob(
       characterCount: parsed.text.length,
     };
   } catch (error) {
+    const invalidPdf = isInvalidPdfStructure(error);
     await database()
       .update(sourceDocumentExtractions)
       .set({
         status: "failed",
-        errorCode: String(error instanceof Error ? error.message : error).slice(
+        errorCode: invalidPdf ? INVALID_PDF_CODE : String(error instanceof Error ? error.message : error).slice(
           0,
           100
         ),
-        errorMessage: String(
+        errorMessage: invalidPdf ? INVALID_PDF_MESSAGE : String(
           error instanceof Error ? error.message : error
         ).slice(0, 1000),
         updatedAt: new Date(),
       })
       .where(eq(sourceDocumentExtractions.id, extractionId));
-    throw error;
+    throw invalidPdf ? new NonRetryableJobError(INVALID_PDF_MESSAGE) : error;
   }
 }
 
@@ -368,6 +375,14 @@ export async function handleProjectOrganizeJob(
   if (sources.length !== run.sourceScopeJson.length)
     throw new Error("部分项目资料不存在或不属于当前项目");
 
+  const failParsing = async (error: unknown) => {
+    await database().update(projectAiRuns).set({
+      status: "failed",
+      errorMessage: String(error instanceof Error ? error.message : error).slice(0, 2000),
+      completedAt: new Date(), updatedAt: new Date(),
+    }).where(and(eq(projectAiRuns.id, run.id), sql`${projectAiRuns.status} <> 'done'`));
+  };
+
   await database()
     .update(projectAiRuns)
     .set({
@@ -387,6 +402,14 @@ export async function handleProjectOrganizeJob(
       .limit(1)
       .then(rows => rows[0]);
     let extraction = latest;
+    if (extraction?.status === "failed" &&
+        extraction.parserVersion === PARSER_VERSION &&
+        extraction.fileSha256 === (source.fileSha256 ?? null) &&
+        (isInvalidPdfStructure(extraction.errorCode) || isInvalidPdfStructure(extraction.errorMessage))) {
+      const error = new NonRetryableJobError(INVALID_PDF_MESSAGE);
+      await failParsing(error);
+      throw error;
+    }
     const reusable =
       extraction &&
       extraction.parserVersion === PARSER_VERSION &&
@@ -405,7 +428,8 @@ export async function handleProjectOrganizeJob(
         })
         .returning()
         .then(rows => rows[0]);
-      await handleDocumentParseJob(
+      try {
+        await handleDocumentParseJob(
         { extractionId: extraction.id },
         (value, step) =>
           progress(
@@ -415,7 +439,11 @@ export async function handleProjectOrganizeJob(
             ),
             `解析资料 ${index + 1}/${sources.length}：${step}`
           )
-      );
+        );
+      } catch (error) {
+        await failParsing(error);
+        throw error;
+      }
       extraction = await database()
         .select()
         .from(sourceDocumentExtractions)
@@ -1769,82 +1797,137 @@ export async function handleSummaryJob(
 ) {
   const projectId = Number(payload.projectId);
   const memoryRevision = Number(payload.memoryRevision);
-  const [project] = await database()
-    .select()
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .limit(1);
-  if (!project) throw new Error("项目不存在");
-  await database()
-    .insert(projectSummaries)
-    .values({
-      projectId,
-      memoryRevision,
-      status: "pending",
-      model: LLM_CONFIG.model,
-      promptVersion: PROJECT_SUMMARY_PROMPT_VERSION,
-    })
-    .onConflictDoNothing();
+  if (
+    !Number.isSafeInteger(projectId) ||
+    projectId <= 0 ||
+    !Number.isSafeInteger(memoryRevision) ||
+    memoryRevision < 0
+  )
+    throw new Error("无效的项目ID或摘要修订号");
+
+  const leaseLost = new Error("摘要任务执行权已失效");
+  if (!(await progress(5, "核对摘要任务"))) throw leaseLost;
+
+  // Read the revision and all facts in one SQLite snapshot. An old queued job
+  // must not read today's facts and label them with yesterday's revision.
+  const snapshot = database().transaction(tx => {
+    const project = tx
+      .select()
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .get();
+    if (!project) throw new Error("项目不存在");
+    const existing = tx
+      .select()
+      .from(projectSummaries)
+      .where(
+        and(
+          eq(projectSummaries.projectId, projectId),
+          eq(projectSummaries.memoryRevision, memoryRevision)
+        )
+      )
+      .get();
+    if (existing?.status === "done") return { kind: "completed" as const };
+    if (project.memoryRevision !== memoryRevision)
+      return { kind: "stale_revision" as const };
+    const reqs = tx
+      .select()
+      .from(requirements)
+      .where(
+        and(
+          eq(requirements.projectId, projectId),
+          inArray(requirements.status, [
+            "confirmed",
+            "in_progress",
+            "delivered",
+          ])
+        )
+      )
+      .all();
+    const decs = tx
+      .select()
+      .from(decisions)
+      .where(
+        and(
+          eq(decisions.projectId, projectId),
+          eq(decisions.status, "confirmed")
+        )
+      )
+      .all();
+    const tasks = tx
+      .select()
+      .from(projectPlanItems)
+      .where(
+        and(
+          eq(projectPlanItems.projectId, projectId),
+          eq(projectPlanItems.itemType, "task")
+        )
+      )
+      .all();
+    const risks = tx
+      .select()
+      .from(projectRisks)
+      .where(
+        and(
+          eq(projectRisks.projectId, projectId),
+          inArray(projectRisks.status, ["open", "mitigating"])
+        )
+      )
+      .all();
+    const stakeholders = tx
+      .select()
+      .from(projectStakeholders)
+      .where(
+        and(
+          eq(projectStakeholders.projectId, projectId),
+          sql`${projectStakeholders.archivedAt} IS NULL`
+        )
+      )
+      .all();
+    const progressUpdates = tx
+      .select()
+      .from(projectProgressUpdates)
+      .where(eq(projectProgressUpdates.projectId, projectId))
+      .orderBy(desc(projectProgressUpdates.occurredAt))
+      .limit(20)
+      .all();
+    tx.insert(projectSummaries)
+      .values({
+        projectId,
+        memoryRevision,
+        status: "pending",
+        model: LLM_CONFIG.model,
+        promptVersion: PROJECT_SUMMARY_PROMPT_VERSION,
+      })
+      .onConflictDoUpdate({
+        target: [projectSummaries.projectId, projectSummaries.memoryRevision],
+        set: {
+          status: "pending",
+          model: LLM_CONFIG.model,
+          promptVersion: PROJECT_SUMMARY_PROMPT_VERSION,
+          errorMessage: null,
+          completedAt: null,
+        },
+      })
+      .run();
+    return {
+      kind: "ready" as const,
+      project,
+      reqs,
+      decs,
+      tasks,
+      risks,
+      stakeholders,
+      progressUpdates,
+    };
+  });
+  if (snapshot.kind !== "ready")
+    return { projectId, memoryRevision, skipped: snapshot.kind };
+  const { project, reqs, decs, tasks, risks, stakeholders, progressUpdates } =
+    snapshot;
   try {
-    await progress(20, "读取已确认项目事实");
-    const [reqs, decs, tasks, risks, stakeholders, progressUpdates] =
-      await Promise.all([
-        database()
-          .select()
-          .from(requirements)
-          .where(
-            and(
-              eq(requirements.projectId, projectId),
-              inArray(requirements.status, [
-                "confirmed",
-                "in_progress",
-                "delivered",
-              ])
-            )
-          ),
-        database()
-          .select()
-          .from(decisions)
-          .where(
-            and(
-              eq(decisions.projectId, projectId),
-              eq(decisions.status, "confirmed")
-            )
-          ),
-        database()
-          .select()
-          .from(projectPlanItems)
-          .where(
-            and(
-              eq(projectPlanItems.projectId, projectId),
-              eq(projectPlanItems.itemType, "task")
-            )
-          ),
-        database()
-          .select()
-          .from(projectRisks)
-          .where(
-            and(
-              eq(projectRisks.projectId, projectId),
-              inArray(projectRisks.status, ["open", "mitigating"])
-            )
-          ),
-        database()
-          .select()
-          .from(projectStakeholders)
-          .where(
-            and(
-              eq(projectStakeholders.projectId, projectId),
-              sql`${projectStakeholders.archivedAt} IS NULL`
-            )
-          ),
-        database()
-          .select()
-          .from(projectProgressUpdates)
-          .where(eq(projectProgressUpdates.projectId, projectId))
-          .orderBy(desc(projectProgressUpdates.occurredAt))
-          .limit(20),
-      ]);
+    if (!(await progress(20, "读取已确认项目事实")))
+      throw leaseLost;
     const facts = {
       background: project.background ?? "",
       objective: project.objective ?? "",
@@ -1858,20 +1941,15 @@ export async function handleSummaryJob(
       progressUpdates,
     };
     const summary = await chatJson(
-      [
-        {
-          role: "system",
-          content:
-            "只根据给定的人工确认项目事实生成结构化项目摘要。不得补充不存在的信息。",
-        },
-        { role: "user", content: JSON.stringify(facts) },
-      ],
+      projectSummaryMessages(facts),
       ProjectSummarySchema,
       { temperature: 0.1, maxTokens: 4000 }
     );
-    await progress(85, "保存摘要版本");
+    if (!(await progress(85, "保存摘要版本")))
+      throw leaseLost;
     database().transaction(tx => {
-      tx.update(projectSummaries)
+      const saved = tx
+        .update(projectSummaries)
         .set({
           status: "done",
           summaryJson: summary,
@@ -1892,10 +1970,13 @@ export async function handleSummaryJob(
         .where(
           and(
             eq(projectSummaries.projectId, projectId),
-            eq(projectSummaries.memoryRevision, memoryRevision)
+            eq(projectSummaries.memoryRevision, memoryRevision),
+            sql`${projectSummaries.status} <> 'done'`
           )
         )
         .run();
+      // A retried or late worker cannot replace a successfully saved version.
+      if (saved.changes !== 1) return;
       if (project.memoryRevision === memoryRevision)
         tx.update(projects)
           .set({
@@ -1921,6 +2002,15 @@ export async function handleSummaryJob(
     });
     return { projectId, memoryRevision };
   } catch (error) {
+    // A replacement worker owns this version now. Do not mark its pending
+    // result failed merely because this older execution lost its lease.
+    if (error === leaseLost) throw error;
+    try {
+      if (!(await progress(90, "记录摘要失败"))) throw leaseLost;
+    } catch {
+      // A late provider error must not mark another execution's work failed.
+      throw error;
+    }
     await database()
       .update(projectSummaries)
       .set({
@@ -1933,7 +2023,8 @@ export async function handleSummaryJob(
       .where(
         and(
           eq(projectSummaries.projectId, projectId),
-          eq(projectSummaries.memoryRevision, memoryRevision)
+          eq(projectSummaries.memoryRevision, memoryRevision),
+          sql`${projectSummaries.status} <> 'done'`
         )
       );
     throw error;

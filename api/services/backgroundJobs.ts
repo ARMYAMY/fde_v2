@@ -7,6 +7,9 @@ import { claimOrYieldOnBusy } from "./sqliteContention";
 
 export const JOB_LOCK_TIMEOUT_MS = 10 * 60_000;
 
+/** A deterministic input failure needs new input, rather than automatic retries. */
+export class NonRetryableJobError extends Error {}
+
 export async function enqueueBackgroundJob(input: {
   jobType: string;
   businessKey: string;
@@ -132,7 +135,7 @@ export async function failJob(jobId: number, runToken: string, error: unknown) {
     )
     .limit(1);
   if (!current[0]) return false;
-  const exhausted = current[0].attempts >= current[0].maxAttempts;
+  const exhausted = error instanceof NonRetryableJobError || current[0].attempts >= current[0].maxAttempts;
   const now = new Date();
   const result = await getDb()
     .update(backgroundJobs)

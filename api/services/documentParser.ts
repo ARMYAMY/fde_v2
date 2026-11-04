@@ -146,6 +146,9 @@ async function parsePdf(filePath: string): Promise<ParsedDocument> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const task = pdfjs.getDocument({
     data: new Uint8Array(await readFile(filePath)),
+    // The child stdout carries one JSON response; PDF.js diagnostics must not
+    // corrupt that protocol when a malformed document is rejected.
+    verbosity: 0,
     useSystemFonts: true,
   });
   const pdf = await task.promise;

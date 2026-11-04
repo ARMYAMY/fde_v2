@@ -9,6 +9,7 @@ import {
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { isInvalidPdfStructure } from "@contracts/documentParsing";
 
 const statusLabel: Record<string, string> = {
   pending: "等待解析",
@@ -54,6 +55,7 @@ export function SourceAiControls({
   const analyze = trpc.projectMemory.requestAiAnalysis.useMutation();
   if (!canView || !parseEnabled) return null;
   const extraction = status.data;
+  const invalidPdf = isInvalidPdfStructure(extraction?.errorCode);
   const ready =
     extraction?.status === "ready" || extraction?.status === "confirmed";
   return (
@@ -65,7 +67,7 @@ export function SourceAiControls({
         </span>
         {extraction && (
           <Badge variant="secondary">
-            {statusLabel[extraction.status] ?? extraction.status}
+            {invalidPdf ? "需要更换文件" : statusLabel[extraction.status] ?? extraction.status}
           </Badge>
         )}
         {extraction?.confidence != null && (
@@ -102,7 +104,7 @@ export function SourceAiControls({
             解析正文
           </Button>
         )}
-        {canManage && extraction?.status === "failed" && (
+        {canManage && extraction?.status === "failed" && !invalidPdf && (
           <Button
             size="sm"
             variant="outline"

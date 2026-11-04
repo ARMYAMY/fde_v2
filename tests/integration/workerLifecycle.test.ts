@@ -31,6 +31,18 @@ async function seed(maxAttempts=2) {
 const rows=()=>({job:db.select().from(schema.backgroundJobs).get()!,event:db.select().from(schema.domainOutbox).get()!});
 
 describe("durable queue lifecycle and Worker dispatch",()=>{
+  it("stops deterministic input failures immediately, preserving failed history and token fencing",async()=>{
+    await seed(5);
+    expect(await worker.processJobBatch({fixture:async()=>{throw new jobs.NonRetryableJobError("Replace the invalid file");}})).toEqual({processed:0,failed:1});
+    expect(rows().job).toMatchObject({status:"failed",attempts:1,maxAttempts:5,lastError:"Replace the invalid file",completedAt:new Date()});
+    vi.advanceTimersByTime(60_000);
+    expect(await worker.processJobBatch({fixture:async()=>({unexpected:true})})).toEqual({processed:0,failed:0});
+    expect(await jobs.retryFailedJob(rows().job.id)).toBe(true);
+    const next=(await jobs.claimNextJob(["fixture"]))!;
+    expect(await jobs.failJob(next.id,"old-token",new jobs.NonRetryableJobError("late"))).toBe(false);
+    expect(rows().job.status).toBe("running");
+    expect(await jobs.completeJob(next.id,next.runToken,{fixed:true})).toBe(true);
+  });
   it("supports default scheduling without consuming unknown work and dispatches configured outbox handlers",async()=>{
     await seed();
     const idle=worker.startWorkspaceWorker();
