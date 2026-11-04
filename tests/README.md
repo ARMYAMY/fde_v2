@@ -6,7 +6,7 @@
 
 1. `tsconfig.tests.json`：服务端与新增测试的类型检查。
 2. `vitest.foundation.config.ts`：测试环境守卫，以及真实Hono/tRPC、身份上下文、JWT、SQLite和业务事务的集成检查。
-3. `vitest.ci.config.ts`将原有回归和新增用例合并运行，生成API与契约代码的V8覆盖率。保留旧`test`入口；统计明确排除启动器、独立解析Worker和手工smoke脚本，不能称为整个应用的覆盖率。
+3. `vitest.ci.config.ts`将原有回归和新增用例合并运行，生成API与契约代码的V8覆盖率。保留旧`test`入口；统计明确排除启动器、独立解析Worker和手工smoke脚本，不包含前端及浏览器运行过程，不能称为整个应用的覆盖率。`tests/coverage-baseline.json`固定整体基线和八个关键文件的最低值；关键文件缺失或指标下降会失败。账号生命周期分支当前门槛仍低于90%，不是最终目标。
 4. `tests/integration/migrations.test.ts`：九个项目Expand迁移在虚构历史数据库上执行两次，检查业务记录、账号状态、事件幂等、完整性及外键。用正式备份工具备份运行中的WAL数据库，恢复到新路径后验证一致性，并检查拒绝覆盖已有备份。
 5. `playwright.config.ts`：在容器内构建真实前端，使用真实Hono/tRPC和独立SQLite启动仅监听回环地址的测试服务，再执行浏览器用例。原型入口必须不存在。浏览器重试次数为0。
 

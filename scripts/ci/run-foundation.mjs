@@ -19,7 +19,16 @@ process.on("exit",()=>{
       const data=fs.readFileSync(fd),after=fs.fstatSync(fd);
       if(data.length!==before.size || after.size!==before.size || after.ino!==before.ino || after.mtimeMs!==before.mtimeMs)throw Error("Report changed while reading");
       JSON.parse(data.toString("utf8"));
-      console.log(`FDE_REPORT ${name} ${data.toString("base64")}`);
+      const frame=Buffer.from(`FDE_REPORT ${name} ${data.toString("base64")}\n`);
+      let written=0;
+      const deadline=Date.now()+10_000;
+      while(written<frame.length) {
+        try {written+=fs.writeSync(1,frame,written,frame.length-written);}
+        catch(error) {
+          if(error.code!=="EAGAIN" || Date.now()>deadline)throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+        }
+      }
     } catch {
       console.error(`REPORT_EXPORT_FAILED ${name}`);process.exitCode=1;
     } finally {if(fd!==undefined)fs.closeSync(fd);}
