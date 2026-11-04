@@ -96,6 +96,8 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@vitest/coverage-v8": "4.1.11",
     "@eslint/js": "^9.39.1",
     "@hono/vite-dev-server": "^0.19.0",
     "@types/better-sqlite3": "^7.6.13",

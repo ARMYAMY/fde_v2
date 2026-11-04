@@ -1,0 +1,6 @@
+FROM node:24-bookworm@sha256:e7add2a490bb17d97b485b8641bd88455fff7839ade0f5eba493c3508124d413
+RUN npm install --global pnpm@9.15.9 --ignore-scripts
+WORKDIR /dependencies
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --lockfile-only --ignore-scripts
+RUN printf '\nFDE_LOCK_BEGIN\n' && cat pnpm-lock.yaml && printf '\nFDE_LOCK_END\n'
