@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,describe,it,expect,vi} from "vitest";
 import {z} from "zod";
-import {chatJson} from "./llm";
+import {chatJson,chatText} from "./llm";
 const messages=[{role:"user" as const,content:"Synthetic facts only"}];
 const schema=z.object({value:z.string()});
 const valid=JSON.stringify({choices:[{message:{content:JSON.stringify({value:"fixture"})}}]});
@@ -49,5 +49,14 @@ describe("LLM outage and response-stream boundaries",()=>{
   it("rejects an empty provider completion without persisting an empty success",async()=>{
     const fetch=vi.fn(async()=>new Response(JSON.stringify({choices:[]})));vi.stubGlobal("fetch",fetch);
     await expect(chatJson(messages,schema,{maxAttempts:2})).rejects.toThrow();expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it("rejects malformed provider envelopes without exposing their raw response text",async()=>{
+    vi.stubGlobal("fetch",vi.fn(async()=>new Response("private synthetic provider body is not JSON")));
+    const error=await chatJson(messages,schema,{maxAttempts:1}).catch(error=>error);
+    expect(String(error)).toContain("无效JSON响应");expect(String(error)).not.toContain("private synthetic provider body");
+  });
+  it("preserves plain-text AI callers that share the same transport",async()=>{
+    vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify({choices:[{message:{content:"Synthetic plain text result"}}]}))));
+    await expect(chatText(messages)).resolves.toBe("Synthetic plain text result");
   });
 });

@@ -56,15 +56,16 @@ async function inspectRestored(database:string,files:string,workspace:string){
   const child=fork(actorBinary,[JSON.stringify({operation:"restore_read"})],{cwd:workspace,env,execArgv:[],stdio:["ignore","ignore","pipe","ipc"]});
   let stderr="";child.stderr!.on("data",data=>{stderr=(stderr+String(data)).slice(-4000);});
   try{return await new Promise<Record<string,unknown>>((resolve,reject)=>{
+    let completed=false;
     const timer=setTimeout(()=>reject(Error("Restored HTTP actor timed out: "+stderr)),20_000);
     child.on("message",(message:unknown)=>{
       const m=message as {kind:string;value:{ok:boolean;value:Record<string,unknown>;message?:string}};
       if(m.kind==="ready")child.send("go");
-      if(m.kind==="result"){clearTimeout(timer);if(m.value.ok)resolve(m.value.value);else reject(Error(m.value.message));}
+      if(m.kind==="result"){completed=true;clearTimeout(timer);if(m.value.ok)resolve(m.value.value);else reject(Error(m.value.message));}
     });
     child.once("error",e=>{clearTimeout(timer);reject(e);});
-    child.once("exit",code=>{clearTimeout(timer);if(code!==0)reject(Error("Restored HTTP actor exited: "+stderr));});
-  });}finally{if(child.exitCode===null){const exited=new Promise(resolve=>child.once("exit",resolve));child.kill("SIGKILL");await exited;}}
+    child.once("exit",code=>{clearTimeout(timer);if(!completed||code!==0)reject(Error("Restored HTTP actor exited: "+stderr));});
+  });}finally{if(child.pid&&child.exitCode===null&&child.signalCode===null){const exited=new Promise(resolve=>child.once("exit",resolve));child.kill("SIGKILL");await exited;}}
 }
 function damagedCopy(f:ReturnType<typeof fixture>,name:string,omit?:string){
   const p=path.join(f.directory,name);fs.mkdirSync(p);fs.mkdirSync(path.join(p,"files"));
@@ -111,5 +112,10 @@ describe("SQLite and immutable project-file joint recovery",()=>{
   });
   it("refuses to finish a bundle when a referenced immutable source no longer matches its hash",()=>{
     const f=fixture();fs.writeFileSync(path.join(f.files,f.current.key),"unexpected modification");expect(()=>f.backup()).toThrow(/hash|size/);expect(fs.existsSync(path.join(f.bundle,"manifest.json"))).toBe(false);
+  });
+  it.each(["../escape.png","/etc/passwd","2/other-project.png"])("rejects an unsafe database storage key before copying any referenced bytes",key=>{
+    const f=fixture();f.sqlite.prepare("UPDATE source_documents SET storage_key=? WHERE id=1").run(key);
+    expect(()=>f.backup()).toThrow("Unsafe or cross-project storage key");
+    expect(fs.existsSync(path.join(f.bundle,"manifest.json"))).toBe(false);
   });
 });
