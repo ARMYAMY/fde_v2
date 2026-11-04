@@ -3,12 +3,13 @@ name: Isolated test foundation
 on:
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: foundation-${{ github.event.pull_request.number }}
+  group: foundation-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -50,4 +51,37 @@ jobs:
           name: isolated-test-reports
           path: ${{ runner.temp }}/fde-test-reports/*.json
           if-no-files-found: ignore
+          retention-days: 7
+      - name: Build an exact-commit production release after checks
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_output="${RUNNER_TEMP}/fde-release-${GITHUB_RUN_ID}"
+          mkdir "$release_output"
+          docker run --init --network none --read-only \
+            --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
+            --mount "type=bind,src=${RUNNER_TEMP}/fde-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT},dst=/source,readonly" \
+            --mount "type=bind,src=${release_output},dst=/release-output" \
+            --env FDE_RELEASE_COMMIT="$GITHUB_SHA" \
+            --env FDE_SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')" \
+            --workdir /scratch fde-test-tools timeout --kill-after=10s 300s bash -c '
+              set -euo pipefail
+              mkdir /scratch/workspace /scratch/home /scratch/tmp
+              cp -a --no-preserve=ownership /source/. /scratch/workspace/
+              cp -a --no-preserve=ownership /dependencies/node_modules /scratch/workspace/node_modules
+              cd /scratch/workspace
+              env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+                FDE_RELEASE_COMMIT="$FDE_RELEASE_COMMIT" FDE_SOURCE_TREE="$FDE_SOURCE_TREE" \
+                node scripts/ci/build-release.mjs
+            '
+      - name: Retain verified production release
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: production-release-${{ github.sha }}
+          path: ${{ runner.temp }}/fde-release-${{ github.run_id }}/*
+          if-no-files-found: error
           retention-days: 7
