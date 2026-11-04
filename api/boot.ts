@@ -1,38 +1,9 @@
-import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
-import type { HttpBindings } from "@hono/node-server";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import { appRouter } from "./router";
-import { createContext } from "./context";
 import { assertRuntimeEnv, env } from "./lib/env";
-import { projectFiles } from "./routes/projectFiles";
+import { createApp } from "./app";
 
 assertRuntimeEnv();
 
-const app = new Hono<{ Bindings: HttpBindings }>();
-
-app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
-
-// tRPC handler — handles both /api/trpc (batch) and /api/trpc/* (individual queries)
-// Using app.all (not app.use) for explicit route matching
-const trpcHandler = async (c: any) => {
-  return fetchRequestHandler({
-    endpoint: "/api/trpc",
-    req: c.req.raw,
-    router: appRouter,
-    createContext,
-  });
-};
-
-// Match both /api/trpc and /api/trpc/xxx paths
-app.all("/api/trpc", trpcHandler);
-app.all("/api/trpc/*", trpcHandler);
-
-// File bytes use two narrow authenticated routes; all business metadata stays in tRPC.
-app.route("/api/project-files", projectFiles);
-
-// 404 fallback for unmatched /api/* paths
-app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
+const app = createApp();
 
 export default app;
 

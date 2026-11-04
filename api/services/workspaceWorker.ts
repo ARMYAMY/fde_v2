@@ -83,8 +83,14 @@ export function startWorkspaceWorker(input?: {
     if (busy) return;
     busy = true;
     try {
+      // A lease may still be fresh at startup. Keep recovering on later ticks
+      // so an orphaned task does not require another service restart.
+      await recoverWorkspaceWork();
       await processOutboxBatch(outboxHandlers);
       await processJobBatch(jobHandlers);
+    } catch {
+      // Do not dump SQL parameters or task payloads into process logs.
+      console.error("[WorkspaceWorker] poll failed; pending work will be retried on the next tick");
     } finally {
       busy = false;
     }

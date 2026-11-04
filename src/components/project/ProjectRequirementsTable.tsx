@@ -317,7 +317,7 @@ export function ProjectRequirementsTable(props: Props) {
                       </TableCell>
                       <TableCell>
                         {item.ownerName || (
-                          <span className="text-slate-400">未指定</span>
+                          <span className="text-amber-700">待分配</span>
                         )}
                       </TableCell>
                       <TableCell>
@@ -636,8 +636,10 @@ export function ProjectRequirementsTable(props: Props) {
       </Sheet>
 
       <Sheet
-        open={!!selectedId}
-        onOpenChange={open => !open && setSelectedId(null)}
+        open={!!selectedId && !arrangeOpen}
+        onOpenChange={open => {
+          if (!open && !arrangeOpen) setSelectedId(null);
+        }}
       >
         <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
           {selected && (
@@ -880,6 +882,7 @@ export function ProjectRequirementsTable(props: Props) {
                   <select
                     className="mt-1 h-10 w-full rounded-md border bg-white px-3"
                     value={arrange.requirementOwnerUserId}
+                    aria-label="需求负责人"
                     onChange={event =>
                       setArrange(v => ({
                         ...v,
@@ -900,6 +903,7 @@ export function ProjectRequirementsTable(props: Props) {
                   <select
                     className="mt-1 h-10 w-full rounded-md border bg-white px-3"
                     value={arrange.ownerUserId}
+                    aria-label="执行负责人"
                     onChange={event =>
                       setArrange(v => ({
                         ...v,
@@ -962,6 +966,7 @@ export function ProjectRequirementsTable(props: Props) {
                       <select
                         className="mt-1 h-10 w-full rounded-md border bg-white px-3"
                         value={arrange.phaseId}
+                        aria-label="所属阶段"
                         onChange={event =>
                           setArrange(v => ({
                             ...v,

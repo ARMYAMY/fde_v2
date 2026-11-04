@@ -1,0 +1,6 @@
+FROM node:24-bookworm@sha256:e7add2a490bb17d97b485b8641bd88455fff7839ade0f5eba493c3508124d413
+RUN npm install --global pnpm@9.15.9 --ignore-scripts
+WORKDIR /dependencies
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --lockfile-only --ignore-scripts
+RUN python3 -c 'import time,hashlib; data=open("pnpm-lock.yaml").read(); print("FDE_LOCK_BEGIN",flush=True); lines=data.splitlines(); [(print("\n".join(lines[i:i+60]),flush=True),time.sleep(0.2)) for i in range(0,len(lines),60)]; print("FDE_LOCK_END",flush=True); print("FDE_LOCK_SHA256 "+hashlib.sha256(data.encode()).hexdigest(),flush=True)'

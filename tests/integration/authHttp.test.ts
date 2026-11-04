@@ -1,0 +1,214 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
+import superjson from "superjson";
+import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
+import { eq } from "drizzle-orm";
+import * as schema from "@db/schema";
+import type { AppRouter } from "../../api/router";
+import { createApp } from "../../api/app";
+import { getDb, getSqliteClient } from "../../api/queries/connection";
+import { hashPassword } from "../../api/services/passwords";
+
+// No mocked context, account service, JWT, database, or business API.
+// Requests go through Hono + tRPC HTTP serialization + createContext.
+// This in-process HTTP-adapter test is not a TCP or browser E2E test.
+const app=createApp(), db=getDb(), sqlite=getSqliteClient();
+const password="test-fixture-password-123";
+function api(token?:string) {
+  return createTRPCProxyClient<AppRouter>({links:[httpBatchLink({
+    url:"http://fixture.invalid/api/trpc",transformer:superjson,
+    headers:token?{Authorization:`Bearer ${token}`}:{},
+    fetch:async (input,init)=>app.fetch(new Request(String(input),init)),
+  })]});
+}
+function addUser(username:string,role="user",status="approved") {
+  return db.insert(schema.users).values({username,role,status,passwordHash:hashPassword(password)}).returning().get();
+}
+async function login(username:string) { return (await api().auth.login.mutate({username,password})).token; }
+
+beforeAll(async()=>{
+  // The runner must provide a new, owned database for this invocation.
+  if(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length)
+    throw Error("Refusing to reuse a populated test database");
+  const empty=await generateSQLiteDrizzleJson({});
+  const current=await generateSQLiteDrizzleJson(schema);
+  for(const sql of await generateSQLiteMigration(empty,current))sqlite.exec(sql);
+},30_000);
+beforeEach(()=>sqlite.exec("SAVEPOINT auth_http"));
+afterEach(()=>sqlite.exec("ROLLBACK TO auth_http; RELEASE auth_http"));
+afterAll(()=>sqlite.close());
+
+describe("real HTTP identity and token lifecycle",()=>{
+  it.each([
+    ["approve","pending","approved"],["approve","approved",null],["approve","rejected","approved"],["approve","disabled",null],
+    ["reject","pending","rejected"],["reject","approved",null],["reject","rejected",null],["reject","disabled",null],
+    ["disable","pending",null],["disable","approved","disabled"],["disable","rejected",null],["disable","disabled",null],
+    ["enable","pending",null],["enable","approved",null],["enable","rejected",null],["enable","disabled","approved"],
+  ] as const)("applies %s to %s only when the business matrix allows it",async(action,status,next)=>{
+    addUser("matrix-admin","admin");const target=addUser("matrix-target","user",status);
+    const admin=api(await login("matrix-admin"));
+    const request=admin.userAdmin[action].mutate({id:target.id});
+    if(next)await expect(request).resolves.toMatchObject({success:true,status:next});
+    else await expect(request).rejects.toMatchObject({data:{code:"BAD_REQUEST"}});
+    expect(db.select().from(schema.users).where(eq(schema.users.id,target.id)).get()).toMatchObject({status:next ?? status,tokenVersion:next?1:0});
+    const audits=db.select().from(schema.auditLogs).all();
+    expect(audits).toHaveLength(next?1:0);
+    expect(JSON.stringify(audits)).not.toContain(target.passwordHash);
+  });
+  it("returns not found for a nonexistent account without writing an audit",async()=>{
+    addUser("missing-target-admin","admin");
+    await expect(api(await login("missing-target-admin")).userAdmin.disable.mutate({id:999999})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+  });
+  it("keeps public ping readable but rejects missing and malformed tokens",async()=>{
+    expect((await api().ping.query()).ok).toBe(true);
+    await expect(api().auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await expect(api("not-a-token").auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+  });
+  it.each(["pending","rejected","disabled"])("blocks login for %s accounts",async(status)=>{
+    addUser("blocked-account","user",status);
+    await expect(login("blocked-account")).rejects.toThrow();
+    expect(db.select().from(schema.loginLogs).get()?.success).toBe(0);
+  });
+  it("revokes a disabled user's token permanently across re-enable",async()=>{
+    addUser("admin","admin");const user=addUser("member");
+    const admin=api(await login("admin")), old=await login("member");
+    expect((await api(old).auth.me.query()).user.id).toBe(user.id);
+    await admin.userAdmin.disable.mutate({id:user.id});
+    await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await admin.userAdmin.enable.mutate({id:user.id});
+    await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    expect((await api(await login("member")).auth.me.query()).user.id).toBe(user.id);
+    expect(db.select().from(schema.users).where(eq(schema.users.id,user.id)).get()?.tokenVersion).toBe(2);
+  });
+  it("revokes old sessions after role changes, admin reset, and own password change",async()=>{
+    addUser("admin","admin");const user=addUser("member");
+    const admin=api(await login("admin"));let old=await login("member");
+    await admin.userAdmin.setRole.mutate({id:user.id,role:"admin"});
+    await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    old=await login("member");
+    await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"reset-fixture-password"});
+    await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    const changed=await api().auth.login.mutate({username:"member",password:"reset-fixture-password"});
+    await api(changed.token).auth.changePassword.mutate({oldPassword:"reset-fixture-password",newPassword:"changed-fixture-password"});
+    await expect(api(changed.token).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+  });
+  it("refuses admin-only operations from an approved ordinary member",async()=>{
+    const user=addUser("member");const member=api(await login("member"));
+    await expect(member.userAdmin.disable.mutate({id:user.id})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    expect(db.select().from(schema.users).where(eq(schema.users.id,user.id)).get()?.status).toBe("approved");
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+  });
+  it("prevents the only admin from disabling or demoting itself without adding an audit",async()=>{
+    const user=addUser("admin","admin");const admin=api(await login("admin"));
+    await expect(admin.userAdmin.disable.mutate({id:user.id})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    await expect(admin.userAdmin.setRole.mutate({id:user.id,role:"user"})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+    expect(db.select().from(schema.users).get()).toMatchObject({status:"approved",role:"admin",tokenVersion:0});
+    expect(sqlite.pragma("quick_check",{simple:true})).toBe("ok");
+    expect(sqlite.pragma("foreign_key_check")).toHaveLength(0);
+  });
+  it("keeps upload unauthenticated checks and unknown API routes on their real HTTP boundaries",async()=>{
+    expect((await app.request("/api/project-files/upload",{method:"POST"})).status).toBe(401);
+    const missing=await app.request("/api/does-not-exist",{headers:{accept:"text/html"}});
+    expect(missing.status).toBe(404);expect(missing.headers.get("content-type")).toContain("application/json");
+  });
+});
+
+function projectFixture() {
+  const admin=addUser("project-admin","admin");
+  const owner=addUser("project-owner"), member=addUser("project-member"), viewer=addUser("team-viewer");
+  const group=db.insert(schema.customerGroups).values({name:"Synthetic customer",normalizedName:"synthetic-customer"}).returning().get();
+  const project=db.insert(schema.projects).values({code:"FIXTURE-001",name:"Synthetic project",customerGroupId:group.id,ownerUserId:owner.id}).returning().get();
+  for(const user of [owner,member])db.insert(schema.projectMembers).values({projectId:project.id,userId:user.id,role:user.id===owner.id?"owner":"developer",createdBy:admin.id}).run();
+  const source=db.insert(schema.sourceDocuments).values({
+    projectId:project.id,customerGroupId:group.id,sourceType:"meeting",title:"Public fixture title",summary:"Public fixture summary",
+    contentText:"Private fixture body",externalUrl:"https://fixture.invalid/private",storageKey:"fixture-protected-key",originalFileName:"private-fixture.pdf",
+    occurredAt:new Date("2026-11-01T00:00:00Z"),createdBy:member.id,
+  }).returning().get();
+  const input={projectId:project.id,title:"New fixture text",sourceType:"meeting" as const,contentText:"Synthetic new body",occurredAt:new Date("2026-11-02T00:00:00Z"),expectedProjectVersion:0};
+  return {admin,owner,member,viewer,project,source,input};
+}
+
+describe("real HTTP project data boundaries",()=>{
+  it("allows admin, owner and member raw access while ordinary team members only receive summaries",async()=>{
+    const f=projectFixture();
+    for(const user of [f.admin,f.owner,f.member]) {
+      const result=await api(await login(user.username)).projectMemory.listSources.query({projectId:f.project.id});
+      expect(result.canReadRaw).toBe(true);
+      expect(result.items[0].contentText).toBe("Private fixture body");
+    }
+    const viewer=api(await login(f.viewer.username));
+    const result=await viewer.projectMemory.listSources.query({projectId:f.project.id});
+    expect(result.canReadRaw).toBe(false);
+    expect(result.items[0]).toMatchObject({title:"Public fixture title",summary:"Public fixture summary",contentText:null,externalUrl:null,storageKey:null,originalFileName:null});
+    expect(JSON.stringify(result)).not.toContain("Private fixture body");
+    expect(JSON.stringify(result)).not.toContain("fixture-protected-key");
+  });
+  it("denies unrelated users private-project data and protected downloads",async()=>{
+    const f=projectFixture();const token=await login(f.viewer.username);
+    const response=await app.request(`/api/project-files/${f.source.id}/download`,{headers:{Authorization:`Bearer ${token}`}});
+    expect(response.status).toBe(403);
+    db.update(schema.projects).set({accessLevel:"restricted"}).where(eq(schema.projects.id,f.project.id)).run();
+    await expect(api(token).projectMemory.listSources.query({projectId:f.project.id})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    const foreign=db.insert(schema.projects).values({code:"FIXTURE-002",name:"Unrelated private project",customerGroupId:f.project.customerGroupId,ownerUserId:f.admin.id,accessLevel:"restricted"}).returning().get();
+    await expect(api(await login(f.member.username)).projectMemory.listSources.query({projectId:foreign.id})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+  });
+  it("denies ordinary team writes without creating business, audit or outbox records",async()=>{
+    const f=projectFixture();
+    await expect(api(await login(f.viewer.username)).projectMemory.createTextSource.mutate(f.input)).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(0);
+    expect(db.select().from(schema.domainOutbox).all()).toHaveLength(0);
+    expect(db.select().from(schema.projects).get()).toMatchObject({version:0,memoryRevision:0});
+  });
+  it("commits member writes with audit/event/outbox/revision and rejects a stale retry without partial writes",async()=>{
+    const f=projectFixture();const member=api(await login(f.member.username));
+    const created=await member.projectMemory.createTextSource.mutate(f.input);
+    expect(created.projectId).toBe(f.project.id);
+    await expect(member.projectMemory.createTextSource.mutate({...f.input,title:"Stale retry"})).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(2);
+    expect(db.select().from(schema.auditLogs).get()).toMatchObject({actorUserId:f.member.id,entityId:created.id,action:"source.created"});
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(1);
+    expect(db.select().from(schema.domainOutbox).all()).toHaveLength(1);
+    expect(db.select().from(schema.projects).get()).toMatchObject({version:1,memoryRevision:1});
+  });
+  it("rolls back the entire write if the durable outbox cannot be saved",async()=>{
+    const f=projectFixture();
+    // Fault injection in the owned fixture database, not in the application.
+    sqlite.exec("CREATE TRIGGER fixture_outbox_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'fixture outbox failure'); END");
+    await expect(api(await login(f.member.username)).projectMemory.createTextSource.mutate(f.input)).rejects.toMatchObject({data:{code:"INTERNAL_SERVER_ERROR"}});
+    expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(0);
+    expect(db.select().from(schema.domainOutbox).all()).toHaveLength(0);
+    expect(db.select().from(schema.projects).get()).toMatchObject({version:0,memoryRevision:0});
+    expect(sqlite.pragma("quick_check",{simple:true})).toBe("ok");
+    expect(sqlite.pragma("foreign_key_check")).toHaveLength(0);
+  });
+  it("does not expose browser task-result writes through the removed legacy route",async()=>{
+    const user=addUser("fixture-browser");
+    const response=await app.request("/api/trpc/generateTask.updateProgress",{
+      method:"POST",headers:{Authorization:`Bearer ${await login(user.username)}`,"content-type":"application/json"},
+      body:JSON.stringify({json:{id:1,status:"done",resultJson:{forged:true},rawResponse:"forged fixture"}}),
+    });
+    expect(response.status).toBe(404);
+  });
+  it.each(["owner","admin"] as const)("allows only a project %s or admin to confirm a requirement",async(role)=>{
+    const f=projectFixture();
+    const requirement=db.insert(schema.requirements).values({projectId:f.project.id,code:"REQ-FIXTURE-001",title:"Synthetic review",createdBy:f.member.id}).returning().get();
+    const input={requirementId:requirement.id,expectedVersion:0,expectedProjectVersion:0,confirmationNote:"Synthetic human confirmation"};
+    for(const user of [f.member,f.viewer])
+      await expect(api(await login(user.username)).requirement.confirm.mutate(input)).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    expect(db.select().from(schema.requirements).get()?.status).toBe("proposed");
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+    const actor=f[role];
+    await api(await login(actor.username)).requirement.confirm.mutate(input);
+    expect(db.select().from(schema.requirements).get()).toMatchObject({status:"confirmed",version:1,confirmedBy:actor.id});
+    expect(db.select().from(schema.projects).get()).toMatchObject({version:1,memoryRevision:1});
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(1);
+    expect(db.select().from(schema.projectEvents).all()).toHaveLength(1);
+    expect(db.select().from(schema.domainOutbox).all()).toHaveLength(1);
+  });
+});

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { backgroundJobs } from "@db/schema";
 import { getDb } from "../queries/connection";
 import { retryDelayMs } from "./domainOutbox";
+import { claimOrYieldOnBusy } from "./sqliteContention";
 
 export const JOB_LOCK_TIMEOUT_MS = 10 * 60_000;
 
@@ -34,7 +35,7 @@ export async function enqueueBackgroundJob(input: {
 export async function claimNextJob(jobTypes?: string[]) {
   const now = new Date();
   const runToken = randomUUID();
-  return getDb().transaction((tx) => {
+  return claimOrYieldOnBusy(() => getDb().transaction((tx) => {
     const filters = [eq(backgroundJobs.status, "pending"), lte(backgroundJobs.availableAt, now)];
     if (jobTypes?.length) filters.push(inArray(backgroundJobs.jobType, jobTypes));
     const candidate = tx
@@ -66,7 +67,7 @@ export async function claimNextJob(jobTypes?: string[]) {
     return result.changes === 1
       ? { ...candidate, status: "running" as const, runToken, attempts: candidate.attempts + 1 }
       : null;
-  });
+  }));
 }
 
 export async function updateJobProgress(
@@ -159,7 +160,7 @@ export async function failJob(jobId: number, runToken: string, error: unknown) {
 export async function recoverStaleJobs(now = new Date()) {
   const cutoff = new Date(now.getTime() - JOB_LOCK_TIMEOUT_MS);
   const stale = await getDb()
-    .select({ id: backgroundJobs.id, attempts: backgroundJobs.attempts, maxAttempts: backgroundJobs.maxAttempts })
+    .select({ id: backgroundJobs.id, attempts: backgroundJobs.attempts, maxAttempts: backgroundJobs.maxAttempts, runToken: backgroundJobs.runToken })
     .from(backgroundJobs)
     .where(and(eq(backgroundJobs.status, "running"), lt(backgroundJobs.lockedAt, cutoff)));
   let recovered = 0;
@@ -179,7 +180,12 @@ export async function recoverStaleJobs(now = new Date()) {
         completedAt: exhausted ? now : null,
         updatedAt: now,
       })
-      .where(and(eq(backgroundJobs.id, job.id), eq(backgroundJobs.status, "running")))
+      .where(and(
+        eq(backgroundJobs.id, job.id), eq(backgroundJobs.status, "running"),
+        job.runToken === null ? isNull(backgroundJobs.runToken) : eq(backgroundJobs.runToken, job.runToken),
+        eq(backgroundJobs.attempts, job.attempts), eq(backgroundJobs.maxAttempts, job.maxAttempts),
+        lt(backgroundJobs.lockedAt, cutoff),
+      ))
       .run();
     if (result.changes === 1) {
       if (exhausted) failed++;

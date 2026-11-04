@@ -1,0 +1,44 @@
+import fs from "node:fs";
+import path from "node:path";
+import { assertTestEnvironment } from "./environment";
+
+// Validate before importing the app, dotenv, or any database module.
+const safe=assertTestEnvironment(process.env,process.cwd());
+const [{createApp},{serve},{serveStatic},{getDb,getSqliteClient},schema,{hashPassword},kit,{ProjectAiCandidateSchema},{candidateDedupeKey}]=await Promise.all([
+  import("../../api/app"),import("@hono/node-server"),import("@hono/node-server/serve-static"),
+  import("../../api/queries/connection"),import("@db/schema"),import("../../api/services/passwords"),
+  import("drizzle-kit/api"),import("@contracts/projectMemoryAi"),import("../../api/services/projectMemoryAi"),
+]);
+const sqlite=getSqliteClient(),db=getDb();
+if(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length)throw Error("Browser fixture database must be new");
+for(const statement of await kit.generateSQLiteMigration(await kit.generateSQLiteDrizzleJson({}),await kit.generateSQLiteDrizzleJson(schema)))sqlite.exec(statement);
+const passwordHash=hashPassword("fixture-browser-password-123");
+for(const [id,username,role,status] of [
+  [1,"fixture-admin","admin","approved"],[2,"fixture-owner","user","approved"],
+  [3,"fixture-member","user","approved"],[4,"fixture-viewer","user","approved"],
+  [5,"fixture-disabled","user","disabled"],
+] as const)db.insert(schema.users).values({id,username,displayName:username,role,status,passwordHash}).run();
+db.insert(schema.customerGroups).values({id:1,name:"远程测试客户",normalizedName:"browser-fixture"}).run();
+const quote="会议确认：资料中没有的信息保持为空，不推测、不编造。";
+for(const [id,name] of [[1,"远程测试项目"],[2,"AI审核测试项目"]] as const) {
+  db.insert(schema.projects).values({id,code:`BROWSER-00${id}`,name,customerGroupId:1,ownerUserId:2,businessType:"project"}).run();
+  for(const userId of [2,3])db.insert(schema.projectMembers).values({projectId:id,userId,role:userId===2?"owner":"developer",createdBy:1}).run();
+  db.insert(schema.sourceDocuments).values({id,projectId:id,customerGroupId:1,sourceType:"meeting",title:`测试会议资料${id}`,summary:"可以向内部团队展示的摘要",contentText:quote,createdBy:2,occurredAt:new Date("2026-11-01T00:00:00Z")}).run();
+  db.insert(schema.sourceDocumentExtractions).values({sourceDocumentId:id,status:"ready",parserType:"text",parserVersion:"fixture",contentText:quote}).run();
+}
+db.insert(schema.projectPlanItems).values({projectId:1,itemType:"phase",code:"PHASE-001",title:"需求确认阶段",createdBy:2}).run();
+db.insert(schema.requirements).values({projectId:1,code:"REQ-001",title:"待分配测试需求",customerStatement:"Synthetic fixture",createdBy:2}).run();
+db.insert(schema.decisions).values({projectId:1,code:"DEC-001",title:"测试决策草稿",problem:"需要人工核对",createdBy:2}).run();
+db.insert(schema.deliveryVersions).values({projectId:1,versionNo:"V0.1",name:"浏览器交付草稿",scope:"测试手工维护入口",createdBy:2}).run();
+const payload=ProjectAiCandidateSchema.parse({type:"requirement",version:1,sourceDocumentId:2,evidenceQuote:quote,evidenceLocator:{kind:"text",start:0,end:quote.length},title:"AI测试需求建议",customerStatement:quote,businessValue:"减少错误",priority:"high"});
+const run=db.insert(schema.projectAiRuns).values({projectId:2,sourceScopeJson:[2],model:"fixture-no-model-call",promptVersion:"fixture",inputHash:"fixture-input",status:"done",baseMemoryRevision:0,createdBy:2}).returning().get();
+db.insert(schema.projectAiCandidates).values({projectId:2,aiRunId:run.id,candidateType:payload.type,payloadJson:{...payload},sourceDocumentId:2,evidenceQuote:quote,evidenceLocatorJson:{...payload.evidenceLocator},dedupeKey:candidateDedupeKey(2,payload)}).run();
+
+const publicRoot=path.resolve("/scratch/browser-public");
+if(!fs.existsSync(path.join(publicRoot,"index.html")) || fs.existsSync(path.join(publicRoot,"prototype.html")))throw Error("Browser tests require a real frontend build without the prototype entry");
+const app=createApp();
+app.use("*",serveStatic({root:publicRoot}));
+app.notFound(c=>c.req.header("accept")?.includes("text/html")?c.html(fs.readFileSync(path.join(publicRoot,"index.html"),"utf8")):c.json({error:"Not Found"},404));
+const server=serve({fetch:app.fetch,hostname:"127.0.0.1",port:4197});
+console.log(`Browser fixture ready; run=${path.basename(safe.root)}; no external services`);
+process.once("SIGTERM",()=>{server.close(()=>{sqlite.close();process.exit(0);});});
