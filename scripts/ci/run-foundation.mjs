@@ -3,6 +3,29 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 
+// tmpfs disappears when the container exits. Export only two bounded reports
+// through stdout; the host validates the frames after docker run has finished.
+process.on("exit",()=>{
+  for(const name of ["coverage-summary.json","browser-results.json"]) {
+    const filename=path.join("/scratch/reports",name);
+    if(!fs.existsSync(filename))continue;
+    let fd;
+    try {
+      const dir=fs.lstatSync("/scratch/reports");
+      if(!dir.isDirectory() || dir.isSymbolicLink())throw Error("Unsafe report directory");
+      fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+      const before=fs.fstatSync(fd);
+      if(!before.isFile() || before.nlink!==1 || before.size>2*1024*1024)throw Error("Unsafe report file");
+      const data=fs.readFileSync(fd),after=fs.fstatSync(fd);
+      if(data.length!==before.size || after.size!==before.size || after.ino!==before.ino || after.mtimeMs!==before.mtimeMs)throw Error("Report changed while reading");
+      JSON.parse(data.toString("utf8"));
+      console.log(`FDE_REPORT ${name} ${data.toString("base64")}`);
+    } catch {
+      console.error(`REPORT_EXPORT_FAILED ${name}`);process.exitCode=1;
+    } finally {if(fd!==undefined)fs.closeSync(fd);}
+  }
+});
+
 if (process.platform !== "linux" || process.cwd() !== "/scratch/workspace")
   throw new Error("Run only inside the configured hosted offline container");
 function testEnvironment(extra = {}) {
@@ -48,6 +71,7 @@ const env=testEnvironment();
 try {
   check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
   check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env);
+  check("critical coverage baseline",["scripts/ci/coverage-gate.mjs"],env);
 } finally {
   const summary=path.join(env.FDE_TEST_ROOT,"coverage","coverage-summary.json");
   if(fs.existsSync(summary)) {

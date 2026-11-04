@@ -1,0 +1,14 @@
+{
+  "scope": "API and contracts only; startup, parser workers and manual smoke scripts excluded",
+  "global": { "lines": 25, "branches": 23 },
+  "files": {
+    "api/app.ts": { "lines": 100, "branches": 100 },
+    "api/context.ts": { "lines": 90, "branches": 95 },
+    "api/middleware.ts": { "lines": 90, "branches": 80 },
+    "api/services/authToken.ts": { "lines": 90, "branches": 90 },
+    "api/services/passwords.ts": { "lines": 90, "branches": 85 },
+    "api/services/accountLifecycle.ts": { "lines": 90, "branches": 60 },
+    "api/services/projectMemoryAccess.ts": { "lines": 90, "branches": 90 },
+    "api/services/projectPolicy.ts": { "lines": 100, "branches": 100 }
+  }
+}

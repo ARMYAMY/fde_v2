@@ -317,7 +317,7 @@ export function ProjectRequirementsTable(props: Props) {
                       </TableCell>
                       <TableCell>
                         {item.ownerName || (
-                          <span className="text-slate-400">未指定</span>
+                          <span className="text-amber-700">待分配</span>
                         )}
                       </TableCell>
                       <TableCell>

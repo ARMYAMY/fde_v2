@@ -39,6 +39,27 @@ afterEach(()=>sqlite.exec("ROLLBACK TO auth_http; RELEASE auth_http"));
 afterAll(()=>sqlite.close());
 
 describe("real HTTP identity and token lifecycle",()=>{
+  it.each([
+    ["approve","pending","approved"],["approve","approved",null],["approve","rejected","approved"],["approve","disabled",null],
+    ["reject","pending","rejected"],["reject","approved",null],["reject","rejected",null],["reject","disabled",null],
+    ["disable","pending",null],["disable","approved","disabled"],["disable","rejected",null],["disable","disabled",null],
+    ["enable","pending",null],["enable","approved",null],["enable","rejected",null],["enable","disabled","approved"],
+  ] as const)("applies %s to %s only when the business matrix allows it",async(action,status,next)=>{
+    addUser("matrix-admin","admin");const target=addUser("matrix-target","user",status);
+    const admin=api(await login("matrix-admin"));
+    const request=admin.userAdmin[action].mutate({id:target.id});
+    if(next)await expect(request).resolves.toMatchObject({success:true,status:next});
+    else await expect(request).rejects.toMatchObject({data:{code:"BAD_REQUEST"}});
+    expect(db.select().from(schema.users).where(eq(schema.users.id,target.id)).get()).toMatchObject({status:next ?? status,tokenVersion:next?1:0});
+    const audits=db.select().from(schema.auditLogs).all();
+    expect(audits).toHaveLength(next?1:0);
+    expect(JSON.stringify(audits)).not.toContain(target.passwordHash);
+  });
+  it("returns not found for a nonexistent account without writing an audit",async()=>{
+    addUser("missing-target-admin","admin");
+    await expect(api(await login("missing-target-admin")).userAdmin.disable.mutate({id:999999})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+  });
   it("keeps public ping readable but rejects missing and malformed tokens",async()=>{
     expect((await api().ping.query()).ok).toBe(true);
     await expect(api().auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
