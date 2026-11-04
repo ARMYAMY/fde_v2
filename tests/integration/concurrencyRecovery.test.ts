@@ -8,6 +8,8 @@ import { build } from "esbuild";
 import { generateSQLiteDrizzleJson,generateSQLiteMigration } from "drizzle-kit/api";
 import { afterEach,beforeAll,describe,expect,it } from "vitest";
 import * as schema from "@db/schema";
+import {ProjectAiCandidateSchema} from "@contracts/projectMemoryAi";
+import {candidateDedupeKey} from "../../api/services/projectMemoryAi";
 
 const binary=path.join(process.env.FDE_TEST_ROOT!,"actors","actor.mjs");
 let statements:string[];
@@ -115,6 +117,21 @@ describe("separate-process SQLite contention",()=>{
     for(const table of ["audit_logs","project_events","domain_outbox"])expect(f.read(table)).toHaveLength(1);
     expect(f.read("projects")[0]).toMatchObject({version:1,memory_revision:1});
     expect(f.read(procedure==="create_source"?"source_documents":"requirements")).toHaveLength(1);
+  },40_000);
+  it("accepts the same AI candidate once across processes without duplicating facts, evidence or summary jobs",async()=>{
+    const f=fixture(),quote="合成会议原文：缺失信息必须留空。";
+    const source=f.db.insert(schema.sourceDocuments).values({projectId:1,customerGroupId:1,sourceType:"meeting",title:"Synthetic evidence",contentText:quote,occurredAt:new Date(),createdBy:1}).returning().get();
+    f.db.insert(schema.sourceDocumentExtractions).values({sourceDocumentId:source.id,status:"ready",parserType:"text",parserVersion:"fixture",contentText:quote}).run();
+    const run=f.db.insert(schema.projectAiRuns).values({projectId:1,sourceScopeJson:[source.id],model:"fixture-no-model-call",promptVersion:"fixture",inputHash:"fixture",status:"done",createdBy:1}).returning().get();
+    const payload=ProjectAiCandidateSchema.parse({type:"requirement",version:1,sourceDocumentId:source.id,evidenceQuote:quote,evidenceLocator:{kind:"text",start:0,end:quote.length},title:"Concurrent candidate",customerStatement:quote,businessValue:null,priority:"medium"});
+    const candidate=f.db.insert(schema.projectAiCandidates).values({projectId:1,aiRunId:run.id,candidateType:payload.type,payloadJson:{...payload},sourceDocumentId:source.id,evidenceQuote:quote,evidenceLocatorJson:{...payload.evidenceLocator},dedupeKey:candidateDedupeKey(1,payload)}).returning().get();
+    const input={operation:"http",procedure:"accept_candidate",pauseTransaction:true,payload:{candidateId:candidate.id,expectedVersion:0,targetMode:"confirm"}};
+    const results=await race(f,input,input);
+    expect(results.filter(result=>result.ok)).toHaveLength(1);
+    expect(["CONFLICT","BAD_REQUEST"]).toContain(results.find(result=>!result.ok)?.code);
+    for(const table of ["requirements","evidence_links","audit_logs","project_events","domain_outbox","background_jobs"])expect(f.read(table)).toHaveLength(1);
+    expect(f.read("project_ai_candidates")[0]).toMatchObject({status:"accepted",version:1});
+    expect(f.read("projects")[0]).toMatchObject({version:1,memory_revision:1});
   },40_000);
   it.each(["job","outbox"])("an old recovery scan cannot steal a newly claimed %s lease",async(kind)=>{
     const f=fixture(),table=kind==="job"?"background_jobs":"domain_outbox";

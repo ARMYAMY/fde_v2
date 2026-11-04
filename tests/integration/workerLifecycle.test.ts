@@ -31,6 +31,21 @@ async function seed(maxAttempts=2) {
 const rows=()=>({job:db.select().from(schema.backgroundJobs).get()!,event:db.select().from(schema.domainOutbox).get()!});
 
 describe("durable queue lifecycle and Worker dispatch",()=>{
+  it("supports default scheduling without consuming unknown work and dispatches configured outbox handlers",async()=>{
+    await seed();
+    const idle=worker.startWorkspaceWorker();
+    try {await vi.advanceTimersByTimeAsync(5000);expect(rows().job.status).toBe("pending");expect(rows().event.status).toBe("pending");}
+    finally {idle();}
+    const configured=worker.startWorkspaceWorker({outboxHandlers:{fixture:async()=>undefined}});
+    try {await vi.advanceTimersByTimeAsync(0);expect(rows().event.status).toBe("done");expect(rows().job.status).toBe("pending");}
+    finally {configured();}
+  });
+  it("does not count a result as completed after a handler loses its execution ownership",async()=>{
+    await seed();
+    expect(await worker.processJobBatch({fixture:async job=>{await jobs.failJob(job.id,job.runToken,"lease released");return {late:true};}})).toEqual({processed:0,failed:0});
+    expect(await worker.processOutboxBatch({fixture:async event=>{await events.failOutbox(event.id,event.runToken,"lease released");}})).toEqual({processed:0,failed:0});
+    expect(rows().job).toMatchObject({status:"pending",resultJson:null,runToken:null});expect(rows().event.status).toBe("pending");
+  });
   it("recovers expired legacy leases with missing tokens without touching a fresh lease",async()=>{
     await seed();
     sqlite.exec("UPDATE background_jobs SET status='running',locked_at=0,run_token=NULL; UPDATE domain_outbox SET status='processing',locked_at=0,run_token=NULL");

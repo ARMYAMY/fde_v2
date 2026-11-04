@@ -1,6 +1,6 @@
 {
   "scope": "API and contracts only; startup, parser workers and manual smoke scripts excluded",
-  "global": { "lines": 25, "branches": 23 },
+  "global": { "lines": 27, "branches": 25 },
   "files": {
     "api/app.ts": { "lines": 100, "branches": 100 },
     "api/context.ts": { "lines": 90, "branches": 95 },
@@ -9,6 +9,10 @@
     "api/services/passwords.ts": { "lines": 90, "branches": 85 },
     "api/services/accountLifecycle.ts": { "lines": 90, "branches": 60 },
     "api/services/projectMemoryAccess.ts": { "lines": 90, "branches": 90 },
-    "api/services/projectPolicy.ts": { "lines": 100, "branches": 100 }
+    "api/services/projectPolicy.ts": { "lines": 100, "branches": 100 },
+    "api/services/backgroundJobs.ts": { "lines": 95, "branches": 85 },
+    "api/services/domainOutbox.ts": { "lines": 95, "branches": 85 },
+    "api/services/workspaceWorker.ts": { "lines": 90, "branches": 80 },
+    "api/services/sqliteContention.ts": { "lines": 100, "branches": 90 }
   }
 }
