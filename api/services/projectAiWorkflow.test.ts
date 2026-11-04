@@ -1514,9 +1514,35 @@ describe("automatic project summaries using real JSON validation and isolated SQ
       )
     ).rejects.toThrow("执行权");
     expect(row(f.project.id, 0)).toMatchObject({
-      status: "failed",
+      status: "pending",
       summaryJson: null,
     });
+    expect(readProject(f.project.id).summaryStatus).not.toBe("current");
+  });
+
+  it("does not alter summary history or call the model when ownership is already lost", async () => {
+    const f = fixture();
+    const existing = addSummary(f.project.id, 0, "failed");
+    await expect(handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 }, async () => false
+    )).rejects.toThrow("执行权");
+    expect(row(f.project.id, 0)).toEqual(existing);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps a replacement worker's pending summary intact after late ownership loss", async () => {
+    const f = fixture();
+    let replacement: unknown;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      db.update(schema.projectSummaries).set({ model: "replacement-worker", errorMessage: null })
+        .where(eq(schema.projectSummaries.projectId, f.project.id)).run();
+      replacement = row(f.project.id, 0);
+      return response(summary);
+    }));
+    await expect(handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 }, async n => n !== 85
+    )).rejects.toThrow("执行权");
+    expect(row(f.project.id, 0)).toEqual(replacement);
     expect(readProject(f.project.id).summaryStatus).not.toBe("current");
   });
 

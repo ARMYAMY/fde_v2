@@ -29,6 +29,8 @@ import {
   type ProjectAiCandidate,
 } from "@contracts/projectMemoryAi";
 import { env } from "../lib/env";
+import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure } from "@contracts/documentParsing";
+import { NonRetryableJobError } from "./backgroundJobs";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import type { AppTransaction } from "../queries/connection";
 import { projectFileRoot } from "../routes/projectFiles";
@@ -330,21 +332,22 @@ export async function handleDocumentParseJob(
       characterCount: parsed.text.length,
     };
   } catch (error) {
+    const invalidPdf = isInvalidPdfStructure(error);
     await database()
       .update(sourceDocumentExtractions)
       .set({
         status: "failed",
-        errorCode: String(error instanceof Error ? error.message : error).slice(
+        errorCode: invalidPdf ? INVALID_PDF_CODE : String(error instanceof Error ? error.message : error).slice(
           0,
           100
         ),
-        errorMessage: String(
+        errorMessage: invalidPdf ? INVALID_PDF_MESSAGE : String(
           error instanceof Error ? error.message : error
         ).slice(0, 1000),
         updatedAt: new Date(),
       })
       .where(eq(sourceDocumentExtractions.id, extractionId));
-    throw error;
+    throw invalidPdf ? new NonRetryableJobError(INVALID_PDF_MESSAGE) : error;
   }
 }
 
@@ -372,6 +375,14 @@ export async function handleProjectOrganizeJob(
   if (sources.length !== run.sourceScopeJson.length)
     throw new Error("部分项目资料不存在或不属于当前项目");
 
+  const failParsing = async (error: unknown) => {
+    await database().update(projectAiRuns).set({
+      status: "failed",
+      errorMessage: String(error instanceof Error ? error.message : error).slice(0, 2000),
+      completedAt: new Date(), updatedAt: new Date(),
+    }).where(and(eq(projectAiRuns.id, run.id), sql`${projectAiRuns.status} <> 'done'`));
+  };
+
   await database()
     .update(projectAiRuns)
     .set({
@@ -391,6 +402,14 @@ export async function handleProjectOrganizeJob(
       .limit(1)
       .then(rows => rows[0]);
     let extraction = latest;
+    if (extraction?.status === "failed" &&
+        extraction.parserVersion === PARSER_VERSION &&
+        extraction.fileSha256 === (source.fileSha256 ?? null) &&
+        (isInvalidPdfStructure(extraction.errorCode) || isInvalidPdfStructure(extraction.errorMessage))) {
+      const error = new NonRetryableJobError(INVALID_PDF_MESSAGE);
+      await failParsing(error);
+      throw error;
+    }
     const reusable =
       extraction &&
       extraction.parserVersion === PARSER_VERSION &&
@@ -409,7 +428,8 @@ export async function handleProjectOrganizeJob(
         })
         .returning()
         .then(rows => rows[0]);
-      await handleDocumentParseJob(
+      try {
+        await handleDocumentParseJob(
         { extractionId: extraction.id },
         (value, step) =>
           progress(
@@ -419,7 +439,11 @@ export async function handleProjectOrganizeJob(
             ),
             `解析资料 ${index + 1}/${sources.length}：${step}`
           )
-      );
+        );
+      } catch (error) {
+        await failParsing(error);
+        throw error;
+      }
       extraction = await database()
         .select()
         .from(sourceDocumentExtractions)
@@ -1781,6 +1805,9 @@ export async function handleSummaryJob(
   )
     throw new Error("无效的项目ID或摘要修订号");
 
+  const leaseLost = new Error("摘要任务执行权已失效");
+  if (!(await progress(5, "核对摘要任务"))) throw leaseLost;
+
   // Read the revision and all facts in one SQLite snapshot. An old queued job
   // must not read today's facts and label them with yesterday's revision.
   const snapshot = database().transaction(tx => {
@@ -1900,7 +1927,7 @@ export async function handleSummaryJob(
     snapshot;
   try {
     if (!(await progress(20, "读取已确认项目事实")))
-      throw new Error("摘要任务执行权已失效");
+      throw leaseLost;
     const facts = {
       background: project.background ?? "",
       objective: project.objective ?? "",
@@ -1919,7 +1946,7 @@ export async function handleSummaryJob(
       { temperature: 0.1, maxTokens: 4000 }
     );
     if (!(await progress(85, "保存摘要版本")))
-      throw new Error("摘要任务执行权已失效");
+      throw leaseLost;
     database().transaction(tx => {
       const saved = tx
         .update(projectSummaries)
@@ -1975,6 +2002,9 @@ export async function handleSummaryJob(
     });
     return { projectId, memoryRevision };
   } catch (error) {
+    // A replacement worker owns this version now. Do not mark its pending
+    // result failed merely because this older execution lost its lease.
+    if (error === leaseLost) throw error;
     await database()
       .update(projectSummaries)
       .set({
