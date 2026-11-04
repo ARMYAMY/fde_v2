@@ -37,6 +37,10 @@ const payload=ProjectAiCandidateSchema.parse({type:"requirement",version:1,sourc
 const run=db.insert(schema.projectAiRuns).values({projectId:2,sourceScopeJson:[2],model:"fixture-no-model-call",promptVersion:"fixture",inputHash:"fixture-input",status:"done",baseMemoryRevision:0,createdBy:2}).returning().get();
 db.insert(schema.projectAiCandidates).values({projectId:2,aiRunId:run.id,candidateType:payload.type,payloadJson:{...payload},sourceDocumentId:2,evidenceQuote:quote,evidenceLocatorJson:{...payload.evidenceLocator},dedupeKey:candidateDedupeKey(2,payload)}).run();
 
+db.insert(schema.projects).values({id:3,code:"BROWSER-003",name:"AI故障人工维护项目",customerGroupId:1,ownerUserId:2,businessType:"project",memoryRevision:1,summaryStatus:"stale",summaryGeneratedFromRevision:0}).run();
+db.insert(schema.projectMembers).values({projectId:3,userId:2,role:"owner",createdBy:1}).run();
+db.insert(schema.projectSummaries).values({projectId:3,memoryRevision:0,status:"done",model:"fixture-no-model-call",promptVersion:"fixture",summaryJson:{objective:"已有人工确认摘要",currentProgress:["历史成果仍可查看"],confirmedRequirements:[],confirmedDecisions:[],currentTasks:[],risksAndBlockers:[],stakeholders:[],nextActions:[]}}).run();
+
 const publicRoot=path.resolve("/scratch/browser-public");
 if(!fs.existsSync(path.join(publicRoot,"index.html")) || fs.existsSync(path.join(publicRoot,"prototype.html")))throw Error("Browser tests require a real frontend build without the prototype entry");
 const app=createApp();

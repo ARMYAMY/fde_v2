@@ -10,7 +10,8 @@ async function login(page:Page,username="fixture-owner") {
 }
 async function project(page:Page,tab="overview",id=1) {
   await page.goto(`/#/projects/${id}?tab=${tab}`);
-  await expect(page.getByRole("heading",{name:id===1?"远程测试项目":"AI审核测试项目",exact:true})).toBeVisible();
+  const name=id===1?"远程测试项目":id===2?"AI审核测试项目":"AI故障人工维护项目";
+  await expect(page.getByRole("heading",{name,exact:true})).toBeVisible();
 }
 test.beforeEach(async({page})=>{
   await page.route("**/*",route=>new URL(route.request().url()).origin==="http://127.0.0.1:4197"?route.continue():route.abort());
@@ -126,6 +127,22 @@ test("invalid legacy PDF explains replacement without offering a useless reparse
   await expect(drawer.getByRole("button",{name:"重新解析",exact:true})).toHaveCount(0);
   await expect(drawer.getByRole("button",{name:"生成AI候选",exact:true})).toHaveCount(0);
   await expect(drawer.getByText("Invalid PDF structure.",{exact:true})).toHaveCount(0);
+});
+
+test("an AI submission failure preserves the previous summary and manual requirements and sources remain editable",async({page})=>{
+  await login(page);await project(page,"overview",3);
+  await expect(page.getByText("已有人工确认摘要",{exact:true})).toBeVisible();
+  await page.route("**/api/trpc/projectMemory.regenerateSummary*",route=>route.fulfill({status:503,contentType:"application/json",body:JSON.stringify([{error:{json:{message:"AI暂时不可用",code:-32603,data:{code:"INTERNAL_SERVER_ERROR",httpStatus:503,path:"projectMemory.regenerateSummary"}}}}])}));
+  const failed=page.waitForResponse(response=>response.url().includes("projectMemory.regenerateSummary")&&response.status()===503);
+  await page.getByRole("button",{name:"重新生成",exact:true}).click();await failed;
+  await expect(page.getByRole("button",{name:"重新生成",exact:true})).toBeEnabled();
+  await expect(page.getByText("已有人工确认摘要",{exact:true})).toBeVisible();
+  await project(page,"requirements",3);await page.getByRole("button",{name:"新增需求",exact:true}).click();
+  let drawer=page.getByRole("dialog");await drawer.getByLabel("需求名称",{exact:true}).fill("AI故障后人工维护需求");await drawer.getByLabel("客户原始表述",{exact:true}).fill("Synthetic manual fallback");await drawer.getByRole("button",{name:"创建需求草稿",exact:true}).click();
+  await expect(drawer).not.toBeVisible();await page.reload();await expect(page.getByRole("row").filter({hasText:"AI故障后人工维护需求"})).toBeVisible();
+  await project(page,"sources",3);await page.getByRole("button",{name:"添加文本或链接",exact:true}).click();
+  drawer=page.getByRole("dialog");await drawer.getByPlaceholder("资料标题",{exact:true}).fill("AI故障后人工资料");await drawer.getByPlaceholder("粘贴正文",{exact:true}).fill("Synthetic notes retained without AI.");await drawer.getByRole("button",{name:"保存资料",exact:true}).click();
+  await expect(drawer).not.toBeVisible();await page.reload();await expect(page.getByText("AI故障后人工资料",{exact:true})).toBeVisible();
 });
 
 test("delivery draft has a working test-record editor that persists actual counts",async({page})=>{
