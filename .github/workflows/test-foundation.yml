@@ -60,6 +60,7 @@ jobs:
           release_output="${RUNNER_TEMP}/fde-release-${GITHUB_RUN_ID}"
           mkdir "$release_output"
           docker run --init --network none --read-only \
+            --user "$(id -u):$(id -g)" \
             --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 \
             --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
