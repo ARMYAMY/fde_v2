@@ -52,4 +52,11 @@ const name = `workspace-${commit.slice(0, 7)}-test-foundation.tar.gz`;
 execFileSync("tar", ["-czf", path.join("/release-output", name), "-C", output, "."]);
 const archiveSha256 = sha(fs.readFileSync(path.join("/release-output", name)));
 fs.writeFileSync(path.join("/release-output", "release-checksums.json"), JSON.stringify({ archive: name, archiveSha256, ...manifest }, null, 2), { flag: "wx" });
+// A separate guarded diagnostic, not part of the deployed application archive.
+// It can replay the existing SIGKILL tests against an isolated restored copy.
+await buildServer({
+  entryPoints: ["tests/support/concurrentActor.ts"], bundle: true, platform: "node",
+  target: "node20", format: "esm", outfile: "/release-output/concurrent-actor.mjs",
+  banner: { js: banner }, external: ["better-sqlite3"],
+});
 console.log(JSON.stringify({ commit, archive: name, archiveSha256, entries: targets.size }));
