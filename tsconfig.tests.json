@@ -4,5 +4,5 @@
     "incremental": false,
     "tsBuildInfoFile": "./.local/test-cache/tests.tsbuildinfo"
   },
-  "include": ["tests", "vitest.foundation.config.ts", "api", "contracts", "db"]
+  "include": ["tests", "vitest.foundation.config.ts", "vitest.ci.config.ts", "playwright.config.ts", "api", "contracts", "db"]
 }

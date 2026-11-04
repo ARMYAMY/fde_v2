@@ -5,16 +5,17 @@ import { spawnSync } from "node:child_process";
 
 if (process.platform !== "linux" || process.cwd() !== "/scratch/workspace")
   throw new Error("Run only inside the configured hosted offline container");
-const runId = randomUUID();
-const root = path.join(process.cwd(), ".local", "test-runs", runId);
-fs.mkdirSync(root, { recursive: true });
-fs.mkdirSync(path.join(root, "files"));
-fs.mkdirSync(path.join(root, "tmp"));
-fs.writeFileSync(path.join(root, "run.json"), JSON.stringify({runId,purpose:"fde-test-fixtures-only"}), {flag:"wx"});
-fs.writeFileSync(path.join(root, "test.env"), "# FDE fixture environment only", {flag:"wx"});
+function testEnvironment(extra = {}) {
+  const runId = randomUUID();
+  const root = path.join(process.cwd(), ".local", "test-runs", runId);
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(path.join(root, "files"));
+  fs.mkdirSync(path.join(root, "tmp"));
+  fs.writeFileSync(path.join(root, "run.json"), JSON.stringify({runId,purpose:"fde-test-fixtures-only"}), {flag:"wx"});
+  fs.writeFileSync(path.join(root, "test.env"), "# FDE fixture environment only", {flag:"wx"});
 
 // Child processes receive no runner credentials, ambient .env, or provider key.
-const env = {
+  return {
   PATH:"/usr/local/bin:/usr/bin:/bin", HOME:"/scratch/home",
   NODE_ENV:"test", FDE_TEST_RUN_ID:runId, FDE_TEST_ROOT:root,
   DATABASE_PATH:path.join(root,"fixture.sqlite"),
@@ -29,19 +30,37 @@ const env = {
   FEATURE_PROJECT_DOCUMENT_PARSE:"false", FEATURE_PROJECT_DELIVERY:"false",
   FEATURE_PROJECT_MEMORY_WORKER:"false", FEATURE_PROJECT_GITHUB_SYNC:"false",
   FEATURE_PROJECT_MEMORY_SEARCH:"false", FEATURE_LEGACY_ASSIGNMENT:"false",
-};
-const checks = [
-  ["test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"]],
-  ["foundation HTTP and guards",["node_modules/vitest/vitest.mjs","run","--config","vitest.foundation.config.ts"]],
-  ["existing regression",["node_modules/vitest/vitest.mjs","run","--maxWorkers=1","--no-file-parallelism"]],
-];
-for (const [name,args] of checks) {
+  PLAYWRIGHT_BROWSERS_PATH:"/browsers", XDG_CACHE_HOME:path.join(root,"cache"),
+  ...extra,
+  };
+}
+function check(name,args,env) {
   console.log(`CHECK_START ${name}`);
-  const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:180_000});
+  const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:240_000});
   if(result.error || result.status!==0) {
     console.error(`CHECK_FAILED ${name}`);
-    process.exit(result.status || 1);
+    throw result.error ?? Error(`${name} exited ${result.status ?? result.signal}`);
   }
   console.log(`CHECK_PASSED ${name}`);
 }
+fs.mkdirSync("/scratch/reports");
+const env=testEnvironment();
+try {
+  check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
+  check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env);
+} finally {
+  const summary=path.join(env.FDE_TEST_ROOT,"coverage","coverage-summary.json");
+  if(fs.existsSync(summary)) {
+    fs.copyFileSync(summary,"/scratch/reports/coverage-summary.json",fs.constants.COPYFILE_EXCL);
+    console.log(`FDE_COVERAGE_TOTAL ${JSON.stringify(JSON.parse(fs.readFileSync(summary,"utf8")).total)}`);
+  }
+}
+const browserEnv=testEnvironment({
+  FEATURE_PROJECT_UI_V2:"true",FEATURE_PROJECT_TIMELINE_DIGEST:"true",
+  FEATURE_PROJECT_MEMORY_AI:"true",FEATURE_PROJECT_AI_ORGANIZER:"true",
+  PROJECT_MEMORY_AI_AUDIENCE:"owners",FEATURE_PROJECT_DELIVERY:"true",
+});
+check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","test","--outDir","/scratch/browser-public","--emptyOutDir","false"],browserEnv);
+check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
+check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv);
 console.log("All configured checks passed; no production deployment was performed.");

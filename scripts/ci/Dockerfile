@@ -5,6 +5,8 @@ RUN npm install --global pnpm@9.15.9 --ignore-scripts
 WORKDIR /dependencies
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
+ENV PLAYWRIGHT_BROWSERS_PATH=/browsers
+RUN pnpm exec playwright install --with-deps chromium
 
 # Runtime source is mounted read-only, not embedded with credentials or data.
 WORKDIR /scratch

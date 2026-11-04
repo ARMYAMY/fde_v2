@@ -1,0 +1,99 @@
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import Database from "better-sqlite3";
+import { build } from "esbuild";
+import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
+import { beforeAll, expect, it } from "vitest";
+import * as schema from "@db/schema";
+
+const scripts = ["migrate-workspace-projects", "migrate-workspace-sources", "migrate-workspace-queues", "migrate-workspace-memory", "migrate-workspace-timeline", "migrate-workspace-plan", "migrate-workspace-ai-memory", "migrate-project-ai-assistant", "migrate-project-module-convergence"];
+const root = path.join(process.env.FDE_TEST_ROOT!, "migrations", randomUUID());
+const legacyTables = ["users", "customer_groups", "customers", "stages", "transcripts", "visit_summaries", "action_items", "milestones", "weekly_progress", "knowledge_chunks"];
+
+beforeAll(async () => {
+  fs.mkdirSync(root, { recursive: true });
+  await build({entryPoints:[...scripts, "backup-sqlite"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+});
+
+function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
+  const result=spawnSync(process.execPath,[path.join(root,"tools",`${name}.mjs`)],{env:{...process.env,DATABASE_PATH:filename,...extra},encoding:"utf8",timeout:30_000,maxBuffer:1024*1024});
+  if (result.error) throw result.error;
+  if (success && result.status !== 0) throw Error(`${name} failed: ${result.stderr}`);
+  return result;
+}
+
+async function legacyFixture(filename: string) {
+  const selected={users:schema.users,customerGroups:schema.customerGroups,customers:schema.customers,stages:schema.stages,transcripts:schema.transcripts,visitSummaries:schema.visitSummaries,actionItems:schema.actionItems,milestones:schema.milestones,weeklyProgress:schema.weeklyProgress,knowledgeChunks:schema.knowledgeChunks};
+  const db=new Database(filename);
+  try {
+    for(const sql of await generateSQLiteMigration(await generateSQLiteDrizzleJson({}),await generateSQLiteDrizzleJson(selected)))db.exec(sql);
+    db.exec(`
+      INSERT INTO users(id,username,password_hash,role,status) VALUES (1,'fixture-owner','not-a-real-password','admin','approved'),(2,'fixture-disabled','not-a-real-password','user','disabled');
+      INSERT INTO customer_groups(id,name,normalized_name) VALUES (1,'Synthetic customer','synthetic');
+      INSERT INTO customers(id,slug,name,data,customer_group_id) VALUES (1,'fixture-visit','Synthetic visit','{}',1);
+      INSERT INTO transcripts(customer_id,content) VALUES (1,'Synthetic historical transcript');
+      INSERT INTO visit_summaries(customer_id,summary_json,prompt_version,model,input_hash) VALUES (1,'{}','fixture','fixture','fixture');
+      INSERT INTO action_items(customer_group_id,source_visit_id,fingerprint,content,owner) VALUES (1,1,'fixture-action','Preserve this action','us');
+      INSERT INTO milestones(customer_id,title,date) VALUES (1,'Preserve milestone','2026-11-01');
+      INSERT INTO weekly_progress(customer_id,week_start,our_action) VALUES (1,'2026-11-02','Preserve weekly progress');
+      INSERT INTO knowledge_chunks(source_key,source_type,source_id,title,content,content_hash) VALUES ('fixture','visit',1,'Preserve knowledge','Synthetic knowledge','fixture');
+      ALTER TABLE action_items DROP COLUMN project_id;
+      ALTER TABLE milestones DROP COLUMN project_id;
+      ALTER TABLE weekly_progress DROP COLUMN project_id;
+    `);
+  } finally { db.close(); }
+}
+
+function snapshot(filename: string, tables?: string[]) {
+  const db=new Database(filename,{readonly:true,fileMustExist:true});
+  try {
+    expect(db.pragma("quick_check",{simple:true})).toBe("ok");
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+    const names=tables ?? (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as {name:string}[]).map(row=>row.name);
+    return Object.fromEntries(names.map(table=>{
+      if(!/^[a-z_]+$/.test(table))throw Error("Invalid fixture table");
+      const rows=db.prepare(`SELECT * FROM "${table}" ORDER BY 1`).all() as Record<string,unknown>[];
+      return [table,rows.map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>!(tables && key==="project_id"))))];
+    }));
+  } finally { db.close(); }
+}
+
+it("runs all nine shipped project migrations twice without changing legacy records or duplicating events",async()=>{
+  const filename=path.join(root,"legacy.sqlite"); await legacyFixture(filename);
+  const original=snapshot(filename,legacyTables);
+  command(scripts[0],filename);
+  const db=new Database(filename);
+  db.exec(`INSERT INTO projects(id,code,customer_group_id,name,owner_user_id) VALUES (1,'FIXTURE-001',1,'Synthetic project',1);
+    INSERT INTO project_state_history(project_id,change_type,reason,changed_by) VALUES (1,'status','Synthetic historical change',1);`);
+  db.close();
+  for(const name of scripts.slice(1))command(name,filename);
+  expect(snapshot(filename,legacyTables)).toEqual(original);
+  const once=snapshot(filename);
+  expect(once.schema_migrations).toHaveLength(9);
+  expect(once.project_events).toHaveLength(1);
+  expect(once.action_items[0].project_id).toBeNull();
+  expect(once.users.find(row=>row.id===2)?.status).toBe("disabled");
+  for(const name of scripts)command(name,filename);
+  expect(snapshot(filename)).toEqual(once);
+},60_000);
+
+it("backs up a live WAL database with the shipped tool, restores it, and refuses overwrite",async()=>{
+  const filename=path.join(root,"wal.sqlite");await legacyFixture(filename);
+  const live=new Database(filename);live.pragma("journal_mode = WAL");live.pragma("wal_autocheckpoint = 0");
+  const backup=path.join(root,"online-backup.sqlite"), restored=path.join(root,"restored.sqlite");
+  try {
+    live.prepare("INSERT INTO transcripts(customer_id,content) VALUES (?,?)").run(2,"Committed WAL-only fixture");
+    expect(fs.statSync(`${filename}-wal`).size).toBeGreaterThan(0);
+    const atBackup=snapshot(filename);
+    command("backup-sqlite",filename,{SOURCE_DATABASE_PATH:filename,BACKUP_DATABASE_PATH:backup});
+    live.prepare("UPDATE transcripts SET content=? WHERE customer_id=2").run("Changed after backup");
+    fs.copyFileSync(backup,restored,fs.constants.COPYFILE_EXCL);
+    expect(snapshot(restored)).toEqual(atBackup);
+    const bytes=fs.readFileSync(backup);
+    expect(command("backup-sqlite",filename,{SOURCE_DATABASE_PATH:filename,BACKUP_DATABASE_PATH:backup},false).status).not.toBe(0);
+    expect(fs.readFileSync(backup)).toEqual(bytes);
+    expect(command("backup-sqlite",filename,{SOURCE_DATABASE_PATH:filename,BACKUP_DATABASE_PATH:filename},false).status).not.toBe(0);
+  } finally {live.close();}
+},60_000);
