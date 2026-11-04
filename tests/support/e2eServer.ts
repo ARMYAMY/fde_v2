@@ -26,6 +26,9 @@ for(const [id,name] of [[1,"远程测试项目"],[2,"AI审核测试项目"]] as 
   db.insert(schema.sourceDocuments).values({id,projectId:id,customerGroupId:1,sourceType:"meeting",title:`测试会议资料${id}`,summary:"可以向内部团队展示的摘要",contentText:quote,createdBy:2,occurredAt:new Date("2026-11-01T00:00:00Z")}).run();
   db.insert(schema.sourceDocumentExtractions).values({sourceDocumentId:id,status:"ready",parserType:"text",parserVersion:"fixture",contentText:quote}).run();
 }
+db.insert(schema.sourceDocuments).values({id:3,projectId:1,customerGroupId:1,sourceType:"other",title:"待更换PDF测试资料",summary:"无效文件的历史失败提示测试",mimeType:"application/pdf",fileSha256:"fixture-invalid-pdf",fileSize:55,createdBy:2,occurredAt:new Date("2026-11-01T00:00:00Z")}).run();
+db.insert(schema.sourceDocumentExtractions).values({sourceDocumentId:3,status:"failed",parserType:"detecting",parserVersion:"workspace-parser-v1",fileSha256:"fixture-invalid-pdf",errorCode:"Invalid PDF structure.",errorMessage:"Invalid PDF structure."}).run();
+
 db.insert(schema.projectPlanItems).values({projectId:1,itemType:"phase",code:"PHASE-001",title:"需求确认阶段",createdBy:2}).run();
 db.insert(schema.requirements).values({projectId:1,code:"REQ-001",title:"待分配测试需求",customerStatement:"Synthetic fixture",createdBy:2}).run();
 db.insert(schema.decisions).values({projectId:1,code:"DEC-001",title:"测试决策草稿",problem:"需要人工核对",createdBy:2}).run();

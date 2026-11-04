@@ -1546,6 +1546,21 @@ describe("automatic project summaries using real JSON validation and isolated SQ
     expect(readProject(f.project.id).summaryStatus).not.toBe("current");
   });
 
+  it("does not turn a late provider error into failure of a replacement execution", async () => {
+    const f = fixture();
+    let replacement: unknown;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      db.update(schema.projectSummaries).set({ model: "replacement-after-timeout", errorMessage: null })
+        .where(eq(schema.projectSummaries.projectId, f.project.id)).run();
+      replacement = row(f.project.id, 0);
+      throw new Error("old request timed out");
+    }));
+    await expect(handleSummaryJob(
+      { projectId: f.project.id, memoryRevision: 0 }, async n => n !== 90
+    )).rejects.toThrow("网络请求失败");
+    expect(row(f.project.id, 0)).toEqual(replacement);
+  });
+
   it("rolls back summary and current-pointer changes together if index enqueue fails", async () => {
     const f = fixture();
     vi.stubGlobal(

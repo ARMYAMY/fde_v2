@@ -116,6 +116,18 @@ test("source text is saved and can be reopened after a browser reload",async({pa
   await expect(page.getByRole("dialog").getByText("浏览器专用原文，只允许项目成员阅读。",{exact:true})).toBeVisible();
 });
 
+test("invalid legacy PDF explains replacement without offering a useless reparse or AI action",async({page})=>{
+  await login(page);await project(page,"sources");
+  const card=page.locator('[id^="source-"]').filter({hasText:"待更换PDF测试资料"});
+  await card.getByRole("button",{name:"查看详情",exact:true}).click();
+  const drawer=page.getByRole("dialog");
+  await expect(drawer.getByText("需要更换文件",{exact:true})).toBeVisible();
+  await expect(drawer.getByText(/PDF文件结构无效或不完整，原文件已保留/)).toBeVisible();
+  await expect(drawer.getByRole("button",{name:"重新解析",exact:true})).toHaveCount(0);
+  await expect(drawer.getByRole("button",{name:"生成AI候选",exact:true})).toHaveCount(0);
+  await expect(drawer.getByText("Invalid PDF structure.",{exact:true})).toHaveCount(0);
+});
+
 test("delivery draft has a working test-record editor that persists actual counts",async({page})=>{
   await login(page);await project(page,"delivery");
   await page.getByRole("button",{name:/V0.1.*浏览器交付草稿/}).click();

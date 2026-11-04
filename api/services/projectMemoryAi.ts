@@ -2005,6 +2005,12 @@ export async function handleSummaryJob(
     // A replacement worker owns this version now. Do not mark its pending
     // result failed merely because this older execution lost its lease.
     if (error === leaseLost) throw error;
+    try {
+      if (!(await progress(90, "记录摘要失败"))) throw leaseLost;
+    } catch {
+      // A late provider error must not mark another execution's work failed.
+      throw error;
+    }
     await database()
       .update(projectSummaries)
       .set({
