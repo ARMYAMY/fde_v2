@@ -21,7 +21,7 @@ beforeAll(async()=>{
   for(const sql of await generateSQLiteMigration(await generateSQLiteDrizzleJson({}),await generateSQLiteDrizzleJson(schema)))sqlite.exec(sql);
 });
 beforeEach(()=>{sqlite.exec("SAVEPOINT worker_fixture");vi.useFakeTimers();vi.setSystemTime(new Date("2026-11-04T00:00:00Z"));});
-afterEach(()=>{vi.useRealTimers();sqlite.exec("ROLLBACK TO worker_fixture; RELEASE worker_fixture");});
+afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();sqlite.exec("ROLLBACK TO worker_fixture; RELEASE worker_fixture");});
 afterAll(()=>sqlite.close());
 async function seed(maxAttempts=2) {
   await jobs.enqueueBackgroundJob({jobType:"fixture",businessKey:"fixture-job",payload:{sourceId:123},maxAttempts});
@@ -31,6 +31,35 @@ async function seed(maxAttempts=2) {
 const rows=()=>({job:db.select().from(schema.backgroundJobs).get()!,event:db.select().from(schema.domainOutbox).get()!});
 
 describe("durable queue lifecycle and Worker dispatch",()=>{
+  it("recovers expired legacy leases with missing tokens without touching a fresh lease",async()=>{
+    await seed();
+    sqlite.exec("UPDATE background_jobs SET status='running',locked_at=0,run_token=NULL; UPDATE domain_outbox SET status='processing',locked_at=0,run_token=NULL");
+    expect(await worker.recoverWorkspaceWork()).toEqual({jobs:{recovered:1,failed:0},outbox:{recovered:1,failed:0}});
+    const claimed=(await jobs.claimNextJob())!;
+    expect(claimed.runToken).toBeTruthy();expect(await jobs.recoverStaleJobs()).toEqual({recovered:0,failed:0});
+  });
+  it("keeps polling recovery after startup and stops future polls when requested",async()=>{
+    await seed();await jobs.claimNextJob();
+    let executions=0;
+    const stop=worker.startWorkspaceWorker({intervalMs:25,jobHandlers:{fixture:async()=>{executions++;return {recovered:true};}}});
+    try {
+      await vi.advanceTimersByTimeAsync(25);expect(executions).toBe(0);
+      sqlite.exec("UPDATE background_jobs SET locked_at=0");
+      await vi.advanceTimersByTimeAsync(25);expect(executions).toBe(1);expect(rows().job.status).toBe("done");
+      stop();await vi.advanceTimersByTimeAsync(100);expect(executions).toBe(1);
+    } finally {stop();}
+  });
+  it("survives one infrastructure polling error without logging SQL or abandoning pending work",async()=>{
+    await seed();
+    vi.spyOn(sqlite,"prepare").mockImplementationOnce(()=>{throw Error("private fixture SQL payload");});
+    const log=vi.spyOn(console,"error").mockImplementation(()=>undefined);
+    const stop=worker.startWorkspaceWorker({intervalMs:25,jobHandlers:{fixture:async()=>({verified:true})}});
+    try {
+      await vi.advanceTimersByTimeAsync(0);expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private fixture SQL payload");
+      await vi.advanceTimersByTimeAsync(25);expect(rows().job.status).toBe("done");
+    } finally {stop();}
+  });
   it("keeps each business key idempotent and ignores unregistered job types",async()=>{
     await seed();await seed();expect(db.select().from(schema.backgroundJobs).all()).toHaveLength(1);expect(db.select().from(schema.domainOutbox).all()).toHaveLength(1);
     expect(await jobs.claimNextJob(["unknown"])).toBeNull();expect(await events.claimNextOutbox(["unknown"])).toBeNull();

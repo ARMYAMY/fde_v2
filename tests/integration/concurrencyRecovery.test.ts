@@ -135,6 +135,15 @@ describe("separate-process SQLite contention",()=>{
 });
 
 describe("real process termination and restart",()=>{
+  it("a restarted scheduler automatically recovers a lease that expires after startup",async()=>{
+    const f=fixture();job(f,{status:"running",runToken:"orphaned-before-restart",lockedAt:new Date(),attempts:1});
+    const restarted=actor(f,{operation:"scheduler_recovery"});await restarted.wait("ready");restarted.go();await restarted.wait("stage");
+    expect(f.read("background_jobs")[0].status).toBe("running");
+    f.sqlite.prepare("UPDATE background_jobs SET locked_at=?").run(Math.floor(Date.now()/1000)-1800);
+    expect((await restarted.result()).value).toEqual({completed:true});
+    expect(f.read("background_jobs")[0]).toMatchObject({status:"done",attempts:2,run_token:null});
+    expect(f.read("fixture_effects")).toHaveLength(1);
+  },30_000);
   it("the real scheduler does not overlap ticks while a handler is still running",async()=>{
     const f=fixture();job(f);job(f);
     const a=actor(f,{operation:"scheduler"});await a.wait("ready");a.go();await a.wait("stage");await a.wait("ticks");

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { domainOutbox } from "@db/schema";
 import { getDb, type AppTransaction } from "../queries/connection";
+import { claimOrYieldOnBusy } from "./sqliteContention";
 
 export const OUTBOX_LOCK_TIMEOUT_MS = 5 * 60_000;
 
@@ -40,7 +41,7 @@ export function enqueueDomainEvent(
 export async function claimNextOutbox(eventTypes?: string[]) {
   const now = new Date();
   const runToken = randomUUID();
-  return getDb().transaction((tx) => {
+  return claimOrYieldOnBusy(() => getDb().transaction((tx) => {
     const filters = [eq(domainOutbox.status, "pending"), lte(domainOutbox.availableAt, now)];
     if (eventTypes?.length) filters.push(inArray(domainOutbox.eventType, eventTypes));
     const candidate = tx
@@ -71,7 +72,7 @@ export async function claimNextOutbox(eventTypes?: string[]) {
     return claimed.changes === 1
       ? { ...candidate, status: "processing" as const, runToken, attempts: candidate.attempts + 1 }
       : null;
-  });
+  }));
 }
 
 export async function completeOutbox(outboxId: number, runToken: string) {
@@ -134,7 +135,7 @@ export async function failOutbox(outboxId: number, runToken: string, error: unkn
 export async function recoverStaleOutbox(now = new Date()) {
   const cutoff = new Date(now.getTime() - OUTBOX_LOCK_TIMEOUT_MS);
   const stale = await getDb()
-    .select({ id: domainOutbox.id, attempts: domainOutbox.attempts, maxAttempts: domainOutbox.maxAttempts })
+    .select({ id: domainOutbox.id, attempts: domainOutbox.attempts, maxAttempts: domainOutbox.maxAttempts, runToken: domainOutbox.runToken })
     .from(domainOutbox)
     .where(and(eq(domainOutbox.status, "processing"), lt(domainOutbox.lockedAt, cutoff)));
   let recovered = 0;
@@ -151,7 +152,12 @@ export async function recoverStaleOutbox(now = new Date()) {
         availableAt: now,
         updatedAt: now,
       })
-      .where(and(eq(domainOutbox.id, item.id), eq(domainOutbox.status, "processing")))
+      .where(and(
+        eq(domainOutbox.id, item.id), eq(domainOutbox.status, "processing"),
+        item.runToken === null ? isNull(domainOutbox.runToken) : eq(domainOutbox.runToken, item.runToken),
+        eq(domainOutbox.attempts, item.attempts), eq(domainOutbox.maxAttempts, item.maxAttempts),
+        lt(domainOutbox.lockedAt, cutoff),
+      ))
       .run();
     if (result.changes === 1) {
       if (exhausted) failed++;

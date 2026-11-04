@@ -112,6 +112,17 @@ async function execute():Promise<unknown> {
       });
       return {ticks,entered};
     }
+    case "scheduler_recovery": {
+      const stop=worker.startWorkspaceWorker({intervalMs:10,jobHandlers:{fixture_job:async job=>{await effect(job.businessKey);return {restarted:true};}}});
+      send("stage","scheduler_started");
+      await new Promise<void>(resolve=>{
+        const monitor=setInterval(()=>{
+          const row=sqlite.prepare("SELECT status FROM background_jobs WHERE id=1").get() as {status:string};
+          if(row.status==="done"){clearInterval(monitor);stop();resolve();}
+        },10);
+      });
+      return {completed:true};
+    }
     case "http": {
       const [{createApp},{issueAccessToken},{createTRPCProxyClient,httpBatchLink},{default:superjson}]=await Promise.all([
         import("../../api/app"),import("../../api/services/authToken"),import("@trpc/client"),import("superjson"),
