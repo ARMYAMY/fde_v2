@@ -40,8 +40,8 @@ test("cross-section AI review excludes broken references and writes editable for
 test("editing a risk preserves its assigned owner and a manual progress note survives reload",async({page})=>{
   await login(page);await project(page);
   await page.getByRole("button").filter({hasText:"已分配的风险"}).click();
-  const risk=page.getByRole("dialog");await expect(risk.getByLabel("风险负责人",{exact:true})).toHaveValue("3");await risk.getByLabel("可能影响",{exact:true}).fill("已核对风险影响");await risk.getByRole("button",{name:"保存风险",exact:true}).click();await expect(risk).not.toBeVisible();await page.reload();
-  await page.getByRole("button").filter({hasText:"已分配的风险"}).click();await expect(risk.getByLabel("风险负责人",{exact:true})).toHaveValue("3");await page.keyboard.press("Escape");
+  const risk=page.getByRole("dialog");await expect(risk.getByRole("combobox",{name:"风险负责人",exact:true})).toHaveValue("3");await risk.getByLabel("可能影响",{exact:true}).fill("已核对风险影响");await risk.getByRole("button",{name:"保存风险",exact:true}).click();await expect(risk).not.toBeVisible();await page.reload();
+  await page.getByRole("button").filter({hasText:"已分配的风险"}).click();await expect(risk.getByRole("combobox",{name:"风险负责人",exact:true})).toHaveValue("3");await page.keyboard.press("Escape");
   await project(page,"timeline");await page.getByRole("button",{name:"记录进展",exact:true}).click();const progress=page.getByRole("dialog");await progress.getByLabel("进展标题",{exact:true}).fill("人工补充的阶段进展");await progress.getByLabel("下一步",{exact:true}).fill("核对正式关联");await progress.getByRole("button",{name:"保存进展",exact:true}).click();await expect(progress).not.toBeVisible();await page.reload();await expect(page.getByText("人工补充的阶段进展",{exact:true}).first()).toBeVisible();
 });
 
