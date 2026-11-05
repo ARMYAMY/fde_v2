@@ -7,6 +7,7 @@ import * as schema from "@db/schema";
 import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
+import { fixtureTransport } from "../support/httpTransport";
 import { hashPassword } from "../../api/services/passwords";
 
 // No mocked context, account service, JWT, database, or business API.
@@ -14,15 +15,16 @@ import { hashPassword } from "../../api/services/passwords";
 // This in-process HTTP-adapter test is not a TCP or browser E2E test.
 const app=createApp(), db=getDb(), sqlite=getSqliteClient();
 const password="test-fixture-password-123";
+let testAddress = 1;
 function api(token?:string) {
   return createTRPCProxyClient<AppRouter>({links:[httpBatchLink({
     url:"http://fixture.invalid/api/trpc",transformer:superjson,
     headers:token?{Authorization:`Bearer ${token}`}:{},
-    fetch:async (input,init)=>app.fetch(new Request(String(input),init)),
+    fetch:async (input,init)=>app.fetch(new Request(String(input),init), fixtureTransport(`192.0.2.${testAddress}`)),
   })]});
 }
-function addUser(username:string,role="user",status="approved") {
-  return db.insert(schema.users).values({username,role,status,passwordHash:hashPassword(password)}).returning().get();
+async function addUser(username:string,role="user",status="approved") {
+  return db.insert(schema.users).values({username,role,status,passwordHash:await hashPassword(password)}).returning().get();
 }
 async function login(username:string) { return (await api().auth.login.mutate({username,password})).token; }
 
@@ -34,18 +36,28 @@ beforeAll(async()=>{
   const current=await generateSQLiteDrizzleJson(schema);
   for(const sql of await generateSQLiteMigration(empty,current))sqlite.exec(sql);
 },30_000);
-beforeEach(()=>sqlite.exec("SAVEPOINT auth_http"));
+beforeEach(()=>{ testAddress++; sqlite.exec("SAVEPOINT auth_http"); });
 afterEach(()=>sqlite.exec("ROLLBACK TO auth_http; RELEASE auth_http"));
 afterAll(()=>sqlite.close());
 
 describe("real HTTP identity and token lifecycle",()=>{
+  it("exposes operational status only to a real authenticated administrator",async()=>{
+    await addUser("ops-admin","admin"); await addUser("ops-member");
+    await expect(api().workspaceOps.health.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await expect(api(await login("ops-member")).workspaceOps.health.query()).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    const status=await api(await login("ops-admin")).workspaceOps.health.query();
+    expect(status.backup.state).toBe("not-configured");
+    expect(status.certificate.state).toBe("not-configured");
+    expect(JSON.stringify(status)).not.toContain(process.env.APP_SECRET);
+    expect(JSON.stringify(status)).not.toContain(process.env.FDE_TEST_ROOT);
+  });
   it.each([
     ["approve","pending","approved"],["approve","approved",null],["approve","rejected","approved"],["approve","disabled",null],
     ["reject","pending","rejected"],["reject","approved",null],["reject","rejected",null],["reject","disabled",null],
     ["disable","pending",null],["disable","approved","disabled"],["disable","rejected",null],["disable","disabled",null],
     ["enable","pending",null],["enable","approved",null],["enable","rejected",null],["enable","disabled","approved"],
   ] as const)("applies %s to %s only when the business matrix allows it",async(action,status,next)=>{
-    addUser("matrix-admin","admin");const target=addUser("matrix-target","user",status);
+    await addUser("matrix-admin","admin");const target=await addUser("matrix-target","user",status);
     const admin=api(await login("matrix-admin"));
     const request=admin.userAdmin[action].mutate({id:target.id});
     if(next)await expect(request).resolves.toMatchObject({success:true,status:next});
@@ -56,7 +68,7 @@ describe("real HTTP identity and token lifecycle",()=>{
     expect(JSON.stringify(audits)).not.toContain(target.passwordHash);
   });
   it("returns not found for a nonexistent account without writing an audit",async()=>{
-    addUser("missing-target-admin","admin");
+    await addUser("missing-target-admin","admin");
     await expect(api(await login("missing-target-admin")).userAdmin.disable.mutate({id:999999})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
     expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
   });
@@ -66,12 +78,12 @@ describe("real HTTP identity and token lifecycle",()=>{
     await expect(api("not-a-token").auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
   });
   it.each(["pending","rejected","disabled"])("blocks login for %s accounts",async(status)=>{
-    addUser("blocked-account","user",status);
+    await addUser("blocked-account","user",status);
     await expect(login("blocked-account")).rejects.toThrow();
     expect(db.select().from(schema.loginLogs).get()?.success).toBe(0);
   });
   it("revokes a disabled user's token permanently across re-enable",async()=>{
-    addUser("admin","admin");const user=addUser("member");
+    await addUser("admin","admin");const user=await addUser("member");
     const admin=api(await login("admin")), old=await login("member");
     expect((await api(old).auth.me.query()).user.id).toBe(user.id);
     await admin.userAdmin.disable.mutate({id:user.id});
@@ -82,7 +94,7 @@ describe("real HTTP identity and token lifecycle",()=>{
     expect(db.select().from(schema.users).where(eq(schema.users.id,user.id)).get()?.tokenVersion).toBe(2);
   });
   it("revokes old sessions after role changes, admin reset, and own password change",async()=>{
-    addUser("admin","admin");const user=addUser("member");
+    await addUser("admin","admin");const user=await addUser("member");
     const admin=api(await login("admin"));let old=await login("member");
     await admin.userAdmin.setRole.mutate({id:user.id,role:"admin"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
@@ -94,13 +106,13 @@ describe("real HTTP identity and token lifecycle",()=>{
     await expect(api(changed.token).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
   });
   it("refuses admin-only operations from an approved ordinary member",async()=>{
-    const user=addUser("member");const member=api(await login("member"));
+    const user=await addUser("member");const member=api(await login("member"));
     await expect(member.userAdmin.disable.mutate({id:user.id})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
     expect(db.select().from(schema.users).where(eq(schema.users.id,user.id)).get()?.status).toBe("approved");
     expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
   });
   it("prevents the only admin from disabling or demoting itself without adding an audit",async()=>{
-    const user=addUser("admin","admin");const admin=api(await login("admin"));
+    const user=await addUser("admin","admin");const admin=api(await login("admin"));
     await expect(admin.userAdmin.disable.mutate({id:user.id})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
     await expect(admin.userAdmin.setRole.mutate({id:user.id,role:"user"})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
     expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
@@ -115,9 +127,9 @@ describe("real HTTP identity and token lifecycle",()=>{
   });
 });
 
-function projectFixture() {
-  const admin=addUser("project-admin","admin");
-  const owner=addUser("project-owner"), member=addUser("project-member"), viewer=addUser("team-viewer");
+async function projectFixture() {
+  const admin=await addUser("project-admin","admin");
+  const owner=await addUser("project-owner"), member=await addUser("project-member"), viewer=await addUser("team-viewer");
   const group=db.insert(schema.customerGroups).values({name:"Synthetic customer",normalizedName:"synthetic-customer"}).returning().get();
   const project=db.insert(schema.projects).values({code:"FIXTURE-001",name:"Synthetic project",customerGroupId:group.id,ownerUserId:owner.id}).returning().get();
   for(const user of [owner,member])db.insert(schema.projectMembers).values({projectId:project.id,userId:user.id,role:user.id===owner.id?"owner":"developer",createdBy:admin.id}).run();
@@ -132,7 +144,7 @@ function projectFixture() {
 
 describe("real HTTP project data boundaries",()=>{
   it("allows admin, owner and member raw access while ordinary team members only receive summaries",async()=>{
-    const f=projectFixture();
+    const f=await projectFixture();
     for(const user of [f.admin,f.owner,f.member]) {
       const result=await api(await login(user.username)).projectMemory.listSources.query({projectId:f.project.id});
       expect(result.canReadRaw).toBe(true);
@@ -146,7 +158,7 @@ describe("real HTTP project data boundaries",()=>{
     expect(JSON.stringify(result)).not.toContain("fixture-protected-key");
   });
   it("denies unrelated users private-project data and protected downloads",async()=>{
-    const f=projectFixture();const token=await login(f.viewer.username);
+    const f=await projectFixture();const token=await login(f.viewer.username);
     const response=await app.request(`/api/project-files/${f.source.id}/download`,{headers:{Authorization:`Bearer ${token}`}});
     expect(response.status).toBe(403);
     db.update(schema.projects).set({accessLevel:"restricted"}).where(eq(schema.projects.id,f.project.id)).run();
@@ -155,7 +167,7 @@ describe("real HTTP project data boundaries",()=>{
     await expect(api(await login(f.member.username)).projectMemory.listSources.query({projectId:foreign.id})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
   });
   it("denies ordinary team writes without creating business, audit or outbox records",async()=>{
-    const f=projectFixture();
+    const f=await projectFixture();
     await expect(api(await login(f.viewer.username)).projectMemory.createTextSource.mutate(f.input)).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
     expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
     expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
@@ -164,7 +176,7 @@ describe("real HTTP project data boundaries",()=>{
     expect(db.select().from(schema.projects).get()).toMatchObject({version:0,memoryRevision:0});
   });
   it("commits member writes with audit/event/outbox/revision and rejects a stale retry without partial writes",async()=>{
-    const f=projectFixture();const member=api(await login(f.member.username));
+    const f=await projectFixture();const member=api(await login(f.member.username));
     const created=await member.projectMemory.createTextSource.mutate(f.input);
     expect(created.projectId).toBe(f.project.id);
     await expect(member.projectMemory.createTextSource.mutate({...f.input,title:"Stale retry"})).rejects.toMatchObject({data:{code:"CONFLICT"}});
@@ -175,7 +187,7 @@ describe("real HTTP project data boundaries",()=>{
     expect(db.select().from(schema.projects).get()).toMatchObject({version:1,memoryRevision:1});
   });
   it("rolls back the entire write if the durable outbox cannot be saved",async()=>{
-    const f=projectFixture();
+    const f=await projectFixture();
     // Fault injection in the owned fixture database, not in the application.
     sqlite.exec("CREATE TRIGGER fixture_outbox_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'fixture outbox failure'); END");
     await expect(api(await login(f.member.username)).projectMemory.createTextSource.mutate(f.input)).rejects.toMatchObject({data:{code:"INTERNAL_SERVER_ERROR"}});
@@ -188,7 +200,7 @@ describe("real HTTP project data boundaries",()=>{
     expect(sqlite.pragma("foreign_key_check")).toHaveLength(0);
   });
   it("does not expose browser task-result writes through the removed legacy route",async()=>{
-    const user=addUser("fixture-browser");
+    const user=await addUser("fixture-browser");
     const response=await app.request("/api/trpc/generateTask.updateProgress",{
       method:"POST",headers:{Authorization:`Bearer ${await login(user.username)}`,"content-type":"application/json"},
       body:JSON.stringify({json:{id:1,status:"done",resultJson:{forged:true},rawResponse:"forged fixture"}}),
@@ -196,7 +208,7 @@ describe("real HTTP project data boundaries",()=>{
     expect(response.status).toBe(404);
   });
   it.each(["owner","admin"] as const)("allows only a project %s or admin to confirm a requirement",async(role)=>{
-    const f=projectFixture();
+    const f=await projectFixture();
     const requirement=db.insert(schema.requirements).values({projectId:f.project.id,code:"REQ-FIXTURE-001",title:"Synthetic review",createdBy:f.member.id}).returning().get();
     const input={requirementId:requirement.id,expectedVersion:0,expectedProjectVersion:0,confirmationNote:"Synthetic human confirmation"};
     for(const user of [f.member,f.viewer])

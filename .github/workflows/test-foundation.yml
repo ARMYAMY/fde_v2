@@ -33,6 +33,13 @@ jobs:
           path: .ci-type-baseline
           persist-credentials: false
           clean: false
+      - name: Checkout production source for synthetic regression witnesses
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a262056042d6fff12d92ad3b95bccfff0bf01d44
+          path: .ci-code-baseline
+          persist-credentials: false
+          clean: false
       - name: Test inside bounded offline container
         shell: bash
         run: |
@@ -45,6 +52,10 @@ jobs:
           test "$(git -C .ci-type-baseline rev-parse HEAD)" = 7d1290af4f341605d27837755d36ca42abc3d502
           git -C .ci-type-baseline archive HEAD | tar -x -C "$baseline_dir"
           printf '%s\n' 7d1290af4f341605d27837755d36ca42abc3d502 > "$baseline_dir/approved-commit.txt"
+          regression_dir="${RUNNER_TEMP}/fde-regression-baseline-${GITHUB_RUN_ID}"
+          mkdir "$regression_dir"
+          test "$(git -C .ci-code-baseline rev-parse HEAD)" = a262056042d6fff12d92ad3b95bccfff0bf01d44
+          git -C .ci-code-baseline archive HEAD api/routers/customer.ts api/routers/projectPlan.ts api/routers/projectMemoryAiProcedures.ts api/routers/knowledgeBase.ts api/services/knowledgeIndex.ts api/services/knowledgeQuery.ts | tar -x -C "$regression_dir"
           docker image inspect fde-test-tools --format '{{.Id}}'
           docker run --name fde-checks --init --network none --read-only \
             --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 --shm-size 256m \
@@ -53,6 +64,7 @@ jobs:
             --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
             --mount "type=bind,src=${source_dir},dst=/source,readonly" \
             --mount "type=bind,src=${baseline_dir},dst=/type-baseline-source,readonly" \
+            --mount "type=bind,src=${regression_dir},dst=/regression-baseline,readonly" \
             --workdir /scratch \
             fde-test-tools \
             timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh | tee "${RUNNER_TEMP}/fde-checks.log"
@@ -89,6 +101,9 @@ jobs:
               cp -a --no-preserve=ownership /source/. /scratch/workspace/
               cp -a --no-preserve=ownership /dependencies/node_modules /scratch/workspace/node_modules
               cd /scratch/workspace
+              env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+                npm_config_cache=/scratch/npm-cache npm_config_build_from_source=true npm_config_nodedir=/usr/local \
+                npm rebuild better-sqlite3 --offline
               env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
                 FDE_RELEASE_COMMIT="$FDE_RELEASE_COMMIT" FDE_SOURCE_TREE="$FDE_SOURCE_TREE" \
                 node scripts/ci/build-release.mjs

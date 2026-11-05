@@ -7,11 +7,15 @@ import {
 } from "../api/services/knowledgeIndex";
 import { runStructuredQuery } from "../api/services/knowledgeQuery";
 
+// Maintenance smoke checks use an existing approved administrator, not an
+// implicit permission bypass added to the shared search service.
+const actor = getSqliteClient().prepare("SELECT id, role FROM users WHERE role='admin' AND status='approved' ORDER BY id LIMIT 1").get() as { id: number; role: string } | undefined;
+if (!actor) throw new Error("Knowledge smoke checks require an approved administrator");
 const rebuilt = rebuildKnowledgeIndex();
 const smokeQueries = ["客户需求", "数据安全顾虑", "预算方案"];
 const smoke = smokeQueries.map((query) => ({
   query,
-  hits: searchKnowledge(query, { limit: 5 }).length,
+  hits: searchKnowledge(query, actor, { limit: 5 }).length,
 }));
 const structuredSmoke = [
   { intent: "overdue_tasks" as const, query: "哪些任务逾期了" },
@@ -20,7 +24,7 @@ const structuredSmoke = [
   { intent: "overview" as const, query: "当前业务概况" },
 ].map(({ intent, query }) => ({
   intent,
-  rows: runStructuredQuery(intent, query).rows.length,
+  rows: runStructuredQuery(intent, query, actor).rows.length,
 }));
 const quickCheck = getSqliteClient().pragma("quick_check", { simple: true });
 if (quickCheck !== "ok") throw new Error(`PRAGMA quick_check failed: ${String(quickCheck)}`);

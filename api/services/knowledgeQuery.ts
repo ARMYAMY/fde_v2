@@ -2,6 +2,8 @@ import { getSqliteClient } from "../queries/connection";
 import type { KnowledgeSource } from "./knowledgeIndex";
 import type { StructuredIntent } from "./knowledgePolicy";
 import { parseStalledDays } from "./knowledgePolicy";
+import { knowledgeAccess } from "./knowledgeAccess";
+import type { VisitActor } from "./visitAccessPolicy";
 
 type RawRow = Record<string, unknown>;
 
@@ -14,6 +16,7 @@ export type StructuredQueryResult = {
 };
 
 function asNumber(value: unknown): number | null {
+  if (value == null || value === "") return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -41,7 +44,8 @@ function sourceFromRow(
   };
 }
 
-function queryOverdueTasks(): StructuredQueryResult {
+function queryOverdueTasks(actor: VisitActor): StructuredQueryResult {
+  const access = knowledgeAccess(actor);
   const today = new Date();
   const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60000)
     .toISOString()
@@ -56,10 +60,11 @@ function queryOverdueTasks(): StructuredQueryResult {
       WHERE ai.status IN ('open', 'in_progress')
         AND ai.due_date IS NOT NULL
         AND ai.due_date < ?
+        AND ${access.task("ai")}
       ORDER BY ai.due_date, ai.priority DESC
       LIMIT 100
     `)
-    .all(localToday) as RawRow[];
+    .all(access.bindings, localToday) as RawRow[];
   return {
     intent: "overdue_tasks",
     description: `截至 ${localToday} 的未完成逾期任务，共 ${rows.length} 项。`,
@@ -77,7 +82,8 @@ function queryOverdueTasks(): StructuredQueryResult {
   };
 }
 
-function queryStalledCustomers(query: string): StructuredQueryResult {
+function queryStalledCustomers(query: string, actor: VisitActor): StructuredQueryResult {
+  const access = knowledgeAccess(actor);
   const days = parseStalledDays(query);
   const cutoff = Math.floor((Date.now() - days * 86400000) / 1000);
   const sqlite = getSqliteClient();
@@ -95,7 +101,7 @@ function queryStalledCustomers(query: string): StructuredQueryResult {
                  ORDER BY COALESCE(c.visit_at, c.updated_at, c.created_at) DESC, c.id DESC
                ) AS rn
         FROM customers c
-        WHERE c.customer_group_id IS NOT NULL
+        WHERE c.customer_group_id IS NOT NULL AND ${access.visit("c")}
       )
       SELECT cg.id AS customer_group_id, cg.name AS customer_name,
              latest.id AS customer_id, latest.last_visit_at,
@@ -105,10 +111,11 @@ function queryStalledCustomers(query: string): StructuredQueryResult {
       LEFT JOIN ranked latest ON latest.customer_group_id = cg.id AND latest.rn = 1
       LEFT JOIN stages s ON s.id = latest.stage_id
       WHERE (latest.last_visit_at IS NULL OR latest.last_visit_at < ?)
+        AND (latest.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM customers all_visits WHERE all_visits.customer_group_id = cg.id))
         ${stageFilter}
       ORDER BY latest.last_visit_at IS NOT NULL, latest.last_visit_at
     `)
-    .all(...params) as RawRow[];
+    .all(access.bindings, ...params) as RawRow[];
   const nowSeconds = Math.floor(Date.now() / 1000);
   const enriched: RawRow[] = rows.map((row) => ({
     ...row,
@@ -135,7 +142,8 @@ function queryStalledCustomers(query: string): StructuredQueryResult {
   };
 }
 
-function queryStageCustomers(query: string): StructuredQueryResult {
+function queryStageCustomers(query: string, actor: VisitActor): StructuredQueryResult {
+  const access = knowledgeAccess(actor);
   const sqlite = getSqliteClient();
   const stages = sqlite.prepare("SELECT id, name FROM stages ORDER BY `order`").all() as RawRow[];
   const matchedStage = stages.find((stage) => query.includes(String(stage.name)));
@@ -153,7 +161,7 @@ function queryStageCustomers(query: string): StructuredQueryResult {
                  ORDER BY COALESCE(c.visit_at, c.updated_at, c.created_at) DESC, c.id DESC
                ) AS rn
         FROM customers c
-        WHERE c.customer_group_id IS NOT NULL
+        WHERE c.customer_group_id IS NOT NULL AND ${access.visit("c")}
       )
       SELECT ranked.customer_id, ranked.customer_group_id, ranked.source_updated_at,
              cg.name AS customer_name, COALESCE(s.name, '未分类') AS stage_name
@@ -163,7 +171,7 @@ function queryStageCustomers(query: string): StructuredQueryResult {
       ${where}
       ORDER BY s.\`order\`, cg.name
     `)
-    .all(...params) as RawRow[];
+    .all(access.bindings, ...params) as RawRow[];
 
   const label = matchedStage ? String(matchedStage.name) : "全部阶段";
   return {
@@ -183,16 +191,19 @@ function queryStageCustomers(query: string): StructuredQueryResult {
   };
 }
 
-function queryOverview(): StructuredQueryResult {
+function queryOverview(actor: VisitActor): StructuredQueryResult {
+  const access = knowledgeAccess(actor);
   const sqlite = getSqliteClient();
   const row = sqlite.prepare(`
     SELECT
-      (SELECT count(*) FROM customer_groups) AS customer_groups,
-      (SELECT count(*) FROM customers) AS visits,
-      (SELECT count(*) FROM action_items WHERE status IN ('open', 'in_progress')) AS active_tasks,
-      (SELECT count(*) FROM action_items WHERE status = 'done') AS completed_tasks,
-      (SELECT count(*) FROM milestones) AS milestones
-  `).get() as RawRow;
+      (SELECT count(*) FROM customer_groups cg WHERE
+        NOT EXISTS (SELECT 1 FROM customers cv WHERE cv.customer_group_id = cg.id)
+        OR EXISTS (SELECT 1 FROM customers cv WHERE cv.customer_group_id = cg.id AND ${access.visit("cv")})) AS customer_groups,
+      (SELECT count(*) FROM customers cv WHERE ${access.visit("cv")}) AS visits,
+      (SELECT count(*) FROM action_items ai WHERE status IN ('open', 'in_progress') AND ${access.task("ai")}) AS active_tasks,
+      (SELECT count(*) FROM action_items ai WHERE status = 'done' AND ${access.task("ai")}) AS completed_tasks,
+      (SELECT count(*) FROM milestones mi WHERE ${access.milestone("mi")}) AS milestones
+  `).get(access.bindings) as RawRow;
   return {
     intent: "overview",
     description: "基于当前数据库的业务概览。",
@@ -219,9 +230,10 @@ function queryOverview(): StructuredQueryResult {
 export function runStructuredQuery(
   intent: Exclude<StructuredIntent, null>,
   query: string,
+  actor: VisitActor,
 ): StructuredQueryResult {
-  if (intent === "overdue_tasks") return queryOverdueTasks();
-  if (intent === "stalled_customers") return queryStalledCustomers(query);
-  if (intent === "stage_customers") return queryStageCustomers(query);
-  return queryOverview();
+  if (intent === "overdue_tasks") return queryOverdueTasks(actor);
+  if (intent === "stalled_customers") return queryStalledCustomers(query, actor);
+  if (intent === "stage_customers") return queryStageCustomers(query, actor);
+  return queryOverview(actor);
 }

@@ -1,0 +1,10 @@
+[Unit]
+Description=FDE daily backup at 03:00 Asia/Shanghai
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 Asia/Shanghai
+Persistent=true
+Unit=fde-backup.service
+
+[Install]
+WantedBy=timers.target

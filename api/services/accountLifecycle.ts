@@ -128,14 +128,19 @@ export function changeAccountRole(actor: AccountActor, targetId: number, role: "
   });
 }
 
-export function resetAccountPassword(actor: AccountActor, targetId: number, newPassword: string) {
+export async function resetAccountPassword(actor: AccountActor, targetId: number, newPassword: string) {
+  if (newPassword.length < 10 || newPassword.length > 100) throw new TRPCError({ code: "BAD_REQUEST", message: "新密码长度须为10至100个字符" });
   const db = getDb();
+  const before = db.select().from(users).where(eq(users.id, targetId)).get();
+  if (!before) throw new TRPCError({ code: "NOT_FOUND", message: "用户不存在" });
+  const passwordHash = await hashPassword(newPassword);
   return db.transaction((tx) => {
     const target = getTargetOrThrow(tx, targetId);
+    if (target.tokenVersion !== before.tokenVersion || target.passwordHash !== before.passwordHash) conflict("用户凭证已被其他操作修改，请刷新后重试");
     const result = tx
       .update(users)
       .set({
-        passwordHash: hashPassword(newPassword),
+        passwordHash,
         tokenVersion: sql`${users.tokenVersion} + 1`,
       })
       .where(and(eq(users.id, targetId), eq(users.tokenVersion, target.tokenVersion)))
@@ -156,16 +161,21 @@ export function resetAccountPassword(actor: AccountActor, targetId: number, newP
   });
 }
 
-export function changeOwnPassword(userId: number, oldPassword: string, newPassword: string) {
+export async function changeOwnPassword(userId: number, oldPassword: string, newPassword: string) {
+  if (newPassword.length < 10 || newPassword.length > 100 || oldPassword.length > 100) throw new TRPCError({ code: "BAD_REQUEST", message: "新密码长度须为10至100个字符" });
   const db = getDb();
+  const before = db.select().from(users).where(eq(users.id, userId)).get();
+  if (!before) throw new TRPCError({ code: "NOT_FOUND", message: "用户不存在" });
+  const check = await verifyPassword(oldPassword, before.passwordHash);
+  if (!check.ok) throw new TRPCError({ code: "BAD_REQUEST", message: "原密码错误" });
+  const passwordHash = await hashPassword(newPassword);
   return db.transaction((tx) => {
     const target = getTargetOrThrow(tx, userId);
-    const check = verifyPassword(oldPassword, target.passwordHash);
-    if (!check.ok) throw new TRPCError({ code: "BAD_REQUEST", message: "原密码错误" });
+    if (target.tokenVersion !== before.tokenVersion || target.passwordHash !== before.passwordHash || target.status !== "approved") conflict("账号凭证已被其他操作修改，请重新登录后再试");
     const result = tx
       .update(users)
       .set({
-        passwordHash: hashPassword(newPassword),
+        passwordHash,
         tokenVersion: sql`${users.tokenVersion} + 1`,
       })
       .where(and(eq(users.id, userId), eq(users.tokenVersion, target.tokenVersion)))

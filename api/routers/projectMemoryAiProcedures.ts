@@ -54,6 +54,18 @@ import {
 import { searchProjectMemory } from "../services/projectMemorySearch";
 import { listProjectMembers } from "../repositories/projectRepository";
 
+// Both entrypoints share a source snapshot identity, including model semantics.
+function analysisIdentity(projectId: number, revision: number, sources: Array<typeof sourceDocuments.$inferSelect>) {
+  return createHash("sha256").update(JSON.stringify({
+    projectId, revision, model: LLM_CONFIG.model, prompt: PROJECT_AI_PROMPT_VERSION,
+    parser: PARSER_VERSION,
+    sources: [...sources].sort((a,b)=>a.id-b.id).map(source=>({
+      id:source.id, version:source.version, fileHash:source.fileSha256,
+      textHash:createHash("sha256").update(source.contentText ?? "").digest("hex"),
+    })),
+  })).digest("hex");
+}
+
 function assertAiAudience(user: { role: string }) {
   if (env.projectMemoryAiAudience === "admin" && user.role !== "admin") {
     throw new TRPCError({
@@ -467,17 +479,7 @@ export const projectMemoryAiProcedures = {
           code: "BAD_REQUEST",
           message: `资料《${unsupported.title}》是外部链接，请先粘贴正文或上传文件`,
         });
-      const inputHash = createHash("sha256")
-        .update(
-          `${input.expectedMemoryRevision}|${sources
-            .sort((a, b) => a.id - b.id)
-            .map(
-              source =>
-                `${source.id}:${source.version}:${source.fileSha256 ?? "text"}`
-            )
-            .join("|")}`
-        )
-        .digest("hex");
+      const inputHash = analysisIdentity(input.projectId, input.expectedMemoryRevision, sources);
       const inserted = await database()
         .insert(projectAiRuns)
         .values({
@@ -583,19 +585,15 @@ export const projectMemoryAiProcedures = {
           code: "PRECONDITION_FAILED",
           message: "请先完成全部资料解析，并确认低置信度OCR结果",
         });
-      const inputHash = createHash("sha256")
-        .update(
-          sourceIds
-            .map(
-              id =>
-                `${id}:${latest.get(id)!.version}:${createHash("sha256")
-                  .update(latest.get(id)!.content ?? "")
-                  .digest("hex")}`
-            )
-            .join("|")
-        )
-        .digest("hex");
-      await database()
+      const sources = await database().select().from(sourceDocuments).where(and(
+        eq(sourceDocuments.projectId, input.projectId),
+        inArray(sourceDocuments.id, sourceIds),
+        sql`${sourceDocuments.archivedAt} IS NULL`,
+      ));
+      if (sources.length !== sourceIds.length)
+        throw new TRPCError({code:"NOT_FOUND",message:"资料不存在或已归档"});
+      const inputHash = analysisIdentity(input.projectId, access.project.memoryRevision, sources);
+      const inserted = await database()
         .insert(projectAiRuns)
         .values({
           projectId: input.projectId,
@@ -606,7 +604,7 @@ export const projectMemoryAiProcedures = {
           baseMemoryRevision: access.project.memoryRevision,
           createdBy: ctx.user.id,
         })
-        .onConflictDoNothing();
+        .onConflictDoNothing().run();
       const runs = await database()
         .select()
         .from(projectAiRuns)
@@ -619,6 +617,8 @@ export const projectMemoryAiProcedures = {
         )
         .limit(1);
       const run = runs[0];
+      if (!run) throw new TRPCError({code:"INTERNAL_SERVER_ERROR",message:"无法创建AI分析批次"});
+      if (inserted.changes === 0 && ["done", "pending", "running", "parsing", "waiting_review"].includes(run.status)) return run;
       if (run.status === "failed")
         await database()
           .update(projectAiRuns)

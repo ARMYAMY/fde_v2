@@ -1,0 +1,44 @@
+[Unit]
+Description=FDE department workspace
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=fde
+Group=fde
+WorkingDirectory=/srv/fde/current
+EnvironmentFile=/etc/fde/app.env
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=18990
+Environment=TMPDIR=/srv/fde/tmp
+ExecStart=/opt/fde/node/bin/node /srv/fde/current/boot.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/srv/fde/data /srv/fde/tmp
+ReadOnlyPaths=/srv/fde/backups
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TasksMax=128
+MemoryMax=1500M
+LimitNOFILE=4096
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fde
+LogNamespace=fde
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=1000
+
+[Install]
+WantedBy=multi-user.target

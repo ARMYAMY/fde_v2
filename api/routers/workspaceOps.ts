@@ -5,8 +5,10 @@ import { adminQuery, createRouter } from "../middleware";
 import { getDb } from "../queries/connection";
 import { retryFailedJob } from "../services/backgroundJobs";
 import { retryFailedOutbox } from "../services/domainOutbox";
+import { operationsStatus } from "../services/operationsStatus";
 
 export const workspaceOpsRouter = createRouter({
+  health: adminQuery.query(() => operationsStatus()),
   outbox: adminQuery
     .input(
       z.object({

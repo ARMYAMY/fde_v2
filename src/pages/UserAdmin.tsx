@@ -3,6 +3,7 @@ import { ShieldCheck, Check, X, Users, KeyRound, Ban, RotateCcw, Loader2 } from 
 import { trpc } from '@/providers/trpc';
 import { useAuth } from '@/hooks/useAuth';
 import { Card, CardContent } from '@/components/ui/card';
+import { OperationsStatus } from '@/components/OperationsStatus';
 
 interface UserRow {
   id: number;
@@ -76,6 +77,7 @@ export default function UserAdmin() {
 
   return (
     <div className="space-y-5 max-w-4xl mx-auto">
+      <OperationsStatus />
       <div>
         <h1 className="text-2xl font-bold text-[#1a2332] flex items-center gap-2">
           <ShieldCheck className="w-6 h-6 text-[#3b82f6]" />
@@ -281,7 +283,9 @@ export default function UserAdmin() {
               type="password"
               value={newPassword}
               onChange={e => setNewPassword(e.target.value)}
-              placeholder="输入新密码（至少4位）"
+              placeholder="输入新密码（至少10个字符）"
+              minLength={10}
+              maxLength={100}
               className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6] mb-4"
             />
             <div className="flex gap-2 justify-end">
@@ -293,7 +297,7 @@ export default function UserAdmin() {
               </button>
               <button
                 onClick={() => resetPwMut.mutate({ id: resetTarget.id, newPassword })}
-                disabled={busy || newPassword.length < 4}
+                disabled={busy || newPassword.length < 10 || newPassword.length > 100}
                 className="px-4 py-2 text-xs bg-[#3b82f6] text-white rounded-lg hover:bg-[#2563eb] disabled:opacity-50"
               >
                 确认重置

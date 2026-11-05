@@ -32,6 +32,16 @@ test("real login rejects a disabled account",async({page})=>{
   await expect(page).toHaveURL(/#\/login$/);
 });
 
+test("administrator sees explicit backup disk and certificate status",async({page})=>{
+  await login(page,"fixture-admin");
+  await page.goto("/#/user-admin");
+  const panel=page.getByRole("region",{name:"运行保障"});
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("本机备份：尚未配置");
+  await expect(panel).toContainText("HTTPS 证书：尚未配置");
+  await expect(panel).toContainText("磁盘余量不足"); // bounded 3GiB scratch intentionally below 4GiB gate
+});
+
 test("owner creates a requirement, assigns distinct responsibilities and sees the task in plan and my tasks",async({page})=>{
   await login(page);await project(page,"requirements");
   await page.getByRole("button",{name:"新增需求",exact:true}).click();

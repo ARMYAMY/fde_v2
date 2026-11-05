@@ -110,52 +110,31 @@ export const customerRouter = createRouter({
 
   // ── Update customer stage ───────────────────────
   updateStage: protectedQuery
-    .input(
-      z.object({
-        customerId: z.number().int(),
-        stageId: z.number().int(),
-        note: z.string().optional(),
-        changedBy: z.number().int().optional(),
-      })
-    )
-    .mutation(async ({ input }) => {
-      const db = getDb();
-
-      // Get current stage
-      const customer = await db
-        .select()
-        .from(customers)
-        .where(eq(customers.id, input.customerId))
-        .limit(1);
-
-      if (customer.length === 0) {
-        throw new Error("客户不存在");
-      }
-
-      const currentStageId = customer[0].stageId;
-
-      // Only record history if stage actually changes
-      if (currentStageId !== input.stageId) {
-        // Insert stage history
-        await db.insert(customerStageHistory).values({
+    .input(z.object({
+      customerId: z.number().int(),
+      stageId: z.number().int(),
+      note: z.string().optional(),
+    }))
+    .mutation(({ input, ctx }) => getDb().transaction(tx => {
+      const customer = tx.select().from(customers)
+        .where(eq(customers.id, input.customerId)).get();
+      if (!customer) throw new Error("客户不存在");
+      if (customer.stageId !== input.stageId) {
+        tx.insert(customerStageHistory).values({
           customerId: input.customerId,
-          fromStageId: currentStageId,
+          fromStageId: customer.stageId,
           toStageId: input.stageId,
-          changedBy: input.changedBy || null,
+          changedBy: ctx.user.id,
           note: input.note || null,
-        });
-
-        // Update customer's current stage
-        await db
-          .update(customers)
+        }).run();
+        tx.update(customers)
           .set({ stageId: input.stageId, updatedAt: new Date() })
-          .where(eq(customers.id, input.customerId));
+          .where(eq(customers.id, input.customerId)).run();
       }
-
       return { success: true };
-    }),
+    })),
 
-  // ── Get stage history for a customer ────────────
+  // Stage history and current stage are committed together above.
   stageHistory: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
     .query(async ({ input }) => {
