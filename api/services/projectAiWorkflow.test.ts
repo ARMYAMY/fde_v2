@@ -254,6 +254,19 @@ const phase = {
 };
 
 describe("acceptance regressions from real review", () => {
+  it("keeps dependent tasks pending after real evidence validation drops an unsupported requirement", async () => {
+    const f=fixture();const recent=nextRun(f);
+    const base={version:1,sourceDocumentId:f.source.id,evidenceQuote,evidenceLocator:{kind:"text",start:0,end:evidenceQuote.length}};
+    const spy=vi.spyOn(llm,"chatJson").mockResolvedValue({candidates:[{...base,...requirement,evidenceQuote:"Synthetic quotation absent from the document"},{...base,...task}]});
+    try {
+      const result=await handleCandidateExtractJob({aiRunId:recent.id},async()=>true);
+      expect(result).toMatchObject({received:2,accepted:1,discardedWithoutEvidence:1});
+      const page=await f.ownerApi.projectMemory.aiReviewQueue({projectId:f.project.id,type:"action_item",limit:1});
+      expect(page.items[0].missingDependencyKeys.sort()).toEqual(["phase","req"]);
+      expect(db.select().from(schema.requirements).all()).toHaveLength(0);
+      expect(db.select().from(schema.projectPlanItems).all()).toHaveLength(0);
+    } finally {spy.mockRestore();}
+  });
   it("reports a discarded requirement dependency even on a filtered one-item page", async () => {
     const f=fixture();f.add(phase);f.add(task);
     const before=snapshot();
@@ -280,7 +293,7 @@ describe("acceptance regressions from real review", () => {
   });
   it("filters historical manual and AI task/delivery events without rewriting old records", async () => {
     const f=fixture();
-    for(const [eventType,targetType,title] of [["project_state","project_task","AI任务变化"],["project_state","project_plan_item","人工计划变化"],["project_state","delivery_version","AI交付变化"],["delivery","delivery_version","人工交付变化"],["project_state","project","项目阶段变化"]])db.insert(schema.projectEvents).values({projectId:f.project.id,eventType,targetType,targetId:1,title,uniqueKey:title,createdBy:f.owner.id}).run();
+    for(const [eventType,targetType,title] of [["project_state","project_task","AI任务变化"],["project_state","project_plan_item","人工计划变化"],["project_state","delivery_version","AI交付变化"],["delivery","delivery_version","人工交付变化"],["project_state","project","项目阶段变化"]])db.insert(schema.projectEvents).values({projectId:f.project.id,eventType,targetType,targetId:1,title,occurredAt:when,uniqueKey:title,createdBy:f.owner.id}).run();
     const titles=async(category:"task"|"delivery"|"project_state")=>(await f.ownerApi.projectMemory.progressTimeline({projectId:f.project.id,categories:[category]})).items.flatMap(item=>item.details.map(detail=>detail.title)).sort();
     expect(await titles("task")).toEqual(["AI任务变化","人工计划变化"].sort());
     expect(await titles("delivery")).toEqual(["AI交付变化","人工交付变化"].sort());

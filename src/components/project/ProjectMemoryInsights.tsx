@@ -300,13 +300,13 @@ export function ProjectMemoryInsights({
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>
-              {selectedRisk ? "编辑项目风险" : "新增项目风险"}
+              {!canEdit ? "查看项目风险" : selectedRisk ? "编辑项目风险" : "新增项目风险"}
             </SheetTitle>
             <SheetDescription>
               记录风险、影响和应对方式；AI确认写入的风险也可以继续人工维护。
             </SheetDescription>
           </SheetHeader>
-          <div className="space-y-4 px-4 pb-8">
+          <fieldset disabled={!canEdit} className="space-y-4 px-4 pb-8">
             <label className="block text-sm font-medium">
               风险描述
               <Textarea
@@ -363,7 +363,7 @@ export function ProjectMemoryInsights({
                 }
               />
             </label>
-            <Button
+            {canEdit && <Button
               className="w-full"
               disabled={!riskForm.description.trim()}
               onClick={() =>
@@ -395,21 +395,21 @@ export function ProjectMemoryInsights({
               }
             >
               {selectedRisk ? "保存风险" : "创建风险"}
-            </Button>
-          </div>
+            </Button>}
+          </fieldset>
         </SheetContent>
       </Sheet>
       <Sheet open={stakeholderOpen} onOpenChange={setStakeholderOpen}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>
-              {selectedStakeholder ? "编辑项目关键人" : "新增项目关键人"}
+              {!canEdit ? "查看项目关键人" : selectedStakeholder ? "编辑项目关键人" : "新增项目关键人"}
             </SheetTitle>
             <SheetDescription>
               记录客户侧角色、关注点和影响力。
             </SheetDescription>
           </SheetHeader>
-          <div className="space-y-4 px-4 pb-8">
+          <fieldset disabled={!canEdit} className="space-y-4 px-4 pb-8">
             <label className="block text-sm font-medium">
               姓名
               <Input
@@ -512,7 +512,7 @@ export function ProjectMemoryInsights({
                 }
               />
             </label>
-            <Button
+            {canEdit && <Button
               className="w-full"
               disabled={!stakeholderForm.name.trim()}
               onClick={() =>
@@ -558,8 +558,8 @@ export function ProjectMemoryInsights({
               }
             >
               {selectedStakeholder ? "保存关键人" : "创建关键人"}
-            </Button>
-          </div>
+            </Button>}
+          </fieldset>
         </SheetContent>
       </Sheet>
     </Card>

@@ -1,14 +1,15 @@
 import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs";
 const captures: Array<{screen:string;width:number;kind:string;jpeg:string}> = [];
-async function login(page:Page) {
-  await page.goto("/#/login");await page.getByPlaceholder("输入用户名").fill("fixture-owner");await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");await page.locator('form button[type="submit"]').click();await expect(page).not.toHaveURL(/#\/login$/);
+async function login(page:Page,username="fixture-owner") {
+  await page.goto("/#/login");await page.getByPlaceholder("输入用户名").fill(username);await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");await page.locator('form button[type="submit"]').click();await expect(page).not.toHaveURL(/#\/login$/);
 }
 async function project(page:Page,tab="overview") {
   await page.goto(`/#/projects/4?tab=${tab}`);await expect(page.getByRole("heading",{name:"综合验收项目",exact:true})).toBeVisible();
 }
 test.beforeEach(async({page})=>{await page.route("**/*",route=>new URL(route.request().url()).origin==="http://127.0.0.1:4197"?route.continue():route.abort());});
 test.afterAll(()=>{
+  if (!captures.length) return;
   const report=JSON.stringify({syntheticOnly:true,productionAccess:false,captures});
   if(Buffer.byteLength(report)>2*1024*1024)throw Error("Visual review report exceeds bounded export limit");
   fs.writeFileSync("/scratch/reports/project-parity-review.json",report,{flag:"wx"});
@@ -44,17 +45,21 @@ test("task and delivery filters lead to their own details instead of the require
   await project(page,"timeline");await page.getByRole("button",{name:"交付",exact:true}).click();await page.getByRole("button",{name:"查看交付版本",exact:true}).first().click();await expect(page).toHaveURL(/tab=delivery/);await expect(page.getByText(/V0.1 · 可追溯的交付草稿/)).toBeVisible();
 });
 
+test("ordinary team viewers get read-only risk details without a misleading save action",async({page})=>{
+  await login(page,"fixture-viewer");await project(page);await page.getByRole("button").filter({hasText:"已分配的风险"}).click();const detail=page.getByRole("dialog");await expect(detail.getByRole("heading",{name:"查看项目风险",exact:true})).toBeVisible();await expect(detail.getByLabel("风险描述",{exact:true})).toBeDisabled();await expect(detail.getByRole("button",{name:"保存风险",exact:true})).toHaveCount(0);
+});
+
 test("capture all eight formal sections and their approved prototype references on GitHub",async({page})=>{
   test.setTimeout(90_000);await login(page);
   const screens=[['overview','概览'],['plan','项目计划'],['timeline','项目进展'],['requirements','需求'],['decisions','决策'],['sources','会议与资料'],['delivery','交付'],['ai-inbox','AI整理']];
   const failures:string[]=[];page.on('pageerror',error=>failures.push(error.name));
   for(const width of [1440,390]) {
     await page.setViewportSize({width,height:900});
-    for(const [tab,label] of screens){await project(page,tab);await expect(page.getByRole('tab',{name:tab==='ai-inbox'?/^AI整理/:label,exact:tab!=='ai-inbox'})).toBeVisible();await page.evaluate(()=>document.fonts.ready);await page.evaluate(()=>scrollTo(0,0));captures.push({screen:tab,width,kind:'formal',jpeg:(await page.screenshot({type:'jpeg',quality:30,animations:'disabled'})).toString('base64')});}
+    for(const [tab,label] of screens){await project(page,tab);await expect(page.getByRole('tab',{name:tab==='ai-inbox'?/^AI整理/:label,exact:tab!=='ai-inbox'})).toBeVisible();await page.evaluate("document.fonts.ready.then(() => undefined)");await page.evaluate("window.scrollTo(0,0)");captures.push({screen:tab,width,kind:'formal',jpeg:(await page.screenshot({type:'jpeg',quality:30,animations:'disabled'})).toString('base64')});}
   }
   await page.setViewportSize({width:1440,height:900});
   let apiCalls=0;await page.route('**/api/**',route=>{apiCalls++;return route.abort();});
   await page.goto('/prototype-preview/prototype.html');await page.getByText('Cargoplus宜运邮件处理智能体系统',{exact:true}).first().click();
-  for(const [tab,label] of screens){await page.getByRole('tab',{name:new RegExp('^'+label)}).click();await page.evaluate(()=>scrollTo(0,0));captures.push({screen:tab,width:1440,kind:'prototype',jpeg:(await page.screenshot({type:'jpeg',quality:30,animations:'disabled'})).toString('base64')});}
+  for(const [tab,label] of screens){await page.getByRole('tab',{name:new RegExp('^'+label)}).click();await page.evaluate("window.scrollTo(0,0)");captures.push({screen:tab,width:1440,kind:'prototype',jpeg:(await page.screenshot({type:'jpeg',quality:30,animations:'disabled'})).toString('base64')});}
   expect(apiCalls).toBe(0);expect(failures).toEqual([]);expect(captures).toHaveLength(24);
 });

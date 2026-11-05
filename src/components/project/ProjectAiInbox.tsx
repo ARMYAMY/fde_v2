@@ -2081,7 +2081,7 @@ export function ProjectAiInbox({
               />
               {editingCandidate.candidateType === "action_item" && (
                 <label className="block text-sm">
-                  <input type="checkbox" className="mr-2" checked={Array.isArray(editDraft.dependsOnKeys) && editDraft.dependsOnKeys.length === 0 && editDraft.phaseCandidateKey === null && Array.isArray(editDraft.requirementCandidateKeys) && editDraft.requirementCandidateKeys.length === 0} onChange={event => { if (event.target.checked) setEditDraft(current => ({ ...current, dependsOnKeys: [], phaseCandidateKey: null, requirementCandidateKeys: [], requirementIds: [] })); }} />
+                  <input type="checkbox" className="mr-2" checked={Array.isArray(editDraft.dependsOnKeys) && editDraft.dependsOnKeys.length === 0 && editDraft.phaseCandidateKey === null && Array.isArray(editDraft.requirementCandidateKeys) && editDraft.requirementCandidateKeys.length === 0} onChange={event => { const original = editingCandidate.payloadJson as Record<string, unknown>; setEditDraft(current => ({ ...current, ...(event.target.checked ? { dependsOnKeys: [], phaseCandidateKey: null, requirementCandidateKeys: [], requirementIds: [] } : { dependsOnKeys: original.dependsOnKeys, phaseCandidateKey: original.phaseCandidateKey, requirementCandidateKeys: original.requirementCandidateKeys, requirementIds: original.requirementIds }) })); }} />
                   改为手工安排关联与依赖
                   <p className="mt-1 text-xs text-slate-500">勾选后，用下方选择的正式阶段和需求替换本批建议关联；原有依赖说明保留供人工核对。</p>
                 </label>
