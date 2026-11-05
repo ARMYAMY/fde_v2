@@ -10,6 +10,7 @@ import {
 import { routeKnowledgeQuery } from "../services/knowledgePolicy";
 import { runStructuredQuery, type StructuredQueryResult } from "../services/knowledgeQuery";
 import { acquireKnowledgeRequest } from "../services/knowledgeRequestLimits";
+import { measureKnowledgeRetrieval } from "../services/knowledgeTelemetry";
 
 function buildEvidencePack(sources: KnowledgeSource[]): string {
   return sources
@@ -41,26 +42,30 @@ export const knowledgeBaseRouter = createRouter({
       const release = acquireKnowledgeRequest(ctx.user.id);
       try {
         const policy = routeKnowledgeQuery(input.query);
-        const structured = policy.intent ? runStructuredQuery(policy.intent, input.query, ctx.user) : null;
-        let sources: KnowledgeSource[];
+        const { structured, sources } = measureKnowledgeRetrieval(policy.routeType, () => {
+          const structured = policy.intent ? runStructuredQuery(policy.intent, input.query, ctx.user) : null;
+          let sources: KnowledgeSource[];
 
-        if (policy.routeType === "sql") {
-          sources = structured?.sources ?? [];
-        } else if (policy.routeType === "hybrid") {
-          const retrieved = searchKnowledge(input.query, ctx.user, {
-            customerGroupIds: structured?.customerGroupIds,
-            limit: 12,
-          });
-          const seen = new Set<string>();
-          sources = [...(structured?.sources ?? []), ...retrieved].filter((source) => {
-            const key = `${source.sourceType}:${source.sourceId}:${source.excerpt}`;
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-          }).slice(0, 16);
-        } else {
-          sources = searchKnowledge(input.query, ctx.user, { limit: 12 });
-        }
+          if (policy.routeType === "sql") {
+            sources = structured?.sources ?? [];
+          } else if (policy.routeType === "hybrid") {
+            const retrieved = searchKnowledge(input.query, ctx.user, {
+              customerGroupIds: structured?.customerGroupIds,
+              limit: 12,
+            });
+            const seen = new Set<string>();
+            sources = [...(structured?.sources ?? []), ...retrieved].filter((source) => {
+              const key = `${source.sourceType}:${source.sourceId}:${source.excerpt}`;
+              if (seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            }).slice(0, 16);
+          } else {
+            sources = searchKnowledge(input.query, ctx.user, { limit: 12 });
+          }
+
+          return { structured, sources };
+        });
 
         if (!sources.length) {
           return {

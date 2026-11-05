@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 // tmpfs disappears when the container exits. Export only bounded reports
 // through stdout; the host validates the frames after docker run has finished.
 process.on("exit",()=>{
-  for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json"]) {
+  for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json","regression-witness.json"]) {
     const filename=path.join("/scratch/reports",name);
     if(!fs.existsSync(filename))continue;
     let fd;
@@ -87,6 +87,7 @@ fs.mkdirSync("/scratch/reports");
 const env=testEnvironment();
 check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
 check("production server backup and parser build",["scripts/ci/build-hardening.mjs"],env);
+check("synthetic witnesses against production source",["scripts/ci/regression-witness.mjs"],testEnvironment());
 try {
   check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
   check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env);

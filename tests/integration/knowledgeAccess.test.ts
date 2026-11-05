@@ -9,18 +9,24 @@ import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken } from "../../api/services/authToken";
 import { rebuildKnowledgeIndex } from "../../api/services/knowledgeIndex";
+import { LLM_CONFIG } from "../../api/lib/llm";
 
 // Only the external model boundary is replaced. Hono, tRPC, JWT and SQLite are real.
-const model = vi.hoisted(() => ({ chatText: vi.fn() }));
+const model = vi.hoisted(() => ({
+  chatText: vi.fn(),
+  realChatText: undefined as typeof import("../../api/lib/llm")["chatText"] | undefined,
+}));
 const originalDatabasePath = vi.hoisted(() => {
   const original = process.env.DATABASE_PATH;
   if (!original?.endsWith("fixture.sqlite")) throw new Error("Expected guarded fixture database path");
   process.env.DATABASE_PATH = original.slice(0, -"fixture.sqlite".length) + "knowledge-access.sqlite";
   return original;
 });
-vi.mock("../../api/lib/llm", async importOriginal => ({
-  ...await importOriginal<typeof import("../../api/lib/llm")>(), chatText: model.chatText,
-}));
+vi.mock("../../api/lib/llm", async importOriginal => {
+  const original = await importOriginal<typeof import("../../api/lib/llm")>();
+  model.realChatText = original.chatText;
+  return { ...original, chatText: model.chatText };
+});
 const app = createApp(), db = getDb(), sqlite = getSqliteClient();
 let userSequence = 100;
 function api(token?: string) {
@@ -59,13 +65,19 @@ describe("knowledge HTTP authorization and admission", () => {
     const denied = await other.api.knowledgeBase.ask.mutate({ query: "rawmarker" });
     expect(denied.sources).toEqual([]);
     expect(model.chatText).not.toHaveBeenCalled();
+    await expect(other.api.visitAnalysis.transcript.query({ customerId: customer.id })).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
     expect((await other.api.knowledgeBase.ask.mutate({ query: "publicmarker" })).sources.length).toBeGreaterThan(0);
     expect((await owner.api.knowledgeBase.ask.mutate({ query: "rawmarker" })).sources).toContainEqual(expect.objectContaining({ sourceType: "transcript", sourceId: 9876 }));
+    expect(await owner.api.visitAnalysis.transcript.query({ customerId: customer.id })).toMatchObject({ found: true, content: "rawmarker 私密原文" });
     db.insert(schema.groupRoleAssignments).values({ customerGroupId: group.id, userId: other.id, role: "technical", updatedBy: owner.id }).run();
     expect((await other.api.knowledgeBase.ask.mutate({ query: "rawmarker" })).sources).toHaveLength(1);
+    expect(await other.api.visitAnalysis.transcript.query({ customerId: customer.id })).toMatchObject({ found: true });
     db.delete(schema.groupRoleAssignments).where(eq(schema.groupRoleAssignments.userId, other.id)).run();
     expect((await other.api.knowledgeBase.ask.mutate({ query: "rawmarker" })).sources).toEqual([]);
-    expect((await (await actor("admin")).api.knowledgeBase.ask.mutate({ query: "rawmarker" })).sources).toHaveLength(1);
+    await expect(other.api.visitAnalysis.transcript.query({ customerId: customer.id })).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    const admin = await actor("admin");
+    expect((await admin.api.knowledgeBase.ask.mutate({ query: "rawmarker" })).sources).toHaveLength(1);
+    expect(await admin.api.visitAnalysis.transcript.query({ customerId: customer.id })).toMatchObject({ found: true });
   });
   it("applies access before both retrieval limits and sends only authorized model context", async () => {
     const owner = await actor(), reader = await actor();
@@ -115,11 +127,18 @@ describe("knowledge HTTP authorization and admission", () => {
     expect(hybrid.routeType).toBe("hybrid");
     expect(JSON.stringify(hybrid)).not.toContain("hidden-task-payload");
   });
-  it("fails closed for an orphan transcript and an unknown indexed source type", async () => {
+  it("fails closed after a source is deleted and for an unknown indexed source type", async () => {
     const reader = await actor();
-    db.insert(schema.transcripts).values({ customerId: 999999, content: "orphanmarker" }).run();
+    const { customer } = visit(reader.id, "deleted-source");
+    const transcript = db.insert(schema.transcripts).values({ customerId: customer.id, content: "orphanmarker" }).returning().get();
+    expect((await reader.api.knowledgeBase.ask.mutate({ query: "orphanmarker" })).sources).toHaveLength(1);
+    db.delete(schema.transcripts).where(eq(schema.transcripts.id, transcript.id)).run();
     expect((await reader.api.knowledgeBase.ask.mutate({ query: "orphanmarker" })).sources).toEqual([]);
     rebuildKnowledgeIndex();
+    // Simulate a stale index after deletion without weakening foreign-key enforcement.
+    const stale = db.insert(schema.knowledgeChunks).values({ sourceKey: `transcript:${transcript.id}`, sourceType: "transcript", sourceId: transcript.id, customerId: customer.id, customerGroupId: customer.customerGroupId, title: "orphanmarker", content: "orphanmarker", contentHash: "fixture-stale" }).returning().get();
+    sqlite.prepare("INSERT INTO knowledge_chunks_fts(rowid,title,content) VALUES(?,?,?)").run(stale.id, stale.title, stale.content);
+    expect((await reader.api.knowledgeBase.ask.mutate({ query: "orphanmarker" })).sources).toEqual([]);
     const row = db.insert(schema.knowledgeChunks).values({ sourceKey: "unknown:1", sourceType: "unknown", sourceId: 1, title: "unknownmarker", content: "unknownmarker", contentHash: "fixture" }).returning().get();
     sqlite.prepare("INSERT INTO knowledge_chunks_fts(rowid,title,content) VALUES(?,?,?)").run(row.id, row.title, row.content);
     expect((await reader.api.knowledgeBase.ask.mutate({ query: "unknownmarker" })).sources).toEqual([]);
@@ -148,5 +167,65 @@ describe("knowledge HTTP authorization and admission", () => {
     } finally { pending.forEach(resolve => resolve("done")); await Promise.all([first, second]); }
     model.chatText.mockRejectedValue(new Error("fixture model failure"));
     for (let n = 0; n < 3; n++) expect((await c.api.knowledgeBase.ask.mutate({ query: "publicmarker" })).degraded).toBe(true);
+  });
+  it("aborts real model transport on timeout and releases both admission slots", async () => {
+    const a = await actor(), b = await actor(), c = await actor();
+    visit(a.id, "timeout");
+    const signals: AbortSignal[] = [], rejectPending: Array<() => void> = [];
+    const mockFlag = vi.spyOn(LLM_CONFIG, "mock", "get").mockReturnValue(false);
+    const apiKey = vi.spyOn(LLM_CONFIG, "apiKey", "get").mockReturnValue("fixture-key");
+    const transport = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (!signal) throw Error("Real transport must pass an AbortSignal");
+      signals.push(signal);
+      const cancel = () => reject(new DOMException("Fixture aborted", "AbortError"));
+      signal.addEventListener("abort", cancel, { once: true });
+      rejectPending.push(cancel);
+    }));
+    model.chatText.mockImplementation(model.realChatText!);
+    const requests: Array<Promise<unknown>> = [];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      requests.push(a.api.knowledgeBase.ask.mutate({ query: "publicmarker" }));
+      await vi.waitFor(() => expect(signals).toHaveLength(1));
+      requests.push(b.api.knowledgeBase.ask.mutate({ query: "publicmarker" }));
+      await vi.waitFor(() => expect(signals).toHaveLength(2));
+      await vi.advanceTimersByTimeAsync(180_001);
+      expect(await Promise.all(requests)).toEqual([
+        expect.objectContaining({ degraded: true }), expect.objectContaining({ degraded: true }),
+      ]);
+      expect(signals.every(signal => signal.aborted)).toBe(true);
+      transport.mockResolvedValue(Response.json({ choices: [{ message: { content: "模型恢复" } }] }));
+      const recovered = c.api.knowledgeBase.ask.mutate({ query: "publicmarker" });
+      requests.push(recovered);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await recovered).toMatchObject({ degraded: false, answer: "模型恢复" });
+    } finally {
+      rejectPending.forEach(cancel => cancel());
+      await vi.runOnlyPendingTimersAsync();
+      await Promise.allSettled(requests);
+      vi.useRealTimers();
+      transport.mockRestore(); mockFlag.mockRestore(); apiKey.mockRestore();
+    }
+  });
+  it.each([10, 100, 500])("records safe retrieval timing for %i isolated sample rows", async sampleRows => {
+    const reader = await actor();
+    for (let n = 0; n < sampleRows; n++) visit(reader.id, `timing-${n}`);
+    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    let timing: unknown;
+    try {
+      const result = await reader.api.knowledgeBase.ask.mutate({ query: "publicmarker" });
+      expect(result.sources.length).toBeGreaterThan(0);
+      const records = log.mock.calls.filter(call => call[0] === "[knowledge.retrieval]");
+      expect(records).toHaveLength(1);
+      timing = records[0][1];
+      expect(timing).toEqual({ routeType: "rag", outcome: "ok", durationMs: expect.any(Number) });
+      const durationMs = (timing as { durationMs: number }).durationMs;
+      expect(Number.isFinite(durationMs) && durationMs >= 0).toBe(true);
+      expect(JSON.stringify(records)).not.toContain("publicmarker");
+      expect(JSON.stringify(records)).not.toContain(`knowledge-${reader.id}`);
+    } finally { log.mockRestore(); }
+    // Observation only: CI hardware and index rebuild cost are not performance gates.
+    console.info("[knowledge.fixture-timing]", { sampleRows, timing });
   });
 });

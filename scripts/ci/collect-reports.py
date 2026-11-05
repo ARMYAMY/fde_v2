@@ -22,7 +22,7 @@ if log.exists():
                     all_passed = True
                 continue
             prefix, name, encoded = line.strip().split(b" ", 2)
-            if name not in (b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"):
+            if name not in (b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json", b"regression-witness.json"):
                 raise ValueError("Unexpected report name")
             data = base64.b64decode(encoded, validate=True)
             if len(data) > 2 * 1024 * 1024 or not isinstance(json.loads(data), dict):
@@ -31,7 +31,7 @@ if log.exists():
                 target.write(data)
             retained.add(name)
             print(f"Retained synthetic test report: {name.decode('ascii')}")
-    if all_passed and retained != {b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"}:
+    if all_passed and retained != {b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json", b"regression-witness.json"}:
         raise ValueError("Passing run is missing required reports")
     summary = ["## 远程质量检查", "", "测试、编译和浏览器均在GitHub临时环境执行。", ""]
     coverage_file = output / "coverage-summary.json"
