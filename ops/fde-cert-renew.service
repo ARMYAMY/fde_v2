@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew FDE IP certificate without affecting other certificates
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/fde-certbot/bin/certbot renew --non-interactive --config-dir /etc/fde-acme --work-dir /var/lib/fde-acme-state --logs-dir /var/log/fde-acme --deploy-hook /etc/fde/renew-deploy.sh
+TimeoutStartSec=15min
+UMask=0077

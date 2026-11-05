@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { getSqliteClient } from "../queries/connection";
 import { extractKnowledgeTerms } from "./knowledgePolicy";
+import { knowledgeAccess } from "./knowledgeAccess";
+import type { VisitActor } from "./visitAccessPolicy";
 
 type RawRow = Record<string, unknown>;
 
@@ -58,6 +60,7 @@ function asText(value: unknown): string {
 }
 
 function asNumber(value: unknown): number | null {
+  if (value == null || value === "") return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -391,11 +394,13 @@ function toSource(row: RawRow, terms: string[]): KnowledgeSource {
 
 export function searchKnowledge(
   query: string,
+  actor: VisitActor,
   options?: { customerGroupIds?: number[]; limit?: number },
 ): KnowledgeSource[] {
   ensureKnowledgeIndex();
   const sqlite = getSqliteClient();
   const terms = extractKnowledgeTerms(query);
+  const access = knowledgeAccess(actor);
   const limit = Math.min(20, Math.max(1, options?.limit ?? 12));
   const groupIds = [...new Set(options?.customerGroupIds ?? [])].filter(Number.isInteger);
   const groupSql = groupIds.length
@@ -412,11 +417,11 @@ export function searchKnowledge(
         SELECT k.*, bm25(knowledge_chunks_fts, 4.0, 1.0) AS score
         FROM knowledge_chunks_fts
         JOIN knowledge_chunks k ON k.id = knowledge_chunks_fts.rowid
-        WHERE knowledge_chunks_fts MATCH ?${groupSql}
+        WHERE knowledge_chunks_fts MATCH ?${groupSql} AND ${access.chunk}
         ORDER BY score
         LIMIT ?
       `)
-      .all(match, ...groupIds, limit) as RawRow[];
+      .all(access.bindings, match, ...groupIds, limit) as RawRow[];
     for (const row of ftsRows) {
       const id = Number(row.id);
       if (!seen.has(id)) {
@@ -437,11 +442,11 @@ export function searchKnowledge(
       .prepare(`
         SELECT k.*, NULL AS score
         FROM knowledge_chunks k
-        WHERE (${likeSql})${groupSql}
+        WHERE (${likeSql})${groupSql} AND ${access.chunk}
         ORDER BY k.source_updated_at DESC, k.id DESC
         LIMIT ?
       `)
-      .all(...params, ...groupIds, limit * 2) as RawRow[];
+      .all(access.bindings, ...params, ...groupIds, limit * 2) as RawRow[];
     for (const row of likeRows) {
       const id = Number(row.id);
       if (!seen.has(id) && rows.length < limit) {

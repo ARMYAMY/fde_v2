@@ -88,7 +88,7 @@ export const userAdminRouter = createRouter({
 
   // ── 重置密码（重置后旧 token 全部失效）──
   resetPassword: adminQuery
-    .input(z.object({ id: z.number(), newPassword: z.string().min(4).max(100) }))
+    .input(z.object({ id: z.number(), newPassword: z.string().min(10).max(100) }))
     .mutation(async ({ input, ctx }) => {
       return resetAccountPassword(ctx.user, input.id, input.newPassword);
     }),

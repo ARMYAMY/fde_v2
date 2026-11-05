@@ -1,0 +1,25 @@
+[Unit]
+Description=Verified FDE database and attachment backup
+
+[Service]
+Type=oneshot
+User=fde
+Group=fde
+WorkingDirectory=/srv/fde/current
+EnvironmentFile=/etc/fde/backup.env
+Environment=TMPDIR=/srv/fde/tmp
+ExecStart=/opt/fde/node/bin/node /srv/fde/current/backup-workspace.js daily
+TimeoutStartSec=20min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/srv/fde/backups /srv/fde/tmp
+CapabilityBoundingSet=
+MemoryMax=512M
+TasksMax=32
+StandardOutput=journal
+StandardError=journal
+LogNamespace=fde

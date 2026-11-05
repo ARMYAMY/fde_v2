@@ -28,14 +28,14 @@ describe("signed token boundary",()=>{
 });
 
 describe("password verification",()=>{
-  it("uses independent salts and rejects a different password",()=>{
+  it("uses independent salts and rejects a different password",async()=>{
     const password="synthetic-only-password";
-    const first=hashPassword(password), second=hashPassword(password);
+    const first=await hashPassword(password), second=await hashPassword(password);
     expect(first).not.toBe(second);expect(first).not.toContain(password);
-    expect(verifyPassword(password,first)).toEqual({ok:true,needUpgrade:false});
-    expect(verifyPassword("different-password",first)).toEqual({ok:false,needUpgrade:false});
+    expect(await verifyPassword(password,first)).toEqual({ok:true,needUpgrade:false});
+    expect(await verifyPassword("different-password",first)).toEqual({ok:false,needUpgrade:false});
   });
-  it.each(["scrypt:","scrypt:salt:","scrypt::00","scrypt:salt:zz","scrypt:salt:00","not-a-hash"])("fails closed for malformed stored password %s",stored=>{
-    expect(verifyPassword("synthetic-password",stored)).toEqual({ok:false,needUpgrade:false});
+  it.each(["scrypt:","scrypt:salt:","scrypt::00","scrypt:salt:zz","scrypt:salt:00","not-a-hash"])("fails closed for malformed stored password %s",async stored=>{
+    expect(await verifyPassword("synthetic-password",stored)).toEqual({ok:false,needUpgrade:false});
   });
 });

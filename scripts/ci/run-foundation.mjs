@@ -86,6 +86,7 @@ function check(name,args,env) {
 fs.mkdirSync("/scratch/reports");
 const env=testEnvironment();
 check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
+check("production server backup and parser build",["scripts/ci/build-hardening.mjs"],env);
 try {
   check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
   check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env);

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check short-lived FDE IP certificate twice daily
+
+[Timer]
+OnCalendar=*-*-* 00,12:00:00
+RandomizedDelaySec=30min
+Persistent=true
+Unit=fde-cert-renew.service
+
+[Install]
+WantedBy=timers.target

@@ -15,6 +15,8 @@ export type TrpcContext = {
   req: Request;
   resHeaders: Headers;
   user: SessionUser | null;
+  /** Derived from the server transport. Direct in-process callers share unknown. */
+  clientIp?: string;
 };
 
 export async function getSessionUserFromRequest(req: Request): Promise<SessionUser | null> {
@@ -35,8 +37,9 @@ export async function getSessionUserFromRequest(req: Request): Promise<SessionUs
 
 export async function createContext(
   opts: FetchCreateContextFnOptions,
+  clientIp = "unknown",
 ): Promise<TrpcContext> {
-  const base = { req: opts.req, resHeaders: opts.resHeaders, user: null as SessionUser | null };
+  const base = { req: opts.req, resHeaders: opts.resHeaders, user: null as SessionUser | null, clientIp };
 
   base.user = await getSessionUserFromRequest(opts.req);
   return base;

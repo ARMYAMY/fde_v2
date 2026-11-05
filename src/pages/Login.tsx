@@ -15,14 +15,14 @@ export default function Login() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password.trim()) return;
+    if (!username.trim() || !password) return;
 
     try {
       if (mode === 'login') {
-        await login(username.trim(), password.trim());
+        await login(username.trim(), password);
         navigate('/customers');
       } else {
-        await register(username.trim(), password.trim(), displayName.trim() || undefined);
+        await register(username.trim(), password, displayName.trim() || undefined);
         setRegisterDone(true);
       }
     } catch {
@@ -123,7 +123,10 @@ export default function Login() {
                   type="password"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
-                  placeholder="输入密码"
+                  placeholder={mode === 'register' ? '设置密码（至少10个字符）' : '输入密码'}
+                  minLength={mode === 'register' ? 10 : undefined}
+                  maxLength={100}
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
                   required
                 />

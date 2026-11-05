@@ -23,7 +23,7 @@ import {
   calculatePhaseStatus,
   projectPlanSummary,
 } from "../services/projectPlan";
-import { listProjectMembers } from "../repositories/projectRepository";
+import { listProjectMembers, projectScope } from "../repositories/projectRepository";
 
 const StatusSchema = z.enum([
   "not_started",
@@ -1019,6 +1019,8 @@ export const projectPlanRouter = createRouter({
           ? eq(projectPlanItems.assignedBy, ctx.user.id)
           : eq(projectPlanItems.ownerUserId, ctx.user.id),
       ];
+      const scope = projectScope(projectActor(ctx.user));
+      if (scope) filters.push(scope);
       if (input?.statuses?.length)
         filters.push(inArray(projectPlanItems.status, input.statuses));
       const rows = await database()

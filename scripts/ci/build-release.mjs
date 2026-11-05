@@ -16,6 +16,7 @@ fs.mkdirSync(output);
 await buildClient({ build: { outDir: path.join(output, "public"), emptyOutDir: false } });
 const { scripts } = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const targets = new Map();
+targets.set("backup-workspace.js", "db/backup-workspace.ts");
 for (const name of ["prebuild", "build", "postbuild", "build:document-parser"]) {
   for (const match of scripts[name].matchAll(/esbuild\s+([\w/.-]+).*?--outfile=dist\/([\w.-]+)/g)) {
     targets.set(match[2], match[1]);
@@ -24,7 +25,7 @@ for (const name of ["prebuild", "build", "postbuild", "build:document-parser"]) 
 const banner = "import{createRequire}from'module';const require=createRequire(import.meta.url);import{fileURLToPath}from'url';import{dirname}from'path';const __filename=fileURLToPath(import.meta.url);const __dirname=dirname(__filename);";
 for (const [filename, entry] of targets) {
   await buildServer({
-    entryPoints: [entry], bundle: true, platform: "node", target: "node20", format: "esm",
+    entryPoints: [entry], bundle: true, platform: "node", target: "node24", format: "esm",
     outfile: path.join(output, filename), banner: { js: banner },
     external: entry.endsWith("documentParserChild.ts")
       ? ["@napi-rs/canvas", "@napi-rs/canvas-*", "pdfjs-dist", "tesseract.js", "@tesseract.js-data/*"] : [],
@@ -44,8 +45,8 @@ function record(directory) {
 record(output);
 const manifest = {
   commit, sourceTree, builtAt: new Date().toISOString(), node: process.version,
-  targetNode: "20", lockfileSha256: sha(fs.readFileSync("pnpm-lock.yaml")), files,
-  runtimeDependencies: "Reuse existing server runtime; no credential or node_modules is packaged",
+  targetNode: "24", lockfileSha256: sha(fs.readFileSync("pnpm-lock.yaml")), files,
+  runtimeDependencies: "Prepare an isolated Node 24 runtime from this lockfile; do not reuse Node 20 native modules",
 };
 fs.writeFileSync(path.join(output, "release-manifest.json"), JSON.stringify(manifest, null, 2), { flag: "wx" });
 const name = `workspace-${commit.slice(0, 7)}-test-foundation.tar.gz`;
@@ -56,7 +57,7 @@ fs.writeFileSync(path.join("/release-output", "release-checksums.json"), JSON.st
 // It can replay the existing SIGKILL tests against an isolated restored copy.
 await buildServer({
   entryPoints: ["tests/support/concurrentActor.ts"], bundle: true, platform: "node",
-  target: "node20", format: "esm", outfile: "/release-output/concurrent-actor.mjs",
+  target: "node24", format: "esm", outfile: "/release-output/concurrent-actor.mjs",
   banner: { js: banner }, external: ["better-sqlite3"],
 });
 console.log(JSON.stringify({ commit, archive: name, archiveSha256, entries: targets.size }));
