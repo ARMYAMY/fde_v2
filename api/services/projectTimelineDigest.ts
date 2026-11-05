@@ -110,7 +110,6 @@ function uniqueBy<T>(items: T[], key: (item: T) => string) {
 
 function groupTitle(
   events: TimelineEventRow[],
-  importance: "key" | "normal",
   counts: ProgressTimelineGroup["counts"],
 ) {
   if (events.length === 1) return events[0].title;
@@ -126,7 +125,6 @@ function groupTitle(
 
 function groupSummary(
   events: TimelineEventRow[],
-  importance: "key" | "normal",
   counts: ProgressTimelineGroup["counts"],
   pendingRequirements: number,
   pendingDecisions: number,
@@ -200,8 +198,8 @@ export function buildProgressTimeline(
         groupId,
         category: categories.size === 1 ? [...categories][0] : "mixed",
         importance,
-        title: groupTitle(ordered, importance, counts),
-        summary: groupSummary(ordered, importance, counts, pendingRequirements, pendingDecisions),
+        title: groupTitle(ordered, counts),
+        summary: groupSummary(ordered, counts, pendingRequirements, pendingDecisions),
         occurredAt: ordered[0].occurredAt,
         actor:
           ordered[0].createdBy == null
