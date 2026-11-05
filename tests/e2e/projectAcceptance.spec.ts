@@ -32,7 +32,7 @@ test("cross-section AI review excludes broken references and writes editable for
   await project(page,"requirements");await expect(page.getByRole("row").filter({hasText:"完整业务能力需求"})).toContainText("已确认");
   await project(page,"decisions");await expect(page.getByText("有证据的业务决策",{exact:true})).toBeVisible();
   await project(page,"plan");const task=page.getByRole("row").filter({hasText:"AI确认后可编辑的任务"});await expect(task).toContainText("REQ-002");await task.getByRole("button",{name:"编辑",exact:true}).click();
-  const drawer=page.getByRole("dialog");await drawer.getByLabel("任务名称",{exact:true}).fill("AI任务经人工继续修改");await drawer.getByRole("button",{name:"保存任务信息",exact:true}).click();await page.reload();await expect(page.getByRole("row").filter({hasText:"AI任务经人工继续修改"})).toBeVisible();
+  const drawer=page.getByRole("dialog");await drawer.getByLabel("任务名称",{exact:true}).fill("AI任务经人工继续修改");await drawer.getByRole("button",{name:"保存任务信息",exact:true}).click();await expect(drawer.getByRole("heading",{name:/AI任务经人工继续修改/})).toBeVisible();await page.reload();await expect(page.getByRole("row").filter({hasText:"AI任务经人工继续修改"})).toBeVisible();
   await project(page,"timeline");await expect(page.getByText("AI确认后的阶段简报",{exact:true}).first()).toBeVisible();
   await project(page);await expect(page.getByText("AI整理后的背景",{exact:true})).toBeVisible();await expect(page.getByText("合成客户联系人",{exact:false}).first()).toBeVisible();
 });
