@@ -1062,8 +1062,15 @@ export function ProjectAiInbox({
   const refresh = async () => {
     setSelected(new Set());
     await Promise.all([
-      utils.projectMemory.aiReviewQueue.invalidate(),
-      utils.projectMemory.aiInbox.invalidate(),
+      // Reviewing can update any project section, including queries already
+      // prefetched by this inbox. Do not show fresh review counts with stale facts.
+      utils.projectMemory.invalidate(),
+      utils.requirement.invalidate(),
+      utils.decision.invalidate(),
+      utils.projectPlan.invalidate(),
+      utils.projectRisk.invalidate(),
+      utils.projectStakeholder.invalidate(),
+      utils.delivery.invalidate(),
       utils.project.getOverview.invalidate({ projectId }),
       onChanged(),
     ]);
