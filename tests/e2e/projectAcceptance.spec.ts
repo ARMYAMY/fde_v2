@@ -8,6 +8,9 @@ async function project(page:Page,tab="overview") {
   await page.goto(`/#/projects/4?tab=${tab}`);await expect(page.getByRole("heading",{name:"综合验收项目",exact:true})).toBeVisible();
 }
 test.beforeEach(async({page})=>{await page.route("**/*",route=>new URL(route.request().url()).origin==="http://127.0.0.1:4197"?route.continue():route.abort());});
+test.afterEach(async({page},info)=>{
+  if(info.status!==info.expectedStatus && !page.isClosed()) console.error("SYNTHETIC_ACCEPTANCE_FAILURE_STATE "+JSON.stringify((await page.locator('body').ariaSnapshot()).slice(0,16_000)));
+});
 test.afterAll(()=>{
   if (!captures.length) return;
   const report=JSON.stringify({syntheticOnly:true,productionAccess:false,captures});
@@ -19,6 +22,8 @@ test("cross-section AI review excludes broken references and writes editable for
   await login(page);await project(page,"ai-inbox");
   await expect(page.getByText(/关联建议不完整：/)).toBeVisible();
   await expect(page.getByRole("checkbox",{name:"选择关联缺失的任务建议",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:/^项目任务 2$/}).click();
+  await page.getByRole("button",{name:"返回全部建议",exact:true}).click();
   await page.getByRole("checkbox",{name:"全选可批量确认的建议",exact:true}).check();
   await page.getByRole("button",{name:"检查并写入已选择内容",exact:true}).click();
   const preview=page.getByRole("dialog");await expect(preview).toContainText("共选择 8 条建议");
@@ -41,6 +46,7 @@ test("editing a risk preserves its assigned owner and a manual progress note sur
 
 test("task and delivery filters lead to their own details instead of the requirement page",async({page})=>{
   await login(page);await project(page,"timeline");await page.getByRole("button",{name:"任务",exact:true}).click();await page.getByRole("button",{name:"查看项目计划",exact:true}).first().click();await expect(page).toHaveURL(/tab=plan/);await expect(page.getByRole("dialog").getByLabel("任务名称",{exact:true})).toHaveValue("AI任务经人工继续修改");
+  await page.goBack();await expect(page.getByRole("button",{name:"任务",exact:true})).toHaveAttribute("aria-pressed","true");
   await project(page,"delivery");await page.getByRole("button",{name:/V0.1.*综合验收草稿/}).click();await page.getByRole("button",{name:"编辑版本",exact:true}).click();const editor=page.getByRole("dialog");await editor.getByLabel("版本名称",{exact:true}).fill("可追溯的交付草稿");await editor.getByRole("button",{name:/保存/}).last().click();await expect(editor).not.toBeVisible();
   await project(page,"timeline");await page.getByRole("button",{name:"交付",exact:true}).click();await page.getByRole("button",{name:"查看交付版本",exact:true}).first().click();await expect(page).toHaveURL(/tab=delivery/);await expect(page.getByText(/V0.1 · 可追溯的交付草稿/)).toBeVisible();
 });

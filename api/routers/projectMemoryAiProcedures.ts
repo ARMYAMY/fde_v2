@@ -964,11 +964,23 @@ export const projectMemoryAiProcedures = {
             row.value
           );
       }
-      const dependencyRows = rows.length ? await database().select({ aiRunId: projectAiCandidates.aiRunId, payload: projectAiCandidates.payloadJson }).from(projectAiCandidates).where(and(eq(projectAiCandidates.projectId, input.projectId), inArray(projectAiCandidates.aiRunId, [...new Set(rows.map(row => row.candidate.aiRunId))]), eq(projectAiCandidates.status, "pending"))) : [];
+      const pageRunIds = [...new Set(rows.map(row => row.candidate.aiRunId))];
+      // Dependency diagnosis needs keys, never complete payloads of other rows.
+      const dependencyRows = pageRunIds.length
+        ? await database().select({
+            aiRunId: projectAiCandidates.aiRunId,
+            type: projectAiCandidates.candidateType,
+            candidateKey: sql<string | null>`coalesce(${projectAiCandidates.candidateKey}, json_extract(${projectAiCandidates.payloadJson}, '$.candidateKey'))`,
+          }).from(projectAiCandidates).where(and(
+            eq(projectAiCandidates.projectId, input.projectId),
+            inArray(projectAiCandidates.aiRunId, pageRunIds),
+            eq(projectAiCandidates.status, "pending"),
+          ))
+        : [];
       return {
         items: rows.map(({ candidate, ...extra }) => ({
           ...candidate,
-          missingDependencyKeys: missingSuggestionDependencies(candidate.payloadJson as unknown as Parameters<typeof missingSuggestionDependencies>[0], dependencyRows.filter(row => row.aiRunId === candidate.aiRunId).map(row => row.payload as unknown as Parameters<typeof missingSuggestionDependencies>[0])),
+          missingDependencyKeys: candidate.status === "pending" ? missingSuggestionDependencies(candidate.payloadJson as unknown as Parameters<typeof missingSuggestionDependencies>[0], dependencyRows.filter(row => row.aiRunId === candidate.aiRunId)) : [],
           payloadJson: candidateReviewPayload(candidate.payloadJson),
           evidenceQuote: undefined,
           evidenceLocatorJson: undefined,

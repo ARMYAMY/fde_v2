@@ -254,6 +254,19 @@ const phase = {
 };
 
 describe("acceptance regressions from real review", () => {
+  it("resolves artifact, test and deployment progress to the owning version in the same project", async () => {
+    const f=fixture();
+    const version=db.insert(schema.deliveryVersions).values({projectId:f.project.id,versionNo:"V0.1",name:"合成交付",scope:"合成范围",createdBy:f.owner.id}).returning().get();
+    const artifact=db.insert(schema.deliveryArtifacts).values({deliveryVersionId:version.id,artifactType:"document",name:"合成文档",createdBy:f.owner.id}).returning().get();
+    const test=db.insert(schema.deliveryTestRecords).values({deliveryVersionId:version.id,name:"合成测试",createdBy:f.owner.id}).returning().get();
+    const deployment=db.insert(schema.deploymentRecords).values({deliveryVersionId:version.id,environmentType:"test",environmentName:"合成环境",deployedAt:when,deployedBy:f.owner.id}).returning().get();
+    for(const [type,id] of [["delivery_artifact",artifact.id],["test_record",test.id],["deployment_record",deployment.id]] as const)db.insert(schema.projectEvents).values({projectId:f.project.id,eventType:"delivery",targetType:type,targetId:id,title:type,occurredAt:when,uniqueKey:type,createdBy:f.owner.id}).run();
+    const progress=await f.ownerApi.projectMemory.progressTimeline({projectId:f.project.id,categories:["delivery"]});
+    expect(progress.items.flatMap(item=>item.targetRefs)).toHaveLength(3);
+    for(const item of progress.items.flatMap(item=>item.targetRefs))expect(item.parent).toEqual({type:"delivery_version",id:version.id});
+    expect(progress.items[0].counts.deliveries).toBe(1);
+    await expect(f.viewerApi.projectMemory.progressTimeline({projectId:f.project.id,categories:["delivery"]})).resolves.toMatchObject({items:expect.any(Array)});
+  });
   it("keeps dependent tasks pending after real evidence validation drops an unsupported requirement", async () => {
     const f=fixture();const recent=f.run;
     const base={version:1,sourceDocumentId:f.source.id,evidenceQuote,evidenceLocator:{kind:"text",start:0,end:evidenceQuote.length}};
@@ -290,6 +303,14 @@ describe("acceptance regressions from real review", () => {
     const result=await f.ownerApi.projectMemory.acceptAiCandidate({...item,phaseId:phaseRow.id,editedPayload:{...original.payloadJson,dependsOnKeys:[],phaseCandidateKey:null,requirementCandidateKeys:[],requirementIds:[req.id]}});
     expect(db.select().from(schema.projectTaskRequirementLinks).get()).toMatchObject({projectId:f.project.id,taskId:result.entityId,requirementId:req.id});
     expect(db.select().from(schema.projectAiCandidates).where(eq(schema.projectAiCandidates.id,item.candidateId)).get()).toMatchObject({status:"accepted",evidenceQuote});
+    const processed=await f.ownerApi.projectMemory.aiReviewQueue({projectId:f.project.id,view:"processed"});
+    expect(processed.items.find(row=>row.id===item.candidateId)?.missingDependencyKeys).toEqual([]);
+    sqlite.exec("UPDATE project_events SET metadata_json=NULL WHERE target_type='project_task'");
+    const historicalRows=db.select().from(schema.projectEvents).all();
+    const legacy=await f.ownerApi.projectMemory.progressTimeline({projectId:f.project.id});
+    expect(legacy.items[0].origin).toBe("ai_confirmed");
+    expect(legacy.items[0].sourceRefs).toEqual([{id:f.source.id,title:f.source.title}]);
+    expect(db.select().from(schema.projectEvents).all()).toEqual(historicalRows);
   });
   it("filters historical manual and AI task/delivery events without rewriting old records", async () => {
     const f=fixture();

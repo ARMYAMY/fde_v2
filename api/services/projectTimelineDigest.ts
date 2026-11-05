@@ -24,6 +24,7 @@ export type TimelineTargetRef = {
   code?: string;
   title?: string;
   status?: string;
+  parent?: { type: "delivery_version"; id: number };
 };
 
 export type TimelineSourceRef = { id: number; title: string };
@@ -36,6 +37,7 @@ export type ProgressTimelineGroup = {
   summary: string | null;
   occurredAt: Date;
   actor: { id: number; name: string } | null;
+  origin: "system" | "manual" | "ai_confirmed";
   statusLabel?: string;
   detailOnly: boolean;
   counts: {
@@ -81,6 +83,8 @@ export function classifyTimelineEvent(event: TimelineEventRow): TimelineImportan
 
 function sourceIdOf(event: TimelineEventRow) {
   if (event.targetType === "source_document" && event.targetId) return event.targetId;
+  const metadataSource = event.metadataJson?.sourceDocumentId;
+  if (typeof metadataSource === "number" && Number.isInteger(metadataSource) && metadataSource > 0) return metadataSource;
   const match = event.uniqueKey.match(/:source:(\d+)/);
   return match ? Number(match[1]) : null;
 }
@@ -90,7 +94,8 @@ function sessionKey(event: TimelineEventRow) {
   if (event.batchKey) return `batch:${event.batchKey}`;
   if (event.createdBy == null) return `event:${event.id}`;
   const bucket = Math.floor(event.occurredAt.getTime() / TEN_MINUTES);
-  return `session:${event.createdBy}:${bucket}`;
+  const origin = event.actionType?.endsWith(".ai_candidate_accepted") ? "ai" : "human";
+  return `session:${event.createdBy}:${bucket}:${origin}`;
 }
 
 function uniqueBy<T>(items: T[], key: (item: T) => string) {
@@ -108,12 +113,14 @@ function groupTitle(
   importance: "key" | "normal",
   counts: ProgressTimelineGroup["counts"],
 ) {
-  if (importance === "key" && events.length === 1) return events[0].title;
+  if (events.length === 1) return events[0].title;
   if ((counts.tasks || counts.deliveries) && (counts.requirements || counts.decisions)) return "完成一轮项目整理";
   if (counts.requirements && counts.decisions) return "完成一轮需求与决策梳理";
   if (counts.requirements) return `整理出${counts.requirements}项需求`;
   if (counts.decisions) return `整理出${counts.decisions}项项目决策`;
-  if (counts.sources) return `新增${counts.sources}份项目资料`;
+  if (counts.tasks) return `更新${counts.tasks}项计划与任务`;
+  if (counts.deliveries) return `更新${counts.deliveries}个交付版本`;
+  if (counts.sources && events.every(event => event.eventType === "source")) return `整理${counts.sources}份项目资料`;
   return events[0]?.title ?? "项目进展";
 }
 
@@ -124,7 +131,7 @@ function groupSummary(
   pendingRequirements: number,
   pendingDecisions: number,
 ) {
-  if (importance === "key" && events.length === 1) return events[0].summary;
+  if (events.length === 1) return events[0].summary;
   const parts: string[] = [];
   if (counts.sources && (counts.requirements || counts.decisions)) {
     parts.push(`基于${counts.sources}份项目资料`);
@@ -176,12 +183,13 @@ export function buildProgressTimeline(
       const sources = sourceIds.map(id => sourceMap.get(id) ?? { id, title: `资料 #${id}` });
       const requirements = targets.filter(item => item.type === "requirement");
       const decisions = targets.filter(item => item.type === "decision");
+      const deliveryIds = new Set(targets.flatMap(item => item.type === "delivery_version" ? [item.id] : item.parent?.type === "delivery_version" ? [item.parent.id] : []));
       const counts = {
         sources: sources.length,
         requirements: requirements.length,
         decisions: decisions.length,
         ...(targets.some(item => ["project_task", "project_phase", "project_plan_item"].includes(item.type)) ? { tasks: targets.filter(item => ["project_task", "project_phase", "project_plan_item"].includes(item.type)).length } : {}),
-        ...(targets.some(item => item.type === "delivery_version") ? { deliveries: targets.filter(item => item.type === "delivery_version").length } : {}),
+        ...(deliveryIds.size ? { deliveries: deliveryIds.size } : {}),
         details: ordered.length,
       };
       const pendingRequirements = requirements.filter(item => item.status === "proposed").length;
@@ -199,6 +207,7 @@ export function buildProgressTimeline(
           ordered[0].createdBy == null
             ? null
             : { id: ordered[0].createdBy, name: ordered[0].actorName || "团队成员" },
+        origin: ordered.every(item => item.actionType?.endsWith(".ai_candidate_accepted")) ? "ai_confirmed" : ordered.every(item => item.targetType === "project_progress") ? "manual" : "system",
         statusLabel:
           pendingRequirements || pendingDecisions
             ? "待确认"

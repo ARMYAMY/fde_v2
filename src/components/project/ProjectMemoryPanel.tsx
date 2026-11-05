@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import {
   Activity,
   Archive,
@@ -102,11 +102,21 @@ function Timeline({
 }: Props) {
   const navigate = useNavigate();
   const utils = trpc.useUtils();
-  const [view, setView] = useState<"progress" | "audit">(
-    timelineDigestEnabled ? "progress" : "audit"
-  );
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get("progressView") === "audit" ? "audit" : "progress";
+  const setView = (next: "progress" | "audit") => {
+    const params = new URLSearchParams(searchParams);
+    if (next === "audit") params.set("progressView", "audit"); else params.delete("progressView");
+    setSearchParams(params, { replace: true });
+  };
   const visibleView = timelineDigestEnabled ? view : "audit";
-  const [filter, setFilter] = useState("key");
+  const requestedFilter = searchParams.get("progressFilter") ?? "key";
+  const filter = ["key", "all", "source", "requirement", "decision", "task", "delivery", "project_state"].includes(requestedFilter) ? requestedFilter : "key";
+  const setFilter = (next: string) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === "key") params.delete("progressFilter"); else params.set("progressFilter", next);
+    setSearchParams(params, { replace: true });
+  };
   const [auditType, setAuditType] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [progressEditorOpen, setProgressEditorOpen] = useState(false);
@@ -382,6 +392,7 @@ function Timeline({
                     key={value}
                     size="sm"
                     variant={filter === value ? "secondary" : "ghost"}
+                    aria-pressed={filter === value}
                     onClick={() => setFilter(value)}
                   >
                     {label}
@@ -418,6 +429,7 @@ function Timeline({
                                   <Badge variant="outline">
                                     {eventTypeText[item.category] ?? "项目进展"}
                                   </Badge>
+                                  <ProjectOriginBadge origin={item.origin} />
                                   {item.statusLabel && (
                                     <Badge variant="secondary">
                                       {item.statusLabel}
@@ -458,9 +470,9 @@ function Timeline({
                                 操作人：{item.actor?.name ?? "系统"}
                               </p>
                               <div className="flex flex-wrap gap-2">
-                                {item.targetRefs.filter(ref => ["project_plan_item", "project_task", "project_phase", "delivery_version"].includes(ref.type)).map(ref => (
-                                  <Button key={`${ref.type}-${ref.id}`} size="sm" variant="outline" onClick={() => goTo(ref.type, ref.id)}>
-                                    {ref.type === "delivery_version" ? "查看交付版本" : "查看项目计划"}
+                                {item.targetRefs.filter(ref => ref.parent || ["project_plan_item", "project_task", "project_phase", "delivery_version"].includes(ref.type)).filter((ref, index, refs) => refs.findIndex(other => `${other.parent?.type ?? other.type}:${other.parent?.id ?? other.id}` === `${ref.parent?.type ?? ref.type}:${ref.parent?.id ?? ref.id}`) === index).map(ref => (
+                                  <Button key={`${ref.type}-${ref.id}`} size="sm" variant="outline" onClick={() => goTo(ref.parent?.type ?? ref.type, ref.parent?.id ?? ref.id)}>
+                                    {(ref.parent?.type ?? ref.type) === "delivery_version" ? "查看交付版本" : "查看项目计划"}
                                   </Button>
                                 ))}
                                 {item.targetRefs.some(

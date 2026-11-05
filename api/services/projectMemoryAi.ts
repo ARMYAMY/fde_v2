@@ -1312,6 +1312,7 @@ function acceptProjectCandidateInTransaction(
     beforeJson: { candidateId: input.candidate.id },
     afterJson: { sourceDocumentId: input.payload.sourceDocumentId },
     auditSource: "ai_accept",
+    metadata: { sourceDocumentId: input.payload.sourceDocumentId, aiRunId: input.candidate.aiRunId },
     projectPatch,
   });
   const updated = tx

@@ -180,7 +180,7 @@ export function ProjectMemoryInsights({
               </p>
             </div>
             <div className="rounded-lg bg-violet-50 p-3">
-              <p className="text-xs text-violet-600">待确认建议</p>
+              <p className="text-xs text-violet-600">本次待确认建议</p>
               <p className="mt-1 text-xl font-bold text-violet-800">
                 {canManage ? (inbox.data?.total ?? 0) : "—"}
               </p>

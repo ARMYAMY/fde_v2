@@ -1448,6 +1448,13 @@ export function ProjectAiInbox({
           </div>
         )}
 
+      {view === "pending" && type === "action_item" && items.some(item => Boolean(item.payloadJson.phaseCandidateKey) || (Array.isArray(item.payloadJson.requirementCandidateKeys) && item.payloadJson.requirementCandidateKeys.length > 0)) && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="note">
+          这些任务关联了本批需求或阶段。请返回全部建议，一并审核关联内容；也可以逐条修改，明确关联已有需求和阶段。
+          <Button size="sm" variant="outline" className="ml-2" onClick={() => { setType(undefined); setSelected(new Set()); }}>返回全部建议</Button>
+        </div>
+      )}
+
       {canManage && view === "pending" && type && eligibleItems.length > 0 && (
         <div className="sticky top-2 z-10 rounded-xl border border-slate-200 bg-white p-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
