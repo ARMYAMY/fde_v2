@@ -43,7 +43,7 @@ HTTP集成通过Request/Response适配器分发，不启动端口或后台Worker
 
 打开PR的检查项，再打开`foundation`作业。日志按`CHECK_START`、`CHECK_PASSED`、`CHECK_FAILED`显示类型、单元/HTTP/迁移/覆盖率、前端构建、测试服务准备和浏览器流程。任何一组失败都停止后续执行；未运行的检查不能记为通过。
 
-检查结束后，宿主工具只接收三个有大小限制的普通JSON文件，拒绝路径、链接和目录。GitHub附件`isolated-test-reports`保留覆盖率、浏览器及前端类型结果7天；不包含生产数据。测试程序无法直接写宿主报告目录，也不会拿到上传附件的凭证。
+检查结束后，宿主工具只接收四个有大小限制的普通JSON文件，拒绝路径、链接和目录。GitHub附件`isolated-test-reports`保留覆盖率、浏览器、前端类型及`project-parity-review.json`逐页截图报告7天；截图仅来自合成数据库和仓库原型，不包含生产数据。测试程序无法直接写宿主报告目录，也不会拿到上传附件的凭证。原型只在GitHub临时目录单独构建，正式构建仍不包含prototype.html。
 
 `scripts/ci/Dockerfile.lock`用于在受控远程准备环境中更新依赖锁，不参与正常测试。其文本输出必须有结束标记并匹配SHA-256；截断日志不得作为完整锁文件。
 

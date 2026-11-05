@@ -255,7 +255,7 @@ const phase = {
 
 describe("acceptance regressions from real review", () => {
   it("keeps dependent tasks pending after real evidence validation drops an unsupported requirement", async () => {
-    const f=fixture();const recent=nextRun(f);
+    const f=fixture();const recent=f.run;
     const base={version:1,sourceDocumentId:f.source.id,evidenceQuote,evidenceLocator:{kind:"text",start:0,end:evidenceQuote.length}};
     const spy=vi.spyOn(llm,"chatJson").mockResolvedValue({candidates:[{...base,...requirement,evidenceQuote:"Synthetic quotation absent from the document"},{...base,...task}]});
     try {

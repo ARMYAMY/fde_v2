@@ -97,7 +97,7 @@ export const projectMemoryRouter = createRouter({
       );
       const filters = [eq(projectEvents.projectId, input.projectId)];
       if (input.categories?.length) {
-        const taskEvent = sql`(${projectEvents.eventType} = 'task' OR ${projectEvents.targetType} IN ('project_plan_item', 'project_task', 'project_phase') OR ${projectEvents.actionType} LIKE 'project_plan.%')`;
+        const taskEvent = sql`(${projectEvents.eventType} = 'task' OR ${projectEvents.targetType} IN ('project_plan_item', 'project_task', 'project_phase') OR substr(${projectEvents.actionType}, 1, 13) = 'project_plan.')`;
         const deliveryEvent = sql`(${projectEvents.eventType} = 'delivery' OR ${projectEvents.targetType} = 'delivery_version')`;
         filters.push(or(...input.categories.map(category => category === "task"
           ? taskEvent

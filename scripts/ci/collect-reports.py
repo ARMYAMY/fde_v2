@@ -52,6 +52,10 @@ if log.exists():
     if type_file.exists():
         types = json.loads(type_file.read_text())
         summary += ["", f"前端类型：历史基线 **{types['baselineCount']}**，当前 **{types['currentCount']}**，新增 **{types['newCount']}**。历史问题未宣称已清零。"]
-    summary += ["", "附件为覆盖率、浏览器及前端类型JSON报告，保留7天。生产服务未访问或改动。"]
+    parity_file = output / "project-parity-review.json"
+    if parity_file.exists():
+        parity = json.loads(parity_file.read_text())
+        summary += ["", f"项目逐页截图：**{len(parity.get('captures', []))}**张，仅合成环境和既有原型，用于人工对照，不是自动像素一致性证明。"]
+    summary += ["", "附件为覆盖率、浏览器、前端类型及项目截图JSON报告，保留7天。生产服务未访问或改动。"]
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
         target.write("\n".join(summary) + "\n")
