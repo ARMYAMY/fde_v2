@@ -22,7 +22,8 @@ test("cross-section AI review excludes broken references and writes editable for
   await login(page);await project(page,"ai-inbox");
   await expect(page.getByText(/关联建议不完整：/)).toBeVisible();
   await expect(page.getByRole("checkbox",{name:"选择关联缺失的任务建议",exact:true})).toHaveCount(0);
-  await page.getByRole("button",{name:/^项目任务 2$/}).click();
+  await expect(page.getByRole("heading",{name:"合成客户联系人",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:/^任务 2$/}).click();
   await page.getByRole("button",{name:"返回全部建议",exact:true}).click();
   await page.getByRole("checkbox",{name:"全选可批量确认的建议",exact:true}).check();
   await page.getByRole("button",{name:"检查并写入已选择内容",exact:true}).click();

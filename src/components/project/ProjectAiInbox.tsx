@@ -144,6 +144,7 @@ function text(value: unknown) {
 }
 
 function payloadTitle(payload: Record<string, unknown>) {
+  if (payload.type === "stakeholder") return String(payload.name ?? "关键人建议");
   return String(
     payload.title ??
       payload.description ??
