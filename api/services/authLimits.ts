@@ -14,7 +14,12 @@ export class AuthLimits {
   private readonly accounts = new Map<string, LoginBucket>();
   private nextSweep = 0;
 
-  constructor(private readonly clock = Date.now, private readonly maxKeys = 10_000) {}
+  private readonly clock: () => number;
+  private readonly maxKeys: number;
+  constructor(clock = Date.now, maxKeys = 10_000) {
+    this.clock = clock;
+    this.maxKeys = maxKeys;
+  }
 
   private reject(): never {
     throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "尝试过于频繁，请稍后再试" });

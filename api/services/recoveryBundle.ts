@@ -104,6 +104,13 @@ export async function createBackupBundle(input: {
     const database = path.join(input.bundle, "database.sqlite");
     await source.backup(database); // SQLite online backup includes committed WAL pages.
     fs.chmodSync(database, 0o600);
+    // The archive must open from a read-only mount without WAL sidecar creation.
+    // Only normalize the private snapshot; never change the live source journal.
+    const snapshot = new Database(database, { fileMustExist: true });
+    try {
+      snapshot.pragma("wal_checkpoint(TRUNCATE)");
+      if (snapshot.pragma("journal_mode=DELETE", { simple: true }) !== "delete") throw Error("Backup journal normalization failed");
+    } finally { snapshot.close(); }
     const files = snapshotInventory(database), root = path.join(input.bundle, "files");
     capacityCheck(parent, files.reduce((n, f) => n + f.bytes, 0) + 32 * 1024 ** 2);
     fs.mkdirSync(root, { mode: 0o700 });

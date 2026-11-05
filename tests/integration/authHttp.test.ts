@@ -41,6 +41,16 @@ afterEach(()=>sqlite.exec("ROLLBACK TO auth_http; RELEASE auth_http"));
 afterAll(()=>sqlite.close());
 
 describe("real HTTP identity and token lifecycle",()=>{
+  it("exposes operational status only to a real authenticated administrator",async()=>{
+    await addUser("ops-admin","admin"); await addUser("ops-member");
+    await expect(api().workspaceOps.health.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await expect(api(await login("ops-member")).workspaceOps.health.query()).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    const status=await api(await login("ops-admin")).workspaceOps.health.query();
+    expect(status.backup.state).toBe("not-configured");
+    expect(status.certificate.state).toBe("not-configured");
+    expect(JSON.stringify(status)).not.toContain(process.env.APP_SECRET);
+    expect(JSON.stringify(status)).not.toContain(process.env.FDE_TEST_ROOT);
+  });
   it.each([
     ["approve","pending","approved"],["approve","approved",null],["approve","rejected","approved"],["approve","disabled",null],
     ["reject","pending","rejected"],["reject","approved",null],["reject","rejected",null],["reject","disabled",null],

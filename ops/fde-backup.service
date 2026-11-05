@@ -8,7 +8,7 @@ Group=fde
 WorkingDirectory=/srv/fde/current
 EnvironmentFile=/etc/fde/backup.env
 Environment=TMPDIR=/srv/fde/tmp
-ExecStart=/opt/fde/node/bin/node /srv/fde/current/backup-workspace.js daily
+ExecStart=/usr/bin/flock --nonblock /srv/fde/tmp/backup.lock /opt/fde/node/bin/node /srv/fde/current/backup-workspace.js daily
 TimeoutStartSec=20min
 UMask=0077
 NoNewPrivileges=yes
@@ -16,7 +16,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-ReadWritePaths=/srv/fde/backups /srv/fde/tmp
+# Read-only SQLite connection may still need WAL coordination sidecar files.
+ReadWritePaths=/srv/fde/backups /srv/fde/tmp /srv/fde/data
 CapabilityBoundingSet=
 MemoryMax=512M
 TasksMax=32

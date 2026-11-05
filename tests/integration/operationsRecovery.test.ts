@@ -33,6 +33,9 @@ describe("production backup implementation with synthetic SQLite and attachments
     const f = fixture(), b = f.make();
     expect(fs.statSync(`${f.sourceDatabase}-wal`).size).toBeGreaterThan(0);
     await b.run(); expect(verifyBackupBundle(b.bundle).files).toHaveLength(1);
+    const archiveDb = new Database(path.join(b.bundle, "database.sqlite"), { readonly: true });
+    try { expect(archiveDb.pragma("journal_mode", { simple: true })).toBe("delete"); } finally { archiveDb.close(); }
+    expect(f.sqlite.pragma("journal_mode", { simple: true })).toBe("wal");
     const restored = restoreBackupBundle(b.bundle, path.join(f.root, "restore"), sufficientCapacity);
     const db = new Database(restored.database); connections.add(db);
     expect(db.prepare("SELECT text FROM notes").get()).toEqual({ text: "committed WAL data" });

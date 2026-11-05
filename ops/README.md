@@ -26,7 +26,7 @@ app.env.example 只提供非敏感路径。先在受限文件 /etc/fde/app.env �
 
 ## 3. 本机一致性备份
 
-安装 backup.env.example 为 /etc/fde/backup.env（不含应用密钥），安装 fde-backup.service/timer。北京时间每日03:00执行；systemd单元串行执行，发布前手工调用需使用相同互斥锁或确保定时单元未运行。
+安装 backup.env.example 为 /etc/fde/backup.env（不含应用密钥），安装 fde-backup.service/timer。北京时间每日03:00执行。定时单元用 `/usr/bin/flock --nonblock /srv/fde/tmp/backup.lock`；发布前手工调用也须使用相同前缀和锁路径，锁冲突应直接退出。源数据库通过 SQLite 只读连接访问；备份单元仍允许数据目录写入，以便 SQLite 必要时创建 WAL 协调文件。备份完成后仅将副本转为 DELETE 模式，便于应用从只读挂载验证，不改变源库 WAL 设置。
 
 CLI：`node backup-workspace.js daily` / `pre-release` 创建新目录，`inventory` 仅列出保留/人工整理建议，`verify <绝对备份目录>` 全量验证，`restore <备份目录> <不存在的恢复目录>` 恢复。需要 backup.env 中路径与 FDE_RELEASE_MANIFEST，不会从应用.env加载密钥。创建失败保留不完整目录供定位，绝不覆盖旧备份。最近7个日备份、2个发布前备份受保护；其余只有建议，没有自动删除。
 
@@ -39,6 +39,8 @@ CLI：`node backup-workspace.js daily` / `pre-release` 创建新目录，`invent
 仅在现有80端口IP虚拟主机增加 nginx-acme-location.conf 中的 location；现有 server 级 return 应移入 location / 并保持原跳转目标。保存原配置，nginx -t 后平滑加载；核对原443网站、18891仍正常。不得使用 standalone 模式抢占80端口。
 
 先暂存验证：使用独立 staging config/work/log目录运行 certbot certonly --staging --preferred-profile shortlived --webroot --webroot-path /var/lib/fde-acme --ip-address 8.134.221.142。须补 --agree-tos 和实际运维邮箱（不编造联系方式）。成功后以正式目录 /etc/fde-acme、/var/lib/fde-acme-state、/var/log/fde-acme 和 --cert-name fde-ip 去掉 --staging 签发。安装 root 所有 renew-deploy.sh，验证证书SAN IP、信任链、有效期和私钥权限；执行同配置 certbot renew --dry-run 验证HTTP-01路径。未通过则不改18890入口。
+
+首次正式签发验证通过后，用 `install -m 0644 /etc/fde-acme/live/fde-ip/fullchain.pem /etc/fde/public-certificate.pem` 初始化公开证书副本；不复制私钥、不等待首次续期才显示证书状态。
 
 Node只监听127.0.0.1:18990后，安装 nginx-fde.conf 接管18890。浏览器访问 https://8.134.221.142:18890 无证书警告，验证真实登录、上传下载（选可丢弃的虚构资料）；HTTP页面跳308，HTTP /api 和写入均426，不能跳转重放口令；从外部18990无法连接。代理覆盖X-Real-IP，应用只信loopback；X-Forwarded-For无权限。限流每次tRPC业务调用生效。
 
