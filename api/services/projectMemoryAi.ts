@@ -1010,7 +1010,8 @@ function acceptProjectCandidateInTransaction(
     entityId = row.id;
     title = `${existing ? "更新" : "创建"}项目阶段：${row.code} ${row.title}`;
   } else if (input.payload.type === "action_item") {
-    const unresolvedKeys = (input.payload.dependsOnKeys ?? []).filter(key => !(input.phaseId && key === input.payload.phaseCandidateKey));
+    const phaseCandidateKey = input.payload.phaseCandidateKey;
+    const unresolvedKeys = (input.payload.dependsOnKeys ?? []).filter(key => !(input.phaseId && key === phaseCandidateKey));
     if (!input.dependenciesResolved && (unresolvedKeys.length > 0 || (!input.phaseId && input.payload.phaseCandidateKey) || (input.payload.requirementCandidateKeys?.length ?? 0) > 0))
       throw new Error("任务关联本批建议，请一并审核，或修改后手工关联现有阶段和需求");
     const existing =
