@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import fs from "node:fs";
+import { collectRuntimeEvidence } from "./runtime-evidence.mjs";
 if (process.cwd() !== "/scratch/workspace" || process.platform !== "linux") throw Error("Use the isolated CI container");
 const outdir = "/scratch/hardening-build";
 fs.mkdirSync(outdir);
@@ -8,4 +9,5 @@ for (const entry of ["api/boot.ts", "db/backup-workspace.ts", "api/workers/docum
   await build({ entryPoints: [entry], outdir, bundle: true, platform: "node", target: "node24", format: "esm", banner: { js: banner },
     external: entry.endsWith("documentParserChild.ts") ? ["@napi-rs/canvas", "@napi-rs/canvas-*", "pdfjs-dist", "tesseract.js", "@tesseract.js-data/*"] : [] });
 }
+console.log(JSON.stringify({ type: "runtime-evidence", runtime: collectRuntimeEvidence() }));
 console.log(`HARDENING_BUILD_PASSED node=${process.version}`);

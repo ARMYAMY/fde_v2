@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { build as buildClient } from "vite";
 import { build as buildServer } from "esbuild";
+import { collectRuntimeEvidence } from "./runtime-evidence.mjs";
 
 // Run only in the hosted offline container; never install or build on production.
 const commit = process.env.FDE_RELEASE_COMMIT;
@@ -46,6 +47,7 @@ record(output);
 const manifest = {
   commit, sourceTree, builtAt: new Date().toISOString(), node: process.version,
   targetNode: "24", lockfileSha256: sha(fs.readFileSync("pnpm-lock.yaml")), files,
+  runtime: collectRuntimeEvidence(),
   runtimeDependencies: "Prepare an isolated Node 24 runtime from this lockfile; do not reuse Node 20 native modules",
 };
 fs.writeFileSync(path.join(output, "release-manifest.json"), JSON.stringify(manifest, null, 2), { flag: "wx" });
