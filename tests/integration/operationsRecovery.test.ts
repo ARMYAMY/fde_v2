@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { backupInventory, createBackupBundle, restoreBackupBundle, verifyBackupBundle } from "../../api/services/recoveryBundle";
@@ -96,6 +97,19 @@ describe("production backup implementation with synthetic SQLite and attachments
     const expired = operationsStatus(now + 26 * 3600_000 + 1);
     expect(expired.backup.state).toBe("overdue"); expect(expired.certificate.state).toBe("unavailable");
     expect(JSON.stringify(expired)).not.toContain(f.root);
+  });
+  it("warns below 48h remaining on a synthetic public certificate", () => {
+    const f = fixture(), certificate = path.join(f.root, "public.pem");
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=192.0.2.1",
+      "-addext", "subjectAltName=IP:192.0.2.1", "-days", "6", "-keyout", path.join(f.root, "synthetic-key.pem"), "-out", certificate],
+      { stdio: "ignore", timeout: 10_000, env: { PATH: "/usr/bin:/bin", HOME: f.root } });
+    vi.stubEnv("FDE_PUBLIC_CERTIFICATE", certificate);
+    const current = operationsStatus();
+    expect(current.certificate.state).toBe("ok");
+    const expiry = Date.parse(current.certificate.expiresAt!);
+    expect(operationsStatus(expiry - 48 * 3600_000).certificate.state).toBe("ok");
+    expect(operationsStatus(expiry - 48 * 3600_000 + 1).certificate.state).toBe("expiring");
+    expect(operationsStatus(expiry + 1).certificate.state).toBe("expiring");
   });
 });
 describe("capacity boundaries", () => {

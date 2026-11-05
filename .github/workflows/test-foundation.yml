@@ -102,6 +102,9 @@ jobs:
               cp -a --no-preserve=ownership /dependencies/node_modules /scratch/workspace/node_modules
               cd /scratch/workspace
               env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+                npm_config_cache=/scratch/npm-cache npm_config_build_from_source=true npm_config_nodedir=/usr/local \
+                npm rebuild better-sqlite3 --offline
+              env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
                 FDE_RELEASE_COMMIT="$FDE_RELEASE_COMMIT" FDE_SOURCE_TREE="$FDE_SOURCE_TREE" \
                 node scripts/ci/build-release.mjs
             '
