@@ -4,12 +4,15 @@ const captures: Array<{screen:string;width:number;kind:string;jpeg:string}> = []
 async function login(page:Page,username="fixture-owner") {
   await page.goto("/#/login");await page.getByPlaceholder("输入用户名").fill(username);await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");await page.locator('form button[type="submit"]').click();await expect(page).not.toHaveURL(/#\/login$/);
 }
-async function project(page:Page,tab="overview") {
-  await page.goto(`/#/projects/4?tab=${tab}`);await expect(page.getByRole("heading",{name:"综合验收项目",exact:true})).toBeVisible();
+async function project(page:Page,tab="overview",id=4) {
+  await page.goto(`/#/projects/${id}?tab=${tab}`);await expect(page.getByRole("heading",{name:id===5?"独立导航验收项目":"综合验收项目",exact:true})).toBeVisible();
 }
 test.beforeEach(async({page})=>{await page.route("**/*",route=>new URL(route.request().url()).origin==="http://127.0.0.1:4197"?route.continue():route.abort());});
 test.afterEach(async({page},info)=>{
-  if(info.status!==info.expectedStatus && !page.isClosed()) console.error("SYNTHETIC_ACCEPTANCE_FAILURE_STATE "+JSON.stringify((await page.locator('body').ariaSnapshot()).slice(0,16_000)));
+  if(info.status!==info.expectedStatus && !page.isClosed()) {
+    try { console.error("SYNTHETIC_ACCEPTANCE_FAILURE_STATE "+JSON.stringify((await page.locator('body').ariaSnapshot({timeout:3000})).slice(0,16_000))); }
+    catch { console.error("SYNTHETIC_ACCEPTANCE_FAILURE_STATE unavailable"); }
+  }
 });
 test.afterAll(()=>{
   if (!captures.length) return;
@@ -40,20 +43,20 @@ test("cross-section AI review excludes broken references and writes editable for
 test("editing a risk preserves its assigned owner and a manual progress note survives reload",async({page})=>{
   await login(page);await project(page);
   await page.getByRole("button").filter({hasText:"已分配的风险"}).click();
-  const risk=page.getByRole("dialog");await expect(risk.getByRole("combobox",{name:"风险负责人",exact:true})).toHaveValue("3");await risk.getByLabel("可能影响",{exact:true}).fill("已核对风险影响");await risk.getByRole("button",{name:"保存风险",exact:true}).click();await expect(risk).not.toBeVisible();await page.reload();
+  const risk=page.getByRole("dialog");await expect(risk.getByRole("combobox",{name:"风险负责人",exact:true})).toHaveValue("3");await risk.getByRole("textbox",{name:"可能影响",exact:true}).fill("已核对风险影响");await risk.getByRole("button",{name:"保存风险",exact:true}).click();await expect(risk).not.toBeVisible();await page.reload();
   await page.getByRole("button").filter({hasText:"已分配的风险"}).click();await expect(risk.getByRole("combobox",{name:"风险负责人",exact:true})).toHaveValue("3");await page.keyboard.press("Escape");
   await project(page,"timeline");await page.getByRole("button",{name:"记录进展",exact:true}).click();const progress=page.getByRole("dialog");await progress.getByLabel("进展标题",{exact:true}).fill("人工补充的阶段进展");await progress.getByLabel("下一步",{exact:true}).fill("核对正式关联");await progress.getByRole("button",{name:"保存进展",exact:true}).click();await expect(progress).not.toBeVisible();await page.reload();await expect(page.getByText("人工补充的阶段进展",{exact:true}).first()).toBeVisible();
 });
 
 test("task and delivery filters lead to their own details instead of the requirement page",async({page})=>{
-  await login(page);await project(page,"timeline");await page.getByRole("button",{name:"任务",exact:true}).click();await page.getByRole("button",{name:"查看项目计划",exact:true}).first().click();await expect(page).toHaveURL(/tab=plan/);await expect(page.getByRole("dialog").getByLabel("任务名称",{exact:true})).toHaveValue("AI任务经人工继续修改");
+  await login(page);await project(page,"timeline",5);await page.getByRole("button",{name:"任务",exact:true}).click();await page.getByRole("button",{name:"查看项目计划",exact:true}).first().click();await expect(page).toHaveURL(/tab=plan/);await expect(page.getByRole("dialog").getByLabel("任务名称",{exact:true})).toHaveValue("独立导航任务");
   await page.goBack();await expect(page.getByRole("button",{name:"任务",exact:true})).toHaveAttribute("aria-pressed","true");
-  await project(page,"delivery");await page.getByRole("button",{name:/V0.1.*综合验收草稿/}).click();await page.getByRole("button",{name:"编辑版本",exact:true}).click();const editor=page.getByRole("dialog");await editor.getByLabel("版本名称",{exact:true}).fill("可追溯的交付草稿");await editor.getByRole("button",{name:/保存/}).last().click();await expect(editor).not.toBeVisible();
-  await project(page,"timeline");await page.getByRole("button",{name:"交付",exact:true}).click();await page.getByRole("button",{name:"查看交付版本",exact:true}).first().click();await expect(page).toHaveURL(/tab=delivery/);await expect(page.getByText(/V0.1 · 可追溯的交付草稿/)).toBeVisible();
+  await project(page,"delivery",5);await page.getByRole("button",{name:/V0.1.*综合验收草稿/}).click();await page.getByRole("button",{name:"编辑版本",exact:true}).click();const editor=page.getByRole("dialog");await editor.getByLabel("版本名称",{exact:true}).fill("可追溯的交付草稿");await editor.getByRole("button",{name:/保存/}).last().click();await expect(editor).not.toBeVisible();
+  await project(page,"timeline",5);await page.getByRole("button",{name:"交付",exact:true}).click();await page.getByRole("button",{name:"查看交付版本",exact:true}).first().click();await expect(page).toHaveURL(/tab=delivery/);await expect(page.getByText(/V0.1 · 可追溯的交付草稿/)).toBeVisible();
 });
 
 test("ordinary team viewers get read-only risk details without a misleading save action",async({page})=>{
-  await login(page,"fixture-viewer");await project(page);await page.getByRole("button").filter({hasText:"已分配的风险"}).click();const detail=page.getByRole("dialog");await expect(detail.getByRole("heading",{name:"查看项目风险",exact:true})).toBeVisible();await expect(detail.getByLabel("风险描述",{exact:true})).toBeDisabled();await expect(detail.getByRole("button",{name:"保存风险",exact:true})).toHaveCount(0);
+  await login(page,"fixture-viewer");await project(page);await page.getByRole("button").filter({hasText:"已分配的风险"}).click();const detail=page.getByRole("dialog");await expect(detail.getByRole("heading",{name:"查看项目风险",exact:true})).toBeVisible();await expect(detail.getByRole("textbox",{name:"风险描述",exact:true})).toBeDisabled();await expect(detail.getByRole("button",{name:"保存风险",exact:true})).toHaveCount(0);
 });
 
 test("capture all eight formal sections and their approved prototype references on GitHub",async({page})=>{
@@ -65,6 +68,7 @@ test("capture all eight formal sections and their approved prototype references 
     for(const [tab,label] of screens){await project(page,tab);await expect(page.getByRole('tab',{name:tab==='ai-inbox'?/^AI整理/:label,exact:tab!=='ai-inbox'})).toBeVisible();await page.evaluate("document.fonts.ready.then(() => undefined)");await page.evaluate("window.scrollTo(0,0)");captures.push({screen:tab,width,kind:'formal',jpeg:(await page.screenshot({type:'jpeg',quality:30,animations:'disabled'})).toString('base64')});}
   }
   await page.setViewportSize({width:1440,height:900});
+  await page.goto('about:blank');
   let apiCalls=0;await page.route('**/api/**',route=>{apiCalls++;return route.abort();});
   await page.goto('/prototype-preview/prototype.html');await page.getByText('Cargoplus宜运邮件处理智能体系统',{exact:true}).first().click();
   for(const [tab,label] of screens){await page.getByRole('tab',{name:new RegExp('^'+label)}).click();await page.evaluate("window.scrollTo(0,0)");captures.push({screen:tab,width:1440,kind:'prototype',jpeg:(await page.screenshot({type:'jpeg',quality:30,animations:'disabled'})).toString('base64')});}

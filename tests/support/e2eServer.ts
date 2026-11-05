@@ -68,6 +68,14 @@ const olderRun=db.insert(schema.projectAiRuns).values({projectId:4,sourceScopeJs
 const historical=ProjectAiCandidateSchema.parse({...evidence,type:"requirement",title:"历史待审不能混入当前概览",customerStatement:quote,businessValue:null,priority:"low"});
 db.insert(schema.projectAiCandidates).values({projectId:4,aiRunId:olderRun.id,candidateType:"requirement",payloadJson:{...historical},sourceDocumentId:4,evidenceQuote:quote,evidenceLocatorJson:{...historical.evidenceLocator},dedupeKey:candidateDedupeKey(4,historical)}).run();
 
+// Navigation tests have their own formal objects; an unrelated AI test may fail.
+db.insert(schema.projects).values({id:5,code:"BROWSER-005",name:"独立导航验收项目",customerGroupId:1,ownerUserId:2,businessType:"project"}).run();
+db.insert(schema.projectMembers).values({projectId:5,userId:2,role:"owner",createdBy:1}).run();
+const navPhase=db.insert(schema.projectPlanItems).values({projectId:5,itemType:"phase",code:"PHASE-001",title:"导航验收阶段",createdBy:2}).returning().get();
+const navTask=db.insert(schema.projectPlanItems).values({projectId:5,parentId:navPhase.id,itemType:"task",code:"TASK-001",title:"独立导航任务",createdBy:2}).returning().get();
+db.insert(schema.projectEvents).values({projectId:5,eventType:"project_state",title:"创建独立导航任务",occurredAt:new Date(),targetType:"project_plan_item",targetId:navTask.id,actionType:"project_plan.task_created",importance:"normal",uniqueKey:"fixture:navigation:task",createdBy:2}).run();
+db.insert(schema.deliveryVersions).values({projectId:5,versionNo:"V0.1",name:"综合验收草稿",scope:"独立导航验证",createdBy:2}).run();
+
 const publicRoot=path.resolve("/scratch/browser-public");
 if(!fs.existsSync(path.join(publicRoot,"index.html")) || fs.existsSync(path.join(publicRoot,"prototype.html")))throw Error("Browser tests require a real frontend build without the prototype entry");
 const app=createApp();
@@ -76,4 +84,9 @@ app.use("*",serveStatic({root:publicRoot}));
 app.notFound(c=>c.req.header("accept")?.includes("text/html")?c.html(fs.readFileSync(path.join(publicRoot,"index.html"),"utf8")):c.json({error:"Not Found"},404));
 const server=serve({fetch:app.fetch,hostname:"127.0.0.1",port:4197});
 console.log(`Browser fixture ready; run=${path.basename(safe.root)}; no external services`);
-process.once("SIGTERM",()=>{server.close(()=>{sqlite.close();process.exit(0);});});
+process.once("SIGTERM",()=>{
+  // This disposable fixture has no requests to preserve at test shutdown.
+  const deadline=setTimeout(()=>process.exit(1),3000);
+  server.close(()=>{clearTimeout(deadline);sqlite.close();process.exit(0);});
+  if ("closeAllConnections" in server && typeof server.closeAllConnections === "function") server.closeAllConnections();
+});
