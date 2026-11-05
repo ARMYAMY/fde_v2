@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { runBoundedProcess } from "./bounded-process.ts";
 
 // tmpfs disappears when the container exits. Export only bounded reports
@@ -29,14 +29,20 @@ function exportReports() {
       const after=fs.fstatSync(fd);
       if(data.length!==before.size || after.size!==before.size || after.ino!==before.ino || after.mtimeMs!==before.mtimeMs)throw Error("Report changed while reading");
       JSON.parse(data.toString("utf8"));
-      const frame=Buffer.from(`FDE_REPORT ${name} ${data.toString("base64")}\n`);
-      let written=0;
+      const encoded=data.toString("base64");
+      const frames=[`FDE_REPORT_BEGIN ${name} ${data.length} ${createHash("sha256").update(data).digest("hex")}\n`];
+      for(let offset=0,index=0;offset<encoded.length;offset+=2048,index++)frames.push(`FDE_REPORT_PART ${name} ${index} ${encoded.slice(offset,offset+2048)}\n`);
+      frames.push(`FDE_REPORT_END ${name} ${Math.ceil(encoded.length/2048)}\n`);
       const deadline=Date.now()+10_000;
-      while(written<frame.length) {
-        try {written+=fs.writeSync(1,frame,written,frame.length-written);}
-        catch(error) {
-          if(error.code!=="EAGAIN" || Date.now()>deadline)throw error;
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+      for(const line of frames) {
+        const frame=Buffer.from(line);
+        let written=0;
+        while(written<frame.length) {
+          try {written+=fs.writeSync(1,frame,written,frame.length-written);}
+          catch(error) {
+            if(error.code!=="EAGAIN" || Date.now()>deadline)throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+          }
         }
       }
       exportedReports.add(name);
@@ -78,10 +84,10 @@ function testEnvironment(extra = {}) {
   ...extra,
   };
 }
-async function check(name,args,env) {
+async function check(name,args,env,command=process.execPath) {
   console.log(`CHECK_START ${name}`);
   try {
-    const result=await runBoundedProcess(process.execPath,args,{
+    const result=await runBoundedProcess(command,args,{
       env,timeoutMs:240_000,
       onEvent:(event,elapsedMs)=>console.log(`CHECK_STATE ${JSON.stringify({name,event,elapsedMs})}`),
     });
@@ -96,6 +102,7 @@ async function check(name,args,env) {
 }
 fs.mkdirSync("/scratch/reports");
 const env=testEnvironment();
+await check("bounded report transport",["scripts/ci/test_report_frames.py"],env,"python3");
 await check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
 try {
   await check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
