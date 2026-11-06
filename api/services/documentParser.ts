@@ -94,7 +94,27 @@ async function parseDocx(filePath: string): Promise<ParsedDocument> {
 }
 
 async function parseSpreadsheet(filePath: string): Promise<ParsedDocument> {
-  const workbook = XLSX.readFile(filePath, { cellText: true, cellDates: true });
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(filePath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") throw new Error("SPREADSHEET_MISSING");
+    if (code === "EPERM" || code === "EACCES") throw new Error("SPREADSHEET_DENIED");
+    throw new Error("SPREADSHEET_READ_FAILED");
+  }
+  let workbook: XLSX.WorkBook;
+  try {
+    // SheetJS also accepts plain text as CSV. Only parse the workbook formats
+    // accepted by the upload endpoint, including when retrying an old attachment.
+    const signature = path.extname(filePath).toLowerCase() === ".xlsx"
+      ? [0x50, 0x4b, 0x03, 0x04] : [0xd0, 0xcf, 0x11, 0xe0];
+    if (!signature.every((value, index) => bytes[index] === value)) throw new Error();
+    workbook = XLSX.read(bytes, { type: "buffer", cellText: true, cellDates: true });
+  } catch {
+    throw new Error("SPREADSHEET_INVALID");
+  }
+  let offset = 0;
   let nonEmpty = 0;
   const lines: string[] = [];
   const locators: Array<Record<string, unknown>> = [];
@@ -122,12 +142,16 @@ async function parseSpreadsheet(filePath: string): Promise<ParsedDocument> {
         cells.push(`${address}: ${String(value)}`);
       }
       if (cells.length) {
-        lines.push(`[${sheetName}] ${cells.join(" | ")}`);
+        const line = `[${sheetName}] ${cells.join(" | ")}`.replace(/\u0000/g, "");
+        lines.push(line);
         locators.push({
           kind: "spreadsheet",
           sheet: sheetName,
+          start: offset,
+          end: offset + line.length,
           range: `${XLSX.utils.encode_col(first)}${row + 1}:${XLSX.utils.encode_col(last)}${row + 1}`,
         });
+        offset += line.length + 1;
       }
     }
   }

@@ -29,7 +29,7 @@ import {
   type ProjectAiCandidate,
 } from "@contracts/projectMemoryAi";
 import { env } from "../lib/env";
-import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure } from "@contracts/documentParsing";
+import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, spreadsheetFailure } from "@contracts/documentParsing";
 import { NonRetryableJobError } from "./backgroundJobs";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import type { AppTransaction } from "../queries/connection";
@@ -236,6 +236,18 @@ function resolveEvidenceLocator(
         items?: Array<Record<string, unknown>>;
       } | null
     )?.items ?? [];
+  if (extraction.parserType === "spreadsheet") {
+    const needle = normalize(quote);
+    if (!needle) return null;
+    const lines = text.split("\n");
+    const matches = items.filter((item, index) => {
+      const row = typeof item.start === "number" && typeof item.end === "number"
+        ? text.slice(item.start, item.end)
+        : lines.length === items.length ? lines[index] : "";
+      return normalize(row).includes(needle);
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
   if (exactStart >= 0) {
     const exactEnd = exactStart + quote.length;
     const located = items.find(
@@ -246,12 +258,6 @@ function resolveEvidenceLocator(
         exactEnd <= item.end
     );
     return located ?? { kind: "text", start: exactStart, end: exactEnd };
-  }
-  if (extraction.parserType === "spreadsheet") {
-    const line = text
-      .split("\n")
-      .findIndex(value => normalize(value).includes(normalize(quote)));
-    if (line >= 0 && items[line]) return items[line];
   }
   if (extraction.parserType === "image_ocr" && quoteExists(text, quote))
     return items[0] ?? { kind: "image", block: 0 };
@@ -333,20 +339,26 @@ export async function handleDocumentParseJob(
     };
   } catch (error) {
     const invalidPdf = isInvalidPdfStructure(error);
+    const spreadsheet = spreadsheetFailure(error);
     await database()
       .update(sourceDocumentExtractions)
       .set({
         status: "failed",
-        errorCode: invalidPdf ? INVALID_PDF_CODE : String(error instanceof Error ? error.message : error).slice(
+        errorCode: spreadsheet?.code ?? (invalidPdf ? INVALID_PDF_CODE : String(error instanceof Error ? error.message : error).slice(
           0,
           100
-        ),
-        errorMessage: invalidPdf ? INVALID_PDF_MESSAGE : String(
+        )),
+        errorMessage: spreadsheet?.message ?? (invalidPdf ? INVALID_PDF_MESSAGE : String(
           error instanceof Error ? error.message : error
-        ).slice(0, 1000),
+        ).slice(0, 1000)),
         updatedAt: new Date(),
       })
       .where(eq(sourceDocumentExtractions.id, extractionId));
+    if (spreadsheet) {
+      const detail = `《${row.source.originalFileName || row.source.title}》：${spreadsheet.message}`;
+      throw spreadsheet.code === "SPREADSHEET_READ_FAILED"
+        ? new Error(detail) : new NonRetryableJobError(detail);
+    }
     throw invalidPdf ? new NonRetryableJobError(INVALID_PDF_MESSAGE) : error;
   }
 }
