@@ -2,6 +2,11 @@ import {beforeAll,beforeEach,afterEach,afterAll,describe,it,expect,vi} from "vit
 import {generateSQLiteDrizzleJson,generateSQLiteMigration} from "drizzle-kit/api";
 import {eq} from "drizzle-orm";
 import * as schema from "@db/schema";
+import fs from "node:fs";
+import path from "node:path";
+import { buildParserWorker, workbookBytes } from "../support/excelWorkbook";
+import { projectFiles } from "../../api/routes/projectFiles";
+import { issueAccessToken } from "../../api/services/authToken";
 import {INVALID_PDF_CODE,INVALID_PDF_MESSAGE} from "@contracts/documentParsing";
 vi.mock("../../api/queries/connection",async importOriginal=>{
   const original=await importOriginal<typeof import("../../api/queries/connection")>();
@@ -37,6 +42,67 @@ function fixture(errorCode?:string){
   return {source,extraction,project,api,run};
 }
 describe("persistent invalid-document handling",()=>{
+  it.each([
+    ["SPREADSHEET_DENIED", "无权读取"],
+    ["SPREADSHEET_MISSING", "未找到"],
+    ["SPREADSHEET_INVALID", "无法解析"],
+    ["SPREADSHEET_CELL_LIMIT", "5 万"],
+  ])("preserves actionable Excel failure %s without calling AI", async (code, message) => {
+    const f = fixture(), run = f.run();
+    db.update(schema.sourceDocuments).set({ originalFileName: "虚构表.xlsx" }).where(eq(schema.sourceDocuments.id, f.source.id)).run();
+    vi.spyOn(parser, "parseInChildProcess").mockRejectedValue(new Error(code));
+    const model = vi.spyOn(llm, "chatJson");
+    await expect(handleProjectOrganizeJob({ aiRunId: run.id }, async () => true)).rejects.toThrow(message);
+    const status = await f.api.projectMemory.parseStatus({ sourceDocumentId: f.source.id });
+    expect(status).toMatchObject({ status: "failed", errorCode: code, errorMessage: expect.stringContaining(message) });
+    expect((await f.api.projectMemory.aiRunStatus({aiRunId:run.id})).run.errorMessage).toContain("虚构表.xlsx");
+    expect(model).not.toHaveBeenCalled();
+  });
+  it("retries an uploaded Excel in place and records only unambiguous workbook evidence", async () => {
+    const f = fixture();
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(workbookBytes("xlsx"))], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }), "虚构需求.xlsx");
+    form.append("projectId", String(f.project.id));
+    form.append("expectedProjectVersion", String(f.project.version));
+    form.append("title", "虚构需求");
+    form.append("occurredAt", new Date().toISOString());
+    const response = await projectFiles.request("/upload", { method: "POST", body: form,
+      headers: { Authorization: "Bearer " + await issueAccessToken(f.project.ownerUserId, 0) } });
+    expect(response.status).toBe(201);
+    const { item, memoryRevision } = await response.json() as {
+      item: { id: number; fileSha256: string }; memoryRevision: number;
+    };
+    const input = { projectId: f.project.id, sourceDocumentIds: [item.id], expectedMemoryRevision: memoryRevision };
+    const initial = await f.api.projectMemory.requestProjectOrganize(input);
+    const legacy = "Cannot access file /private/fixture.xlsx";
+    db.update(schema.projectAiRuns).set({ status: "failed", errorMessage: legacy }).where(eq(schema.projectAiRuns.id, initial.id)).run();
+    db.update(schema.backgroundJobs).set({ status: "failed" }).run();
+    db.insert(schema.sourceDocumentExtractions).values({ sourceDocumentId: item.id, status: "failed",
+      parserType: "detecting", parserVersion: PARSER_VERSION, fileSha256: item.fileSha256, errorMessage: legacy }).run();
+    expect((await f.api.projectMemory.aiRunStatus({ aiRunId: initial.id })).run.errorMessage).not.toContain("/private/");
+    for (let click = 0; click < 2; click++) expect((await f.api.projectMemory.requestProjectOrganize(input)).id).toBe(initial.id);
+    expect(db.select().from(schema.backgroundJobs).all()).toHaveLength(1);
+    const directory = fs.mkdtempSync(path.join(process.env.FDE_TEST_ROOT!, "excel-retry-"));
+    vi.stubEnv("PROJECT_DOCUMENT_PARSER_PATH", await buildParserWorker(directory));
+    try {
+      const candidate = (quote: string) => ({ type: "requirement", version: 1, title: quote, sourceDocumentId: item.id,
+        evidenceQuote: quote, evidenceLocator: { kind: "text", start: 0, end: 1 }, priority: "high" });
+      const model = vi.spyOn(llm, "chatJson").mockResolvedValue({ candidates: [
+        candidate("客户要求保留编号"), candidate("重复文字"),
+      ] });
+      await processJobBatch({ project_organize: job => handleProjectOrganizeJob(job.payloadJson, async () => true) });
+      expect(model).toHaveBeenCalledTimes(1);
+      expect((await f.api.projectMemory.aiRunStatus({ aiRunId: initial.id })).run.status).toBe("done");
+      const versions = db.select().from(schema.sourceDocumentExtractions).where(eq(schema.sourceDocumentExtractions.sourceDocumentId, item.id)).all();
+      expect(versions.map(v => v.status)).toEqual(["failed", "ready"]);
+      expect(db.select().from(schema.projectAiCandidates).all()).toEqual([expect.objectContaining({
+        evidenceQuote: "客户要求保留编号", evidenceLocatorJson: expect.objectContaining({ kind: "spreadsheet", sheet: "范围", range: "A2:A2" }),
+      })]);
+      expect(db.select().from(schema.sourceDocuments).where(eq(schema.sourceDocuments.fileSha256, item.fileSha256)).all()).toHaveLength(1);
+    } finally { vi.unstubAllEnvs(); }
+  }, 30_000);
   it("stores an actionable input error and stops automatic retries after one failed attempt",async()=>{
     const f=fixture(),parse=vi.spyOn(parser,"parseInChildProcess").mockRejectedValue(Error("Invalid PDF structure."));
     const model=vi.spyOn(llm,"chatJson");

@@ -19,7 +19,7 @@ import {
   users,
 } from "@db/schema";
 import { ProjectAiCandidateSchema } from "@contracts/projectMemoryAi";
-import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure } from "@contracts/documentParsing";
+import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, displayParseError } from "@contracts/documentParsing";
 import { protectedQuery } from "../middleware";
 import { env } from "../lib/env";
 import { LLM_CONFIG } from "../lib/llm";
@@ -344,7 +344,8 @@ export const projectMemoryAiProcedures = {
       const extraction = rows[0];
       return extraction && (isInvalidPdfStructure(extraction.errorCode) || isInvalidPdfStructure(extraction.errorMessage))
         ? { ...extraction, errorCode: INVALID_PDF_CODE, errorMessage: INVALID_PDF_MESSAGE }
-        : extraction ?? null;
+        : extraction ? { ...extraction, errorMessage: displayParseError(extraction.errorMessage),
+          errorCode: extraction.errorCode?.startsWith("Cannot access file ") ? "LEGACY_FILE_READ_FAILED" : extraction.errorCode } : null;
     }),
 
   confirmParse: protectedQuery
@@ -673,7 +674,7 @@ export const projectMemoryAiProcedures = {
         .orderBy(desc(backgroundJobs.id));
       const job = jobs[0];
       return {
-        run,
+        run: { ...run, errorMessage: displayParseError(run.errorMessage) },
         jobStatus: job?.status ?? null,
         progress: job?.progress ?? (run.status === "done" ? 100 : 0),
         step: job?.step ?? run.status,

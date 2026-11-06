@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { spreadsheetMessages } from "@contracts/documentParsing";
 
 const ACCEPTED_FILE_TYPES = ".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
 
@@ -158,6 +159,27 @@ export function ProjectAiUploadDialog({
   const finished = status === "done";
   const waitingReview = status === "waiting_review";
   const failed = status === "failed";
+  const failureMessage = runStatus.data?.run.errorMessage ?? "";
+  const excelFailure = Object.values(spreadsheetMessages).some(message => failureMessage.includes(message))
+    || failureMessage.includes("未能读取 Excel 附件");
+  const analysisFailure = failed && !excelFailure && (runStatus.data?.progress ?? 0) >= 65;
+  const canRetry = failed && ![
+    spreadsheetMessages.SPREADSHEET_MISSING, spreadsheetMessages.SPREADSHEET_INVALID,
+    spreadsheetMessages.SPREADSHEET_CELL_LIMIT, spreadsheetMessages.SPREADSHEET_DENIED,
+  ].some(message => failureMessage.includes(message)) && !failureMessage.includes("PDF文件结构无效");
+  const retry = async () => {
+    const run = runStatus.data?.run;
+    if (!run || !canRetry) return;
+    setLocalError("");
+    try {
+      const next = await organize.mutateAsync({ projectId, sourceDocumentIds: run.sourceScopeJson, expectedMemoryRevision: memoryRevision });
+      setRunId(next.id);
+      if (next.id === run.id) await runStatus.refetch();
+      await onChanged();
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : "重试失败，请稍后再试");
+    }
+  };
   const busy = uploading || organize.isPending || (runId !== null && !finished && !waitingReview && !failed);
 
   return (
@@ -237,7 +259,7 @@ export function ProjectAiUploadDialog({
                       : waitingReview
                         ? "解析结果需要人工确认"
                         : failed
-                          ? "AI整理失败"
+                          ? (excelFailure ? "Excel 解析失败" : analysisFailure ? "资料已解析，AI 整理失败" : "AI整理失败")
                           : "正在解析并整理项目"}
                   </p>
                   <p className="mt-1 text-sm text-slate-500">
@@ -282,6 +304,8 @@ export function ProjectAiUploadDialog({
               <CheckCircle2 className="h-4 w-4" />
               进入AI审核
             </Button>
+          ) : canRetry ? (
+            <Button disabled={busy} onClick={retry}>使用已上传资料重试</Button>
           ) : null}
         </DialogFooter>
       </DialogContent>
