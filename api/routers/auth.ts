@@ -20,7 +20,7 @@ export const authRouter = createRouter({
   register: publicQuery
     .input(
       z.object({
-        username: z.string().min(3).max(50),
+        username: z.string().min(2, "用户名至少需要2个字符").max(50, "用户名最多为50个字符"),
         password: z.string().min(4).max(100),
         displayName: z.string().optional(),
       })
