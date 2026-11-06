@@ -99,9 +99,14 @@ export default function Login() {
                   value={username}
                   onChange={e => setUsername(e.target.value)}
                   placeholder="输入用户名"
+                  minLength={mode === 'register' ? 2 : undefined}
+                  aria-describedby={mode === 'register' ? 'username-hint' : undefined}
                   className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
                   required
                 />
+                {mode === 'register' && (
+                  <p id="username-hint" className="mt-1 text-xs text-slate-500">请输入2—50个字符，支持中文。</p>
+                )}
               </div>
 
               {mode === 'register' && (

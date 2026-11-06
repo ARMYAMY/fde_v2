@@ -39,6 +39,27 @@ afterEach(()=>sqlite.exec("ROLLBACK TO auth_http; RELEASE auth_http"));
 afterAll(()=>sqlite.close());
 
 describe("real HTTP identity and token lifecycle",()=>{
+  it.each(["林", "林".repeat(51)])("rejects out-of-range registration names", async username => {
+    await expect(api().auth.register.mutate({ username, password }))
+      .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+  });
+
+  it("registers a two-character name once and allows login after approval", async () => {
+    const username = "林舟";
+    const register = () => api().auth.register.mutate({ username, password });
+    await expect(register()).resolves.toMatchObject({ success: true });
+    await expect(register()).rejects.toThrow("用户名已存在");
+    await expect(login(username)).rejects.toThrow("待管理员审批");
+
+    addUser("fixture-admin", "admin");
+    const admin = api(await login("fixture-admin"));
+    const pending = await admin.userAdmin.pendingList.query();
+    const account = pending.find(row => row.username === username);
+    if (!account) throw Error("Expected the new account in the approval list");
+    await admin.userAdmin.approve.mutate({ id: account.id });
+    expect((await api(await login(username)).auth.me.query()).user.id).toBe(account.id);
+  });
+
   it.each([
     ["approve","pending","approved"],["approve","approved",null],["approve","rejected","approved"],["approve","disabled",null],
     ["reject","pending","rejected"],["reject","approved",null],["reject","rejected",null],["reject","disabled",null],
