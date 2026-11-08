@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import {
   CalendarDays,
   ChevronDown,
@@ -124,6 +125,9 @@ export function ProjectPlanPanel({
   onChanged,
 }: Props) {
   const utils = trpc.useUtils();
+  const [searchParams] = useSearchParams();
+  const focusTaskId = searchParams.get("type") === "task" ? Number(searchParams.get("id")) : 0;
+  const openedFocus = useRef("");
   const plan = trpc.projectPlan.list.useQuery({ projectId }, { retry: false });
   const requirements = trpc.requirement.list.useQuery(
     { projectId },
@@ -196,6 +200,16 @@ export function ProjectPlanPanel({
     });
     return () => cancelAnimationFrame(frame);
   }, [focusRequirementId, canEdit]);
+
+  useEffect(() => {
+    const key = `${projectId}:${focusTaskId}`;
+    if (!focusTaskId || !plan.data || openedFocus.current === key) return;
+    const frame = requestAnimationFrame(() => {
+      const row = document.getElementById(`project-task-${focusTaskId}`);
+      if (row) { openedFocus.current = key; row.scrollIntoView({ block: "center" }); row.click(); }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [projectId, focusTaskId, plan.data]);
 
   if (plan.isLoading)
     return (
@@ -1372,7 +1386,7 @@ function TaskRow({
   canEdit: boolean;
 }) {
   return (
-    <TableRow className="cursor-pointer bg-white" onClick={onOpen}>
+    <TableRow id={`project-task-${task.id}`} className="cursor-pointer bg-white" onClick={onOpen}>
       <TableCell className="pl-4">
         <p className="font-mono text-xs font-semibold text-slate-500">
           {task.code}

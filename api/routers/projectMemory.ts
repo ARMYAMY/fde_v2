@@ -3,8 +3,13 @@ import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   decisions,
+  deliveryArtifacts,
+  deliveryTestRecords,
+  deliveryVersions,
+  deploymentRecords,
   projectEvents,
   projectProgressUpdates,
+  projectAiCandidates,
   requirements,
   sourceDocuments,
   users,
@@ -75,8 +80,8 @@ export const projectMemoryRouter = createRouter({
       z.object({
         projectId: z.number().int().positive(),
         categories: z
-          .array(z.enum(["source", "requirement", "decision", "project_state"]))
-          .max(4)
+          .array(z.enum(["source", "requirement", "decision", "task", "delivery", "project_state"]))
+          .max(6)
           .optional(),
         cursor: z
           .object({
@@ -96,8 +101,15 @@ export const projectMemoryRouter = createRouter({
         "read"
       );
       const filters = [eq(projectEvents.projectId, input.projectId)];
-      if (input.categories?.length)
-        filters.push(inArray(projectEvents.eventType, input.categories));
+      if (input.categories?.length) {
+        const taskEvent = sql`(${projectEvents.eventType} = 'task' OR ${projectEvents.targetType} IN ('project_plan_item', 'project_task', 'project_phase') OR substr(${projectEvents.actionType}, 1, 13) = 'project_plan.')`;
+        const deliveryEvent = sql`(${projectEvents.eventType} = 'delivery' OR ${projectEvents.targetType} = 'delivery_version')`;
+        filters.push(or(...input.categories.map(category => category === "task"
+          ? taskEvent
+          : category === "delivery" ? deliveryEvent : category === "project_state"
+            ? sql`${projectEvents.eventType} = 'project_state' AND NOT coalesce(${taskEvent}, 0) AND NOT coalesce(${deliveryEvent}, 0)`
+            : eq(projectEvents.eventType, category)))!);
+      }
       if (input.cursor) {
         filters.push(
           or(
@@ -133,8 +145,15 @@ export const projectMemoryRouter = createRouter({
         .orderBy(desc(projectEvents.occurredAt), desc(projectEvents.id))
         .limit(Math.min(input.limit * 50 + 1, 1001));
 
+      const acceptedCandidateIds = raw.slice(0, 1000).flatMap(item => {
+        const match = item.uniqueKey.match(/^project-ai-candidate:(\d+):accepted$/);
+        return match && !item.metadataJson?.sourceDocumentId ? [Number(match[1])] : [];
+      });
+      const legacySources = acceptedCandidateIds.length ? await database().select({ id: projectAiCandidates.id, sourceDocumentId: projectAiCandidates.sourceDocumentId }).from(projectAiCandidates).where(and(eq(projectAiCandidates.projectId, input.projectId), eq(projectAiCandidates.status, "accepted"), inArray(projectAiCandidates.id, acceptedCandidateIds))) : [];
+      const sourceByCandidate = new Map(legacySources.map(item => [item.id, item.sourceDocumentId]));
       const rows = raw.slice(0, 1000).map(item => ({
         ...publicEvent(item, access.canReadRaw),
+        metadataJson: item.metadataJson?.sourceDocumentId ? item.metadataJson : { ...item.metadataJson, sourceDocumentId: sourceByCandidate.get(Number(item.uniqueKey.match(/^project-ai-candidate:(\d+):accepted$/)?.[1])) },
         actorName: item.actorName ?? item.actorUsername,
       }));
       const requirementIds = [
@@ -154,6 +173,8 @@ export const projectMemoryRouter = createRouter({
       const sourceIds = [
         ...new Set(
           rows.flatMap(item => {
+            const metadataSource = item.metadataJson?.sourceDocumentId;
+            if (typeof metadataSource === "number" && metadataSource > 0) return [metadataSource];
             if (item.targetType === "source_document" && item.targetId)
               return [item.targetId];
             const match = item.uniqueKey.match(/:source:(\d+)/);
@@ -190,7 +211,7 @@ export const projectMemoryRouter = createRouter({
           ? database()
               .select({ id: sourceDocuments.id, title: sourceDocuments.title })
               .from(sourceDocuments)
-              .where(inArray(sourceDocuments.id, sourceIds))
+              .where(and(eq(sourceDocuments.projectId, input.projectId), inArray(sourceDocuments.id, sourceIds)))
           : [],
         Promise.all([
           database()
@@ -222,9 +243,15 @@ export const projectMemoryRouter = createRouter({
             ),
         ]),
       ]);
+      const deliveryChildIds = rows.filter(row => ["delivery_artifact", "test_record", "deployment_record"].includes(row.targetType ?? "")).map(row => row.targetId!).filter(Boolean);
+      const deliveryParents = deliveryChildIds.length ? (await Promise.all([
+        database().select({ type: sql<string>`'delivery_artifact'`, id: deliveryArtifacts.id, parentId: deliveryArtifacts.deliveryVersionId }).from(deliveryArtifacts).innerJoin(deliveryVersions, eq(deliveryVersions.id, deliveryArtifacts.deliveryVersionId)).where(and(eq(deliveryVersions.projectId, input.projectId), inArray(deliveryArtifacts.id, deliveryChildIds))),
+        database().select({ type: sql<string>`'test_record'`, id: deliveryTestRecords.id, parentId: deliveryTestRecords.deliveryVersionId }).from(deliveryTestRecords).innerJoin(deliveryVersions, eq(deliveryVersions.id, deliveryTestRecords.deliveryVersionId)).where(and(eq(deliveryVersions.projectId, input.projectId), inArray(deliveryTestRecords.id, deliveryChildIds))),
+        database().select({ type: sql<string>`'deployment_record'`, id: deploymentRecords.id, parentId: deploymentRecords.deliveryVersionId }).from(deploymentRecords).innerJoin(deliveryVersions, eq(deliveryVersions.id, deploymentRecords.deliveryVersionId)).where(and(eq(deliveryVersions.projectId, input.projectId), inArray(deploymentRecords.id, deliveryChildIds))),
+      ])).flat().map(row => ({ type: row.type, id: row.id, parent: { type: "delivery_version" as const, id: row.parentId } })) : [];
       const groups = buildProgressTimeline(
         rows,
-        [...reqRows, ...decRows],
+        [...reqRows, ...decRows, ...deliveryParents],
         sourceRows
       );
       const items = groups.slice(0, input.limit);

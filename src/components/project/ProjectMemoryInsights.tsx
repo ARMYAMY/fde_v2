@@ -22,6 +22,7 @@ export function ProjectMemoryInsights({
   memoryEnabled,
   aiEnabled,
   searchEnabled,
+  members,
 }: {
   projectId: number;
   projectVersion: number;
@@ -30,6 +31,7 @@ export function ProjectMemoryInsights({
   memoryEnabled: boolean;
   aiEnabled: boolean;
   searchEnabled: boolean;
+  members: Array<{ userId: number; username: string; displayName: string | null }>;
 }) {
   const [query, setQuery] = useState("");
   const utils = trpc.useUtils();
@@ -64,8 +66,8 @@ export function ProjectMemoryInsights({
     { projectId, includeArchived: false },
     { enabled: memoryEnabled, retry: false }
   );
-  const inbox = trpc.projectMemory.aiInbox.useQuery(
-    { projectId, status: "pending" },
+  const inbox = trpc.projectMemory.aiReviewQueue.useQuery(
+    { projectId, scope: "latest", limit: 1 },
     { enabled: aiEnabled && canManage, retry: false }
   );
   const search = trpc.projectMemory.search.useQuery(
@@ -178,9 +180,9 @@ export function ProjectMemoryInsights({
               </p>
             </div>
             <div className="rounded-lg bg-violet-50 p-3">
-              <p className="text-xs text-violet-600">待确认建议</p>
+              <p className="text-xs text-violet-600">本次待确认建议</p>
               <p className="mt-1 text-xl font-bold text-violet-800">
-                {canManage ? (inbox.data?.length ?? 0) : "—"}
+                {canManage ? (inbox.data?.total ?? 0) : "—"}
               </p>
             </div>
           </div>
@@ -298,13 +300,13 @@ export function ProjectMemoryInsights({
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>
-              {selectedRisk ? "编辑项目风险" : "新增项目风险"}
+              {!canEdit ? "查看项目风险" : selectedRisk ? "编辑项目风险" : "新增项目风险"}
             </SheetTitle>
             <SheetDescription>
               记录风险、影响和应对方式；AI确认写入的风险也可以继续人工维护。
             </SheetDescription>
           </SheetHeader>
-          <div className="space-y-4 px-4 pb-8">
+          <fieldset disabled={!canEdit} className="space-y-4 px-4 pb-8">
             <label className="block text-sm font-medium">
               风险描述
               <Textarea
@@ -340,6 +342,18 @@ export function ProjectMemoryInsights({
               </select>
             </label>
             <label className="block text-sm font-medium">
+              风险负责人
+              <select
+                className="mt-1 h-10 w-full rounded-md border bg-white px-3"
+                value={riskForm.ownerUserId}
+                disabled={!canManage}
+                onChange={event => setRiskForm(v => ({ ...v, ownerUserId: event.target.value }))}
+              >
+                <option value="">待分配</option>
+                {members.map(member => <option key={member.userId} value={member.userId}>{member.displayName || member.username}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
               应对方式
               <Textarea
                 className="mt-1"
@@ -349,7 +363,7 @@ export function ProjectMemoryInsights({
                 }
               />
             </label>
-            <Button
+            {canEdit && <Button
               className="w-full"
               disabled={!riskForm.description.trim()}
               onClick={() =>
@@ -364,7 +378,7 @@ export function ProjectMemoryInsights({
                           likelihood: riskForm.likelihood as
                             "high" | "medium" | "low",
                           mitigation: riskForm.mitigation || null,
-                          ownerUserId: null,
+                          ...(canManage ? { ownerUserId: riskForm.ownerUserId ? Number(riskForm.ownerUserId) : null } : {}),
                         })
                       : createRisk.mutateAsync({
                           projectId,
@@ -374,28 +388,28 @@ export function ProjectMemoryInsights({
                           likelihood: riskForm.likelihood as
                             "high" | "medium" | "low",
                           mitigation: riskForm.mitigation || null,
-                          ownerUserId: null,
+                          ownerUserId: canManage && riskForm.ownerUserId ? Number(riskForm.ownerUserId) : null,
                         }),
                   () => setRiskOpen(false)
                 )
               }
             >
               {selectedRisk ? "保存风险" : "创建风险"}
-            </Button>
-          </div>
+            </Button>}
+          </fieldset>
         </SheetContent>
       </Sheet>
       <Sheet open={stakeholderOpen} onOpenChange={setStakeholderOpen}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>
-              {selectedStakeholder ? "编辑项目关键人" : "新增项目关键人"}
+              {!canEdit ? "查看项目关键人" : selectedStakeholder ? "编辑项目关键人" : "新增项目关键人"}
             </SheetTitle>
             <SheetDescription>
               记录客户侧角色、关注点和影响力。
             </SheetDescription>
           </SheetHeader>
-          <div className="space-y-4 px-4 pb-8">
+          <fieldset disabled={!canEdit} className="space-y-4 px-4 pb-8">
             <label className="block text-sm font-medium">
               姓名
               <Input
@@ -498,7 +512,7 @@ export function ProjectMemoryInsights({
                 }
               />
             </label>
-            <Button
+            {canEdit && <Button
               className="w-full"
               disabled={!stakeholderForm.name.trim()}
               onClick={() =>
@@ -544,8 +558,8 @@ export function ProjectMemoryInsights({
               }
             >
               {selectedStakeholder ? "保存关键人" : "创建关键人"}
-            </Button>
-          </div>
+            </Button>}
+          </fieldset>
         </SheetContent>
       </Sheet>
     </Card>

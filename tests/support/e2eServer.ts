@@ -41,11 +41,52 @@ db.insert(schema.projects).values({id:3,code:"BROWSER-003",name:"AI故障人工�
 db.insert(schema.projectMembers).values({projectId:3,userId:2,role:"owner",createdBy:1}).run();
 db.insert(schema.projectSummaries).values({projectId:3,memoryRevision:0,status:"done",model:"fixture-no-model-call",promptVersion:"fixture",summaryJson:{objective:"已有人工确认摘要",currentProgress:["历史成果仍可查看"],confirmedRequirements:[],confirmedDecisions:[],currentTasks:[],risksAndBlockers:[],stakeholders:[],nextActions:[]}}).run();
 
+// Synthetic analogue of the real acceptance: no customer files or production rows.
+db.insert(schema.projects).values({id:4,code:"BROWSER-004",name:"综合验收项目",customerGroupId:1,ownerUserId:2,businessType:"project",background:"可人工维护的项目背景"}).run();
+for(const userId of [2,3])db.insert(schema.projectMembers).values({projectId:4,userId,role:userId===2?"owner":"developer",createdBy:1}).run();
+db.insert(schema.sourceDocuments).values({id:4,projectId:4,customerGroupId:1,sourceType:"meeting",title:"综合验收会议",summary:"合成业务闭环资料摘要",contentText:quote,createdBy:2,occurredAt:new Date("2026-11-01T00:00:00Z")}).run();
+db.insert(schema.sourceDocumentExtractions).values({sourceDocumentId:4,status:"ready",parserType:"text",parserVersion:"fixture",contentText:quote}).run();
+db.insert(schema.projectPlanItems).values({projectId:4,itemType:"phase",code:"PHASE-001",title:"既有实施阶段",createdBy:2}).run();
+db.insert(schema.requirements).values({projectId:4,code:"REQ-001",title:"既有业务需求",customerStatement:quote,createdBy:2}).run();
+db.insert(schema.projectRisks).values({projectId:4,code:"RISK-001",description:"已分配的风险",impact:"等待资料",ownerUserId:3,createdBy:2}).run();
+db.insert(schema.deliveryVersions).values({projectId:4,versionNo:"V0.1",name:"综合验收草稿",scope:"合成版本范围",createdBy:2}).run();
+const acceptanceRun=db.insert(schema.projectAiRuns).values({projectId:4,sourceScopeJson:[4],model:"fixture-no-model-call",promptVersion:"fixture",inputHash:"acceptance-current",status:"done",baseMemoryRevision:0,createdBy:2}).returning().get();
+const evidence={version:1,sourceDocumentId:4,evidenceQuote:quote,evidenceLocator:{kind:"text",start:0,end:quote.length},operation:"create"};
+const acceptancePayloads=[
+  {type:"project_profile",candidateKey:"profile",background:"AI整理后的背景",objective:"合成业务目标",scope:"合成范围",currentSituation:"等待人工验收"},
+  {type:"requirement",candidateKey:"req",title:"完整业务能力需求",customerStatement:quote,businessValue:"降低错误",priority:"high"},
+  {type:"decision",candidateKey:"decision",title:"有证据的业务决策",problem:"避免猜测",finalChoice:"缺失信息留空",rationale:quote,options:[]},
+  {type:"plan_phase",candidateKey:"phase",title:"AI建议实施阶段",description:"合成计划",plannedStartDate:null,plannedEndDate:null,expectedOutcome:"完成验证"},
+  {type:"action_item",candidateKey:"task",title:"AI确认后可编辑的任务",description:"合成实施任务",suggestedOwnerName:null,phaseCandidateKey:"phase",requirementCandidateKeys:["req"],dependsOnKeys:["phase"],dueDate:null,priority:"high"},
+  {type:"progress_update",candidateKey:"progress",title:"AI确认后的阶段简报",completedItems:"已核对合成资料",inProgressItems:null,blockers:null,nextSteps:"人工继续维护",occurredAt:null},
+  {type:"risk",candidateKey:"risk",description:"AI识别的合成风险",impact:"影响实施",likelihood:"low",mitigation:"先核对资料"},
+  {type:"stakeholder",candidateKey:"person",name:"合成客户联系人",title:"业务代表",projectRole:"客户",concerns:"准确性",influence:"medium",attitude:"neutral"},
+  {type:"action_item",candidateKey:"broken-task",title:"关联缺失的任务建议",description:"应在确认前提示关联缺失",suggestedOwnerName:null,phaseCandidateKey:"phase",requirementCandidateKeys:["discarded-req"],dueDate:null,priority:"medium"},
+];
+for(const raw of acceptancePayloads){const candidate=ProjectAiCandidateSchema.parse({...evidence,...raw});db.insert(schema.projectAiCandidates).values({projectId:4,aiRunId:acceptanceRun.id,candidateType:candidate.type,operationType:candidate.operation,candidateKey:candidate.candidateKey,payloadJson:{...candidate},sourceDocumentId:4,evidenceQuote:quote,evidenceLocatorJson:{...candidate.evidenceLocator},dedupeKey:candidateDedupeKey(4,candidate)}).run();}
+const olderRun=db.insert(schema.projectAiRuns).values({projectId:4,sourceScopeJson:[4],model:"fixture-no-model-call",promptVersion:"fixture",inputHash:"acceptance-older",status:"done",baseMemoryRevision:0,createdBy:2,createdAt:new Date("2026-10-01")}).returning().get();
+const historical=ProjectAiCandidateSchema.parse({...evidence,type:"requirement",title:"历史待审不能混入当前概览",customerStatement:quote,businessValue:null,priority:"low"});
+db.insert(schema.projectAiCandidates).values({projectId:4,aiRunId:olderRun.id,candidateType:"requirement",payloadJson:{...historical},sourceDocumentId:4,evidenceQuote:quote,evidenceLocatorJson:{...historical.evidenceLocator},dedupeKey:candidateDedupeKey(4,historical)}).run();
+
+// Navigation tests have their own formal objects; an unrelated AI test may fail.
+db.insert(schema.projects).values({id:5,code:"BROWSER-005",name:"独立导航验收项目",customerGroupId:1,ownerUserId:2,businessType:"project"}).run();
+db.insert(schema.projectMembers).values({projectId:5,userId:2,role:"owner",createdBy:1}).run();
+const navPhase=db.insert(schema.projectPlanItems).values({projectId:5,itemType:"phase",code:"PHASE-001",title:"导航验收阶段",createdBy:2}).returning().get();
+const navTask=db.insert(schema.projectPlanItems).values({projectId:5,parentId:navPhase.id,itemType:"task",code:"TASK-001",title:"独立导航任务",createdBy:2}).returning().get();
+db.insert(schema.projectEvents).values({projectId:5,eventType:"project_state",title:"创建独立导航任务",occurredAt:new Date(),targetType:"project_plan_item",targetId:navTask.id,actionType:"project_plan.task_created",importance:"normal",uniqueKey:"fixture:navigation:task",createdBy:2}).run();
+db.insert(schema.deliveryVersions).values({projectId:5,versionNo:"V0.1",name:"综合验收草稿",scope:"独立导航验证",createdBy:2}).run();
+
 const publicRoot=path.resolve("/scratch/browser-public");
 if(!fs.existsSync(path.join(publicRoot,"index.html")) || fs.existsSync(path.join(publicRoot,"prototype.html")))throw Error("Browser tests require a real frontend build without the prototype entry");
 const app=createApp();
+app.use("/prototype-preview/*",serveStatic({root:"/scratch/prototype-public",rewriteRequestPath:request=>request.replace(/^\/prototype-preview/,"")}));
 app.use("*",serveStatic({root:publicRoot}));
 app.notFound(c=>c.req.header("accept")?.includes("text/html")?c.html(fs.readFileSync(path.join(publicRoot,"index.html"),"utf8")):c.json({error:"Not Found"},404));
 const server=serve({fetch:app.fetch,hostname:"127.0.0.1",port:4197});
 console.log(`Browser fixture ready; run=${path.basename(safe.root)}; no external services`);
-process.once("SIGTERM",()=>{server.close(()=>{sqlite.close();process.exit(0);});});
+process.once("SIGTERM",()=>{
+  // This disposable fixture has no requests to preserve at test shutdown.
+  const deadline=setTimeout(()=>process.exit(1),3000);
+  server.close(()=>{clearTimeout(deadline);sqlite.close();process.exit(0);});
+  if ("closeAllConnections" in server && typeof server.closeAllConnections === "function") server.closeAllConnections();
+});

@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { randomUUID, createHash } from "node:crypto";
+import { runBoundedProcess } from "./bounded-process.ts";
 
 // tmpfs disappears when the container exits. Export only bounded reports
 // through stdout; the host validates the frames after docker run has finished.
-process.on("exit",()=>{
-  for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json"]) {
+const exportedReports = new Set();
+function exportReports() {
+  for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json","project-parity-review.json"]) {
+    if(exportedReports.has(name))continue;
     const filename=path.join("/scratch/reports",name);
     if(!fs.existsSync(filename))continue;
     let fd;
@@ -27,21 +29,29 @@ process.on("exit",()=>{
       const after=fs.fstatSync(fd);
       if(data.length!==before.size || after.size!==before.size || after.ino!==before.ino || after.mtimeMs!==before.mtimeMs)throw Error("Report changed while reading");
       JSON.parse(data.toString("utf8"));
-      const frame=Buffer.from(`FDE_REPORT ${name} ${data.toString("base64")}\n`);
-      let written=0;
+      const encoded=data.toString("base64");
+      const frames=[`FDE_REPORT_BEGIN ${name} ${data.length} ${createHash("sha256").update(data).digest("hex")}\n`];
+      for(let offset=0,index=0;offset<encoded.length;offset+=2048,index++)frames.push(`FDE_REPORT_PART ${name} ${index} ${encoded.slice(offset,offset+2048)}\n`);
+      frames.push(`FDE_REPORT_END ${name} ${Math.ceil(encoded.length/2048)}\n`);
       const deadline=Date.now()+10_000;
-      while(written<frame.length) {
-        try {written+=fs.writeSync(1,frame,written,frame.length-written);}
-        catch(error) {
-          if(error.code!=="EAGAIN" || Date.now()>deadline)throw error;
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+      for(const line of frames) {
+        const frame=Buffer.from(line);
+        let written=0;
+        while(written<frame.length) {
+          try {written+=fs.writeSync(1,frame,written,frame.length-written);}
+          catch(error) {
+            if(error.code!=="EAGAIN" || Date.now()>deadline)throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+          }
         }
       }
+      exportedReports.add(name);
     } catch {
       console.error(`REPORT_EXPORT_FAILED ${name}`);process.exitCode=1;
     } finally {if(fd!==undefined)fs.closeSync(fd);}
   }
-});
+}
+process.on("exit",exportReports);
 
 if (process.platform !== "linux" || process.cwd() !== "/scratch/workspace")
   throw new Error("Run only inside the configured hosted offline container");
@@ -74,27 +84,36 @@ function testEnvironment(extra = {}) {
   ...extra,
   };
 }
-function check(name,args,env) {
+async function check(name,args,env,command=process.execPath) {
   console.log(`CHECK_START ${name}`);
-  const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:240_000});
-  if(result.error || result.status!==0) {
-    console.error(`CHECK_FAILED ${name}`);
-    throw result.error ?? Error(`${name} exited ${result.status ?? result.signal}`);
+  try {
+    const result=await runBoundedProcess(command,args,{
+      env,timeoutMs:240_000,
+      onEvent:(event,elapsedMs)=>console.log(`CHECK_STATE ${JSON.stringify({name,event,elapsedMs})}`),
+    });
+    if(result.timedOut || result.code!==0) {
+      console.error(`CHECK_FAILED ${name} ${JSON.stringify(result)}`);
+      throw Error(`${name} exited ${result.code ?? result.signal}; timedOut=${result.timedOut}`);
+    }
+    console.log(`CHECK_PASSED ${name}`);
+  } finally {
+    exportReports();
   }
-  console.log(`CHECK_PASSED ${name}`);
 }
 fs.mkdirSync("/scratch/reports");
 const env=testEnvironment();
-check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
+await check("bounded report transport",["scripts/ci/test_report_frames.py"],env,"python3");
+await check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
 try {
-  check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
-  check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env);
-  check("critical coverage baseline",["scripts/ci/coverage-gate.mjs"],env);
+  await check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
+  await check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env);
+  await check("critical coverage baseline",["scripts/ci/coverage-gate.mjs"],env);
 } finally {
   const summary=path.join(env.FDE_TEST_ROOT,"coverage","coverage-summary.json");
   if(fs.existsSync(summary)) {
     fs.copyFileSync(summary,"/scratch/reports/coverage-summary.json",fs.constants.COPYFILE_EXCL);
     console.log(`FDE_COVERAGE_TOTAL ${JSON.stringify(JSON.parse(fs.readFileSync(summary,"utf8")).total)}`);
+    exportReports();
   }
 }
 const browserEnv=testEnvironment({
@@ -103,7 +122,7 @@ const browserEnv=testEnvironment({
   FEATURE_PROJECT_MEMORY_AI:"true",FEATURE_PROJECT_AI_ORGANIZER:"true",
   PROJECT_MEMORY_AI_AUDIENCE:"owners",FEATURE_PROJECT_DELIVERY:"true",
 });
-check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","test","--outDir","/scratch/browser-public","--emptyOutDir","false"],browserEnv);
-check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
-check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv);
+await check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","test","--outDir","/scratch/browser-public","--emptyOutDir","false"],browserEnv);
+await check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
+await check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv);
 console.log("All configured checks passed; no production deployment was performed.");

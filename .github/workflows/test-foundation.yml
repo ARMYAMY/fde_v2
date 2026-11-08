@@ -34,6 +34,7 @@ jobs:
           persist-credentials: false
           clean: false
       - name: Test inside bounded offline container
+        timeout-minutes: 16
         shell: bash
         run: |
           set -euo pipefail

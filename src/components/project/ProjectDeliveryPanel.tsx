@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import {
   ArrowLeft,
   AlertTriangle,
@@ -111,6 +112,8 @@ export function ProjectDeliveryPanel({
   onChanged,
 }: Props) {
   const utils = trpc.useUtils();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focusVersionId = Number(searchParams.get("id"));
   const versions = trpc.delivery.listVersions.useQuery(
     { projectId },
     { retry: false }
@@ -119,7 +122,13 @@ export function ProjectDeliveryPanel({
     { projectId },
     { retry: false }
   );
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const selectedId = focusVersionId && versions.data?.some(item => item.id === focusVersionId) ? focusVersionId : null;
+  const setSelectedId = (id: number | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (id) next.set("id", String(id)); else next.delete("id");
+    next.delete("type");
+    setSearchParams(next);
+  };
   const detail = trpc.delivery.getVersion.useQuery(
     { deliveryVersionId: selectedId ?? 0 },
     { enabled: !!selectedId, retry: false }

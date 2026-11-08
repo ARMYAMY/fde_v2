@@ -23,6 +23,21 @@ function event(partial: Partial<TimelineEventRow> & Pick<TimelineEventRow, "id" 
 }
 
 describe("project timeline digest", () => {
+  it("keeps AI-confirmed and manual sessions distinct and exposes source titles without quotations", () => {
+    const rows=[event({id:2,eventType:"project_state",title:"AI简报",uniqueKey:"project-ai-candidate:2:accepted",actionType:"project_progress.ai_candidate_accepted",targetType:"project_progress",targetId:2,metadataJson:{sourceDocumentId:4}}),event({id:1,eventType:"requirement",title:"人工需求",uniqueKey:"requirement:1:v0",targetType:"requirement",targetId:1})];
+    const groups=buildProgressTimeline(rows,[],[{id:4,title:"会议资料"}]);
+    expect(groups).toHaveLength(2);
+    const ai=groups.find(group=>group.origin==="ai_confirmed")!;
+    expect(ai.title).toBe("AI简报");
+    expect(ai.sourceRefs).toEqual([{id:4,title:"会议资料"}]);expect(ai.counts.sources).toBe(1);
+  });
+  it("keeps manual/AI tasks and deliveries in their business categories", () => {
+    for (const [targetType, category] of [["project_plan_item", "task"], ["project_task", "task"], ["project_phase", "task"], ["delivery_version", "delivery"]]) {
+      const [group] = buildProgressTimeline([event({ id: 1, eventType: "project_state", targetType, targetId: 5, title: "业务变化", uniqueKey: "fixture:1" })], [], []);
+      expect(group.category).toBe(category);
+      expect(group.targetRefs).toEqual([{ type: targetType, id: 5 }]);
+    }
+  });
   it("classifies historical detail and key events without rewriting them", () => {
     expect(classifyTimelineEvent(event({ id: 1, eventType: "decision", title: "关联", uniqueKey: "decision:5:source:2" }))).toBe("detail");
     expect(classifyTimelineEvent(event({ id: 2, eventType: "decision", title: "确认", uniqueKey: "decision:5:confirmed" }))).toBe("key");
