@@ -673,7 +673,14 @@ export const projectMemoryAiProcedures = {
         )
         .orderBy(desc(backgroundJobs.id));
       const job = jobs[0];
+      const pendingCount = run.status === "done"
+        ? await database().$count(projectAiCandidates, and(
+            eq(projectAiCandidates.aiRunId, run.id),
+            eq(projectAiCandidates.status, "pending")
+          ))
+        : null;
       return {
+        pendingCount,
         run: { ...run, errorMessage: displayParseError(run.errorMessage) },
         jobStatus: job?.status ?? null,
         progress: job?.progress ?? (run.status === "done" ? 100 : 0),

@@ -1,3 +1,4 @@
+import { reviewHandoff } from "./reviewHandoff";
 import { useEffect, useState } from "react";
 import { Bot, CheckCircle2, FileText, Loader2, Sparkles, Upload } from "lucide-react";
 import { trpc } from "@/providers/trpc";
@@ -69,7 +70,11 @@ export function ProjectAiUploadDialog({
   memoryRevision,
   onChanged,
   onReview,
+  ownerLabel,
+  canManage,
 }: {
+  ownerLabel: string;
+  canManage: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectId: number;
@@ -157,6 +162,7 @@ export function ProjectAiUploadDialog({
 
   const status = runStatus.data?.run.status;
   const finished = status === "done";
+  const needsReview = finished && (runStatus.data?.pendingCount ?? 0) > 0;
   const waitingReview = status === "waiting_review";
   const failed = status === "failed";
   const failureMessage = runStatus.data?.run.errorMessage ?? "";
@@ -193,7 +199,7 @@ export function ProjectAiUploadDialog({
             上传资料并让AI整理项目
           </DialogTitle>
           <DialogDescription className="leading-6">
-            一次最多上传20份资料。系统会自动保存、解析并对照现有项目生成增量建议；未经负责人确认，不会写入正式项目数据。
+            一次最多上传20份资料。系统解析后生成建议，由{ownerLabel}或管理员核对并确认后写入项目。
           </DialogDescription>
         </DialogHeader>
 
@@ -255,7 +261,7 @@ export function ProjectAiUploadDialog({
                 <div>
                   <p className="font-semibold text-slate-900">
                     {finished
-                      ? "AI整理完成，等待你审核"
+                      ? reviewHandoff(canManage, ownerLabel, runStatus.data?.pendingCount)
                       : waitingReview
                         ? "解析结果需要人工确认"
                         : failed
@@ -292,7 +298,7 @@ export function ProjectAiUploadDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={uploading}>
-            {finished ? "稍后审核" : "关闭"}
+            {needsReview && canManage ? "稍后审核" : "关闭"}
           </Button>
           {!runId ? (
             <Button disabled={!files.length || busy} onClick={start}>
@@ -302,7 +308,7 @@ export function ProjectAiUploadDialog({
           ) : finished ? (
             <Button onClick={onReview}>
               <CheckCircle2 className="h-4 w-4" />
-              进入AI审核
+              {needsReview && canManage ? "进入AI审核" : "查看整理结果"}
             </Button>
           ) : canRetry ? (
             <Button disabled={busy} onClick={retry}>使用已上传资料重试</Button>

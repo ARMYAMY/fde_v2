@@ -1,3 +1,4 @@
+import { reviewHandoff } from "./reviewHandoff";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -47,6 +48,7 @@ type Props = {
   memoryRevision?: number;
   canEdit: boolean;
   canManage: boolean;
+  ownerLabel: string;
   mode: "timeline" | "facts" | "sources";
   onChanged: () => Promise<void>;
   timelineDigestEnabled?: boolean;
@@ -815,6 +817,8 @@ function Sources({
   projectId,
   projectVersion,
   memoryRevision = 0,
+  canManage,
+  ownerLabel,
   canEdit,
   onChanged,
   focusId,
@@ -1137,7 +1141,7 @@ function Sources({
                 {organizeRunId && (
                   <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800 lg:col-span-2">
                     {organizeStatus.data?.run.status === "done"
-                      ? "AI整理已完成，请前往“AI整理”审核。"
+                      ? reviewHandoff(canManage, ownerLabel, organizeStatus.data.pendingCount)
                       : organizeStatus.data?.run.status === "waiting_review"
                         ? "部分OCR结果需要确认，确认解析后系统会自动继续。"
                         : organizeStatus.data?.run.status === "failed"
@@ -1280,7 +1284,7 @@ function Sources({
                     canEdit &&
                     flags.data?.projectAiOrganizerAvailable && (
                       <p className="text-xs text-violet-600">
-                        批量上传完成后将自动解析并启动AI项目整理；任何正式内容仍需你在“AI整理”中审核。
+                        批量上传后将自动整理。{canManage ? "请到「AI整理」核对建议并确认。" : `你可以在「AI整理」查看建议，由${ownerLabel}或管理员审核。`}
                       </p>
                     )}
                   {(organize.error || organizeStatus.error) && (
