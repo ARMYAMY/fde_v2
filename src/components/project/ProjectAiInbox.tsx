@@ -933,6 +933,7 @@ function CandidateEditFields({
 }
 
 export function ProjectAiInbox({
+  ownerLabel,
   projectId,
   memoryRevision,
   organizerEnabled,
@@ -944,6 +945,7 @@ export function ProjectAiInbox({
   projectId: number;
   memoryRevision: number;
   organizerEnabled: boolean;
+  ownerLabel: string;
   canManage: boolean;
   members: Array<{
     userId: number;
@@ -1221,7 +1223,7 @@ export function ProjectAiInbox({
 
       {!canManage && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-          你可以上传资料并查看AI整理建议；只有项目负责人或管理员可以确认、拒绝并写入正式项目。
+          你可以查看整理建议和原文。请{ownerLabel}或管理员审核，确认后写入项目。
         </div>
       )}
 
@@ -1970,7 +1972,7 @@ export function ProjectAiInbox({
                         </div>
                       ) : (
                         <div className="mt-4 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-700">
-                          等待项目负责人或管理员审核。
+                          等待{ownerLabel}或管理员审核。
                         </div>
                       )}
                     </div>

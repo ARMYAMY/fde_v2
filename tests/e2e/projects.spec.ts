@@ -207,3 +207,59 @@ test("mobile project tabs remain reachable and show real project sources",async(
   await page.getByRole("tab",{name:"会议与资料",exact:true}).click();
   await expect(page.getByText("测试会议资料1",{exact:true})).toBeVisible();
 });
+
+test("member saves only the edited project field and sees it after reload", async ({page}) => {
+  await login(page, "fixture-member");
+  await project(page);
+  const open = page.getByRole("button", {name:"编辑项目", exact:true});
+  await open.click();
+  const drawer = page.getByRole("dialog");
+  const save = drawer.getByRole("button", {name:"保存基础信息"});
+  await expect(save).toBeDisabled();
+  await expect(drawer.getByLabel("可见范围")).toBeDisabled();
+  await drawer.getByLabel("项目背景").fill("普通成员保存的项目背景");
+  const sent = page.waitForRequest(req => req.method() === "POST" && req.url().includes("project.update"));
+  await save.click();
+  const body = (await sent).postDataJSON()["0"].json;
+  expect(Object.keys(body).sort()).toEqual(["background","expectedVersion","projectId"]);
+  await expect(drawer).toBeHidden();
+  await page.reload();
+  await open.click();
+  await expect(drawer.getByLabel("项目背景")).toHaveValue("普通成员保存的项目背景");
+  await expect(save).toBeDisabled();
+});
+
+for (const [username, pending, heading, action] of [
+  ["fixture-member", 1, "整理已完成，你可以查看建议和原文。请项目负责人（fixture-owner）或管理员审核。", "查看整理结果"],
+  ["fixture-owner", 1, "整理已完成，请到「AI整理」核对原文并审核建议。", "进入AI审核"],
+  ["fixture-admin", 0, "本批整理已完成，没有待审核建议。", "查看整理结果"],
+] as const) {
+  test(`upload completion hands off to the correct reviewer for ${username}`, async ({page}) => {
+    await login(page, username);
+    await project(page);
+    // Browser fixtures have no background worker. Only replace its terminal status.
+    await page.route("**/api/trpc/*aiRunStatus*", async route => {
+      const response = await route.fetch();
+      const results = await response.json();
+      const paths = new URL(route.request().url()).pathname.split("/").pop()!.split(",");
+      const status = results[paths.indexOf("projectMemory.aiRunStatus")].result.data.json;
+      status.run.status = "done";
+      status.progress = 100;
+      status.pendingCount = pending;
+      await route.fulfill({response, json:results});
+    });
+    await page.getByRole("button", {name:"上传资料并让AI整理项目",exact:true}).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator('input[type=file]').setInputFiles({
+      name:"handoff.png", mimeType:"image/png",
+      buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPioAAAAASUVORK5CYII=","base64"),
+    });
+    await dialog.getByRole("button", {name:"上传并开始AI整理"}).click();
+    await expect(dialog.getByText(heading,{exact:true})).toBeVisible();
+    await dialog.getByRole("button", {name:action}).click();
+    await expect(page).toHaveURL(/tab=ai-inbox/);
+    if (username === "fixture-member") {
+      await expect(page.getByText("你可以查看整理建议和原文。请项目负责人（fixture-owner）或管理员审核，确认后写入项目。")).toBeVisible();
+    }
+  });
+}

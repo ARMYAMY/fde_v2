@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { ProjectUpdateSchema } from "@contracts/project";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
@@ -88,6 +90,7 @@ export default function ProjectOverview() {
     accessLevel: "internal",
     riskLevel: "low",
   });
+  const [editBase, setEditBase] = useState<{ values: typeof edit; version: number } | null>(null);
   const [newMember, setNewMember] = useState({
     userId: "",
     role: "fde" as "sales" | "fde" | "developer" | "reviewer" | "observer",
@@ -130,7 +133,10 @@ export default function ProjectOverview() {
   };
 
   const updateProject = trpc.project.update.useMutation({
-    onSuccess: () => onSuccess("项目资料已更新"),
+    onSuccess: async () => {
+      setSettingsOpen(false);
+      await onSuccess("项目资料已更新");
+    },
   });
   const convertProject = trpc.project.convertToProject.useMutation({
     onSuccess: () => onSuccess("商机已转换为项目，历史记录保持不变"),
@@ -253,8 +259,24 @@ export default function ProjectOverview() {
         ]
       : []),
   ];
+  const projectChanges = () => {
+    if (!editBase) return {};
+    const original = editBase.values;
+    const changes: Omit<z.infer<typeof ProjectUpdateSchema>, "projectId" | "expectedVersion"> = {};
+    if (edit.name.trim() !== original.name) changes.name = edit.name.trim();
+    for (const field of ["background", "objective", "scope", "currentSituation"] as const) {
+      if (edit[field] !== original[field]) changes[field] = edit[field].trim() || null;
+    }
+    if (edit.riskLevel !== original.riskLevel) changes.riskLevel = edit.riskLevel as "low" | "medium" | "high";
+    if (abilities.canManage && edit.accessLevel !== original.accessLevel) {
+      changes.accessLevel = edit.accessLevel as "internal" | "restricted" | "confidential";
+    }
+    return changes;
+  };
+  const changes = projectChanges();
+  const ownerLabel = data.ownerName ? `项目负责人（${data.ownerName}）` : "项目负责人";
   const openSettings = () => {
-    setEdit({
+    const values = {
       name: project.name,
       background: project.background ?? "",
       objective: project.objective ?? "",
@@ -262,7 +284,10 @@ export default function ProjectOverview() {
       currentSituation: project.currentSituation ?? "",
       accessLevel: project.accessLevel,
       riskLevel: project.riskLevel,
-    });
+    };
+    setEdit(values);
+    setEditBase({ values, version: project.version });
+    updateProject.reset();
     setSettingsOpen(true);
   };
   return (
@@ -631,6 +656,7 @@ export default function ProjectOverview() {
         {featureFlags.data?.projectMemoryWrite && (
           <TabsContent value="timeline" className="mt-4">
             <ProjectMemoryPanel
+              ownerLabel={ownerLabel}
               projectId={projectId}
               projectVersion={project.version}
               memoryRevision={project.memoryRevision}
@@ -659,6 +685,7 @@ export default function ProjectOverview() {
         {featureFlags.data?.projectMemoryWrite && (
           <TabsContent value="decisions" className="mt-4">
             <ProjectMemoryPanel
+              ownerLabel={ownerLabel}
               projectId={projectId}
               projectVersion={project.version}
               memoryRevision={project.memoryRevision}
@@ -680,6 +707,7 @@ export default function ProjectOverview() {
               onUpload={() => setAiUploadOpen(true)}
             />
             <ProjectMemoryPanel
+              ownerLabel={ownerLabel}
               projectId={projectId}
               projectVersion={project.version}
               memoryRevision={project.memoryRevision}
@@ -708,6 +736,7 @@ export default function ProjectOverview() {
         {featureFlags.data?.projectMemoryAiAvailable && abilities.canEdit && (
           <TabsContent value="ai-inbox" className="mt-4">
             <ProjectAiInbox
+              ownerLabel={ownerLabel}
               projectId={projectId}
               memoryRevision={project.memoryRevision}
               organizerEnabled={
@@ -723,6 +752,8 @@ export default function ProjectOverview() {
       </Tabs>
 
       <ProjectAiUploadDialog
+        ownerLabel={ownerLabel}
+        canManage={abilities.canManage}
         open={aiUploadOpen}
         onOpenChange={setAiUploadOpen}
         projectId={projectId}
@@ -855,24 +886,16 @@ export default function ProjectOverview() {
                 </label>
               </div>
               <Button
-                disabled={busy || !edit.name.trim()}
-                onClick={() =>
-                  updateProject.mutate({
-                    projectId,
-                    expectedVersion: project.version,
-                    name: edit.name,
-                    background: edit.background || null,
-                    objective: edit.objective || null,
-                    scope: edit.scope || null,
-                    currentSituation: edit.currentSituation || null,
-                    accessLevel: edit.accessLevel as
-                      "internal" | "restricted" | "confidential",
-                    riskLevel: edit.riskLevel as "low" | "medium" | "high",
-                  })
-                }
+                disabled={busy || !edit.name.trim() || !Object.keys(changes).length}
+                onClick={() => {
+                  if (editBase) updateProject.mutate({ projectId, expectedVersion: editBase.version, ...changes });
+                }}
               >
                 保存基础信息
               </Button>
+              {updateProject.error && (
+                <p role="alert" className="text-sm text-red-600">{updateProject.error.message}</p>
+              )}
             </section>
 
             {abilities.canManage && (

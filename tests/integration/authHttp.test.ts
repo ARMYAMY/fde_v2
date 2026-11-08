@@ -233,3 +233,25 @@ describe("real HTTP project data boundaries",()=>{
     expect(db.select().from(schema.domainOutbox).all()).toHaveLength(1);
   });
 });
+
+it("allows legacy member saves while protecting visibility and concurrent edits", async () => {
+  const owner = addUser("settings-owner");
+  const member = addUser("settings-member");
+  const group = db.insert(schema.customerGroups).values({name:"设置测试",normalizedName:"settings-test"}).returning().get();
+  const ownerApi = api(await login(owner.username));
+  const memberApi = api(await login(member.username));
+  const project = await ownerApi.project.create.mutate({
+    name: "设置测试项目", customerGroupId: group.id, ownerUserId: owner.id, businessType: "project",
+  });
+  db.insert(schema.projectMembers).values({projectId: project.id, userId: member.id, role:"fde", createdBy:owner.id}).run();
+  const original = { projectId: project.id, expectedVersion: project.version };
+  const saved = await memberApi.project.update.mutate({...original, background:"第一次修订", accessLevel:"internal"});
+  expect(saved.version).toBe(project.version + 1);
+  await expect(memberApi.project.update.mutate({...original, background:"过期覆盖"})).rejects.toMatchObject({data:{code:"CONFLICT"}});
+  const current = {projectId:project.id, expectedVersion:saved.version};
+  await expect(memberApi.project.update.mutate({...current, background:"未授权修改", accessLevel:"restricted"})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+  expect((await ownerApi.project.get.query({projectId:project.id})).project).toMatchObject({
+    background:"第一次修订", accessLevel:"internal", version:saved.version,
+  });
+  expect(await ownerApi.project.update.mutate({...current, accessLevel:"restricted"})).toMatchObject({accessLevel:"restricted"});
+});

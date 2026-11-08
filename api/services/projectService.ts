@@ -258,7 +258,8 @@ export async function updateProject(
   input: z.infer<typeof ProjectUpdateSchema>
 ) {
   const { project } = await editableProject(actor, input.projectId);
-  if (input.accessLevel != null && !canManageProject(actor, project)) {
+  const accessLevelChanged = input.accessLevel !== undefined && input.accessLevel !== project.accessLevel;
+  if (accessLevelChanged && !canManageProject(actor, project)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "只有项目负责人或管理员可以修改访问级别",
@@ -272,7 +273,7 @@ export async function updateProject(
     ...(input.currentSituation !== undefined
       ? { currentSituation: input.currentSituation }
       : {}),
-    ...(input.accessLevel !== undefined
+    ...(accessLevelChanged
       ? { accessLevel: input.accessLevel }
       : {}),
     ...(input.riskLevel !== undefined ? { riskLevel: input.riskLevel } : {}),

@@ -94,13 +94,15 @@ describe("persistent invalid-document handling",()=>{
       ] });
       await processJobBatch({ project_organize: job => handleProjectOrganizeJob(job.payloadJson, async () => true) });
       expect(model).toHaveBeenCalledTimes(1);
-      expect((await f.api.projectMemory.aiRunStatus({ aiRunId: initial.id })).run.status).toBe("done");
+      expect(await f.api.projectMemory.aiRunStatus({ aiRunId: initial.id })).toMatchObject({ run: { status: "done" }, pendingCount: 1 });
       const versions = db.select().from(schema.sourceDocumentExtractions).where(eq(schema.sourceDocumentExtractions.sourceDocumentId, item.id)).all();
       expect(versions.map(v => v.status)).toEqual(["failed", "ready"]);
       expect(db.select().from(schema.projectAiCandidates).all()).toEqual([expect.objectContaining({
         evidenceQuote: "客户要求保留编号", evidenceLocatorJson: expect.objectContaining({ kind: "spreadsheet", sheet: "范围", range: "A2:A2" }),
       })]);
       expect(db.select().from(schema.sourceDocuments).where(eq(schema.sourceDocuments.fileSha256, item.fileSha256)).all()).toHaveLength(1);
+      db.update(schema.projectAiCandidates).set({ status: "accepted" }).where(eq(schema.projectAiCandidates.aiRunId, initial.id)).run();
+      expect((await f.api.projectMemory.aiRunStatus({ aiRunId: initial.id })).pendingCount).toBe(0);
     } finally { vi.unstubAllEnvs(); }
   }, 30_000);
   it("stores an actionable input error and stops automatic retries after one failed attempt",async()=>{
