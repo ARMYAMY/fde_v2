@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { expect, test } from "@playwright/test";
 
 // Same browser, link and visible element on both builds. Each trial starts with
