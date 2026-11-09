@@ -98,7 +98,8 @@ test("active requirements can receive more tasks without confirming again", asyn
     await expect(row.getByRole("cell", {name: status, exact: true})).toBeVisible();
     await expect(row).toContainText("fixture-owner");
   }
-  await page.evaluate(() => localStorage.clear());
+  await page.getByRole("button", {name: "退出登录", exact: true}).click();
+  await expect(page).toHaveURL(/#\/login$/);
   await login(page, "fixture-member");
   await page.goto("/#/my-tasks");
   await expect(page.getByText("实现中派单样例-任务2", {exact: true}).first()).toBeVisible();

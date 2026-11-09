@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { trpc } from '@/providers/trpc';
 
 interface User {
@@ -39,12 +40,14 @@ export function clearSession() {
 }
 
 export function useAuth() {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(() => (getToken() ? loadUser() : null));
   const [error, setError] = useState('');
 
   const loginMutation = trpc.auth.login.useMutation({
     onSuccess: (data) => {
       if (data.token && data.user) {
+        queryClient.removeQueries();
         saveSession(data.token, data.user);
         setUser(data.user);
         setError('');
