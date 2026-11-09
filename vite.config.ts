@@ -1,5 +1,6 @@
 import devServer from "@hono/vite-dev-server";
 import path from "path";
+import { readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { builtinCustomerData } from "./src/data/builtinCustomerData";
 const __dirname = import.meta.dirname;
@@ -20,11 +21,13 @@ export default defineConfig(({ command }) => ({
       name: "gzip-static-assets",
       apply: "build",
       enforce: "post",
-      generateBundle(_options, bundle) {
-        for (const item of Object.values(bundle)) {
-          if (!/^assets\/.+\.(js|css)$/.test(item.fileName)) continue;
-          const source = item.type === "chunk" ? item.code : item.source;
-          this.emitFile({ type: "asset", fileName: item.fileName + ".gz", source: gzipSync(source) });
+      writeBundle({ dir }, bundle) {
+        if (!dir) return;
+        for (const name of Object.keys(bundle)) {
+          if (!/^assets\/.+\.(js|css)$/.test(name)) continue;
+          // Vite patches dynamic-import URLs at the end of generation.
+          const filename = path.resolve(dir, name);
+          writeFileSync(filename + ".gz", gzipSync(readFileSync(filename)));
         }
       },
     },

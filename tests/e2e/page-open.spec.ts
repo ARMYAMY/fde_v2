@@ -4,7 +4,7 @@ import fs from "node:fs";
 
 // Same browser, link and visible element on both builds. Each trial starts with
 // Playwright's empty context, then reopens the page with its normal HTTP cache.
-for (const version of ["deployed", "public"]) {
+for (const version of ["public", "deployed"]) {
 for (const [name, url, selector] of [
   ["home", "/", "h1"],
   ["login", "/#/login", 'input[placeholder="输入用户名"]'],
@@ -13,6 +13,8 @@ for (const [name, url, selector] of [
     test(`${version} open ${name} on a 2 Mbps link, trial ${trial}`, async ({ page }) => {
       fs.symlinkSync("/scratch/browser-" + version, "/scratch/browser-next");
       fs.renameSync("/scratch/browser-next", "/scratch/browser-active");
+      page.on("pageerror", error => console.error("PAGE_ERROR", error.message));
+      page.on("requestfailed", request => console.error("PAGE_REQUEST_FAILED", request.url(), request.failure()?.errorText));
       const session = await page.context().newCDPSession(page);
       await session.send("Network.enable");
       await session.send("Network.emulateNetworkConditions", {
@@ -23,7 +25,7 @@ for (const [name, url, selector] of [
         const visible = await page.waitForFunction((s: string) => {
           const node = document.querySelector(s);
           return node && node.getBoundingClientRect().height > 0 && performance.now();
-        }, selector);
+        }, selector, {timeout: 20000});
         const ms = Math.round(await visible.jsonValue() as number);
         await page.waitForLoadState("load");
         const assetBytes = await page.evaluate(() => performance.getEntriesByType("resource")

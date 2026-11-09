@@ -43,9 +43,13 @@ test("only versioned static files are cached for a year", async ({ request }) =>
   expect(html.headers()["cache-control"]).toBe("no-cache");
   const entry = (await html.text()).match(/<script[^>]*src="([^"]+\.js)"/)?.[1];
   expect(entry).toBeTruthy();
+  let decoded: Buffer | undefined;
   for (const encoding of ["gzip", "identity"]) {
     const asset = await request.get(entry!, { headers: { "Accept-Encoding": encoding } });
     expect(asset.status()).toBe(200);
+    const body = await asset.body();
+    if (decoded) expect(body.equals(decoded)).toBe(true);
+    decoded = body;
     expect(asset.headers()["content-encoding"]).toBe(encoding === "gzip" ? "gzip" : undefined);
     expect(asset.headers()["vary"].toLowerCase()).toContain("accept-encoding");
     expect(asset.headers()["cache-control"]).toContain("immutable");
