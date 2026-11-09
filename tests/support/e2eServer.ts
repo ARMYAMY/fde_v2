@@ -4,8 +4,8 @@ import { assertTestEnvironment } from "./environment";
 
 // Validate before importing the app, dotenv, or any database module.
 const safe=assertTestEnvironment(process.env,process.cwd());
-const [{createApp},{serve},{serveStatic},{getDb,getSqliteClient},schema,{hashPassword},kit,{ProjectAiCandidateSchema},{candidateDedupeKey}]=await Promise.all([
-  import("../../api/app"),import("@hono/node-server"),import("@hono/node-server/serve-static"),
+const [{createApp},{serve},{serveStaticFiles},{getDb,getSqliteClient},schema,{hashPassword},kit,{ProjectAiCandidateSchema},{candidateDedupeKey}]=await Promise.all([
+  import("../../api/app"),import("@hono/node-server"),import("../../api/lib/vite"),
   import("../../api/queries/connection"),import("@db/schema"),import("../../api/services/passwords"),
   import("drizzle-kit/api"),import("@contracts/projectMemoryAi"),import("../../api/services/projectMemoryAi"),
 ]);
@@ -64,11 +64,10 @@ for (const [title,evidenceQuote] of [["旧日期的进展",quote],["缺少来源
 }
 for (let i=1;i<=4;i++) db.insert(schema.projectProgressUpdates).values({projectId:4,title:`最近进展${i}`,occurredAt:new Date(),createdBy:2}).run();
 
-const publicRoot=path.resolve("/scratch/browser-public");
+const publicRoot=path.resolve("/scratch/browser-active");
 if(!fs.existsSync(path.join(publicRoot,"index.html")) || fs.existsSync(path.join(publicRoot,"prototype.html")))throw Error("Browser tests require a real frontend build without the prototype entry");
 const app=createApp();
-app.use("*",serveStatic({root:publicRoot}));
-app.notFound(c=>c.req.header("accept")?.includes("text/html")?c.html(fs.readFileSync(path.join(publicRoot,"index.html"),"utf8")):c.json({error:"Not Found"},404));
+serveStaticFiles(app, publicRoot);
 const server=serve({fetch:app.fetch,hostname:"127.0.0.1",port:4197});
 console.log(`Browser fixture ready; run=${path.basename(safe.root)}; no external services`);
 process.once("SIGTERM",()=>{server.close(()=>{sqlite.close();process.exit(0);});});

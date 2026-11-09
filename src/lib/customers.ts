@@ -1,17 +1,9 @@
 import type { CustomerKnowledgePack, CustomerIndexItem, CustomerMeta } from '@/types/customer';
 import { getStoredCustomers } from './senseaudio';
 
-import yunhanData from '@/data/customers/yunhan-xincheng.json';
-import wagasData from '@/data/customers/wagas.json';
-import guojinData from '@/data/customers/guojin-zhengquan.json';
-import wanyaoData from '@/data/customers/wanyao-qilong.json';
+import { builtinCustomerData } from '@/data/builtinCustomerData';
 
-const rawDataMap: Record<string, unknown> = {
-  'yunhan-xincheng': yunhanData,
-  'wagas': wagasData,
-  'guojin-zhengquan': guojinData,
-  'wanyao-qilong': wanyaoData,
-};
+const rawDataMap: Record<string, unknown> = builtinCustomerData;
 
 function normalizeCustomerData(_id: string, raw: unknown): CustomerKnowledgePack {
   const r = raw as Record<string, unknown>;
