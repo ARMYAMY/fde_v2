@@ -2,6 +2,7 @@ import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
 import { getDb } from "./queries/connection";
 import { users } from "@db/schema";
 import { eq } from "drizzle-orm";
+import { sourceAddress } from "./services/passwordAttempts";
 import { verifyAccessToken } from "./services/authToken";
 
 export type SessionUser = {
@@ -15,6 +16,7 @@ export type SessionUser = {
 export type TrpcContext = {
   req: Request;
   resHeaders: Headers;
+  clientAddress?: string;
   user: SessionUser | null;
 };
 
@@ -36,9 +38,10 @@ export async function getSessionUserFromRequest(req: Request, allowPasswordChang
 
 export async function createContext(
   opts: FetchCreateContextFnOptions,
+  peer?: string,
 ): Promise<TrpcContext> {
   const base = { req: opts.req, resHeaders: opts.resHeaders, user: null as SessionUser | null };
 
   base.user = await getSessionUserFromRequest(opts.req, true);
-  return base;
+  return { ...base, clientAddress: sourceAddress(peer, opts.req.headers.get("x-forwarded-for")) };
 }

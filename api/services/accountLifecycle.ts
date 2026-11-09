@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { and, eq, sql } from "drizzle-orm";
 import { auditLogs, users } from "@db/schema";
 import { getDb } from "../queries/connection";
+import { checkPasswordAttempts, clearAccountFailures, recordPasswordFailure } from "./passwordAttempts";
 import { hashPassword, verifyPassword } from "./passwords";
 
 export const ACCOUNT_STATUSES = ["pending", "approved", "rejected", "disabled"] as const;
@@ -157,12 +158,17 @@ export function resetAccountPassword(actor: AccountActor, targetId: number, newP
   });
 }
 
-export function changeOwnPassword(userId: number, oldPassword: string, newPassword: string) {
+export function changeOwnPassword(userId: number, oldPassword: string, newPassword: string, address = "") {
+  checkPasswordAttempts(userId, address);
   const db = getDb();
   return db.transaction((tx) => {
     const target = getTargetOrThrow(tx, userId);
     const check = verifyPassword(oldPassword, target.passwordHash);
-    if (!check.ok) throw new TRPCError({ code: "BAD_REQUEST", message: "原密码错误" });
+    if (!check.ok) {
+      recordPasswordFailure(userId, address);
+      throw new TRPCError({ code: "BAD_REQUEST", message: "原密码错误" });
+    }
+    clearAccountFailures(userId);
     if (oldPassword === newPassword) throw new TRPCError({ code: "BAD_REQUEST", message: "新密码不能与原密码相同" });
     const result = tx
       .update(users)

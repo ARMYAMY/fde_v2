@@ -8,13 +8,7 @@ import { issueAccessToken } from "../services/authToken";
 import { changeOwnPassword } from "../services/accountLifecycle";
 import { hashPassword, verifyPassword } from "../services/passwords";
 
-function clientIp(req: Request): string {
-  return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    ""
-  );
-}
+import { checkPasswordAttempts, clearAccountFailures, recordPasswordFailure } from "../services/passwordAttempts";
 
 export const authRouter = createRouter({
   // ── 注册：默认 pending，待管理员审批 ──
@@ -57,22 +51,26 @@ export const authRouter = createRouter({
         .where(eq(users.username, input.username))
         .limit(1);
 
+      const address = ctx.clientAddress || "";
+      checkPasswordAttempts(found[0]?.id, address);
       const fail = async (msg: string) => {
         await db.insert(loginLogs).values({
           userId: found[0]?.id ?? null,
           username: input.username,
-          ip: clientIp(ctx.req),
+          ip: address,
           success: 0,
         });
         throw new Error(msg);
       };
 
       if (found.length === 0) {
+        recordPasswordFailure(undefined, address);
         await fail("用户名或密码错误");
       }
       const u = found[0];
       const check = verifyPassword(input.password, u.passwordHash);
       if (!check.ok) {
+        recordPasswordFailure(u.id, address);
         await fail("用户名或密码错误");
       }
       if (u.status === "pending") {
@@ -99,10 +97,11 @@ export const authRouter = createRouter({
       await db.insert(loginLogs).values({
         userId: u.id,
         username: u.username,
-        ip: clientIp(ctx.req),
+        ip: address,
         success: 1,
       });
 
+      clearAccountFailures(u.id);
       const passwordChangeOnly = u.mustChangePassword || input.password === "1234";
       const token = await issueAccessToken(u.id, u.tokenVersion, passwordChangeOnly);
       return {
@@ -124,6 +123,6 @@ export const authRouter = createRouter({
   changePassword: accountQuery
     .input(z.object({ oldPassword: z.string(), newPassword: newPasswordSchema }))
     .mutation(async ({ input, ctx }) => {
-      return changeOwnPassword(ctx.user.id, input.oldPassword, input.newPassword);
+      return changeOwnPassword(ctx.user.id, input.oldPassword, input.newPassword, ctx.clientAddress || "");
     }),
 });
