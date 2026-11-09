@@ -1,25 +1,51 @@
+import { lazy, type ComponentType } from 'react';
 import { Routes, Route, Navigate } from 'react-router';
-import AppShell from '@/components/layout/AppShell';
-import LandingPage from '@/pages/LandingPage';
-import AccountCenter from '@/pages/AccountCenter';
-import Login from '@/pages/Login';
-import Dashboard from '@/pages/Dashboard';
-import CustomerList from '@/pages/CustomerList';
-import CustomerDetail from '@/pages/CustomerDetail';
-import WeeklyReport from '@/pages/WeeklyReport';
-// import VisitPlaybook from '@/pages/VisitPlaybook';  // 已移除拜访作战台功能
-import TalkTracks from '@/pages/TalkTracks';
-import FaqCenter from '@/pages/FaqCenter';
-import Scenarios from '@/pages/Scenarios';
-import UserAdmin from '@/pages/UserAdmin';
-import GlobalSearch from '@/pages/GlobalSearch';
-import ProcessRecording from '@/pages/ProcessRecording';
-import StaffList from '@/pages/StaffList';
-import StaffDetail from '@/pages/StaffDetail';
-import ApiSettings from '@/pages/ApiSettings';
-import MyTasks from '@/pages/MyTasks';
-import ProjectList from '@/pages/ProjectList';
-import ProjectOverview from '@/pages/ProjectOverview';
+
+const AppShell = lazyPage(() => import('@/components/layout/AppShell'));
+const LandingPage = lazyPage(() => import('@/pages/LandingPage'));
+const AccountCenter = lazyPage(() => import('@/pages/AccountCenter'));
+const Login = lazyPage(() => import('@/pages/Login'));
+const Dashboard = lazyPage(() => import('@/pages/Dashboard'));
+const CustomerList = lazyPage(() => import('@/pages/CustomerList'));
+const CustomerDetail = lazyPage(() => import('@/pages/CustomerDetail'));
+const WeeklyReport = lazyPage(() => import('@/pages/WeeklyReport'));
+const TalkTracks = lazyPage(() => import('@/pages/TalkTracks'));
+const FaqCenter = lazyPage(() => import('@/pages/FaqCenter'));
+const Scenarios = lazyPage(() => import('@/pages/Scenarios'));
+const UserAdmin = lazyPage(() => import('@/pages/UserAdmin'));
+const GlobalSearch = lazyPage(() => import('@/pages/GlobalSearch'));
+const ProcessRecording = lazyPage(() => import('@/pages/ProcessRecording'));
+const StaffList = lazyPage(() => import('@/pages/StaffList'));
+const StaffDetail = lazyPage(() => import('@/pages/StaffDetail'));
+const ApiSettings = lazyPage(() => import('@/pages/ApiSettings'));
+const MyTasks = lazyPage(() => import('@/pages/MyTasks'));
+const ProjectList = lazyPage(() => import('@/pages/ProjectList'));
+const ProjectOverview = lazyPage(() => import('@/pages/ProjectOverview'));
+
+// A tab can outlive the release that supplied its chunk URLs. Only reload when
+// the server actually has a different entry, and preserve the requested hash.
+function lazyPage<T extends ComponentType>(load: () => Promise<{ default: T }>) {
+  return lazy(async () => {
+    try {
+      return await load();
+    } catch (error) {
+      const selector = 'script[type="module"][src]';
+      const current = document.querySelector(selector)?.getAttribute('src');
+      const response = await fetch(location.href, { cache: 'no-store' });
+      if (current && response.ok) {
+        const html = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const next = html.querySelector(selector)?.getAttribute('src');
+        const key = 'fde:last-reloaded-entry';
+        if (next && next !== current && sessionStorage.getItem(key) !== current) {
+          sessionStorage.setItem(key, current);
+          location.reload();
+          return new Promise<never>(() => {});
+        }
+      }
+      throw error;
+    }
+  });
+}
 
 function App() {
   return (

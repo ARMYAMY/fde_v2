@@ -103,7 +103,7 @@ const browserEnv=testEnvironment({
   FEATURE_PROJECT_MEMORY_AI:"true",FEATURE_PROJECT_AI_ORGANIZER:"true",
   PROJECT_MEMORY_AI_AUDIENCE:"owners",FEATURE_PROJECT_DELIVERY:"true",
 });
-check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","test","--outDir","/scratch/browser-public","--emptyOutDir","false"],browserEnv);
+check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","production","--outDir","/scratch/browser-public","--emptyOutDir","false"],{...browserEnv, NODE_ENV:"production"});
 check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
 check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv);
 console.log("All configured checks passed; no production deployment was performed.");
