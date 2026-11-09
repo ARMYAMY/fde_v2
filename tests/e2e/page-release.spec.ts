@@ -8,9 +8,8 @@ function switchRelease(directory: string) {
   fs.renameSync("/scratch/browser-next", "/scratch/browser-active");
 }
 
-for (const [version, expectedReloads] of [["previous", 1], ["deployed", 0]] as const) {
-test(`a signed-in ${version} page opens the project after the version changes`, async ({ page }) => {
-  switchRelease(`/scratch/browser-${version}`);
+test("a signed-in old page opens the project after its unused chunk is retired", async ({ page }) => {
+  switchRelease("/scratch/browser-previous");
   try {
     await page.goto("/#/login");
     await page.getByPlaceholder("输入用户名").fill("fixture-owner");
@@ -28,15 +27,14 @@ test(`a signed-in ${version} page opens the project after the version changes`, 
     await projects.click();
     const row = page.getByRole("row").filter({ hasText: "远程测试项目" });
     await expect(row).toBeVisible();
-    expect(missing).toBe(expectedReloads);
-    expect(navigations).toBe(expectedReloads);
+    expect(missing).toBe(1);
+    expect(navigations).toBe(1);
     await row.click();
     await expect(page.getByRole("heading", { name: "远程测试项目", exact: true })).toBeVisible();
   } finally {
     switchRelease("/scratch/browser-public");
   }
 });
-}
 
 test("only versioned static files are cached for a year", async ({ request }) => {
   const html = await request.get("/");

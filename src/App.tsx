@@ -31,7 +31,7 @@ function lazyPage<T extends ComponentType>(load: () => Promise<{ default: T }>) 
     } catch (error) {
       const selector = 'script[type="module"][src]';
       const current = document.querySelector(selector)?.getAttribute('src');
-      const response = await fetch(location.pathname + location.search, { cache: 'no-store' });
+      const response = await fetch(location.href, { cache: 'no-store' });
       if (current && response.ok) {
         const html = new DOMParser().parseFromString(await response.text(), 'text/html');
         const next = html.querySelector(selector)?.getAttribute('src');

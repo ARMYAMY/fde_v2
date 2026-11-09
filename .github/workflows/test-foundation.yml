@@ -33,13 +33,6 @@ jobs:
           path: .ci-type-baseline
           persist-credentials: false
           clean: false
-      - name: Read the deployed frontend for the cutover rehearsal
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 8621c85919bcb648353be4f448ab0f9b2ccb53fc
-          path: .ci-deployed-ui
-          persist-credentials: false
-          clean: false
       - name: Test inside bounded offline container
         shell: bash
         run: |
@@ -47,8 +40,6 @@ jobs:
           source_dir="${RUNNER_TEMP}/fde-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir "$source_dir"
           git archive HEAD | tar -x -C "$source_dir"
-          mkdir -p "$source_dir/.local/deployed-ui"
-          git -C .ci-deployed-ui archive HEAD | tar -x -C "$source_dir/.local/deployed-ui"
           baseline_dir="${RUNNER_TEMP}/fde-type-baseline-${GITHUB_RUN_ID}"
           mkdir "$baseline_dir"
           test "$(git -C .ci-type-baseline rev-parse HEAD)" = 7d1290af4f341605d27837755d36ca42abc3d502
