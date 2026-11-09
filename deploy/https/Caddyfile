@@ -1,0 +1,12 @@
+# Standalone FDE gateway. Configure these variables in its service environment.
+{
+	admin 127.0.0.1:{$FDE_CADDY_ADMIN_PORT}
+	default_sni {$FDE_PUBLIC_IP}
+	auto_https off
+}
+
+https://{$FDE_PUBLIC_IP}:{$FDE_HTTPS_PORT} {
+	tls {$FDE_CERT_CHAIN} {$FDE_CERT_KEY}
+	header X-Content-Type-Options nosniff
+	reverse_proxy 127.0.0.1:{$FDE_APP_PORT}
+}
