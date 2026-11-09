@@ -12,18 +12,22 @@ export const createRouter = t.router;
 export const publicQuery = t.procedure;
 
 // 登录用户接口：token 有效 + status=approved
-export const protectedQuery = t.procedure.use(({ ctx, next }) => {
+export const accountQuery = t.procedure.use(({ ctx, next }) => {
   if (!ctx.user) {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "请先登录" });
   }
   return next({ ctx: { ...ctx, user: ctx.user } });
 });
 
-// 管理员接口
-export const adminQuery = t.procedure.use(({ ctx, next }) => {
-  if (!ctx.user) {
-    throw new TRPCError({ code: "UNAUTHORIZED", message: "请先登录" });
+export const protectedQuery = accountQuery.use(({ ctx, next }) => {
+  if (ctx.user.passwordChangeOnly) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "请先修改初始或临时密码" });
   }
+  return next();
+});
+
+// 管理员接口
+export const adminQuery = protectedQuery.use(({ ctx, next }) => {
   if (ctx.user.role !== "admin") {
     throw new TRPCError({ code: "FORBIDDEN", message: "需要管理员权限" });
   }

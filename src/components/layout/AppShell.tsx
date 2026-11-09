@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router';
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 import {
   BarChart3,
   Boxes,
@@ -42,6 +42,13 @@ const navItems: Array<WorkspaceFrameNavItem & { projectFeature?: boolean }> = [
 ];
 
 export default function AppShell() {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.passwordChangeOnly) return <Navigate to="/account" replace />;
+  return <WorkspaceShell />;
+}
+
+function WorkspaceShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, isLoggedIn, isAdmin, logout } = useAuth();
@@ -75,7 +82,7 @@ export default function AppShell() {
   </div>;
 
   const sidebarFooter = <div className="space-y-2">
-    {isLoggedIn && user ? <div className="flex items-center gap-2"><div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ed1c24]/10"><User className="h-3.5 w-3.5 text-[#ed1c24]" /></div><div className="min-w-0 flex-1"><p className="truncate text-xs text-slate-700">{user.displayName || user.username}</p><p className="text-[10px] text-slate-400">{user.role === 'admin' ? '管理员' : '成员'}</p></div><button onClick={() => { logout(); navigate('/login'); }} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600" title="退出登录"><LogOut className="h-3.5 w-3.5" /></button></div>
+    {isLoggedIn && user ? <div className="flex items-center gap-2"><button type="button" title="个人中心" onClick={() => navigate('/account')} className="flex min-w-0 flex-1 items-center gap-2 text-left"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ed1c24]/10"><User className="h-3.5 w-3.5 text-[#ed1c24]" /></span><div className="min-w-0 flex-1"><p className="truncate text-xs text-slate-700">{user.displayName || user.username}</p><p className="text-[10px] text-slate-400">个人中心 · {user.role === 'admin' ? '管理员' : '成员'}</p></div></button><button onClick={() => { logout(); navigate('/login'); }} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600" title="退出登录"><LogOut className="h-3.5 w-3.5" /></button></div>
       : <button onClick={() => navigate('/login')} className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-500 hover:bg-slate-200 hover:text-slate-700"><User className="h-3.5 w-3.5" />登录</button>}
     <p className="text-[10px] text-slate-400">内部资料 请勿外传</p>
   </div>;

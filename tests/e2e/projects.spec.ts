@@ -23,6 +23,30 @@ test.afterEach(async({page},info)=>{
   }
 });
 
+test("a member changes the initial password and reopens the account center", async ({page}) => {
+  await page.goto("/#/login");
+  await page.getByPlaceholder("输入用户名").fill("fixture-first-login");
+  await page.getByPlaceholder("输入密码").fill("1234");
+  await page.getByRole("button", {name:"登录", exact:true}).last().click();
+  await expect(page).toHaveURL(/#\/account$/);
+  await page.goto("/#/projects");
+  await expect(page.getByRole("heading", {name:"个人中心"})).toBeVisible();
+  const next = " 两端保留空格的一句浏览器测试专用口令 ";
+  await page.getByLabel("原密码", {exact:true}).fill("1234");
+  await page.getByLabel("新密码", {exact:true}).fill(next);
+  await page.getByLabel("确认新密码", {exact:true}).fill("different");
+  await page.getByRole("button", {name:"保存新密码"}).click();
+  await expect(page.getByRole("alert")).toHaveText("两次输入的新密码不一致");
+  await page.getByLabel("确认新密码", {exact:true}).fill(next);
+  await page.getByRole("button", {name:"保存新密码"}).click();
+  await expect(page.getByText("密码已修改，请用新密码重新登录。")).toBeVisible();
+  await page.getByPlaceholder("输入用户名").fill("fixture-first-login");
+  await page.getByPlaceholder("输入密码").fill(next);
+  await page.locator('form button[type="submit"]').click();
+  await page.getByTitle("个人中心", {exact:true}).click();
+  await expect(page.getByRole("link", {name:"返回工作台"})).toBeVisible();
+});
+
 test("real login rejects a disabled account",async({page})=>{
   await page.goto("/#/login");
   await page.getByPlaceholder("输入用户名").fill("fixture-disabled");

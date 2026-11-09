@@ -1,19 +1,14 @@
 import { z } from "zod";
-import { createRouter, publicQuery, protectedQuery } from "../middleware";
+import { createRouter, publicQuery, accountQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { users, loginLogs } from "@db/schema";
-import { eq } from "drizzle-orm";
+import { newPasswordSchema } from "../services/newPassword";
+import { and, eq } from "drizzle-orm";
 import { issueAccessToken } from "../services/authToken";
 import { changeOwnPassword } from "../services/accountLifecycle";
 import { hashPassword, verifyPassword } from "../services/passwords";
 
-function clientIp(req: Request): string {
-  return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    ""
-  );
-}
+import { checkPasswordAttempts, clearAccountFailures, recordPasswordFailure } from "../services/passwordAttempts";
 
 export const authRouter = createRouter({
   // ── 注册：默认 pending，待管理员审批 ──
@@ -21,7 +16,7 @@ export const authRouter = createRouter({
     .input(
       z.object({
         username: z.string().min(2, "用户名至少需要2个字符").max(50, "用户名最多为50个字符"),
-        password: z.string().min(4).max(100),
+        password: newPasswordSchema,
         displayName: z.string().optional(),
       })
     )
@@ -56,22 +51,26 @@ export const authRouter = createRouter({
         .where(eq(users.username, input.username))
         .limit(1);
 
+      const address = ctx.clientAddress || "";
+      checkPasswordAttempts(found[0]?.id, address);
       const fail = async (msg: string) => {
         await db.insert(loginLogs).values({
           userId: found[0]?.id ?? null,
           username: input.username,
-          ip: clientIp(ctx.req),
+          ip: address,
           success: 0,
         });
         throw new Error(msg);
       };
 
       if (found.length === 0) {
+        recordPasswordFailure(undefined, address);
         await fail("用户名或密码错误");
       }
       const u = found[0];
       const check = verifyPassword(input.password, u.passwordHash);
       if (!check.ok) {
+        recordPasswordFailure(u.id, address);
         await fail("用户名或密码错误");
       }
       if (u.status === "pending") {
@@ -92,17 +91,19 @@ export const authRouter = createRouter({
         await db
           .update(users)
           .set({ passwordHash: hashPassword(input.password) })
-          .where(eq(users.id, u.id));
+          .where(and(eq(users.id, u.id), eq(users.passwordHash, u.passwordHash)));
       }
 
       await db.insert(loginLogs).values({
         userId: u.id,
         username: u.username,
-        ip: clientIp(ctx.req),
+        ip: address,
         success: 1,
       });
 
-      const token = await issueAccessToken(u.id, u.tokenVersion);
+      clearAccountFailures(u.id);
+      const passwordChangeOnly = u.mustChangePassword || input.password === "1234";
+      const token = await issueAccessToken(u.id, u.tokenVersion, passwordChangeOnly);
       return {
         token,
         user: {
@@ -110,17 +111,18 @@ export const authRouter = createRouter({
           username: u.username,
           displayName: u.displayName,
           role: u.role,
+          passwordChangeOnly,
         },
       };
     }),
 
   // ── 当前登录用户信息 ──
-  me: protectedQuery.query(({ ctx }) => ({ user: ctx.user })),
+  me: accountQuery.query(({ ctx }) => ({ user: ctx.user })),
 
   // ── 修改自己的密码（改完全部旧 token 失效）──
-  changePassword: protectedQuery
-    .input(z.object({ oldPassword: z.string(), newPassword: z.string().min(4).max(100) }))
+  changePassword: accountQuery
+    .input(z.object({ oldPassword: z.string(), newPassword: newPasswordSchema }))
     .mutation(async ({ input, ctx }) => {
-      return changeOwnPassword(ctx.user.id, input.oldPassword, input.newPassword);
+      return changeOwnPassword(ctx.user.id, input.oldPassword, input.newPassword, ctx.clientAddress || "");
     }),
 });

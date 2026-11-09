@@ -2,6 +2,7 @@ import { z } from "zod";
 import { createRouter, adminQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { users } from "@db/schema";
+import { newPasswordSchema } from "../services/newPassword";
 import { eq, desc } from "drizzle-orm";
 import {
   changeAccountRole,
@@ -88,7 +89,7 @@ export const userAdminRouter = createRouter({
 
   // ── 重置密码（重置后旧 token 全部失效）──
   resetPassword: adminQuery
-    .input(z.object({ id: z.number(), newPassword: z.string().min(4).max(100) }))
+    .input(z.object({ id: z.number(), newPassword: newPasswordSchema }))
     .mutation(async ({ input, ctx }) => {
       return resetAccountPassword(ctx.user, input.id, input.newPassword);
     }),

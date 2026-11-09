@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router';
 import AppShell from '@/components/layout/AppShell';
 import LandingPage from '@/pages/LandingPage';
+import AccountCenter from '@/pages/AccountCenter';
 import Login from '@/pages/Login';
 import Dashboard from '@/pages/Dashboard';
 import CustomerList from '@/pages/CustomerList';
@@ -26,6 +27,7 @@ function App() {
       {/* Public pages */}
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/account" element={<AccountCenter />} />
 
       {/* App pages - with AppShell layout */}
       <Route element={<AppShell />}>
