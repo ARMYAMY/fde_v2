@@ -4,7 +4,6 @@ import http.server
 import json
 import os
 from pathlib import Path
-import socket
 import sqlite3
 import ssl
 import subprocess
@@ -26,7 +25,11 @@ archive = Path("/release-output") / checks["archive"]
 assert hashlib.sha256(archive.read_bytes()).hexdigest() == checks["archiveSha256"]
 app = root / "app"
 with tarfile.open(archive) as tar:
-    tar.extractall(app, filter="data")
+    for member in tar.getmembers():
+        target = Path(member.name)
+        if target.is_absolute() or ".." in target.parts or not (member.isfile() or member.isdir()):
+            raise ValueError(f"Unexpected release archive member: {member.name}")
+    tar.extractall(app)
 gateway = app / "https"
 manifest = json.loads((app / "release-manifest.json").read_text())
 assets = ["Caddyfile", "tls-internal.caddy", "tls-provided.caddy", "README.md", "check.py", "recovery-8621c85/boot.js"]
@@ -143,11 +146,24 @@ try:
     gate("maintenance", proxy=proxy)
     assert admin.is_socket() and admin.stat().st_mode & 0o777 == 0o600
     assert admin.parent.stat().st_mode & 0o077 == 0
+    # Include wildcard and IPv6 listeners: only the three fixtures and HTTPS may be listening.
+    ports = {int(row.split()[1].split(":")[1], 16)
+             for table in ("tcp", "tcp6") if Path("/proc/net", table).exists()
+             for row in Path("/proc/net", table).read_text().splitlines()[1:] if row.split()[3] == "0A"}
+    assert ports == {18890, 18891, 18895, 18896}, ports
     run(["node", str(app / "migrate-password-change.js")])
     backend = start(["node", str(app / "boot.js")], PORT="18990")
     gate("backend", backend)
     reload("live")
     gate("live", backend, proxy)
+    public_check = ["python3", str(gateway / "check.py"), "live", "--app-pid", str(backend.pid),
+                    "--gateway-pid", str(proxy.pid)]
+    assert subprocess.run(public_check, env={**env, "FDE_CA_FILE":""}, stderr=subprocess.DEVNULL).returncode != 0
+    gate("backend", backend)
+    print("PASS untrusted public certificate fails the HTTPS check while backend remains ready", flush=True)
+    page = urllib.request.Request("https://127.0.0.1:18890/login", headers={"Accept": "text/html"})
+    with urllib.request.urlopen(page, context=ssl.create_default_context(cafile=str(ca)), timeout=4) as response:
+        assert response.status == 200 and response.read() == (app / "public/index.html").read_bytes()
     login = rpc(url, "auth.login", {"username":"fixture","password":"1234"})
     assert login["user"]["passwordChangeOnly"]
     new = "a distinct fixture passphrase for HTTPS"
@@ -165,6 +181,9 @@ try:
     bad = start(["node", str(app / "boot.js")], PORT="18990", APP_SECRET="")
     assert bad.wait(timeout=10) != 0
     assert subprocess.run(["python3", str(gateway / "check.py"), "backend", "--app-pid", str(bad.pid)], env=env).returncode != 0
+    failed_recovery = start(["node", str(old)], PORT="18990", APP_SECRET="")
+    assert failed_recovery.wait(timeout=10) != 0
+    gate("maintenance", proxy=proxy)
     restored = start(["node", str(old)], PORT="18990")
     gate("backend", restored)
     gate("maintenance", proxy=proxy)

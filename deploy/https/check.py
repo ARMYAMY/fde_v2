@@ -7,7 +7,13 @@ import subprocess
 
 
 def check_listener(pid, port, loopback):
-    sockets = {os.readlink(fd) for fd in Path(f"/proc/{pid}/fd").iterdir() if fd.is_symlink()}
+    sockets = set()
+    for fd in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            sockets.add(os.readlink(fd))
+        except FileNotFoundError:
+            # A completed request can close its descriptor during this snapshot.
+            continue
     found = False
     for table in ("tcp", "tcp6"):
         path = Path("/proc/net") / table

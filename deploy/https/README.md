@@ -13,7 +13,7 @@
 ## 切换前
 
 1. 核对该 IP 归属、端口占用、云安全组、主机防火墙、磁盘余量和当前 FDE 服务管理方式。确认内部应用端口 18990 空闲。用专属服务账号创建 /run/fde-caddy（属主为该账号，权限 0700，可用 systemd RuntimeDirectory 和 RuntimeDirectoryMode=0700）；网关创建 admin.sock，权限 0600。记录 18891、18895、18896 当前监听进程及启动时间，以便切换前后比对。保留原服务启动参数和网关配置。
-2. 使用该 IP 专属、带 IP SAN 的受信任证书。若使用 Let's Encrypt 短期 IP 证书，Certbot 5.4 或更新版本可用 webroot 验证。请在**经运维单独授权的验证入口**仅提供 `/.well-known/acme-challenge/` 静态文件，验证目录例如 `/var/lib/fde-acme`。没有授权或无法从公网访问 80 时，先保持现网，改用公司发放且全员设备已信任的 IP 证书。避免占用现有其他站点的端口。
+2. 选内部证书时，跳过本节的公有证书签发和续期步骤。自备证书须在 IP SAN 中包含工作台的 IP。若使用 Let's Encrypt 短期 IP 证书，Certbot 5.4 或更新版本可用 webroot 验证。请在**经运维单独授权的验证入口**仅提供 `/.well-known/acme-challenge/` 静态文件，验证目录例如 `/var/lib/fde-acme`。没有授权或无法从公网访问 80 时，先保持现网，改用公司发放且全员设备已信任的 IP 证书。避免占用现有其他站点的端口。
 3. 先用 staging 和独立的测试证书名跑通，再用正式 CA。示例命令在服务器运行。用负责运维联系人的邮箱完成 Certbot 注册。
 
 ```sh
@@ -27,7 +27,7 @@ certbot certonly --cert-name fde-ip --preferred-profile shortlived \
 
 ## 网关配置及验证
 
-在独立网关服务环境中设置以下值，从校验过的合并版本发布包 https/ 安装 Caddyfile、两个 .caddy 文件和 check.py，然后执行 `caddy validate --config /etc/fde-https/Caddyfile`。现有全机网关若已在使用，只经其负责人评审后合入对应站点，保留它原有的全局配置。
+在独立网关服务环境中设置以下值，从校验过的合并版本发布包 https/ 安装 Caddyfile、两个 .caddy 文件和 check.py，然后执行 `caddy validate --config /etc/fde-https/Caddyfile`。此次只使用 FDE 专属网关，并将配置及数据目录与其他服务分开。
 
 ```ini
 FDE_PUBLIC_IP=8.134.221.142
@@ -41,6 +41,7 @@ FDE_CERT_KEY=/etc/letsencrypt/live/fde-ip/privkey.pem
 
 - **预演**。先在隔离环境使用虚构数据库、附件目录和测试账号。验证 HTTPS 登录、首次改密、项目保存、附件往返和虚构资料 AI 整理。验证浏览器无证书警告、代理转发上传、明文请求不能办理业务以及后台端口未对外开放。
 - **备份**。低峰提前通知保存工作并等待上传、AI 作业结束。备份应用版本、服务环境、附件和网关配置。使用发布包内的 `backup-sqlite.js`，明确指定 `SOURCE_DATABASE_PATH`、全新 `BACKUP_DATABASE_PATH`，将副本在独立路径恢复并检查完整性。保留副本访问控制并确认磁盘足够。
+
 ## 18890 首次切换
 
 1. 确认当前生产版本为 `8621c85`。核对新包清单里的 `https/` 文件哈希。预先在独立恢复目录准备旧版发布文件、对应的 public/ 与解析器，使用包内 `https/recovery-8621c85/boot.js` 作为该目录的入口。它由原版固定提交构建，仅将监听地址固定为回环。保留原生产目录和原始备份。在数据库副本上先验证恢复入口能启动。
