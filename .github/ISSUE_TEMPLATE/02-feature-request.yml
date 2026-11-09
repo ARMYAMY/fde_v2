@@ -1,0 +1,54 @@
+name: 功能建议
+description: 提出新能力、流程优化或使用体验改进。
+title: "[建议] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请一条 Issue 描述一个使用目标。可以先搜索已有建议，在原 Issue 补充场景。
+        用实际工作举例即可，技术方案可以后续讨论。涉及客户的信息请先脱敏。
+        [查看提交与协作说明](https://github.com/ARMYAMY/fde_v2/blob/main/CONTRIBUTING.md)。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 谁在什么场景下需要这个功能
+      placeholder: 项目负责人每天下班前，需要查看所有参与项目中等待自己审核的 AI 整理结果。
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 现在怎样做，有什么困难
+      description: 描述当前做法、额外花费的时间或容易遗漏的事情。
+      placeholder: 目前需要逐个进入项目查看，项目多时容易漏掉待审核资料。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望达到什么效果
+      placeholder: 在我的任务中集中看到待我审核的资料，点击后直接进入对应项目的审核页面。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 怎样判断它已经满足需要
+      description: 写一个能实际操作验证的例子，后续一起确认范围。
+      placeholder: 两个项目各有一批待审核资料时能同时看到，完成一批审核后该项从待审核列表消失。
+    validations:
+      required: true
+  - type: textarea
+    id: frequency
+    attributes:
+      label: 使用频率与受益范围（选填）
+      description: 谁会用、多久用一次、是否有具体时间要求或临时替代办法。
+    validations:
+      required: false
+  - type: textarea
+    id: references
+    attributes:
+      label: 示例、草图或参考链接（选填）
+      description: 可补充脱敏截图、操作示例或其他产品的参考，并说明想借鉴哪一点。
+    validations:
+      required: false
