@@ -1,6 +1,14 @@
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
 
+import { execFileSync } from "node:child_process";
+test.use({baseURL:"https://127.0.0.1:18890",ignoreHTTPSErrors:true});
+test.beforeAll(() => {
+  const html = execFileSync("curl", ["--fail","--silent","--show-error","--cacert",
+    "/scratch/review-browser-data/caddy/pki/authorities/local/root.crt","https://127.0.0.1:18890/"]);
+  expect(html.toString()).toContain('<script type="module"');
+});
+
 // All paths are owned by the isolated browser fixture. Swap the symlink just as
 // a running release would switch its public directory, without modifying assets.
 function switchRelease(directory: string) {

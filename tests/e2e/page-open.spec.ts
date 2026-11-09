@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 import { expect, test } from "@playwright/test";
 
+test.use({baseURL:"https://127.0.0.1:18890",ignoreHTTPSErrors:true});
+
 // Same browser, link and visible element on both builds. Each trial starts with
 // Playwright's empty context, then reopens the page with its normal HTTP cache.
 for (const [name, url, selector] of [
