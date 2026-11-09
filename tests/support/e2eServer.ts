@@ -31,6 +31,14 @@ db.insert(schema.sourceDocumentExtractions).values({sourceDocumentId:3,status:"f
 
 db.insert(schema.projectPlanItems).values({projectId:1,itemType:"phase",code:"PHASE-001",title:"需求确认阶段",createdBy:2}).run();
 db.insert(schema.requirements).values({projectId:1,code:"REQ-001",title:"待分配测试需求",customerStatement:"Synthetic fixture",createdBy:2}).run();
+for (const [code, status, title] of [
+  ["REQ-002", "confirmed", "已确认派单样例"],
+  ["REQ-003", "in_progress", "实现中派单样例"],
+  ["REQ-004", "delivered", "已交付派单样例"],
+  ["REQ-005", "rejected", "已拒绝派单样例"],
+] as const) {
+  db.insert(schema.requirements).values({projectId: 1, code, title, status, ownerUserId: 2, createdBy: 2}).run();
+}
 db.insert(schema.decisions).values({projectId:1,code:"DEC-001",title:"测试决策草稿",problem:"需要人工核对",createdBy:2}).run();
 db.insert(schema.deliveryVersions).values({projectId:1,versionNo:"V0.1",name:"浏览器交付草稿",scope:"测试手工维护入口",createdBy:2}).run();
 const payload=ProjectAiCandidateSchema.parse({type:"requirement",version:1,sourceDocumentId:2,evidenceQuote:quote,evidenceLocator:{kind:"text",start:0,end:quote.length},title:"AI测试需求建议",customerStatement:quote,businessValue:"减少错误",priority:"high"});
