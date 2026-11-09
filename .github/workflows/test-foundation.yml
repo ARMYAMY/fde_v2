@@ -33,6 +33,13 @@ jobs:
           path: .ci-type-baseline
           persist-credentials: false
           clean: false
+      - name: Checkout first-cut rollback source without credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8621c85919bcb648353be4f448ab0f9b2ccb53fc
+          path: .ci-https-rollback
+          persist-credentials: false
+          clean: false
       - name: Test inside bounded offline container
         shell: bash
         run: |
@@ -45,6 +52,10 @@ jobs:
           test "$(git -C .ci-type-baseline rev-parse HEAD)" = 7d1290af4f341605d27837755d36ca42abc3d502
           git -C .ci-type-baseline archive HEAD | tar -x -C "$baseline_dir"
           printf '%s\n' 7d1290af4f341605d27837755d36ca42abc3d502 > "$baseline_dir/approved-commit.txt"
+          rollback_dir="${RUNNER_TEMP}/fde-https-rollback-${GITHUB_RUN_ID}"
+          mkdir "$rollback_dir"
+          test "$(git -C .ci-https-rollback rev-parse HEAD)" = 8621c85919bcb648353be4f448ab0f9b2ccb53fc
+          git -C .ci-https-rollback archive HEAD | tar -x -C "$rollback_dir"
           docker image inspect fde-test-tools --format '{{.Id}}'
           docker run --name fde-checks --init --network none --read-only \
             --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 --shm-size 256m \
@@ -52,6 +63,9 @@ jobs:
             --ulimit nofile=2048:2048 --ulimit fsize=134217728:134217728 \
             --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
             --mount "type=bind,src=${source_dir},dst=/source,readonly" \
+            --mount "type=bind,src=${rollback_dir},dst=/rollback-src,readonly" \
+            --tmpfs /release-output:rw,nosuid,nodev,size=96m,mode=1777 \
+            --env FDE_RELEASE_COMMIT="$GITHUB_SHA" --env FDE_SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')" \
             --mount "type=bind,src=${baseline_dir},dst=/type-baseline-source,readonly" \
             --workdir /scratch \
             fde-test-tools \
@@ -81,6 +95,7 @@ jobs:
             --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
             --mount "type=bind,src=${RUNNER_TEMP}/fde-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT},dst=/source,readonly" \
             --mount "type=bind,src=${release_output},dst=/release-output" \
+            --mount "type=bind,src=${RUNNER_TEMP}/fde-https-rollback-${GITHUB_RUN_ID},dst=/rollback-src,readonly" \
             --env FDE_RELEASE_COMMIT="$GITHUB_SHA" \
             --env FDE_SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')" \
             --workdir /scratch fde-test-tools timeout --kill-after=10s 300s bash -c '
