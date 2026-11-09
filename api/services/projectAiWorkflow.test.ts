@@ -472,6 +472,26 @@ describe("AI project review workflow on isolated SQLite", () => {
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  it.each(["edited", "type-batch", "review-batch"] as const)(
+    "preserves spreadsheet evidence through %s confirmation",
+    async entry => {
+      const f = fixture();
+      const locator = { kind: "spreadsheet", sheet: "范围", range: "B2:B2", start: 0, end: evidenceQuote.length };
+      const item = f.add({ ...requirement, evidenceLocator: locator });
+      const api = f.ownerApi.projectMemory;
+      if (entry === "edited") {
+        const original = db.select().from(schema.projectAiCandidates).get()!;
+        await api.acceptAiCandidate({ ...item, editedPayload: { ...original.payloadJson, title: "核对后的需求" } });
+      } else if (entry === "type-batch") {
+        await api.batchAcceptAiCandidates({ projectId: f.project.id, type: "requirement", targetMode: "confirm", items: [item] });
+      } else {
+        await api.commitAiReviewBatch(f.batch([item]));
+      }
+      expect(db.select().from(schema.requirements).all()).toMatchObject([{ title: entry === "edited" ? "核对后的需求" : requirement.title }]);
+      expect(db.select().from(schema.projectAiCandidates).get()).toMatchObject({ status: "accepted", payloadJson: { evidenceLocator: locator } });
+    }
+  );
+
   it("rejects mixed-run and stale single-type bulk review without partial writes", async () => {
     const f = fixture();
     const old = f.add(requirement);
