@@ -98,6 +98,7 @@ function Timeline({
   projectVersion,
   canEdit,
   timelineDigestEnabled,
+  focusId,
   onChanged,
 }: Props) {
   const navigate = useNavigate();
@@ -145,6 +146,23 @@ function Timeline({
     { projectId },
     { retry: false }
   );
+  const focusedProgress = focusId
+    ? progressUpdates.data?.find(item => item.id === focusId)
+    : undefined;
+  const latest = progressUpdates.data?.slice(0, 4) ?? [];
+  const visibleUpdates = focusedProgress
+    ? [focusedProgress, ...latest.filter(item => item.id !== focusId)].slice(
+        0,
+        4
+      )
+    : latest;
+  useEffect(() => {
+    if (focusedProgress)
+      document
+        .getElementById(`progress-${focusedProgress.id}`)
+        ?.scrollIntoView({ block: "center" });
+  }, [focusedProgress?.id]);
+
   const createProgress = trpc.projectMemory.createProgressUpdate.useMutation({
     onSuccess: async () => {
       setProgressEditorOpen(false);
@@ -247,8 +265,14 @@ function Timeline({
       />
       {(progressUpdates.data?.length ?? 0) > 0 && (
         <div className="grid gap-3 lg:grid-cols-2">
-          {progressUpdates.data?.slice(0, 4).map(item => (
-            <Card key={item.id}>
+          {visibleUpdates.map(item => (
+            <Card
+              key={item.id}
+              id={`progress-${item.id}`}
+              className={
+                item.id === focusId ? "ring-2 ring-blue-400" : undefined
+              }
+            >
               <CardContent className="p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-medium text-slate-900">{item.title}</h3>

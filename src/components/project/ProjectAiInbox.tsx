@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   ArrowRight,
@@ -171,7 +171,8 @@ function destinationHref(
     return `/projects/${projectId}?tab=decisions${entityId ? `&type=decision&id=${entityId}` : ""}`;
   if (type === "action_item") return `/projects/${projectId}?tab=plan`;
   if (type === "plan_phase") return `/projects/${projectId}?tab=plan`;
-  if (type === "progress_update") return `/projects/${projectId}?tab=timeline`;
+  if (type === "progress_update")
+    return `/projects/${projectId}?tab=timeline${entityId ? `&type=progress&id=${entityId}` : ""}`;
   if (type === "delivery_draft") return `/projects/${projectId}?tab=delivery`;
   return `/projects/${projectId}?tab=overview`;
 }
@@ -980,9 +981,13 @@ export function ProjectAiInbox({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<Record<string, unknown>>({});
   const [localError, setLocalError] = useState("");
-  const [notice, setNotice] = useState<{ text: string; href?: string } | null>(
-    null
-  );
+  const singleInFlight = useRef(false);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    href?: string;
+    candidateId?: number;
+  } | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewResult, setPreviewResult] = useState<{
     selectedCount: number;
@@ -1058,16 +1063,19 @@ export function ProjectAiInbox({
       !["conflict", "possible_duplicate"].includes(item.operationType)
   );
 
-  const refresh = async () => {
+  const refresh = async (throwOnError = false) => {
     setSelected(new Set());
     await Promise.all([
-      utils.projectMemory.aiReviewQueue.invalidate(),
+      utils.projectMemory.aiReviewQueue.invalidate({ projectId }, undefined, {
+        throwOnError,
+      }),
       utils.projectMemory.aiInbox.invalidate(),
       utils.project.getOverview.invalidate({ projectId }),
       onChanged(),
     ]);
   };
   const busy =
+    savingId !== null ||
     accept.isPending ||
     batchAccept.isPending ||
     previewReview.isPending ||
@@ -1139,20 +1147,61 @@ export function ProjectAiInbox({
     targetMode?: "draft" | "confirm",
     editedPayload?: Record<string, unknown>
   ) => {
-    const result = await accept.mutateAsync({
-      candidateId: candidate.id,
-      expectedVersion: candidate.version,
-      targetMode,
-      editedPayload,
-      phaseId: phaseByCandidate[candidate.id],
-      ownerUserId: ownerByCandidate[candidate.id] || undefined,
-    });
-    const candidateType = candidate.candidateType as CandidateType;
-    setNotice({
-      text: `已写入${configs[candidateType].destination}`,
-      href: destinationHref(projectId, candidateType, result.entityId),
-    });
-    await refresh();
+    if (singleInFlight.current) return false;
+    singleInFlight.current = true;
+    setSavingId(candidate.id);
+    setNotice(null);
+    setLocalError("");
+    try {
+      const result = await accept.mutateAsync({
+        candidateId: candidate.id,
+        expectedVersion: candidate.version,
+        targetMode,
+        editedPayload,
+        phaseId: phaseByCandidate[candidate.id],
+        ownerUserId: ownerByCandidate[candidate.id] || undefined,
+      });
+      const candidateType = candidate.candidateType as CandidateType;
+      const success = {
+        candidateId: candidate.id,
+        text: `已写入${configs[candidateType].destination}`,
+        href: destinationHref(projectId, candidateType, result.entityId),
+      };
+      setNotice(success);
+      try {
+        await Promise.all([
+          refresh(true),
+          ...(candidateType === "progress_update"
+            ? [
+                utils.projectMemory.listProgressUpdates.invalidate(
+                  { projectId },
+                  undefined,
+                  { throwOnError: true }
+                ),
+                utils.projectMemory.progressTimeline.invalidate(
+                  { projectId },
+                  undefined,
+                  { throwOnError: true }
+                ),
+                utils.projectMemory.timeline.invalidate(
+                  { projectId },
+                  undefined,
+                  { throwOnError: true }
+                ),
+              ]
+            : []),
+        ]);
+      } catch {
+        setNotice({ ...success, text: success.text + "，请刷新查看最新列表" });
+      }
+      return true;
+    } catch {
+      // The mutation's error is displayed next to the candidate or inside its editor.
+      return false;
+    } finally {
+      singleInFlight.current = false;
+      setSavingId(null);
+    }
   };
 
   const acceptBatch = async (
@@ -1228,7 +1277,10 @@ export function ProjectAiInbox({
       )}
 
       {notice && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+        <div
+          role="status"
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 ${notice.candidateId ? "fixed bottom-4 right-4 z-50 max-w-[calc(100vw-2rem)] shadow-md" : ""}`}
+        >
           <span className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4" />
             {notice.text}
@@ -1241,6 +1293,16 @@ export function ProjectAiInbox({
             >
               立即查看
               <ArrowRight className="h-4 w-4" />
+            </Button>
+          )}
+          {notice.candidateId && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="关闭写入提示"
+              onClick={() => setNotice(null)}
+            >
+              关闭
             </Button>
           )}
         </div>
@@ -1826,6 +1888,10 @@ export function ProjectAiInbox({
                               </Button>
                             )}
                         </div>
+                      ) : notice?.candidateId === candidate.id ? (
+                        <p className="mt-4 text-sm text-emerald-700">
+                          {notice.text}
+                        </p>
                       ) : canManage ? (
                         <div className="mt-4 space-y-3">
                           {candidateType === "action_item" && (
@@ -1849,6 +1915,12 @@ export function ProjectAiInbox({
                               ))}
                             </select>
                           )}
+                          {accept.variables?.candidateId === candidate.id &&
+                            accept.error && (
+                              <p role="alert" className="text-sm text-red-700">
+                                {accept.error.message}
+                              </p>
+                            )}
                           {(candidateType === "action_item" ||
                             candidateType === "risk") && (
                             <select
@@ -1892,9 +1964,11 @@ export function ProjectAiInbox({
                                 }
                               >
                                 <Check />{" "}
-                                {candidate.operationType === "conflict"
-                                  ? "采用建议更新"
-                                  : `确认并写入${config.destination}`}
+                                {savingId === candidate.id
+                                  ? "正在写入…"
+                                  : candidate.operationType === "conflict"
+                                    ? "采用建议更新"
+                                    : `确认并写入${config.destination}`}
                               </Button>
                             )}
                             {!needsDuplicateDecision &&
@@ -2096,6 +2170,13 @@ export function ProjectAiInbox({
             </div>
           )}
           <DialogFooter>
+            {editingId &&
+              accept.variables?.candidateId === editingId &&
+              accept.error && (
+                <p role="alert" className="text-sm text-red-700">
+                  {accept.error.message}
+                </p>
+              )}
             <Button variant="outline" onClick={() => setEditingId(null)}>
               取消
             </Button>
@@ -2117,7 +2198,7 @@ export function ProjectAiInbox({
                     evidenceQuote: editEvidence.data.evidenceQuote,
                     evidenceLocator: editEvidence.data.evidenceLocator,
                   };
-                  await acceptOne(
+                  const saved = await acceptOne(
                     editingCandidate,
                     editingCandidate.candidateType === "requirement" ||
                       editingCandidate.candidateType === "decision"
@@ -2125,7 +2206,7 @@ export function ProjectAiInbox({
                       : undefined,
                     editedPayload
                   );
-                  setEditingId(null);
+                  if (saved) setEditingId(null);
                 } catch (error) {
                   setLocalError(
                     error instanceof Error
@@ -2135,7 +2216,9 @@ export function ProjectAiInbox({
                 }
               }}
             >
-              修改后确认并写入
+              {savingId !== null && savingId === editingId
+                ? "正在写入…"
+                : "修改后确认并写入"}
             </Button>
           </DialogFooter>
         </DialogContent>

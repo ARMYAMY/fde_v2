@@ -17,6 +17,9 @@ export const EvidenceLocatorSchema = z.discriminatedUnion("kind", [
     kind: z.literal("spreadsheet"),
     sheet: z.string().min(1).max(200),
     range: z.string().min(1).max(100),
+    // Older workbook extractions only recorded sheet and range.
+    start: z.number().int().nonnegative().optional(),
+    end: z.number().int().positive().optional(),
   }),
   z.object({
     kind: z.literal("image"),
