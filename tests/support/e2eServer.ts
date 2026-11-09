@@ -67,6 +67,11 @@ for (let i=1;i<=4;i++) db.insert(schema.projectProgressUpdates).values({projectI
 const publicRoot=path.resolve("/scratch/browser-active");
 if(!fs.existsSync(path.join(publicRoot,"index.html")) || fs.existsSync(path.join(publicRoot,"prototype.html")))throw Error("Browser tests require a real frontend build without the prototype entry");
 const app=createApp();
+// Reproduce the deployed static handler for the matched timing comparison.
+const {serveStatic} = await import("@hono/node-server/serve-static");
+const deployedStatic = serveStatic({root: "/scratch/browser-deployed"});
+app.use("*", (c, next) => fs.readlinkSync(publicRoot) === "/scratch/browser-deployed"
+  ? deployedStatic(c, next) : next());
 serveStaticFiles(app, publicRoot);
 const server=serve({fetch:app.fetch,hostname:"127.0.0.1",port:4197});
 console.log(`Browser fixture ready; run=${path.basename(safe.root)}; no external services`);
