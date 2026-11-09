@@ -1,0 +1,25 @@
+name: 使用问题咨询
+description: 询问功能入口、操作方法、账号权限或部署配置。
+title: "[QUESTION] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        不确定功能怎么使用时可选择此项，提交后自动标记为 question。确认是缺陷或需求后，维护者可以调整标签。
+        示例和截图请先脱敏。[查看提交与协作说明](https://github.com/ARMYAMY/fde_v2/blob/main/CONTRIBUTING.md)。
+  - type: textarea
+    id: question
+    attributes:
+      label: 想了解什么
+      description: 说明你想完成的工作、已经尝试的操作，以及卡住的地方。
+      placeholder: 我是项目负责人，想给同事设置观察者角色，在哪里操作？
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 使用环境与补充信息（选填）
+      description: 可补充页面名称、正式或测试环境、账号角色、版本，以及脱敏截图。无需提供密码或密钥。
+    validations:
+      required: false

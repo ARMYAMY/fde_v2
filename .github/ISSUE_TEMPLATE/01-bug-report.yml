@@ -1,10 +1,12 @@
 name: Bug 反馈
 description: 反馈报错、保存失败、结果异常或操作不顺畅的问题。
-title: "[Bug] "
+title: "[BUG] "
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
+        适用于已有功能报错、保存失败或结果不符合预期。提交后自动标记为 bug。
         请一条 Issue 描述一个问题。提交前可先搜索是否已有相同反馈，已有问题请补充评论。
         截图和附件请遮住客户敏感信息、密码、密钥和登录令牌。原始客户资料通过团队约定的受限渠道提供。
         填写不确定的信息时，可以直接写“不清楚”。[查看提交与协作说明](https://github.com/ARMYAMY/fde_v2/blob/main/CONTRIBUTING.md)。

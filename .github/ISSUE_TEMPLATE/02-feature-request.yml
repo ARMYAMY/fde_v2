@@ -1,10 +1,12 @@
-name: 功能建议
+name: 功能需求与建议
 description: 提出新能力、流程优化或使用体验改进。
-title: "[建议] "
+title: "[FEATURE] "
+labels: ["需求"]
 body:
   - type: markdown
     attributes:
       value: |
+        适用于希望增加的能力或现有流程改进。提交后自动标记为“需求”。
         请一条 Issue 描述一个使用目标。可以先搜索已有建议，在原 Issue 补充场景。
         用实际工作举例即可，技术方案可以后续讨论。涉及客户的信息请先脱敏。
         [查看提交与协作说明](https://github.com/ARMYAMY/fde_v2/blob/main/CONTRIBUTING.md)。
