@@ -2,11 +2,12 @@
 {
 	admin 127.0.0.1:{$FDE_CADDY_ADMIN_PORT}
 	default_sni {$FDE_PUBLIC_IP}
-	auto_https off
+	auto_https disable_redirects
+	skip_install_trust
 }
 
 https://{$FDE_PUBLIC_IP}:{$FDE_HTTPS_PORT} {
-	tls {$FDE_CERT_CHAIN} {$FDE_CERT_KEY}
+	import {$FDE_TLS_CONFIG:tls-provided.caddy}
 	header X-Content-Type-Options nosniff
 	reverse_proxy 127.0.0.1:{$FDE_APP_PORT}
 }
