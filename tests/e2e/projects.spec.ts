@@ -46,7 +46,7 @@ test("owner creates a requirement, assigns distinct responsibilities and sees th
   drawer=page.getByRole("dialog");
   await expect(drawer.getByRole("heading",{name:"确认需求并安排任务",exact:true})).toBeVisible();
   await drawer.getByLabel("需求负责人",{exact:true}).selectOption({label:"fixture-owner"});
-  await drawer.getByLabel("执行负责人",{exact:true}).selectOption({label:"fixture-member"});
+  await drawer.getByLabel("任务执行人",{exact:true}).selectOption({label:"fixture-member"});
   await drawer.getByLabel("人工确认说明",{exact:true}).fill("已核对测试资料，同意执行");
   await drawer.getByLabel("任务名称",{exact:true}).fill("浏览器执行任务");
   await drawer.getByLabel("所属阶段",{exact:true}).selectOption({label:"需求确认阶段"});
@@ -61,6 +61,51 @@ test("owner creates a requirement, assigns distinct responsibilities and sees th
   await expect(page.getByText("浏览器执行任务",{exact:true}).first()).toBeVisible();
   await project(page,"timeline");
   await expect(page.getByText(/浏览器新增需求|浏览器执行任务/).first()).toBeVisible();
+});
+
+test("active requirements can receive more tasks without confirming again", async ({page}) => {
+  await login(page);
+  await project(page, "requirements");
+  const rowFor = (name: string) => page.getByRole("row").filter({hasText: name});
+  const arrange = (name: string) => rowFor(name).getByRole("button", {name: "安排任务", exact: true});
+  for (const closed of ["已交付派单样例", "已拒绝派单样例"]) {
+    await expect(rowFor(closed)).toBeVisible();
+    await expect(rowFor(closed).getByRole("button", {name: /安排任务/})).toHaveCount(0);
+  }
+  const drawer = page.getByRole("dialog");
+  await arrange("已确认派单样例").click();
+  await drawer.getByLabel("任务名称", {exact: true}).fill("取消的草稿");
+  await page.keyboard.press("Escape");
+  await expect(drawer).not.toBeVisible();
+
+  for (const [name, status, count] of [
+    ["实现中派单样例", "实现中", 1],
+    ["已确认派单样例", "已确认", 1],
+    ["实现中派单样例", "实现中", 2],
+  ] as const) {
+    const row = rowFor(name);
+    await expect(row.getByRole("button", {name: "确认并安排任务", exact: true})).toHaveCount(0);
+    await arrange(name).click();
+    await expect(drawer).toContainText(name);
+    await expect(drawer.getByLabel("人工确认说明")).toHaveCount(0);
+    const title = drawer.getByLabel("任务名称", {exact: true});
+    await expect(title).toHaveValue("");
+    await title.fill(`${name}-任务${count}`);
+    await drawer.getByLabel("任务执行人", {exact: true}).selectOption({label: "fixture-member"});
+    await drawer.getByRole("button", {name: "创建任务", exact: true}).click();
+    await expect(drawer).not.toBeVisible();
+    await expect(row.getByRole("cell", {name: `${count}项`, exact: true})).toBeVisible();
+    await expect(row.getByRole("cell", {name: status, exact: true})).toBeVisible();
+    await expect(row).toContainText("fixture-owner");
+  }
+  await page.getByRole("button", {name: "退出登录", exact: true}).click();
+  await expect(page).toHaveURL(/#\/login$/);
+  await login(page, "fixture-member");
+  await page.goto("/#/my-tasks");
+  await expect(page.getByText("实现中派单样例-任务2", {exact: true}).first()).toBeVisible();
+  await project(page, "requirements");
+  await expect(rowFor("实现中派单样例")).toBeVisible();
+  await expect(arrange("实现中派单样例")).toHaveCount(0);
 });
 
 test("owner adds and edits a plan phase using the real drawer",async({page})=>{

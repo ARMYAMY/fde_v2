@@ -40,6 +40,7 @@ type Props = {
   onChanged: () => Promise<void>;
 };
 type ArrangeRequirement = {
+  status: string;
   id: number;
   ownerUserId: number | null;
   title: string;
@@ -49,7 +50,6 @@ type ArrangeRequirement = {
 };
 type EditRequirement = ArrangeRequirement & {
   version: number;
-  status: string;
 };
 
 const STATUS: Record<string, { label: string; className: string }> = {
@@ -74,6 +74,10 @@ const STATUS: Record<string, { label: string; className: string }> = {
     className: "border-slate-200 bg-slate-100 text-slate-500",
   },
 };
+function canAddLinkedTask(status: string) {
+  return status === "confirmed" || status === "in_progress";
+}
+
 const PRIORITY: Record<string, { label: string; className: string }> = {
   high: { label: "高", className: "bg-red-50 text-red-700" },
   medium: { label: "中", className: "bg-amber-50 text-amber-700" },
@@ -92,7 +96,12 @@ export function ProjectRequirementsTable(props: Props) {
   );
   const [createOpen, setCreateOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [arrangeOpen, setArrangeOpen] = useState(false);
+  const [arrangeMode, setArrangeMode] = useState<"confirm" | "task" | null>(
+    null
+  );
+  const arrangeOpen = arrangeMode !== null;
+  const confirming = arrangeMode === "confirm";
+  const [taskNotice, setTaskNotice] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(
     props.focusId ?? null
   );
@@ -116,6 +125,7 @@ export function ProjectRequirementsTable(props: Props) {
     changeReason: "",
   });
   const [arrange, setArrange] = useState({
+    projectVersion: props.projectVersion,
     confirmationNote: "",
     requirementOwnerUserId: "",
     title: "",
@@ -145,6 +155,7 @@ export function ProjectRequirementsTable(props: Props) {
   const confirm = trpc.requirement.confirm.useMutation();
   const confirmAndCreateTask =
     trpc.requirement.confirmAndCreateTask.useMutation();
+  const createTasks = trpc.projectPlan.createTasks.useMutation();
   const changeStatus = trpc.requirement.changeStatus.useMutation();
   const update = trpc.requirement.update.useMutation();
   const linkSource = trpc.requirement.linkSource.useMutation();
@@ -192,13 +203,16 @@ export function ProjectRequirementsTable(props: Props) {
 
   const openArrange = (target: ArrangeRequirement | undefined = selected) => {
     if (!target) return;
+    setError("");
+    setTaskNotice("");
     setSelectedId(target.id);
     setArrange({
+      projectVersion: props.projectVersion,
       confirmationNote: "",
       requirementOwnerUserId: target.ownerUserId
         ? String(target.ownerUserId)
         : "",
-      title: `落实${target.title}`,
+      title: target.status === "proposed" ? `落实${target.title}` : "",
       description: target.customerStatement ?? "",
       phaseId: "",
       ownerUserId: "",
@@ -208,7 +222,62 @@ export function ProjectRequirementsTable(props: Props) {
       expectedOutcome: target.businessValue ?? "",
       dependencyNote: "",
     });
-    setArrangeOpen(true);
+    setArrangeMode(target.status === "proposed" ? "confirm" : "task");
+  };
+  const saveArrangedTask = async () => {
+    if (!selected || selected.id !== selectedId || !arrangeMode) return;
+    const task = {
+      title: arrange.title,
+      description: arrange.description || null,
+      ownerUserId: Number(arrange.ownerUserId) || null,
+      priority: arrange.priority as "high" | "medium" | "low",
+      plannedStartDate: arrange.plannedStartDate || null,
+      plannedEndDate: arrange.plannedEndDate || null,
+      expectedOutcome: arrange.expectedOutcome || null,
+      dependencyNote: arrange.dependencyNote || null,
+    };
+    const phaseId = Number(arrange.phaseId) || null;
+    setError("");
+    try {
+      if (confirming) {
+        await confirmAndCreateTask.mutateAsync({
+          requirementId: selected.id,
+          expectedVersion: selected.version,
+          expectedProjectVersion: arrange.projectVersion,
+          confirmationNote: arrange.confirmationNote || null,
+          requirementOwnerUserId:
+            Number(arrange.requirementOwnerUserId) || null,
+          task: { ...task, phaseId },
+        });
+      } else {
+        await createTasks.mutateAsync({
+          projectId: props.projectId,
+          expectedProjectVersion: arrange.projectVersion,
+          phaseId,
+          tasks: [{ ...task, requirementIds: [selected.id] }],
+        });
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "保存失败，请查看任务列表后重试"
+      );
+      return;
+    }
+    setArrangeMode(null);
+    setSelectedId(null);
+    const assignee = props.members.find(
+      member => member.userId === task.ownerUserId
+    );
+    setTaskNotice(
+      assignee
+        ? `任务已分配给${assignee.displayName || assignee.username}`
+        : "任务已创建，待分配"
+    );
+    try {
+      await Promise.all([refresh(), utils.projectPlan.myTasks.invalidate()]);
+    } catch {
+      setError("任务已创建，请刷新查看。");
+    }
   };
   const openEdit = (target: EditRequirement) => {
     setEditForm({
@@ -240,7 +309,12 @@ export function ProjectRequirementsTable(props: Props) {
         }
       />
 
-      {error && (
+      {taskNotice && (
+        <p role="status" className="text-sm text-emerald-700">
+          {taskNotice}
+        </p>
+      )}
+      {error && !arrangeOpen && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
         </div>
@@ -262,7 +336,7 @@ export function ProjectRequirementsTable(props: Props) {
                   <TableHead className="min-w-[280px]">需求名称</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead>优先级</TableHead>
-                  <TableHead>负责人</TableHead>
+                  <TableHead>需求负责人</TableHead>
                   <TableHead>任务</TableHead>
                   <TableHead>来源</TableHead>
                   <TableHead>最近更新</TableHead>
@@ -366,12 +440,15 @@ export function ProjectRequirementsTable(props: Props) {
                           )}
                           {props.canManage &&
                             props.projectPlanEnabled &&
-                            (item.status === "proposed" || !item.taskCount) && (
+                            (item.status === "proposed" ||
+                              canAddLinkedTask(item.status)) && (
                               <button
                                 className="text-red-600 hover:text-red-700"
                                 onClick={() => openArrange(item)}
                               >
-                                确认并安排任务
+                                {item.status === "proposed"
+                                  ? "确认并安排任务"
+                                  : "安排任务"}
                               </button>
                             )}
                         </div>
@@ -767,6 +844,13 @@ export function ProjectRequirementsTable(props: Props) {
                     </div>
                   </section>
                 )}
+                {props.canManage &&
+                  props.projectPlanEnabled &&
+                  canAddLinkedTask(selected.status) && (
+                    <Button onClick={() => openArrange(selected)}>
+                      安排任务
+                    </Button>
+                  )}
                 {props.canManage && selected.status === "confirmed" && (
                   <Button
                     onClick={() =>
@@ -863,47 +947,66 @@ export function ProjectRequirementsTable(props: Props) {
         </SheetContent>
       </Sheet>
 
-      <Sheet open={arrangeOpen} onOpenChange={setArrangeOpen}>
+      <Sheet
+        open={arrangeOpen}
+        onOpenChange={open => {
+          if (
+            !open &&
+            !createTasks.isPending &&
+            !confirmAndCreateTask.isPending
+          ) {
+            setArrangeMode(null);
+            setSelectedId(null);
+            setError("");
+          }
+        }}
+      >
         <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
           <SheetHeader>
-            <SheetTitle>确认需求并安排任务</SheetTitle>
+            <SheetTitle>
+              {confirming ? "确认需求并安排任务" : "安排任务"}
+            </SheetTitle>
             <SheetDescription>
-              需求负责人管理范围和内容，任务执行人负责具体实施；两者可以不同。
+              {confirming
+                ? "需求负责人管理范围和内容，任务执行人负责具体实施；两者可以不同。"
+                : "任务会自动关联到下方需求。"}
             </SheetDescription>
           </SheetHeader>
-          {selected && (
+          {selected && selected.id === selectedId && (
             <div className="space-y-4 px-4 pb-8">
               <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800">
                 <strong>{selected.code}</strong> {selected.title}
               </div>
               <div className="grid grid-cols-2 gap-3">
+                {confirming && (
+                  <label className="text-sm font-medium">
+                    需求负责人
+                    <select
+                      className="mt-1 h-10 w-full rounded-md border bg-white px-3"
+                      value={arrange.requirementOwnerUserId}
+                      aria-label="需求负责人"
+                      onChange={event =>
+                        setArrange(v => ({
+                          ...v,
+                          requirementOwnerUserId: event.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">暂不指定</option>
+                      {props.members.map(member => (
+                        <option key={member.userId} value={member.userId}>
+                          {member.displayName || member.username}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="text-sm font-medium">
-                  需求负责人
-                  <select
-                    className="mt-1 h-10 w-full rounded-md border bg-white px-3"
-                    value={arrange.requirementOwnerUserId}
-                    aria-label="需求负责人"
-                    onChange={event =>
-                      setArrange(v => ({
-                        ...v,
-                        requirementOwnerUserId: event.target.value,
-                      }))
-                    }
-                  >
-                    <option value="">暂不指定</option>
-                    {props.members.map(member => (
-                      <option key={member.userId} value={member.userId}>
-                        {member.displayName || member.username}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-sm font-medium">
-                  执行负责人
+                  任务执行人
                   <select
                     className="mt-1 h-10 w-full rounded-md border bg-white px-3"
                     value={arrange.ownerUserId}
-                    aria-label="执行负责人"
+                    aria-label="任务执行人"
                     onChange={event =>
                       setArrange(v => ({
                         ...v,
@@ -920,20 +1023,22 @@ export function ProjectRequirementsTable(props: Props) {
                   </select>
                 </label>
               </div>
-              <label className="block text-sm font-medium">
-                人工确认说明
-                <Textarea
-                  className="mt-1"
-                  value={arrange.confirmationNote}
-                  onChange={event =>
-                    setArrange(v => ({
-                      ...v,
-                      confirmationNote: event.target.value,
-                    }))
-                  }
-                  placeholder="已关联来源资料时可留空"
-                />
-              </label>
+              {confirming && (
+                <label className="block text-sm font-medium">
+                  人工确认说明
+                  <Textarea
+                    className="mt-1"
+                    value={arrange.confirmationNote}
+                    onChange={event =>
+                      setArrange(v => ({
+                        ...v,
+                        confirmationNote: event.target.value,
+                      }))
+                    }
+                    placeholder="已关联来源资料时可留空"
+                  />
+                </label>
+              )}
               <div className="border-t pt-4">
                 <h4 className="mb-3 font-semibold text-slate-900">执行任务</h4>
                 <div className="space-y-4">
@@ -1058,47 +1163,21 @@ export function ProjectRequirementsTable(props: Props) {
                   </label>
                 </div>
               </div>
+              {error && (
+                <p role="alert" className="text-sm text-red-700">
+                  {error}
+                </p>
+              )}
               <Button
                 className="w-full"
                 disabled={
-                  !arrange.title.trim() || confirmAndCreateTask.isPending
+                  !arrange.title.trim() ||
+                  createTasks.isPending ||
+                  confirmAndCreateTask.isPending
                 }
-                onClick={() =>
-                  run(
-                    () =>
-                      confirmAndCreateTask.mutateAsync({
-                        requirementId: selected.id,
-                        expectedVersion: selected.version,
-                        expectedProjectVersion: props.projectVersion,
-                        confirmationNote: arrange.confirmationNote || null,
-                        requirementOwnerUserId: arrange.requirementOwnerUserId
-                          ? Number(arrange.requirementOwnerUserId)
-                          : null,
-                        task: {
-                          title: arrange.title,
-                          description: arrange.description || null,
-                          phaseId: arrange.phaseId
-                            ? Number(arrange.phaseId)
-                            : null,
-                          ownerUserId: arrange.ownerUserId
-                            ? Number(arrange.ownerUserId)
-                            : null,
-                          priority: arrange.priority as
-                            "high" | "medium" | "low",
-                          plannedStartDate: arrange.plannedStartDate || null,
-                          plannedEndDate: arrange.plannedEndDate || null,
-                          expectedOutcome: arrange.expectedOutcome || null,
-                          dependencyNote: arrange.dependencyNote || null,
-                        },
-                      }),
-                    () => {
-                      setArrangeOpen(false);
-                      setSelectedId(null);
-                    }
-                  )
-                }
+                onClick={saveArrangedTask}
               >
-                确认并创建关联任务
+                {confirming ? "确认并创建关联任务" : "创建任务"}
               </Button>
               <p className="text-xs text-slate-500">
                 保存后，需求台账、项目计划、我的任务和项目进展会同步更新；任何一步失败都会整体撤销。
