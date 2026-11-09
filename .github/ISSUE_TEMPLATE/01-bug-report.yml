@@ -1,0 +1,82 @@
+name: Bug 反馈
+description: 反馈报错、保存失败、结果异常或操作不顺畅的问题。
+title: "[BUG] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        适用于已有功能报错、保存失败或结果不符合预期。提交后自动标记为 bug。
+        请一条 Issue 描述一个问题。提交前可先搜索是否已有相同反馈，已有问题请补充评论。
+        截图和附件请遮住客户敏感信息、密码、密钥和登录令牌。原始客户资料通过团队约定的受限渠道提供。
+        填写不确定的信息时，可以直接写“不清楚”。[查看提交与协作说明](https://github.com/ARMYAMY/fde_v2/blob/main/CONTRIBUTING.md)。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题出现在哪里
+      options:
+        - 客户与商机
+        - 项目基础信息与成员
+        - 资料上传与解析
+        - AI 整理与审核
+        - 需求、计划与任务
+        - 交付与验收
+        - 首页、统计与我的任务
+        - 登录、账号与权限
+        - 其他或不清楚
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 问题现象
+      description: 当时想完成什么，实际发生了什么？有报错请粘贴脱敏后的原话。
+      placeholder: 普通成员修改项目背景后提示保存成功，但刷新页面后恢复成原来的内容。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按操作顺序描述。偶发问题请说明最近一次发生时间和出现频率，能提供多少写多少。
+      placeholder: |
+        1. 使用普通成员账号进入一个自己参与的测试项目。
+        2. 点击编辑项目，修改项目背景并保存。
+        3. 刷新页面，查看项目背景。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+      placeholder: 提示保存成功后，刷新或重新打开项目仍能看到修改后的背景。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 使用环境
+      description: 说明正式或测试环境、设备系统、浏览器、账号角色及是否为项目负责人。知道版本号时可补充。
+      placeholder: 正式环境，Windows 11，Edge，普通成员，项目参与者。浏览器和应用版本不清楚。
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: 对使用的影响
+      description: 选择实际影响，最终优先级由团队结合范围与紧急程度确认。
+      options:
+        - 完全无法完成当前工作
+        - 可以绕过，但明显影响工作
+        - 结果或信息不正确
+        - 展示或交互不顺畅
+        - 不清楚，请协助判断
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 补充证据与临时处理方式（选填）
+      description: 可粘贴或拖入脱敏截图，补充发生时间、测试记录编号、文件格式与大小、受影响人数、是否有绕过方法。无需提交账号密码或完整日志。
+    validations:
+      required: false
