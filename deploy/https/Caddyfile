@@ -1,0 +1,15 @@
+# Standalone FDE gateway. Configure these variables in its service environment.
+{
+	admin unix/{$FDE_ADMIN_SOCKET:/run/fde-caddy/admin.sock}|0600
+	default_sni {$FDE_PUBLIC_IP}
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://{$FDE_PUBLIC_IP}:{$FDE_HTTPS_PORT} {
+	import {$FDE_TLS_CONFIG:tls-provided.caddy}
+	header X-Content-Type-Options nosniff
+	@maintenance expression `"{$FDE_GATEWAY_MODE:maintenance}" != "live"`
+	respond @maintenance "FDE maintenance" 503
+	reverse_proxy 127.0.0.1:{$FDE_APP_PORT}
+}
