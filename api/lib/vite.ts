@@ -23,24 +23,26 @@ export function getStaticPathCandidates(
   ];
 }
 
-export function serveStaticFiles(app: App) {
-  const possiblePaths = getStaticPathCandidates();
-
-  let distPath = possiblePaths[0];
-  for (const p of possiblePaths) {
-    if (fs.existsSync(p)) {
-      distPath = p;
-      break;
-    }
-  }
+export function serveStaticFiles(app: App, publicRoot?: string) {
+  const candidates = publicRoot ? [publicRoot] : getStaticPathCandidates();
+  const distPath = candidates.find(p => fs.existsSync(p)) ?? candidates[0];
 
   // Serve static files
-  app.use("*", serveStatic({ root: distPath }));
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.res.ok && /^\/assets\/[^/]+-[\w-]{8}\.(?:js|css)$/.test(c.req.path)) {
+      c.header("Cache-Control", "public, max-age=31536000, immutable");
+      if (!c.res.headers.has("Vary")) c.header("Vary", "Accept-Encoding");
+    } else if (c.res.headers.get("Content-Type")?.startsWith("text/html")) {
+      c.header("Cache-Control", "no-cache");
+    }
+  });
+  app.use("*", serveStatic({ root: distPath, precompressed: true }));
 
   // SPA fallback
   app.notFound((c) => {
     const accept = c.req.header("accept") ?? "";
-    if (!accept.includes("text/html")) {
+    if (c.req.path.startsWith("/assets/") || !accept.includes("text/html")) {
       return c.json({ error: "Not Found" }, 404);
     }
     const indexPath = path.resolve(distPath, "index.html");

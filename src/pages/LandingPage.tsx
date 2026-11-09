@@ -1,6 +1,8 @@
 import { Link } from 'react-router';
-import { getCustomerIndex } from '@/lib/customers';
+import { getStoredCustomers } from '@/lib/senseaudio';
 import { useState } from 'react';
+
+declare const __LANDING_CUSTOMERS__: { id: string; name: string; industry: string; summary: string }[];
 
 const customerPills: Record<string, string> = {
   '云汉芯城': '语音',
@@ -40,7 +42,12 @@ const previewTabs = [
 ];
 
 export default function LandingPage() {
-  const customers = getCustomerIndex();
+  const [customers] = useState(() => [
+    ...__LANDING_CUSTOMERS__,
+    ...getStoredCustomers().map(({ id, name, industry, summary }) => ({
+      id, name, industry, summary: (summary ?? '').slice(0, 120) + '...',
+    })),
+  ]);
   const [activeTab, setActiveTab] = useState(0);
 
   return (
