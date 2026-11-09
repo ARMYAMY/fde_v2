@@ -2,6 +2,7 @@ import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
 import { getDb } from "./queries/connection";
 import { users } from "@db/schema";
 import { eq } from "drizzle-orm";
+import { sourceAddress } from "./services/passwordAttempts";
 import { verifyAccessToken } from "./services/authToken";
 
 export type SessionUser = {
@@ -9,25 +10,27 @@ export type SessionUser = {
   username: string;
   displayName: string | null;
   role: string;
+  passwordChangeOnly?: boolean;
 };
 
 export type TrpcContext = {
   req: Request;
   resHeaders: Headers;
+  clientAddress?: string;
   user: SessionUser | null;
 };
 
-export async function getSessionUserFromRequest(req: Request): Promise<SessionUser | null> {
+export async function getSessionUserFromRequest(req: Request, allowPasswordChange = false): Promise<SessionUser | null> {
   const auth = req.headers.get("authorization") || "";
   const match = auth.match(/^Bearer\s+(.+)$/i);
   if (!match) return null;
   try {
-    const token = await verifyAccessToken(match[1]);
+    const token = await verifyAccessToken(match[1], allowPasswordChange);
     if (!token) return null;
     const rows = await getDb().select().from(users).where(eq(users.id, token.userId)).limit(1);
     const u = rows[0];
     if (!u || u.status !== "approved" || u.tokenVersion !== token.tokenVersion) return null;
-    return { id: u.id, username: u.username, displayName: u.displayName, role: u.role };
+    return { id: u.id, username: u.username, displayName: u.displayName, role: u.role, passwordChangeOnly: token.passwordChangeOnly };
   } catch {
     return null;
   }
@@ -35,9 +38,10 @@ export async function getSessionUserFromRequest(req: Request): Promise<SessionUs
 
 export async function createContext(
   opts: FetchCreateContextFnOptions,
+  peer?: string,
 ): Promise<TrpcContext> {
   const base = { req: opts.req, resHeaders: opts.resHeaders, user: null as SessionUser | null };
 
-  base.user = await getSessionUserFromRequest(opts.req);
-  return base;
+  base.user = await getSessionUserFromRequest(opts.req, true);
+  return { ...base, clientAddress: sourceAddress(peer, opts.req.headers.get("x-forwarded-for")) };
 }

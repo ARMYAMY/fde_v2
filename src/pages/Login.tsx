@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { LogIn, UserPlus } from 'lucide-react';
+import { passwordProblem, PASSWORD_HINT } from '@contracts/passwordPolicy';
 import { useAuth } from '@/hooks/useAuth';
 import { Card, CardContent } from '@/components/ui/card';
 
@@ -12,17 +13,22 @@ export default function Login() {
   const [registerDone, setRegisterDone] = useState(false);
   const { login, register, error, isLoading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [validation, setValidation] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password.trim()) return;
+    setValidation('');
+    if (!username.trim() || !password) return;
 
     try {
       if (mode === 'login') {
-        await login(username.trim(), password.trim());
-        navigate('/customers');
+        const session = await login(username.trim(), password);
+        navigate(session.user.passwordChangeOnly ? '/account' : '/customers', { replace: true });
       } else {
-        await register(username.trim(), password.trim(), displayName.trim() || undefined);
+        const problem = passwordProblem(password);
+        if (problem) { setValidation(problem); return; }
+        await register(username.trim(), password, displayName.trim() || undefined);
         setRegisterDone(true);
       }
     } catch {
@@ -72,7 +78,7 @@ export default function Login() {
             {/* Mode Toggle */}
             <div className="flex rounded-lg bg-[#f5f5f0] p-1 mb-5">
               <button
-                onClick={() => setMode('login')}
+                onClick={() => { setMode('login'); setValidation(''); }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-colors ${
                   mode === 'login' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'
                 }`}
@@ -81,7 +87,7 @@ export default function Login() {
                 登录
               </button>
               <button
-                onClick={() => setMode('register')}
+                onClick={() => { setMode('register'); setValidation(''); }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-colors ${
                   mode === 'register' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'
                 }`}
@@ -126,6 +132,7 @@ export default function Login() {
                 <label className="block text-xs font-medium text-[#374151] mb-1.5">密码</label>
                 <input
                   type="password"
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="输入密码"
@@ -134,9 +141,11 @@ export default function Login() {
                 />
               </div>
 
-              {error && (
+              {mode === 'register' && <p className="text-xs text-slate-600">{PASSWORD_HINT}</p>}
+              {mode === 'login' && location.state?.passwordChanged && <p role="status" className="text-sm text-green-700">密码已修改，请用新密码重新登录。</p>}
+              {(error || validation) && (
                 <div className="p-2.5 bg-red-50 rounded-lg border border-red-100">
-                  <p className="text-xs text-red-600">{error}</p>
+                  <p className="text-xs text-red-600">{validation || error}</p>
                 </div>
               )}
 

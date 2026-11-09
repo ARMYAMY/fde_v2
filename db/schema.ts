@@ -16,6 +16,7 @@ export const users = sqliteTable("users", {
   displayName: text("display_name"),
   role: text("role").notNull().default("user"),
   status: text("status").notNull().default("pending"), // pending / approved / rejected / disabled
+  mustChangePassword: integer("must_change_password", { mode: "boolean" }).notNull().default(false),
   tokenVersion: integer("token_version").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
     () => new Date()

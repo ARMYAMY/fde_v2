@@ -1,3 +1,4 @@
+import { PASSWORD_HINT, passwordProblem } from '@contracts/passwordPolicy';
 import { useState } from 'react';
 import { ShieldCheck, Check, X, Users, KeyRound, Ban, RotateCcw, Loader2 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
@@ -275,15 +276,17 @@ export default function UserAdmin() {
           <div className="bg-white rounded-xl p-6 w-full max-w-sm shadow-xl" onClick={e => e.stopPropagation()}>
             <h3 className="text-sm font-semibold text-[#1a2332] mb-1">重置密码</h3>
             <p className="text-xs text-[#6b7280] mb-4">
-              为「{resetTarget.displayName || resetTarget.username}」设置新密码，重置后该用户需重新登录。
+              为「{resetTarget.displayName || resetTarget.username}」设置临时密码，对方下次登录时必须修改。{PASSWORD_HINT}
             </p>
             <input
               type="password"
               value={newPassword}
               onChange={e => setNewPassword(e.target.value)}
-              placeholder="输入新密码（至少4位）"
+              autoComplete="new-password"
+              placeholder="输入临时密码"
               className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6] mb-4"
             />
+            {newPassword && <p className="mb-2 text-xs text-red-600">{passwordProblem(newPassword)}</p>}
             <div className="flex gap-2 justify-end">
               <button
                 onClick={() => setResetTarget(null)}
@@ -293,7 +296,7 @@ export default function UserAdmin() {
               </button>
               <button
                 onClick={() => resetPwMut.mutate({ id: resetTarget.id, newPassword })}
-                disabled={busy || newPassword.length < 4}
+                disabled={busy || !!passwordProblem(newPassword)}
                 className="px-4 py-2 text-xs bg-[#3b82f6] text-white rounded-lg hover:bg-[#2563eb] disabled:opacity-50"
               >
                 确认重置

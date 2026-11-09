@@ -7,6 +7,7 @@ import * as schema from "@db/schema";
 import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
+import { issueAccessToken, verifyAccessToken } from "../../api/services/authToken";
 import { hashPassword } from "../../api/services/passwords";
 
 // No mocked context, account service, JWT, database, or business API.
@@ -39,6 +40,35 @@ afterEach(()=>sqlite.exec("ROLLBACK TO auth_http; RELEASE auth_http"));
 afterAll(()=>sqlite.close());
 
 describe("real HTTP identity and token lifecycle",()=>{
+  it("restricts a fresh default-password session while an existing session can finish work", async () => {
+    const user = addUser("试用管理员", "admin");
+    const other = addUser("另一成员");
+    const otherToken = await login(other.username);
+    db.update(schema.users).set({ passwordHash: hashPassword("1234") }).where(eq(schema.users.id, user.id)).run();
+    const old = await issueAccessToken(user.id, user.tokenVersion);
+    const limited = await api().auth.login.mutate({ username: user.username, password: "1234" });
+    expect(limited.user.passwordChangeOnly).toBe(true);
+    expect(await verifyAccessToken(limited.token)).toBeNull();
+    expect(await verifyAccessToken(limited.token.slice(4))).toBeNull();
+    expect(await api(old).userAdmin.pendingCount.query()).toBeDefined();
+    await expect(api(limited.token).userAdmin.pendingCount.query()).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await expect(api(limited.token).customer.list.query()).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    for (const [method, url] of [["GET", "/api/project-files/1/download"], ["POST", "/api/project-files/upload"]]) {
+      expect((await app.request(url, { method, headers: { Authorization: `Bearer ${limited.token}` } })).status).toBe(401);
+    }
+    const newPassword = " 一个可以包含空格和汉字的较长测试口令 ";
+    const change = (oldPassword: string, next: string) => api(limited.token).auth.changePassword.mutate({ oldPassword, newPassword: next });
+    await expect(change("输错了", newPassword)).rejects.toThrow("原密码错误");
+    await expect(change("1234", "password123456789")).rejects.toThrow("太容易猜到");
+    await change("1234", newPassword);
+    await expect(api(old).auth.me.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    await expect(api(limited.token).auth.me.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    await expect(api().auth.login.mutate({ username: user.username, password: "1234" })).rejects.toThrow();
+    const fresh = await api().auth.login.mutate({ username: user.username, password: newPassword });
+    expect(fresh.user.passwordChangeOnly).toBe(false);
+    await expect(api(fresh.token).auth.changePassword.mutate({oldPassword: newPassword, newPassword})).rejects.toThrow("新密码不能与原密码相同");
+    expect((await api(otherToken).auth.me.query()).user.id).toBe(other.id);
+  });
   it.each(["林", "林".repeat(51)])("rejects out-of-range registration names", async username => {
     await expect(api().auth.register.mutate({ username, password }))
       .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
@@ -111,6 +141,7 @@ describe("real HTTP identity and token lifecycle",()=>{
     await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"reset-fixture-password"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
     const changed=await api().auth.login.mutate({username:"member",password:"reset-fixture-password"});
+    expect(changed.user.passwordChangeOnly).toBe(true);
     await api(changed.token).auth.changePassword.mutate({oldPassword:"reset-fixture-password",newPassword:"changed-fixture-password"});
     await expect(api(changed.token).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
   });

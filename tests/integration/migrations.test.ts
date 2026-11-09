@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -45,6 +45,21 @@ async function legacyFixture(filename: string) {
     `);
   } finally { db.close(); }
 }
+
+it("adds the password flag twice without invalidating existing users or clearing a later reset", async () => {
+  const filename = path.join(root, "account.sqlite");
+  await legacyFixture(filename);
+  const db = new Database(filename);
+  try {
+    db.exec("ALTER TABLE users DROP COLUMN must_change_password");
+    command("migrate-password-change", filename);
+    expect(db.prepare("SELECT must_change_password,token_version FROM users WHERE id=1").get())
+      .toEqual({ must_change_password: 0, token_version: 0 });
+    db.exec("UPDATE users SET must_change_password=1 WHERE id=1");
+    command("migrate-password-change", filename);
+    expect(db.prepare("SELECT must_change_password FROM users WHERE id=1").pluck().get()).toBe(1);
+  } finally { db.close(); }
+});
 
 function snapshot(filename: string, tables?: string[]) {
   const db=new Database(filename,{readonly:true,fileMustExist:true});
