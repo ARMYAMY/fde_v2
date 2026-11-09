@@ -49,6 +49,20 @@ db.insert(schema.projects).values({id:3,code:"BROWSER-003",name:"AI故障人工�
 db.insert(schema.projectMembers).values({projectId:3,userId:2,role:"owner",createdBy:1}).run();
 db.insert(schema.projectSummaries).values({projectId:3,memoryRevision:0,status:"done",model:"fixture-no-model-call",promptVersion:"fixture",summaryJson:{objective:"已有人工确认摘要",currentProgress:["历史成果仍可查看"],confirmedRequirements:[],confirmedDecisions:[],currentTasks:[],risksAndBlockers:[],stakeholders:[],nextActions:[]}}).run();
 
+// Isolate this review queue from the edit-and-confirm and handoff fixtures.
+db.insert(schema.projects).values({id:4,code:"BROWSER-004",name:"虚构进展项目",customerGroupId:1,ownerUserId:2}).run();
+db.insert(schema.projectMembers).values({projectId:4,userId:2,role:"owner",createdBy:2}).run();
+const reviewSource = db.insert(schema.sourceDocuments).values({projectId:4,customerGroupId:1,sourceType:"file",title:"虚构进展.xlsx",occurredAt:new Date(),createdBy:2}).returning().get();
+db.insert(schema.sourceDocumentExtractions).values({sourceDocumentId:reviewSource.id,status:"ready",parserType:"spreadsheet",parserVersion:"fixture",contentText:quote}).run();
+const progressRun = db.insert(schema.projectAiRuns).values({projectId:4,sourceScopeJson:[reviewSource.id],model:"fixture",promptVersion:"fixture",inputHash:"fixture-progress",status:"done",createdBy:2}).returning().get();
+for (const [title,evidenceQuote] of [["旧日期的进展",quote],["缺少来源的进展","原文没有这一句"]]) {
+  const row = {type:"progress_update" as const,version:1 as const,title,completedItems:"已核对",inProgressItems:null,blockers:null,nextSteps:null,
+    occurredAt:"2020-01-01T00:00:00Z",sourceDocumentId:reviewSource.id,evidenceQuote,evidenceLocator:{kind:"spreadsheet" as const,sheet:"进展",range:"A1:A1",start:0,end:quote.length}};
+  db.insert(schema.projectAiCandidates).values({projectId:4,aiRunId:progressRun.id,candidateType:row.type,payloadJson:row,sourceDocumentId:reviewSource.id,
+    evidenceQuote,evidenceLocatorJson:row.evidenceLocator,dedupeKey:candidateDedupeKey(4,row)}).run();
+}
+for (let i=1;i<=4;i++) db.insert(schema.projectProgressUpdates).values({projectId:4,title:`最近进展${i}`,occurredAt:new Date(),createdBy:2}).run();
+
 const publicRoot=path.resolve("/scratch/browser-public");
 if(!fs.existsSync(path.join(publicRoot,"index.html")) || fs.existsSync(path.join(publicRoot,"prototype.html")))throw Error("Browser tests require a real frontend build without the prototype entry");
 const app=createApp();

@@ -98,6 +98,7 @@ function Timeline({
   projectVersion,
   canEdit,
   timelineDigestEnabled,
+  focusId,
   onChanged,
 }: Props) {
   const navigate = useNavigate();
@@ -145,6 +146,23 @@ function Timeline({
     { projectId },
     { retry: false }
   );
+  const focusedProgress = focusId
+    ? progressUpdates.data?.find(item => item.id === focusId)
+    : undefined;
+  const latest = progressUpdates.data?.slice(0, 4) ?? [];
+  const visibleUpdates = focusedProgress
+    ? [focusedProgress, ...latest.filter(item => item.id !== focusId)].slice(
+        0,
+        4
+      )
+    : latest;
+  useEffect(() => {
+    if (focusedProgress)
+      document
+        .getElementById(`progress-${focusedProgress.id}`)
+        ?.scrollIntoView({ block: "center" });
+  }, [focusedProgress?.id]);
+
   const createProgress = trpc.projectMemory.createProgressUpdate.useMutation({
     onSuccess: async () => {
       setProgressEditorOpen(false);
@@ -247,8 +265,14 @@ function Timeline({
       />
       {(progressUpdates.data?.length ?? 0) > 0 && (
         <div className="grid gap-3 lg:grid-cols-2">
-          {progressUpdates.data?.slice(0, 4).map(item => (
-            <Card key={item.id}>
+          {visibleUpdates.map(item => (
+            <Card
+              key={item.id}
+              id={`progress-${item.id}`}
+              className={
+                item.id === focusId ? "ring-2 ring-blue-400" : undefined
+              }
+            >
               <CardContent className="p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-medium text-slate-900">{item.title}</h3>
@@ -1141,7 +1165,11 @@ function Sources({
                 {organizeRunId && (
                   <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800 lg:col-span-2">
                     {organizeStatus.data?.run.status === "done"
-                      ? reviewHandoff(canManage, ownerLabel, organizeStatus.data.pendingCount)
+                      ? reviewHandoff(
+                          canManage,
+                          ownerLabel,
+                          organizeStatus.data.pendingCount
+                        )
                       : organizeStatus.data?.run.status === "waiting_review"
                         ? "部分OCR结果需要确认，确认解析后系统会自动继续。"
                         : organizeStatus.data?.run.status === "failed"
@@ -1284,7 +1312,10 @@ function Sources({
                     canEdit &&
                     flags.data?.projectAiOrganizerAvailable && (
                       <p className="text-xs text-violet-600">
-                        批量上传后将自动整理。{canManage ? "请到「AI整理」核对建议并确认。" : `你可以在「AI整理」查看建议，由${ownerLabel}或管理员审核。`}
+                        批量上传后将自动整理。
+                        {canManage
+                          ? "请到「AI整理」核对建议并确认。"
+                          : `你可以在「AI整理」查看建议，由${ownerLabel}或管理员审核。`}
                       </p>
                     )}
                   {(organize.error || organizeStatus.error) && (

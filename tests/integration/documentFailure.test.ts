@@ -20,7 +20,7 @@ vi.mock("../../api/lib/env",async importOriginal=>{
 });
 import {getDb,getSqliteClient} from "../../api/queries/connection";
 import {appRouter} from "../../api/router";
-import {handleDocumentParseJob,handleProjectOrganizeJob,PARSER_VERSION} from "../../api/services/projectMemoryAi";
+import {handleDocumentParseJob,handleProjectOrganizeJob,candidateDedupeKey,PARSER_VERSION} from "../../api/services/projectMemoryAi";
 import * as parser from "../../api/services/documentParserProcess";
 import * as llm from "../../api/lib/llm";
 import {enqueueBackgroundJob} from "../../api/services/backgroundJobs";
@@ -88,20 +88,41 @@ describe("persistent invalid-document handling",()=>{
     vi.stubEnv("PROJECT_DOCUMENT_PARSER_PATH", await buildParserWorker(directory));
     try {
       const candidate = (quote: string) => ({ type: "requirement", version: 1, title: quote, sourceDocumentId: item.id,
-        evidenceQuote: quote, evidenceLocator: { kind: "text", start: 0, end: 1 }, priority: "high" });
+        evidenceQuote: quote, evidenceLocator: { kind: "text", start: 0, end: 1 }, priority: "high", customerStatement: quote, businessValue: null });
+      const progress = { type: "progress_update" as const, version: 1 as const, sourceDocumentId: item.id,
+        evidenceQuote: "客户要求保留编号", evidenceLocator: { kind: "text" as const, start: 0, end: 1 },
+        title: "虚构工作簿进展", completedItems: "已核对编号", inProgressItems: null,
+        blockers: null, nextSteps: null, occurredAt: "2026-09-17T00:00:00Z" };
       const model = vi.spyOn(llm, "chatJson").mockResolvedValue({ candidates: [
-        candidate("客户要求保留编号"), candidate("重复文字"),
+        candidate("客户要求保留编号"), candidate("重复文字"), progress,
       ] });
       await processJobBatch({ project_organize: job => handleProjectOrganizeJob(job.payloadJson, async () => true) });
       expect(model).toHaveBeenCalledTimes(1);
-      expect(await f.api.projectMemory.aiRunStatus({ aiRunId: initial.id })).toMatchObject({ run: { status: "done" }, pendingCount: 1 });
+      expect(await f.api.projectMemory.aiRunStatus({ aiRunId: initial.id })).toMatchObject({ run: { status: "done" }, pendingCount: 2 });
       const versions = db.select().from(schema.sourceDocumentExtractions).where(eq(schema.sourceDocumentExtractions.sourceDocumentId, item.id)).all();
       expect(versions.map(v => v.status)).toEqual(["failed", "ready"]);
-      expect(db.select().from(schema.projectAiCandidates).all()).toEqual([expect.objectContaining({
-        evidenceQuote: "客户要求保留编号", evidenceLocatorJson: expect.objectContaining({ kind: "spreadsheet", sheet: "范围", range: "A2:A2" }),
-      })]);
+      const stored = db.select().from(schema.projectAiCandidates).all();
+      expect(stored).toHaveLength(2);
+      for (const row of stored) {
+        expect(row.evidenceLocatorJson).toMatchObject({kind: "spreadsheet", sheet: "范围", range: "A2:A2",
+          start: expect.any(Number), end: expect.any(Number)});
+        await f.api.projectMemory.acceptAiCandidate({candidateId: row.id, expectedVersion: row.version});
+      }
+      const progressRow = stored.find(row => row.candidateType === "progress_update")!;
+      await expect(f.api.projectMemory.acceptAiCandidate({candidateId: progressRow.id, expectedVersion: progressRow.version}))
+        .rejects.toMatchObject({code: "CONFLICT"});
+      expect(db.select().from(schema.projectProgressUpdates).all()).toHaveLength(1);
+      expect(db.select().from(schema.requirements).get()?.title).toBe("客户要求保留编号");
+      // An earlier worker persisted only the sheet and range. Confirm that original row and key.
+      const locator = {kind: "spreadsheet" as const, sheet: "范围", range: "A2:A2"};
+      const legacyPayload = {...progress, title: "旧格式进展", evidenceLocator: locator};
+      const old = db.insert(schema.projectAiCandidates).values({projectId: f.project.id, aiRunId: initial.id,
+        candidateType: "progress_update", sourceDocumentId: item.id, evidenceQuote: progress.evidenceQuote,
+        evidenceLocatorJson: locator, payloadJson: legacyPayload, dedupeKey: candidateDedupeKey(f.project.id, legacyPayload)}).returning().get();
+      await f.api.projectMemory.acceptAiCandidate({candidateId: old.id, expectedVersion: old.version});
+      expect(db.select().from(schema.projectProgressUpdates).all().map(row => row.title).sort())
+        .toEqual([progress.title, legacyPayload.title].sort());
       expect(db.select().from(schema.sourceDocuments).where(eq(schema.sourceDocuments.fileSha256, item.fileSha256)).all()).toHaveLength(1);
-      db.update(schema.projectAiCandidates).set({ status: "accepted" }).where(eq(schema.projectAiCandidates.aiRunId, initial.id)).run();
       expect((await f.api.projectMemory.aiRunStatus({ aiRunId: initial.id })).pendingCount).toBe(0);
     } finally { vi.unstubAllEnvs(); }
   }, 30_000);

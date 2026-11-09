@@ -10,7 +10,7 @@ async function login(page:Page,username="fixture-owner") {
 }
 async function project(page:Page,tab="overview",id=1) {
   await page.goto(`/#/projects/${id}?tab=${tab}`);
-  const name=id===1?"远程测试项目":id===2?"AI审核测试项目":"AI故障人工维护项目";
+  const name=id===1?"远程测试项目":id===2?"AI审核测试项目":id===4?"虚构进展项目":"AI故障人工维护项目";
   await expect(page.getByRole("heading",{name,exact:true})).toBeVisible();
 }
 test.beforeEach(async({page})=>{
@@ -220,6 +220,22 @@ test("AI review edits the title and writes only after owner confirmation into th
   await expect(row).toContainText("已确认");
   await row.getByRole("button",{name:"编辑需求",exact:true}).click();
   await expect(page.getByRole("dialog").getByLabel("需求名称",{exact:true})).toHaveValue("人工修改后的AI需求");
+});
+
+test("single progress review reports evidence failure on the card and opens the exact older record",async({page})=>{
+  await login(page);
+  await project(page,"timeline",4);
+  await expect(page.getByRole("heading",{name:"最近进展4"})).toBeVisible();
+  await project(page,"ai-inbox",4);
+  const bad=page.getByTestId("ai-suggestion-card").filter({hasText:"缺少来源的进展"});
+  await bad.getByRole("button",{name:"确认并写入项目进展",exact:true}).click();
+  await expect(bad.getByRole("alert")).toContainText("定位原文证据");
+  const good=page.getByTestId("ai-suggestion-card").filter({hasText:"旧日期的进展"});
+  await good.getByRole("button",{name:"确认并写入项目进展",exact:true}).click();
+  await expect(page.getByRole("status")).toContainText("已写入项目进展");
+  await page.getByRole("button",{name:"立即查看",exact:true}).click();
+  await expect(page).toHaveURL(/tab=timeline&type=progress&id=\d+/);
+  await expect(page.locator('[id^="progress-"]').first().getByRole("heading",{name:"旧日期的进展",exact:true})).toBeInViewport();
 });
 
 test("decision title and alternative options remain editable in the same drawer",async({page})=>{

@@ -663,6 +663,7 @@ export default function ProjectOverview() {
               canEdit={abilities.canEdit}
               canManage={abilities.canManage}
               mode="timeline"
+              focusId={focusType === "progress" ? focusId : null}
               timelineDigestEnabled={featureFlags.data?.projectTimelineDigest}
               onChanged={refresh}
             />
