@@ -7,6 +7,7 @@ interface User {
   username: string;
   displayName: string | null;
   role: string;
+  passwordChangeOnly?: boolean;
 }
 
 const TOKEN_KEY = 'ai_fde_token';
@@ -64,7 +65,7 @@ export function useAuth() {
   const login = useCallback(
     async (username: string, password: string) => {
       setError('');
-      await loginMutation.mutateAsync({ username, password });
+      return await loginMutation.mutateAsync({ username, password });
     },
     [loginMutation]
   );

@@ -135,6 +135,7 @@ export function resetAccountPassword(actor: AccountActor, targetId: number, newP
     const result = tx
       .update(users)
       .set({
+        mustChangePassword: true,
         passwordHash: hashPassword(newPassword),
         tokenVersion: sql`${users.tokenVersion} + 1`,
       })
@@ -162,9 +163,11 @@ export function changeOwnPassword(userId: number, oldPassword: string, newPasswo
     const target = getTargetOrThrow(tx, userId);
     const check = verifyPassword(oldPassword, target.passwordHash);
     if (!check.ok) throw new TRPCError({ code: "BAD_REQUEST", message: "原密码错误" });
+    if (oldPassword === newPassword) throw new TRPCError({ code: "BAD_REQUEST", message: "新密码不能与原密码相同" });
     const result = tx
       .update(users)
       .set({
+        mustChangePassword: false,
         passwordHash: hashPassword(newPassword),
         tokenVersion: sql`${users.tokenVersion} + 1`,
       })

@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { createRouter, publicQuery, protectedQuery } from "../middleware";
+import { createRouter, publicQuery, accountQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { users, loginLogs } from "@db/schema";
-import { eq } from "drizzle-orm";
+import { newPasswordSchema } from "../services/newPassword";
+import { and, eq } from "drizzle-orm";
 import { issueAccessToken } from "../services/authToken";
 import { changeOwnPassword } from "../services/accountLifecycle";
 import { hashPassword, verifyPassword } from "../services/passwords";
@@ -21,7 +22,7 @@ export const authRouter = createRouter({
     .input(
       z.object({
         username: z.string().min(2, "用户名至少需要2个字符").max(50, "用户名最多为50个字符"),
-        password: z.string().min(4).max(100),
+        password: newPasswordSchema,
         displayName: z.string().optional(),
       })
     )
@@ -92,7 +93,7 @@ export const authRouter = createRouter({
         await db
           .update(users)
           .set({ passwordHash: hashPassword(input.password) })
-          .where(eq(users.id, u.id));
+          .where(and(eq(users.id, u.id), eq(users.passwordHash, u.passwordHash)));
       }
 
       await db.insert(loginLogs).values({
@@ -102,7 +103,8 @@ export const authRouter = createRouter({
         success: 1,
       });
 
-      const token = await issueAccessToken(u.id, u.tokenVersion);
+      const passwordChangeOnly = u.mustChangePassword || input.password === "1234";
+      const token = await issueAccessToken(u.id, u.tokenVersion, passwordChangeOnly);
       return {
         token,
         user: {
@@ -110,16 +112,17 @@ export const authRouter = createRouter({
           username: u.username,
           displayName: u.displayName,
           role: u.role,
+          passwordChangeOnly,
         },
       };
     }),
 
   // ── 当前登录用户信息 ──
-  me: protectedQuery.query(({ ctx }) => ({ user: ctx.user })),
+  me: accountQuery.query(({ ctx }) => ({ user: ctx.user })),
 
   // ── 修改自己的密码（改完全部旧 token 失效）──
-  changePassword: protectedQuery
-    .input(z.object({ oldPassword: z.string(), newPassword: z.string().min(4).max(100) }))
+  changePassword: accountQuery
+    .input(z.object({ oldPassword: z.string(), newPassword: newPasswordSchema }))
     .mutation(async ({ input, ctx }) => {
       return changeOwnPassword(ctx.user.id, input.oldPassword, input.newPassword);
     }),
