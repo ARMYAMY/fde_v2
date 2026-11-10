@@ -8,6 +8,7 @@ docker cp fde-checks:/vm-fixture/. "$vm/payload/"
 docker cp -L fde-checks:/usr/local/bin/node "$vm/payload/node"
 docker cp fde-checks:/usr/local/bin/caddy "$vm/payload/caddy"
 cp tests/systemd-guest.py "$vm/payload/"
+if [ "${FDE_VM_ROLLBACK_ONLY:-0}" = 1 ]; then touch "$vm/payload/rollback-only"; fi
 sudo apt-get -qq update
 sudo apt-get -qq install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage ovmf
 cd "$vm"
@@ -40,4 +41,7 @@ boot first.log
 grep -a '^FDE_VM_SETUP_OK' first.log || { tail -80 first.log; exit 1; }
 boot second.log
 cat second.log.test
-grep -aq '^FDE_VM_PASS' second.log.test || { tail -100 second.log; exit 1; }
+grep -aq '^FDE_ROLLBACK_READY' second.log.test || { tail -100 second.log; exit 1; }
+boot third.log
+cat third.log.test
+grep -aq '^FDE_ROLLBACK_BOOT_PASS' third.log.test || { tail -100 third.log; exit 1; }

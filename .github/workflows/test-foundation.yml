@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      rollback_only:
+        description: Run only the HTTPS rollback rehearsal with synthetic data
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,6 +21,9 @@ concurrency:
 
 jobs:
   foundation:
+    name: ${{ inputs.rollback_only && 'HTTPS rollback rehearsal' || 'foundation' }}
+    env:
+      FDE_VM_ROLLBACK_ONLY: ${{ inputs.rollback_only && '1' || '0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -63,7 +71,7 @@ jobs:
             --ulimit nofile=2048:2048 --ulimit fsize=134217728:134217728 \
             --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
             --mount "type=bind,src=${source_dir},dst=/source,readonly" \
-            --volume /vm-fixture \
+            --env FDE_VM_ROLLBACK_ONLY --volume /vm-fixture \
             --mount "type=bind,src=${rollback_dir},dst=/rollback-src,readonly" \
             --tmpfs /release-output:rw,nosuid,nodev,size=96m,mode=1777 \
             --env FDE_RELEASE_COMMIT="$GITHUB_SHA" --env FDE_SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')" \
@@ -74,10 +82,10 @@ jobs:
       - name: Rehearse two independent systemd services in an offline disposable VM
         run: bash scripts/ci/https-systemd-vm.sh
       - name: Collect bounded synthetic reports after container exit
-        if: always()
+        if: always() && !inputs.rollback_only
         run: python3 scripts/ci/collect-reports.py
       - name: Retain test reports
-        if: always()
+        if: always() && !inputs.rollback_only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: isolated-test-reports
@@ -85,7 +93,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Build an exact-commit production release after checks
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only
         shell: bash
         run: |
           set -euo pipefail
@@ -112,7 +120,7 @@ jobs:
                 node scripts/ci/build-release.mjs
             '
       - name: Retain verified production release
-        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: production-release-${{ github.sha }}

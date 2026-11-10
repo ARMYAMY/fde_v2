@@ -70,6 +70,8 @@ python3 check.py live --app-pid "$FDE_BACKEND_PID" --gateway-pid "$FDE_GATEWAY_P
 4. 将包中三个 `.service` 和一个 `.timer` 文件安装到 `/etc/systemd/system/`，执行 systemd-analyze verify 验证这四个文件，再执行 systemctl daemon-reload。新服务的启动、启用顺序见上节。健康检查计时器随 FDE 后端启动；连续两次内部检查失败且进程身份未变时，只请求 systemd 恢复仍在运行的后端。Caddy 单独恢复，公网失败不会触发后端重启。可用 systemctl show 分别读取两项服务的 MainPID，配合 check.py 核验监听归属。
 5. 回退时先将 gateway.env 持久化为 maintenance 并重载、检查；只停止 `fde-https-backend.service`，把 backend.env 内 FDE_BOOT_ENTRY 切到准备好的旧版回环恢复入口，并恢复对应解析器路径，再启动同一个后端服务。保留数据库和网关维护状态。回退期间保持旧 HTTP 守护已禁用，避免开机再次争用 18890。
 
+回退期间，公网维护页只拦住网页和接口访问。旧版后端启动后仍有里程碑定时检查，可更新逾期状态并写入提醒。回退和再次开机后都要留意这些写入；若维护期间要求业务数据完全静止，应先保持后端停止。拜访分析和项目工作队列另受各自的功能开关控制。
+
 ## 公网验收和酒店端口保护
 
 切换前，由能读取监听进程信息的运维账号在服务器记录一次 `python3 hotel-ports.py > hotel-before.json`。把记录放在本次新建的备份目录。脚本要求酒店的 443、18898、18899 全部在监听，并记录地址、套接字、进程 PID 和启动时间。切换后及任何回退后都运行 `python3 hotel-ports.py --compare hotel-before.json`。另请酒店负责人提供各端口原有的只读业务检查地址或方式，切换前后各查一次可用性。任一项异常，暂停 FDE 切换并联系负责人。全程保留酒店网关、进程、防火墙和证书配置。
