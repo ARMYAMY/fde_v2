@@ -145,19 +145,37 @@ def verify():
             until(lambda: pid(unit) not in (0, old) and check("live"))
             assert pid(other) == steady and hashlib.sha256(ca.read_bytes()).digest() == fingerprint
             print("FDE_VM_CHECK independent automatic recovery", unit)
-        for unit, other, port in [(GW, APP, 18890), (APP, GW, 18990)]:
+        for unit, other, port, kind in [(GW, APP, 18890, socket.SOCK_STREAM),
+                                        (APP, GW, 18990, socket.SOCK_STREAM),
+                                        (GW, APP, 18890, socket.SOCK_DGRAM)]:
             steady = pid(other)
             ctl("stop", unit)
-            with socket.socket() as owner:
+            with socket.socket(type=kind) as owner:
                 owner.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                owner.bind(("127.0.0.1", port))
-                owner.listen()
-                ctl("start", unit)
+                owner.bind(("127.0.0.2", port))
+                if kind == socket.SOCK_STREAM:
+                    owner.listen()
+                owner.settimeout(2)
+                subprocess.run(["systemctl", "start", unit], capture_output=True)
                 until(lambda: ctl("show", "-p", "SubState", "--value", unit) == "auto-restart")
-                assert owner.getsockname()[1] == port and pid(other) == steady
+                if kind == socket.SOCK_STREAM:
+                    with socket.create_connection(owner.getsockname(), timeout=2):
+                        peer, _ = owner.accept()
+                        peer.close()
+                else:
+                    with socket.socket(type=kind) as client:
+                        client.sendto(b"hotel-fixture", owner.getsockname())
+                        assert owner.recv(32) == b"hotel-fixture"
+                assert pid(other) == steady
             until(lambda: check("live"))
             assert pid(other) == steady
-            print("FDE_VM_CHECK foreign listener preserved and service recovered after release", port)
+            print("FDE_VM_CHECK foreign listener preserved and service recovered after release", port, kind.name)
+        old, steady = pid(APP), pid(GW)
+        ctl("kill", "--kill-who=main", "--signal=SIGSTOP", APP)
+        ctl("start", "--no-block", "fde-https-backend-health.service")
+        until(lambda: pid(APP) not in (0, old) and check("live"), timeout=85)
+        assert pid(GW) == steady
+        print("FDE_VM_CHECK internal health check recovered a stalled backend without restarting Caddy")
         env = CONF / "gateway.env"
         env.write_text(env.read_text().replace("=live", "=maintenance"))
         ctl("reload", GW)

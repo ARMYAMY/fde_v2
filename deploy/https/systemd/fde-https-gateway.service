@@ -14,6 +14,7 @@ StateDirectoryMode=0700
 UMask=0077
 Environment=XDG_DATA_HOME=/var/lib/fde-caddy XDG_CONFIG_HOME=/var/lib/fde-caddy/config
 EnvironmentFile=/etc/fde-https/gateway.env
+ExecStartPre=/usr/bin/python3 /etc/fde-https/check.py free-gateway
 ExecStart=/usr/bin/env FDE_HTTPS_PORT=18890 FDE_APP_PORT=18990 FDE_ADMIN_SOCKET=/run/fde-caddy/admin.sock /usr/local/bin/caddy run --config /etc/fde-https/Caddyfile
 ExecReload=/usr/bin/env FDE_HTTPS_PORT=18890 FDE_APP_PORT=18990 FDE_ADMIN_SOCKET=/run/fde-caddy/admin.sock /usr/local/bin/caddy reload --force --config /etc/fde-https/Caddyfile --address unix//run/fde-caddy/admin.sock
 Restart=always
