@@ -11,6 +11,7 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
 ENV PLAYWRIGHT_BROWSERS_PATH=/browsers
 RUN pnpm exec playwright install --with-deps chromium
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2
 
 # Runtime source is mounted read-only, not embedded with credentials or data.
 WORKDIR /scratch

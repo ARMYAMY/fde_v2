@@ -34,7 +34,7 @@ if (fs.existsSync(path.join(output, "public/prototype.html"))) throw new Error("
 // Only ship the reviewed gateway files, never a local CA, key or environment file.
 const gatewayDir = path.join(output, "https");
 fs.mkdirSync(gatewayDir);
-for (const name of ["Caddyfile", "tls-internal.caddy", "tls-provided.caddy", "check.py", "README.md"]) {
+for (const name of ["Caddyfile", "tls-internal.caddy", "tls-provided.caddy", "check.py", "hotel-ports.py", "README.md"]) {
   fs.copyFileSync(path.join("deploy/https", name), path.join(gatewayDir, name));
 }
 // The installed pre-HTTPS version cannot bind to loopback. Keep a recovery entry

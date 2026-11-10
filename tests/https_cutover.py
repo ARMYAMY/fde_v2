@@ -32,7 +32,7 @@ with tarfile.open(archive) as tar:
     tar.extractall(app)
 gateway = app / "https"
 manifest = json.loads((app / "release-manifest.json").read_text())
-assets = ["Caddyfile", "tls-internal.caddy", "tls-provided.caddy", "README.md", "check.py", "recovery-8621c85/boot.js"]
+assets = ["Caddyfile", "tls-internal.caddy", "tls-provided.caddy", "README.md", "check.py", "hotel-ports.py", "recovery-8621c85/boot.js"]
 for asset in assets:
     assert hashlib.sha256((gateway / asset).read_bytes()).hexdigest() == manifest["files"]["https/" + asset]
 print("PASS shipped gateway configuration, health checks and recovery bundle", flush=True)
@@ -111,7 +111,7 @@ class Sentinel(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-sentinels = [http.server.ThreadingHTTPServer(("127.0.0.1", port), Sentinel) for port in (18891, 18895, 18896)]
+sentinels = [http.server.ThreadingHTTPServer(("127.0.0.1", port), Sentinel) for port in (443, 18891, 18895, 18896, 18898, 18899)]
 failures = []
 done = threading.Event()
 def monitor():
@@ -129,6 +129,10 @@ for s in sentinels:
 observer = threading.Thread(target=monitor)
 observer.start()
 try:
+    hotel = ["python3", str(gateway / "hotel-ports.py")]
+    baseline = root / "hotel-before.json"
+    baseline.write_bytes(subprocess.check_output(hotel))
+    public = ["python3", str(gateway / "check.py"), "public", "--manifest", str(app / "release-manifest.json")]
     previous = start(["node", str(old)], PORT="18890")
     for _ in range(50):
         if previous.poll() is not None:
@@ -146,16 +150,20 @@ try:
     gate("maintenance", proxy=proxy)
     assert admin.is_socket() and admin.stat().st_mode & 0o777 == 0o600
     assert admin.parent.stat().st_mode & 0o077 == 0
-    # Include wildcard and IPv6 listeners: only the three fixtures and HTTPS may be listening.
+    # Include wildcard and IPv6 listeners: only the fixtures and HTTPS may be listening.
     ports = {int(row.split()[1].split(":")[1], 16)
              for table in ("tcp", "tcp6") if Path("/proc/net", table).exists()
              for row in Path("/proc/net", table).read_text().splitlines()[1:] if row.split()[3] == "0A"}
-    assert ports == {18890, 18891, 18895, 18896}, ports
+    assert ports == {18890, *(s.server_port for s in sentinels)}, ports
     run(["node", str(app / "migrate-password-change.js")])
     backend = start(["node", str(app / "boot.js")], PORT="18990")
     gate("backend", backend)
+    assert subprocess.run(public, env=env, stderr=subprocess.DEVNULL).returncode != 0
     reload("live")
     gate("live", backend, proxy)
+    run(public)
+    assert subprocess.run(public, env={**env, "FDE_CA_FILE":""}, stderr=subprocess.DEVNULL).returncode != 0
+    run(hotel + ["--compare", str(baseline)])
     public_check = ["python3", str(gateway / "check.py"), "live", "--app-pid", str(backend.pid),
                     "--gateway-pid", str(proxy.pid)]
     assert subprocess.run(public_check, env={**env, "FDE_CA_FILE":""}, stderr=subprocess.DEVNULL).returncode != 0
@@ -193,6 +201,7 @@ try:
         raise AssertionError("Recovery exposed old login to the public")
     except HTTPError as exc:
         assert exc.code == 503
+    run(hotel + ["--compare", str(baseline)])
     print("PASS failed candidate, prior backend recovered on loopback, changed password retained, HTTPS maintenance", flush=True)
 finally:
     for proc in reversed(children):

@@ -1,5 +1,6 @@
 """Read-only Linux FDE cutover checks. Supply PIDs from the FDE service manager."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -33,10 +34,15 @@ def check_listener(pid, port, loopback):
         raise SystemExit(f"PID {pid} is not listening on port {port}")
 
 
-def probe(base, options, maintenance=False):
-    result = subprocess.check_output(["curl", "--silent", "--show-error", "--noproxy", "*",
-        "--max-time", "5", *options, "-w", "\\n%{http_code}", base + "/api/trpc/ping"])
+def fetch(url, options):
+    result = subprocess.check_output(["curl", "-q", "--silent", "--show-error", "--noproxy", "*",
+        "--max-time", "5", *options, "-w", "\\n%{http_code}", url])
     body, status = result.rsplit(b"\n", 1)
+    return body, status
+
+
+def probe(base, options, maintenance=False):
+    body, status = fetch(base + "/api/trpc/ping", options)
     if maintenance:
         ok = status == b"503" and body == b"FDE maintenance"
     else:
@@ -47,10 +53,24 @@ def probe(base, options, maintenance=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["backend", "live", "maintenance"])
+    parser.add_argument("mode", choices=["backend", "live", "maintenance", "public"])
     parser.add_argument("--app-pid", type=int)
     parser.add_argument("--gateway-pid", type=int)
+    parser.add_argument("--manifest", type=Path, help="expected release-manifest.json")
     args = parser.parse_args()
+    ca = os.environ.get("FDE_CA_FILE")
+    tls = ["--cacert", ca] if ca else []
+    if args.mode == "public":
+        if not args.manifest:
+            parser.error("public requires --manifest")
+        base = f"https://{os.environ['FDE_PUBLIC_IP']}:{os.environ['FDE_HTTPS_PORT']}"
+        expected = json.loads(args.manifest.read_text())["files"]["public/index.html"]
+        body, status = fetch(base + "/", tls)
+        if status != b"200" or hashlib.sha256(body).hexdigest() != expected:
+            raise SystemExit("Public homepage does not match the expected release")
+        probe(base, tls)
+        print("PASS HTTPS certificate, release homepage and application health")
+        return
     if args.mode != "maintenance":
         if not args.app_pid or args.app_pid < 1:
             parser.error("--app-pid must be the FDE backend PID")
@@ -64,8 +84,7 @@ def main():
         ip = os.environ["FDE_PUBLIC_IP"]
         check_listener(args.gateway_pid, port, False)
         options = ["--connect-to", f"{ip}:{port}:127.0.0.1:{port}"]
-        if os.environ.get("FDE_CA_FILE"):
-            options += ["--cacert", os.environ["FDE_CA_FILE"]]
+        options += tls
         probe(f"https://{ip}:{port}", options, args.mode == "maintenance")
 
 
