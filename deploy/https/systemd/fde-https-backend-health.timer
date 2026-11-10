@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the local FDE backend
+PartOf=fde-https-backend.service
+
+[Timer]
+OnActiveSec=60s
+OnUnitInactiveSec=30s
+AccuracySec=2s

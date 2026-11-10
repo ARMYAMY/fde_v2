@@ -37,6 +37,11 @@ fs.mkdirSync(gatewayDir);
 for (const name of ["Caddyfile", "tls-internal.caddy", "tls-provided.caddy", "check.py", "hotel-ports.py", "README.md"]) {
   fs.copyFileSync(path.join("deploy/https", name), path.join(gatewayDir, name));
 }
+const unitDir = path.join(gatewayDir, "systemd");
+fs.mkdirSync(unitDir);
+for (const name of ["fde-https-backend.service","fde-https-gateway.service","fde-https-backend-health.timer","fde-https-backend-health.service","backend-health.py"]) {
+  fs.copyFileSync(path.join("deploy/https/systemd", name), path.join(unitDir, name));
+}
 // The installed pre-HTTPS version cannot bind to loopback. Keep a recovery entry
 // for this first cut, built from the pinned old sources with only the bind address changed.
 const previous = "/rollback-src";

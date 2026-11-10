@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import ssl
 import subprocess
@@ -214,3 +215,9 @@ finally:
         s.server_close()
 assert not failures, failures
 print("PASS neighboring port responses remained available throughout switch and recovery", flush=True)
+# Only synthetic inputs leave this container, for a guest with no network adapter.
+fixture = Path("/vm-fixture")
+shutil.copyfile(archive, fixture / "release.tgz")
+shutil.copyfile(native, fixture / "better_sqlite3.node")
+with sqlite3.connect(db) as src, sqlite3.connect(fixture / "fixture.db") as dst:
+    src.backup(dst)

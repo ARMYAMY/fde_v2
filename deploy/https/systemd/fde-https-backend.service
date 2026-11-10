@@ -1,0 +1,21 @@
+[Unit]
+Description=FDE backend (HTTP on 127.0.0.1:18990)
+After=network.target
+RequiresMountsFor=/root/fde-app-dev
+Wants=fde-https-backend-health.timer
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/root/fde-app-dev
+EnvironmentFile=/etc/fde-https/backend.env
+ExecStartPre=/usr/bin/test -s ${DATABASE_PATH}
+ExecStartPre=/usr/bin/test -r ${FDE_BOOT_ENTRY}
+ExecStart=/usr/bin/env NODE_ENV=production PORT=18990 FDE_BIND_HOST=127.0.0.1 /usr/local/node20/bin/node ${FDE_BOOT_ENTRY}
+Restart=always
+RestartSec=10s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

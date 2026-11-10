@@ -2,7 +2,7 @@ name: Isolated test foundation
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, codex/https-ip-gateway]
   push:
     branches: [main]
   workflow_dispatch:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   foundation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout without persisted credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -63,6 +63,7 @@ jobs:
             --ulimit nofile=2048:2048 --ulimit fsize=134217728:134217728 \
             --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
             --mount "type=bind,src=${source_dir},dst=/source,readonly" \
+            --volume /vm-fixture \
             --mount "type=bind,src=${rollback_dir},dst=/rollback-src,readonly" \
             --tmpfs /release-output:rw,nosuid,nodev,size=96m,mode=1777 \
             --env FDE_RELEASE_COMMIT="$GITHUB_SHA" --env FDE_SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')" \
@@ -70,6 +71,8 @@ jobs:
             --workdir /scratch \
             fde-test-tools \
             timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh | tee "${RUNNER_TEMP}/fde-checks.log"
+      - name: Rehearse two independent systemd services in an offline disposable VM
+        run: bash scripts/ci/https-systemd-vm.sh
       - name: Collect bounded synthetic reports after container exit
         if: always()
         run: python3 scripts/ci/collect-reports.py
