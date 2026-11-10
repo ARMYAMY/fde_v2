@@ -68,7 +68,7 @@ def install():
     (UNITS / "fde-ci-hotel.service").write_text(
         f"[Unit]\nBefore={APP} {GW}\n[Service]\nType=notify\nExecStart=/usr/bin/python3 {dest} hotel\n[Install]\nWantedBy=multi-user.target\n")
     (UNITS / "fde-ci-check.service").write_text(
-        f"[Unit]\nAfter={APP} {GW} fde-ci-hotel.service\n[Service]\nExecStart=/usr/bin/python3 -u {dest} verify\nStandardOutput=tty\nStandardError=tty\nTTYPath=/dev/ttyS0\n[Install]\nWantedBy=multi-user.target\n")
+        f"[Unit]\nAfter={APP} {GW} fde-ci-hotel.service\n[Service]\nExecStart=/usr/bin/python3 -u {dest} verify\nStandardOutput=tty\nStandardError=tty\nTTYPath=/dev/ttyS1\n[Install]\nWantedBy=multi-user.target\n")
     run("systemd-analyze", "verify", *map(str, UNITS.glob("fde-https-*")))
     ctl("daemon-reload")
     ctl("enable", APP, GW, "fde-ci-hotel.service", "fde-ci-check.service")
@@ -127,12 +127,14 @@ def verify():
     observer = threading.Thread(target=observe_hotel)
     observer.start()
     try:
+        print("Checking both services after boot", flush=True)
         until(lambda: check("live"))
         assert all(ctl("is-enabled", s) == "enabled" for s in (APP, GW))
         assert ctl("is-active", "fde-https-backend-health.timer") == "active"
         print("FDE_VM_CHECK cold boot started both enabled services on their assigned ports")
         fingerprint = hashlib.sha256(ca.read_bytes()).digest()
         for unit, other in [(GW, APP), (APP, GW)]:
+            print("Checking recovery of", unit, flush=True)
             old, steady = pid(unit), pid(other)
             ctl("kill", "--kill-who=main", "--signal=SIGKILL", unit)
             assert pid(other) == steady
@@ -205,7 +207,8 @@ elif sys.argv[1] == "verify":
         print("FDE_VM_PASS")
     except BaseException:
         traceback.print_exc()
-        subprocess.run(["journalctl", "-b", "-u", APP, "-u", GW, "-u", "fde-ci-hotel.service", "-n", "50", "--no-pager"])
+        subprocess.run(["journalctl", "-b", "-u", APP, "-u", GW, "-u", "fde-ci-hotel.service",
+                        "-u", "fde-https-backend-health.service", "-n", "75", "--no-pager"])
         raise
     finally:
         ctl("poweroff", "--no-block")

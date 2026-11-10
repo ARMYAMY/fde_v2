@@ -21,7 +21,7 @@ cat >seed/user-data <<'EOF'
 runcmd:
   - [mkdir, -p, /mnt/fde-fixture]
   - [mount, -o, ro, /dev/disk/by-label/FDEPAYLOAD, /mnt/fde-fixture]
-  - [bash, -c, 'python3 /mnt/fde-fixture/systemd-guest.py install >/dev/ttyS0 2>&1 && echo FDE_VM_SETUP_OK >/dev/ttyS0; systemctl poweroff --no-block']
+  - [bash, -c, 'if ! test -e /var/lib/fde-ci-installed; then python3 /mnt/fde-fixture/systemd-guest.py install >/dev/ttyS0 2>&1 && touch /var/lib/fde-ci-installed && echo FDE_VM_SETUP_OK >/dev/ttyS0; systemctl poweroff --no-block; fi']
 EOF
 echo 'instance-id: fde-isolated-systemd' >seed/meta-data
 echo 'version: 2
@@ -31,13 +31,13 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
 boot() {
   local accel=tcg
   if [ -c /dev/kvm ] && sudo setfacl -m "u:$(id -un):rw" /dev/kvm; then accel=kvm:tcg; fi
-  timeout 420s qemu-system-x86_64 -machine "accel=$accel" -m 1500 -smp 2 -nic none -no-reboot -display none -serial stdio \
+  timeout 420s qemu-system-x86_64 -machine "accel=$accel" -m 1500 -smp 2 -nic none -no-reboot -display none -serial stdio -serial "file:$1.test" \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file=vars.fd -drive file=guest.img,if=virtio,format=qcow2 \
-    -drive file=seed.iso,media=cdrom,readonly=on -drive file=payload.iso,media=cdrom,readonly=on >"$1" 2>&1 || { tail -80 "$1"; return 1; }
+    -drive file=seed.iso,media=cdrom,readonly=on -drive file=payload.iso,media=cdrom,readonly=on >"$1" 2>&1 || { cat "$1.test"; tail -80 "$1"; return 1; }
 }
 boot first.log
 grep -a '^FDE_VM_SETUP_OK' first.log || { tail -80 first.log; exit 1; }
 boot second.log
-grep -a '^FDE_VM_PASS' second.log || { tail -100 second.log; exit 1; }
-grep -a '^FDE_VM_CHECK' second.log
+cat second.log.test
+grep -aq '^FDE_VM_PASS' second.log.test || { tail -100 second.log; exit 1; }
