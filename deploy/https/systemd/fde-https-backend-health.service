@@ -1,0 +1,7 @@
+[Unit]
+Description=Check the FDE backend process and its private HTTP endpoint
+
+[Service]
+Type=oneshot
+Environment=FDE_APP_PORT=18990
+ExecStart=/usr/bin/python3 /etc/fde-https/backend-health.py

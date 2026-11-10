@@ -19,9 +19,10 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin \
   npm_config_nodedir=/usr/local \
   npm rebuild better-sqlite3 --offline
 
-env -i PATH=/usr/local/bin:/usr/bin:/bin \
-  HOME=/scratch/home TMPDIR=/scratch/tmp \
-  node scripts/ci/run-foundation.mjs
+if [ "${FDE_VM_ROLLBACK_ONLY:-0}" != 1 ]; then
+  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+    node scripts/ci/run-foundation.mjs
+fi
 
 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
   FDE_RELEASE_COMMIT="$FDE_RELEASE_COMMIT" FDE_SOURCE_TREE="$FDE_SOURCE_TREE" node scripts/ci/build-release.mjs

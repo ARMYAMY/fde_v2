@@ -53,11 +53,19 @@ def probe(base, options, maintenance=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["backend", "live", "maintenance", "public"])
+    parser.add_argument("mode", choices=["backend", "live", "maintenance", "public", "free-backend", "free-gateway"])
     parser.add_argument("--app-pid", type=int)
     parser.add_argument("--gateway-pid", type=int)
     parser.add_argument("--manifest", type=Path, help="expected release-manifest.json")
     args = parser.parse_args()
+    if args.mode.startswith("free-"):
+        gateway = args.mode == "free-gateway"
+        port = 18890 if gateway else 18990
+        # Include IPv4/IPv6 on all addresses; Caddy may also use UDP for HTTP/3.
+        for flags in (["-ltn", "-aun"] if gateway else ["-ltn"]):
+            if subprocess.check_output(["ss", "-H", flags, f"sport = :{port}"]).strip():
+                raise SystemExit(f"Port {port} is in use; leaving its owner alone")
+        return
     ca = os.environ.get("FDE_CA_FILE")
     tls = ["--cacert", ca] if ca else []
     if args.mode == "public":
