@@ -1,4 +1,4 @@
-import { useState, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { ChevronRight, ExternalLink, Menu, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -34,6 +34,7 @@ export function WorkspaceFrame({
   brandSubtitle = '客户培训作战台',
 }: WorkspaceFrameProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEffect(() => setSidebarOpen(false), [activePath]);
   const isActive = (path: string) => activePath === path || (path !== '/' && activePath.startsWith(`${path}/`));
 
   return (

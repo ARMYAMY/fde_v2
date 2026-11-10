@@ -53,10 +53,10 @@ function App() {
       {/* Public pages */}
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<Login />} />
-      <Route path="/account" element={<AccountCenter />} />
 
       {/* App pages - with AppShell layout */}
       <Route element={<AppShell />}>
+        <Route path="/account" element={<AccountCenter />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/weekly-report" element={<WeeklyReport />} />
         <Route path="/my-tasks" element={<MyTasks />} />

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { LogIn, UserPlus } from 'lucide-react';
 import { passwordProblem, PASSWORD_HINT } from '@contracts/passwordPolicy';
@@ -14,6 +14,7 @@ export default function Login() {
   const { login, register, error, isLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const passwordInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -27,7 +28,7 @@ export default function Login() {
         navigate(session.user.passwordChangeOnly ? '/account' : '/customers', { replace: true });
       } else {
         const problem = passwordProblem(password);
-        if (problem) { setValidation(problem); return; }
+        if (problem) { setValidation(problem); passwordInput.current?.focus(); return; }
         await register(username.trim(), password, displayName.trim() || undefined);
         setRegisterDone(true);
       }
@@ -129,23 +130,28 @@ export default function Login() {
               )}
 
               <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1.5">密码</label>
+                <label htmlFor="login-password" className="block text-xs font-medium text-[#374151] mb-1.5">密码</label>
                 <input
                   type="password"
+                  id="login-password"
+                  ref={passwordInput}
+                  aria-invalid={mode === 'register' && !!validation}
+                  aria-describedby={mode === 'register' ? (validation ? 'register-hint register-error' : 'register-hint') : undefined}
                   autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   value={password}
-                  onChange={e => setPassword(e.target.value)}
+                  onChange={e => { setPassword(e.target.value); setValidation(''); }}
                   placeholder="输入密码"
                   className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
                   required
                 />
               </div>
 
-              {mode === 'register' && <p className="text-xs text-slate-600">{PASSWORD_HINT}</p>}
+              {mode === 'register' && <p id="register-hint" className="text-xs text-slate-600">{PASSWORD_HINT}</p>}
               {mode === 'login' && location.state?.passwordChanged && <p role="status" className="text-sm text-green-700">密码已修改，请用新密码重新登录。</p>}
-              {(error || validation) && (
+              {validation && <p role="alert" id="register-error" className="text-xs text-red-600">{validation}</p>}
+              {error && !validation && (
                 <div className="p-2.5 bg-red-50 rounded-lg border border-red-100">
-                  <p className="text-xs text-red-600">{validation || error}</p>
+                  <p className="text-xs text-red-600">{error}</p>
                 </div>
               )}
 
