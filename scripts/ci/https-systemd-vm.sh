@@ -28,10 +28,10 @@ echo 'version: 2
 ethernets: {}' >seed/network-config
 genisoimage -quiet -J -R -V cidata -o seed.iso seed
 cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
-accel=tcg
-if [ -c /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; accel=kvm; fi
 boot() {
-  timeout 420s qemu-system-x86_64 -accel "$accel" -m 1500 -smp 2 -nic none -no-reboot -display none -serial stdio \
+  local accel=tcg
+  if [ -c /dev/kvm ] && sudo setfacl -m "u:$(id -un):rw" /dev/kvm; then accel=kvm:tcg; fi
+  timeout 420s qemu-system-x86_64 -machine "accel=$accel" -m 1500 -smp 2 -nic none -no-reboot -display none -serial stdio \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file=vars.fd -drive file=guest.img,if=virtio,format=qcow2 \
     -drive file=seed.iso,media=cdrom,readonly=on -drive file=payload.iso,media=cdrom,readonly=on >"$1" 2>&1 || { tail -80 "$1"; return 1; }
