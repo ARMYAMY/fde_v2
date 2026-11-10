@@ -22,3 +22,8 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin \
 env -i PATH=/usr/local/bin:/usr/bin:/bin \
   HOME=/scratch/home TMPDIR=/scratch/tmp \
   node scripts/ci/run-foundation.mjs
+
+env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+  FDE_RELEASE_COMMIT="$FDE_RELEASE_COMMIT" FDE_SOURCE_TREE="$FDE_SOURCE_TREE" node scripts/ci/build-release.mjs
+env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+  python3 tests/https_cutover.py

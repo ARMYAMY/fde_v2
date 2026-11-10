@@ -13,7 +13,7 @@ if (env.isProduction) {
   serveStaticFiles(app);
 
   const port = parseInt(process.env.PORT || "3000");
-  serve({ fetch: app.fetch, port }, () => {
+  serve({ fetch: app.fetch, port, hostname: process.env.FDE_BIND_HOST || undefined }, () => {
     console.log(`Server running on http://localhost:${port}/`);
   });
 

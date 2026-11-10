@@ -1,0 +1,1 @@
+tls {$FDE_CERT_CHAIN} {$FDE_CERT_KEY}

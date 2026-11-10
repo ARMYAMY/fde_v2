@@ -31,6 +31,26 @@ for (const [filename, entry] of targets) {
   });
 }
 if (fs.existsSync(path.join(output, "public/prototype.html"))) throw new Error("Prototype must not be published");
+// Only ship the reviewed gateway files, never a local CA, key or environment file.
+const gatewayDir = path.join(output, "https");
+fs.mkdirSync(gatewayDir);
+for (const name of ["Caddyfile", "tls-internal.caddy", "tls-provided.caddy", "check.py", "hotel-ports.py", "README.md"]) {
+  fs.copyFileSync(path.join("deploy/https", name), path.join(gatewayDir, name));
+}
+// The installed pre-HTTPS version cannot bind to loopback. Keep a recovery entry
+// for this first cut, built from the pinned old sources with only the bind address changed.
+const previous = "/rollback-src";
+const boot = fs.readFileSync(path.join(previous, "api/boot.ts"), "utf8");
+const listen = "serve({ fetch: app.fetch, port },";
+if (boot.split(listen).length !== 2) throw new Error("Unexpected rollback bootstrap");
+await buildServer({
+  stdin: { contents: boot.replace(listen, 'serve({ fetch: app.fetch, port, hostname: "127.0.0.1" },'),
+    resolveDir: path.join(previous, "api"), loader: "ts" },
+  alias: { "@db": path.join(previous, "db"), "@contracts": path.join(previous, "contracts"),
+    "@": path.join(previous, "src") },
+  nodePaths: [path.resolve("node_modules")], bundle: true, platform: "node", target: "node20",
+  format: "esm", banner: { js: banner }, outfile: path.join(gatewayDir, "recovery-8621c85/boot.js"),
+});
 const sha = data => createHash("sha256").update(data).digest("hex");
 const files = {};
 function record(directory) {
