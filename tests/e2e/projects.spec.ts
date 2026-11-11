@@ -85,6 +85,31 @@ test("admin opens the account center from the desktop sidebar", async ({page}) =
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("reset reports an unknown result if the response is lost after commit", async ({page}) => {
+  await login(page,"fixture-admin");
+  await page.goto("/#/user-admin");
+  await page.getByRole("button",{name:"全部用户"}).click();
+  const row = page.getByText("@fixture-reset", {exact:false}).locator("../..");
+  await row.getByTitle("重置密码").click();
+  const dialog = page.getByRole("dialog",{name:"重置密码"});
+  const input = dialog.getByLabel("临时密码");
+  let sent = 0;
+  await page.route("**/api/trpc/userAdmin.resetPassword*",async route => {
+    sent++;
+    const result = await route.fetch();
+    expect(result.ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
+  await input.fill("FixtureReset82");
+  await dialog.getByRole("button",{name:"确认重置"}).click();
+  await expect(dialog.getByRole("alert")).toContainText("未收到重置结果");
+  await dialog.getByRole("button",{name:"取消"}).click();
+  await row.getByTitle("重置密码").click();
+  await expect(input).toHaveValue("");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  expect(sent).toBe(1);
+});
+
 test("real login rejects a disabled account",async({page})=>{
   await page.goto("/#/login");
   await page.getByPlaceholder("输入用户名").fill("fixture-disabled");

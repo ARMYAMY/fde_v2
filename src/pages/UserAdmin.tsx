@@ -1,5 +1,8 @@
 import { PASSWORD_HINT, passwordProblem } from '@contracts/passwordPolicy';
-import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { useRef, useState, type FormEvent } from 'react';
 import { ShieldCheck, Check, X, Users, KeyRound, Ban, RotateCcw, Loader2 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { useAuth } from '@/hooks/useAuth';
@@ -19,8 +22,6 @@ export default function UserAdmin() {
   const utils = trpc.useUtils();
   const [tab, setTab] = useState<'pending' | 'all'>('pending');
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
-  const [newPassword, setNewPassword] = useState('');
-  const resetProblem = passwordProblem(newPassword);
   const [message, setMessage] = useState('');
 
   const pendingQuery = trpc.userAdmin.pendingList.useQuery(undefined, { retry: false });
@@ -55,15 +56,10 @@ export default function UserAdmin() {
     onSuccess: () => { invalidate(); ok('角色已更新'); },
     onError: (e) => onError(e.message),
   });
-  const resetPwMut = trpc.userAdmin.resetPassword.useMutation({
-    onSuccess: () => { invalidate(); setResetTarget(null); setNewPassword(''); ok('密码已重置，该用户需重新登录'); },
-    onError: (e) => onError(e.message),
-  });
-
   const pending = (pendingQuery.data || []) as UserRow[];
   const all = (allQuery.data || []) as UserRow[];
   const busy = approveMut.isPending || rejectMut.isPending || disableMut.isPending ||
-    enableMut.isPending || setRoleMut.isPending || resetPwMut.isPending;
+    enableMut.isPending || setRoleMut.isPending;
 
   const statusBadge = (status?: string) => {
     const map: Record<string, { text: string; cls: string }> = {
@@ -213,7 +209,7 @@ export default function UserAdmin() {
                         </button>
                       )}
                       <button
-                        onClick={() => { setResetTarget(u); setNewPassword(''); }}
+                        onClick={() => setResetTarget(u)}
                         disabled={busy}
                         className="px-2 py-1 text-xs text-[#6b7280] hover:text-[#3b82f6] hover:bg-blue-50 rounded disabled:opacity-40"
                         title="重置密码"
@@ -271,45 +267,63 @@ export default function UserAdmin() {
         </Card>
       )}
 
-      {/* Reset Password Modal */}
-      {resetTarget && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={() => setResetTarget(null)}>
-          <div className="bg-white rounded-xl p-6 w-full max-w-sm shadow-xl" onClick={e => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold text-[#1a2332] mb-1">重置密码</h3>
-            <p className="text-xs text-[#6b7280] mb-4">
-              为「{resetTarget.displayName || resetTarget.username}」设置临时密码，对方下次登录时必须修改。
-            </p>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={e => setNewPassword(e.target.value)}
-              autoComplete="new-password"
-              aria-label="临时密码"
-              aria-invalid={!!newPassword && !!resetProblem}
-              aria-describedby={newPassword && resetProblem ? "reset-hint reset-error" : "reset-hint"}
-              placeholder="输入临时密码"
-              className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6] mb-4"
-            />
-            <p className="mb-2 text-xs text-slate-600" id="reset-hint">{PASSWORD_HINT}</p>
-            {newPassword && resetProblem && <p id="reset-error" className="mb-2 text-xs text-red-600">{resetProblem}</p>}
-            <div className="flex gap-2 justify-end">
-              <button
-                onClick={() => setResetTarget(null)}
-                className="px-4 py-2 text-xs text-[#6b7280] hover:bg-gray-100 rounded-lg"
-              >
-                取消
-              </button>
-              <button
-                onClick={() => resetPwMut.mutate({ id: resetTarget.id, newPassword })}
-                disabled={busy || !!resetProblem}
-                className="px-4 py-2 text-xs bg-[#3b82f6] text-white rounded-lg hover:bg-[#2563eb] disabled:opacity-50"
-              >
-                确认重置
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {resetTarget && <ResetPasswordDialog key={resetTarget.id} member={resetTarget}
+        onClose={() => setResetTarget(null)} onSuccess={() => {
+          invalidate();
+          ok(`已为「${resetTarget.displayName || resetTarget.username}」重置密码，对方下次登录时需要修改。`);
+          setResetTarget(null);
+        }} />}
     </div>
   );
+}
+
+function ResetPasswordDialog({ member, onClose, onSuccess }: {
+  member: UserRow; onClose: () => void; onSuccess: () => void;
+}) {
+  const [password, setPassword] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const submitting = useRef(false);
+  const reset = trpc.userAdmin.resetPassword.useMutation({ retry: false, gcTime: 0 });
+  const problem = passwordProblem(password);
+  const close = () => { if (!submitting.current) onClose(); };
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (submitting.current || problem) return;
+    submitting.current = true;
+    setFeedback('');
+    reset.mutate({ id: member.id, newPassword: password }, {
+      onSuccess,
+      onError: error => {
+        const reasons: Record<string, string> = {
+          FORBIDDEN: '当前账号没有重置密码的权限。',
+          NOT_FOUND: '该成员已不存在，请刷新成员列表。',
+          CONFLICT: '该成员的登录信息已变化，请刷新后核实。',
+          BAD_REQUEST: '请检查临时密码是否符合要求。',
+          TOO_MANY_REQUESTS: '操作过于频繁，请稍后再试。',
+        };
+        setFeedback(reasons[error.data?.code ?? ''] ?? '未收到重置结果，请先核实，再决定是否重新提交。');
+      },
+      onSettled: () => { submitting.current = false; },
+    });
+  }
+  return <Dialog open onOpenChange={open => { if (!open) close(); }}>
+    <DialogContent showCloseButton={false} className="sm:max-w-sm">
+      <DialogTitle>重置密码</DialogTitle>
+      <DialogDescription>为「{member.displayName || member.username}」设置临时密码，对方下次登录时必须修改。</DialogDescription>
+      <form onSubmit={submit} className="space-y-3">
+        <label htmlFor="reset-password" className="text-sm font-medium">临时密码</label>
+        <Input id="reset-password" type="password" autoComplete="new-password" value={password}
+          disabled={reset.isPending} onChange={event => { setPassword(event.target.value); setFeedback(''); }}
+          aria-describedby="reset-hint" />
+        <p id="reset-hint" className="text-xs text-slate-600">{PASSWORD_HINT}</p>
+        {password && problem && <p className="text-xs text-red-600">{problem}</p>}
+        {feedback && <p role="alert" className="text-sm text-red-700">{feedback}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={close} disabled={reset.isPending}>取消</Button>
+          <Button type="submit" disabled={reset.isPending || !!problem}>{reset.isPending ? '正在重置…' : '确认重置'}</Button>
+        </div>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }
