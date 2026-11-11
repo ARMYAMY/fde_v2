@@ -1,3 +1,4 @@
+import { sessionSignal, assertCurrentSession } from './browserSession';
 // SenseAudio API Service
 // API Base: https://api.senseaudio.cn
 // Docs: https://docs.senseaudio.cn
@@ -101,13 +102,16 @@ async function fetchWithTimeout(
   if (externalSignal?.aborted) {
     throw new CancelledError();
   }
+  await assertCurrentSession();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   // 外部取消信号 → 中止内部请求（用 reason 区分取消与超时）
   const onExternalAbort = () => controller.abort('cancelled');
   externalSignal?.addEventListener('abort', onExternalAbort);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const response = await fetch(url, { ...init, signal: AbortSignal.any([controller.signal, sessionSignal]) });
+    await assertCurrentSession();
+    return response;
   } catch (err) {
     if (controller.signal.aborted && controller.signal.reason === 'cancelled') {
       throw new CancelledError();
@@ -235,8 +239,9 @@ export async function chatCompletionStream(
     temperature = 0.3,
     maxTokens = 8000,
     onProgress,
-    signal,
+    signal: callerSignal,
   } = options;
+  const signal = callerSignal ? AbortSignal.any([callerSignal, sessionSignal]) : sessionSignal;
 
   const response = await fetchWithTimeout(`${API_BASE}/v1/chat/completions`, {
     method: 'POST',
@@ -270,11 +275,13 @@ export async function chatCompletionStream(
     // 服务端不支持流式时退化为普通 JSON 响应
     const data = await response.json();
     const content: string = data.choices?.[0]?.message?.content || '';
+    await assertCurrentSession();
     onProgress?.(content);
     return { content, usage: data.usage };
   }
 
   const content = await readChatStream(response, onProgress, signal);
+  await assertCurrentSession();
   return { content };
 }
 
@@ -331,7 +338,9 @@ export async function transcribeAudio(
     throw new Error(errorMsg);
   }
 
-  return await response.json() as TranscriptionResult;
+  const result = await response.json() as TranscriptionResult;
+  await assertCurrentSession();
+  return result;
 }
 
 // ── Chat: Text Processing ─────────────────────────────────
@@ -389,6 +398,7 @@ export async function chatCompletion(
   }
 
   const data = await response.json();
+  await assertCurrentSession();
   return {
     content: data.choices?.[0]?.message?.content || '',
     usage: data.usage,

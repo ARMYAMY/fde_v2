@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useLocation } from 'react-router';
 import { LogIn, UserPlus } from 'lucide-react';
 import { passwordProblem, PASSWORD_HINT } from '@contracts/passwordPolicy';
 import { useAuth } from '@/hooks/useAuth';
@@ -12,7 +12,6 @@ export default function Login() {
   const [displayName, setDisplayName] = useState('');
   const [registerDone, setRegisterDone] = useState(false);
   const { login, register, error, isLoading } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
   const passwordInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
@@ -24,8 +23,7 @@ export default function Login() {
 
     try {
       if (mode === 'login') {
-        const session = await login(username.trim(), password);
-        navigate(session.user.passwordChangeOnly ? '/account' : '/customers', { replace: true });
+        await login(username.trim(), password);
       } else {
         const problem = passwordProblem(password);
         if (problem) { setValidation(problem); passwordInput.current?.focus(); return; }

@@ -1,59 +1,12 @@
 import { useState, useCallback } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { session, beginLogin, finishLogin, endSession } from '@/lib/browserSession';
 import { trpc } from '@/providers/trpc';
 
-interface User {
-  id: number;
-  username: string;
-  displayName: string | null;
-  role: string;
-  passwordChangeOnly?: boolean;
-}
-
-const TOKEN_KEY = 'ai_fde_token';
-const USER_KEY = 'ai_fde_user';
-
-export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) || '';
-}
-
-function loadUser(): User | null {
-  try {
-    const raw = localStorage.getItem(USER_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveSession(token: string, user: User | null) {
-  if (token && user) {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(user));
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-  }
-}
-
-export function clearSession() {
-  saveSession('', null);
-}
-
 export function useAuth() {
-  const queryClient = useQueryClient();
-  const [user, setUser] = useState<User | null>(() => (getToken() ? loadUser() : null));
+  const {user} = session();
   const [error, setError] = useState('');
 
   const loginMutation = trpc.auth.login.useMutation({
-    onSuccess: (data) => {
-      if (data.token && data.user) {
-        queryClient.removeQueries();
-        saveSession(data.token, data.user);
-        setUser(data.user);
-        setError('');
-      }
-    },
     onError: (err) => setError(err.message),
   });
 
@@ -65,7 +18,14 @@ export function useAuth() {
   const login = useCallback(
     async (username: string, password: string) => {
       setError('');
-      return await loginMutation.mutateAsync({ username, password });
+      const attempt = await beginLogin();
+      const result = await loginMutation.mutateAsync({ username, password });
+      try {
+        await finishLogin(attempt, result.token, result.user);
+      } catch (problem) {
+        setError(problem instanceof Error ? problem.message : '无法保存登录状态');
+        throw problem;
+      }
     },
     [loginMutation]
   );
@@ -79,14 +39,12 @@ export function useAuth() {
   );
 
   const logout = useCallback(() => {
-    setUser(null);
-    saveSession('', null);
-    window.location.hash = '#/login';
+    void endSession();
   }, []);
 
   return {
     user,
-    isLoggedIn: !!user && !!getToken(),
+    isLoggedIn: !!user,
     isAdmin: user?.role === 'admin',
     error,
     login,
