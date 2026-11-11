@@ -181,8 +181,9 @@ test("a real server rejection keeps the form and writes no project", async ({pag
   expect(rows(name)).toHaveLength(0);
 });
 
-test("lost reply after a real commit tells the user to check the list", async ({page}) => {
+test("lost reply after a real commit shows the saved project once after refreshing the list", async ({page}) => {
   const name = "虚构建档-响应丢失";
+  const notice = "未收到创建结果。请先刷新项目列表，按名称和负责人核对，确认没有记录后再创建。";
   const form = await prepare(page, name);
   await page.route(endpoint, async route => {
     const response = await route.fetch();
@@ -190,20 +191,26 @@ test("lost reply after a real commit tells the user to check the list", async ({
     await route.abort("connectionreset");
   });
   await form.create.click();
-  await expect(form.dialog.getByRole("alert")).toContainText("未收到创建结果，请先到项目列表核对名称和负责人");
+  await expect(form.dialog.getByRole("alert")).toHaveText(notice);
   await expect(form.input).toHaveValue(name);
   const editedName = name + "-未提交";
   await form.input.fill(editedName);
-  await expect(form.dialog.getByRole("alert")).toContainText("未收到创建结果");
+  await expect(form.dialog.getByRole("alert")).toHaveText(notice);
   await form.dialog.getByRole("button", {name:"取消"}).click();
   await expect(form.dialog).toHaveCount(0);
   await form.open.click();
   await expect(form.input).toHaveValue(editedName);
-  await expect(form.dialog.getByRole("alert")).toContainText("未收到创建结果");
+  await expect(form.dialog.getByRole("alert")).toHaveText(notice);
   expect(rows(editedName)).toHaveLength(0);
-  await page.reload();
+  await form.dialog.getByRole("button", {name:"取消"}).click();
+  await expect(form.dialog).toHaveCount(0);
   const found = rows(name);
   expect(found).toHaveLength(1);
-  await expect(page.getByRole("row").filter({hasText:name})).toContainText(found[0].code);
+  await page.reload();
+  const row = page.getByRole("row").filter({hasText:name});
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(found[0].code);
+  await expect(row).toContainText("fixture-owner");
+  expect(rows(name)).toEqual(found);
   expect(form.requests()).toBe(1);
 });

@@ -132,7 +132,7 @@ export default function ProjectList() {
   const explicitlyRejected = rejectionCode && ['BAD_REQUEST', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'PRECONDITION_FAILED'].includes(rejectionCode);
   const createErrorMessage = explicitlyRejected
     ? createError?.message
-    : '未收到创建结果，请先到项目列表核对名称和负责人，确认没有记录后再创建。';
+    : '未收到创建结果。请先刷新项目列表，按名称和负责人核对，确认没有记录后再创建。';
 
   function changeCreateOpen(open: boolean) {
     if (!creating.current) setCreateOpen(open);
