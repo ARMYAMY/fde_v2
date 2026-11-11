@@ -35,6 +35,7 @@ import {
 } from "../../api/services/aiServiceConfig";
 import { acquireAiSlot } from "../../api/services/aiResources";
 import { chatText } from "../../api/lib/llm";
+import { env } from "../../api/lib/env";
 import { enqueueBackgroundJob } from "../../api/services/backgroundJobs";
 import { processJobBatch } from "../../api/services/workspaceWorker";
 import {
@@ -495,6 +496,21 @@ describe("#41 authenticated shared configuration and real TCP relay", () => {
     ).rejects.toThrow("请刷新核对当前状态");
     expect(db.select().from(schema.aiServiceConfigs).all()).toHaveLength(0);
   });
+  it("never reports disable success or writes an audit when the conditional write did not apply", async () => {
+    const admin = await account("admin");
+    await api(admin.token).aiSettings.save.mutate({
+      apiKey: secret,
+      expectedVersion: 0,
+    });
+    sqlite.exec(
+      "CREATE TRIGGER fixture_skip_disable BEFORE UPDATE OF enabled ON ai_service_configs WHEN NEW.enabled=0 BEGIN SELECT RAISE(IGNORE); END"
+    );
+    await expect(
+      api(admin.token).aiSettings.disable.mutate({ expectedVersion: 1 })
+    ).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(aiServiceStatus()).toEqual({ state: "configured", version: 1 });
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(1);
+  });
   it("delivers incremental UTF-8 before completion and forwards cancellation upstream", async () => {
     const member = await account();
     clientStorage(member.token);
@@ -710,5 +726,59 @@ describe("#41 authenticated shared configuration and real TCP relay", () => {
     expect(limited.user.passwordChangeOnly).toBe(true);
     expect((await post(limited.token, {})).status).toBe(401);
     expect(requests).toHaveLength(0);
+  });
+  it("returns an immediate project configuration error without enqueueing work or bypassing project permissions", async () => {
+    const admin = await account("admin"),
+      owner = await account(),
+      outsider = await account();
+    const group = db
+      .insert(schema.customerGroups)
+      .values({ name: "合成受限客户", normalizedName: "ai-restricted-fixture" })
+      .returning()
+      .get();
+    const project = db
+      .insert(schema.projects)
+      .values({
+        code: "AI-FIXTURE",
+        name: "合成受限项目",
+        customerGroupId: group.id,
+        ownerUserId: owner.id,
+        accessLevel: "restricted",
+      })
+      .returning()
+      .get();
+    db.insert(schema.projectMembers)
+      .values({
+        projectId: project.id,
+        userId: owner.id,
+        role: "owner",
+        createdBy: admin.id,
+      })
+      .run();
+    const flags = {
+      featureProjectMemoryAi: env.featureProjectMemoryAi,
+      projectMemoryAiAudience: env.projectMemoryAiAudience,
+    };
+    Object.assign(env, {
+      featureProjectMemoryAi: true,
+      projectMemoryAiAudience: "owners",
+    });
+    try {
+      await api(admin.token).aiSettings.disable.mutate({ expectedVersion: 0 });
+      await expect(
+        api(owner.token).projectMemory.regenerateSummary.mutate({
+          projectId: project.id,
+        })
+      ).rejects.toThrow("AI服务暂不可用");
+      await expect(
+        api(outsider.token).projectMemory.regenerateSummary.mutate({
+          projectId: project.id,
+        })
+      ).rejects.toThrow("无权访问");
+      expect(db.select().from(schema.backgroundJobs).all()).toHaveLength(0);
+      expect(requests).toHaveLength(0);
+    } finally {
+      Object.assign(env, flags);
+    }
   });
 });

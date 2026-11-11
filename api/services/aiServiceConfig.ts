@@ -298,20 +298,24 @@ export function disableAiSettings(expectedVersion: number, userId: number) {
       updatedBy: userId,
       updatedAt: new Date(),
     };
-    if (record)
-      tx.update(aiServiceConfigs)
-        .set(values)
-        .where(
-          and(
-            eq(aiServiceConfigs.id, 1),
-            eq(aiServiceConfigs.version, expectedVersion)
+    const changed = record
+      ? tx
+          .update(aiServiceConfigs)
+          .set(values)
+          .where(
+            and(
+              eq(aiServiceConfigs.id, 1),
+              eq(aiServiceConfigs.version, expectedVersion)
+            )
           )
-        )
-        .run();
-    else
-      tx.insert(aiServiceConfigs)
-        .values({ id: 1, ...values })
-        .run();
+          .run().changes
+      : tx
+          .insert(aiServiceConfigs)
+          .values({ id: 1, ...values })
+          .onConflictDoNothing()
+          .run().changes;
+    if (changed !== 1)
+      throw new AiServiceError("conflict", "停用配置未更新，请刷新核对", 409);
     tx.insert(auditLogs)
       .values({
         actorUserId: userId,
