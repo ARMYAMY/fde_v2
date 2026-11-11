@@ -64,8 +64,14 @@ function go(session: Session, message?: 'passwordChanged' | 'sessionChanged') {
   leaving = true;
   lifetime.abort();
   const path = !session.user ? '/login' : session.user.passwordChangeOnly ? '/account' : '/customers';
-  history.replaceState({ usr: message ? { [message]: true } : null }, '', '#' + path);
-  window.location.reload();
+  // Commit the route and the new document together. A hash-only change followed by
+  // reload briefly exposes the new route to the old document's authorization guard.
+  const url = new URL(window.location.href);
+  const marker = newId();
+  url.searchParams.set('_fde_transition', marker);
+  url.hash = path;
+  sessionStorage.setItem('fde:arrival', JSON.stringify({marker, epoch:session.epoch, message}));
+  window.location.replace(url.href);
 }
 
 function checkLegacy(s: RecordState): RecordState {
@@ -95,6 +101,15 @@ export async function initializeSession() {
     open.onerror = () => reject(open.error);
   });
   pinned = (await state(checkLegacy)).session;
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('_fde_transition')) {
+    const marker = url.searchParams.get('_fde_transition');
+    const arrival = JSON.parse(sessionStorage.getItem('fde:arrival') || 'null');
+    const message = arrival?.marker === marker && arrival.epoch === pinned.epoch ? arrival.message : null;
+    sessionStorage.removeItem('fde:arrival');
+    url.searchParams.delete('_fde_transition');
+    history.replaceState({usr:message ? { [message]:true } : null}, '', url);
+  }
   window.addEventListener('storage', e => {
     if (e.key === notification || e.key === null || (pinned.migrated && e.key === 'ai_fde_token')) void synchronize();
   });
@@ -102,6 +117,7 @@ export async function initializeSession() {
   window.addEventListener('pageshow', () => void synchronize());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void synchronize(); });
   await synchronize();
+  return !leaving;
 }
 
 export function session() { return pinned; }

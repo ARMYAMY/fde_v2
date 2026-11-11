@@ -8,7 +8,7 @@ import './index.css'
 import App from './App.tsx'
 
 const root = createRoot(document.getElementById('root')!)
-initializeSession().then(() => root.render(
+initializeSession().then(ready => ready && root.render(
   <StrictMode>
     <ErrorBoundary>
       <HashRouter>
