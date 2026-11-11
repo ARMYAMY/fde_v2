@@ -42,28 +42,11 @@ const navItems: Array<WorkspaceFrameNavItem & { projectFeature?: boolean }> = [
 ];
 
 export default function AppShell() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const { pathname } = useLocation();
-  const navigate = useNavigate();
   if (!user) return <Navigate to="/login" replace />;
   if (user.passwordChangeOnly) {
-    if (pathname.replace(/\/$/, '') !== '/account') return <Navigate to="/account" replace />;
-    return (
-      <WorkspaceFrame
-        navItems={[{ path: '/account', label: '个人中心', icon: User }]}
-        activePath="/account"
-        onNavigate={navigate}
-        sidebarFooter={
-          <div className="flex items-center justify-between gap-2 text-sm">
-            <div className="min-w-0">
-              <p className="truncate text-slate-700">{user.displayName || user.username}</p>
-              <p className="text-xs text-slate-500">{user.role === 'admin' ? '管理员' : '成员'}</p>
-            </div>
-            <button onClick={logout} className="shrink-0 text-primary">退出登录</button>
-          </div>
-        }
-      ><Outlet /></WorkspaceFrame>
-    );
+    return pathname.replace(/\/$/, '') === '/account' ? <Outlet /> : <Navigate to="/account" replace />;
   }
   return <WorkspaceShell />;
 }

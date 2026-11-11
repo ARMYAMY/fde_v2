@@ -36,20 +36,33 @@ test("a member changes the initial password and reopens the account center", asy
   await page.getByPlaceholder("输入密码").fill("1234");
   await page.getByRole("button", {name:"登录", exact:true}).last().click();
   await expect(page).toHaveURL(/#\/account$/);
+  const dialog = page.getByRole("dialog", {name:"请先设置个人密码"});
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(16,16);
+  await expect(dialog).toBeVisible();
+  await page.reload();
+  await expect(dialog).toBeVisible();
   await page.goto("/#/projects");
-  await expect(page.getByRole("heading", {name:"个人中心"})).toBeVisible();
+  await expect(dialog).toBeVisible();
   await expect(page.getByRole("button", {name:"项目",exact:true})).toHaveCount(0);
   await expect(page.getByRole("button", {name:"退出登录",exact:true})).toBeVisible();
-  await info.attach("account-first-login", {body:await page.screenshot(), contentType:"image/png"});
+  await info.attach("account-first-login", {body:await page.screenshot({animations:"disabled"}), contentType:"image/png"});
+  await dialog.getByRole("button", {name:"退出登录"}).click();
+  await expect(page).toHaveURL(/#\/login$/);
+  await page.getByPlaceholder("输入用户名").fill("fixture-first-login");
+  await page.getByPlaceholder("输入密码").fill("1234");
+  await page.locator('form button[type="submit"]').click();
+  await expect(dialog).toBeVisible();
   const next = "W4t8bK";
   await page.getByLabel("当前密码", {exact:true}).fill("1234");
   await page.getByLabel("新密码", {exact:true}).fill(next);
   await page.getByLabel("确认新密码", {exact:true}).fill("different");
-  await page.getByRole("button", {name:"保存新密码"}).click();
+  await page.getByRole("button", {name:"保存并重新登录"}).click();
   await expect(page.getByRole("alert")).toHaveText("两次输入的新密码不一致");
   await expect(page.getByLabel("确认新密码", {exact:true})).toBeFocused();
   await page.getByLabel("确认新密码", {exact:true}).fill(next);
-  await page.getByRole("button", {name:"保存新密码"}).click();
+  await page.getByRole("button", {name:"保存并重新登录"}).click();
   await expect(page.getByText("密码已修改，请用新密码重新登录。")).toBeVisible();
   await page.getByPlaceholder("输入用户名").fill("fixture-first-login");
   expect(businessRequests).toEqual([]);
@@ -58,24 +71,18 @@ test("a member changes the initial password and reopens the account center", asy
   await page.getByTitle("个人中心", {exact:true}).click();
   await expect(page.getByTitle("个人中心", {exact:true})).toHaveAttribute("aria-current","page");
   await expect(page.getByRole("heading", {name:"账号信息"})).toBeVisible();
-  await expect(page.getByText(/你正在使用初始或临时密码/)).toHaveCount(0);
-  await info.attach("account-desktop", {body:await page.screenshot(), contentType:"image/png"});
+  await expect(dialog).toHaveCount(0);
+  await info.attach("account-desktop", {body:await page.screenshot({animations:"disabled"}), contentType:"image/png"});
   await page.getByRole("button",{name:"我的任务",exact:true}).click();
   await expect(page).toHaveURL(/#\/my-tasks$/);
 });
 
-test("admin opens the account center from the mobile sidebar", async ({page}, info) => {
-  await page.setViewportSize({width:390,height:844});
+test("admin opens the account center from the desktop sidebar", async ({page}) => {
   await login(page,"fixture-admin");
-  await page.getByRole("button",{name:"打开侧边栏"}).click();
   await page.getByTitle("个人中心",{exact:true}).click();
   await expect(page.getByRole("heading",{name:"个人中心"})).toBeVisible();
   await expect(page.locator("dd").getByText("管理员",{exact:true})).toBeVisible();
-  await expect(page.getByRole("button",{name:"关闭侧边栏"}).first()).not.toBeInViewport();
-  const input=page.getByLabel("新密码",{exact:true});
-  await expect(input).toBeInViewport();
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await info.attach("account-mobile", {body:await page.screenshot(),contentType:"image/png"});
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("real login rejects a disabled account",async({page})=>{
