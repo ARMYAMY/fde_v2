@@ -1,5 +1,6 @@
 import { createRouter, publicQuery } from "./middleware";
 import { authRouter } from "./routers/auth";
+import { aiSettingsRouter } from "./routers/aiSettings";
 import { userAdminRouter } from "./routers/userAdmin";
 import { customerRouter } from "./routers/customer";
 import {
@@ -39,6 +40,7 @@ import { githubIntegrationRouter } from "./routers/githubIntegration";
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
   auth: authRouter,
+  aiSettings: aiSettingsRouter,
   userAdmin: userAdminRouter,
   customer: customerRouter,
   pocScenario: pocScenarioRouter,

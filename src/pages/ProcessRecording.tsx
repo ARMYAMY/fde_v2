@@ -22,12 +22,12 @@ import {
   transcribeAudio,
   processTranscript,
   extractJsonFromResponse,
-  hasApiKey,
   isCancelledError,
   type TranscriptionResult,
 } from '@/lib/senseaudio';
 import { trpc } from '@/providers/trpc';
 import { useAuth } from '@/hooks/useAuth';
+import { useAiServiceStatus } from '@/hooks/useAiServiceStatus';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 
@@ -99,6 +99,7 @@ const initialState: ProcessState = {
 };
 
 export default function ProcessRecording() {
+  const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();
   // Try to restore saved state on mount
   const [state, setState] = useState<ProcessState>(() => {
     const saved = loadSavedState();
@@ -220,8 +221,8 @@ export default function ProcessRecording() {
 
   const handleTranscribe = async () => {
     if (!state.file) return;
-    if (!hasApiKey()) {
-      update({ error: '请先配置 API Key。' });
+    if (!hasTeamAi) {
+      update({ error: 'AI服务暂不可用，请联系管理员。' });
       return;
     }
     update({ step: 'transcribing', error: '' });
@@ -386,20 +387,20 @@ export default function ProcessRecording() {
       </div>
 
       {/* API Key Warning */}
-      {!hasApiKey() && (
+      {!hasTeamAi && !aiLoading && (
         <Card className="border-orange-200 bg-orange-50/50">
           <CardContent className="p-4 flex items-center gap-3">
             <Key className="w-5 h-5 text-orange-500 flex-shrink-0" />
             <div className="flex-1">
-              <p className="text-sm text-orange-800">尚未配置 SenseAudio API Key</p>
-              <p className="text-xs text-orange-600">请先配置 API Key 才能使用处理功能。</p>
+              <p className="text-sm text-orange-800">{aiStateError ? 'AI服务状态获取失败，请重试' : 'AI服务暂不可用，请联系管理员'}</p>
+              <p className="text-xs text-orange-600">已填写的内容保留，无需配置个人Key。</p>
             </div>
-            <Link
-              to="/settings"
+            <button
+              onClick={() => void refreshAi()}
               className="inline-flex items-center gap-1 px-3 py-1.5 bg-orange-100 text-orange-700 text-xs rounded-lg hover:bg-orange-200 transition-colors"
             >
-              去配置 <ChevronRight className="w-3 h-3" />
-            </Link>
+              重试 <ChevronRight className="w-3 h-3" />
+            </button>
           </CardContent>
         </Card>
       )}
@@ -702,7 +703,7 @@ export default function ProcessRecording() {
                 {state.file && !state.transcript && (
                   <button
                     onClick={handleTranscribe}
-                    disabled={!state.customerName.trim() || !hasApiKey()}
+                    disabled={!state.customerName.trim() || !hasTeamAi}
                     className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#3b82f6] text-white text-sm font-medium rounded-lg hover:bg-[#2563eb] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Mic className="w-4 h-4" />
@@ -828,7 +829,7 @@ export default function ProcessRecording() {
                 {/* Process button */}
                 <button
                   onClick={handleProcess}
-                  disabled={!canProcess || !hasApiKey()}
+                  disabled={!canProcess || !hasTeamAi}
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-[#3b82f6] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Sparkles className="w-4 h-4" />

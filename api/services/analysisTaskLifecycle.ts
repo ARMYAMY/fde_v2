@@ -62,7 +62,12 @@ export async function handleTaskFailure(taskId: number, error: unknown): Promise
 
   if (!task) return null;
 
-  const transition = getFailureTransition(task.retryCount);
+  const resource = (error as { resourceCode?: string } | null)?.resourceCode;
+  const transition: FailureTransition = resource === "busy"
+    ? { retryCount: task.retryCount, status: "pending", step: "retry_waiting" }
+    : resource === "config" || resource === "disabled"
+      ? { retryCount: task.retryCount, status: "failed", step: "failed" }
+      : getFailureTransition(task.retryCount);
   const errorMsg = error instanceof Error ? error.message : String(error);
 
   await db

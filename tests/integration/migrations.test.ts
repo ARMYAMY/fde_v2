@@ -8,7 +8,7 @@ import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/
 import { beforeAll, expect, it } from "vitest";
 import * as schema from "@db/schema";
 
-const scripts = ["migrate-workspace-projects", "migrate-workspace-sources", "migrate-workspace-queues", "migrate-workspace-memory", "migrate-workspace-timeline", "migrate-workspace-plan", "migrate-workspace-ai-memory", "migrate-project-ai-assistant", "migrate-project-module-convergence"];
+const scripts = ["migrate-workspace-projects", "migrate-workspace-sources", "migrate-workspace-queues", "migrate-workspace-memory", "migrate-workspace-timeline", "migrate-workspace-plan", "migrate-workspace-ai-memory", "migrate-project-ai-assistant", "migrate-project-module-convergence", "migrate-ai-service"];
 const root = path.join(process.env.FDE_TEST_ROOT!, "migrations", randomUUID());
 const legacyTables = ["users", "customer_groups", "customers", "stages", "transcripts", "visit_summaries", "action_items", "milestones", "weekly_progress", "knowledge_chunks"];
 
@@ -75,7 +75,7 @@ function snapshot(filename: string, tables?: string[]) {
   } finally { db.close(); }
 }
 
-it("runs all nine shipped project migrations twice without changing legacy records or duplicating events",async()=>{
+it("runs all shipped project/config migrations twice without changing legacy records or duplicating events",async()=>{
   const filename=path.join(root,"legacy.sqlite"); await legacyFixture(filename);
   const original=snapshot(filename,legacyTables);
   command(scripts[0],filename);

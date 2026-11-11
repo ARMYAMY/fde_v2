@@ -1,9 +1,24 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createServer } from "node:http";
 import { assertTestEnvironment } from "./environment";
 
 // Validate before importing the app, dotenv, or any database module.
 const safe=assertTestEnvironment(process.env,process.cwd());
+// Local synthetic provider only. New UI tests exercise the real shared-key relay.
+const provider=createServer(async(req,res)=>{
+  for await (const _chunk of req) { /* drain bounded fixture uploads */ }
+  res.setHeader("Content-Type","application/json");
+  res.end(JSON.stringify(req.url?.includes("audio")
+    ? {text:"浏览器合成转写",duration:1,audio_info:{duration:1,format:"wav"}}
+    : {choices:[{message:{content:JSON.stringify({customer_summary:"浏览器合成知识包",pain_points:[],poc_scenarios:[]})},finish_reason:"stop"}]}));
+});
+await new Promise<void>(resolve=>provider.listen(0,"127.0.0.1",resolve));
+const providerAddress=provider.address();
+if(!providerAddress || typeof providerAddress==="string")throw Error("Fixture provider address missing");
+process.env.LLM_BASE_URL=`http://127.0.0.1:${providerAddress.port}`;
+process.env.LLM_API_KEY="test-only-browser-shared-provider";
+process.env.AI_CONFIG_ENCRYPTION_KEY=Buffer.alloc(32,11).toString("base64");
 const [{createApp},{serve},{serveStaticFiles},{getDb,getSqliteClient},schema,{hashPassword},kit,{ProjectAiCandidateSchema},{candidateDedupeKey}]=await Promise.all([
   import("../../api/app"),import("@hono/node-server"),import("../../api/lib/vite"),
   import("../../api/queries/connection"),import("@db/schema"),import("../../api/services/passwords"),
@@ -70,4 +85,4 @@ const app=createApp();
 serveStaticFiles(app, publicRoot);
 const server=serve({fetch:app.fetch,hostname:"127.0.0.1",port:4197});
 console.log(`Browser fixture ready; run=${path.basename(safe.root)}; no external services`);
-process.once("SIGTERM",()=>{server.close(()=>{sqlite.close();process.exit(0);});});
+process.once("SIGTERM",()=>{provider.closeAllConnections();provider.close();server.close(()=>{sqlite.close();process.exit(0);});});

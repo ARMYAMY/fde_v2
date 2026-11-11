@@ -9,12 +9,15 @@
  *   LLM_MOCK=1    — 测试模式：不发起真实请求，返回确定性模拟数据
  */
 import { z, type ZodType } from "zod";
+import { resolveAiConfig } from "../services/aiServiceConfig";
+import { providerCall } from "../services/aiProvider";
+import { AiServiceError } from "../services/aiResources";
 
 export const LLM_CONFIG = {
   baseUrl: process.env.LLM_BASE_URL || "https://api.senseaudio.cn",
   model: process.env.LLM_MODEL || "senseaudio-s2",
   get apiKey() {
-    return process.env.LLM_API_KEY || "";
+    return resolveAiConfig().apiKey;
   },
   get mock() {
     return process.env.LLM_MOCK === "1";
@@ -28,13 +31,16 @@ export interface ChatMessage {
 
 export class LlmError extends Error {
   public readonly kind: "config" | "network" | "parse" | "provider";
+  public readonly resourceCode?: string;
 
   constructor(
     message: string,
-    kind: "config" | "network" | "parse" | "provider"
+    kind: "config" | "network" | "parse" | "provider",
+    resourceCode?: string,
   ) {
     super(message);
     this.kind = kind;
+    this.resourceCode = resourceCode;
   }
 }
 
@@ -42,31 +48,21 @@ async function rawChatCompletion(
   messages: ChatMessage[],
   opts?: { temperature?: number; maxTokens?: number }
 ): Promise<string> {
-  if (!LLM_CONFIG.apiKey) {
-    throw new LlmError(
-      "LLM_API_KEY 未配置：请在服务器环境变量中配置后重启服务",
-      "config"
-    );
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3 * 60 * 1000); // 3 分钟超时
+  let config: ReturnType<typeof resolveAiConfig>;
+  try { config = resolveAiConfig(); }
+  catch (error) { throw new LlmError(error instanceof AiServiceError ? error.message : "AI配置异常", "config", error instanceof AiServiceError ? error.code : "config"); }
+  let call: ReturnType<typeof providerCall>;
+  try { call = providerCall(config, "background_text"); }
+  catch { throw new LlmError("AI服务繁忙，请稍后重试", "config", "busy"); }
+  const controller = { signal: call.signal };
 
   try {
-    const response = await fetch(`${LLM_CONFIG.baseUrl}/v1/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${LLM_CONFIG.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: LLM_CONFIG.model,
+    const response = await call.fetch("/v1/chat/completions", JSON.stringify({
+        model: config.model,
         messages,
         temperature: opts?.temperature ?? 0.3,
         max_tokens: opts?.maxTokens ?? 8192,
-      }),
-      signal: controller.signal,
-    });
+      }));
     if (!response.ok) {
       // Provider diagnostics can echo submitted text or authorization details.
       // Keep the actionable HTTP status, never the upstream response body.
@@ -75,14 +71,19 @@ async function rawChatCompletion(
     }
     const data = (await response.json()) as {
       choices?: { message?: { content?: string } }[];
+      usage?: unknown;
     } | null;
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== "string" || !content.trim()) {
       throw new LlmError("LLM 返回内容为空", "provider");
     }
+    call.finish("success", data?.usage);
     return content;
   } catch (error) {
     if (error instanceof LlmError) throw error;
+    if (error instanceof AiServiceError) throw new LlmError(error.code === "network"
+      ? (controller.signal.aborted ? "LLM 网络请求失败：请求超时" : "LLM 网络请求失败：连接或响应中断")
+      : error.message, error.code === "network" ? "network" : "provider");
     if (error instanceof SyntaxError) throw new LlmError("LLM 服务返回无效JSON响应", "provider");
     // Arbitrary transport exception text may also contain provider credentials.
     throw new LlmError(controller.signal.aborted
@@ -90,7 +91,7 @@ async function rawChatCompletion(
       : "LLM 网络请求失败：连接或响应中断", "network");
   } finally {
     // Receiving headers does not complete the request: bound body reads, too.
-    clearTimeout(timer);
+    call.abort(); call.finish("failed");
   }
 }
 

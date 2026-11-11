@@ -2,6 +2,11 @@ import {describe,it,expect} from "vitest";
 import {compareTypeIssues,typeIssueKey,type TypeIssue} from "../../scripts/ci/frontend-type-policy";
 const issue:TypeIssue={file:"src/Example.tsx",code:2322,message:"Type 'string' is not assignable to type 'number'.",sourceLine:"  const value: number = text;"};
 describe("frontend type debt regression policy",()=>{
+  it("ignores only literal-union print order while still detecting changed members",()=>{
+    const old={...issue,message:'Type string is not assignable to type "normal" | "key".'};
+    expect(compareTypeIssues([old],[{...old,message:'Type string is not assignable to type "key" | "normal".'}]).added).toEqual([]);
+    expect(compareTypeIssues([old],[{...old,message:'Type string is not assignable to type "key" | "other".'}]).added).toHaveLength(1);
+  });
   it("accepts unchanged debt and whitespace-only diagnostic formatting",()=>{
     expect(compareTypeIssues([issue],[{...issue,message:"Type 'string' is not\nassignable to type 'number'.",sourceLine:issue.sourceLine.trim()}])).toEqual({added:[],resolvedCount:0});
   });

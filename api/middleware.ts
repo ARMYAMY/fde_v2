@@ -1,6 +1,7 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
+import { withAiActor } from "./services/aiResources";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -23,7 +24,7 @@ export const protectedQuery = accountQuery.use(({ ctx, next }) => {
   if (ctx.user.passwordChangeOnly) {
     throw new TRPCError({ code: "FORBIDDEN", message: "请先修改初始或临时密码" });
   }
-  return next();
+  return withAiActor(ctx.user.id, () => next());
 });
 
 // 管理员接口
