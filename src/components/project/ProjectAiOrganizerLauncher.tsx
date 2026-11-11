@@ -1,3 +1,4 @@
+import { assertCurrentSession, sessionFetch } from '@/lib/browserSession';
 import { reviewHandoff } from "./reviewHandoff";
 import { useEffect, useState } from "react";
 import { Bot, CheckCircle2, FileText, Loader2, Sparkles, Upload } from "lucide-react";
@@ -130,13 +131,12 @@ export function ProjectAiUploadDialog({
         body.append("title", currentFile.name.replace(/\.[^.]+$/, ""));
         body.append("summary", summary);
         body.append("occurredAt", new Date().toISOString());
-        const token = localStorage.getItem("ai_fde_token");
-        const response = await fetch("/api/project-files/upload", {
+        const response = await sessionFetch("/api/project-files/upload", {
           method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
           body,
         });
         const result = await response.json();
+        await assertCurrentSession();
         if (!response.ok)
           throw new Error(result.error || `上传《${currentFile.name}》失败`);
         sourceDocumentIds.push(result.item.id);

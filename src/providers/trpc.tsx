@@ -1,3 +1,4 @@
+import { assertCurrentSession, endSession, session, sessionFetch } from '@/lib/browserSession';
 import { createTRPCReact } from "@trpc/react-query";
 import { httpBatchLink } from "@trpc/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -34,51 +35,17 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
-      headers() {
-        const token = localStorage.getItem("ai_fde_token");
-        return token ? { Authorization: `Bearer ${token}` } : {};
-      },
-      // Add a custom fetch that handles network errors gracefully
-      // and force re-login when the token has expired (401)
-      fetch(input, init) {
-        return globalThis.fetch(input, {
-          ...(init ?? {}),
-          credentials: "include",
-        }).then((res) => {
-          // tRPC batch 响应整体可能是 200，需要检查响应体里的 UNAUTHORIZED
-          const handle401 = () => {
-            localStorage.removeItem("ai_fde_token");
-            localStorage.removeItem("ai_fde_user");
-            window.location.hash = "#/login";
-            window.location.reload();
-          };
-          if (res.status === 401) {
-            handle401();
-            return res;
+      async fetch(input, init) {
+        const response = await sessionFetch(input, { ...init, credentials: 'include' });
+        if (session().token && response.ok) {
+          const data = await response.clone().json().catch(() => null);
+          const entries = Array.isArray(data) ? data : [data];
+          if (entries.some(entry => (entry?.error?.json ?? entry?.error)?.data?.code === 'UNAUTHORIZED')) {
+            await endSession();
           }
-          if (res.ok) {
-            return res
-              .clone()
-              .json()
-              .then((body: any) => {
-                const arr = Array.isArray(body) ? body : [body];
-                const unauthorized = arr.some(
-                  (r: any) => r?.error?.data?.code === "UNAUTHORIZED"
-                );
-                if (unauthorized) handle401();
-                return res;
-              })
-              .catch(() => res);
-          }
-          return res;
-        }).catch((err) => {
-          // Return a mock 503 response instead of throwing
-          console.warn("tRPC backend unavailable:", err.message);
-          return new Response(
-            JSON.stringify({ error: { message: "Backend unavailable" } }),
-            { status: 503, headers: { "content-type": "application/json" } }
-          );
-        });
+        }
+        await assertCurrentSession();
+        return response;
       },
     }),
   ],

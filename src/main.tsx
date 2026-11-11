@@ -1,3 +1,4 @@
+import { initializeSession } from '@/lib/browserSession'
 import { StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router'
@@ -6,7 +7,8 @@ import { ErrorBoundary } from '@/components/ErrorBoundary'
 import './index.css'
 import App from './App.tsx'
 
-createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!)
+initializeSession().then(ready => ready && root.render(
   <StrictMode>
     <ErrorBoundary>
       <HashRouter>
@@ -18,4 +20,4 @@ createRoot(document.getElementById('root')!).render(
       </HashRouter>
     </ErrorBoundary>
   </StrictMode>,
-)
+)).catch(() => root.render(<p role="alert" className="p-6">无法读取登录状态，请允许此站点使用浏览器存储后刷新。</p>))

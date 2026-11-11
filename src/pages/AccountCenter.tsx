@@ -1,12 +1,12 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { LockKeyhole } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Navigate, useNavigate } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
+import { Navigate } from 'react-router';
+import { endSession } from '@/lib/browserSession';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { useAuth, clearSession } from '@/hooks/useAuth';
+import { useAuth } from '@/hooks/useAuth';
 import { trpc } from '@/providers/trpc';
 import { PASSWORD_HINT, passwordProblem } from '@contracts/passwordPolicy';
 
@@ -19,8 +19,6 @@ type Field = typeof fields[number]['name'];
 
 export default function AccountCenter() {
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
-  const cache = useQueryClient();
   const form = useRef<HTMLFormElement>(null);
   const [values, setValues] = useState({ current: '', next: '', confirm: '' });
   const [error, setError] = useState<{ field?: Field; message: string } | null>(null);
@@ -32,11 +30,7 @@ export default function AccountCenter() {
     }
   }
   const change = trpc.auth.changePassword.useMutation({
-    onSuccess: () => {
-      clearSession();
-      cache.clear();
-      navigate('/login', { replace: true, state: { passwordChanged: true } });
-    },
+    onSuccess: () => endSession('passwordChanged'),
     onError: e => {
       if (e.message === '原密码错误') report('当前密码不正确', 'current');
       else if (e.message === '新密码不能与原密码相同') report(e.message, 'next');

@@ -153,6 +153,8 @@ describe("real HTTP identity and token lifecycle",()=>{
     await expect(admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:invalid})).rejects.toThrow("只能使用英文字母和数字");
     await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"T2m7yR"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await expect(api(old).customer.list.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await expect(admin.userAdmin.list.query()).resolves.toBeDefined();
     const changed=await api().auth.login.mutate({username:"member",password:"T2m7yR"});
     expect(changed.user.passwordChangeOnly).toBe(true);
     await api(changed.token).auth.changePassword.mutate({oldPassword:"T2m7yR",newPassword:"NewFixture82"});
