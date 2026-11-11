@@ -1,0 +1,274 @@
+import { Hono } from "hono";
+import { stream } from "hono/streaming";
+import { chatRequestSchema } from "@contracts/aiService";
+import { getSessionUserFromRequest, type SessionUser } from "../context";
+import { resolveAiConfig } from "../services/aiServiceConfig";
+import { AiServiceError } from "../services/aiResources";
+import { aiTimeout, providerCall, providerJson } from "../services/aiProvider";
+
+export const aiRoutes = new Hono<{ Variables: { user: SessionUser } }>();
+aiRoutes.use("*", async (c, next) => {
+  const user = await getSessionUserFromRequest(c.req.raw);
+  if (!user)
+    return c.json({ error: { message: "请先登录并完成账号验证" } }, 401);
+  c.set("user", user);
+  return next();
+});
+aiRoutes.onError((error, c) => {
+  const status = error instanceof AiServiceError ? error.status : 400;
+  return c.json(
+    {
+      error: {
+        message:
+          error instanceof AiServiceError
+            ? error.message
+            : "AI请求无效，请检查资料后重试",
+      },
+    },
+    status as 400
+  );
+});
+
+function chatContent(data: Record<string, unknown>) {
+  const choices = data.choices as
+    { finish_reason?: string; message?: { content?: unknown } }[] | undefined;
+  if (
+    data.error ||
+    choices?.[0]?.finish_reason === "length" ||
+    typeof choices?.[0]?.message?.content !== "string" ||
+    !choices[0].message.content.trim()
+  )
+    throw new AiServiceError(
+      "provider",
+      "AI输出未完整完成，请缩小资料范围或重试"
+    );
+  return choices[0].message.content;
+}
+
+aiRoutes.post("/chat", async c => {
+  // These uses have the same approved-account policy as existing knowledge-pack
+  // and weekly-report APIs. Project AI has its own resource-checked endpoints.
+  const parsed = chatRequestSchema.safeParse(await c.req.json());
+  if (!parsed.success)
+    throw new AiServiceError("provider", "AI请求用途或参数不支持", 400);
+  const user = c.get("user");
+  const input = parsed.data,
+    config = resolveAiConfig();
+  const call = providerCall(
+    config,
+    input.purpose,
+    c.req.raw.signal,
+    aiTimeout("AI_CHAT_TOTAL_TIMEOUT_MS", 30 * 60_000),
+    user.id
+  );
+  let handedOff = false;
+  try {
+    const response = await call.fetch(
+      "/v1/chat/completions",
+      JSON.stringify({
+        model: config.model,
+        messages: input.messages,
+        temperature: input.temperature ?? 0.3,
+        max_tokens:
+          input.max_tokens ??
+          (input.purpose === "weekly_section" ? 8192 : 32768),
+        stream: input.stream ?? true,
+      })
+    );
+    if (
+      !(response.headers.get("content-type") || "").includes(
+        "text/event-stream"
+      )
+    ) {
+      const data = await providerJson(response);
+      const content = chatContent(data);
+      call.finish("success", data.usage);
+      return c.json({ choices: [{ message: { content } }], usage: data.usage });
+    }
+    c.header("Content-Type", "text/event-stream; charset=utf-8");
+    c.header("Cache-Control", "no-cache, no-transform");
+    c.header("X-Accel-Buffering", "no");
+    handedOff = true;
+    return stream(c, async output => {
+      output.onAbort(() => call.abort());
+      const reader = response.body!.getReader(),
+        decoder = new TextDecoder();
+      let buffer = "",
+        completed = false,
+        hasContent = false,
+        size = 0,
+        usage: unknown;
+      let idle: ReturnType<typeof setTimeout>;
+      const rearm = () => {
+        clearTimeout(idle);
+        idle = setTimeout(
+          call.abort,
+          aiTimeout("AI_CHAT_IDLE_TIMEOUT_MS", 20 * 60_000)
+        );
+      };
+      rearm();
+      try {
+        while (!completed) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          rearm();
+          size += value.length;
+          if (size > 8 * 1024 * 1024) throw Error("response too large");
+          buffer += decoder.decode(value, { stream: true });
+          // Parse lines, not network chunks: UTF-8 and JSON may span chunks.
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            if (!line.trim().startsWith("data:")) continue;
+            const payload = line.trim().slice(5).trim();
+            if (payload === "[DONE]") {
+              completed = true;
+              break;
+            }
+            const data = JSON.parse(payload);
+            if (data.error) throw Error("provider error");
+            if (data.usage) usage = data.usage;
+            const choice = data.choices?.[0];
+            if (choice?.finish_reason && choice.finish_reason !== "stop")
+              throw Error("incomplete generation");
+            const delta = choice?.delta?.content ?? choice?.message?.content;
+            if (typeof delta === "string" && delta) {
+              hasContent = true;
+              await output.write(
+                `data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`
+              );
+            }
+          }
+        }
+        if (!completed || !hasContent) throw Error("incomplete stream");
+        await output.write("data: [DONE]\n\n");
+        call.finish("success", usage);
+      } catch {
+        call.abort();
+        if (!output.aborted)
+          await output
+            .write(
+              `data: ${JSON.stringify({ error: { message: "AI生成中断或未完整完成，请重试" } })}\n\n`
+            )
+            .catch(() => undefined);
+        call.finish(output.aborted ? "cancelled" : "failed");
+      } finally {
+        clearTimeout(idle!);
+        call.abort();
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    });
+  } finally {
+    if (!handedOff) {
+      call.abort();
+      call.finish("failed");
+    }
+  }
+});
+
+function audioSignature(bytes: Uint8Array) {
+  const s = new TextDecoder("latin1").decode(bytes);
+  return (
+    (s.startsWith("RIFF") && s.slice(8, 12) === "WAVE") ||
+    s.startsWith("ID3") ||
+    s.startsWith("OggS") ||
+    s.startsWith("fLaC") ||
+    s.slice(4, 8) === "ftyp" ||
+    (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) ||
+    [0x1a, 0x45, 0xdf, 0xa3].every((b, i) => bytes[i] === b)
+  );
+}
+async function boundedAudioForm(request: Request, signal: AbortSignal) {
+  if (!request.body) throw new AiServiceError("provider", "录音文件缺失", 400);
+  const reader = request.body.getReader(),
+    chunks: Uint8Array[] = [];
+  let size = 0;
+  const stop = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 10 * 1024 * 1024 + 64 * 1024)
+        throw new AiServiceError("provider", "录音文件或上传封装过大", 400);
+      chunks.push(value);
+    }
+    if (signal.aborted)
+      throw new AiServiceError("network", "录音上传已中止或超时");
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return await new Response(bytes, {
+      headers: { "Content-Type": request.headers.get("Content-Type") || "" },
+    }).formData();
+  } finally {
+    signal.removeEventListener("abort", stop);
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+aiRoutes.post("/transcribe", async c => {
+  const user = c.get("user");
+  const config = resolveAiConfig();
+  const call = providerCall(
+    config,
+    "audio_transcription",
+    c.req.raw.signal,
+    aiTimeout("AI_AUDIO_TOTAL_TIMEOUT_MS", 20 * 60_000),
+    user.id
+  );
+  try {
+    const form = await boundedAudioForm(c.req.raw, call.signal),
+      file = form.get("file");
+    let invalidField = false;
+    form.forEach((_value, key) => {
+      if (!["file", "language", "response_format"].includes(key))
+        invalidField = true;
+    });
+    if (invalidField || form.getAll("file").length !== 1)
+      throw new AiServiceError("provider", "录音请求参数不支持", 400);
+    if (
+      !(file instanceof File) ||
+      file.size === 0 ||
+      file.size > 10 * 1024 * 1024 ||
+      !/\.(wav|mp3|ogg|flac|aac|m4a|mp4|webm)$/i.test(file.name) ||
+      !audioSignature(new Uint8Array(await file.slice(0, 64).arrayBuffer()))
+    )
+      throw new AiServiceError("provider", "录音格式无效或文件超过10MB", 400);
+    const format = form.get("response_format") || "verbose_json",
+      language = form.get("language");
+    if (
+      !["json", "verbose_json"].includes(String(format)) ||
+      (language && !/^[a-z-]{2,12}$/i.test(String(language)))
+    )
+      throw new AiServiceError("provider", "转写参数无效", 400);
+    const outgoing = new FormData();
+    outgoing.append("file", file);
+    outgoing.append("model", config.audioModel);
+    outgoing.append("response_format", String(format));
+    if (language) outgoing.append("language", String(language));
+    const data = await providerJson(
+      await call.fetch("/v1/audio/transcriptions", outgoing)
+    );
+    if (data.error || typeof data.text !== "string")
+      throw new AiServiceError("provider", "转写响应无效，请重试");
+    call.finish("success", data.usage);
+    return c.json({
+      text: data.text,
+      duration: data.duration,
+      audio_info: data.audio_info,
+      segments: data.segments,
+      words: data.words,
+    });
+  } finally {
+    call.abort();
+    call.finish("failed");
+  }
+});

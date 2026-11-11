@@ -247,7 +247,7 @@ export async function generateWeeklyReport(
 
   const { content } = await chatCompletionStream(
     [{ role: 'user', content: prompt }],
-    { model: 'senseaudio-s2', temperature: 0.3, maxTokens: 32768, onProgress, signal },
+    { purpose: 'weekly_report', model: 'senseaudio-s2', temperature: 0.3, maxTokens: 32768, onProgress, signal },
   );
 
   // Parse JSON from response
@@ -291,7 +291,7 @@ export async function regenerateSection(
 
   const { content } = await chatCompletionStream(
     [{ role: 'user', content: prompt }],
-    { model: 'senseaudio-s2', temperature: 0.3, maxTokens: 8192 },
+    { purpose: 'weekly_section', model: 'senseaudio-s2', temperature: 0.3, maxTokens: 8192 },
   );
 
   // Parse JSON from response

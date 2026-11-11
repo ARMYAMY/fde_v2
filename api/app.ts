@@ -5,11 +5,14 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
 import { projectFiles } from "./routes/projectFiles";
+import { aiRoutes } from "./routes/ai";
 
 /** Same production HTTP routes, without binding a port or starting workers. */
 export function createApp() {
   const app = new Hono<{ Bindings: HttpBindings }>();
-  app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
+  const normalBodyLimit = bodyLimit({ maxSize: 50 * 1024 * 1024 });
+  // Transcription authenticates first and bounds upload bytes/time itself.
+  app.use((c, next) => c.req.path === "/api/ai/transcribe" ? next() : normalBodyLimit(c, next));
   const trpcHandler = (c: Context<{ Bindings: HttpBindings }>) =>
     fetchRequestHandler({
       endpoint: "/api/trpc",
@@ -20,6 +23,7 @@ export function createApp() {
   app.all("/api/trpc", trpcHandler);
   app.all("/api/trpc/*", trpcHandler);
   app.route("/api/project-files", projectFiles);
+  app.route("/api/ai", aiRoutes);
   app.all("/api/*", c => c.json({ error: "Not Found" }, 404));
   return app;
 }

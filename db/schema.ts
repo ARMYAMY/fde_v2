@@ -9,6 +9,20 @@ import { sql } from "drizzle-orm";
 
 // ── Users ───────────────────────────────────────────────
 
+// Singleton configuration: an explicit disabled/error record never falls back to env.
+export const aiServiceConfigs = sqliteTable("ai_service_configs", {
+  id: integer("id").primaryKey(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull(),
+  encryptedKey: text("encrypted_key"),
+  nonce: text("nonce"),
+  authTag: text("auth_tag"),
+  version: integer("version").notNull(),
+  checksJson: text("checks_json", { mode: "json" }).$type<import("../contracts/aiService").AiChecks | null>(),
+  checkedAt: integer("checked_at", { mode: "timestamp" }),
+  updatedBy: integer("updated_by").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+});
+
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   username: text("username").notNull().unique(),

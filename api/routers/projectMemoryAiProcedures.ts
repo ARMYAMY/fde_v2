@@ -23,6 +23,7 @@ import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, displayPa
 import { protectedQuery } from "../middleware";
 import { env } from "../lib/env";
 import { LLM_CONFIG } from "../lib/llm";
+import { resolveAiConfig } from "../services/aiServiceConfig";
 import {
   enqueueBackgroundJob,
   retryFailedJob,
@@ -53,6 +54,12 @@ import {
 } from "../services/projectMemoryAccess";
 import { searchProjectMemory } from "../services/projectMemorySearch";
 import { listProjectMembers } from "../repositories/projectRepository";
+
+function assertModelConfigured() {
+  if (LLM_CONFIG.mock) return;
+  try { resolveAiConfig(); }
+  catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "AI服务暂不可用，请联系管理员" }); }
+}
 
 function assertAiAudience(user: { role: string }) {
   if (env.projectMemoryAiAudience === "admin" && user.role !== "admin") {
@@ -436,6 +443,7 @@ export const projectMemoryAiProcedures = {
         input.projectId,
         "edit"
       );
+      assertModelConfigured();
       if (access.project.memoryRevision !== input.expectedMemoryRevision)
         throw new TRPCError({
           code: "CONFLICT",
@@ -553,6 +561,7 @@ export const projectMemoryAiProcedures = {
         input.projectId,
         "edit"
       );
+      assertModelConfigured();
       const sourceIds = [...new Set(input.sourceDocumentIds)].sort(
         (a, b) => a - b
       );
@@ -1588,6 +1597,7 @@ export const projectMemoryAiProcedures = {
         input.projectId,
         "manage"
       );
+      assertModelConfigured();
       const job = await enqueueBackgroundJob({
         jobType: "project_summary_generate",
         businessKey: `project-summary:${input.projectId}:${access.project.memoryRevision}:${PROJECT_SUMMARY_PROMPT_VERSION}`,

@@ -2,27 +2,16 @@
 // API Base: https://api.senseaudio.cn
 // Docs: https://docs.senseaudio.cn
 
-const API_BASE = 'https://api.senseaudio.cn';
+const API_BASE = '/api/ai';
+function sessionHeaders(): Record<string, string> {
+  const token = localStorage.getItem('ai_fde_token');
+  if (!token) throw new Error('请先登录');
+  return { Authorization: `Bearer ${token}` };
+}
 
 // ── Settings ──────────────────────────────────────────────
 
-const STORAGE_KEY = 'senseaudio_api_key';
-
-export function getApiKey(): string {
-  return localStorage.getItem(STORAGE_KEY) || '';
-}
-
-export function setApiKey(key: string): void {
-  if (key.trim()) {
-    localStorage.setItem(STORAGE_KEY, key.trim());
-  } else {
-    localStorage.removeItem(STORAGE_KEY);
-  }
-}
-
-export function hasApiKey(): boolean {
-  return !!getApiKey();
-}
+// Provider credentials live only on the server. Never import the old local key.
 
 // ── Types ─────────────────────────────────────────────────
 
@@ -142,6 +131,7 @@ async function readChatStream(
   let accumulated = '';
   let buffer = '';
   let done = false;
+  let terminalError: Error | undefined;
 
   // 空闲超时计时器：每次收到数据就重置；连续 20 分钟无数据则中止
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -152,17 +142,20 @@ async function readChatStream(
   const rearm = () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
+      terminalError = timeoutError();
       reader.cancel().catch(() => {});
-      onAbort?.(timeoutError());
+      onAbort?.(terminalError);
     }, REQUEST_TIMEOUT_MS);
   };
   // 外部取消信号
   const onExternalAbort = () => {
+    terminalError = new CancelledError();
     if (timer) clearTimeout(timer);
     reader.cancel().catch(() => {});
-    onAbort?.(new CancelledError());
+    onAbort?.(terminalError);
   };
   if (externalSignal?.aborted) {
+    await reader.cancel().catch(() => {});
     throw new CancelledError();
   }
   externalSignal?.addEventListener('abort', onExternalAbort);
@@ -191,6 +184,7 @@ async function readChatStream(
         }
         try {
           const json = JSON.parse(payload);
+          if (json.error) throw new Error(json.error.message || 'AI生成中断，请重试');
           const delta: string = json.choices?.[0]?.delta?.content
             ?? json.choices?.[0]?.message?.content
             ?? '';
@@ -198,16 +192,21 @@ async function readChatStream(
             accumulated += delta;
             onProgress?.(accumulated);
           }
-        } catch {
-          // 忽略不完整的 JSON 行（SSE 分片），内容已由 buffer 机制保护
+        } catch (error) {
+          // Lines are complete here; malformed data must not become partial success.
+          throw error instanceof Error ? error : new Error('AI响应无效');
         }
       }
     }
   } finally {
     if (timer) clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 
+  if (terminalError) throw terminalError;
+  if (!done || !accumulated.trim()) throw new Error('AI生成未完整完成，请重试');
   return accumulated;
 }
 
@@ -218,6 +217,7 @@ async function readChatStream(
 export async function chatCompletionStream(
   messages: ChatMessage[],
   options: {
+    purpose?: 'knowledge_package' | 'weekly_report' | 'weekly_section';
     model?: string;
     temperature?: number;
     maxTokens?: number;
@@ -225,27 +225,22 @@ export async function chatCompletionStream(
     signal?: AbortSignal;
   } = {},
 ): Promise<ChatCompletionResult> {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error('请先配置 SenseAudio API Key');
-  }
-
   const {
-    model = 'senseaudio-s2',
+    purpose = 'knowledge_package',
     temperature = 0.3,
     maxTokens = 8000,
     onProgress,
     signal,
   } = options;
 
-  const response = await fetchWithTimeout(`${API_BASE}/v1/chat/completions`, {
+  const response = await fetchWithTimeout(`${API_BASE}/chat`, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${apiKey}`,
+      ...sessionHeaders(),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model,
+      purpose,
       messages,
       temperature,
       max_tokens: maxTokens,
@@ -292,29 +287,22 @@ export async function transcribeAudio(
     responseFormat?: 'json' | 'text' | 'verbose_json';
   } = {}
 ): Promise<TranscriptionResult> {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error('请先配置 SenseAudio API Key');
-  }
-
   const {
-    model = 'senseaudio-asr-pro-1.5-260319',
     language = 'zh',
     responseFormat = 'verbose_json',
   } = options;
 
   const formData = new FormData();
   formData.append('file', audioFile);
-  formData.append('model', model);
   formData.append('response_format', responseFormat);
   if (language) {
     formData.append('language', language);
   }
 
-  const response = await fetchWithTimeout(`${API_BASE}/v1/audio/transcriptions`, {
+  const response = await fetchWithTimeout(`${API_BASE}/transcribe`, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${apiKey}`,
+      ...sessionHeaders(),
     },
     body: formData,
   });
@@ -343,32 +331,28 @@ export async function transcribeAudio(
 export async function chatCompletion(
   messages: ChatMessage[],
   options: {
+    purpose?: 'knowledge_package' | 'weekly_report' | 'weekly_section';
     model?: string;
     temperature?: number;
     maxTokens?: number;
     stream?: boolean;
   } = {}
 ): Promise<ChatCompletionResult> {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error('请先配置 SenseAudio API Key');
-  }
-
   const {
-    model = 'senseaudio-s2',
+    purpose = 'knowledge_package',
     temperature = 0.3,
     maxTokens = 8000,
     stream = false,
   } = options;
 
-  const response = await fetchWithTimeout(`${API_BASE}/v1/chat/completions`, {
+  const response = await fetchWithTimeout(`${API_BASE}/chat`, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${apiKey}`,
+      ...sessionHeaders(),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model,
+      purpose,
       messages,
       temperature,
       max_tokens: maxTokens,

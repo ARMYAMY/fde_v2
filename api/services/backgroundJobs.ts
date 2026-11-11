@@ -135,12 +135,15 @@ export async function failJob(jobId: number, runToken: string, error: unknown) {
     )
     .limit(1);
   if (!current[0]) return false;
-  const exhausted = error instanceof NonRetryableJobError || current[0].attempts >= current[0].maxAttempts;
+  const resource = (error as { resourceCode?: string } | null)?.resourceCode;
+  const deferred = resource === "busy";
+  const exhausted = !deferred && (resource === "config" || resource === "disabled" || error instanceof NonRetryableJobError || current[0].attempts >= current[0].maxAttempts);
   const now = new Date();
   const result = await getDb()
     .update(backgroundJobs)
     .set({
       status: exhausted ? "failed" : "pending",
+      ...(deferred ? { attempts: Math.max(0, current[0].attempts - 1) } : {}),
       step: exhausted ? "failed" : "retry_waiting",
       progress: 0,
       runToken: null,

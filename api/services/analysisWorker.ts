@@ -12,6 +12,8 @@ import { runVisitAnalysis } from "./analysisService";
 import { runVisitBrief } from "./briefService";
 import { getFailureTransition, MAX_TASK_ATTEMPTS } from "./analysisTaskLifecycle";
 import { claimAnalysisTask } from "./analysisTaskStore";
+import { aiWorkPaused } from "./aiServiceConfig";
+import { aiHasCapacity } from "./aiResources";
 
 const queue: number[] = [];
 let running = false;
@@ -97,6 +99,7 @@ async function pump() {
   running = true;
   try {
     while (queue.length > 0) {
+      if (aiWorkPaused() || !aiHasCapacity()) break;
       const taskId = queue.shift()!;
       activeTaskId = taskId;
       try {
@@ -116,6 +119,6 @@ async function pump() {
     }
   } finally {
     running = false;
-    if (queue.length > 0) void pump();
+    if (queue.length > 0) { const timer = setTimeout(() => void pump(), 5_000); timer.unref?.(); }
   }
 }

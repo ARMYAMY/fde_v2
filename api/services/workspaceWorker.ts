@@ -1,4 +1,6 @@
 import type { backgroundJobs, domainOutbox } from "@db/schema";
+import { aiWorkPaused } from "./aiServiceConfig";
+import { aiHasCapacity } from "./aiResources";
 import {
   claimNextJob,
   completeJob,
@@ -45,11 +47,14 @@ export async function processOutboxBatch(
 }
 
 export async function processJobBatch(handlers: Record<string, JobHandler>, maxItems = 5) {
-  const jobTypes = Object.keys(handlers);
-  if (jobTypes.length === 0) return { processed: 0, failed: 0 };
+  const aiTypes = new Set(["project_candidate_extract", "project_organize", "project_summary_generate"]);
+  const registeredTypes = Object.keys(handlers);
+  if (registeredTypes.length === 0) return { processed: 0, failed: 0 };
   let processed = 0;
   let failed = 0;
   for (let index = 0; index < maxItems; index++) {
+    const jobTypes = registeredTypes.filter(type => !aiTypes.has(type) || (!aiWorkPaused() && aiHasCapacity()));
+    if (!jobTypes.length) break;
     const job = await claimNextJob(jobTypes);
     if (!job) break;
     try {
