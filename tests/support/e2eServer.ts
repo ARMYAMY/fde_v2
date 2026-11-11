@@ -16,7 +16,7 @@ const passwordHash=hashPassword("fixture-browser-password-123");
 for(const [id,username,role,status] of [
   [1,"fixture-admin","admin","approved"],[2,"fixture-owner","user","approved"],
   [3,"fixture-member","user","approved"],[4,"fixture-viewer","user","approved"],
-  [5,"fixture-disabled","user","disabled"],
+  [5,"fixture-disabled","user","disabled"],[6,"fixture-reset","user","approved"],
 ] as const)db.insert(schema.users).values({id,username,displayName:username,role,status,passwordHash}).run();
 db.insert(schema.users).values({ username: "fixture-first-login", role: "user", status: "approved", passwordHash: hashPassword("1234") }).run();
 db.insert(schema.customerGroups).values({id:1,name:"远程测试客户",normalizedName:"browser-fixture"}).run();

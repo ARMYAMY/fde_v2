@@ -14,7 +14,7 @@ import { hashPassword } from "../../api/services/passwords";
 // Requests go through Hono + tRPC HTTP serialization + createContext.
 // This in-process HTTP-adapter test is not a TCP or browser E2E test.
 const app=createApp(), db=getDb(), sqlite=getSqliteClient();
-const password="test-fixture-password-123";
+const password="G7m3pK";
 function api(token?:string) {
   return createTRPCProxyClient<AppRouter>({links:[httpBatchLink({
     url:"http://fixture.invalid/api/trpc",transformer:superjson,
@@ -56,7 +56,7 @@ describe("real HTTP identity and token lifecycle",()=>{
     for (const [method, url] of [["GET", "/api/project-files/1/download"], ["POST", "/api/project-files/upload"]]) {
       expect((await app.request(url, { method, headers: { Authorization: `Bearer ${limited.token}` } })).status).toBe(401);
     }
-    const newPassword = " 一个可以包含空格和汉字的较长测试口令 ";
+    const newPassword = "N9k4pT";
     const change = (oldPassword: string, next: string) => api(limited.token).auth.changePassword.mutate({ oldPassword, newPassword: next });
     await expect(change("输错了", newPassword)).rejects.toThrow("原密码错误");
     await expect(change("1234", "password123456789")).rejects.toThrow("太容易猜到");
@@ -68,6 +68,15 @@ describe("real HTTP identity and token lifecycle",()=>{
     expect(fresh.user.passwordChangeOnly).toBe(false);
     await expect(api(fresh.token).auth.changePassword.mutate({oldPassword: newPassword, newPassword})).rejects.toThrow("新密码不能与原密码相同");
     expect((await api(otherToken).auth.me.query()).user.id).toBe(other.id);
+  });
+  it("accepts a pre-existing password verbatim when logging in and changing it", async () => {
+    const user = addUser("历史成员");
+    const legacy = " 原来使用的密码! ";
+    db.update(schema.users).set({passwordHash: hashPassword(legacy)}).where(eq(schema.users.id,user.id)).run();
+    const session = await api().auth.login.mutate({username:user.username, password:legacy});
+    await api(session.token).auth.changePassword.mutate({oldPassword:legacy, newPassword:password});
+    await expect(api(session.token).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await expect(login(user.username)).resolves.toBeTruthy();
   });
   it.each(["林", "林".repeat(51)])("rejects out-of-range registration names", async username => {
     await expect(api().auth.register.mutate({ username, password }))
@@ -138,11 +147,15 @@ describe("real HTTP identity and token lifecycle",()=>{
     await admin.userAdmin.setRole.mutate({id:user.id,role:"admin"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
     old=await login("member");
-    await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"reset-fixture-password"});
+    const invalid = "legacy pass9";
+    await expect(api().auth.register.mutate({username:"无效注册",password:invalid})).rejects.toThrow("只能使用英文字母和数字");
+    await expect(api(old).auth.changePassword.mutate({oldPassword:password,newPassword:invalid})).rejects.toThrow("只能使用英文字母和数字");
+    await expect(admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:invalid})).rejects.toThrow("只能使用英文字母和数字");
+    await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"T2m7yR"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
-    const changed=await api().auth.login.mutate({username:"member",password:"reset-fixture-password"});
+    const changed=await api().auth.login.mutate({username:"member",password:"T2m7yR"});
     expect(changed.user.passwordChangeOnly).toBe(true);
-    await api(changed.token).auth.changePassword.mutate({oldPassword:"reset-fixture-password",newPassword:"changed-fixture-password"});
+    await api(changed.token).auth.changePassword.mutate({oldPassword:"T2m7yR",newPassword:"NewFixture82"});
     await expect(api(changed.token).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
   });
   it("refuses admin-only operations from an approved ordinary member",async()=>{

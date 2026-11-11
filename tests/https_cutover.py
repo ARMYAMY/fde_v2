@@ -175,7 +175,7 @@ try:
         assert response.status == 200 and response.read() == (app / "public/index.html").read_bytes()
     login = rpc(url, "auth.login", {"username":"fixture","password":"1234"})
     assert login["user"]["passwordChangeOnly"]
-    new = "a distinct fixture passphrase for HTTPS"
+    new = "HttpsFixture74"
     rpc(url, "auth.changePassword", {"oldPassword":"1234","newPassword":new}, login["token"])
     assert not rpc(url, "auth.login", {"username":"fixture","password":new})["user"]["passwordChangeOnly"]
     try:
