@@ -129,9 +129,14 @@ export default function ProjectList() {
 
   const createError = createProject.error;
   const rejectionCode = createError?.data?.code;
-  const createErrorMessage = rejectionCode && ['BAD_REQUEST', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'PRECONDITION_FAILED'].includes(rejectionCode)
+  const explicitlyRejected = rejectionCode && ['BAD_REQUEST', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'PRECONDITION_FAILED'].includes(rejectionCode);
+  const createErrorMessage = explicitlyRejected
     ? createError?.message
     : '未收到创建结果，请先到项目列表核对名称和负责人，确认没有记录后再创建。';
+
+  function changeCreateOpen(open: boolean) {
+    if (!creating.current) setCreateOpen(open);
+  }
 
   const columns = useMemo<ColumnDef<ProjectRow>[]>(() => [
     {
@@ -265,10 +270,11 @@ export default function ProjectList() {
         </CardContent>
       </Card>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent>
+      <Dialog open={createOpen} onOpenChange={changeCreateOpen}>
+        <DialogContent showCloseButton={!createProject.isPending}>
           <DialogHeader><DialogTitle>新建项目空间</DialogTitle><DialogDescription>先填写最少信息，后续再逐步补充。项目编号由系统自动生成。</DialogDescription></DialogHeader>
-          <div className="space-y-3">
+          <fieldset className="space-y-3" disabled={createProject.isPending}
+            onChange={() => { if (explicitlyRejected) createProject.reset(); }}>
             <label className="block text-sm">客户<select value={form.customerGroupId} onChange={event => setForm(current => ({ ...current, customerGroupId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="">请选择客户</option>{(customers.data ?? []).map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
             <label className="block text-sm">名称<Input className="mt-1" value={form.name} onChange={event => setForm(current => ({ ...current, name: event.target.value }))} placeholder="例如：知识库培训试点" /></label>
             <div className="grid grid-cols-2 gap-3">
@@ -282,14 +288,14 @@ export default function ProjectList() {
             </div>
             <label className="block text-sm">目标<textarea value={form.objective} onChange={event => setForm(current => ({ ...current, objective: event.target.value }))} rows={3} className="mt-1 w-full rounded-md border p-3 text-sm" placeholder="客户希望解决什么问题？" /></label>
             {createError && <p role="alert" className="text-sm text-red-600">{createErrorMessage}</p>}
-          </div>
+          </fieldset>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
+            <Button variant="outline" disabled={createProject.isPending} onClick={() => changeCreateOpen(false)}>取消</Button>
             <Button disabled={!canCreate || createProject.isPending} onClick={handleCreate}>
               <span aria-hidden="true" className="inline-flex items-center justify-center">
                 {createProject.isPending ? <Loader2 className="animate-spin" /> : <Plus />}
               </span>
-              <span>创建</span>
+              <span>{createProject.isPending ? '创建中…' : '创建'}</span>
             </Button>
           </DialogFooter>
         </DialogContent>

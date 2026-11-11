@@ -43,7 +43,7 @@ async function prepare(page: Page, name: string, type = "project") {
   return {open, dialog, input, create, requests: () => requests};
 }
 
-async function verifyCreated(page: Page, name: string, type: string, requests: () => number) {
+async function verifyCreated(page: Page, name: string, type: string, requests: () => number, expectedRequests = 1) {
   await expect(page.getByRole("heading", {name, exact:true})).toBeVisible();
   const found = rows(name);
   expect(found).toHaveLength(1);
@@ -53,7 +53,7 @@ async function verifyCreated(page: Page, name: string, type: string, requests: (
   await expect(page.getByText(row.code, {exact:false}).first()).toBeVisible();
   await page.goto("/#/projects");
   await expect(page.getByRole("row").filter({hasText:name})).toContainText(row.code);
-  expect(requests()).toBe(1);
+  expect(requests()).toBe(expectedRequests);
 }
 
 function gate() {
@@ -111,8 +111,9 @@ test("rapid mouse clicks with a delayed response create only one project", async
   try {
     await form.create.dblclick();
     await held.committed;
-    await expect(form.create).toBeDisabled();
-    const box = await form.create.boundingBox();
+    const pending = form.dialog.getByRole("button", {name:"创建中…", exact:true});
+    await expect(pending).toBeDisabled();
+    const box = await pending.boundingBox();
     if (!box) throw new Error("Create button disappeared");
     await page.mouse.dblclick(box.x + box.width/2, box.y + box.height/2);
     expect(form.requests()).toBe(1);
@@ -120,27 +121,50 @@ test("rapid mouse clicks with a delayed response create only one project", async
   await verifyCreated(page, name, "project", form.requests);
 });
 
-for (const close of ["取消", "Escape"]) {
-  test("reopening via " + close + " while pending cannot submit again", async ({page}) => {
-    const name = "虚构建档-重开-" + close;
-    const form = await prepare(page, name);
-    const held = await holdResponse(page);
-    try {
-      await form.create.click();
-      await held.committed;
-      if (close === "取消") await form.dialog.getByRole("button", {name:"取消"}).click();
-      else await page.keyboard.press("Escape");
-      await expect(form.dialog).toHaveCount(0);
-      await form.open.click();
-      await expect(form.input).toHaveValue(name);
-      await expect(form.create).toBeDisabled();
-      const box = await form.create.boundingBox();
-      if (!box) throw new Error("Create button disappeared");
-      await page.mouse.click(box.x + box.width/2, box.y + box.height/2);
-    } finally { held.release(); }
-    await verifyCreated(page, name, "project", form.requests);
-  });
-}
+test("pending creation locks the draft and blocks every dialog dismissal", async ({page}) => {
+  const name = "虚构建档-等待期间";
+  const form = await prepare(page, name);
+  const held = await holdResponse(page);
+  try {
+    await form.create.click();
+    await held.committed;
+    await expect(form.dialog.getByRole("button", {name:"创建中…", exact:true})).toBeDisabled();
+    await expect(form.input).toBeDisabled();
+    await expect(form.dialog.locator("input:enabled, select:enabled, textarea:enabled")).toHaveCount(0);
+    await expect(form.dialog.getByRole("button", {name:"Close", exact:true})).toHaveCount(0);
+
+    const cancel = form.dialog.getByRole("button", {name:"取消"});
+    await expect(cancel).toBeDisabled();
+    const box = await cancel.boundingBox();
+    if (!box) throw new Error("Cancel button disappeared");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(form.dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(form.dialog).toBeVisible();
+    await page.mouse.click(8, 8);
+    await expect(form.dialog).toBeVisible();
+    await expect(form.input).toHaveValue(name);
+    expect(form.requests()).toBe(1);
+  } finally { held.release(); }
+  await verifyCreated(page, name, "project", form.requests);
+});
+
+test("after rejection an edit clears feedback and the same dialog creates successfully", async ({page}) => {
+  const name = "虚构建档-原地修正";
+  const invalidName = name + "长".repeat(201);
+  const form = await prepare(page, invalidName);
+  await form.create.click(); // The real API rejects a name longer than 200 characters.
+  const alert = form.dialog.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await expect(alert).not.toContainText("未收到创建结果");
+  await expect(form.input).toHaveValue(invalidName);
+  await expect(form.input).toBeEnabled();
+  expect(rows(invalidName)).toHaveLength(0);
+  await form.input.fill(name);
+  await expect(alert).toHaveCount(0);
+  await form.create.click();
+  await verifyCreated(page, name, "project", form.requests, 2);
+});
 
 test("a real server rejection keeps the form and writes no project", async ({page}) => {
   const name = "虚构建档-客户不存在";
@@ -168,6 +192,15 @@ test("lost reply after a real commit tells the user to check the list", async ({
   await form.create.click();
   await expect(form.dialog.getByRole("alert")).toContainText("未收到创建结果，请先到项目列表核对名称和负责人");
   await expect(form.input).toHaveValue(name);
+  const editedName = name + "-未提交";
+  await form.input.fill(editedName);
+  await expect(form.dialog.getByRole("alert")).toContainText("未收到创建结果");
+  await form.dialog.getByRole("button", {name:"取消"}).click();
+  await expect(form.dialog).toHaveCount(0);
+  await form.open.click();
+  await expect(form.input).toHaveValue(editedName);
+  await expect(form.dialog.getByRole("alert")).toContainText("未收到创建结果");
+  expect(rows(editedName)).toHaveLength(0);
   await page.reload();
   const found = rows(name);
   expect(found).toHaveLength(1);
