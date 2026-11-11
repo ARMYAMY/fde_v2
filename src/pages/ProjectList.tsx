@@ -107,6 +107,12 @@ export default function ProjectList() {
     },
   });
 
+  const createError = createProject.error;
+  const rejectionCode = createError?.data?.code;
+  const createErrorMessage = rejectionCode && ['BAD_REQUEST', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'PRECONDITION_FAILED'].includes(rejectionCode)
+    ? createError?.message
+    : '未收到创建结果，请先到项目列表核对名称和负责人，确认没有记录后再创建。';
+
   const columns = useMemo<ColumnDef<ProjectRow>[]>(() => [
     {
       accessorKey: 'code',
@@ -255,11 +261,16 @@ export default function ProjectList() {
               <label className="block text-sm">风险<select value={form.riskLevel} onChange={event => setForm(current => ({ ...current, riskLevel: event.target.value as typeof current.riskLevel }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
             </div>
             <label className="block text-sm">目标<textarea value={form.objective} onChange={event => setForm(current => ({ ...current, objective: event.target.value }))} rows={3} className="mt-1 w-full rounded-md border p-3 text-sm" placeholder="客户希望解决什么问题？" /></label>
-            {createProject.error && <p className="text-sm text-red-600">{createProject.error.message}</p>}
+            {createError && <p role="alert" className="text-sm text-red-600">{createErrorMessage}</p>}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
-            <Button disabled={!form.customerGroupId || !form.name.trim() || !form.ownerUserId || !form.stageId || createProject.isPending} onClick={() => createProject.mutate({ customerGroupId: Number(form.customerGroupId), name: form.name, businessType: form.businessType, ownerUserId: Number(form.ownerUserId), ownerMemberRole: form.ownerMemberRole, stageId: Number(form.stageId), objective: form.objective || null, accessLevel: 'internal', riskLevel: form.riskLevel })}>{createProject.isPending ? <Loader2 className="animate-spin" /> : <Plus />}创建</Button>
+            <Button disabled={!form.customerGroupId || !form.name.trim() || !form.ownerUserId || !form.stageId || createProject.isPending} onClick={() => createProject.mutate({ customerGroupId: Number(form.customerGroupId), name: form.name, businessType: form.businessType, ownerUserId: Number(form.ownerUserId), ownerMemberRole: form.ownerMemberRole, stageId: Number(form.stageId), objective: form.objective || null, accessLevel: 'internal', riskLevel: form.riskLevel })}>
+              <span aria-hidden="true" className="inline-flex items-center justify-center">
+                {createProject.isPending ? <Loader2 className="animate-spin" /> : <Plus />}
+              </span>
+              <span>创建</span>
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

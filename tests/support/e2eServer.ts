@@ -19,6 +19,10 @@ for(const [id,username,role,status] of [
   [5,"fixture-disabled","user","disabled"],
 ] as const)db.insert(schema.users).values({id,username,displayName:username,role,status,passwordHash}).run();
 db.insert(schema.users).values({ username: "fixture-first-login", role: "user", status: "approved", passwordHash: hashPassword("1234") }).run();
+db.insert(schema.stages).values([
+  {name:"虚构商机阶段",stageType:"opportunity",isDefault:1},
+  {name:"虚构项目阶段",stageType:"project",isDefault:1},
+]).run();
 db.insert(schema.customerGroups).values({id:1,name:"远程测试客户",normalizedName:"browser-fixture"}).run();
 const quote="会议确认：资料中没有的信息保持为空，不推测、不编造。";
 for(const [id,name] of [[1,"远程测试项目"],[2,"AI审核测试项目"]] as const) {

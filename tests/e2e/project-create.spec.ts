@@ -1,0 +1,173 @@
+import { expect, test, type Page } from "@playwright/test";
+import Database from "better-sqlite3";
+import { assertTestEnvironment } from "../support/environment";
+
+const endpoint = "**/api/trpc/project.create*";
+let db: Database.Database;
+test.beforeAll(() => {
+  const safe = assertTestEnvironment(process.env, process.cwd());
+  db = new Database(safe.databasePath, { readonly: true, fileMustExist: true });
+});
+test.afterAll(() => db?.close());
+
+function rows(name: string) {
+  return db.prepare("SELECT id, code, business_type FROM projects WHERE name = ?").all(name) as
+    { id: number; code: string; business_type: string }[];
+}
+
+async function prepare(page: Page, name: string, type = "project") {
+  await page.goto("/#/login");
+  await page.getByPlaceholder("输入用户名").fill("fixture-owner");
+  await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");
+  await page.locator('form button[type="submit"]').click();
+  await page.getByRole("button", { name: "项目", exact: true }).click();
+  const open = page.getByRole("button", { name: "新建商机或项目" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: /^客户/ }).selectOption("1");
+  await dialog.getByRole("combobox", { name: /^类型/ }).selectOption(type);
+  await expect(dialog.getByRole("combobox", { name: /^阶段/ }).locator("option:checked"))
+    .toHaveText(type === "project" ? "虚构项目阶段" : "虚构商机阶段");
+  const input = dialog.getByPlaceholder("例如：知识库培训试点");
+  await input.fill(name);
+  const create = dialog.getByRole("button", { name: "创建", exact: true });
+  await expect(create).toBeEnabled();
+  expect(rows(name)).toHaveLength(0);
+  let requests = 0;
+  page.on("request", req => {
+    if (req.method() === "POST" && new URL(req.url()).pathname.split("/").pop()?.split(",").includes("project.create")) requests++;
+  });
+  return {open, dialog, input, create, requests: () => requests};
+}
+
+async function verifyCreated(page: Page, name: string, type: string, requests: () => number) {
+  await expect(page.getByRole("heading", {name, exact:true})).toBeVisible();
+  const found = rows(name);
+  expect(found).toHaveLength(1);
+  const [row] = found;
+  expect(row.business_type).toBe(type);
+  await expect(page).toHaveURL(new RegExp("#/projects/" + row.id + "(?:[?].*)?$"));
+  await expect(page.getByText(row.code, {exact:false}).first()).toBeVisible();
+  await page.goto("/#/projects");
+  await expect(page.getByRole("row").filter({hasText:name})).toContainText(row.code);
+  expect(requests()).toBe(1);
+}
+
+function gate() {
+  let open!: () => void;
+  const wait = new Promise<void>(resolve => { open = resolve; });
+  return {open, wait};
+}
+
+// Let the real transaction commit first, but keep the originating button pending.
+async function holdResponse(page: Page) {
+  const committed = gate(), release = gate();
+  await page.route(endpoint, async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    committed.open();
+    await release.wait;
+    await route.fulfill({response});
+  });
+  return { committed: committed.wait, release: release.open };
+}
+
+for (const type of ["opportunity", "project"]) {
+  test("create returns the same " + type + " in detail, list and database", async ({page}) => {
+    const name = "虚构建档-" + type;
+    const form = await prepare(page, name, type);
+    await form.create.click();
+    await verifyCreated(page, name, type, form.requests);
+  });
+}
+
+test("create survives external replacement of its visible text node", async ({page}) => {
+  const name = "虚构建档-文字改写";
+  const form = await prepare(page, name);
+  await form.create.evaluate(button => {
+    const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const text = walker.currentNode as Text;
+      if (text.data.trim() === "创建") {
+        const wrapper = document.createElement("span");
+        wrapper.textContent = text.data;
+        text.replaceWith(wrapper);
+        return;
+      }
+    }
+    throw new Error("Expected the create label");
+  });
+  await form.create.click();
+  await verifyCreated(page, name, "project", form.requests);
+});
+
+test("rapid mouse clicks with a delayed response create only one project", async ({page}) => {
+  const name = "虚构建档-慢响应";
+  const form = await prepare(page, name);
+  const held = await holdResponse(page);
+  try {
+    await form.create.dblclick();
+    await held.committed;
+    await expect(form.create).toBeDisabled();
+    const box = await form.create.boundingBox();
+    if (!box) throw new Error("Create button disappeared");
+    await page.mouse.dblclick(box.x + box.width/2, box.y + box.height/2);
+    expect(form.requests()).toBe(1);
+  } finally { held.release(); }
+  await verifyCreated(page, name, "project", form.requests);
+});
+
+for (const close of ["取消", "Escape"]) {
+  test("reopening via " + close + " while pending cannot submit again", async ({page}) => {
+    const name = "虚构建档-重开-" + close;
+    const form = await prepare(page, name);
+    const held = await holdResponse(page);
+    try {
+      await form.create.click();
+      await held.committed;
+      if (close === "取消") await form.dialog.getByRole("button", {name:"取消"}).click();
+      else await page.keyboard.press("Escape");
+      await expect(form.dialog).toHaveCount(0);
+      await form.open.click();
+      await expect(form.input).toHaveValue(name);
+      await expect(form.create).toBeDisabled();
+      const box = await form.create.boundingBox();
+      if (!box) throw new Error("Create button disappeared");
+      await page.mouse.click(box.x + box.width/2, box.y + box.height/2);
+    } finally { held.release(); }
+    await verifyCreated(page, name, "project", form.requests);
+  });
+}
+
+test("a real server rejection keeps the form and writes no project", async ({page}) => {
+  const name = "虚构建档-客户不存在";
+  const form = await prepare(page, name);
+  await page.route(endpoint, async route => {
+    const batch = route.request().postDataJSON();
+    batch["0"].json.customerGroupId = 999999;
+    await route.continue({postData:JSON.stringify(batch)});
+  });
+  await form.create.click();
+  await expect(form.dialog.getByRole("alert")).toContainText("客户不存在");
+  await expect(form.input).toHaveValue(name);
+  expect(form.requests()).toBe(1);
+  expect(rows(name)).toHaveLength(0);
+});
+
+test("lost reply after a real commit tells the user to check the list", async ({page}) => {
+  const name = "虚构建档-响应丢失";
+  const form = await prepare(page, name);
+  await page.route(endpoint, async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
+  await form.create.click();
+  await expect(form.dialog.getByRole("alert")).toContainText("未收到创建结果，请先到项目列表核对名称和负责人");
+  await expect(form.input).toHaveValue(name);
+  await page.reload();
+  const found = rows(name);
+  expect(found).toHaveLength(1);
+  await expect(page.getByRole("row").filter({hasText:name})).toContainText(found[0].code);
+  expect(form.requests()).toBe(1);
+});
