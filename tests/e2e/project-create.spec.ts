@@ -35,7 +35,10 @@ async function prepare(page: Page, name: string, type = "project") {
   expect(rows(name)).toHaveLength(0);
   let requests = 0;
   page.on("request", req => {
-    if (req.method() === "POST" && new URL(req.url()).pathname.split("/").pop()?.split(",").includes("project.create")) requests++;
+    if (req.method() !== "POST") return;
+    // Two mutations in one HTTP batch are two create operations.
+    const batch = new URL(req.url()).pathname.split("/").pop()?.split(",") ?? [];
+    requests += batch.filter(path => path === "project.create").length;
   });
   return {open, dialog, input, create, requests: () => requests};
 }

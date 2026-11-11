@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../api/router';
@@ -99,13 +99,33 @@ export default function ProjectList() {
     }
   }, [form.stageId, stages.data]);
 
+  const creating = useRef(false);
   const createProject = trpc.project.create.useMutation({
+    onSettled: () => { creating.current = false; },
     onSuccess: async project => {
       await utils.project.list.invalidate();
       setCreateOpen(false);
       navigate(`/projects/${project.id}`);
     },
   });
+
+  const canCreate = Boolean(form.customerGroupId && form.name.trim() && form.ownerUserId && form.stageId);
+  function handleCreate() {
+    // Two clicks can arrive before React renders the pending state.
+    if (!canCreate || creating.current) return;
+    creating.current = true;
+    createProject.mutate({
+      customerGroupId: Number(form.customerGroupId),
+      name: form.name,
+      businessType: form.businessType,
+      ownerUserId: Number(form.ownerUserId),
+      ownerMemberRole: form.ownerMemberRole,
+      stageId: Number(form.stageId),
+      objective: form.objective || null,
+      accessLevel: 'internal',
+      riskLevel: form.riskLevel,
+    });
+  }
 
   const createError = createProject.error;
   const rejectionCode = createError?.data?.code;
@@ -265,7 +285,7 @@ export default function ProjectList() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
-            <Button disabled={!form.customerGroupId || !form.name.trim() || !form.ownerUserId || !form.stageId || createProject.isPending} onClick={() => createProject.mutate({ customerGroupId: Number(form.customerGroupId), name: form.name, businessType: form.businessType, ownerUserId: Number(form.ownerUserId), ownerMemberRole: form.ownerMemberRole, stageId: Number(form.stageId), objective: form.objective || null, accessLevel: 'internal', riskLevel: form.riskLevel })}>
+            <Button disabled={!canCreate || createProject.isPending} onClick={handleCreate}>
               <span aria-hidden="true" className="inline-flex items-center justify-center">
                 {createProject.isPending ? <Loader2 className="animate-spin" /> : <Plus />}
               </span>
