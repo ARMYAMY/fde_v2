@@ -21,6 +21,14 @@ const ApiSettings = lazyPage(() => import('@/pages/ApiSettings'));
 const MyTasks = lazyPage(() => import('@/pages/MyTasks'));
 const ProjectList = lazyPage(() => import('@/pages/ProjectList'));
 const ProjectOverview = lazyPage(() => import('@/pages/ProjectOverview'));
+const QuoteList = lazyPage(() => import('@/pages/QuoteList'));
+const QuoteDetail = lazyPage(() => import('@/pages/QuoteDetail'));
+const QuoteConfirmation = lazyPage(() => import('@/pages/QuoteConfirmation'));
+const QuoteContract = lazyPage(() => import('@/pages/QuoteContract'));
+const ContractList = lazyPage(() => import('@/pages/ContractList'));
+const QuoteBuilder = lazyPage(() => import('@/pages/QuoteBuilder'));
+const QuotePriceBook = lazyPage(() => import('@/pages/QuotePriceBook'));
+const QuoteAgentAccess = lazyPage(() => import('@/pages/QuoteAgentAccess'));
 
 // A tab can outlive the release that supplied its chunk URLs. Only reload when
 // the server actually has a different entry, and preserve the requested hash.
@@ -62,6 +70,14 @@ function App() {
         <Route path="/my-tasks" element={<MyTasks />} />
         <Route path="/projects" element={<ProjectList />} />
         <Route path="/projects/:projectId" element={<ProjectOverview />} />
+        <Route path="/quotes" element={<QuoteList />} />
+        <Route path="/quotes/builder" element={<QuoteBuilder />} />
+        <Route path="/quotes/price-book" element={<QuotePriceBook />} />
+        <Route path="/quotes/agent" element={<QuoteAgentAccess />} />
+        <Route path="/quotes/:quoteId/confirmation" element={<QuoteConfirmation />} />
+        <Route path="/contracts" element={<ContractList />} />
+        <Route path="/contracts/:contractId" element={<QuoteContract />} />
+        <Route path="/quotes/:quoteId" element={<QuoteDetail />} />
         <Route path="/customers" element={<CustomerList />} />
         <Route path="/customers/:customerId" element={<CustomerDetail />} /> {/* customerId is now customer name */}
         {/* 拜访作战台功能已移除 */}
@@ -76,6 +92,9 @@ function App() {
         <Route path="/settings" element={<ApiSettings />} />
         <Route path="/user-admin" element={<UserAdmin />} />
       </Route>
+
+      {/* 未知路由兜底：避免 HashRouter 下白屏 */}
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

@@ -1,0 +1,116 @@
+import { useMemo, useState } from "react";
+import { useNavigate } from "react-router";
+import { History, Loader2 } from "lucide-react";
+import { PriceBookRulesSchema, type PriceBookRules } from "@contracts/quote";
+import { trpc } from "@/providers/trpc";
+import { useAuth } from "@/hooks/useAuth";
+import { Button } from "@/components/ui/button";
+import { PriceBookEditor } from "@/components/quote/PriceBookEditor";
+import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
+import { formatDateTime, displayPriceBookName } from "@/lib/quote";
+
+/** 价目表独立页：销售随时查阅费率，管理员直接修改并启用新版本。 */
+export default function QuotePriceBook() {
+  const navigate = useNavigate();
+  const { isAdmin } = useAuth();
+  const catalogs = trpc.quote.catalogs.list.useQuery(undefined, { retry: false });
+  const [selectedBookId, setSelectedBookId] = useState<number | null>(null);
+  const [draft, setDraft] = useState<PriceBookRules | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const activeBook = catalogs.data?.find(book => book.status === "active");
+  const selectedBook = useMemo(
+    () => catalogs.data?.find(book => book.id === selectedBookId) ?? activeBook,
+    [activeBook, catalogs.data, selectedBookId]
+  );
+  const rules = draft ?? (activeBook?.rulesJson ? PriceBookRulesSchema.parse(activeBook.rulesJson) : null);
+
+  const saveBook = trpc.quote.catalogs.save.useMutation();
+  const activateBook = trpc.quote.catalogs.activate.useMutation();
+  const saving = saveBook.isPending || activateBook.isPending;
+
+  function selectBook(id: number) {
+    const book = catalogs.data?.find(item => item.id === id);
+    if (!book) return;
+    setSelectedBookId(id);
+    setDraft(PriceBookRulesSchema.parse(book.rulesJson));
+    setError("");
+    setNotice("");
+  }
+
+  async function save() {
+    if (!draft || !isAdmin) return;
+    setError("");
+    setNotice("");
+    const parsed = PriceBookRulesSchema.safeParse(draft);
+    if (!parsed.success) {
+      setError(parsed.error.issues.map(issue => `${issue.path.join(".")}：${issue.message}`).join("；"));
+      return;
+    }
+    try {
+      const saved = await saveBook.mutateAsync({ name: selectedBook?.name, rules: parsed.data, note: "更新角色费率与核算参数" });
+      await activateBook.mutateAsync({ priceBookId: saved.id });
+      await catalogs.refetch();
+      // 价目表更新后，修订对话框会按新价目表重算预览（preview 为 POST mutation，无 query 缓存可失效）。
+      setSelectedBookId(saved.id);
+      setDraft(null);
+      setNotice("已保存并启用，新报价将使用这份价目表。");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "保存失败，请稍后重试。");
+    }
+  }
+
+  return (
+    <div className="quote-theme mx-auto w-full max-w-5xl space-y-6 pb-8">
+      <QuotePageHeader
+        onBack={() => navigate("/quotes")}
+        eyebrow="FDE · RATE CARD"
+        title="价目表"
+        description="四大类全口径价目表（人力、硬件一体机、云与 Token、软件 License 与差旅）与税费红线集中在这里。销售查价、估算与报价都以这份基线为准。"
+        actions={activeBook && (
+          <span className="inline-flex flex-wrap items-center gap-2 rounded-full border border-zinc-200 bg-white px-3.5 py-2 text-xs text-zinc-500 shadow-[0_1px_2px_rgba(24,24,27,0.04)]">
+            <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
+            <span className="font-medium text-zinc-800">生效中</span>
+            <span className="text-zinc-300">|</span>
+            {displayPriceBookName(activeBook.name)} v{activeBook.version}
+            {activeBook.activatedAt && <span className="text-zinc-500">{formatDateTime(activeBook.activatedAt)}</span>}
+          </span>
+        )}
+      />
+
+      {catalogs.isLoading ? (
+        <div role="status" className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-200 bg-white py-20 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在加载价目表…</div>
+      ) : catalogs.error ? (
+        <div role="alert" className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600"><p>暂时未能加载价目表，请重试。</p><Button variant="outline" onClick={() => void catalogs.refetch()}>重新加载</Button></div>
+      ) : !rules ? (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm leading-6 text-amber-800">还没有启用中的价目表。请管理员先保存并启用一份。</p>
+      ) : (
+        <>
+          {!isAdmin && <p className="rounded-xl border border-zinc-200 bg-white px-4 py-3 text-xs leading-5 text-zinc-500">当前为只读视图。需要调整费率或红线，请联系管理员。</p>}
+          <PriceBookEditor key={selectedBook?.id ?? "active"} value={rules} onChange={value => { setDraft(value); setNotice(""); }} disabled={saving} onSave={save} canEdit={isAdmin} />
+          {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">{error}</p>}
+          {notice && <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-800">{notice}</p>}
+
+          <details className="rounded-xl border border-zinc-200 bg-white">
+            <summary className="flex cursor-pointer items-center gap-2 px-5 py-4 text-sm text-zinc-600"><History className="size-4 text-zinc-500" />历史版本<span className="ml-1 text-xs text-zinc-500">共 {(catalogs.data ?? []).length} 份</span></summary>
+            <div className="divide-y divide-zinc-100 border-t border-zinc-100">
+              {(catalogs.data ?? []).map(book => (
+                <button key={book.id} type="button" onClick={() => selectBook(book.id)} className={`flex w-full flex-wrap items-center justify-between gap-2 px-5 py-3 text-left text-sm hover:bg-zinc-50 ${selectedBook?.id === book.id ? "bg-zinc-50" : ""}`}>
+                  <span className="font-medium text-zinc-800">{displayPriceBookName(book.name)}</span>
+                  <span className="flex items-center gap-3 text-xs text-zinc-500">
+                    <span>v{book.version}</span>
+                    <span className={book.status === "active" ? "rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700" : "rounded-full bg-zinc-100 px-2 py-0.5"}>{book.status === "active" ? "生效中" : "历史版本"}</span>
+                    <span>{book.activatedAt ? formatDateTime(book.activatedAt) : "-"}</span>
+                    <span>{((book.rulesJson as PriceBookRules).laborRoles ?? []).length} 个角色</span>
+                    <span>{((book.rulesJson as PriceBookRules).catalogItems ?? []).length} 条标准价目</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}

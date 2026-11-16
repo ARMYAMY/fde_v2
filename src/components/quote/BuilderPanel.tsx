@@ -4,14 +4,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronDown, Loader2, Sparkles, Undo2 } from "lucide-react";
 import {
   BUNDLES,
+  BUILDER_CATALOG_CATEGORY_LABEL,
+  BUILDER_UNIT_LABEL,
   DEFAULT_TAX_CONFIG,
   MAX_BUILDER_ITEMS,
+  TAX_CATEGORY_META,
   applyCopilotActions,
   builderItemsToProjectConfig,
   computeBuilderQuote,
   instantiateBundle,
+  instantiateCatalogEntry,
+  isMoneyBasedItem,
   itemEffortDays,
   reverseDiscountPct,
+  type BuilderCatalogCategory,
   type BuilderItem,
   type BuilderRole,
   type BuilderTaxConfig,
@@ -19,7 +25,7 @@ import {
   type OptimizePlan,
   type ProjectQuoteConfigLike,
 } from "@contracts/builder";
-import { computeQuote, QuoteConfigSchema, stableStringify, type PriceBookRules } from "@contracts/quote";
+import { computeQuote, QuoteConfigSchema, stableStringify, type PriceBookCatalogEntry, type PriceBookRules } from "@contracts/quote";
 import { buildBuilderSchedule } from "@contracts/builderSchedule";
 import type { BuilderEstimateResult } from "@contracts/quoteBuilderEstimate";
 import { trpc } from "@/providers/trpc";
@@ -28,16 +34,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BuilderCopilot } from "@/components/quote/BuilderCopilot";
 import { BuilderKpiBar } from "@/components/quote/BuilderKpiBar";
+import { QuoteAdviceSection } from "@/components/quote/QuoteAdviceSection";
 import { BuilderItemsEditor } from "@/components/quote/BuilderItemsEditor";
 import { QuoteRequirementInput } from "@/components/quote/QuoteRequirementInput";
+import { EstimateQuestionsPanel } from "@/components/quote/EstimateQuestionsPanel";
 import { WorkBlockLibrary } from "@/components/quote/WorkBlockLibrary";
-import { AddIconButton, GhostAddButton } from "@/components/quote/AddButtons";
+import { AddIconButton, AssembleButton, GhostAddButton } from "@/components/quote/AddButtons";
 import { formatCents } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import type { BuilderDraft, RequirementDraft } from "@/lib/quoteDraft";
 
 type Props = {
   roles: BuilderRole[];
+  /** 四大类全口径价目表：报价页可直接点选插入 */
+  catalog?: PriceBookCatalogEntry[];
   priceBookId?: number;
   priceBookVersion?: number;
   priceBookHash?: string;
@@ -63,8 +73,10 @@ function newItem(roleId: string): BuilderItem {
   };
 }
 
+const CATALOG_GROUPS: BuilderCatalogCategory[] = ["labor", "hardware", "cloud", "software_expense"];
+
 /** 需求输入与报价共用同一份明细，AI 生成后即可编辑和保存。 */
-export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHash, priceBookRules, taxConfig = DEFAULT_TAX_CONFIG, onSendToQuote, onAiTitle, onStageChange, initialItems = [], initialDiscount = 100, initialDraft, onDraftChange, onConfigChange, disabled = false }: Props) {
+export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHash, priceBookRules, catalog = [], taxConfig = DEFAULT_TAX_CONFIG, onSendToQuote, onAiTitle, onStageChange, initialItems = [], initialDiscount = 100, initialDraft, onDraftChange, onConfigChange, disabled = false }: Props) {
   const defaultRoleId = roles[0]?.id ?? "";
   const builder = useQuoteBuilder(initialDraft?.items ?? initialItems, initialDraft?.discountPct ?? initialDiscount);
   const { items, discountPct } = builder;
@@ -79,6 +91,7 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [plans, setPlans] = useState<OptimizePlan[] | null>(null);
   const [plansFor, setPlansFor] = useState("");
+  const [selectedCatalogKeys, setSelectedCatalogKeys] = useState<Set<string>>(() => new Set());
   const basis = stableStringify({ items, discountPct, roles, taxConfig });
   const currentBasis = useRef(basis);
   const detailsHeading = useRef<HTMLDivElement>(null);
@@ -98,10 +111,10 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
       if (!parsed.success) return { config: null, error: parsed.error.issues[0]?.message ?? "请检查报价明细" };
       const missing = items.find(item => itemEffortDays(item, taxConfig) > 0 && !roles.some(role => role.id === item.roleId));
       if (missing) return { config: null, error: `请为「${missing.name}」选择负责角色。` };
-      const emptyEffort = items.find(item => item.kind !== "hardware" && itemEffortDays(item, taxConfig) <= 0);
+      const emptyEffort = items.find(item => !isMoneyBasedItem(item) && itemEffortDays(item, taxConfig) <= 0);
       if (emptyEffort) return { config: null, error: `请补充「${emptyEffort.name}」的工作量，或删除不需要的条目。` };
-      const unpricedHardware = items.find(item => item.kind === "hardware" && item.extraCost <= 0);
-      if (unpricedHardware) return { config: null, error: `请补充「${unpricedHardware.name}」的采购金额，或先从本次报价中删除。` };
+      const unpricedLine = items.find(item => isMoneyBasedItem(item) && item.priceOverride == null && item.unitPrice == null && item.extraCost <= 0);
+      if (unpricedLine) return { config: null, error: `请补充「${unpricedLine.name}」的采购金额或对外单价，或先从本次报价中删除。` };
       if (priceBookRules) computeQuote(parsed.data, priceBookRules, priceBookVersion ?? 1);
       return { config, error: "" };
     } catch (error) {
@@ -166,6 +179,27 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
     builder.addItems(additions, `加入组合：${BUNDLES[bundleKey]?.label ?? bundleKey}`);
   }
 
+  function toggleCatalogEntry(key: string) {
+    setSelectedCatalogKeys(previous => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }
+
+  /** 一键插入勾选的价目表条目：税目、单价、成本、单位全部从价目表带出，插入后仍可改数量与单价。 */
+  function assembleCatalogEntries(entries: PriceBookCatalogEntry[]) {
+    if (!entries.length) return;
+    const additions = entries.map(entry => instantiateCatalogEntry(entry, defaultRoleId, taxConfig));
+    if (items.length + additions.length > MAX_BUILDER_ITEMS) { setAiStatus(`最多可添加 ${MAX_BUILDER_ITEMS} 项，请先删除不需要的明细。`); return; }
+    builder.addItems(additions, `从标准价目表插入 ${additions.length} 项`);
+    setSelectedCatalogKeys(new Set());
+  }
+
+  function insertSelectedCatalogEntries() {
+    assembleCatalogEntries(catalog.filter(entry => selectedCatalogKeys.has(entry.key)));
+  }
+
   function assembleWorkBlocks(additions: BuilderItem[]) {
     if (items.length + additions.length > MAX_BUILDER_ITEMS) { setAiStatus(`最多可添加 ${MAX_BUILDER_ITEMS} 项，请先删除不需要的明细。`); return; }
     builder.addItems(additions, "加入常用服务");
@@ -187,6 +221,58 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
     <div className="min-w-0 space-y-5">
       {priceBookId != null && (
         <QuoteRequirementInput priceBookId={priceBookId} priceBookVersion={priceBookVersion} priceBookHash={priceBookHash} hasItems={hasItems} replacesEstimate={items.some(item => generatedItemIds.has(item.id))} initialDraft={initialDraft?.requirement} onDraftChange={setRequirementDraft} disabled={disabled} onEstimated={receiveEstimate} onBusyChange={setAiBusy} />
+      )}
+
+      {catalog.length > 0 && (
+        <section aria-label="从标准价目表添加" className="overflow-hidden rounded-2xl border border-zinc-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-zinc-900">从标准价目表添加</h2>
+              <p className="mt-0.5 text-xs leading-5 text-zinc-500">人力、硬件一体机、Token 年包、云主机、软件 License、差旅包干都可一键勾选插入；单价、成本与税目自动带出，插入后可直接改数量与单价。</p>
+            </div>
+            <AssembleButton count={selectedCatalogKeys.size} onClick={insertSelectedCatalogEntries} label="把勾选的价目加入报价单" />
+          </div>
+          <div className="grid gap-3 border-t border-zinc-100 p-3 sm:p-4 lg:grid-cols-2">
+            {CATALOG_GROUPS.map(category => {
+              const entries = catalog.filter(entry => entry.category === category);
+              if (!entries.length) return null;
+              return (
+                <div key={category} className="min-w-0 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                    <p className="text-xs font-medium text-zinc-800">{BUILDER_CATALOG_CATEGORY_LABEL[category].label}</p>
+                    <span className="text-[10px] text-zinc-500">{BUILDER_CATALOG_CATEGORY_LABEL[category].hint}</span>
+                  </div>
+                  <ul className="mt-2 space-y-1.5">
+                    {entries.map(entry => {
+                      const selected = selectedCatalogKeys.has(entry.key);
+                      return (
+                        <li key={entry.key}>
+                          <button
+                            type="button"
+                            aria-pressed={selected}
+                            aria-label={`勾选价目 ${entry.name}`}
+                            disabled={editingDisabled}
+                            onClick={() => toggleCatalogEntry(entry.key)}
+                            className={cn(
+                              "flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors motion-reduce:transition-none disabled:opacity-50",
+                              selected ? "border-red-200 bg-red-50/70" : "border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50"
+                            )}
+                          >
+                            <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border text-[10px] font-semibold", selected ? "border-red-600 bg-red-600 text-white" : "border-zinc-300 text-transparent")} aria-hidden>✓</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-xs font-medium text-zinc-800">{entry.name}</span>
+                              <span className="block truncate text-[10px] tabular-nums text-zinc-500">{formatCents(entry.listPrice * 100)} {BUILDER_UNIT_LABEL[entry.unit].label} · {TAX_CATEGORY_META[entry.taxCategory].shortLabel}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {!hasItems && (
@@ -223,11 +309,23 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
                         {estimateResult.memoryReferences.length > 0 && <details className="mt-1"><summary className="w-fit cursor-pointer text-red-700">已参考 {estimateResult.memoryReferences.length} 条团队经验</summary><ul className="mt-2 space-y-2">{estimateResult.memoryReferences.map(memory => <li key={memory.id} className="rounded-lg bg-zinc-50 px-3 py-2"><a className="font-medium text-red-700 hover:underline" href={`#/quotes/${memory.quoteId}`}>{memory.quoteNo} · {memory.customerName}</a><p className="whitespace-pre-wrap break-words">{memory.content}</p></li>)}</ul></details>}
                       </div>
                     )}
-                    {(estimateResult.questions.length > 0 || estimateResult.assumptions.length > 0 || estimateResult.evidence.length > 0) && (
+                    {estimateResult.questions.length > 0 && (
+                      <div className="mt-3">
+                        <EstimateQuestionsPanel
+                          questions={estimateResult.questions}
+                          quoteLabel={{ quoteNo: "", title: estimateResult.title, issuedOn: new Date().toLocaleDateString("zh-CN") }}
+                          disabled={editingDisabled}
+                          onBackfillRequirement={appendix => {
+                            setRequirementDraft(current => ({ ...current, text: [current.text, appendix].filter(Boolean).join("\n\n").slice(0, 8000) }));
+                            setManualOpen(false);
+                          }}
+                        />
+                      </div>
+                    )}
+                    {(estimateResult.assumptions.length > 0 || estimateResult.evidence.length > 0) && (
                       <details className="mt-3">
-                        <summary className="w-fit cursor-pointer text-xs text-zinc-500 transition-colors hover:text-zinc-800">查看估算依据与假设</summary>
+                        <summary className="w-fit cursor-pointer text-xs text-zinc-500 transition-colors hover:text-zinc-800">查看估算假设与客户原文依据</summary>
                         <div className="mt-3 grid gap-4 rounded-xl border border-zinc-200/80 bg-white/90 p-4 text-xs leading-6 text-zinc-600 lg:grid-cols-2">
-                          {estimateResult.questions.length > 0 && <div><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-amber-700">保存前建议确认</p><ul className="space-y-1.5">{estimateResult.questions.map((question, index) => <li key={index} className="flex gap-2"><span aria-hidden className="mt-2 size-1 shrink-0 rounded-full bg-amber-500" /><span>{question}</span></li>)}</ul></div>}
                           {estimateResult.assumptions.length > 0 && <div><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">本次估算的假设</p><ul className="space-y-1.5">{estimateResult.assumptions.map((assumption, index) => <li key={index} className="flex gap-2"><span aria-hidden className="mt-2 size-1 shrink-0 rounded-full bg-zinc-400" /><span>{assumption}</span></li>)}</ul></div>}
                           {estimateResult.evidence.length > 0 && <div className="lg:col-span-2"><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">客户原文依据</p><ul className="space-y-2">{estimateResult.evidence.map((evidence, index) => <li key={index} className="rounded-lg bg-zinc-50 px-3 py-2"><span className="text-zinc-500">{estimateResult.items.find(item => item.id === evidence.itemId)?.name}：</span>{evidence.quote}</li>)}</ul></div>}
                         </div>
@@ -265,30 +363,7 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
               </div>
             </details>
 
-            <section aria-label="报价建议" className="overflow-hidden rounded-xl border border-zinc-200 bg-white text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-5 py-4">
-                <h3 className="font-medium text-zinc-900">这单怎么报价更稳妥</h3>
-                <span className={cn("rounded-full px-2.5 py-1 text-xs", !priceAdvice.ready || priceAdvice.roomCents < 0 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>
-                  {!priceAdvice.ready ? "待补齐核算" : priceAdvice.roomCents < 0 ? "需要调整" : "达到团队毛利底线"}
-                </span>
-              </div>
-              <div className="space-y-4 p-5">
-                {priceAdvice.ready ? <dl className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-lg bg-zinc-50 p-3"><dt className="text-xs text-zinc-500">当前未税报价</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{formatCents(summary.totals.revenueCents)}</dd></div>
-                  <div className="rounded-lg bg-zinc-50 p-3"><dt className="text-xs text-zinc-500">守住红线（软件 {taxConfig.marginFloorPct}% / 硬件 {taxConfig.hardwareMarginFloorPct}%）的未税底价</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{formatCents(priceAdvice.floorCents)}</dd></div>
-                  <div className={cn("rounded-lg p-3", priceAdvice.roomCents < 0 ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900")}><dt className="text-xs">{priceAdvice.roomCents >= 0 ? "当前未税议价空间" : "距离底线还差"}</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{formatCents(Math.abs(priceAdvice.roomCents))}</dd></div>
-                </dl> : null}
-                <p className="text-xs leading-5 text-zinc-600">{priceAdvice.reason}</p>
-                <details className="text-xs text-zinc-500">
-                  <summary className="cursor-pointer py-1 font-medium text-zinc-600">这些金额怎么算？报价前还要核对什么？</summary>
-                  <div className="mt-2 space-y-2 leading-5">
-                    <p>未税底价 = 已录入成本 ÷（1 − 对应税目红线 + 退税红利率 − 附加税率），软/硬分别计算后相加，向上取整到分。议价空间 = 当前未税报价 − 未税底价。这里的空间不是额外折扣授权。</p>
-                    <p>请核对差旅、云资源、第三方服务及后续维护是否已计入；范围变化后应重新估算工作量。</p>
-                    <p>公司价目表不等于市场成交价，未核验的行情不会自动用于调价。对客户展示的含税总价以报价单为准。</p>
-                  </div>
-                </details>
-              </div>
-            </section>
+            <QuoteAdviceSection summary={summary} taxConfig={taxConfig} advice={priceAdvice} />
             <details className="rounded-xl border border-zinc-200 bg-white">
               <summary className="cursor-pointer px-5 py-4 text-sm text-zinc-600">价格与内部核算 <span className="ml-2 text-xs text-zinc-500">折扣、税费、成本与毛利</span></summary>
               <div className="space-y-5 border-t border-zinc-100 p-5">

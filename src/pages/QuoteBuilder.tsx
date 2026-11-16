@@ -1,0 +1,182 @@
+import { createBusinessId } from "@/lib/businessId";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { Loader2, CheckCircle2, X } from "lucide-react";
+import { builderTaxConfigFromRules, computeQuote, priceBookCatalogEntries, QuoteConfigSchema, stableStringify, type PriceBookRules } from "@contracts/quote";
+import { builderItemsToProjectConfig, DEFAULT_TAX_CONFIG, type BuilderItem, type BuilderRole, type ProjectQuoteConfigLike } from "@contracts/builder";
+import { trpc } from "@/providers/trpc";
+import { useAuth } from "@/hooks/useAuth";
+import { BuilderPanel } from "@/components/quote/BuilderPanel";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { QuotePageHeader, QuoteStepTrail } from "@/components/quote/QuotePageHeader";
+import { displayPriceBookName, formatCents } from "@/lib/quote";
+import { clearQuoteDraft, quoteDraftKey, readQuoteDraft, writeQuoteDraft, type BuilderDraft } from "@/lib/quoteDraft";
+
+export default function QuoteBuilder() {
+  const navigate = useNavigate();
+  const utils = trpc.useUtils();
+  const { user } = useAuth();
+  const draftKey = quoteDraftKey(user?.id);
+  const [restored] = useState(() => {
+    try { return readQuoteDraft(sessionStorage, draftKey); } catch { return null; }
+  });
+  const [builderDraft, setBuilderDraft] = useState<BuilderDraft | null>(restored?.builder ?? null);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const saved = useRef(false);
+  const saveRequest = useRef({ id: restored?.requestId ?? createBusinessId(), signature: restored?.requestSignature ?? "" });
+  const [requestVersion, setRequestVersion] = useState(0);
+  const catalogs = trpc.quote.catalogs.list.useQuery(undefined, { retry: false });
+  const activeBook = catalogs.data?.find(book => book.status === "active");
+  const rules = activeBook?.rulesJson as PriceBookRules | undefined;
+  const roles: BuilderRole[] = useMemo(() => (rules?.laborRoles ?? []).map(role => ({ id: role.key, name: role.name, costPerDay: role.costDailyRate, pricePerDay: role.dailyRate })), [rules]);
+  /** 四大类全口径价目表：人力复用角色单价，硬件/云/软件/差旅取 catalogItems。 */
+  const catalog = useMemo(() => { try { return rules ? priceBookCatalogEntries(rules) : []; } catch { return []; } }, [rules]);
+  const taxConfig = useMemo(() => rules ? builderTaxConfigFromRules(rules) : DEFAULT_TAX_CONFIG, [rules]);
+  const [pending, setPending] = useState<{ items: BuilderItem[]; config: ProjectQuoteConfigLike; priceBookId: number; totalCents: number } | null>(null);
+  const [title, setTitle] = useState(restored?.title ?? "");
+  const [customerName, setCustomerName] = useState(restored?.customerName ?? "");
+  const [selectedCustomerGroupId, setSelectedCustomerGroupId] = useState<number | null>(null);
+  const [customerFilter, setCustomerFilter] = useState("");
+  const customerOptions = trpc.quote.customerOptions.useQuery(undefined, { retry: false });
+  // 主档模糊建议：normalize 规则与服务端一致（去空格/小写），双向包含匹配。
+  const customerSuggestions = useMemo(() => {
+    const list = customerOptions.data ?? [];
+    const kw = customerFilter.trim().toLowerCase().replace(/[\s　]+/g, "");
+    if (!kw) return list.slice(0, 8);
+    return list.filter(item => {
+      const name = item.name.toLowerCase().replace(/[\s　]+/g, "");
+      return name.includes(kw) || kw.includes(name);
+    }).slice(0, 8);
+  }, [customerOptions.data, customerFilter]);
+  const [createError, setCreateError] = useState("");
+  const [stage, setStage] = useState<1 | 2>(1);
+  const [restoredBarVisible, setRestoredBarVisible] = useState(true);
+  const handleStageChange = useCallback((next: "requirements" | "review") => setStage(next === "review" ? 2 : 1), []);
+  const createQuote = trpc.quote.create.useMutation({
+    onSuccess: result => {
+      saved.current = true;
+      try { clearQuoteDraft(sessionStorage, draftKey); } catch { /* 服务端已保存。 */ }
+      void utils.quote.list.invalidate();
+      setPending(null); setCreateError("");
+      navigate(`/quotes/${result.quote.id}`);
+    },
+    onError: error => setCreateError(error.message),
+  });
+
+  useEffect(() => {
+    if (saved.current || !builderDraft || !draftKey) return;
+    const hasContent = builderDraft.items.length > 0 || builderDraft.requirement.text.trim() || builderDraft.requirement.materials.length > 0 || title.trim() || customerName.trim();
+    if (!hasContent) return;
+    try {
+      const ok = writeQuoteDraft(sessionStorage, draftKey, { version: 1, savedAt: Date.now(), priceBookHash: activeBook?.contentHash ?? restored?.priceBookHash ?? "", title, customerName, requestId: saveRequest.current.id, requestSignature: saveRequest.current.signature, builder: builderDraft });
+      setStorageFailed(!ok);
+    } catch { setStorageFailed(true); }
+  }, [builderDraft, title, customerName, draftKey, activeBook?.contentHash, restored?.priceBookHash, requestVersion]);
+
+  function openCreate(items: BuilderItem[], discountPct: number, estimateId?: string) {
+    if (!activeBook || !rules) return;
+    try {
+      const config = { ...builderItemsToProjectConfig(items, discountPct, taxConfig), ...(estimateId ? { estimateId } : {}) };
+      const breakdown = computeQuote(QuoteConfigSchema.parse(config), rules, activeBook.version);
+      setPending({ items: config.mixedItems, config, priceBookId: activeBook.id, totalCents: breakdown.totals.totalCents });
+      setCreateError("");
+    } catch (error) { setCreateError(error instanceof Error ? error.message : "请检查报价明细后再保存。"); }
+  }
+
+  function handleCreate() {
+    if (!pending || !title.trim() || !customerName.trim() || createQuote.isPending) return;
+    const input = { title: title.trim(), customerName: customerName.trim(), customerGroupId: selectedCustomerGroupId, projectId: null, config: pending.config, priceBookId: pending.priceBookId };
+    const signature = stableStringify(input);
+    if (saveRequest.current.signature !== signature) {
+      saveRequest.current = { id: createBusinessId(), signature };
+      setRequestVersion(value => value + 1);
+    }
+    createQuote.mutate({ ...input, requestId: saveRequest.current.id });
+  }
+
+  return (
+    <div className="quote-theme mx-auto w-full max-w-6xl space-y-6 pb-28">
+      <QuotePageHeader onBack={() => navigate("/quotes")} eyebrow="FDE · QUOTATION WORKSPACE" title="新建报价" description="把客户材料交给 AI，拆出可核对的工作量；价格按公司价目表计算，每一行都可以修改。" actions={<QuoteStepTrail current={stage} />} />
+      {restored && restoredBarVisible && (
+        <div role="status" className="quote-v3-rise flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-zinc-200/80 bg-white px-4 py-2.5 text-sm leading-6 text-zinc-600">
+          <p className="min-w-0 flex items-center gap-2">
+            <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden />
+            已恢复此标签页中尚未保存的报价。{activeBook && restored.priceBookHash !== activeBook.contentHash ? "价目表已有更新，当前金额已按最新版本重算，请核对后保存。" : "需求材料和人工修改均已保留。"}
+          </p>
+          <button type="button" onClick={() => setRestoredBarVisible(false)} aria-label="收起恢复提示" className="shrink-0 rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200">
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </div>
+      )}
+      {storageFailed && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">当前浏览器无法暂存草稿，请在离开页面前保存报价单。</p>}
+      {createError && !pending && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{createError}</p>}
+      {catalogs.isLoading ? (
+        <div role="status" className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-200 bg-white py-20 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在准备公司价目表…</div>
+      ) : catalogs.error ? (
+        <div role="alert" className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600"><p>暂时未能加载公司价目表，请重试。</p><Button variant="outline" onClick={() => void catalogs.refetch()}>重新加载</Button></div>
+      ) : roles.length === 0 || !activeBook ? (
+        <div className="quote-v3-rise flex flex-col items-center gap-4 rounded-2xl border border-amber-200/70 bg-amber-50/40 px-6 py-10 text-center">
+          <svg viewBox="0 0 120 72" className="h-18 w-30" fill="none" aria-hidden="true">
+            <rect x="8" y="14" width="70" height="46" rx="6" stroke="#D4D4D8" strokeWidth="2" fill="#FFFFFF" />
+            <rect x="16" y="24" width="34" height="4" rx="2" fill="#FECACA" />
+            <rect x="16" y="34" width="46" height="3" rx="1.5" fill="#E4E4E7" />
+            <rect x="16" y="42" width="28" height="3" rx="1.5" fill="#E4E4E7" />
+            <rect x="16" y="50" width="40" height="3" rx="1.5" fill="#E4E4E7" />
+            <circle cx="92" cy="46" r="16" fill="#FEF2F2" stroke="#DC2626" strokeWidth="2" />
+            <path d="M86 46l4 4 8-9" stroke="#DC2626" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M92 22v6M104 30l-4 4" stroke="#E4E4E7" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+          <p className="max-w-[52ch] text-sm leading-6 text-amber-800">需要先由管理员在「报价 → 价目表」中设置服务角色和单价，之后即可自动估算报价。</p>
+        </div>
+      ) : (
+        <>
+          <div className="quote-v3-rise flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-4 py-2.5 text-xs text-zinc-500">
+            <p className="min-w-0 truncate">计价基线：<span className="font-medium text-zinc-800">{displayPriceBookName(activeBook.name)} v{activeBook.version}</span><span className="mx-1.5 text-zinc-300">|</span>{roles.length} 个角色 · {catalog.length} 条标准价目 · 服务 {taxConfig.serviceTaxPct}% / 硬件 {taxConfig.hardwareTaxPct}% / 软件 {taxConfig.softwareLicenseTaxPct}%（退 {taxConfig.softwareLicenseTaxPct - taxConfig.selfSoftwareEffectiveTaxPct}%）/ 技术开发 0% · <span className="inline-flex items-center gap-1">红线 软件 {taxConfig.marginFloorPct}% / 硬件 {taxConfig.hardwareMarginFloorPct}%<span aria-hidden className="inline-block h-2 w-[2px] rounded-full bg-red-600" /></span> · 人月 {taxConfig.daysPerMonth} 天</p>
+            <button type="button" onClick={() => navigate("/quotes/price-book")} className="shrink-0 rounded-md font-medium text-zinc-600 transition-colors hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200">查看价目表 <span aria-hidden>→</span></button>
+          </div>
+          <BuilderPanel roles={roles} catalog={catalog} priceBookId={activeBook.id} priceBookVersion={activeBook.version} priceBookHash={activeBook.contentHash} priceBookRules={rules} taxConfig={taxConfig} initialDraft={restored?.builder} onDraftChange={setBuilderDraft} onAiTitle={suggestion => setTitle(current => current || suggestion)} onStageChange={handleStageChange} onSendToQuote={openCreate} disabled={createQuote.isPending} />
+          {draftKey && builderDraft && !storageFailed && <p className="text-center text-xs leading-5 text-zinc-500">草稿在当前账号的此标签页内暂存，刷新或返回可恢复；保存报价后自动清除。</p>}
+        </>
+      )}
+      <Dialog open={pending !== null} onOpenChange={open => { if (!open && !createQuote.isPending) setPending(null); }}>
+        <DialogContent className="sm:max-w-md" onEscapeKeyDown={event => { if (createQuote.isPending) event.preventDefault(); }} onInteractOutside={event => { if (createQuote.isPending) event.preventDefault(); }}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2.5"><img src="/brand/kuntai-wordmark.png" alt="" aria-hidden className="h-4 w-auto object-contain opacity-90" />保存报价单</DialogTitle>
+            <DialogDescription>补充客户和标题，保存后就可以预览、导出或继续修改。</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-1">
+            <div className="flex items-center justify-between rounded-xl bg-zinc-50 px-4 py-3"><span className="text-xs text-zinc-500">{pending?.items.length ?? 0} 项交付 · 含税总价</span><span className="text-lg font-semibold tabular-nums text-zinc-900">{formatCents(pending?.totalCents ?? 0)}</span></div>
+            <label className="block space-y-1.5 text-sm"><span className="text-zinc-600">客户名称</span><Input autoFocus disabled={createQuote.isPending} value={customerName} onChange={event => { setCustomerName(event.target.value); setSelectedCustomerGroupId(null); setCustomerFilter(event.target.value); setCreateError(""); }} placeholder="输入客户或公司名称，可从系统客户库选择" maxLength={200} aria-autocomplete="list" /></label>
+            {customerSuggestions.length > 0 && customerName.trim() !== "" && (
+              <div className="rounded-xl border border-zinc-200 bg-white" role="listbox" aria-label="系统客户库建议">
+                <p className="border-b border-zinc-100 px-3 py-1.5 text-[10px] font-medium tracking-[0.1em] text-zinc-400">系统客户库 · 点击关联</p>
+                <ul className="max-h-40 overflow-y-auto py-1">
+                  {customerSuggestions.map(item => (
+                    <li key={`${item.name}-${item.customerGroupId ?? "none"}`}>
+                      <button
+                        type="button"
+                        className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm transition-colors ${selectedCustomerGroupId === item.customerGroupId && customerName === item.name ? "bg-red-50 font-medium text-red-700" : "text-zinc-700 hover:bg-zinc-50"}`}
+                        onClick={() => { setCustomerName(item.name); setSelectedCustomerGroupId(item.customerGroupId); setCustomerFilter(item.name); setCreateError(""); }}
+                      >
+                        <span className="min-w-0 truncate">{item.name}</span>
+                        {item.customerGroupId != null ? <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-500">已关联主档</span> : <span className="shrink-0 text-[10px] text-zinc-300">未建主档</span>}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {selectedCustomerGroupId == null && customerName.trim() !== "" && (
+              <p className="text-[11px] leading-4 text-zinc-400">未选择系统客户时，将按客户名称自动匹配客户主档（匹配不到则保持自由文本，不影响保存）。</p>
+            )}
+            <label className="block space-y-1.5 text-sm"><span className="text-zinc-600">报价标题</span><Input disabled={createQuote.isPending} value={title} onChange={event => { setTitle(event.target.value); setCreateError(""); }} placeholder="例如：企业知识库建设项目报价" maxLength={200} /></label>
+            {createError && <p role="alert" className="text-sm leading-6 text-red-600">{createError}</p>}
+          </div>
+          <DialogFooter><Button variant="outline" onClick={() => setPending(null)} disabled={createQuote.isPending}>返回调整</Button><Button onClick={handleCreate} disabled={createQuote.isPending || !title.trim() || !customerName.trim()}>{createQuote.isPending && <Loader2 className="size-4 animate-spin" />}{createQuote.isPending ? "正在保存…" : "确认保存"}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
