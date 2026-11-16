@@ -20,4 +20,12 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    // 报价模块的表单草稿用「服务器数据到达时同步」模式：对话框打开/数据到达
+    // 时重置编辑状态，由显式变化驱动，不是级联渲染（见 QuoteMetaDialog/QuotePresentationPanel）。
+    files: ['src/components/quote/*.{ts,tsx}'],
+    rules: {
+      'react-hooks/set-state-in-effect': 'off',
+    },
+  },
 ])

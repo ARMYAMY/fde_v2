@@ -5,6 +5,7 @@ const templateRoot = path.resolve(import.meta.dirname);
 
 export default defineConfig({
   root: templateRoot,
+  esbuild: { jsx: "automatic" },
   resolve: {
     alias: {
       "@": path.resolve(templateRoot, "src"),
@@ -15,6 +16,6 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["api/**/*.test.ts", "api/**/*.spec.ts", "contracts/**/*.test.ts"],
+    include: ["api/**/*.test.ts", "api/**/*.spec.ts", "contracts/**/*.test.ts", "tests/quotePresentation.test.mjs", "tests/quote*.test.tsx"],
   },
 });
