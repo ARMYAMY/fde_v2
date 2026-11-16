@@ -27,3 +27,7 @@ project-files/
 
 # tesseract OCR 运行期缓存（首次 OCR 时按 cwd 自动解压生成，非仓库资产）
 chi_sim.traineddata
+
+# 发布回滚副本（目录级原子替换产生的备份），不纳入版本控制
+dist.bak-*/
+dist.prev-*/
