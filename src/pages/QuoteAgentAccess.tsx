@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { Check, Copy, KeyRound, Loader2, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
-import { quoteAgentConfig, quoteAgentEnvironment, type QuoteAgentClient, type QuoteAgentShell } from "@/lib/quoteAgentConfig";
+import { quoteAgentSetup, type QuoteAgentClient } from "@/lib/quoteAgentConfig";
 import { formatDateTime } from "@/lib/quote";
 
 const SKILL_MD = `---
@@ -17,6 +17,65 @@ description: 分析客户需求文档、架构图或代码库后，查询公司�
 3. 按工作块组装 items，调用 simulate_quote_margin 试算含税总价与税额。返回 REVIEW_REQUIRED 时，在 Web 页面核对内部成本和毛利；Agent 不获得成本相关的判断结果。
 4. 调用 create_quote_draft 把最终方案与风险点推送到公共报价系统，输出 preview_url 给商务继续审批与导出。
 5. 需要解释调价时调用 get_quote_diff；客户反馈与成交结果用 add_quote_memory 写入团队共享记忆。`;
+
+const AGENT_TOOLS = [
+  { name: "list_quote_baselines", description: "读取公开价目与工时基线" },
+  { name: "simulate_quote_margin", description: "试算含税总价与税额" },
+  { name: "create_quote_draft", description: "推送结构化报价草稿" },
+  { name: "get_quote_diff", description: "对比两个版本的差额" },
+  { name: "search_quote_memory", description: "检索团队共享报价记忆" },
+  { name: "add_quote_memory", description: "写入客户反馈与成交结果" },
+] as const;
+
+type CodeBlockProps = {
+  label: string;
+  code: string;
+  copied: boolean;
+  onCopy: () => void;
+  /** 令牌尚未生成时的 Header 右侧提示。 */
+  note?: ReactNode;
+};
+
+/** 代码块：浅灰高定风格（红白灰主题），文件路径/用途与复制按钮内嵌在顶部 Header。 */
+function CodeBlock({ label, code, copied, onCopy, note }: CodeBlockProps) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-zinc-200 bg-zinc-100/80 px-4 py-2 text-xs text-zinc-600">
+        <span className="w-full min-w-0 truncate font-mono text-[11px] text-zinc-500 sm:w-auto sm:flex-1">{label}</span>
+        <div className="flex shrink-0 items-center gap-2">
+          {note}
+          <button
+            type="button"
+            onClick={onCopy}
+            aria-label={`复制${label}`}
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 shadow-xs transition-colors hover:border-red-200 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+          >
+            {copied ? <Check className="size-3" /> : <Copy className="size-3" />}{copied ? "已复制" : "复制"}
+          </button>
+        </div>
+      </div>
+      <pre className="whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed text-zinc-800">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+/** 折叠卡片：与第 3/4 步共用同一套「展开 ▾ / 收起 ▴」，去掉浏览器默认三角。 */
+function FoldCard({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="rounded-2xl border border-zinc-200 bg-white">
+      <details onToggle={event => setOpen(event.currentTarget.open)}>
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-sm text-zinc-700 [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0"><span className="font-semibold text-zinc-900">{title}</span>{subtitle && <span className="ml-2 text-xs text-zinc-400">{subtitle}</span>}</span>
+          <span aria-hidden className="shrink-0 text-xs text-zinc-400">{open ? "收起 ▴" : "展开 ▾"}</span>
+        </summary>
+        <div className="border-t border-zinc-100 p-5">{children}</div>
+      </details>
+    </section>
+  );
+}
 
 export default function QuoteAgentAccess() {
   const navigate = useNavigate();
@@ -32,17 +91,24 @@ export default function QuoteAgentAccess() {
   const revokeToken = trpc.quote.agentTokens.revoke.useMutation({
     onSuccess: async () => { await utils.quote.agentTokens.list.invalidate(); },
   });
+  const clearRevoked = trpc.quote.agentTokens.clearRevoked.useMutation({
+    onSuccess: async () => { setShowRevoked(false); await utils.quote.agentTokens.list.invalidate(); },
+  });
   const [newName, setNewName] = useState("Codex");
   const [client, setClient] = useState<QuoteAgentClient>("codex");
-  const [shell, setShell] = useState<QuoteAgentShell>("bash");
-  const config = quoteAgentConfig(client, typeof window === "undefined" ? "" : window.location.origin, shell);
   const [issued, setIssued] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
+  const [showRevoked, setShowRevoked] = useState(false);
 
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const mcpUrl = `${origin}/api/mcp/rpc`;
-  const tokenForConfig = issued ?? "<你的访问令牌>";
-  const curlBaselines = `curl -s ${origin}/api/mcp/baselines \\\n  -H "Authorization: Bearer ${tokenForConfig}"`;
+  const config = quoteAgentSetup(client, origin, issued ?? "");
+  const curlBaselines = `curl -s ${origin}/api/mcp/baselines \\\n  -H "Authorization: Bearer ${issued ?? "<你的访问令牌>"}"`;
+  const tokenNote = issued ? undefined : <span className="text-[11px] text-zinc-400">请先在上方生成令牌以自动填充</span>;
+
+  // 主列表只保留生效中的令牌，已撤销历史默认折叠在底部。
+  const activeTokens = useMemo(() => (tokens.data ?? []).filter(token => !token.revokedAt), [tokens.data]);
+  const revokedTokens = useMemo(() => (tokens.data ?? []).filter(token => token.revokedAt), [tokens.data]);
 
   const restRows = useMemo(() => [
     { method: "GET", path: "/api/mcp/baselines", description: "角色单价、税率、红线与工作块（无内部成本）" },
@@ -63,6 +129,12 @@ export default function QuoteAgentAccess() {
     }
   }
 
+  function handleClearRevoked() {
+    const count = revokedTokens.length;
+    if (!window.confirm(`清空 ${count} 条已撤销记录？生效中的令牌不会被删除。`)) return;
+    clearRevoked.mutate();
+  }
+
   return (
     <div className="quote-theme mx-auto w-full max-w-4xl space-y-5 pb-6">
       <QuotePageHeader
@@ -70,7 +142,7 @@ export default function QuoteAgentAccess() {
         eyebrow="FDE · AGENT ACCESS"
         title="Agent 接入"
         description="让 FDE 自己的 Codex / Hermes / Claude Code 读取公司价目表，在本地分析客户材料、试算公开金额，再把结构化草稿推回公共报价系统。价目表与团队记忆由所有人共用。"
-        actions={<span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700"><ShieldCheck className="size-3.5" />Agent 只能创建草稿</span>}
+        actions={<span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">🛡️ 仅限读取公开基线与创建草稿</span>}
       />
 
       <section className="rounded-2xl border border-zinc-200 bg-white">
@@ -91,94 +163,113 @@ export default function QuoteAgentAccess() {
 
         {issued && (
           <div className="border-b border-zinc-100 bg-amber-50/70 px-5 py-4">
-            <p className="text-xs font-medium text-amber-900">令牌只显示这一次，请立即复制并妥善保存。</p>
+            <p className="text-xs font-medium text-amber-900">令牌只显示这一次，已自动填入下方配置。请立即复制并妥善保存。</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 break-all rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800">{issued}</code>
               <Button size="sm" variant="outline" onClick={() => copy(issued, "token")}>{copied === "token" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}复制</Button>
             </div>
-            <p className="mt-2 text-[11px] leading-5 text-amber-800">请在本机替换环境变量示例中的令牌占位符。离开本页后不再显示明文。</p>
           </div>
         )}
 
         <div className="divide-y divide-zinc-100">
           {tokens.isLoading ? (
-            <div role="status" className="flex items-center gap-2 px-5 py-6 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在加载令牌…</div>
-          ) : (tokens.data?.length ?? 0) === 0 ? (
-            <p className="px-5 py-6 text-sm text-zinc-500">还没有令牌。生成一个后，就可以在自己的 Agent 中连接报价系统。</p>
-          ) : tokens.data?.map(token => (
+            <div role="status" className="flex items-center gap-2 px-5 py-4 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在加载令牌…</div>
+          ) : activeTokens.length === 0 ? (
+            <p className="px-5 py-3 text-[11px] text-zinc-400">当前没有生效中的令牌。生成一个后即可在自己的 Agent 中连接报价系统。</p>
+          ) : activeTokens.map(token => (
             <div key={token.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">
-                <p className="text-sm font-medium text-zinc-800">{token.name}{token.revokedAt && <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-normal text-zinc-500">已撤销</span>}</p>
-                <p className="mt-0.5 text-[11px] text-zinc-400"><span className="font-mono">{token.prefix}</span> · 创建 {formatDateTime(token.createdAt)} · {token.lastUsedAt ? `最近使用 ${formatDateTime(token.lastUsedAt)}` : "未使用"}</p>
+                <p className="text-sm font-medium text-zinc-800">{token.name}</p>
+                <p className="mt-0.5 text-[11px] text-zinc-400"><span className="font-mono">{token.prefix}</span> · 生效中 · 创建 {formatDateTime(token.createdAt)} · {token.lastUsedAt ? `最近使用 ${formatDateTime(token.lastUsedAt)}` : "未使用"}</p>
               </div>
-              {!token.revokedAt && (
-                <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={() => { if (window.confirm(`撤销令牌「${token.name}」？使用它的 Agent 会立即失效。`)) revokeToken.mutate({ id: token.id }); }}><Trash2 className="size-3.5" />撤销</Button>
-              )}
+              <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={() => { if (window.confirm(`撤销令牌「${token.name}」？使用它的 Agent 会立即失效。`)) revokeToken.mutate({ id: token.id }); }}><Trash2 className="size-3.5" />撤销</Button>
             </div>
           ))}
         </div>
+
+        {revokeToken.error && <p role="alert" className="border-t border-zinc-100 px-5 py-2 text-[11px] text-red-600">撤销失败：{revokeToken.error.message}</p>}
+
+        {revokedTokens.length > 0 && (
+          <div className="border-t border-zinc-100 px-5 py-2.5">
+            <button
+              type="button"
+              onClick={() => setShowRevoked(value => !value)}
+              aria-expanded={showRevoked}
+              className="text-[11px] text-zinc-400 transition-colors hover:text-zinc-600"
+            >查看已撤销的历史令牌 ({revokedTokens.length}) {showRevoked ? "▴" : "▾"}</button>
+
+            {showRevoked && (
+              <div className="mt-2 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-zinc-400">只删除下面这些已撤销记录，生效中的令牌不受影响。</p>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-zinc-500 hover:bg-red-50 hover:text-red-600" disabled={clearRevoked.isPending} onClick={handleClearRevoked}>
+                    {clearRevoked.isPending ? <Loader2 className="size-3.5 animate-spin" /> : "🗑️"}一键清空已撤销记录
+                  </Button>
+                </div>
+                {clearRevoked.error && <p role="alert" className="text-[11px] text-red-600">清空失败：{clearRevoked.error.message}</p>}
+                <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-100 bg-zinc-50/60">
+                  {revokedTokens.map(token => (
+                    <div key={token.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <p className="min-w-0 text-[11px] text-zinc-500"><span className="font-medium text-zinc-600">{token.name}</span> · <span className="font-mono">{token.prefix}</span> · 撤销于 {formatDateTime(token.revokedAt ?? token.createdAt)}</p>
+                      <span className="rounded bg-zinc-200/70 px-1.5 py-0.5 text-[10px] text-zinc-500">已撤销</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
-      <section className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-5">
-        <div>
+      <section className="rounded-2xl border border-zinc-200 bg-white">
+        <div className="px-5 pt-5">
           <h2 className="text-sm font-semibold text-zinc-900">2. 连接你的 Agent</h2>
           <p className="mt-0.5 text-xs leading-5 text-zinc-500">服务端地址：<code>{mcpUrl}</code>。使用 MCP Streamable HTTP 和个人访问令牌。</p>
         </div>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="选择 Agent 客户端">
-          {([ ["codex", "Codex"], ["hermes", "Hermes"], ["claude", "Claude Code"], ["generic", "通用 MCP JSON"] ] as const).map(([value, label]) => <Button key={value} size="sm" variant={client === value ? "default" : "outline"} aria-pressed={client === value} onClick={() => setClient(value)}>{label}</Button>)}
-        </div>
-        <div className="space-y-2">
-          <p className="text-xs font-medium text-zinc-700">先设置本机环境变量</p>
-          <div className="flex flex-wrap gap-2">{([ ["bash", "Bash / zsh"], ["powershell", "Windows PowerShell"] ] as const).map(([value, label]) => <Button key={value} size="sm" variant={shell === value ? "secondary" : "ghost"} aria-pressed={shell === value} onClick={() => setShell(value)}>{label}</Button>)}<Button size="sm" variant="ghost" onClick={() => copy(quoteAgentEnvironment(shell), "environment")}>{copied === "environment" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}复制环境变量示例</Button></div>
-          <pre className="whitespace-pre-wrap break-all rounded-xl bg-[#18181b] p-3.5 text-[11px] leading-5 text-zinc-100"><code>{quoteAgentEnvironment(shell)}</code></pre>
-          <p className="text-[11px] leading-5 text-zinc-500">在本机替换占位符；只对当前终端及其子进程生效。然后从这个终端启动客户端。桌面宿主需配置其可继承的环境变量并完全退出后重启。不要把真实令牌提交到仓库、共享文档或日志。</p>
-        </div>
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-medium text-zinc-700">{config.location}</p>
-            <Button size="sm" variant="ghost" onClick={() => copy(config.text, "config")}>{copied === "config" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}复制配置</Button>
+        {/* 切换按钮行紧跟副标题（mt-4），并固定在应用顶栏正下方（57px），不被顶栏毛玻璃覆盖。 */}
+        <div className="sticky top-[57px] z-20 mt-4 border-y border-zinc-100 bg-white px-5 py-2.5">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="选择 Agent 客户端">
+            {([ ["codex", "Codex"], ["hermes", "Hermes"], ["claude", "Claude Code"], ["generic", "通用 MCP JSON"] ] as const).map(([value, label]) => <Button key={value} size="sm" variant={client === value ? "default" : "outline"} aria-pressed={client === value} onClick={() => setClient(value)}>{label}</Button>)}
           </div>
-          <pre className="whitespace-pre-wrap break-all rounded-xl border border-zinc-200 bg-[#18181b] p-3.5 text-[11px] leading-5 text-zinc-100"><code>{config.text}</code></pre>
-          <p className="text-[11px] leading-5 text-zinc-500">{config.hint}</p>
-          <p className="text-[11px] leading-5 text-zinc-500">配置依据客户端官方格式；连接后应能列出下方 6 个工具。尚未在真实 Codex / Hermes 客户端逐一验收。遇到 401 请检查 PAT 及宿主环境变量。</p>
         </div>
 
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-[11px] leading-5 text-zinc-500">
-          连接后 Agent 会看到 6 个工具：<span className="font-medium text-zinc-700">list_quote_baselines</span>、<span className="font-medium text-zinc-700">simulate_quote_margin</span>、<span className="font-medium text-zinc-700">create_quote_draft</span>、<span className="font-medium text-zinc-700">get_quote_diff</span>、<span className="font-medium text-zinc-700">search_quote_memory</span>、<span className="font-medium text-zinc-700">add_quote_memory</span>。不暴露内部人天成本，也不能导出正式报价或绕过审批。
+        {/* 每个 Tab 只有一个完整代码块：环境变量与配置合并，右上角一次「复制」即拿到全部内容。 */}
+        <div className="px-5 pb-4 pt-4">
+          <CodeBlock label={config.label} code={config.text} copied={copied === "config"} onCopy={() => copy(config.text, "config")} note={tokenNote} />
+          <p className="mt-2 text-[11px] leading-5 text-zinc-500">{config.hint}</p>
+        </div>
+
+        <div className="border-t border-zinc-100 px-5 py-4">
+          <p className="text-[11px] font-medium text-zinc-600">连接后 Agent 会看到 6 个工具</p>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {AGENT_TOOLS.map(tool => (
+              <div key={tool.name} className="min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2">
+                <p className="truncate font-mono text-[11px] text-zinc-700">{tool.name}</p>
+                <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{tool.description}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
-      <section className="rounded-2xl border border-zinc-200 bg-white">
-        <details>
-          <summary className="flex cursor-pointer items-center justify-between gap-3 px-5 py-4 text-sm text-zinc-700"><span><span className="font-semibold text-zinc-900">3. 给 Agent 的 SKILL</span><span className="ml-2 text-xs text-zinc-400">复制到 Codex / Hermes / Claude 的 skill 或直接贴进对话</span></span><span className="text-xs text-zinc-400">展开</span></summary>
-          <div className="border-t border-zinc-100 p-5">
-            <div className="flex justify-end"><Button size="sm" variant="outline" onClick={() => copy(SKILL_MD, "skill")}>{copied === "skill" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copied === "skill" ? "已复制" : "复制 SKILL.md"}</Button></div>
-            <pre className="mt-3 whitespace-pre-wrap break-words rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 text-[11px] leading-6 text-zinc-700"><code>{SKILL_MD}</code></pre>
-          </div>
-        </details>
-      </section>
+      <FoldCard title="3. 给 Agent 的 SKILL" subtitle="复制到 Codex / Hermes / Claude 的 skill 或直接贴进对话">
+        <CodeBlock label="SKILL.md" code={SKILL_MD} copied={copied === "skill"} onCopy={() => copy(SKILL_MD, "skill")} />
+      </FoldCard>
 
-      <section className="rounded-2xl border border-zinc-200 bg-white">
-        <details>
-          <summary className="cursor-pointer px-5 py-4 text-sm text-zinc-700"><span className="font-semibold text-zinc-900">不用 MCP？直接调 REST</span><span className="ml-2 text-xs text-zinc-400">脚本、Python 或自建 Agent 均可</span></summary>
-          <div className="border-t border-zinc-100 p-5">
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead><tr className="border-b border-zinc-200 text-zinc-500"><th className="py-2 pr-3 font-medium">方法</th><th className="py-2 px-3 font-medium">路径</th><th className="py-2 pl-3 font-medium">用途</th></tr></thead>
-                <tbody className="divide-y divide-zinc-100">
-                  {restRows.map(row => <tr key={`${row.method}-${row.path}`}><td className="py-2 pr-3"><span className={row.method === "GET" ? "rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700" : "rounded bg-red-50 px-1.5 py-0.5 font-mono text-[10px] text-red-700"}>{row.method}</span></td><td className="py-2 px-3 font-mono text-[11px] text-zinc-700">{row.path}</td><td className="py-2 pl-3 text-zinc-500">{row.description}</td></tr>)}
-                </tbody>
-              </table>
-            </div>
-            <div className="mt-4 space-y-2">
-              <div className="flex items-center justify-between gap-2"><p className="text-xs font-medium text-zinc-700">示例：读取基线</p><Button size="sm" variant="ghost" onClick={() => copy(curlBaselines, "curl")}>{copied === "curl" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copied === "curl" ? "已复制" : "复制"}</Button></div>
-              <pre className="whitespace-pre-wrap break-all rounded-xl border border-zinc-200 bg-[#18181b] p-3.5 text-[11px] leading-5 text-zinc-100"><code>{curlBaselines}</code></pre>
-            </div>
-          </div>
-        </details>
-      </section>
-
-      <p className="px-1 text-[11px] leading-5 text-zinc-400">安全边界：令牌可随时撤销；Agent 只能读取对外价目表、试算与创建草稿。正式报价导出、毛利跌破红线的放行仍必须在 Web 端由负责人操作。</p>
+      <FoldCard title="4. 不用 MCP？直接调用 REST API" subtitle="脚本、Python 或自建 Agent 均可">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead><tr className="border-b border-zinc-200 text-zinc-500"><th className="py-2 pr-3 font-medium">方法</th><th className="py-2 px-3 font-medium">路径</th><th className="py-2 pl-3 font-medium">用途</th></tr></thead>
+            <tbody className="divide-y divide-zinc-100">
+              {restRows.map(row => <tr key={`${row.method}-${row.path}`}><td className="py-2 pr-3"><span className={row.method === "GET" ? "rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700" : "rounded bg-red-50 px-1.5 py-0.5 font-mono text-[10px] text-red-700"}>{row.method}</span></td><td className="py-2 px-3 font-mono text-[11px] text-zinc-700">{row.path}</td><td className="py-2 pl-3 text-zinc-500">{row.description}</td></tr>)}
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-4 space-y-2">
+          <p className="text-xs font-medium text-zinc-700">示例：读取基线</p>
+          <CodeBlock label="curl" code={curlBaselines} copied={copied === "curl"} onCopy={() => copy(curlBaselines, "curl")} note={tokenNote} />
+        </div>
+      </FoldCard>
     </div>
   );
 }
