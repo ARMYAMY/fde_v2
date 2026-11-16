@@ -8,6 +8,14 @@ import type { ChatMessage } from "./llm";
 export function mockChatJson<T>(messages: ChatMessage[], schema: ZodType<T>): T {
   const joined = messages.map((m) => m.content).join("\n");
 
+  // 报价文案改写场景
+  if (joined.includes("报价文案助手")) {
+    return schema.parse({
+      suggestion: "【模拟】专业报价文案",
+      cautions: [],
+    }) as T;
+  }
+
   // 简报场景
   if (joined.includes("拜访简报") || joined.includes("拜访前简报")) {
     return schema.parse({

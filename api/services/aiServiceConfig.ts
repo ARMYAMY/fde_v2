@@ -70,7 +70,7 @@ function decrypt(record: NonNullable<ReturnType<typeof row>>) {
 }
 export function aiDefaults() {
   return {
-    baseUrl: (process.env.LLM_BASE_URL || "https://api.senseaudio.cn").replace(
+    baseUrl: (process.env.LLM_BASE_URL || "https://token.sensetime.com/api").replace(
       /\/$/,
       ""
     ),

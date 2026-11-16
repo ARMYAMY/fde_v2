@@ -21,15 +21,56 @@ export function providerCall(
   timeoutMs = 3 * 60_000,
   userId = aiActor()
 ) {
+  // A disconnected caller must not acquire a slot or start another request.
+  if (signal?.aborted) throw new AiServiceError("network", "AI请求已取消");
   const release = acquireAiSlot(userId);
   const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  signal?.addEventListener("abort", onAbort, { once: true });
-  if (signal?.aborted) controller.abort();
-  const timer = setTimeout(onAbort, timeoutMs);
   const started = Date.now(),
     requestId = randomUUID();
   let finished = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function finish(status: string, usage?: unknown) {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+    release();
+    // Bounded metadata only; provider errors and document content are never logged.
+    const u = usage as Record<string, unknown> | undefined;
+    const tokens =
+      u &&
+      [u.prompt_tokens, u.completion_tokens, u.total_tokens].every(
+        v => typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+      )
+        ? {
+            prompt: u.prompt_tokens,
+            completion: u.completion_tokens,
+            total: u.total_tokens,
+          }
+        : null;
+    console.info(
+      JSON.stringify({
+        event: "ai_call",
+        requestId,
+        userId: userId ?? null,
+        purpose,
+        configVersion: config.version,
+        model: purpose.includes("audio") ? config.audioModel : config.model,
+        started,
+        elapsedMs: Date.now() - started,
+        status,
+        usage: tokens,
+      })
+    );
+  }
+  function onAbort() {
+    controller.abort();
+    // Release even if an upstream transport/body ignores cancellation.
+    finish(signal?.aborted ? "cancelled" : "aborted");
+  }
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
+  else timer = setTimeout(onAbort, timeoutMs);
   return {
     signal: controller.signal,
     abort: onAbort,
@@ -42,18 +83,28 @@ export function providerCall(
         Math.min(timeoutMs, aiTimeout("AI_CHAT_IDLE_TIMEOUT_MS", 20 * 60_000))
       );
       try {
-        const response = await fetch(`${config.baseUrl}${endpoint}`, {
-          method: "POST",
-          redirect: "error",
-          signal: controller.signal,
-          headers: {
-            Authorization: `Bearer ${config.apiKey}`,
-            ...(typeof body === "string"
-              ? { "Content-Type": "application/json" }
-              : {}),
-          },
-          body,
-        });
+        if (controller.signal.aborted) throw new AiServiceError("network", "AI请求已中止或超时");
+        const response = await abortableProvider(
+          fetch(`${config.baseUrl}${endpoint}`, {
+            method: "POST",
+            redirect: "error",
+            signal: controller.signal,
+            headers: {
+              Authorization: `Bearer ${config.apiKey}`,
+              ...(typeof body === "string"
+                ? { "Content-Type": "application/json" }
+                : {}),
+            },
+            body,
+          }).then(response => {
+            if (controller.signal.aborted) {
+              void response.body?.cancel().catch(() => undefined);
+              throw new AiServiceError("network", "AI请求已中止或超时");
+            }
+            return response;
+          }),
+          controller.signal
+        );
         if (!response.ok) {
           await response.body?.cancel().catch(() => undefined);
           throw new AiServiceError(
@@ -75,52 +126,34 @@ export function providerCall(
         clearTimeout(headerTimer);
       }
     },
-    finish(status: string, usage?: unknown) {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      release();
-      // Bounded metadata only; provider errors and document content are never logged.
-      const u = usage as Record<string, unknown> | undefined;
-      const tokens =
-        u &&
-        [u.prompt_tokens, u.completion_tokens, u.total_tokens].every(
-          v => typeof v === "number" && Number.isSafeInteger(v) && v >= 0
-        )
-          ? {
-              prompt: u.prompt_tokens,
-              completion: u.completion_tokens,
-              total: u.total_tokens,
-            }
-          : null;
-      console.info(
-        JSON.stringify({
-          event: "ai_call",
-          requestId,
-          userId: userId ?? null,
-          purpose,
-          configVersion: config.version,
-          model: purpose.includes("audio") ? config.audioModel : config.model,
-          started,
-          elapsedMs: Date.now() - started,
-          status,
-          usage: tokens,
-        })
-      );
-    },
+    finish,
   };
 }
 
+/** Reject promptly even when an upstream implementation does not settle on abort. */
+function abortableProvider<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return pending;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new AiServiceError("network", "AI请求已中止或超时"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 /** Bound response reads as well as requests; do not accept unlimited upstream JSON. */
-export async function providerJson(response: Response) {
+export async function providerJson(response: Response, signal?: AbortSignal) {
   if (!response.body) throw new AiServiceError("provider", "AI服务响应为空");
   const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  signal?.addEventListener("abort", cancel, { once: true });
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
+    if (signal?.aborted) throw new AiServiceError("network", "AI请求已中止或超时");
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await abortableProvider(reader.read(), signal);
+      if (signal?.aborted) throw new AiServiceError("network", "AI请求已中止或超时");
       if (done) break;
       size += value.length;
       if (size > 8 * 1024 * 1024)
@@ -138,10 +171,11 @@ export async function providerJson(response: Response) {
       unknown
     >;
   } catch (error) {
-    await reader.cancel().catch(() => undefined);
+    cancel();
     if (error instanceof AiServiceError) throw error;
     throw new AiServiceError("provider", "AI服务响应无效或已中断");
   } finally {
+    signal?.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
 }
