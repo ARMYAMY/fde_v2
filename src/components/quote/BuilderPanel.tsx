@@ -76,6 +76,13 @@ function newItem(roleId: string): BuilderItem {
 }
 
 const CATALOG_GROUPS: BuilderCatalogCategory[] = ["labor", "hardware", "cloud", "software_expense"];
+/** LANE-B：抽屉里的四个分类 Tab 短名（长 label/hint 仍在 BUILDER_CATALOG_CATEGORY_LABEL 里）。 */
+const CATALOG_TAB_LABEL: Record<BuilderCatalogCategory, string> = {
+  labor: "人力与专家",
+  hardware: "算力硬件",
+  cloud: "云与 Token",
+  software_expense: "软件与差旅",
+};
 
 /** 需求输入与报价共用同一份明细，AI 生成后即可编辑和保存。 */
 export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHash, priceBookRules, catalog = [], taxConfig = DEFAULT_TAX_CONFIG, onSendToQuote, onAiTitle, onStageChange, initialItems = [], initialDiscount = 100, initialDraft, onDraftChange, onConfigChange, disabled = false }: Props) {
@@ -95,6 +102,8 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
   const [plans, setPlans] = useState<OptimizePlan[] | null>(null);
   const [plansFor, setPlansFor] = useState("");
   const [selectedCatalogKeys, setSelectedCatalogKeys] = useState<Set<string>>(() => new Set());
+  /** LANE-B：标准价目表抽屉当前分类（默认人力与专家）。 */
+  const [catalogTab, setCatalogTab] = useState<BuilderCatalogCategory>("labor");
   const basis = stableStringify({ items, discountPct, roles, taxConfig });
   const currentBasis = useRef(basis);
   const detailsHeading = useRef<HTMLDivElement>(null);
@@ -226,57 +235,75 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
         <QuoteRequirementInput priceBookId={priceBookId} priceBookVersion={priceBookVersion} priceBookHash={priceBookHash} hasItems={hasItems} replacesEstimate={items.some(item => generatedItemIds.has(item.id))} initialDraft={initialDraft?.requirement} onDraftChange={setRequirementDraft} disabled={disabled} onEstimated={receiveEstimate} onBusyChange={setAiBusy} />
       )}
 
+      {/* LANE-B:catalog start —— 标准价目表抽屉：默认收起只占一行，Tab 横切四类，每类 3 列等高网格 */}
       {catalog.length > 0 && (
         <section aria-label="从标准价目表添加" className="overflow-hidden rounded-2xl border border-zinc-200 bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-zinc-900">从标准价目表添加</h2>
-              <p className="mt-0.5 text-xs leading-5 text-zinc-500">人力、硬件一体机、Token 年包、云主机、软件 License、差旅包干都可一键勾选插入；单价、成本与税目自动带出，插入后可直接改数量与单价。</p>
+              <h2 className="text-sm font-semibold text-zinc-900">从标准价目表添加<span className="ml-1.5 text-xs font-normal text-zinc-500">共 {catalog.length} 条</span></h2>
+              <p className="mt-0.5 text-xs leading-5 text-zinc-500">人力与专家、算力硬件、云与 Token、软件与差旅一键插入；成本、对外单价、计价单位与税目自动带出，插入后仍可改数量与单价。</p>
             </div>
-            <AssembleButton count={selectedCatalogKeys.size} onClick={insertSelectedCatalogEntries} label="把勾选的价目加入报价单" />
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedCatalogKeys.size > 0 && <AssembleButton count={selectedCatalogKeys.size} onClick={insertSelectedCatalogEntries} label="把勾选的价目加入报价单" />}
+              <Button variant="outline" size="sm" aria-expanded={manualOpen} aria-controls="lane-b-catalog-panel" onClick={() => setManualOpen(value => !value)} className="h-8 shrink-0">
+                {manualOpen ? "收起价目表" : "展开价目表"}<ChevronDown className={cn("size-3.5 transition-transform", manualOpen && "rotate-180")} />
+              </Button>
+            </div>
           </div>
-          <div className="grid gap-3 border-t border-zinc-100 p-3 sm:p-4 lg:grid-cols-2">
-            {CATALOG_GROUPS.map(category => {
-              const entries = catalog.filter(entry => entry.category === category);
-              if (!entries.length) return null;
-              return (
-                <div key={category} className="min-w-0 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-                    <p className="text-xs font-medium text-zinc-800">{BUILDER_CATALOG_CATEGORY_LABEL[category].label}</p>
-                    <span className="text-[10px] text-zinc-500">{BUILDER_CATALOG_CATEGORY_LABEL[category].hint}</span>
-                  </div>
-                  <ul className="mt-2 space-y-1.5">
-                    {entries.map(entry => {
-                      const selected = selectedCatalogKeys.has(entry.key);
-                      return (
-                        <li key={entry.key}>
-                          <button
-                            type="button"
-                            aria-pressed={selected}
-                            aria-label={`勾选价目 ${entry.name}`}
-                            disabled={editingDisabled}
-                            onClick={() => toggleCatalogEntry(entry.key)}
-                            className={cn(
-                              "flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors motion-reduce:transition-none disabled:opacity-50",
-                              selected ? "border-red-200 bg-red-50/70" : "border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50"
-                            )}
-                          >
-                            <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border text-[10px] font-semibold", selected ? "border-red-600 bg-red-600 text-white" : "border-zinc-300 text-transparent")} aria-hidden>✓</span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-xs font-medium text-zinc-800">{entry.name}</span>
-                              <span className="block truncate text-[10px] tabular-nums text-zinc-500">{formatCents(entry.listPrice * 100)} {BUILDER_UNIT_LABEL[entry.unit].label} · {TAX_CATEGORY_META[entry.taxCategory].shortLabel}</span>
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
+          {manualOpen && (
+            <div id="lane-b-catalog-panel" className="border-t border-zinc-100 p-3 sm:p-4">
+              <div role="group" aria-label="标准价目表分类" className="flex flex-wrap items-center gap-1.5">
+                {CATALOG_GROUPS.map(category => {
+                  const count = catalog.filter(entry => entry.category === category).length;
+                  const active = catalogTab === category;
+                  return (
+                    <button key={category} type="button" aria-pressed={active} disabled={count === 0} onClick={() => setCatalogTab(category)} className={cn("rounded-lg px-2.5 py-1.5 text-xs transition-colors motion-reduce:transition-none disabled:opacity-40", active ? "bg-zinc-900 font-medium text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200")}>
+                      {CATALOG_TAB_LABEL[category]} ({count})
+                    </button>
+                  );
+                })}
+                <span className="ml-0.5 text-[10px] leading-4 text-zinc-400">{BUILDER_CATALOG_CATEGORY_LABEL[catalogTab].hint}</span>
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-2.5">
+                {catalog.filter(entry => entry.category === catalogTab).map(entry => {
+                  const selected = selectedCatalogKeys.has(entry.key);
+                  return (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      aria-pressed={selected}
+                      aria-label={`勾选价目 ${entry.name}`}
+                      disabled={editingDisabled}
+                      onClick={() => toggleCatalogEntry(entry.key)}
+                      className={cn(
+                        "flex h-full min-h-[4.25rem] w-full flex-col items-start justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-left transition-colors motion-reduce:transition-none disabled:opacity-50",
+                        selected ? "border-red-300 bg-red-50/70" : "border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50"
+                      )}
+                    >
+                      <span className="flex w-full items-start gap-1.5">
+                        <span className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border text-[10px] font-semibold", selected ? "border-red-600 bg-red-600 text-white" : "border-zinc-300 text-transparent")} aria-hidden>✓</span>
+                        <span className="line-clamp-2 min-w-0 flex-1 text-xs font-medium leading-4 text-zinc-800">{entry.name}</span>
+                      </span>
+                      <span className="block w-full truncate pl-5 text-[10px] tabular-nums text-zinc-500">{formatCents(entry.listPrice * 100)}<span className="hidden sm:inline"> {BUILDER_UNIT_LABEL[entry.unit].label}</span> · {TAX_CATEGORY_META[entry.taxCategory].shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-3">
+                <span className="shrink-0 text-[11px] text-zinc-500">常用服务</span>
+                {Object.values(BUNDLES).map(bundle => (
+                  <AddIconButton key={bundle.key} label={bundle.label} hint={`${bundle.items.length} 项交付明细`} onClick={() => addBundle(bundle.key)} />
+                ))}
+                <GhostAddButton label="手动添加一项" onClick={() => builder.addItem(newItem(defaultRoleId))} disabled={items.length >= MAX_BUILDER_ITEMS} />
+              </div>
+              <div className="mt-2">
+                <WorkBlockLibrary onAssemble={assembleWorkBlocks} defaultRoleId={defaultRoleId} />
+              </div>
+            </div>
+          )}
         </section>
       )}
+      {/* LANE-B:catalog end */}
 
       {!hasItems && (
         <div className="text-center">
@@ -385,30 +412,7 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
           </>
         )}
 
-        {(hasItems || manualOpen) && (
-          <details open={!hasItems && manualOpen ? true : undefined} className="rounded-xl border border-zinc-200 bg-white">
-            <summary className="cursor-pointer px-5 py-4 text-sm text-zinc-600">从常用服务添加</summary>
-            <div className="space-y-4 border-t border-zinc-100 p-4">
-              <div className="grid gap-2 sm:grid-cols-3">
-                {Object.values(BUNDLES).map(bundle => (
-                  <AddIconButton
-                    key={bundle.key}
-                    label={bundle.label}
-                    hint={`${bundle.items.length} 项交付明细`}
-                    onClick={() => addBundle(bundle.key)}
-                  />
-                ))}
-              </div>
-              <GhostAddButton
-                label="手动添加一项"
-                onClick={() => builder.addItem(newItem(defaultRoleId))}
-                disabled={items.length >= MAX_BUILDER_ITEMS}
-                className="w-full sm:w-auto"
-              />
-              <WorkBlockLibrary onAssemble={assembleWorkBlocks} defaultRoleId={defaultRoleId} />
-            </div>
-          </details>
-        )}
+        {/* LANE-B:catalog end —— 常用服务、手动添加与常用服务库已并入上方抽屉，底部不再有重复入口 */}
 
         {plans && plansFor === basis && (
           <div className="grid gap-3 md:grid-cols-3">

@@ -33,8 +33,8 @@ const KIND_BADGE: Record<BuilderItemKind, string> = {
 const GROUP_ORDER: BuilderItemKind[] = ["custom", "training", "outsourcing", "hardware", "supply"];
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-const inlineInput = "w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm text-zinc-800 outline-none transition-colors hover:border-zinc-200 focus:border-red-300 focus:bg-white focus:ring-2 focus:ring-red-100";
-const inlineSelect = "h-8 w-full min-w-0 cursor-pointer rounded-md border border-transparent bg-transparent px-1 text-sm text-zinc-600 outline-none transition-colors hover:border-zinc-200 focus:border-red-300 focus:bg-white focus:ring-2 focus:ring-red-100";
+const inlineInput = "w-full min-w-0 rounded-md border border-zinc-200 bg-white px-2 py-1 text-sm text-zinc-800 outline-none transition-colors hover:border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-500";
+const inlineSelect = "h-8 w-full min-w-0 cursor-pointer rounded-md border border-zinc-200 bg-white px-2 py-1 text-sm text-zinc-600 outline-none transition-colors hover:border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-500";
 
 /** 输入时保留用户正在输入的文本，失焦后再回到格式化值。 */
 function DraftNumber({ value, onCommit, ariaLabel, step = 1, min = 0, max = 10_000, suffix, className }: {
@@ -72,7 +72,7 @@ function DraftNumber({ value, onCommit, ariaLabel, step = 1, min = 0, max = 10_0
           if (!event.target.value.trim() || !Number.isFinite(parsed)) return;
           if (parsed < min) onCommit(0);
         }}
-        className="w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-right text-sm tabular-nums text-zinc-800 outline-none transition-colors hover:border-zinc-200 focus:border-red-300 focus:bg-white focus:ring-2 focus:ring-red-100"
+        className={cn(inlineInput, "text-right tabular-nums")}
       />
       {suffix && <span className="shrink-0 text-[11px] text-zinc-500">{suffix}</span>}
     </label>
@@ -116,9 +116,9 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
 
     return (
       <article key={item.id} aria-label={`报价项 ${item.name}`} className={cn("group border-b border-zinc-100 transition-colors last:border-b-0 hover:bg-zinc-50/50", open && "bg-zinc-50/70")}>
-        <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 px-3 py-3 lg:grid-cols-[5.5rem_minmax(0,1fr)_8.5rem_7rem_8rem_5.5rem_auto] lg:gap-2.5 lg:px-4">
+        <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 px-3 py-2.5 lg:grid-cols-[5.5rem_minmax(0,1fr)_8.5rem_7rem_8rem_5.5rem_8.75rem] lg:gap-2.5 lg:px-4">
           <div className="flex items-center gap-1.5 lg:block">
-            <span className={cn("inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium", KIND_BADGE[item.kind])}>{itemKindLabel(item)}</span>
+            <span title={itemKindLabel(item)} className={cn("line-clamp-2 max-w-full rounded-md px-2 py-0.5 text-[11px] leading-4 font-medium", KIND_BADGE[item.kind])}>{itemKindLabel(item)}</span>
             <span className="text-[10px] tabular-nums text-zinc-300 lg:mt-1 lg:block">{String(index + 1).padStart(2, "0")}</span>
           </div>
 
@@ -130,16 +130,19 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
               onChange={event => onUpdate(item.id, { name: event.target.value }, "修改工作内容")}
               className={cn(inlineInput, "font-medium")}
             />
-            <input
+            <textarea
               aria-label={`第 ${index + 1} 项交付说明`}
               value={item.note}
               maxLength={400}
-              placeholder="补充交付范围与说明"
-              onChange={event => onUpdate(item.id, { note: event.target.value }, "修改交付说明")}
-              className={cn(inlineInput, "mt-0.5 text-xs text-zinc-500 placeholder:text-zinc-300")}
+              rows={2}
+              placeholder="补充交付范围与说明（最多两行，更多内容在更多设置里查看）"
+              onChange={event => { event.currentTarget.scrollTop = 0; onUpdate(item.id, { note: event.target.value }, "修改交付说明"); }}
+              onFocus={event => { event.currentTarget.scrollTop = 0; }}
+              onBlur={event => { event.currentTarget.scrollTop = 0; }}
+              className={cn(inlineInput, "mt-1 line-clamp-2 resize-none overflow-hidden text-xs leading-5 text-zinc-500 placeholder:text-zinc-400")}
             />
             {item.discountPct != null && (
-              <p className="mt-0.5 truncate px-1.5 text-[11px] tabular-nums text-zinc-500">本项应付 {item.discountPct}%</p>
+              <p className="mt-1 px-0.5 text-[11px] tabular-nums text-zinc-500">本项应付 {item.discountPct}%</p>
             )}
           </div>
 
@@ -154,40 +157,41 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
               </select>
             )}
             <select aria-label={`第 ${index + 1} 项税目`} value={item.taxCategory} className={cn(inlineSelect, "mt-0.5 text-xs text-zinc-500")} onChange={event => onUpdate(item.id, { taxCategory: event.target.value as BuilderItem["taxCategory"] }, "调整税目")}>
-              <option value="service_6">服务 {taxConfig.serviceTaxPct}%（红线 {taxConfig.marginFloorPct}%）</option>
-              <option value="hardware_13">硬件代采 {taxConfig.hardwareTaxPct}%（红线 {taxConfig.hardwareMarginFloorPct}%）</option>
-              <option value="software_license_13">自研软件 {taxConfig.softwareLicenseTaxPct}%（退 {taxConfig.softwareLicenseTaxPct - taxConfig.selfSoftwareEffectiveTaxPct}% 红线 {taxConfig.marginFloorPct}%）</option>
-              <option value="tech_dev_0">技术开发 0%（免税普票）</option>
+              <option value="service_6">服务 {taxConfig.serviceTaxPct}%</option>
+              <option value="hardware_13">硬件 {taxConfig.hardwareTaxPct}%</option>
+              <option value="software_license_13">软件退税 {taxConfig.softwareLicenseTaxPct}%</option>
+              <option value="tech_dev_0">免税 0%</option>
             </select>
             {(item.taxCategory === "hardware_13" || item.taxCategory === "software_license_13") && (
               <p className="mt-0.5 px-1.5 text-[10px] tabular-nums text-zinc-400">{TAX_CATEGORY_META[item.taxCategory].shortLabel} · 税额 {formatCents(line.taxCents)}</p>
             )}
           </div>
 
-          <div className="min-w-0">
+          <div className="min-w-0 text-right">
             <span className="mb-0.5 block px-1.5 text-[11px] text-zinc-500 lg:hidden">工作量</span>
             {moneyBased && (pricedByUnit || item.kind === "supply") ? (
-              <DraftNumber value={quantity} min={0} max={1_000_000} step={1} suffix={unitShort} ariaLabel={`第 ${index + 1} 项数量`} onCommit={value => onUpdate(item.id, { quantity: value }, "调整数量")} />
+              <DraftNumber value={quantity} min={0} max={1_000_000} step={1} ariaLabel={`第 ${index + 1} 项数量`} onCommit={value => onUpdate(item.id, { quantity: value }, "调整数量")} />
             ) : item.kind === "outsourcing" ? (
               <div className="space-y-1">
-                <DraftNumber value={item.headcount} min={0} max={1000} step={1} suffix="人" ariaLabel={`第 ${index + 1} 项驻场人数`} onCommit={value => onUpdate(item.id, { headcount: Math.trunc(value) }, "调整驻场人数")} />
-                <DraftNumber value={item.months} min={0} max={120} step={0.25} suffix="月" ariaLabel={`第 ${index + 1} 项驻场月数`} onCommit={value => onUpdate(item.id, { months: value }, "调整驻场月数")} />
+                <DraftNumber value={item.headcount} min={0} max={1000} step={1} ariaLabel={`第 ${index + 1} 项驻场人数`} onCommit={value => onUpdate(item.id, { headcount: Math.trunc(value) }, "调整驻场人数")} />
+                <DraftNumber value={item.months} min={0} max={120} step={0.25} ariaLabel={`第 ${index + 1} 项驻场月数`} onCommit={value => onUpdate(item.id, { months: value }, "调整驻场月数")} />
               </div>
             ) : item.kind === "hardware" ? (
-              <DraftNumber value={item.extraCost} min={0} max={100_000_000} step={1000} suffix="元" ariaLabel={`第 ${index + 1} 项采购金额`} onCommit={value => onUpdate(item.id, { extraCost: value }, "调整采购金额")} />
+              <DraftNumber value={item.extraCost} min={0} max={100_000_000} step={1000} ariaLabel={`第 ${index + 1} 项采购金额`} onCommit={value => onUpdate(item.id, { extraCost: value }, "调整采购金额")} />
             ) : (
-              <DraftNumber value={item.days} min={0} max={10_000} step={0.5} suffix="人天" ariaLabel={`第 ${index + 1} 项人天`} onCommit={value => onUpdate(item.id, { days: value }, "调整预估人天")} />
+              <DraftNumber value={item.days} min={0} max={10_000} step={0.5} ariaLabel={`第 ${index + 1} 项人天`} onCommit={value => onUpdate(item.id, { days: value }, "调整预估人天")} />
             )}
+            <p className="mt-0.5 px-1.5 text-[11px] text-zinc-500">{moneyBased && (pricedByUnit || item.kind === "supply") ? `${unitShort} × 单价` : item.kind === "outsourcing" ? "人 · 月" : item.kind === "hardware" ? "采购金额 元" : "人天"}</p>
             {item.kind === "hardware" && !pricedByUnit && item.extraCost === 0 && <p className="mt-0.5 px-1.5 text-[11px] text-amber-700">待补采购价</p>}
           </div>
 
-          <div className="min-w-0">
+          <div className="min-w-0 text-right">
             <span className="mb-0.5 block px-1.5 text-[11px] text-zinc-500 lg:hidden">对外未税</span>
             {pricedByUnit ? (
               <>
-                <DraftNumber value={round(item.unitPrice ?? 0)} min={0} max={100_000_000} step={100} suffix={`元/${unitShort}`} ariaLabel={`第 ${index + 1} 项对外单价`} onCommit={value => onUpdate(item.id, { unitPrice: value }, "调整对外单价")} />
-                <div className="flex items-center justify-between gap-1 px-1.5">
-                  <p className="text-[11px] tabular-nums text-zinc-500">小计 {formatCents(line.listRevenueCents)}</p>
+                <DraftNumber value={round(item.unitPrice ?? 0)} min={0} max={100_000_000} step={100} ariaLabel={`第 ${index + 1} 项对外单价`} onCommit={value => onUpdate(item.id, { unitPrice: value }, "调整对外单价")} />
+                <div className="flex items-center justify-end gap-2 px-1.5">
+                  <p className="text-[11px] tabular-nums text-zinc-500">元/{unitShort} · 小计 {formatCents(line.listRevenueCents)}</p>
                   {overridden && (
                     <button type="button" onClick={() => onUpdate(item.id, { priceOverride: null }, "恢复按价目表报价")} className="text-[10px] text-red-600 hover:underline">恢复按价目表</button>
                   )}
@@ -200,12 +204,11 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
                   min={0}
                   max={100_000_000}
                   step={100}
-                  suffix="元"
                   ariaLabel={`第 ${index + 1} 项对外未税报价`}
                   onCommit={value => onUpdate(item.id, { priceOverride: value }, "调整对外报价")}
                 />
-                <div className="flex items-center justify-between gap-1 px-1.5">
-                  <p className="text-[11px] tabular-nums text-zinc-500">折后 {formatCents(line.revenueCents)}</p>
+                <div className="flex items-center justify-end gap-2 px-1.5">
+                  <p className="text-[11px] tabular-nums text-zinc-500">元 · 折后 {formatCents(line.revenueCents)}</p>
                   {overridden && (
                     <button type="button" onClick={() => onUpdate(item.id, { priceOverride: null }, "恢复按价目表报价")} className="text-[10px] text-red-600 hover:underline">恢复按价目表</button>
                   )}
@@ -264,6 +267,9 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
                   <DraftNumber value={item.extraCost} min={0} max={100_000_000} step={100} suffix="元" ariaLabel={`第 ${index + 1} 项附加费用`} onCommit={value => onUpdate(item.id, { extraCost: value }, "调整附加费用")} className="h-9 rounded-lg border border-zinc-200 px-2" />
                 </Field>
               )}
+              <Field label="交付说明（完整）" hint="行内只显示两行，长文案在这里改">
+                <textarea aria-label={`第 ${index + 1} 项完整交付说明`} value={item.note} maxLength={400} rows={3} onChange={event => onUpdate(item.id, { note: event.target.value }, "修改交付说明")} className={cn(inlineInput, "h-auto min-h-[4.5rem] resize-y text-xs leading-5 text-zinc-600")} />
+              </Field>
               <Field label="本项应付比例（%）" hint="留空则跟随整单">
                 <input aria-label={`第 ${index + 1} 项应付比例`} type="number" min={0} max={100} step={0.1} value={item.discountPct ?? ""} placeholder="跟随整单" onChange={event => onUpdate(item.id, { discountPct: event.target.value === "" ? null : clamp(Number(event.target.value) || 0, 0, 100) }, "调整单项折扣")} className="h-9 w-full rounded-lg border border-zinc-200 px-2 text-sm tabular-nums outline-none focus:border-zinc-400" />
               </Field>
@@ -299,8 +305,8 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
         </div>
       </div>
 
-      <div className="hidden grid-cols-[5.5rem_minmax(0,1fr)_8.5rem_7rem_8rem_5.5rem_2.25rem] items-center gap-2.5 border-y border-zinc-100 bg-zinc-50/70 px-4 py-2 text-[11px] text-zinc-500 lg:grid">
-        <span>业态</span><span>工作内容与交付物</span><span>角色 / 税目</span><span className="text-right">工作量</span><span className="text-right">对外未税</span><span className="text-right">毛利</span><span className="sr-only">操作</span>
+      <div className="hidden items-center gap-2.5 border-y border-zinc-100 bg-zinc-50/70 px-4 py-2 text-[11px] text-zinc-500 lg:grid lg:grid-cols-[5.5rem_minmax(0,1fr)_8.5rem_7rem_8rem_5.5rem_8.75rem]">
+        <span className="text-left">业态</span><span className="text-left">工作内容与交付物</span><span className="text-left">角色 / 税目</span><span className="text-right">工作量</span><span className="text-right">对外未税</span><span className="text-right">毛利</span><span className="sr-only">操作</span>
       </div>
 
       {grouped ? (
