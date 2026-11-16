@@ -24,3 +24,6 @@ project-files/
 # 系统文件
 .DS_Store
 .git-credentials
+
+# tesseract OCR 运行期缓存（首次 OCR 时按 cwd 自动解压生成，非仓库资产）
+chi_sim.traineddata
