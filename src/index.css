@@ -271,3 +271,32 @@
 .scrollbar-none::-webkit-scrollbar {
   display: none;
 }
+
+/* —— 底部工作流卡片的折叠行（quote-flow）：去掉 <details> 默认的黑色实心三角，
+      改成「左侧语义图标 + 右侧 展开 ▾」；展开时箭头翻转、文案切成「收起」。 —— */
+.quote-flow summary {
+  list-style: none;
+}
+.quote-flow summary::-webkit-details-marker,
+.quote-flow summary::marker {
+  display: none;
+  content: "";
+}
+.quote-flow-chevron {
+  transition: transform 160ms ease-out;
+}
+.quote-flow details[open] > summary .quote-flow-chevron {
+  transform: rotate(180deg);
+}
+.quote-flow-label-open {
+  display: none;
+}
+.quote-flow details[open] > summary .quote-flow-label-open {
+  display: inline;
+}
+.quote-flow details[open] > summary .quote-flow-label-closed {
+  display: none;
+}
+@media print {
+  .quote-flow { display: none !important; }
+}

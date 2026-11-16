@@ -1,7 +1,7 @@
 import { createBusinessId } from "@/lib/businessId";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp, ClipboardList, Copy, FileSignature, FileSpreadsheet, History, Loader2, PencilLine, Printer } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpen, ChevronDown, ChevronUp, ClipboardList, Clock, Copy, FileSignature, FileSpreadsheet, History, Loader2, PencilLine, Printer } from "lucide-react";
 import {
   QUOTE_STATUS_LABELS,
   builderTaxConfigFromRules,
@@ -42,7 +42,8 @@ import { QuoteMetaDialog } from "@/components/quote/QuoteMetaDialog";
 import { QuoteSheetDocument } from "@/components/quote/QuoteSheetDocument";
 import { quoteDocumentSnapshot, printQuoteDocument } from "@/components/quote/quoteDocumentSnapshot";
 import { buildQuoteWorkbook, quoteWorkbookToArrayBuffer } from "@/components/quote/quoteExportFiles";
-import { formatCents, formatDateTime, quoteEventLabel, quoteStatusClass } from "@/lib/quote";
+import { formatDateTime, quoteEventLabel, quoteStatusClass } from "@/lib/quote";
+import { formatQuoteMoney } from "@/components/quote/quoteMoney";
 import { cn } from "@/lib/utils";
 
 
@@ -407,38 +408,39 @@ export default function QuoteDetail() {
             <span>负责人 {quote.ownerName || quote.ownerUsername || "-"}</span>
           </p>
           {quote.customerGroupId == null && (
-            <p className="mt-1.5 text-xs leading-5 text-zinc-400">该报价尚未关联系统客户主档；在「编辑报价抬头」中重选客户名即可自动关联。</p>
+            <p className="mt-1.5 text-xs leading-5 text-zinc-400">该报价尚未关联系统客户主档；点击「基本信息」重选客户名即可自动关联。</p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={openRevise} disabled={!revision || !canRevise || !activeBook || exportBusy || savingRevision}>
-            <PencilLine />
+        {/* 顶部操作栏：单行紧凑布局（窄屏横向滚动而不是换行），主/次按钮样式统一，不再出现按钮掉行或没边框 */}
+        <div data-quote-actions className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 print:hidden lg:mx-0 lg:shrink-0 lg:flex-nowrap lg:overflow-visible lg:px-0 lg:pb-0">
+          <button type="button" onClick={openRevise} disabled={!revision || !canRevise || !activeBook || exportBusy || savingRevision} className={PRIMARY_ACTION_CLASS}>
+            <PencilLine className="h-3.5 w-3.5" />
             修订报价
-          </Button>
-          <Button variant="outline" onClick={() => exportRevision("print")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision} aria-describedby={exportBlockReason ? "quote-export-block" : undefined}>
-            <Printer />
-            打印 / 导出
-          </Button>
-          <Button variant="outline" onClick={() => exportRevision("client_xlsx")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision} aria-describedby={exportBlockReason ? "quote-export-block" : undefined}>
-            <FileSpreadsheet />
+          </button>
+          <button type="button" onClick={() => exportRevision("print")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision} aria-describedby={exportBlockReason ? "quote-export-block" : undefined} className={SECONDARY_ACTION_CLASS}>
+            <Printer className="h-3.5 w-3.5" />
+            打印/PDF
+          </button>
+          <button type="button" onClick={() => exportRevision("client_xlsx")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision} aria-describedby={exportBlockReason ? "quote-export-block" : undefined} className={SECONDARY_ACTION_CLASS}>
+            <FileSpreadsheet className="h-3.5 w-3.5" />
             导出 Excel
-          </Button>
-          <Button variant="outline" onClick={() => navigate(`/quotes/${id}/confirmation`)} disabled={exportBusy || savingRevision}>
-            <ClipboardList />
+          </button>
+          <button type="button" onClick={() => navigate(`/quotes/${id}/confirmation`)} disabled={exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
+            <ClipboardList className="h-3.5 w-3.5" />
             客户确认单
-          </Button>
-          <Button variant="outline" onClick={createContractDraft} disabled={createContract.isPending || !revision || exportBusy || savingRevision}>
-            {createContract.isPending ? <Loader2 className="animate-spin" /> : <FileSignature />}
+          </button>
+          <button type="button" onClick={createContractDraft} disabled={createContract.isPending || !revision || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
+            {createContract.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSignature className="h-3.5 w-3.5" />}
             生成合同初稿
-          </Button>
-          <Button variant="ghost" size="sm" onClick={duplicateQuote} disabled={duplicate.isPending || !revision || exportBusy || savingRevision} className="text-zinc-500 hover:text-zinc-900">
-            {duplicate.isPending ? <Loader2 className="animate-spin" /> : <Copy />}
-            复制
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setMetaOpen(true)} disabled={!canRevise || exportBusy || savingRevision} className="text-zinc-500 hover:text-zinc-900">
-            <PencilLine />
+          </button>
+          <button type="button" onClick={() => setMetaOpen(true)} disabled={!canRevise || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
+            <PencilLine className="h-3.5 w-3.5" />
             基本信息
-          </Button>
+          </button>
+          <button type="button" onClick={duplicateQuote} disabled={duplicate.isPending || !revision || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
+            {duplicate.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}
+            复制
+          </button>
         </div>
       </div>
       {revision && revision.revisionNo !== latestRevisionNo && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 print:hidden">正在查看历史版本 v{revision.revisionNo}。导出使用此版本及其审批结果；修订会基于此历史内容创建新的主版本，并注明来源，仍须核对当前主版本 v{latestRevisionNo}。<button type="button" disabled={exportBusy || savingRevision} onClick={() => selectRevision(null)} className="ml-2 font-medium underline underline-offset-4 disabled:opacity-50">返回最新版本</button></p>}
@@ -477,7 +479,7 @@ export default function QuoteDetail() {
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <p className="text-[11px] text-zinc-500">价税合计<span className="ml-1.5 text-[17px] font-semibold tracking-[-0.01em] tabular-nums text-zinc-900">{formatCents(revision.breakdownJson.totals.totalCents)}</span></p>
+              <p className="text-[11px] text-zinc-500">价税合计<span className="ml-1.5 text-[17px] font-semibold tracking-[-0.01em] tabular-nums text-zinc-900">{formatQuoteMoney(revision.breakdownJson.totals.totalCents)}</span></p>
               <Button size="sm" variant="outline" onClick={async () => { try { setPaperPreview(await quoteDocumentSnapshot()); } catch (error) { setExportError(operationErrorMessage(error)); } }}>A4 预览</Button>
             </div>
           </div>
@@ -498,8 +500,9 @@ export default function QuoteDetail() {
         </CardContent>
       </Card>
 
-      {/* —— 轻状态条：一行高，正常态仅此一条（五组区块全部收进下方抽屉/按条件展开）—— */}
-      <LowStateBar
+      {/* —— 底部工作流卡片：审批状态条 + 审批/版本/过程/内部测算抽屉 + 经验记忆与结项复盘，统一收进同一张卡片 —— */}
+      <section aria-label="报价流程与复盘" className="quote-flow overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] print:hidden">
+      <WorkflowStatusRow
         drawerOpen={drawerOpen}
         onToggleDrawer={() => setDrawerOpen(current => !current)}
         chips={
@@ -537,14 +540,15 @@ export default function QuoteDetail() {
 
       {/* —— 渐进呈现抽屉：仅点「更多」或状态条入口时展开 —— */}
       {drawerOpen && (
-        <div id="quote-drawer" className="quote-drawer space-y-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/40 p-4 print:hidden">
+        <div id="quote-drawer" className="quote-drawer space-y-3 border-t border-zinc-100 bg-zinc-50/40 p-4 print:hidden">
           {(quote.status === "draft" || openGroup === "approval") && (
             <details open={openGroup === "approval"} onToggle={event => setOpenGroup(event.currentTarget.open ? "approval" : null)} className="rounded-xl border border-zinc-200 bg-white">
-              <summary className="cursor-pointer px-5 py-3.5 text-sm font-medium text-zinc-700">
-                审批与流程
-                <span className="ml-2 rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-normal text-zinc-600">{QUOTE_STATUS_LABELS[quote.status as QuoteStatus] ?? quote.status}</span>
-                <span className="ml-2 text-xs font-normal text-zinc-500">状态流转、审批门禁与导出前置条件</span>
-              </summary>
+              <FlowSummary
+                icon={<ClipboardList className="h-4 w-4 shrink-0 text-zinc-400" />}
+                title="审批与流程"
+                hint="状态流转、审批门禁与导出前置条件"
+                actions={<span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-normal text-zinc-600">{QUOTE_STATUS_LABELS[quote.status as QuoteStatus] ?? quote.status}</span>}
+              />
               <div className="border-t border-zinc-100 p-4">
                 <QuoteStatusTracker
                   quoteId={id}
@@ -574,7 +578,11 @@ export default function QuoteDetail() {
 
           {revision && revisions.length > 1 && (
             <details open={openGroup === "versions"} onToggle={event => setOpenGroup(event.currentTarget.open ? "versions" : null)} className="rounded-xl border border-zinc-200 bg-white">
-              <summary className="cursor-pointer px-5 py-3.5 text-sm font-medium text-zinc-700">版本与追溯 <span className="ml-2 text-xs font-normal text-zinc-500">共 {revisions.length} 个版本 · 当前查看 v{revision.revisionNo}</span></summary>
+              <FlowSummary
+                icon={<History className="h-4 w-4 shrink-0 text-zinc-400" />}
+                title="版本与追溯"
+                hint={`共 ${revisions.length} 个版本 · 当前查看 v${revision.revisionNo}`}
+              />
               <div className="space-y-3 border-t border-zinc-100 p-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-medium text-zinc-700">修订版本</span>
@@ -613,19 +621,19 @@ export default function QuoteDetail() {
 
           {revision?.breakdownJson.projectSummary && (
             <details className="rounded-xl border border-zinc-200 bg-white">
-              <summary className="cursor-pointer px-5 py-3.5 text-sm font-medium text-zinc-700">
-                <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full bg-amber-500 align-middle" />
-                内部测算
-                <span className="ml-2 text-xs font-normal text-zinc-500">成本 / 毛利 / 红线，不打印给客户</span>
-              </summary>
+              <FlowSummary
+                icon={<span aria-hidden className="inline-block size-2 shrink-0 rounded-full bg-amber-500" />}
+                title="内部测算"
+                hint="成本 / 毛利 / 红线，不打印给客户"
+              />
               <div className="space-y-3 border-t border-zinc-100 p-4">
                 <div className="grid gap-x-6 gap-y-1.5 text-xs text-zinc-600 sm:grid-cols-2">
-                  <span>人力报价：<span className="tabular-nums text-zinc-800">{formatCents(revision.breakdownJson.projectSummary.laborCents)}</span></span>
-                  <span>费用项：<span className="tabular-nums text-zinc-800">{formatCents(revision.breakdownJson.projectSummary.expenseCents)}</span></span>
-                  <span>管理费与预备金：<span className="tabular-nums text-zinc-800">{formatCents(revision.breakdownJson.projectSummary.overheadCents)}</span></span>
-                  <span>内部成本：<span className="tabular-nums text-zinc-800">{costUnknown ? "待补全" : formatCents(revision.breakdownJson.projectSummary.internalCostCents)}</span></span>
+                  <span>人力报价：<span className="tabular-nums text-zinc-800">{formatQuoteMoney(revision.breakdownJson.projectSummary.laborCents)}</span></span>
+                  <span>费用项：<span className="tabular-nums text-zinc-800">{formatQuoteMoney(revision.breakdownJson.projectSummary.expenseCents)}</span></span>
+                  <span>管理费与预备金：<span className="tabular-nums text-zinc-800">{formatQuoteMoney(revision.breakdownJson.projectSummary.overheadCents)}</span></span>
+                  <span>内部成本：<span className="tabular-nums text-zinc-800">{costUnknown ? "待补全" : formatQuoteMoney(revision.breakdownJson.projectSummary.internalCostCents)}</span></span>
                   <span className={revision.breakdownJson.projectSummary.belowMarginFloor ? "font-medium text-red-700" : ""}>
-                    预计毛利：{costUnknown || revision.breakdownJson.projectSummary.marginCents == null || revision.breakdownJson.projectSummary.marginPercent == null ? <span>待补全成本后计算</span> : <><span className="tabular-nums">{formatCents(revision.breakdownJson.projectSummary.marginCents)}</span>（{revision.breakdownJson.projectSummary.marginPercent.toFixed(1)}%）</>}
+                    预计毛利：{costUnknown || revision.breakdownJson.projectSummary.marginCents == null || revision.breakdownJson.projectSummary.marginPercent == null ? <span>待补全成本后计算</span> : <><span className="tabular-nums">{formatQuoteMoney(revision.breakdownJson.projectSummary.marginCents)}</span>（{revision.breakdownJson.projectSummary.marginPercent.toFixed(1)}%）</>}
                   </span>
                 </div>
                 {marginFloorPercent != null ? <MarginFloorGauge
@@ -637,11 +645,11 @@ export default function QuoteDetail() {
           )}
 
           <details open={openGroup === "history"} onToggle={event => setOpenGroup(event.currentTarget.open ? "history" : null)} className="rounded-xl border border-zinc-200 bg-white">
-            <summary className="cursor-pointer px-5 py-3.5 text-sm font-medium text-zinc-700">
-              <History className="mr-1.5 inline h-4 w-4 align-[-3px] text-zinc-500" />
-              历史过程
-              <span className="ml-2 text-xs font-normal text-zinc-500">状态变更与操作留痕</span>
-            </summary>
+            <FlowSummary
+              icon={<History className="h-4 w-4 shrink-0 text-zinc-400" />}
+              title="历史过程"
+              hint="状态变更与操作留痕"
+            />
             <div className="border-t border-zinc-100 p-4">
               <div className="space-y-3">
                 {events.map(event => (
@@ -673,19 +681,20 @@ export default function QuoteDetail() {
         </div>
       )}
 
-      <details className="rounded-xl border border-zinc-200 bg-white print:hidden">
-        <summary className="cursor-pointer px-5 py-4 text-sm text-zinc-600">报价经验与结果记忆 <span className="ml-2 text-xs text-zinc-500">团队共享：成交反馈、客户意见与同类报价参考</span></summary>
-        <div id="quote-memory" className="border-t border-zinc-100 p-4">
-          <QuoteMemoryPanel quoteId={id} revisionNo={revision?.revisionNo} viewerId={user?.id} isAdmin={isAdmin} />
-        </div>
-      </details>
-
-      {isAdmin && (
-        <details className="rounded-xl border border-zinc-200 bg-white print:hidden" onToggle={event => setRetroOpen(event.currentTarget.open)}>
-          <summary className="cursor-pointer px-5 py-4 text-sm text-zinc-600">结项工时复盘 <span className="ml-2 text-xs text-zinc-500">管理员：校准估期参考</span></summary>
-          {retroOpen && <div className="border-t border-zinc-100 p-4"><QuoteRetroPanel key={`${id}-${revision?.revisionNo}`} quoteId={id} revisionNo={revision?.revisionNo ?? null} canManage={isAdmin} /></div>}
+        <details className="border-t border-zinc-100">
+          <FlowSummary icon={<BookOpen className="h-4 w-4 shrink-0 text-zinc-400" />} title="报价经验与结果记忆" hint="团队共享：成交反馈、客户意见与同类报价参考" />
+          <div id="quote-memory" className="border-t border-zinc-100 p-4">
+            <QuoteMemoryPanel quoteId={id} revisionNo={revision?.revisionNo} viewerId={user?.id} isAdmin={isAdmin} />
+          </div>
         </details>
-      )}
+
+        {isAdmin && (
+          <details className="border-t border-zinc-100" onToggle={event => setRetroOpen(event.currentTarget.open)}>
+            <FlowSummary icon={<Clock className="h-4 w-4 shrink-0 text-zinc-400" />} title="结项工时复盘" hint="管理员：校准估期参考" />
+            {retroOpen && <div className="border-t border-zinc-100 p-4"><QuoteRetroPanel key={`${id}-${revision?.revisionNo}`} quoteId={id} revisionNo={revision?.revisionNo ?? null} canManage={isAdmin} /></div>}
+          </details>
+        )}
+      </section>
 
       <Dialog open={paperPreview !== null} onOpenChange={open => { if (!open) setPaperPreview(null); }}>
         <DialogContent className="sm:max-w-5xl">
@@ -797,13 +806,13 @@ export default function QuoteDetail() {
                   <div className="px-4 py-3">
                     <p className="text-[10px] tracking-[0.08em] text-zinc-500">来源 v{reviseBasis?.sourceRevisionNo ?? 0}</p>
                     <p className="mt-1 text-sm font-medium tabular-nums text-zinc-400">
-                      {formatCents(reviseBasis?.sourceTotalCents ?? 0)}
+                      {formatQuoteMoney(reviseBasis?.sourceTotalCents ?? 0)}
                     </p>
                   </div>
                   <div className="px-4 py-3">
                     <p className="text-[10px] tracking-[0.08em] text-zinc-500">修改后 v{(reviseBasis?.expectedRevisionNo ?? latestRevisionNo) + 1}</p>
                     <p className="mt-1 text-lg font-semibold leading-tight tabular-nums text-zinc-900">
-                      {revisePreview.data ? formatCents(revisePreview.data.breakdown.totals.totalCents) : "—"}
+                      {revisePreview.data ? formatQuoteMoney(revisePreview.data.breakdown.totals.totalCents) : "—"}
                     </p>
                   </div>
                 </div>
@@ -819,7 +828,7 @@ export default function QuoteDetail() {
                     <span className="font-medium tabular-nums">
                       {(() => {
                         const delta = revisePreview.data.breakdown.totals.totalCents - (reviseBasis?.sourceTotalCents ?? 0);
-                        return `${delta > 0 ? "+" : ""}${formatCents(delta)}`;
+                        return `${delta > 0 ? "+" : ""}${formatQuoteMoney(delta)}`;
                       })()}
                     </span>
                   </div>
@@ -870,12 +879,15 @@ export default function QuoteDetail() {
   );
 }
 
-// —— 底部次级信息：一行高轻量状态条 + 渐进呈现抽屉 ——
-// 正常态只渲染一条状态/工具条；五组区块按状态触发展开（草稿→审批、
-// 有版本差异→版本与追溯、其余收进「更多」抽屉），无内容不渲染。
-function LowStateBar({ chips, drawerOpen, onToggleDrawer }: { chips: ReactNode; drawerOpen: boolean; onToggleDrawer: () => void }) {
+// —— 顶部操作按钮：主/次按钮样式统一（不再出现「复制」「基本信息」这种没边框的灰按钮，也不再换行掉行）——
+const PRIMARY_ACTION_CLASS = "inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#d00018] px-3 text-xs font-semibold leading-4 text-white transition-colors hover:bg-[#b00014] disabled:cursor-not-allowed disabled:opacity-50";
+const SECONDARY_ACTION_CLASS = "inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium leading-4 text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50";
+
+// —— 底部工作流卡片：顶部审批状态条（原「提交审批」状态条）——
+// 与下方折叠行同属一张卡片；点「更多」才展开审批/版本/过程/内部测算抽屉。
+function WorkflowStatusRow({ chips, drawerOpen, onToggleDrawer }: { chips: ReactNode; drawerOpen: boolean; onToggleDrawer: () => void }) {
   return (
-    <div className="flex min-h-[36px] flex-wrap items-center gap-x-3 gap-y-1.5 rounded-full border border-zinc-200/80 bg-white px-4 py-1.5 text-xs text-zinc-600 shadow-[0_1px_2px_rgba(0,0,0,0.03)] print:hidden">
+    <div className="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-xs text-zinc-600">
       {chips}
       <button
         type="button"
@@ -888,6 +900,26 @@ function LowStateBar({ chips, drawerOpen, onToggleDrawer }: { chips: ReactNode; 
         {drawerOpen ? "收起" : "更多"}
       </button>
     </div>
+  );
+}
+
+/**
+ * 底部工作流卡片里的折叠行：左侧语义图标 + 标题/说明，右侧「展开 ▾」。
+ * 标准化掉 <details> 默认的黑色实心三角（.quote-flow 已 list-none）；箭头展开时翻转，文案切换为收起。
+ */
+function FlowSummary({ icon, title, hint, actions }: { icon: ReactNode; title: string; hint?: string; actions?: ReactNode }) {
+  return (
+    <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm text-zinc-700 transition-colors hover:bg-zinc-50">
+      {icon}
+      <span className="font-medium text-zinc-800">{title}</span>
+      {hint && <span className="text-xs text-zinc-500">{hint}</span>}
+      {actions}
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-zinc-500">
+        <span className="quote-flow-label-closed">展开</span>
+        <span className="quote-flow-label-open">收起</span>
+        <ChevronDown className="quote-flow-chevron h-3.5 w-3.5" />
+      </span>
+    </summary>
   );
 }
 
@@ -923,7 +955,7 @@ function RevisePreviewLines({ breakdown }: { breakdown: QuoteBreakdown }) {
             <p className="mt-0.5 text-[10px] text-zinc-500">{line.workload}</p>
           </div>
           <p className={cn("shrink-0 text-[12px] tabular-nums", line.amountCents < 0 ? "text-emerald-700" : "text-zinc-900")}>
-            {formatCents(line.amountCents)}
+            {formatQuoteMoney(line.amountCents)}
           </p>
         </div>
       ))}
