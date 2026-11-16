@@ -25,7 +25,7 @@ const KINDS: Array<{ value: BuilderItemKind; label: string }> = [
 ];
 const KIND_BADGE: Record<BuilderItemKind, string> = {
   custom: "bg-red-50 text-red-700",
-  training: "bg-amber-50 text-amber-700",
+  training: "bg-zinc-100 text-zinc-600",
   outsourcing: "bg-zinc-100 text-zinc-600",
   hardware: "bg-zinc-900/5 text-zinc-600",
   supply: "bg-sky-50 text-sky-700",
@@ -90,7 +90,7 @@ function GroupTotal({ label, lines, tone = "muted" }: { label: string; lines: Bu
       <p className="truncate font-medium">{label}<span className="ml-2 font-normal opacity-70">{lines.length} 项</span></p>
       <p className="text-right tabular-nums">{round(days)} 人天</p>
       <p className="text-right tabular-nums">合计 {formatCents(revenueCents)}</p>
-      <p className={cn("text-right font-medium tabular-nums", missingCost ? "text-zinc-500" : tone === "muted" && (marginPct < 0 ? "text-rose-600" : "text-emerald-600"))}>{missingCost ? "成本待补全" : `${marginPct.toFixed(1)}%`}</p>
+      <p className={cn("text-right font-medium tabular-nums", missingCost ? "text-zinc-500" : tone === "muted" && (marginPct < 0 ? "text-red-700" : "text-zinc-700"))}>{missingCost ? "成本待补全" : `${marginPct.toFixed(1)}%`}</p>
     </div>
   );
 }
@@ -112,7 +112,7 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
     const pricedByUnit = moneyBased && item.unitPrice != null;
     const quantity = itemQuantity(item);
     const unitShort = item.unit ? BUILDER_UNIT_LABEL[item.unit].short : "项";
-    const marginTone = line.missingCostRate ? "text-zinc-500" : line.belowFloor ? "text-rose-600" : "text-emerald-600";
+    const marginTone = line.missingCostRate ? "text-zinc-500" : line.belowFloor ? "text-red-700" : "text-zinc-700";
 
     return (
       <article key={item.id} aria-label={`报价项 ${item.name}`} className={cn("group border-b border-zinc-100 transition-colors last:border-b-0 hover:bg-zinc-50/50", open && "bg-zinc-50/70")}>
@@ -182,7 +182,7 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
               <DraftNumber value={item.days} min={0} max={10_000} step={0.5} ariaLabel={`第 ${index + 1} 项人天`} onCommit={value => onUpdate(item.id, { days: value }, "调整预估人天")} />
             )}
             <p className="mt-0.5 px-1.5 text-[11px] text-zinc-500">{moneyBased && (pricedByUnit || item.kind === "supply") ? `${unitShort} × 单价` : item.kind === "outsourcing" ? "人 · 月" : item.kind === "hardware" ? "采购金额 元" : "人天"}</p>
-            {item.kind === "hardware" && !pricedByUnit && item.extraCost === 0 && <p className="mt-0.5 px-1.5 text-[11px] text-amber-700">待补采购价</p>}
+            {item.kind === "hardware" && !pricedByUnit && item.extraCost === 0 && <p className="mt-0.5 px-1.5 text-[11px] text-zinc-500">待补采购价</p>}
           </div>
 
           <div className="min-w-0 text-right">

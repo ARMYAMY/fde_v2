@@ -1,5 +1,5 @@
 import { createBusinessId } from "@/lib/businessId";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowRight, Check, ChevronDown, ClipboardList, FileText, Loader2, Paperclip, ReceiptText, RefreshCw, Sparkles, Timer, X } from "lucide-react";
 import type { BuilderEstimateResult } from "@contracts/quoteBuilderEstimate";
 import { trpc } from "@/providers/trpc";
@@ -30,6 +30,8 @@ type Props = {
   disabled?: boolean;
   onEstimated: (result: BuilderEstimateResult) => void;
   onBusyChange?: (busy: boolean) => void;
+  /** LANE-A · 卡片底部内容槽：计价基线与估算结论（与需求共用同一张白卡，不再单独占长条）。 */
+  footer?: ReactNode;
 };
 
 const MAX_REQUIREMENT_LENGTH = 8000;
@@ -90,7 +92,7 @@ function requirementText(text: string, materials: Material[]): string {
 const readyCount = (materials: Material[]) => materials.filter(material => material.status === "ready").length;
 
 /** 上传后连续读取与估算；材料会累积，新增一份会用全部材料重新完整估算。 */
-export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBookHash, hasItems, replacesEstimate = false, initialDraft, onDraftChange, disabled = false, onEstimated, onBusyChange }: Props) {
+export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBookHash, hasItems, replacesEstimate = false, initialDraft, onDraftChange, disabled = false, onEstimated, onBusyChange, footer }: Props) {
   const inputId = useId();
   const utils = trpc.useUtils();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -346,7 +348,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
     <section
       aria-label="需求材料"
       aria-busy={busy}
-      className={cn("overflow-hidden rounded-2xl border bg-white shadow-[0_1px_2px_rgba(24,24,27,0.04)] transition-colors", dragging ? "border-red-400 bg-red-50/30 ring-4 ring-red-50" : "border-zinc-200/80")}
+      className={cn("overflow-hidden rounded-xl border bg-white shadow-xs transition-colors", dragging ? "border-red-400 bg-red-50/30 ring-4 ring-red-50" : "border-zinc-200/80")}
       onDragOver={event => { if (Array.from(event.dataTransfer.types).includes("Files")) { event.preventDefault(); setDragging(true); } }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
       onDrop={event => {
@@ -372,7 +374,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
       {!expanded && hasItems ? (
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", replacesEstimate ? "bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/60" : "bg-zinc-100 text-zinc-600")}>
+            <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", replacesEstimate ? "bg-zinc-100 text-zinc-600 ring-1 ring-zinc-200" : "bg-zinc-100 text-zinc-600")}>
               {replacesEstimate ? <Check className="size-4" /> : <FileText className="size-4" />}
             </span>
             <div className="min-w-0">
@@ -407,15 +409,15 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
                     key={material.id}
                     className={cn(
                       "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs",
-                      material.status === "error" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-zinc-200 bg-zinc-50 text-zinc-700"
+                      material.status === "error" ? "border-red-200 bg-red-50 text-red-700" : "border-zinc-200 bg-zinc-50 text-zinc-700"
                     )}
                   >
                     {material.status === "reading" ? <Loader2 className="size-3.5 shrink-0 animate-spin text-zinc-500" />
-                      : material.status === "error" ? <AlertTriangle className="size-3.5 shrink-0 text-amber-600" />
+                      : material.status === "error" ? <AlertTriangle className="size-3.5 shrink-0 text-red-600" />
                         : <FileText className="size-3.5 shrink-0 text-zinc-500" />}
                     <span className="max-w-[13rem] truncate">{material.name}</span>
                     {material.status === "reading" && <span className="shrink-0 text-[10px] text-zinc-500">读取中</span>}
-                    {material.status === "error" && <span className="shrink-0 text-[10px] text-amber-700">读取失败</span>}
+                    {material.status === "error" && <span className="shrink-0 text-[10px] text-red-700">读取失败</span>}
                     <button type="button" aria-label={`移除需求附件 ${material.name}`} disabled={disabled || busy} className="shrink-0 rounded text-zinc-500 hover:text-zinc-800 disabled:opacity-40" onClick={() => removeMaterial(material.id)}><X className="size-3.5" /></button>
                   </span>
                 ))}
@@ -487,7 +489,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
             </details>
           )}
           {(notice || queuedCount > 0) && (
-            <p role="status" className="mt-4 rounded-lg bg-amber-50 px-3 py-2.5 text-sm leading-6 text-amber-800">
+            <p role="status" className="mt-4 rounded-lg bg-zinc-50 px-3 py-2.5 text-sm leading-6 text-zinc-700">
               {notice || `已收到 ${queuedCount} 份新材料，本轮完成后会自动加入，并用全部材料重新评估。`}
             </p>
           )}
@@ -502,6 +504,8 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
           {replacesEstimate && <p className="mt-3 text-xs leading-5 text-zinc-500">重新估算会更新上一次 AI 明细，包括你对这些明细的修改；手动添加的服务会保留。更新后可一步撤销。</p>}
         </div>
       )}
+      {/* LANE-A:card-footer —— 计价基线与估算结论并入同一张需求卡，页面不再有独立长条 */}
+      {footer}
     </section>
   );
 }

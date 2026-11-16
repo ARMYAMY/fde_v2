@@ -50,7 +50,7 @@ export function QuoteStepTrail({ current }: { current: StepNumber }) {
               className={cn(
                 "flex size-5 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums transition-colors",
                 state === "active" && "quote-v3-step-active bg-red-600 text-white ring-4 ring-red-50",
-                state === "done" && "bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70",
+                state === "done" && "bg-zinc-100 text-zinc-700 ring-1 ring-zinc-300/80",
                 state === "todo" && "border border-dashed border-zinc-300 bg-white text-zinc-400"
               )}
             >

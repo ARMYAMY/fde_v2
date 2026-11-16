@@ -1,7 +1,7 @@
 import { createBusinessId } from "@/lib/businessId";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { Loader2, CheckCircle2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { builderTaxConfigFromRules, computeQuote, priceBookCatalogEntries, QuoteConfigSchema, stableStringify, type PriceBookRules } from "@contracts/quote";
 import { builderItemsToProjectConfig, DEFAULT_TAX_CONFIG, type BuilderItem, type BuilderRole, type ProjectQuoteConfigLike } from "@contracts/builder";
 import { trpc } from "@/providers/trpc";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { QuotePageHeader, QuoteStepTrail } from "@/components/quote/QuotePageHeader";
+import { QuoteRestoredToast } from "@/components/quote/QuoteRestoredToast";
 import { displayPriceBookName, formatCents } from "@/lib/quote";
 import { clearQuoteDraft, quoteDraftKey, readQuoteDraft, writeQuoteDraft, type BuilderDraft } from "@/lib/quoteDraft";
 
@@ -97,27 +98,20 @@ export default function QuoteBuilder() {
   }
 
   return (
+    <div className="-m-4 min-h-[calc(100vh-57px)] bg-zinc-100 p-4 lg:-m-6 lg:p-6">
     <div className="quote-theme mx-auto w-full max-w-6xl space-y-6 pb-28">
       <QuotePageHeader onBack={() => navigate("/quotes")} eyebrow="FDE · QUOTATION WORKSPACE" title="新建报价" description="把客户材料交给 AI，拆出可核对的工作量；价格按公司价目表计算，每一行都可以修改。" actions={<QuoteStepTrail current={stage} />} />
       {restored && restoredBarVisible && (
-        <div role="status" className="quote-v3-rise flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-zinc-200/80 bg-white px-4 py-2.5 text-sm leading-6 text-zinc-600">
-          <p className="min-w-0 flex items-center gap-2">
-            <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden />
-            已恢复此标签页中尚未保存的报价。{activeBook && restored.priceBookHash !== activeBook.contentHash ? "价目表已有更新，当前金额已按最新版本重算，请核对后保存。" : "需求材料和人工修改均已保留。"}
-          </p>
-          <button type="button" onClick={() => setRestoredBarVisible(false)} aria-label="收起恢复提示" className="shrink-0 rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200">
-            <X className="size-3.5" aria-hidden />
-          </button>
-        </div>
+        <QuoteRestoredToast priceBookChanged={Boolean(activeBook && restored.priceBookHash !== activeBook.contentHash)} onDismiss={() => setRestoredBarVisible(false)} />
       )}
-      {storageFailed && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">当前浏览器无法暂存草稿，请在离开页面前保存报价单。</p>}
+      {storageFailed && <p role="alert" className="rounded-xl border border-red-200/70 bg-red-50 px-4 py-3 text-sm text-red-700">当前浏览器无法暂存草稿，请在离开页面前保存报价单。</p>}
       {createError && !pending && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{createError}</p>}
       {catalogs.isLoading ? (
         <div role="status" className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-200 bg-white py-20 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在准备公司价目表…</div>
       ) : catalogs.error ? (
         <div role="alert" className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600"><p>暂时未能加载公司价目表，请重试。</p><Button variant="outline" onClick={() => void catalogs.refetch()}>重新加载</Button></div>
       ) : roles.length === 0 || !activeBook ? (
-        <div className="quote-v3-rise flex flex-col items-center gap-4 rounded-2xl border border-amber-200/70 bg-amber-50/40 px-6 py-10 text-center">
+        <div className="quote-v3-rise flex flex-col items-center gap-4 rounded-xl border border-zinc-200/80 bg-white px-6 py-10 text-center shadow-xs">
           <svg viewBox="0 0 120 72" className="h-18 w-30" fill="none" aria-hidden="true">
             <rect x="8" y="14" width="70" height="46" rx="6" stroke="#D4D4D8" strokeWidth="2" fill="#FFFFFF" />
             <rect x="16" y="24" width="34" height="4" rx="2" fill="#FECACA" />
@@ -128,15 +122,12 @@ export default function QuoteBuilder() {
             <path d="M86 46l4 4 8-9" stroke="#DC2626" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
             <path d="M92 22v6M104 30l-4 4" stroke="#E4E4E7" strokeWidth="2" strokeLinecap="round" />
           </svg>
-          <p className="max-w-[52ch] text-sm leading-6 text-amber-800">需要先由管理员在「报价 → 价目表」中设置服务角色和单价，之后即可自动估算报价。</p>
+          <p className="max-w-[52ch] text-sm leading-6 text-zinc-600">需要先由管理员在「报价 → 价目表」中设置服务角色和单价，之后即可自动估算报价。</p>
         </div>
       ) : (
         <>
-          <div className="quote-v3-rise flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-4 py-2.5 text-xs text-zinc-500">
-            <p className="min-w-0 truncate">计价基线：<span className="font-medium text-zinc-800">{displayPriceBookName(activeBook.name)} v{activeBook.version}</span><span className="mx-1.5 text-zinc-300">|</span>{roles.length} 个角色 · {catalog.length} 条标准价目 · 服务 {taxConfig.serviceTaxPct}% / 硬件 {taxConfig.hardwareTaxPct}% / 软件 {taxConfig.softwareLicenseTaxPct}%（退 {taxConfig.softwareLicenseTaxPct - taxConfig.selfSoftwareEffectiveTaxPct}%）/ 技术开发 0% · <span className="inline-flex items-center gap-1">红线 软件 {taxConfig.marginFloorPct}% / 硬件 {taxConfig.hardwareMarginFloorPct}%<span aria-hidden className="inline-block h-2 w-[2px] rounded-full bg-red-600" /></span> · 人月 {taxConfig.daysPerMonth} 天</p>
-            <button type="button" onClick={() => navigate("/quotes/price-book")} className="shrink-0 rounded-md font-medium text-zinc-600 transition-colors hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200">查看价目表 <span aria-hidden>→</span></button>
-          </div>
-          <BuilderPanel roles={roles} catalog={catalog} priceBookId={activeBook.id} priceBookVersion={activeBook.version} priceBookHash={activeBook.contentHash} priceBookRules={rules} taxConfig={taxConfig} initialDraft={restored?.builder} onDraftChange={setBuilderDraft} onAiTitle={suggestion => setTitle(current => current || suggestion)} onStageChange={handleStageChange} onSendToQuote={openCreate} disabled={createQuote.isPending} />
+          {/* LANE-A:shell 页面容器：灰底白卡由页面提供，原来的「计价基线」长条已并入需求卡底部，不再单独占一行 */}
+          <BuilderPanel roles={roles} catalog={catalog} priceBookId={activeBook.id} priceBookVersion={activeBook.version} priceBookHash={activeBook.contentHash} priceBookRules={rules} taxConfig={taxConfig} initialDraft={restored?.builder} onDraftChange={setBuilderDraft} onAiTitle={suggestion => setTitle(current => current || suggestion)} onStageChange={handleStageChange} onSendToQuote={openCreate} disabled={createQuote.isPending} baseline={{ bookName: displayPriceBookName(activeBook.name), version: activeBook.version, roleCount: roles.length, catalogCount: catalog.length, taxSummary: `服务 ${taxConfig.serviceTaxPct}% / 硬件 ${taxConfig.hardwareTaxPct}% / 软件 ${taxConfig.softwareLicenseTaxPct}%（退 ${taxConfig.softwareLicenseTaxPct - taxConfig.selfSoftwareEffectiveTaxPct}%）/ 技术开发 0%`, floorSummary: `红线 软件 ${taxConfig.marginFloorPct}% / 硬件 ${taxConfig.hardwareMarginFloorPct}% · 人月 ${taxConfig.daysPerMonth} 天`, onOpenPriceBook: () => navigate("/quotes/price-book") }} />
           {draftKey && builderDraft && !storageFailed && <p className="text-center text-xs leading-5 text-zinc-500">草稿在当前账号的此标签页内暂存，刷新或返回可恢复；保存报价后自动清除。</p>}
         </>
       )}
@@ -177,6 +168,7 @@ export default function QuoteBuilder() {
           <DialogFooter><Button variant="outline" onClick={() => setPending(null)} disabled={createQuote.isPending}>返回调整</Button><Button onClick={handleCreate} disabled={createQuote.isPending || !title.trim() || !customerName.trim()}>{createQuote.isPending && <Loader2 className="size-4 animate-spin" />}{createQuote.isPending ? "正在保存…" : "确认保存"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
     </div>
   );
 }

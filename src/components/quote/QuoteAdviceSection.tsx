@@ -107,7 +107,7 @@ export function QuoteAdviceSection({ summary, taxConfig, advice }: Props) {
       <section aria-label="报价建议" className="overflow-hidden rounded-xl border border-zinc-200 bg-white text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-5 py-4">
           <h3 className="font-medium text-zinc-900">这单怎么报价更稳妥</h3>
-          <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-800">待补齐核算</span>
+          <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-600">待补齐核算</span>
         </div>
         <p className="px-5 py-4 text-xs leading-5 text-zinc-600">{advice.reason}</p>
       </section>
@@ -156,7 +156,7 @@ export function QuoteAdviceSection({ summary, taxConfig, advice }: Props) {
     <section aria-label="报价建议" className="overflow-hidden rounded-xl border border-zinc-200 bg-white text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-5 py-4">
         <h3 className="font-medium text-zinc-900">这单怎么报价更稳妥</h3>
-        <span className={cn("rounded-full px-2.5 py-1 text-xs", roomCents < 0 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>
+        <span className={cn("rounded-full px-2.5 py-1 text-xs", roomCents < 0 ? "bg-red-50 text-red-700" : "bg-zinc-100 text-zinc-600")}>
           {roomCents < 0 ? "需要调整" : "达到团队毛利底线"}
         </span>
       </div>
@@ -164,7 +164,7 @@ export function QuoteAdviceSection({ summary, taxConfig, advice }: Props) {
         <dl className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-lg bg-zinc-50 p-3"><dt className="text-xs text-zinc-500">当前未税报价</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{formatCents(revenueCents)}</dd></div>
           <div className="rounded-lg bg-zinc-50 p-3"><dt className="text-xs text-zinc-500">守住红线（软件 {floorPct}%{hasHardware ? ` / 硬件 ${hwFloorPct}%` : ""}）的未税底价</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{formatCents(floorCents)}</dd></div>
-          <div className={cn("rounded-lg p-3", roomCents < 0 ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900")}><dt className="text-xs">{roomCents >= 0 ? "当前未税议价空间" : "距离底线还差"}</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{formatCents(Math.abs(roomCents))}</dd></div>
+          <div className={cn("rounded-lg p-3", roomCents < 0 ? "bg-red-50 text-red-700" : "bg-zinc-100 text-zinc-700")}><dt className="text-xs">{roomCents >= 0 ? "当前未税议价空间" : "距离底线还差"}</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{formatCents(Math.abs(roomCents))}</dd></div>
         </dl>
 
         {/* 公式摘要行：默认可见的 ~2 行 */}
