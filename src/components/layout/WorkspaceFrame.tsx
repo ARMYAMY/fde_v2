@@ -73,7 +73,9 @@ export function WorkspaceFrame({
         {sidebarFooter && <div className="border-t border-slate-100 px-4 py-3">{sidebarFooter}</div>}
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-sm"><div className="flex min-h-[57px] items-center gap-3 px-4 py-3"><button aria-label="打开侧边栏" className="rounded-lg p-1.5 text-slate-700 hover:bg-black/5 lg:hidden" onClick={() => setSidebarOpen(true)}><Menu className="h-5 w-5" /></button><div className="flex-1" />{headerRight ?? <div className="text-xs text-slate-500">{new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })}</div>}</div></header>
+        {/* 顶部吸顶栏必须完全不透明：曾用 bg-white/90 + backdrop-blur-sm，内容滚动到栏下时会出现一条半透明白雾，
+            横穿报价单汇总卡等正文（详见报价单详情页汇总框遮罩问题）。改为实心白底 + 极浅分隔阴影。 */}
+        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white shadow-[0_1px_0_rgba(24,24,27,0.04)]"><div className="flex min-h-[57px] items-center gap-3 px-4 py-3"><button aria-label="打开侧边栏" className="rounded-lg p-1.5 text-slate-700 hover:bg-black/5 lg:hidden" onClick={() => setSidebarOpen(true)}><Menu className="h-5 w-5" /></button><div className="flex-1" />{headerRight ?? <div className="text-xs text-slate-500">{new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })}</div>}</div></header>
         <main className="flex-1 overflow-x-clip p-4 lg:p-6">{children}</main>
       </div>
     </div>

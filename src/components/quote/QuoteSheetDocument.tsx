@@ -1,10 +1,10 @@
 import type { QuoteBreakdown, QuotePresentation } from "@contracts/quote";
 import { clientQuoteLines, type ClientQuoteLine, type PresentationMode } from "@contracts/quoteExport";
 import { formatCentsInChinese } from "@contracts/money";
-import { formatCents, formatDocDate } from "@/lib/quote";
+import { formatDocDate } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { DualBrandMark } from "@/components/quote/QuoteBrand";
-import { QUOTE_LINE_CATEGORY_LABELS } from "@/components/quote/labels";
+import { formatPercentValue, formatQuoteMoney } from "./quoteMoney";
 import { DEFAULT_SHEET_COMPANY, type SheetCompanyProfile } from "./quoteSheetCompany";
 export type { SheetCompanyProfile };
 
@@ -17,10 +17,31 @@ type DocumentQuote = {
   createdAt?: Date | string | number | null;
 };
 
-/** 单价仅展示：由服务端快照 amount/quantity 推算，四舍五入到分，不参与计算。 */
+/** 单价仅展示：由服务端快照 amount/quantity 推算，四舍五入到分，不参与计算。金额统一带 ¥ 与两位小数。 */
 function unitPriceText(line: ClientQuoteLine): string {
-  const value = Math.round((line.amountCents / 100 / line.quantity) * 100) / 100;
-  return value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (line.informational || line.quantity <= 0) return "—";
+  return formatQuoteMoney(Math.round(line.amountCents / line.quantity));
+}
+
+/**
+ * 明细第二行小字：只展示该条目的交付物说明（note）。
+ * 以前这里渲染的是内部成本分类词（人力 / 税），不允许出现在客户报价单上；
+ * 条目没有填说明时整行隐藏，不回退成任何内部分类词。
+ */
+function deliverableNoteResolver(breakdown: QuoteBreakdown | null): (line: ClientQuoteLine) => string | null {
+  const mixedItems = breakdown?.config.mode === "project" ? breakdown.config.mixedItems ?? [] : [];
+  return line => {
+    const itemId = line.sourceItemId ?? (line.key.startsWith("mixed-") ? line.key.slice("mixed-".length) : null);
+    if (!itemId) return null;
+    const note = mixedItems.find(item => item.id === itemId)?.note?.trim();
+    return note ? note : null;
+  };
+}
+
+/** 增值税税率标签：由快照的未税小计与税额反推，只用于展示（6% / 13%）。 */
+function taxRateLabel(taxCents: number, subtotalCents: number): string {
+  if (subtotalCents <= 0 || taxCents <= 0) return "";
+  return formatPercentValue((taxCents / subtotalCents) * 100);
 }
 
 type DocumentRevision = {
@@ -75,45 +96,69 @@ function AmountRow({ label, value, strong }: { label: string; value: string; str
 }
 
 /**
- * 签署区单栏：甲乙双方结构对称（标题行、说明行、签字线、签署日期同一规格）。
- * 电子印章已按公司要求移除，签署区只保留签字栏与日期，需要盖章时在纸质件上完成。
+ * 签署区单栏：甲乙方完全对称——标题行 + 说明行，然后固定 3 行（授权代表 / 联系电话·邮箱 / 签署日期）。
+ * 之前甲方只有 2 行、乙方 4 行，视觉上是上下错位的；现在两栏结构与行数一致。
+ * 乙方区域右下叠加半透明矢量红色印章水印（.quote-seal 同时用于打印/PDF 快照）。
  */
 function SignatureBlock({
   party,
   note,
   representative,
-  contacts,
+  contact,
+  seal,
 }: {
   party: string;
   note: string;
   representative?: string | null;
-  contacts?: { label: string; value: string }[];
+  contact?: string | null;
+  seal?: boolean;
 }) {
   const signatureLine = (label: string, value?: string | null) => (
     <div className="flex items-baseline gap-2 text-[12px] text-zinc-700">
-      <span className="w-16 shrink-0 text-zinc-500">{label}</span>
-      <span className={cn("min-w-0 flex-1 border-b border-zinc-300 pb-1", value ? "font-medium text-zinc-900" : "text-zinc-300")}>
+      <span className="w-[84px] shrink-0 whitespace-nowrap text-zinc-500">{label}</span>
+      <span className={cn("min-w-0 flex-1 truncate border-b border-zinc-300 pb-1", value ? "font-medium text-zinc-900" : "text-zinc-300")}>
         {value || "\u00a0"}
       </span>
     </div>
   );
   return (
-    <div className="flex flex-col">
+    <div className="relative flex flex-col">
       <p className="border-b border-zinc-200 pb-2 text-[12.5px] font-semibold tracking-[0.04em] text-zinc-900">{party}</p>
       <p className="mt-1.5 min-h-[2.5rem] text-[11px] leading-5 text-zinc-500">{note}</p>
       <div className="mt-4 space-y-4">
         {signatureLine("授权代表", representative)}
-        {(contacts ?? []).map(contact => (
-          <div key={contact.label}>{signatureLine(contact.label, contact.value)}</div>
-        ))}
+        {signatureLine("联系电话/邮箱", contact)}
         <div className="flex items-baseline gap-2 text-[12px] text-zinc-700">
-          <span className="w-16 shrink-0 text-zinc-500">签署日期</span>
+          <span className="w-[84px] shrink-0 whitespace-nowrap text-zinc-500">签署日期</span>
           <span className="min-w-0 flex-1 border-b border-zinc-300 pb-1 text-center text-[11px] text-zinc-400">
             年&nbsp;&nbsp;&nbsp;月&nbsp;&nbsp;&nbsp;日
           </span>
         </div>
       </div>
+      {seal && <QuoteSealWatermark />}
     </div>
+  );
+}
+
+/** 乙方电子印章水印：纯矢量 SVG，不依赖图片资源，打印与 PDF 快照颜色由 .quote-seal 保留。 */
+function QuoteSealWatermark() {
+  return (
+    <svg
+      className="quote-seal pointer-events-none absolute -bottom-2 right-0 h-24 w-24 -rotate-6 select-none text-[#c8102e] opacity-80"
+      viewBox="0 0 120 120"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="60" cy="60" r="56" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <circle cx="60" cy="60" r="45" fill="none" stroke="currentColor" strokeWidth="0.8" opacity="0.65" />
+      <path
+        d="M60 31 L63.39 39.18 L72.79 39.86 L64.95 45.61 L70 50.87 L60 49.2 L51.89 56.05 L55.05 45.61 L47.21 39.86 L56.61 39.18 Z"
+        fill="currentColor"
+        opacity="0.9"
+      />
+      <text x="60" y="79" textAnchor="middle" fontSize="11" fontWeight="600" fill="currentColor" letterSpacing="1.4">神州鲲泰</text>
+      <text x="60" y="93" textAnchor="middle" fontSize="9" fill="currentColor" letterSpacing="0.8">报价专用章</text>
+    </svg>
   );
 }
 
@@ -132,10 +177,14 @@ export function QuoteSheetDocument({
   company = DEFAULT_SHEET_COMPANY,
 }: Props) {
   const breakdown = revision?.breakdownJson ?? null;
-  const lines = breakdown ? clientQuoteLines(breakdown, presentationMode) : [];
+  // 增值税只允许出现在表格下方汇总卡：客户报价单不得把「服务 6% 增值税」当成明细行。
+  const lines = (breakdown ? clientQuoteLines(breakdown, presentationMode) : [])
+    .filter(line => line.category !== "tax");
+  const noteFor = deliverableNoteResolver(breakdown);
   const totals = breakdown?.totals;
   const isProject = breakdown?.config.mode === "project";
   const totalCents = totals?.totalCents ?? 0;
+  const taxLabel = totals ? taxRateLabel(totals.taxCents, totals.subtotalCents) : "";
   const quoteTypeLabel = isProject ? "交付服务报价" : "产品订阅报价";
   const owner = quote.ownerName || quote.ownerUsername || "-";
 
@@ -216,39 +265,46 @@ export function QuoteSheetDocument({
                 <th className="py-2 pl-1 font-medium">No.</th>
                 <th className="py-2 font-medium">项目 / 交付内容</th>
                 <th className="py-2 text-right font-medium">数量</th>
-                <th className="py-2 text-right font-medium">单价（元）</th>
-                <th className="py-2 pr-1 text-right font-medium">金额（元）</th>
+                <th className="py-2 text-right font-medium">单价</th>
+                <th className="py-2 pr-1 text-right font-medium">金额</th>
               </tr>
             </thead>
             <tbody>
-              {lines.map((line, index) => (
+              {lines.map((line, index) => {
+                const note = noteFor(line);
+                return (
                 <tr key={line.key} className="border-b border-zinc-200 align-top">
                   <td className="py-2.5 pl-1 align-top text-[11px] tabular-nums text-zinc-400">
                     {String(index + 1).padStart(2, "0")}
                   </td>
                   <td className="py-2.5 pr-4 align-top">
                     <p className="break-words font-medium leading-5 text-zinc-900">{line.label}</p>
-                    <p className={cn("mt-0.5 text-[10.5px] leading-4", line.informational ? "text-zinc-400" : "text-zinc-500")}>
-                      {QUOTE_LINE_CATEGORY_LABELS[line.category]}
-                      {line.informational && " · 仅说明，不计入合计"}
-                    </p>
+                    {note ? (
+                      <p className={cn("mt-0.5 break-words text-[10.5px] leading-4", line.informational ? "text-zinc-400" : "text-zinc-500")}>
+                        {note}
+                        {line.informational && " · 仅说明，不计入合计"}
+                      </p>
+                    ) : line.informational ? (
+                      <p className="mt-0.5 text-[10.5px] leading-4 text-zinc-400">仅说明，不计入合计</p>
+                    ) : null}
                     {presentation?.showLineExplanations && line.explanation && (
                       <p className="mt-1 break-words text-[11px] leading-5 text-zinc-600">计价依据：{line.explanation}</p>
                     )}
                   </td>
                   <td className="py-2.5 text-right align-top text-[11.5px] leading-5 text-zinc-600">{line.workload}</td>
                   <td className="py-2.5 text-right align-top text-[11.5px] tabular-nums leading-5 text-zinc-600">
-                    {line.informational || line.quantity <= 0 ? "—" : unitPriceText(line)}
+                    {unitPriceText(line)}
                   </td>
                   <td className={cn(
                     "py-2.5 pr-1 text-right align-top tabular-nums leading-5",
                     line.amountCents < 0 ? "text-emerald-700" : "text-zinc-900",
                     line.informational ? "text-zinc-400" : "font-medium"
                   )}>
-                    {formatCents(line.amountCents)}
+                    {formatQuoteMoney(line.amountCents)}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         ) : (
@@ -258,29 +314,29 @@ export function QuoteSheetDocument({
         )}
       </section>
 
-      {/* 合计：左侧灰底账目行，右侧白底价税合计卡。金额层级靠字号与字重建立，不用大面积红底色 */}
+      {/* 合计：左侧灰底账目行（未税小计 + 折扣 + 增值税），右侧白底价税合计卡。增值税只在这里出现。 */}
       {breakdown && totals && (
         <section className="quote-doc-keep mt-5 grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
           <div className="flex flex-col justify-between rounded-sm border border-zinc-300 bg-zinc-50/60 px-4 py-3.5">
             <div className="space-y-2.5">
               {isProject ? (
-                <AmountRow label="人力与费用小计" value={formatCents(totals.subtotalCents)} />
+                <AmountRow label="未税小计" value={formatQuoteMoney(totals.subtotalCents)} />
               ) : (
                 <>
-                  <AmountRow label="订阅费原价" value={formatCents(totals.recurringGrossCents)} />
-                  <AmountRow label="一次性费用" value={formatCents(totals.oneTimeGrossCents)} />
-                  <AmountRow label="小计" value={formatCents(totals.subtotalCents)} />
+                  <AmountRow label="订阅费原价" value={formatQuoteMoney(totals.recurringGrossCents)} />
+                  <AmountRow label="一次性费用" value={formatQuoteMoney(totals.oneTimeGrossCents)} />
+                  <AmountRow label="未税小计" value={formatQuoteMoney(totals.subtotalCents)} />
                 </>
               )}
               <AmountRow
                 label="折扣合计"
-                value={totals.discountCents > 0 ? `-${formatCents(totals.discountCents).slice(1)}` : formatCents(0)}
+                value={totals.discountCents > 0 ? formatQuoteMoney(-totals.discountCents) : formatQuoteMoney(0)}
               />
             </div>
             <div className="mt-2.5 border-t border-zinc-300/70 pt-2.5">
               <AmountRow
-                label={breakdown.config.taxMode === "inclusive" ? "其中税额（含税）" : "增值税"}
-                value={formatCents(totals.taxCents)}
+                label={`${breakdown.config.taxMode === "inclusive" ? "其中税额" : "增值税"}${taxLabel ? `（${taxLabel}）` : ""}`}
+                value={formatQuoteMoney(totals.taxCents)}
                 strong
               />
             </div>
@@ -293,11 +349,11 @@ export function QuoteSheetDocument({
                 <FieldLabel className="text-zinc-500">价税合计 / TOTAL</FieldLabel>
               </span>
               <span className="text-[9.5px] tracking-[0.14em] text-zinc-400">
-                {breakdown.config.taxMode === "inclusive" ? "含税价" : "未税价"}
+                {taxLabel && breakdown.config.taxMode !== "inclusive" ? `未税小计 + ${taxLabel} 增值税` : "含税价"}
               </span>
             </div>
             <p className="mt-2.5 text-[32px] font-semibold leading-none tracking-[-0.035em] tabular-nums text-zinc-900">
-              {formatCents(totalCents)}
+              {formatQuoteMoney(totalCents)}
             </p>
             <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-zinc-200 pt-2">
               <FieldLabel className="text-zinc-500">人民币大写</FieldLabel>
@@ -331,17 +387,20 @@ export function QuoteSheetDocument({
         </section>
       )}
 
-      {/* 双方签署：左右结构对称 */}
+      {/* 双方签署：左右结构对称——同样 3 行（授权代表 / 联系电话·邮箱 / 签署日期），乙方叠加印章水印 */}
       <section className="quote-doc-keep mt-6 grid gap-x-10 gap-y-8 border-t-[1.5px] border-zinc-300 pt-5 sm:grid-cols-2">
-        <SignatureBlock party="客户方确认（甲方）" note="签署即表示接受本报价单所列范围、金额与条款。" />
+        <SignatureBlock
+          party="客户方确认（甲方）"
+          note="签署即表示接受本报价单所列范围、金额与条款。"
+          representative={presentation?.contactName}
+          contact={[presentation?.contactPhone, presentation?.contactEmail].filter(Boolean).join(" · ") || null}
+        />
         <SignatureBlock
           party="服务提供方（乙方）"
           note={company.fullName}
           representative={owner === "-" ? undefined : owner}
-          contacts={[
-            { label: "联系电话", value: presentation?.ownerPhone || company.defaultOwnerPhone },
-            { label: "电子邮箱", value: presentation?.ownerEmail || company.defaultOwnerEmail },
-          ]}
+          contact={[presentation?.ownerPhone || company.defaultOwnerPhone, presentation?.ownerEmail || company.defaultOwnerEmail].filter(Boolean).join(" · ") || null}
+          seal
         />
       </section>
 

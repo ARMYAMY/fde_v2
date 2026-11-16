@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Loader2, RotateCcw, Sparkles, Wand2 } from "lucide-react";
+import { Check, ChevronDown, Loader2, RotateCcw, Sparkles, Wand2 } from "lucide-react";
 import type { QuotePresentation } from "@contracts/quote";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
@@ -102,6 +102,12 @@ export function QuotePresentationPanel({ quoteId, customerName, quoteType, total
             <div className="flex items-center gap-2 text-[11px] text-zinc-500">
               <span className="rounded-full bg-zinc-100 px-2.5 py-1">已配置 {filled} / 9 项</span>
               {saved && <span className="animate-quote-pulse flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700"><Check className="size-3.5" />已保存</span>}
+              {/* 与底部工作流卡片其他折叠行一致：右侧「展开 ▾」，展开后翻转并切成收起，不再用浏览器默认三角 */}
+              <span className="inline-flex items-center gap-1">
+                <span className="quote-flow-label-closed">展开</span>
+                <span className="quote-flow-label-open">收起</span>
+                <ChevronDown className="quote-flow-chevron size-3.5" />
+              </span>
             </div>
           </div>
         </summary>
