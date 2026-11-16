@@ -506,7 +506,7 @@ export default function WeeklyReport() {
                 正在生成周报...
               </p>
               <p className="text-xs text-[#6b7280] mt-0.5">
-                使用 senseaudio-s2 模型分析本周数据
+                使用 sensenova-6.8-flash 模型分析本周数据
               </p>
             </div>
             <button

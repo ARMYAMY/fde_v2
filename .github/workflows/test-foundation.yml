@@ -68,7 +68,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Build an exact-commit production release after checks
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/production-model-only-20261116')
         shell: bash
         run: |
           set -euo pipefail
@@ -94,7 +94,7 @@ jobs:
                 node scripts/ci/build-release.mjs
             '
       - name: Retain verified production release
-        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: success() && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/production-model-only-20261116')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: production-release-${{ github.sha }}

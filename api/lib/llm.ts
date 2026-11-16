@@ -4,15 +4,16 @@
  * 原则：浏览器永不持有 Provider Secret，所有 AI 调用由后端发起。
  * 环境变量：
  *   LLM_API_KEY   — Provider 密钥（必填，未配置时 AI 功能降级为不可用并明确报错）
- *   LLM_BASE_URL  — 默认 https://api.senseaudio.cn
- *   LLM_MODEL     — 默认 senseaudio-s2
+ *   LLM_BASE_URL  — 默认 https://token.sensetime.com/api/v1
+ *   LLM_MODEL     — 默认 sensenova-6.8-flash
  *   LLM_MOCK=1    — 测试模式：不发起真实请求，返回确定性模拟数据
  */
 import { z, type ZodType } from "zod";
+import { DEFAULT_TEXT_BASE_URL, DEFAULT_TEXT_MODEL, textChatEndpoint } from "@contracts/textModel";
 
 export const LLM_CONFIG = {
-  baseUrl: process.env.LLM_BASE_URL || "https://api.senseaudio.cn",
-  model: process.env.LLM_MODEL || "senseaudio-s2",
+  baseUrl: process.env.LLM_BASE_URL || DEFAULT_TEXT_BASE_URL,
+  model: process.env.LLM_MODEL || DEFAULT_TEXT_MODEL,
   get apiKey() {
     return process.env.LLM_API_KEY || "";
   },
@@ -53,7 +54,7 @@ async function rawChatCompletion(
   const timer = setTimeout(() => controller.abort(), 3 * 60 * 1000); // 3 分钟超时
 
   try {
-    const response = await fetch(`${LLM_CONFIG.baseUrl}/v1/chat/completions`, {
+    const response = await fetch(textChatEndpoint(LLM_CONFIG.baseUrl), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

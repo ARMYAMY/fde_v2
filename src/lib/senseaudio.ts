@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_MODEL } from "@contracts/textModel";
 // SenseAudio API Service
 // API Base: https://api.senseaudio.cn
 // Docs: https://docs.senseaudio.cn
@@ -212,7 +213,7 @@ async function readChatStream(
 }
 
 /**
- * Streaming chat completion with senseaudio-s2 model.
+ * Streaming chat completion with the configured text model.
  * Falls back to non-streaming if the server does not support SSE.
  */
 export async function chatCompletionStream(
@@ -225,23 +226,21 @@ export async function chatCompletionStream(
     signal?: AbortSignal;
   } = {},
 ): Promise<ChatCompletionResult> {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error('请先配置 SenseAudio API Key');
-  }
+  const sessionToken = localStorage.getItem('ai_fde_token');
+  if (!sessionToken) throw new Error('请先登录');
 
   const {
-    model = 'senseaudio-s2',
+    model = DEFAULT_TEXT_MODEL,
     temperature = 0.3,
     maxTokens = 8000,
     onProgress,
     signal,
   } = options;
 
-  const response = await fetchWithTimeout(`${API_BASE}/v1/chat/completions`, {
+  const response = await fetchWithTimeout('/api/text-model/chat', {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${apiKey}`,
+      'Authorization': `Bearer ${sessionToken}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -337,7 +336,7 @@ export async function transcribeAudio(
 // ── Chat: Text Processing ─────────────────────────────────
 
 /**
- * Chat completion with senseaudio-s2 model
+ * Chat completion with the configured text model
  * Endpoint: POST /v1/chat/completions
  */
 export async function chatCompletion(
@@ -349,22 +348,20 @@ export async function chatCompletion(
     stream?: boolean;
   } = {}
 ): Promise<ChatCompletionResult> {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error('请先配置 SenseAudio API Key');
-  }
+  const sessionToken = localStorage.getItem('ai_fde_token');
+  if (!sessionToken) throw new Error('请先登录');
 
   const {
-    model = 'senseaudio-s2',
+    model = DEFAULT_TEXT_MODEL,
     temperature = 0.3,
     maxTokens = 8000,
     stream = false,
   } = options;
 
-  const response = await fetchWithTimeout(`${API_BASE}/v1/chat/completions`, {
+  const response = await fetchWithTimeout('/api/text-model/chat', {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${apiKey}`,
+      'Authorization': `Bearer ${sessionToken}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -637,7 +634,7 @@ export async function processTranscript(
       content: prompt,
     },
   ], {
-    model: 'senseaudio-s2',
+    model: DEFAULT_TEXT_MODEL,
     temperature: 0.3,
     maxTokens: 32768,
     onProgress: metadata.onProgress,

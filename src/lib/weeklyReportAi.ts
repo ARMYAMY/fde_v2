@@ -1,4 +1,5 @@
-// Weekly Report AI helper — builds prompts and calls senseaudio-s2
+import { DEFAULT_TEXT_MODEL } from "@contracts/textModel";
+// Weekly Report AI helper — builds prompts and calls the shared text model
 // Mirrors the pattern in senseaudio.ts but for weekly report generation
 
 import { chatCompletionStream } from './senseaudio';
@@ -247,7 +248,7 @@ export async function generateWeeklyReport(
 
   const { content } = await chatCompletionStream(
     [{ role: 'user', content: prompt }],
-    { model: 'senseaudio-s2', temperature: 0.3, maxTokens: 32768, onProgress, signal },
+    { model: DEFAULT_TEXT_MODEL, temperature: 0.3, maxTokens: 32768, onProgress, signal },
   );
 
   // Parse JSON from response
@@ -291,7 +292,7 @@ export async function regenerateSection(
 
   const { content } = await chatCompletionStream(
     [{ role: 'user', content: prompt }],
-    { model: 'senseaudio-s2', temperature: 0.3, maxTokens: 8192 },
+    { model: DEFAULT_TEXT_MODEL, temperature: 0.3, maxTokens: 8192 },
   );
 
   // Parse JSON from response
