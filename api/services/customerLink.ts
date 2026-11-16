@@ -3,9 +3,9 @@
  * 建单/改抬头自动回填 customerGroupId、按客户维度列报价。
  * 只动 quotes.customer_group_id 与审计事件，绝不改金额、版本、审批状态。
  */
-import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { customerGroups, quoteEvents, quotes, users } from "@db/schema";
-import { getDb, getSqliteClient } from "../queries/connection";
+import { getDb } from "../queries/connection";
 import { TRPCError } from "@trpc/server";
 
 /** 与 api/routers/customerGroup.ts normalizeName 同规则：去空格、小写、全角转半角。 */

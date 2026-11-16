@@ -352,11 +352,11 @@ function groupProjectEvents(events: PrototypeProjectEvent[], progressItems: Prot
     const key = event.batchKey || event.id;
     buckets.set(key, [...(buckets.get(key) || []), event]);
   }
-  return [...buckets.entries()].map(([id, bucket]) => {
+  return [...buckets.entries()].map(([id, bucket]): ProgressGroup => {
     const sorted = [...bucket].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
-    const primary = sorted.find(event => event.importance !== 'detail') || sorted[0];
+    const primary = (sorted.find(event => event.importance !== 'detail') || sorted[0])!;
     const categories = [...new Set(sorted.map(event => event.category))];
-    const counts = { source: 0, requirement: 0, decision: 0, task: 0, delivery: 0, project_state: 0, progress: 0 };
+    const counts: Record<PrototypeProjectEventCategory, number> = { source: 0, requirement: 0, decision: 0, task: 0, delivery: 0, project_state: 0, progress: 0 };
     for (const event of sorted) counts[event.category] += 1;
     const progressEvent = sorted.find(event => event.targetType === 'progress');
     return {

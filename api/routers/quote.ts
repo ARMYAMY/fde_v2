@@ -17,7 +17,7 @@ import { BuilderEstimateInputSchema, BuilderEstimateResultSchema } from "@contra
 import { estimateBuilderWithAi } from "../services/quoteBuilderEstimateService";
 import { addRetroSample, applyCalibration as applyRetroCalibration, confirmRetroSample, getCalibratedBoost, listCalibrationProfiles, listRetroSamples, QuoteRetroAddInputSchema, removeRetroSample } from "../services/quoteRetroService";
 import { activatePriceBook, changeQuoteStatus, createQuote, duplicateQuote, ensureDefaultPriceBook, getQuoteDetail, listPriceBooks, listQuoteCustomerOptions, listQuotes, updateQuoteMeta, updateQuotePresentation, previewQuote, recordQuoteExport, reviseQuote, savePriceBook } from "../services/quoteService";
-import { listQuotesByCustomerGroup, resolveCustomerGroupId } from "../services/customerLink";
+import { listQuotesByCustomerGroup } from "../services/customerLink";
 import { getCompanyProfile, writeCompanyProfilePatch } from "../services/companyProfile";
 
 const QuoteIdSchema = z.object({ quoteId: z.number().int().positive() });

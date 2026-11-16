@@ -1,10 +1,10 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, type ComponentProps } from 'react';
 import { useParams, Link, useNavigate } from 'react-router';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
 import {
-  ArrowLeft, Target, AlertTriangle, MessageSquareQuote, HelpCircle,
+  Target, AlertTriangle, MessageSquareQuote, HelpCircle,
   Zap, FileText, Pencil, Check, X,
   Shield, Sparkles, Users, Tag, Loader2, Trash2,
   BarChart3, Calendar, CheckCircle2, Circle, Plus, Flag, Milestone,
@@ -60,8 +60,11 @@ const RISK_CATEGORY_LABELS: Record<string, string> = {
   general: '通用',
 };
 
+const DB_ONLY_FIELDS = ['id', 'createdAt', 'updatedAt', 'customerId', 'evidence_quote', 'evidence_conclusion', 'needs_internal_confirmation'] as const;
+
 function stripDbFields<T>(item: Record<string, unknown>): T {
-  const { id, createdAt, updatedAt, customerId, evidence_quote, evidence_conclusion, needs_internal_confirmation, ...rest } = item;
+  const rest: Record<string, unknown> = { ...item };
+  for (const key of DB_ONLY_FIELDS) delete rest[key];
   return rest as unknown as T;
 }
 
@@ -139,18 +142,18 @@ export default function CustomerDetail() {
   const [editBriefVal, setEditBriefVal] = useState('');
 
   // ── DB items → frontend types (filter empty) ──
-  const dbPocs: PocScenario[] = pocScenarios.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(p => p.name?.trim());
+  const dbPocs: PocScenario[] = pocScenarios.map(item => stripDbFields<PocScenario>(item as unknown as Record<string, unknown>)).filter(p => p.name?.trim());
   const dbPains: PainPoint[] = painPoints.map(item => {
     const { evidence_quote, evidence_conclusion, ...rest } = item as unknown as Record<string, unknown>;
     return { ...stripDbFields(rest), evidence: evidence_quote ? { quote: String(evidence_quote), conclusion: evidence_conclusion ? String(evidence_conclusion) : undefined } : undefined } as PainPoint;
   }).filter(p => p.pain?.trim());
-  const dbOpps: AiOpportunity[] = aiOpportunities.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(o => o.scenario?.trim());
-  const dbTalks: TalkTrack[] = talkTracksList.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(t => t.script?.trim());
+  const dbOpps: AiOpportunity[] = aiOpportunities.map(item => stripDbFields<AiOpportunity>(item as unknown as Record<string, unknown>)).filter(o => o.scenario?.trim());
+  const dbTalks: TalkTrack[] = talkTracksList.map(item => stripDbFields<TalkTrack>(item as unknown as Record<string, unknown>)).filter(t => t.script?.trim());
   const dbFaqs: FaqItem[] = faqItems.map(item => {
     const { needs_internal_confirmation, ...rest } = item as unknown as Record<string, unknown>;
     return { ...stripDbFields(rest), needs_internal_confirmation: needs_internal_confirmation === 1 } as FaqItem;
   }).filter(f => f.question?.trim());
-  const dbRisks: RiskItem[] = riskItems.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(r => r.risk?.trim());
+  const dbRisks: RiskItem[] = riskItems.map(item => stripDbFields<RiskItem>(item as unknown as Record<string, unknown>)).filter(r => r.risk?.trim());
 
   const invalidateAll = () => {
     utils.pocScenario.listByCustomer.invalidate({ customerId: numericId! });
@@ -448,7 +451,7 @@ export default function CustomerDetail() {
                         </div>
                       </div>
                       {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#6b7280] bg-white px-1.5 py-0.5 rounded border border-[#e5e5e0]">{c}</span>))}</div>)}
-                      {stk.evidence_quote && <p className="text-xs text-[#94a3b8] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
+                      {Boolean(stk.evidence_quote) && <p className="text-xs text-[#94a3b8] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
                     </div>
                   );
                 })}
@@ -495,17 +498,17 @@ export default function CustomerDetail() {
               <button onClick={() => setEditingMethodology(true)} className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
             ) : undefined}>
             {editingMethodology ? (
-              <MethodologyEditForm commStrategy={commStrategy} visitPlaybook={visitPlaybook} trainingPath={trainingPath} glossary={glossary as Array<Record<string, string>>}
+              <MethodologyEditForm commStrategy={commStrategy as unknown as ComponentProps<typeof MethodologyEditForm>['commStrategy']} visitPlaybook={visitPlaybook as unknown as ComponentProps<typeof MethodologyEditForm>['visitPlaybook']} trainingPath={trainingPath as unknown as ComponentProps<typeof MethodologyEditForm>['trainingPath']} glossary={glossary as unknown as ComponentProps<typeof MethodologyEditForm>['glossary']}
                 onSave={async (saved) => { setEditingMethodology(false); const newData = { ...data, ...saved }; await customerUpdate.update({ slug, data: newData }); }}
                 onCancel={() => setEditingMethodology(false)} />
             ) : (
               <>
                 <SectionCard title="沟通策略">
                   <div className="space-y-4">
-                    <div><label className="text-xs text-[#6b7280] block mb-1">核心信息</label><p className="text-sm text-[#374151]">{(commStrategy as Record<string, unknown>).core_message || (commStrategy as Record<string, unknown>).main_line || '未设置'}</p></div>
+                    <div><label className="text-xs text-[#6b7280] block mb-1">核心信息</label><p className="text-sm text-[#374151]">{String((commStrategy as Record<string, unknown>).core_message ?? (commStrategy as Record<string, unknown>).main_line ?? '未设置')}</p></div>
                     {(() => { const kp = asArr<string>((commStrategy as Record<string, unknown>).key_points); return kp.length > 0 ? (<div><label className="text-xs text-[#6b7280] block mb-1">关键要点</label><div className="flex flex-wrap gap-1">{kp.map((p, i) => (<span key={i} className="px-2 py-1 bg-blue-50 text-blue-600 text-xs rounded-full">{p}</span>))}</div></div>) : null; })()}
                     {(() => { const at = asArr<string>((commStrategy as Record<string, unknown>).avoid_topics); return at.length > 0 ? (<div><label className="text-xs text-red-400 block mb-1">避免话题</label><ul className="space-y-1">{at.map((a, i) => (<li key={i} className="text-xs text-red-600 flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> {a}</li>))}</ul></div>) : null; })()}
-                    {((commStrategy as Record<string, unknown>).recommended_approach || (commStrategy as Record<string, unknown>).best_message) && (<div className="p-3 bg-blue-50 rounded-lg border border-blue-100"><label className="text-xs text-blue-600 font-medium block mb-1">最佳实践</label><p className="text-sm text-[#374151]">{(commStrategy as Record<string, unknown>).recommended_approach || (commStrategy as Record<string, unknown>).best_message as string}</p></div>)}
+                    {Boolean((commStrategy as Record<string, unknown>).recommended_approach ?? (commStrategy as Record<string, unknown>).best_message) && (<div className="p-3 bg-blue-50 rounded-lg border border-blue-100"><label className="text-xs text-blue-600 font-medium block mb-1">最佳实践</label><p className="text-sm text-[#374151]">{String((commStrategy as Record<string, unknown>).recommended_approach ?? (commStrategy as Record<string, unknown>).best_message ?? '')}</p></div>)}
                   </div>
                 </SectionCard>
 
@@ -580,7 +583,7 @@ export default function CustomerDetail() {
               <button onClick={() => setEditingProfile(true)} className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
             ) : undefined}>
             {editingProfile ? (
-              <ProfileEditForm profile={customerProfile} stakeholders={asArr<Record<string, unknown>>(data.stakeholders)}
+              <ProfileEditForm profile={customerProfile as unknown as ComponentProps<typeof ProfileEditForm>['profile']} stakeholders={asArr<Record<string, unknown>>(data.stakeholders) as unknown as ComponentProps<typeof ProfileEditForm>['stakeholders']}
                 onSave={async (savedProfile, savedStk) => { setEditingProfile(false); const newData = { ...data, customer_profile: savedProfile, stakeholders: savedStk }; await customerUpdate.update({ slug, data: newData }); }}
                 onCancel={() => setEditingProfile(false)} />
             ) : (
@@ -626,7 +629,7 @@ export default function CustomerDetail() {
                             </div>
                           </div>
                           {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#6b7280] bg-white px-1.5 py-0.5 rounded border border-[#e5e5e0]">{c}</span>))}</div>)}
-                          {stk.evidence_quote && <p className="text-xs text-[#94a3b8] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
+                          {Boolean(stk.evidence_quote) && <p className="text-xs text-[#94a3b8] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
                         </div>
                       );
                     })}

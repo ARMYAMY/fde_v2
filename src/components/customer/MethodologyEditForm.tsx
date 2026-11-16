@@ -143,8 +143,8 @@ export default function MethodologyEditForm({
 
   const [vp, setVp] = useState<VisitPlaybook>({
     opening_script: visitPlaybook.opening_script || '',
-    pre_meeting: { ...visitPlaybook.pre_meeting } || {},
-    post_meeting: { ...visitPlaybook.post_meeting } || {},
+    pre_meeting: { ...(visitPlaybook.pre_meeting ?? {}) } as Record<string, string[]>,
+    post_meeting: { ...(visitPlaybook.post_meeting ?? {}) } as Record<string, unknown>,
   });
 
   const [tp, setTp] = useState<TrainingPath>({

@@ -86,7 +86,7 @@ export default function ContractList() {
             </div>
           ) : list.isError ? (
             <p role="alert" className="px-4 py-6 text-sm text-red-700">
-              {(list.error as Error)?.message || "合同列表加载失败"}
+              {(list.error as unknown as Error)?.message || "合同列表加载失败"}
             </p>
           ) : !list.data?.items.length ? (
             <div className="flex h-40 flex-col items-center justify-center gap-2 text-sm text-zinc-500">

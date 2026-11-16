@@ -273,7 +273,7 @@ export function ProjectMemoryInsights({
             {query.trim().length >= 2 && (
               <div className="mt-3 space-y-2">
                 {search.data?.length ? (
-                  search.data.map(item => (
+                  (search.data as Array<{ id: string | number; title: string; sourceType: string; excerpt: string }>).map(item => (
                     <div key={item.id} className="rounded-lg border p-3">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-sm font-medium">{item.title}</p>

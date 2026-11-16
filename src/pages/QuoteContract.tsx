@@ -127,7 +127,8 @@ export default function QuoteContract() {
     setMessage(null);
     setBusy("copy");
     try {
-      const output = await copyTextQuery.fetch();
+      const output = (await copyTextQuery.refetch()).data;
+      if (!output) throw new Error("合同正文获取失败");
       const ok = await copyText(output.text);
       if (ok) {
         setMessage({ tone: "ok", text: "合同正文已复制到剪贴板" });
@@ -171,7 +172,7 @@ export default function QuoteContract() {
     }
   };
 
-  const setStatus = async (status: "finalized" | "signed" | "void", note?: string) => {
+  const setStatus = async (status: "draft" | "finalized" | "signed" | "void", note?: string) => {
     setMessage(null);
     try {
       await changeStatus.mutateAsync({ contractId: id, status, note });
@@ -205,7 +206,7 @@ export default function QuoteContract() {
           <ArrowLeft /> 返回
         </Button>
         <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {(detail.error as Error)?.message || "合同加载失败"}
+          {(detail.error as unknown as Error)?.message || "合同加载失败"}
         </p>
       </div>
     );

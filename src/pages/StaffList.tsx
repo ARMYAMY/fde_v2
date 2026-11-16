@@ -196,9 +196,9 @@ export default function StaffList() {
 
                 {/* Contact */}
                 <div className="space-y-1 text-xs text-[#9ca3af]">
-                  {s.phone && <div className="flex items-center gap-1"><Phone className="w-3 h-3" />{s.phone as string}</div>}
-                  {s.email && <div className="flex items-center gap-1"><Mail className="w-3 h-3" />{s.email as string}</div>}
-                  {s.entryDate && <div className="flex items-center gap-1"><Calendar className="w-3 h-3" />{s.entryDate as string} 入职</div>}
+                  {Boolean(s.phone) && <div className="flex items-center gap-1"><Phone className="w-3 h-3" />{String(s.phone)}</div>}
+                  {Boolean(s.email) && <div className="flex items-center gap-1"><Mail className="w-3 h-3" />{String(s.email)}</div>}
+                  {Boolean(s.entryDate) && <div className="flex items-center gap-1"><Calendar className="w-3 h-3" />{String(s.entryDate)} 入职</div>}
                 </div>
               </CardContent>
             </Card>

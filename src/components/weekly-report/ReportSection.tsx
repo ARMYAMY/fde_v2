@@ -25,7 +25,6 @@ interface StringListSectionProps {
 
 export function StringListSection({
   title,
-  icon,
   items,
   isEditing,
   onItemsChange,

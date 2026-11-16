@@ -340,6 +340,8 @@ export const deliveryRouter = createRouter({
         expectedProjectVersion,
         ...changes
       } = input;
+      // 已在上方 assertDeliveryVersion/assertProjectVersion 中校验消费，不再写入
+      void deliveryVersionId; void expectedVersion; void expectedProjectVersion;
       return database().transaction(tx => {
         const result = tx
           .update(deliveryVersions)

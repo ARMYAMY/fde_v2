@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, like, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, like, or, sql, type SQL } from "drizzle-orm";
 import superjson from "superjson";
 import { z } from "zod";
 import { migrateQuoteWrites } from "@db/quote-write-schema";

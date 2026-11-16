@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router';
-import { Users, Search, ArrowRight, Building2, Loader2, Trash2 } from 'lucide-react';
+import { Link } from 'react-router';
+import { Users, Search, ArrowRight, Building2, Loader2 } from 'lucide-react';
 import { useApiCustomers } from '@/hooks/useApiCustomers';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
@@ -14,8 +14,7 @@ interface CustomerGroup {
 }
 
 export default function CustomerList() {
-  const { customers, isLoading, deleteCustomer, isDeleting } = useApiCustomers();
-  const navigate = useNavigate();
+  const { customers, isLoading } = useApiCustomers();
   const [searchQuery, setSearchQuery] = useState('');
   const [industryFilter, setIndustryFilter] = useState('all');
 

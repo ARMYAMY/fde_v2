@@ -10,7 +10,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
-import { defaultPriceBookRules, type ProductQuoteConfig, type QuoteConfig } from "@contracts/quote";
+import type { ProductQuoteConfig, QuoteConfig } from "@contracts/quote";
 
 vi.mock("../queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../queries/connection")>();

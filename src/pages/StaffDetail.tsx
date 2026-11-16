@@ -15,7 +15,7 @@ export default function StaffDetail() {
   const id = parseInt(staffId || '0');
 
   const { getById, update, deleteStaff } = useStaff();
-  const { listByStaff, assign, remove, update: updateProject } = useStaffProjects(id);
+  const { assign, remove, update: updateProject } = useStaffProjects(id);
 
   const staffQuery = getById(id);
   const staff = staffQuery.data;
@@ -447,7 +447,7 @@ function ProjectCard({
                 {project.status as string}
               </span>
             </div>
-            {project.projectContent && (
+            {Boolean(project.projectContent) && (
               <p className="text-sm text-[#6b7280] mb-2">{project.projectContent as string}</p>
             )}
             <div className="text-xs text-[#9ca3af]">

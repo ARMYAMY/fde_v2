@@ -27,7 +27,7 @@ import { addQuoteMemoryNote } from "./quoteMemoryService";
 import { createQuote, ensureDefaultPriceBook, reviseQuote } from "./quoteService";
 import {
   addRetroSample, applyCalibration, confirmRetroSample, getBuilderCalibration, getCalibratedBoost,
-  listCalibrationProfiles, listRetroSamples, removeRetroSample, type RetroSampleRow,
+  listCalibrationProfiles, listRetroSamples, removeRetroSample,
 } from "./quoteRetroService";
 
 const sqlite = getSqliteClient();
