@@ -69,7 +69,7 @@ function ChangePreview({ preview }: { preview: CopilotPreview }) {
 
 function Warnings({ warnings }: { warnings?: string[] }) {
   return warnings?.length ? (
-    <ul className="mt-2 space-y-1 text-amber-800" aria-label="修改提示">
+    <ul className="mt-2 space-y-1 text-zinc-700" aria-label="修改提示">
       {warnings.map((warning, index) => <li key={index}>{warning}</li>)}
     </ul>
   ) : null;
@@ -255,7 +255,7 @@ export function BuilderCopilot({ open, onClose, items, roles, discountPct, taxCo
             </div>
           ))}
           {proposal && (
-            <section aria-label="待确认的报价修改" className="rounded-xl border border-amber-200 bg-white p-3">
+            <section aria-label="待确认的报价修改" className="rounded-xl border border-zinc-200/80 bg-white p-3">
               <h3 className="text-sm font-semibold text-zinc-900">确认本次修改</h3>
               <p className="mt-1 text-zinc-500">核对实际变更和总价后，一次应用全部修改。</p>
               <ChangePreview preview={proposal.preview} />

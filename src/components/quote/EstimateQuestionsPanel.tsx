@@ -286,32 +286,32 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
   const patchAnswer = (index: number, changes: Partial<Answer>) => setAnswers(current => ({ ...current, [index]: { ...rowAnswer(index), ...changes } }));
 
   return (
-    <div className="rounded-xl border border-amber-200/70 bg-amber-50/30">
+    <div className="rounded-xl border border-zinc-200/80 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
         <button
           type="button"
           onClick={() => setOpen(value => !value)}
-          className="flex min-w-0 items-center gap-2 text-left text-xs font-medium text-amber-800 transition-colors hover:text-amber-900"
+          className="flex min-w-0 items-center gap-2 text-left text-xs font-medium text-zinc-700 transition-colors hover:text-zinc-900"
           aria-expanded={open}
         >
           <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
           <span className="truncate">
             {questions.length} 项待客户确认{answeredCount > 0 ? ` · 已确认 ${answeredCount}` : ""}
           </span>
-          <span className="hidden text-[10px] font-normal text-amber-600 sm:inline">复制 / 导出 / 发送，一步给客户</span>
+          <span className="hidden text-[10px] font-normal text-zinc-500 sm:inline">复制 / 导出 / 发送，一步给客户</span>
         </button>
         <div className="flex shrink-0 items-center gap-1">
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-amber-800 hover:bg-amber-100/60 hover:text-amber-900" disabled={disabled || busy !== ""} onClick={() => void copy("im", imText)}>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900" disabled={disabled || busy !== ""} onClick={() => void copy("im", imText)}>
             {busy === "im" ? <Loader2 className="size-3.5 animate-spin" /> : <Copy className="size-3.5" />}复制清单
           </Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-amber-800 hover:bg-amber-100/60 hover:text-amber-900" disabled={disabled || busy !== ""} onClick={() => void download("docx")}>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900" disabled={disabled || busy !== ""} onClick={() => void download("docx")}>
             {busy === "docx" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}导出
           </Button>
           {quoteId != null && quoteId > 0 ? (
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 px-2 text-xs text-amber-800 hover:bg-amber-100/60 hover:text-amber-900"
+              className="h-7 px-2 text-xs text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900"
               disabled={disabled || busy !== "" || !feishu.data?.configured}
               title={feishu.data?.configured ? "推送到飞书群" : "飞书未配置：可先复制清单粘贴到飞书"}
               onClick={() => void pushFeishu()}
@@ -319,7 +319,7 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
               {busy === "feishu" ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}发飞书
             </Button>
           ) : (
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-amber-800 hover:bg-amber-100/60 hover:text-amber-900" disabled={disabled || busy !== ""} onClick={() => void copy("markdown", markdownText)}>
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900" disabled={disabled || busy !== ""} onClick={() => void copy("markdown", markdownText)}>
               {busy === "markdown" ? <Loader2 className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}飞书格式
             </Button>
           )}
@@ -327,7 +327,7 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
       </div>
 
       {open && (
-        <div className="border-t border-amber-200/70 px-4 py-3">
+        <div className="border-t border-zinc-200/80 px-4 py-3">
           <ul className="space-y-2">
             {questions.map((question, index) => {
               const answer = rowAnswer(index);
@@ -342,10 +342,10 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
                         onClick={() => patchAnswer(index, { confirmed: !answer.confirmed })}
                         className={cn(
                           "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
-                          answer.confirmed ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" : "bg-zinc-50 text-zinc-500 ring-1 ring-zinc-200 hover:bg-zinc-100",
+                          answer.confirmed ? "bg-zinc-100 text-zinc-700 ring-1 ring-zinc-300" : "bg-zinc-50 text-zinc-500 ring-1 ring-zinc-200 hover:bg-zinc-100",
                         )}
                       >
-                        <CheckCircle2 className={cn("size-3", answer.confirmed ? "text-emerald-600" : "text-zinc-400")} aria-hidden />
+                        <CheckCircle2 className={cn("size-3", answer.confirmed ? "text-zinc-600" : "text-zinc-400")} aria-hidden />
                         {answer.confirmed ? "已确认" : "待确认"}
                       </button>
                       <input
@@ -355,7 +355,7 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
                         maxLength={200}
                         placeholder="客户答复（一句）"
                         onChange={event => patchAnswer(index, { reply: event.target.value })}
-                        className="min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[12px] leading-5 text-zinc-700 outline-none placeholder:text-zinc-400 focus:border-amber-400 focus:ring-2 focus:ring-amber-100 disabled:bg-zinc-50 sm:max-w-[38ch]"
+                        className="min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[12px] leading-5 text-zinc-700 outline-none placeholder:text-zinc-400 focus:border-red-400 focus:ring-2 focus:ring-red-100 disabled:bg-zinc-50 sm:max-w-[38ch]"
                       />
                     </div>
                   </div>
@@ -373,13 +373,13 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
             })}
           </ul>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] leading-4 text-amber-700">
+            <p className="text-[11px] leading-4 text-zinc-600">
               {quoteId != null && quoteId > 0 && feishu.data && !feishu.data.configured
                 ? "飞书未配置：复制清单即可粘贴到飞书；管理员可在系统设置里配置群机器人 webhook。"
                 : "客户答复后可一键带回需求，重新估算报价。"}
             </p>
             {onBackfillRequirement && (
-              <Button variant="outline" size="sm" className="h-7 rounded-lg border-amber-200 bg-white px-3 text-xs text-amber-800 hover:bg-amber-50" disabled={disabled || busy !== "" || answeredCount === 0} onClick={backfill}>
+              <Button variant="outline" size="sm" className="h-7 rounded-lg border-zinc-300 bg-white px-3 text-xs text-zinc-700 hover:bg-zinc-100" disabled={disabled || busy !== "" || answeredCount === 0} onClick={backfill}>
                 {busy === "backfill" ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
                 答复带回需求 · 重新估算
               </Button>
@@ -394,7 +394,7 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
       )}
 
       {notice && (
-        <p role="status" className={cn("border-t px-4 py-2 text-[11px] leading-5", notice.tone === "ok" ? "border-emerald-200/60 bg-emerald-50/60 text-emerald-800" : "border-red-200/60 bg-red-50/60 text-red-700")}>
+        <p role="status" className={cn("border-t px-4 py-2 text-[11px] leading-5", notice.tone === "ok" ? "border-zinc-200 bg-zinc-50 text-zinc-700" : "border-red-200/60 bg-red-50/60 text-red-700")}>
           {notice.text}
         </p>
       )}
