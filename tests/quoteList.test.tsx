@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   catalogs: [] as unknown[],
   saveState: { isPending: false },
   query: new URLSearchParams(),
+  summary: null as null | { totalCount: number; draftCount: number; pendingApprovalCount: number; redlineCount: number; totalAmountCents: number; averageMarginPercent: number | null },
 }));
 vi.mock("react-router", () => ({
   useNavigate: () => api.navigate,
@@ -21,7 +22,7 @@ vi.mock("react-router", () => ({
   }],
   Link: ({ to, children, ...props }: { to: string; children: ReactNode }) => <a href={to} {...props}>{children}</a>,
 }));
-vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: api.isAdmin }) }));
+vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: api.isAdmin, user: { id: 1, role: "admin", username: "tester" } }) }));
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
     useUtils: () => ({ quote: { preview: { invalidate: api.invalidate } } }),
@@ -34,7 +35,7 @@ vi.mock("../src/providers/trpc", () => ({
         }) },
         activate: { useMutation: () => ({ isPending: false, mutateAsync: async (input: unknown) => { api.activateBook(input); return { success: true }; } }) },
       },
-      list: { useQuery: () => ({ data: { items: api.listItems, page: 1, pageSize: 20, total: api.listTotal, totalPages: api.listTotalPages }, isLoading: false, error: null }) },
+      list: { useQuery: () => ({ data: { items: api.listItems, page: 1, pageSize: 20, total: api.listTotal, totalPages: api.listTotalPages, summary: api.summary }, isLoading: false, error: null, isFetching: false, isPlaceholderData: false }) },
       companyProfile: {
         get: { useQuery: () => ({ data: { fullName: "北京神州鲲泰信息技术有限公司 · FDE 技术交付中心", website: "", defaultOwnerPhone: "", defaultOwnerEmail: "" }, isLoading: false, error: null }) },
       },
@@ -68,6 +69,7 @@ beforeEach(() => {
   api.listItems = [];
   api.listTotal = 0;
   api.listTotalPages = 1;
+  api.summary = null;
   api.query = new URLSearchParams();
   api.catalogs = [{ id: 3, name: "FDE 标准价目表", version: 3, status: "active", contentHash: "hash-3", activatedAt: new Date(), rulesJson: rules }];
   api.saveState.isPending = false;
@@ -134,5 +136,47 @@ describe("报价列表只负责查找，不再保留旧的产品/项目向导", 
     await click(button("价目表"));
     expect(api.navigate).toHaveBeenCalledWith("/quotes/price-book");
     expect(host.querySelector('[aria-label="第 1 个角色对外单价"]')).toBeNull();
+  });
+});
+
+describe("报价列表首页 UI 规范（工具栏/搜索栏/统计条/模板卡）", () => {
+  it("三个次级入口共用同一次级按钮样式，价目表按钮内带大类徽标且旧价目表胶囊已移除", async () => {
+    await render();
+    const secondary = ["使用指引", "Agent 接入", "价目表"].map(text => button(text));
+    const classes = secondary.map(node => node.className);
+    expect(new Set(classes).size).toBe(1);
+    expect(classes[0]).toContain("h-9");
+    expect(classes[0]).toContain("rounded-lg");
+    expect(classes[0]).toContain("border-zinc-200");
+    expect(secondary[2].textContent).toContain("大类");
+    // 搜索栏右侧旧胶囊已删除。
+    expect(host.textContent).not.toContain("FDE 标准价目表 · v");
+  });
+
+  it("统计条按真实 summary 渲染，空数据时显示 0 / ¥0.00", async () => {
+    api.summary = null;
+    await render();
+    const stats = host.querySelector('[aria-label="报价总览"]');
+    expect(stats?.textContent).toContain("¥0.00");
+    api.summary = { totalCount: 4, draftCount: 2, pendingApprovalCount: 1, redlineCount: 1, totalAmountCents: 123456, averageMarginPercent: 41.5 };
+    await render();
+    const filled = host.querySelector('[aria-label="报价总览"]')?.textContent ?? "";
+    expect(filled).toContain("¥1,234.56");
+    expect(filled).toContain("41.5%");
+    expect(filled).toContain("触发红线待审批");
+  });
+
+  it("模板卡点击后写入草稿暂存并跳转工作台（不是静态卡片）", async () => {
+    await render();
+    const cards = Array.from(document.querySelectorAll("button")).filter(node => node.textContent?.includes("套用 →"));
+    expect(cards).toHaveLength(3);
+    await click(cards[0]);
+    const raw = sessionStorage.getItem("fde:quote-draft:v1:1");
+    expect(raw).toBeTruthy();
+    const draft = JSON.parse(raw as string);
+    expect(draft.builder.items.length).toBeGreaterThanOrEqual(3);
+    expect(draft.builder.items[0].roleId).toBeTruthy();
+    expect(draft.priceBookHash).toBe("hash-3");
+    expect(api.navigate).toHaveBeenCalledWith("/quotes/builder");
   });
 });

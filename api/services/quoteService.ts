@@ -977,12 +977,35 @@ export async function listQuotes(input: QuoteListInput) {
     .orderBy(desc(sortValue), desc(quotes.id))
     .limit(pageSize)
     .offset((page - 1) * pageSize);
+  // 列表首页统计条：全部/草稿/待审批/累计含税金额/平均毛利率。
+  // 只读聚合，取当前版本已落库的 breakdown（金额、红线与毛利都由既有计价规则算出），不改任何业务口径；
+  // 不受搜索/状态筛选影响，保证首页统计是「整个报价库」的口径。
+  const [summaryRow] = await db
+    .select({
+      totalCount: sql<number>`count(*)`,
+      draftCount: sql<number>`coalesce(sum(case when ${quotes.status} = 'draft' then 1 else 0 end), 0)`,
+      pendingApprovalCount: sql<number>`coalesce(sum(case when ${quotes.status} = 'pending_approval' then 1 else 0 end), 0)`,
+      redlineCount: sql<number>`coalesce(sum(case when json_extract(${quoteRevisions.breakdownJson}, '$.flags.belowRedline') = 1 then 1 else 0 end), 0)`,
+      totalAmountCents: sql<number>`coalesce(sum(${quotes.totalCents}), 0)`,
+      averageMarginPercent: sql<number | null>`avg(coalesce(json_extract(${quoteRevisions.breakdownJson}, '$.projectSummary.marginPercent'), json_extract(${quoteRevisions.breakdownJson}, '$.totals.marginPercent')))`,
+    })
+    .from(quotes)
+    .leftJoin(quoteRevisions, and(eq(quoteRevisions.quoteId, quotes.id), eq(quoteRevisions.revisionNo, quotes.currentRevisionNo)));
+  const summary = {
+    totalCount: summaryRow?.totalCount ?? 0,
+    draftCount: summaryRow?.draftCount ?? 0,
+    pendingApprovalCount: summaryRow?.pendingApprovalCount ?? 0,
+    redlineCount: summaryRow?.redlineCount ?? 0,
+    totalAmountCents: summaryRow?.totalAmountCents ?? 0,
+    averageMarginPercent: summaryRow?.averageMarginPercent ?? null,
+  };
   return {
     items: rows.map(({ sortValue: _sortValue, ...row }) => row),
     page,
     pageSize,
     total,
     totalPages,
+    summary,
   };
 }
 
