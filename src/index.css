@@ -253,3 +253,21 @@
 @media print {
   .quote-drawer { animation: none; }
 }
+
+/* —— 报价明细下方区块 Tab（quote-tabs）：面板切换 160ms 轻过渡 —— */
+@media (prefers-reduced-motion: no-preference) {
+  .quote-tabs-panel {
+    animation: quote-fade-in 160ms ease-out;
+  }
+}
+@media print {
+  .quote-tabs-panel { animation: none; }
+  .quote-tabs .overflow-x-auto { overflow: visible; }
+}
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}

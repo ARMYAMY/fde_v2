@@ -1,5 +1,7 @@
 import { pricingAdvice } from "@contracts/pricingAdvice";
 import { createBusinessId } from "@/lib/businessId";
+import { QuoteDetailTabs } from "@/components/quote/QuoteDetailTabs";
+import { useTabPanel } from "@/components/quote/useTabPanel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronDown, Loader2, Sparkles, Undo2 } from "lucide-react";
 import {
@@ -84,6 +86,7 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
   const [requirementDraft, setRequirementDraft] = useState<RequirementDraft>(initialDraft?.requirement ?? { text: "", materials: [], completed: false });
   const [aiBusy, setAiBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  const detailTab = useTabPanel("schedule", "quote-detail-tabs");
   const [parallel, setParallel] = useState(2);
   const [targetTotal, setTargetTotal] = useState("");
   const [targetError, setTargetError] = useState("");
@@ -298,17 +301,10 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-base font-semibold tracking-tight text-zinc-900">{estimateResult.title}</h3>
                       <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] text-zinc-500 ring-1 ring-zinc-200/80">可直接修改</span>
-                      {estimateResult.questions.length > 0 && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">{estimateResult.questions.length} 项待确认</span>}
+                      {estimateResult.questions.length > 0 && <button type="button" onClick={() => detailTab.select("confirm")} className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 underline-offset-2 transition-colors hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-500">{estimateResult.questions.length} 项待确认</button>}
                     </div>
                     <p className="mt-0.5 text-[11px] font-medium uppercase tracking-[0.14em] text-emerald-700">已生成报价草稿</p>
                     <p className="mt-1.5 max-w-[72ch] text-sm leading-6 text-zinc-600">{estimateResult.summary}</p>
-                    {estimateResult.calibration && (
-                      <div aria-label="本次估算参考" className="mt-3 rounded-xl border border-zinc-200/80 bg-white/80 px-3 py-2.5 text-xs leading-6 text-zinc-600">
-                        <p>{estimateResult.calibration.status === "applied" ? `参考 ${estimateResult.calibration.independentQuotes} 个同类项目：工作量由 ${estimateResult.calibration.uncalibratedDays} 人天调整为 ${estimateResult.calibration.adjustedDays} 人天。` : "同类项目经验尚未用于调整本次人天。"}</p>
-                        <p className="text-zinc-500">{estimateResult.calibration.reason}</p>
-                        {estimateResult.memoryReferences.length > 0 && <details className="mt-1"><summary className="w-fit cursor-pointer text-red-700">已参考 {estimateResult.memoryReferences.length} 条团队经验</summary><ul className="mt-2 space-y-2">{estimateResult.memoryReferences.map(memory => <li key={memory.id} className="rounded-lg bg-zinc-50 px-3 py-2"><a className="font-medium text-red-700 hover:underline" href={`#/quotes/${memory.quoteId}`}>{memory.quoteNo} · {memory.customerName}</a><p className="whitespace-pre-wrap break-words">{memory.content}</p></li>)}</ul></details>}
-                      </div>
-                    )}
                     {estimateResult.questions.length > 0 && (
                       <div className="mt-3">
                         <EstimateQuestionsPanel
@@ -322,15 +318,7 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
                         />
                       </div>
                     )}
-                    {(estimateResult.assumptions.length > 0 || estimateResult.evidence.length > 0) && (
-                      <details className="mt-3">
-                        <summary className="w-fit cursor-pointer text-xs text-zinc-500 transition-colors hover:text-zinc-800">查看估算假设与客户原文依据</summary>
-                        <div className="mt-3 grid gap-4 rounded-xl border border-zinc-200/80 bg-white/90 p-4 text-xs leading-6 text-zinc-600 lg:grid-cols-2">
-                          {estimateResult.assumptions.length > 0 && <div><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">本次估算的假设</p><ul className="space-y-1.5">{estimateResult.assumptions.map((assumption, index) => <li key={index} className="flex gap-2"><span aria-hidden className="mt-2 size-1 shrink-0 rounded-full bg-zinc-400" /><span>{assumption}</span></li>)}</ul></div>}
-                          {estimateResult.evidence.length > 0 && <div className="lg:col-span-2"><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">客户原文依据</p><ul className="space-y-2">{estimateResult.evidence.map((evidence, index) => <li key={index} className="rounded-lg bg-zinc-50 px-3 py-2"><span className="text-zinc-500">{estimateResult.items.find(item => item.id === evidence.itemId)?.name}：</span>{evidence.quote}</li>)}</ul></div>}
-                        </div>
-                      </details>
-                    )}
+
                   </div>
                 </div>
               </div>
@@ -340,9 +328,9 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
 
             {(prepared.error || pricing.error) && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">{pricing.error || prepared.error}</p>}
 
-            <details className="rounded-xl border border-zinc-200 bg-white">
-              <summary className="cursor-pointer px-5 py-4 text-sm text-zinc-600">交付排期参考 <span className="ml-2 text-xs text-zinc-500">按明细工作量估算</span></summary>
-              <div className="space-y-4 border-t border-zinc-100 p-5">
+            <QuoteDetailTabs tab={detailTab} questions={estimateResult?.questions ?? []} assumptions={estimateResult?.assumptions ?? []} evidence={estimateResult ? estimateResult.evidence : []}>
+              {(active: string) => active === "schedule" ? (
+              <div className="space-y-4">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <label className="space-y-1.5 text-xs text-zinc-500"><span className="block">同时投入人数</span><Input aria-label="同时投入人数" type="number" min={1} max={20} step={1} value={parallel} onChange={event => setParallel(Math.max(1, Math.min(20, Math.trunc(Number(event.target.value)) || 1)))} className="h-9 w-24 rounded-lg" /></label>
                   <p className="text-xs leading-5 text-zinc-500">按当前明细顺序和各自工作量估算，合计 <strong className="font-medium text-zinc-800">{schedule.spanDays} 个工作日</strong>；仅作排期参考，不影响报价。</p>
@@ -361,12 +349,26 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
                   ))}
                 </div>
               </div>
-            </details>
-
-            <QuoteAdviceSection summary={summary} taxConfig={taxConfig} advice={priceAdvice} />
-            <details className="rounded-xl border border-zinc-200 bg-white">
-              <summary className="cursor-pointer px-5 py-4 text-sm text-zinc-600">价格与内部核算 <span className="ml-2 text-xs text-zinc-500">折扣、税费、成本与毛利</span></summary>
-              <div className="space-y-5 border-t border-zinc-100 p-5">
+              ) : active === "confirm" && estimateResult ? (
+              <div className="space-y-4">
+                {estimateResult.calibration && (
+                  <div aria-label="本次估算参考" className="rounded-xl border border-zinc-200/80 bg-white/80 px-3 py-2.5 text-xs leading-6 text-zinc-600">
+                    <p>{estimateResult.calibration.status === "applied" ? `参考 ${estimateResult.calibration.independentQuotes} 个同类项目：工作量由 ${estimateResult.calibration.uncalibratedDays} 人天调整为 ${estimateResult.calibration.adjustedDays} 人天。` : "同类项目经验尚未用于调整本次人天。"}</p>
+                    <p className="text-zinc-500">{estimateResult.calibration.reason}</p>
+                    {estimateResult.memoryReferences.length > 0 && <details className="mt-1"><summary className="w-fit cursor-pointer text-red-700">已参考 {estimateResult.memoryReferences.length} 条团队经验</summary><ul className="mt-2 space-y-2">{estimateResult.memoryReferences.map(memory => <li key={memory.id} className="rounded-lg bg-zinc-50 px-3 py-2"><a className="font-medium text-red-700 hover:underline" href={`#/quotes/${memory.quoteId}`}>{memory.quoteNo} · {memory.customerName}</a><p className="whitespace-pre-wrap break-words">{memory.content}</p></li>)}</ul></details>}
+                  </div>
+                )}
+                {(estimateResult.assumptions.length > 0 || estimateResult.evidence.length > 0) && (
+                  <div className="grid gap-4 text-xs leading-6 text-zinc-600 lg:grid-cols-2">
+                    {estimateResult.assumptions.length > 0 && <div><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">本次估算的假设</p><ul className="space-y-1.5">{estimateResult.assumptions.map((assumption, index) => <li key={index} className="flex gap-2"><span aria-hidden className="mt-2 size-1 shrink-0 rounded-full bg-zinc-400" /><span>{assumption}</span></li>)}</ul></div>}
+                    {estimateResult.evidence.length > 0 && <div className="lg:col-span-2"><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">客户原文依据</p><ul className="space-y-2">{estimateResult.evidence.map((evidence, index) => <li key={index} className="rounded-lg bg-zinc-50 px-3 py-2"><span className="text-zinc-500">{estimateResult.items.find(item => item.id === evidence.itemId)?.name}：</span>{evidence.quote}</li>)}</ul></div>}
+                  </div>
+                )}
+              </div>
+              ) : active === "advice" ? (
+              <QuoteAdviceSection summary={summary} taxConfig={taxConfig} advice={priceAdvice} />
+              ) : active === "pricing" ? (
+              <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                   <p>未税 {formatCents(summary.totals.revenueCents)} · 税费 {formatCents(summary.totals.taxCents)} · 附加税及印花税 {formatCents(summary.totals.surchargeCents)}{summary.totals.rebateCents > 0 ? ` · 退税红利 ${formatCents(summary.totals.rebateCents)}` : ""}</p>
                   {summary.missingCostRates ? <p className="text-amber-700">部分角色未配置内部成本，请联系管理员补充后核对利润。</p> : summary.belowFloor ? <p className="text-rose-700">真实毛利已跌破红线（{summary.redlineBreaches.map(item => `${item.label} ${item.marginPct.toFixed(1)}% < ${item.floorPct}%`).join("；")}），不论折扣多少都需要主管审批。</p> : null}
@@ -378,7 +380,8 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
                 </div>
                 {targetError && <p role="alert" className="text-xs text-red-600">{targetError}</p>}
               </div>
-            </details>
+              ) : null}
+            </QuoteDetailTabs>
           </>
         )}
 
