@@ -3,7 +3,7 @@ import { createBusinessId } from "@/lib/businessId";
 import { QuoteDetailTabs } from "@/components/quote/QuoteDetailTabs";
 import { useTabPanel } from "@/components/quote/useTabPanel";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Check, ChevronDown, Loader2, Sparkles, Undo2 } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Sparkles, Undo2 } from "lucide-react";
 import {
   BUNDLES,
   BUILDER_CATALOG_CATEGORY_LABEL,
@@ -38,6 +38,7 @@ import { BuilderCopilot } from "@/components/quote/BuilderCopilot";
 import { BuilderKpiBar } from "@/components/quote/BuilderKpiBar";
 import { QuoteAdviceSection } from "@/components/quote/QuoteAdviceSection";
 import { BuilderItemsEditor } from "@/components/quote/BuilderItemsEditor";
+import { QuoteMarginBar } from "@/components/quote/QuoteMarginBar";
 import { QuoteRequirementInput } from "@/components/quote/QuoteRequirementInput";
 import { EstimateQuestionsPanel } from "@/components/quote/EstimateQuestionsPanel";
 import { WorkBlockLibrary } from "@/components/quote/WorkBlockLibrary";
@@ -95,8 +96,6 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
   const [manualOpen, setManualOpen] = useState(false);
   const detailTab = useTabPanel("schedule", "quote-detail-tabs");
   const [parallel, setParallel] = useState(2);
-  const [targetTotal, setTargetTotal] = useState("");
-  const [targetError, setTargetError] = useState("");
   const [aiStatus, setAiStatus] = useState("");
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [plans, setPlans] = useState<OptimizePlan[] | null>(null);
@@ -168,18 +167,20 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
     });
   }
 
-  function applyReverseDiscount() {
-    const pct = targetTotal.trim() ? reverseDiscountPct(items, roles, Number(targetTotal), taxConfig) : null;
-    setTargetError(pct === null ? "当前明细无法折到这个预算，请调整预算或本项固定折扣。" : "");
-    if (pct !== null) builder.setDiscount(pct, `按预算调整应付比例 ${pct}%`);
+  /** 客户预算反推：能折就写入折扣并返回空串，折不到返回提示文案（保留用户输入）。 */
+  function reverseBudgetToDiscount(budgetTotal: number): string {
+    const pct = reverseDiscountPct(items, roles, budgetTotal, taxConfig);
+    if (pct === null) return "当前明细无法折到这个预算，请调整预算或本项固定折扣。";
+    builder.setDiscount(pct, `按预算调整应付比例 ${pct}%`);
+    return "";
   }
 
-  async function requestOptimize() {
+  async function requestOptimize(budgetTotal: number | null) {
     const requestedBasis = basis;
     setPlans(null); setAiStatus("");
-    const budget = targetTotal.trim() ? Number(targetTotal) : null;
+    const budget = budgetTotal !== null && Number.isFinite(budgetTotal) && budgetTotal >= 0 ? budgetTotal : null;
     try {
-      const result = await optimize.mutateAsync({ items, roles, discountPct, taxConfig, budgetTotal: budget !== null && Number.isFinite(budget) && budget >= 0 ? budget : null });
+      const result = await optimize.mutateAsync({ items, roles, discountPct, taxConfig, budgetTotal: budget });
       if (requestedBasis !== currentBasis.current) { setAiStatus("明细刚刚有变化，请重新调价。"); return; }
       setPlans(result.plans); setPlansFor(requestedBasis);
     } catch (error) { setAiStatus(error instanceof Error ? error.message : "暂时无法生成调价方案。"); }
@@ -353,6 +354,22 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
 
             <BuilderItemsEditor summary={summary} roles={roles} taxConfig={taxConfig} onUpdate={builder.updateItem} onAdd={() => builder.addItem(newItem(defaultRoleId))} onRemove={builder.removeItem} onDuplicate={builder.duplicateItem} onMove={builder.moveItem} />
 
+            {/* LANE-D:bar start */}
+            <QuoteMarginBar
+              summary={summary}
+              floorPct={taxConfig.marginFloorPct}
+              discountPct={discountPct}
+              disabled={editingDisabled}
+              busy={optimize.isPending}
+              canOptimize={!pricing.error}
+              plans={plans && plansFor === basis ? plans : null}
+              onDiscountChange={pct => builder.setDiscount(pct, `整单应付比例 ${pct}%`)}
+              onReverseBudget={reverseBudgetToDiscount}
+              onOptimize={budgetTotal => void requestOptimize(budgetTotal)}
+              onApplyPlan={applyPlan}
+            />
+            {/* LANE-D:bar end */}
+
             {(prepared.error || pricing.error) && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">{pricing.error || prepared.error}</p>}
 
             <QuoteDetailTabs tab={detailTab} questions={estimateResult?.questions ?? []} assumptions={estimateResult?.assumptions ?? []} evidence={estimateResult ? estimateResult.evidence : []}>
@@ -394,39 +411,12 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
               </div>
               ) : active === "advice" ? (
               <QuoteAdviceSection summary={summary} taxConfig={taxConfig} advice={priceAdvice} />
-              ) : active === "pricing" ? (
-              <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
-                  <p>未税 {formatCents(summary.totals.revenueCents)} · 税费 {formatCents(summary.totals.taxCents)} · 附加税及印花税 {formatCents(summary.totals.surchargeCents)}{summary.totals.rebateCents > 0 ? ` · 退税红利 ${formatCents(summary.totals.rebateCents)}` : ""}</p>
-                  {summary.missingCostRates ? <p className="text-amber-700">部分角色未配置内部成本，请联系管理员补充后核对利润。</p> : summary.belowFloor ? <p className="text-rose-700">真实毛利已跌破红线（{summary.redlineBreaches.map(item => `${item.label} ${item.marginPct.toFixed(1)}% < ${item.floorPct}%`).join("；")}），不论折扣多少都需要主管审批。</p> : null}
-                </div>
-                <div className="flex flex-wrap items-end gap-4">
-                  <label className="space-y-1.5 text-xs text-zinc-500"><span className="block">整单应付比例（100% 为原价）</span><Input aria-label="整单应付比例" type="number" min={0} max={100} step={0.1} value={discountPct} onChange={event => builder.setDiscount(Math.max(0, Math.min(100, Number(event.target.value) || 0)))} className="h-9 w-36 rounded-lg" /></label>
-                  <div className="space-y-1.5"><label htmlFor="builder-budget" className="block text-xs text-zinc-500">客户含税预算（元）</label><div className="flex gap-2"><Input id="builder-budget" type="number" min={0} value={targetTotal} onChange={event => { setTargetTotal(event.target.value); setTargetError(""); }} className="h-9 w-36 rounded-lg" /><Button variant="outline" onClick={applyReverseDiscount} disabled={!targetTotal}>按预算调折扣</Button></div></div>
-                  <Button variant="outline" onClick={() => void requestOptimize()} disabled={optimize.isPending || !prepared.config || !!pricing.error}>{optimize.isPending ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}帮我调价</Button>
-                </div>
-                {targetError && <p role="alert" className="text-xs text-red-600">{targetError}</p>}
-              </div>
               ) : null}
             </QuoteDetailTabs>
           </>
         )}
 
         {/* LANE-B:catalog end —— 常用服务、手动添加与常用服务库已并入上方抽屉，底部不再有重复入口 */}
-
-        {plans && plansFor === basis && (
-          <div className="grid gap-3 md:grid-cols-3">
-            {plans.map(plan => (
-              <div key={plan.key} className="rounded-xl border border-zinc-200 bg-white p-4">
-                <p className="text-sm font-medium text-zinc-900">{plan.title}</p>
-                <p className="mt-2 text-xs leading-5 text-zinc-500">{plan.description}</p>
-                <p className="mt-3 text-xl font-semibold tabular-nums text-zinc-900">{formatCents(plan.grandTotal * 100)}</p>
-                <p className={cn("mt-1 text-xs", plan.meetsFloor ? "text-zinc-500" : "text-amber-700")}>毛利率 {plan.marginPct.toFixed(1)}%{plan.meetsFloor ? "" : " · 低于底线"}</p>
-                <Button size="sm" variant="outline" className="mt-4 w-full" onClick={() => applyPlan(plan)}>采用此方案</Button>
-              </div>
-            ))}
-          </div>
-        )}
 
         {!hasItems && builder.canUndo && (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-5 py-3">
@@ -436,18 +426,13 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
         )}
 
         {hasItems && (
-          <div className="z-20 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-zinc-200 bg-white/95 px-5 py-4 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.22)] backdrop-blur sm:px-6 lg:sticky lg:bottom-3">
-            <div>
-              <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-zinc-500">含税总价</p>
-              <p aria-label="底部含税总价" className="mt-1 text-xl font-semibold leading-none tracking-[-0.02em] tabular-nums text-zinc-900">{formatCents(summary.totals.totalCents)}</p>
-              <p className="mt-1.5 text-[11px] text-zinc-500">{items.length} 项交付 · {effortDays} 人天 · 毛利 {summary.missingCostRates ? "待补全" : `${summary.marginPct.toFixed(1)}%`}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={builder.undo} disabled={!builder.canUndo} title={builder.undoLabel || "暂无可撤销操作"}><Undo2 className="size-4" />撤销</Button>
-              <Button variant="outline" size="sm" onClick={() => setCopilotOpen(true)}><Sparkles className="size-3.5" />让 AI 帮我改</Button>
-              {onSendToQuote && <Button className="h-10 rounded-lg px-5" onClick={() => estimateId ? onSendToQuote(items, discountPct, estimateId) : onSendToQuote(items, discountPct)} disabled={!prepared.config || !!pricing.error}>保存报价单<ArrowRight className="size-4" /></Button>}
-            </div>
+          /* LANE-D:footer start */
+          <div className="z-20 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-zinc-200 bg-white/95 px-4 py-2.5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.22)] backdrop-blur sm:px-5 lg:sticky lg:bottom-3">
+            <Button variant="ghost" size="sm" onClick={builder.undo} disabled={!builder.canUndo} title={builder.undoLabel || "暂无可撤销操作"}><Undo2 className="size-4" />撤销</Button>
+            <Button variant="outline" size="sm" onClick={() => setCopilotOpen(true)}><Sparkles className="size-3.5" />AI 对话改单</Button>
+            {onSendToQuote && <Button className="h-10 rounded-lg px-5" onClick={() => estimateId ? onSendToQuote(items, discountPct, estimateId) : onSendToQuote(items, discountPct)} disabled={!prepared.config || !!pricing.error}>保存并预览报价单<ArrowRight className="size-4" /></Button>}
           </div>
+          /* LANE-D:footer end */
         )}
       </fieldset>
       <BuilderCopilot open={copilotOpen} onClose={() => setCopilotOpen(false)} items={items} roles={roles} discountPct={discountPct} taxConfig={taxConfig} disabled={editingDisabled} onApply={actions => applyCopilot(actions, basis)} />

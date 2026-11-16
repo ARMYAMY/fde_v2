@@ -133,7 +133,7 @@ describe("需求到可编辑报价的完整交互", () => {
   it("报价建议用文字区分核算状态，金额与当前明细同步", async () => {
     await render(<QuoteBuilder />);
     await startText();
-    // 报价建议已并入明细下方 Tab（交付排期/待确认/报价建议/价格核算），断言前先切到该 Tab。
+    // 报价建议在明细下方 Tab（交付排期/待确认/报价建议），断言前先切到该 Tab；价格核算已改成明细表正下方的控制条。
     await click(tabButton("报价建议"));
     const adviceText = () => getLabel<HTMLElement>("报价建议").textContent ?? "";
     expect(adviceText()).toContain("当前未税报价");
@@ -191,7 +191,7 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(host.textContent).toContain("7 个工作日");
     await fill(getLabel("第 1 项人天"), "10");
     await settle(() => expect(getLabel("预估含税总价").textContent).toContain("31,376"));
-    await click(button("保存报价单"));
+    await click(button("保存并预览报价单"));
     const labels = Array.from(document.querySelectorAll("label"));
     const customer = labels.find(label => label.textContent === "客户名称")!.querySelector("input")!;
     const title = labels.find(label => label.textContent === "报价标题")!.querySelector("input")!;
@@ -362,7 +362,7 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(host.querySelectorAll('[aria-label^="报价项 "]')).toHaveLength(3);
     await click(button("撤销"));
     expect(host.querySelectorAll('[aria-label^="报价项 "]')).toHaveLength(1);
-    await click(button("保存报价单"));
+    await click(button("保存并预览报价单"));
     expect(onSave).toHaveBeenCalledWith([expect.objectContaining({ id: "manual", name: "已有服务" })], 90);
   });
 
@@ -383,7 +383,7 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(getLabel<HTMLInputElement>("第 4 项工作内容").value).toBe("额外手动服务");
     await click(button("撤销"));
     expect(getLabel<HTMLInputElement>("第 2 项人天").value).toBe("11");
-    await click(button("保存报价单"));
+    await click(button("保存并预览报价单"));
     expect(onSave.mock.calls[0][0].map((entry: BuilderItem) => entry.id)).toEqual(["manual", "ai-1", "ai-2", expect.any(String)]);
   });
 
@@ -412,7 +412,7 @@ describe("需求到可编辑报价的完整交互", () => {
     await click(button("补充需求"));
     expect(getLabel<HTMLTextAreaElement>("需求材料原文").value).toContain("企业知识库");
     expect(api.recognize).toHaveBeenCalledTimes(1);
-    await click(button("保存报价单"));
+    await click(button("保存并预览报价单"));
     const labels = Array.from(document.querySelectorAll("label"));
     await fill(labels.find(label => label.textContent === "客户名称")!.querySelector("input")!, "恢复测试客户");
     await click(button("确认保存"));
@@ -477,11 +477,11 @@ describe("需求到可编辑报价的完整交互", () => {
     api.estimate.mockResolvedValue({ ...estimateResult(), items: [item("staff", { kind: "outsourcing", name: "驻场支持", days: 0, headcount: 2, months: 1 }), item("hardware", { kind: "hardware", name: "服务器", roleId: "", taxCategory: "hardware_13", days: 0, extraCost: 0 })] });
     const onSave = vi.fn();
     await render(<BuilderPanel roles={roles} priceBookId={7} priceBookHash="book-hash-7" onSendToQuote={onSave} />); await startText();
-    expect(button("保存报价单").disabled).toBe(true);
+    expect(button("保存并预览报价单").disabled).toBe(true);
     await fill(getLabel("第 2 项采购金额"), "10000");
     await fill(getLabel("第 1 项驻场月数"), "2");
-    expect(button("保存报价单").disabled).toBe(false);
-    await click(button("保存报价单"));
+    expect(button("保存并预览报价单").disabled).toBe(false);
+    await click(button("保存并预览报价单"));
     const [items, discount] = onSave.mock.calls[0];
     expect(items[0]).toMatchObject({ kind: "outsourcing", headcount: 2, months: 2 });
     expect(items[1]).toMatchObject({ kind: "hardware", taxCategory: "hardware_13", days: 0, extraCost: 10000 });

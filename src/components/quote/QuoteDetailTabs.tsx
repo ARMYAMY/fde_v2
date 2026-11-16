@@ -71,6 +71,6 @@ export function QuoteDetailTabs({ tab, questions, assumptions, evidence, childre
 function useMemoKeys(hasConfirm: boolean): QuoteTabKey[] {
   const keys: QuoteTabKey[] = ["schedule"];
   if (hasConfirm) keys.push("confirm");
-  keys.push("advice", "pricing");
+  keys.push("advice");
   return keys;
 }
