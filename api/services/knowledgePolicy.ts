@@ -87,5 +87,18 @@ export function extractKnowledgeTerms(query: string): string[] {
     .filter((item) => item.length >= 2 && item.length <= 12);
   terms.push(...stripped);
 
-  return [...new Set(terms)].slice(0, 8);
+  // FTS 采用 trigram 分词，中文长片段（如“云汉芯城最关心什么”）无法命中。
+  // 对连续 CJK 片段额外生成 3-gram 子词，同时过滤常见问句停用词。
+  const STOP_GRAMS = new Set(["什么", "哪个", "哪些", "怎么", "为何", "是否", "可以", "我们", "他们", "目前", "现在", "最近", "关于"]);
+  for (const segment of normalized.split(/[^\u4e00-\u9fff]+/)) {
+    if (segment.length < 3) continue;
+    const grams: string[] = [];
+    for (let i = 0; i + 3 <= segment.length; i++) {
+      const gram = segment.slice(i, i + 3);
+      if (!STOP_GRAMS.has(gram)) grams.push(gram);
+    }
+    if (grams.length) terms.push(...grams);
+  }
+
+  return [...new Set(terms)].slice(0, 16);
 }

@@ -27,6 +27,16 @@ export function serveStaticFiles(app: App, publicRoot?: string) {
   const candidates = publicRoot ? [publicRoot] : getStaticPathCandidates();
   const distPath = candidates.find(p => fs.existsSync(p)) ?? candidates[0];
 
+  // 已分享的报价直链跳转到现有 HashRouter；保留其他模块的路由方式。
+  app.get("/quotes", c => c.redirect("/#/quotes", 302));
+  app.get("/quotes/:quoteId", async (c, next) => {
+    const quoteId = c.req.param("quoteId");
+    if (quoteId === "builder" || /^\d+$/.test(quoteId)) {
+      return c.redirect(`/#/quotes/${quoteId}`, 302);
+    }
+    await next();
+  });
+
   // Serve static files
   app.use("*", async (c, next) => {
     await next();

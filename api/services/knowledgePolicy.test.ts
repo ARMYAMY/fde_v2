@@ -39,4 +39,12 @@ describe("knowledge query routing", () => {
     expect(terms).toContain("顾虑");
     expect(terms).toContain("poc");
   });
+
+  it("splits long CJK segments into trigram terms for FTS", () => {
+    const terms = extractKnowledgeTerms("云汉芯城最关心什么 AI 能力？");
+    // 完整长片段无法命中 trigram FTS，必须切出“云汉芯”等子词
+    expect(terms).toContain("云汉芯");
+    expect(terms).toContain("汉芯城");
+    expect(terms.every(term => term !== "云汉芯城最关心")).toBe(true);
+  });
 });

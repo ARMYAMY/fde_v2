@@ -42,6 +42,14 @@ type Props = {
   onChanged: () => Promise<void>;
 };
 
+const ENVIRONMENT_TYPE_LABELS: Record<string, string> = {
+  development: "开发",
+  test: "测试",
+  staging: "预发布",
+  production: "生产",
+  other: "其他",
+};
+
 const STATUS: Record<string, { label: string; className: string }> = {
   draft: {
     label: "草稿",
@@ -892,7 +900,7 @@ export function ProjectDeliveryPanel({
                             <div className="flex justify-between">
                               <strong>{item.environmentName}</strong>
                               <Badge variant="secondary">
-                                {item.environmentType}
+                                {ENVIRONMENT_TYPE_LABELS[item.environmentType] ?? item.environmentType}
                               </Badge>
                             </div>
                             {item.revision && (

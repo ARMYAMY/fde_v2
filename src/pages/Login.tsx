@@ -39,7 +39,7 @@ export default function Login() {
   return (
     <div className="min-h-screen flex items-center justify-center p-4"
       style={{
-        background: 'radial-gradient(circle at 12% 8%, rgba(37,99,235,0.08), transparent 30%), #f7f8fb',
+        background: 'radial-gradient(circle at 12% 8%, rgba(220,38,38,0.05), transparent 30%), #f4f4f5',
       }}
     >
       <div className="w-full max-w-sm">
@@ -51,7 +51,7 @@ export default function Login() {
               width: 40,
               height: 40,
               borderRadius: 12,
-              background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
+              background: '#dc2626',
             }}
           >
             <div
@@ -99,7 +99,7 @@ export default function Login() {
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1.5">用户名</label>
+                <label className="block text-xs font-medium text-zinc-600 mb-1.5">用户名</label>
                 <input
                   type="text"
                   value={username}
@@ -107,42 +107,42 @@ export default function Login() {
                   placeholder="输入用户名"
                   minLength={mode === 'register' ? 2 : undefined}
                   aria-describedby={mode === 'register' ? 'username-hint' : undefined}
-                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-zinc-300 bg-white focus:outline-none focus:ring-2 focus:ring-red-600"
                   required
                 />
                 {mode === 'register' && (
-                  <p id="username-hint" className="mt-1 text-xs text-slate-500">请输入2—50个字符，支持中文。</p>
+                  <p id="username-hint" className="mt-1 text-xs text-zinc-500">请输入2—50个字符，支持中文。</p>
                 )}
               </div>
 
               {mode === 'register' && (
                 <div>
-                  <label className="block text-xs font-medium text-[#374151] mb-1.5">显示名称</label>
+                  <label className="block text-xs font-medium text-zinc-600 mb-1.5">显示名称</label>
                   <input
                     type="text"
                     value={displayName}
                     onChange={e => setDisplayName(e.target.value)}
                     placeholder="可选"
-                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-zinc-300 bg-white focus:outline-none focus:ring-2 focus:ring-red-600"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1.5">密码</label>
+                <label className="block text-xs font-medium text-zinc-600 mb-1.5">密码</label>
                 <input
                   type="password"
                   autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="输入密码"
-                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-zinc-300 bg-white focus:outline-none focus:ring-2 focus:ring-red-600"
                   required
                 />
               </div>
 
-              {mode === 'register' && <p className="text-xs text-slate-600">{PASSWORD_HINT}</p>}
-              {mode === 'login' && location.state?.passwordChanged && <p role="status" className="text-sm text-green-700">密码已修改，请用新密码重新登录。</p>}
+              {mode === 'register' && <p className="text-xs text-zinc-600">{PASSWORD_HINT}</p>}
+              {mode === 'login' && location.state?.passwordChanged && <p role="status" className="text-sm text-emerald-700">密码已修改，请用新密码重新登录。</p>}
               {(error || validation) && (
                 <div className="p-2.5 bg-red-50 rounded-lg border border-red-100">
                   <p className="text-xs text-red-600">{validation || error}</p>
@@ -151,7 +151,7 @@ export default function Login() {
 
               {registerDone && mode === 'register' && (
                 <div className="p-3 bg-green-50 rounded-lg border border-green-200">
-                  <p className="text-xs text-green-700 font-medium">注册成功！</p>
+                  <p className="text-xs text-emerald-700 font-medium">注册成功！</p>
                   <p className="text-xs text-green-600 mt-1">账号已提交，待管理员审批通过后即可登录。</p>
                 </div>
               )}
@@ -159,7 +159,7 @@ export default function Login() {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-2.5 bg-[#3b82f6] text-white text-sm font-medium rounded-lg hover:bg-[#2563eb] transition-colors disabled:opacity-50"
+                className="w-full py-2.5 bg-red-600 text-white text-sm font-medium rounded-lg hover:bg-red-700 transition-colors disabled:opacity-50"
               >
                 {isLoading ? '处理中...' : mode === 'login' ? '登录' : '提交注册'}
               </button>

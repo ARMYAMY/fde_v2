@@ -36,6 +36,10 @@ import { projectStakeholderRouter } from "./routers/projectStakeholder";
 import { projectRiskRouter } from "./routers/projectRisk";
 import { deliveryRouter } from "./routers/delivery";
 import { githubIntegrationRouter } from "./routers/githubIntegration";
+import { quoteRouter } from "./routers/quote";
+import { quoteMemoryRouter } from "./routers/quoteMemory";
+import { quoteConfirmationRouter } from "./routers/quoteConfirmation";
+import { quoteContractRouter } from "./routers/quoteContract";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -75,6 +79,10 @@ export const appRouter = createRouter({
   projectRisk: projectRiskRouter,
   delivery: deliveryRouter,
   githubIntegration: githubIntegrationRouter,
+  quote: quoteRouter,
+  quoteMemory: quoteMemoryRouter,
+  quoteConfirmation: quoteConfirmationRouter,
+  quoteContract: quoteContractRouter,
 });
 
 export type AppRouter = typeof appRouter;

@@ -145,7 +145,7 @@ export default function ApiSettings() {
               <span>
                 访问{' '}
                 <a
-                  href="https://senseaudio.cn/api-platform/api-key"
+                  href="https://token.sensetime.com"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-[#3b82f6] hover:underline inline-flex items-center gap-1"

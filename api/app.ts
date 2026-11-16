@@ -6,6 +6,9 @@ import { appRouter } from "./router";
 import { createContext } from "./context";
 import { projectFiles } from "./routes/projectFiles";
 import { aiRoutes } from "./routes/ai";
+import { mcpRoutes } from "./routes/mcp";
+import { quoteConfirmationRoutes } from "./routes/quoteConfirmation";
+import { quoteContractRoutes } from "./routes/quoteContract";
 
 /** Same production HTTP routes, without binding a port or starting workers. */
 export function createApp() {
@@ -24,6 +27,9 @@ export function createApp() {
   app.all("/api/trpc/*", trpcHandler);
   app.route("/api/project-files", projectFiles);
   app.route("/api/ai", aiRoutes);
+  app.route("/api/mcp", mcpRoutes);
+  app.route("/api/quote-confirmation", quoteConfirmationRoutes);
+  app.route("/api/quote-contract", quoteContractRoutes);
   app.all("/api/*", c => c.json({ error: "Not Found" }, 404));
   return app;
 }

@@ -32,7 +32,7 @@ export default function AccountCenter() {
   }
   return <main className="mx-auto max-w-lg p-6">
     <div className="mb-5 flex items-center justify-between">
-      {user.passwordChangeOnly ? <span>FDE 工作台</span> : <Link to="/customers">返回工作台</Link>}
+      {user.passwordChangeOnly ? <span>FDE 工作台</span> : <Link to="/dashboard">返回工作台</Link>}
       <button type="button" onClick={logout}>退出登录</button>
     </div>
     <section className="space-y-4 rounded-xl border bg-white p-6">

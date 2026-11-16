@@ -1,6 +1,5 @@
-// SenseAudio API Service
-// API Base: https://api.senseaudio.cn
-// Docs: https://docs.senseaudio.cn
+// SenseTime token-plan API relay (server-side)
+// API Base (upstream): https://token.sensetime.com/api/v1
 
 const API_BASE = '/api/ai';
 function sessionHeaders(): Record<string, string> {

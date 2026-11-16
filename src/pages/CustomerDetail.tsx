@@ -53,7 +53,12 @@ const TAB_CONFIG = [
   { value: 'faq', label: 'FAQ', icon: HelpCircle },
   { value: 'risks', label: '风险', icon: Shield },
   { value: 'profile', label: '画像与团队', icon: Users },
+  { value: 'quotes', label: '报价', icon: FileText },
 ];
+
+const RISK_CATEGORY_LABELS: Record<string, string> = {
+  general: '通用',
+};
 
 function stripDbFields<T>(item: Record<string, unknown>): T {
   const { id, createdAt, updatedAt, customerId, evidence_quote, evidence_conclusion, needs_internal_confirmation, ...rest } = item;
@@ -148,12 +153,12 @@ export default function CustomerDetail() {
   const dbRisks: RiskItem[] = riskItems.map(item => stripDbFields(item as unknown as Record<string, unknown>)).filter(r => r.risk?.trim());
 
   const invalidateAll = () => {
-    pocMut.listByCustomer.invalidate({ customerId: numericId! });
-    painMut.listByCustomer.invalidate({ customerId: numericId! });
-    oppMut.listByCustomer.invalidate({ customerId: numericId! });
-    talkMut.listByCustomer.invalidate({ customerId: numericId! });
-    faqMut.listByCustomer.invalidate({ customerId: numericId! });
-    riskMut.listByCustomer.invalidate({ customerId: numericId! });
+    utils.pocScenario.listByCustomer.invalidate({ customerId: numericId! });
+    utils.painPoint.listByCustomer.invalidate({ customerId: numericId! });
+    utils.aiOpportunity.listByCustomer.invalidate({ customerId: numericId! });
+    utils.talkTrack.listByCustomer.invalidate({ customerId: numericId! });
+    utils.faqItem.listByCustomer.invalidate({ customerId: numericId! });
+    utils.riskItem.listByCustomer.invalidate({ customerId: numericId! });
   };
 
   const pocToApi = (item: PocScenario) => ({ name: item.name, goal: item.goal, successCriteria: item.success_criteria, steps: item.steps, keyPoints: item.key_points, likelyQuestions: item.likely_questions });
@@ -564,7 +569,7 @@ export default function CustomerDetail() {
         {/* Risks */}
         <TabsContent value="risks" className="space-y-4">
           <EditableList<RiskItem> items={riskList} addLabel="添加风险" emptyText="暂无风险项，点击添加" onAdd={handleAddRisk} onUpdate={handleUpdateRisk} onDelete={handleDeleteRisk} createEmpty={() => ({ risk: '', level: 'medium', category: 'general' })} EditForm={RiskEditForm}
-            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><RiskBadge level={item.level || 'medium'} />{item.category && <span className="px-2 py-0.5 bg-gray-100 text-gray-500 text-[10px] rounded">{item.category}</span>}</div><p className="text-sm font-medium text-[#1a2332]">{item.risk}</p></div>)}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><RiskBadge level={item.level || 'medium'} />{item.category && <span className="px-2 py-0.5 bg-gray-100 text-gray-500 text-[10px] rounded">{RISK_CATEGORY_LABELS[item.category] ?? item.category}</span>}</div><p className="text-sm font-medium text-[#1a2332]">{item.risk}</p></div>)}
             renderExpand={(item) => (<div className="space-y-2">{item.mitigation && <p className="text-xs text-[#6b7280]"><span className="font-medium">缓解措施:</span> {item.mitigation}</p>}</div>)} />
         </TabsContent>
 
@@ -630,6 +635,17 @@ export default function CustomerDetail() {
               </>
             )}
           </SectionCard>
+        </TabsContent>
+
+        {/* Quotes（报价：客户维度全部报价与状态，来自报价系统同一事实源） */}
+        <TabsContent value="quotes" className="space-y-4">
+          {customer?.customerGroupId != null ? (
+            <CustomerQuotes customerGroupId={customer.customerGroupId} customerName={name} />
+          ) : (
+            <Card><CardContent className="p-8 text-center text-sm text-[#6b7280]">
+              该客户尚未建立客户主档（客户组），无法按客户维度汇总报价。可在报价系统中用同名客户保存一次报价以自动关联。
+            </CardContent></Card>
+          )}
         </TabsContent>
 
         {/* Weekly Progress */}
@@ -1192,5 +1208,73 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
         </div>
       )}
     </div>
+  );
+}
+
+// ── Customer Quotes（客户维度报价列表，2026-11-16 主数据关联打通新增）──
+
+function CustomerQuotes({ customerGroupId, customerName }: { customerGroupId: number; customerName: string }) {
+  const navigate = useNavigate();
+  const query = trpc.quote.listByCustomer.useQuery(
+    { customerGroupId },
+    { enabled: Number.isInteger(customerGroupId) && customerGroupId > 0, retry: false }
+  );
+  const items = query.data?.items ?? [];
+  const totalCents = items.reduce((sum, row) => sum + (row.totalCents ?? 0), 0);
+  const statusLabels: Record<string, string> = {
+    draft: '草稿', pending_approval: '待审批', sent: '已发出', accepted: '已成交', rejected: '落选', archived: '已归档',
+  };
+  const statusClass: Record<string, string> = {
+    draft: 'bg-zinc-100 text-zinc-600', pending_approval: 'bg-amber-50 text-amber-700',
+    sent: 'bg-blue-50 text-blue-700', accepted: 'bg-emerald-50 text-emerald-700',
+    rejected: 'bg-red-50 text-red-600', archived: 'bg-zinc-100 text-zinc-400',
+  };
+
+  if (query.isLoading) {
+    return <div className="flex items-center justify-center py-10"><Loader2 className="w-5 h-5 text-[#6b7280] animate-spin" /><span className="ml-2 text-sm text-[#6b7280]">正在加载该客户的报价…</span></div>;
+  }
+  if (query.error) {
+    return <Card><CardContent className="p-6 text-sm text-red-600">报价加载失败：{query.error.message}</CardContent></Card>;
+  }
+  return (
+    <Card>
+      <CardContent className="p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+          <div>
+            <h3 className="font-semibold text-[#1a2332]">{customerName} · 报价记录</h3>
+            <p className="text-xs text-[#6b7280] mt-1">共 {items.length} 份报价 · 合计 {totalCents > 0 ? `¥${(totalCents / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}` : '¥0'}（含各状态）</p>
+          </div>
+          <button onClick={() => navigate('/quotes/builder')} className="text-xs text-[#3b82f6] hover:underline">去新建报价 →</button>
+        </div>
+        {items.length === 0 ? (
+          <div className="text-center py-8 text-sm text-[#9ca3af]">
+            该客户还没有报价。报价系统中保存时选择「{customerName}」即可在这里看到全部报价与状态。
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {items.map(row => (
+              <button
+                key={row.id}
+                onClick={() => navigate(`/quotes/${row.id}`)}
+                className="w-full text-left p-3 bg-white rounded-lg border border-[#f0f0ec] hover:border-[#3b82f6] hover:shadow-sm transition-all"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#1a2332] truncate">{row.title}</p>
+                    <p className="text-xs text-[#6b7280] mt-0.5">
+                      <span className="font-mono">{row.quoteNo}</span> · v{row.currentRevisionNo} · 负责人 {row.ownerName || row.ownerUsername || '-'} · 更新于 {row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('zh-CN') : '-'}
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="text-sm font-semibold tabular-nums text-[#1a2332]">¥{((row.totalCents ?? 0) / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
+                    <span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${statusClass[row.status] ?? 'bg-zinc-100 text-zinc-500'}`}>{statusLabels[row.status] ?? row.status}</span>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }

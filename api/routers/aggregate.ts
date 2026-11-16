@@ -612,7 +612,7 @@ export const aggregateRouter = createRouter({
           content: '',
           customerId: r.customerName,
           customerName: r.customerName,
-          extra: r.level,
+          extra: r.level === 'high' ? '高风险' : r.level === 'medium' ? '中风险' : r.level === 'low' ? '低风险' : '',
         })),
         ...matchedPains.map(p => ({
           type: 'pain_point' as const,

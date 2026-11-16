@@ -23,8 +23,34 @@ function normalizeName(name: string): string {
 
 export const customerGroupRouter = createRouter({
   // ── 全部客户分组（供录入页下拉选择）──
+  // 兜底：历史数据里的 customers 可能尚未回填 customer_group_id（migrate-v2 只在
+  // 部署路径上执行）。这里按客户名幂等地补建分组并回填，保证下拉不为空。
   list: protectedQuery.query(async () => {
     const db = getDb();
+    const orphans = await db
+      .select({ id: customers.id, name: customers.name })
+      .from(customers)
+      .where(sql`${customers.customerGroupId} IS NULL`);
+    for (const orphan of orphans) {
+      const normalized = normalizeName(orphan.name);
+      const existing = await db
+        .select({ id: customerGroups.id })
+        .from(customerGroups)
+        .where(eq(customerGroups.normalizedName, normalized))
+        .limit(1);
+      let groupId = existing[0]?.id;
+      if (!groupId) {
+        const inserted = await db
+          .insert(customerGroups)
+          .values({ name: orphan.name, normalizedName: normalized })
+          .returning({ id: customerGroups.id });
+        groupId = inserted[0].id;
+      }
+      await db
+        .update(customers)
+        .set({ customerGroupId: groupId, updatedAt: new Date() })
+        .where(eq(customers.id, orphan.id));
+    }
     const groups = await db
       .select({
         id: customerGroups.id,

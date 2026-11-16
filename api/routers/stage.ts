@@ -6,14 +6,42 @@ import { eq, sql } from "drizzle-orm";
 
 export const stageRouter = createRouter({
   // ── List all stages (ordered) ───────────────────
+  // 兜底：空库（迁移脚本未跑）时补齐默认阶段，保证下拉/看板可用。
   list: protectedQuery
     .input(z.object({ stageType: z.enum(["opportunity", "project"]).optional() }).optional())
     .query(async ({ input }) => {
     const db = getDb();
-    const rows = await db
+    let rows = await db
       .select()
       .from(stages)
       .orderBy(stages.order);
+    if (rows.length === 0) {
+      const defaults: Array<[string, number, string, "opportunity" | "project"]> = [
+        ["初步接触", 1, "#94a3b8", "opportunity"],
+        ["需求确认", 2, "#64748b", "opportunity"],
+        ["方案演示", 3, "#f59e0b", "opportunity"],
+        ["商务谈判", 4, "#fb7185", "opportunity"],
+        ["赢单", 5, "#22c55e", "opportunity"],
+        ["启动", 6, "#0ea5e9", "project"],
+        ["方案设计", 7, "#6366f1", "project"],
+        ["实施", 8, "#8b5cf6", "project"],
+        ["验收", 9, "#14b8a6", "project"],
+        ["运维", 10, "#22c55e", "project"],
+      ];
+      await db.insert(stages).values(
+        defaults.map(([name, order, color, stageType]) => ({
+          name,
+          order,
+          color,
+          isDefault: order === 1 ? 1 : 0,
+          stageType,
+        })),
+      );
+      rows = await db
+        .select()
+        .from(stages)
+        .orderBy(stages.order);
+    }
     return input?.stageType ? rows.filter((stage) => stage.stageType === input.stageType) : rows;
   }),
 

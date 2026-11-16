@@ -72,6 +72,16 @@ const riskText: Record<string, string> = {
   high: "高风险",
 };
 
+const changeTypeText: Record<string, string> = {
+  created: "创建项目",
+  stage_changed: "阶段变更",
+  status_changed: "状态变更",
+  access_level_changed: "访问级别变更",
+  archived: "归档",
+  converted_to_project: "商机转项目",
+  updated: "信息更新",
+};
+
 export default function ProjectOverview() {
   const params = useParams<{ projectId: string }>();
   const navigate = useNavigate();
@@ -548,7 +558,7 @@ export default function ProjectOverview() {
                           className="border-l-2 border-slate-200 pl-3"
                         >
                           <p className="text-sm font-medium text-slate-800">
-                            {item.changeType}
+                            {changeTypeText[item.changeType] ?? item.changeType}
                           </p>
                           <p className="text-xs text-slate-500">
                             {item.reason || "系统记录"} ·{" "}

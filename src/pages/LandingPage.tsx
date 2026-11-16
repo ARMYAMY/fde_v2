@@ -49,6 +49,11 @@ export default function LandingPage() {
     })),
   ]);
   const [activeTab, setActiveTab] = useState(0);
+  // HashRouter 下裸 <a href="#xxx"> 会被当成路由跳转导致白屏，改为手动滚动。
+  const scrollToSection = (id: string) => (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  };
 
   return (
     <div
@@ -97,9 +102,9 @@ export default function LandingPage() {
             <span>AI FDE Intelligence</span>
           </Link>
           <nav className="hidden sm:flex items-center gap-6 text-sm" style={{ color: '#64748b', fontWeight: 560 }}>
-            <a href="#value" className="hover:text-[#0f172a] transition-colors">产品价值</a>
-            <a href="#customers" className="hover:text-[#0f172a] transition-colors">客户学习</a>
-            <a href="#flow" className="hover:text-[#0f172a] transition-colors">训练流程</a>
+            <a href="#value" onClick={scrollToSection('value')} className="hover:text-[#0f172a] transition-colors">产品价值</a>
+            <a href="#customers" onClick={scrollToSection('customers')} className="hover:text-[#0f172a] transition-colors">客户学习</a>
+            <a href="#flow" onClick={scrollToSection('flow')} className="hover:text-[#0f172a] transition-colors">训练流程</a>
             <Link
               to="/customers"
               className="transition-colors"
@@ -200,6 +205,7 @@ export default function LandingPage() {
               </Link>
               <a
                 href="#preview"
+                onClick={scrollToSection('preview')}
                 className="inline-flex items-center justify-center transition-all hover:-translate-y-0.5"
                 style={{
                   minHeight: 48,
