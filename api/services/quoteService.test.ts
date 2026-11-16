@@ -532,3 +532,40 @@ describe("quote lifecycle persistence", () => {
     expect(detail.events[0].summary).toContain("导出报价单 v0");
   });
 });
+
+describe("quote list summary（首页统计条）", () => {
+  it("按整库聚合计数与金额/毛利，且不受列表筛选影响", async () => {
+    const owner = createUser("user", "summary-owner");
+    const api = callerFor(owner);
+    const rules = defaultPriceBookRules();
+    const projectConfig: QuoteConfig = {
+      mode: "project",
+      phases: [{ key: "phase-1", name: "交付阶段", lines: [{ roleKey: rules.laborRoles[0].key, days: 10 }] }],
+      expenses: [],
+      taxMode: "inclusive",
+      manualDiscountPercent: 0,
+    };
+    const product = await api.quote.create({ title: "统计产品报价", customerName: "统计客户", config: config({ seats: 10 }) });
+    const project = await api.quote.create({ title: "统计项目报价", customerName: "统计客户", config: projectConfig });
+    const detail = await api.quote.get({ quoteId: project.quote.id });
+    const projectMargin = detail.currentRevision?.breakdownJson.projectSummary?.marginPercent ?? null;
+
+    const filtered = await api.quote.list({ page: 1, pageSize: 10, search: "统计产品报价" });
+    expect(filtered.items).toHaveLength(1);
+    // 统计条是整库口径：搜索只影响列表，不改变统计数字。
+    expect(filtered.summary.totalCount).toBe(2);
+    expect(filtered.summary.draftCount).toBe(2);
+    expect(filtered.summary.pendingApprovalCount).toBe(0);
+    expect(filtered.summary.redlineCount).toBe(0);
+    expect(filtered.summary.totalAmountCents).toBe(product.quote.totalCents + project.quote.totalCents);
+    // 没有成本口径的报价（产品报价无 projectSummary）不参与平均，占比计算不伪造。
+    expect(filtered.summary.averageMarginPercent).toBeCloseTo(projectMargin ?? 0, 6);
+
+    // 走真实状态流转后，待审批计数跟随变化。
+    await api.quote.changeStatus({ quoteId: project.quote.id, expectedRevisionNo: project.quote.currentRevisionNo, status: "pending_approval" });
+    const after = await api.quote.list({ page: 1, pageSize: 10 });
+    expect(after.summary.pendingApprovalCount).toBe(1);
+    expect(after.summary.draftCount).toBe(1);
+    expect(after.summary.totalCount).toBe(2);
+  });
+});

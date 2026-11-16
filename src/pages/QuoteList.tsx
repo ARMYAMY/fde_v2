@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { BookOpen, Bot, ChevronLeft, ChevronRight, FileText, Loader2, Plus, Search, Settings2 } from "lucide-react";
-import { QUOTE_STATUS_LABELS, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
+import { QUOTE_STATUS_LABELS, priceBookCatalogEntries, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
+import type { BuilderRole } from "@contracts/builder";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../api/router";
 import { trpc } from "@/providers/trpc";
+import { useAuth } from "@/hooks/useAuth";
+import { createBusinessId } from "@/lib/businessId";
+import { quoteDraftKey, writeQuoteDraft } from "@/lib/quoteDraft";
+import { QUOTE_TEMPLATES, buildTemplateDraft, type QuoteTemplate } from "@/lib/quoteTemplates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,7 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
 import { QuoteSheetDocument } from "@/components/quote/QuoteSheetDocument";
 import { QuoteGuideBanner, QuoteGuideDialog } from "@/components/quote/QuoteGuide";
-import { displayPriceBookName, formatCents, formatDateTime, quoteStatusClass } from "@/lib/quote";
+import { formatCents, formatDateTime, quoteStatusClass } from "@/lib/quote";
 
 type RouterOutputs = inferRouterOutputs<AppRouter>;
 type QuoteRow = RouterOutputs["quote"]["list"]["items"][number];
@@ -21,6 +26,14 @@ type QuoteRow = RouterOutputs["quote"]["list"]["items"][number];
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_PAGE_SIZE = 20;
 const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort"] as const;
+
+/** 统计条金额统一两位小数（空数据时即 ¥0.00），不复用列表里省略尾零的格式。 */
+function formatMoneyStat(cents: number): string {
+  return `¥${(cents / 100).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+/** 右上角三个次级入口的统一样式：与主按钮同级但次级，消除无边框纯文字的分裂感。 */
+const SECONDARY_ACTION_CLASS =
+  "flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 text-sm font-medium text-zinc-700 shadow-xs transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50";
 
 /** 页码较多时的省略号式页码列表：始终含首页/末页/当前页，窗口 1 页。 */
 function pageWindow(current: number, totalPages: number): Array<number | "..."> {
@@ -38,6 +51,8 @@ function pageWindow(current: number, totalPages: number): Array<number | "..."> 
 /** 报价列表只负责查找历史报价；新建统一进入需求估算工作台。 */
 export default function QuoteList() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const draftKey = quoteDraftKey(user?.id);
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get("search") ?? "";
   const urlStatus = (searchParams.get("status") ?? "all") as QuoteStatus | "all";
@@ -50,6 +65,7 @@ export default function QuoteList() {
   const [search, setSearch] = useState(urlSearch);
   const [previewId, setPreviewId] = useState<number | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [templateError, setTemplateError] = useState("");
   const [guideDismissed, setGuideDismissed] = useState(() => {
     try { return localStorage.getItem("fde:quote-guide:v1") === "1"; } catch { return false; }
   });
@@ -81,6 +97,12 @@ export default function QuoteList() {
   const catalogs = trpc.quote.catalogs.list.useQuery(undefined, { retry: false });
   const companyQuery = trpc.quote.companyProfile.get.useQuery(undefined, { retry: false });
   const activeBook = catalogs.data?.find(book => book.status === "active");
+  const rules = activeBook?.rulesJson as PriceBookRules | undefined;
+  const roles: BuilderRole[] = useMemo(
+    () => (rules?.laborRoles ?? []).map(role => ({ id: role.key, name: role.name, costPerDay: role.costDailyRate, pricePerDay: role.dailyRate })),
+    [rules]
+  );
+  const catalog = useMemo(() => { try { return rules ? priceBookCatalogEntries(rules) : []; } catch { return []; } }, [rules]);
   const list = trpc.quote.list.useQuery(
     {
       page: requestedPage,
@@ -151,56 +173,119 @@ export default function QuoteList() {
     setSearch("");
   }
 
+  /**
+   * 模板卡「套用」：把预置明细写进新建页既有的按账号隔离草稿暂存，再跳到报价工作台。
+   * 单价/成本取当前启用的价目表，金额与毛利由工作台按既有规则重算，这里不写死任何总计。
+   */
+  function applyTemplate(template: QuoteTemplate) {
+    if (!activeBook || !draftKey) {
+      setTemplateError("价目表尚未就绪，暂时无法套用模板，请先确认「价目表」已启用。");
+      return;
+    }
+    const built = buildTemplateDraft(template, { roles, catalog });
+    if (!built) {
+      setTemplateError("当前价目表缺少该模板需要的人力角色或标准价目，无法预填明细。");
+      return;
+    }
+    const ok = writeQuoteDraft(sessionStorage, draftKey, {
+      version: 1,
+      savedAt: Date.now(),
+      priceBookHash: activeBook.contentHash ?? "",
+      title: built.title,
+      customerName: "",
+      requestId: createBusinessId(),
+      builder: built.draft,
+    });
+    if (!ok) {
+      setTemplateError("当前浏览器无法暂存模板草稿，请改用右上角「新建报价」。");
+      return;
+    }
+    setTemplateError("");
+    navigate("/quotes/builder");
+  }
+
+  const summary = list.data?.summary ?? null;
+  const averageMargin = summary?.averageMarginPercent ?? null;
+  const catalogCategoryCount = new Set(catalog.map(entry => entry.category)).size;
+  const templatesReady = Boolean(activeBook) && draftKey != null;
+
   const activeFilters = Boolean(appliedSearch) || urlStatus !== "all";
   const loading = list.isLoading;
   const refreshing = list.isFetching || list.isPlaceholderData || search.trim() !== appliedSearch;
   const pageNumbers = pageWindow(page, totalPages);
 
   return (
-    <div className="quote-theme mx-auto w-full max-w-6xl space-y-6">
-      <QuotePageHeader
-        eyebrow="FDE · QUOTATION"
-        title="报价"
-        description="新建报价从客户需求开始；这里用于查找、预览和继续处理已经保存的报价单。"
-        actions={<>
-          <Button variant="outline" onClick={() => setGuideOpen(true)}><BookOpen className="size-4" />使用指引</Button>
-          <Button variant="ghost" size="sm" onClick={() => navigate("/quotes/agent")} className="text-zinc-500 hover:text-zinc-800"><Bot className="size-3.5" />Agent 接入</Button>
-          <Button variant="ghost" size="sm" onClick={() => navigate("/quotes/price-book")} className="text-zinc-500 hover:text-zinc-800"><Settings2 className="size-3.5" />价目表</Button>
-          <Button onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建报价</Button>
-        </>}
-      />
+    <div className="quote-theme -mx-4 -my-4 bg-zinc-100/80 px-6 py-8 lg:-mx-6 lg:-my-6">
+      <div className="mx-auto w-full max-w-6xl">
+        <div className="mb-5">
+          <QuotePageHeader
+            eyebrow="FDE · QUOTATION"
+            title="报价"
+            description="新建报价从客户需求开始；这里用于查找、预览和继续处理已经保存的报价单。"
+            actions={<>
+              <button type="button" onClick={() => setGuideOpen(true)} className={SECONDARY_ACTION_CLASS}><BookOpen className="size-4" />使用指引</button>
+              <button type="button" onClick={() => navigate("/quotes/agent")} className={SECONDARY_ACTION_CLASS}><Bot className="size-4" />Agent 接入</button>
+              <button type="button" onClick={() => navigate("/quotes/price-book")} className={SECONDARY_ACTION_CLASS}>
+                <Settings2 className="size-4" />价目表
+                <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-normal tabular-nums text-zinc-500">
+                  {catalogs.isLoading ? "…" : `${catalogCategoryCount}大类`}
+                </span>
+              </button>
+              <Button onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建报价</Button>
+            </>}
+          />
+        </div>
 
-      {!guideDismissed && (list.data?.items.length ?? 0) > 0 && (
-        <QuoteGuideBanner onCreate={() => navigate("/quotes/builder")} onOpenGuide={() => setGuideOpen(true)} onDismiss={dismissGuide} />
-      )}
+        {!guideDismissed && (list.data?.items.length ?? 0) > 0 && (
+          <div className="mb-4"><QuoteGuideBanner onCreate={() => navigate("/quotes/builder")} onOpenGuide={() => setGuideOpen(true)} onDismiss={dismissGuide} /></div>
+        )}
 
-      <section className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(24,24,27,0.04)]">
-        <div className="space-y-4 p-4 sm:p-5">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="grid flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem]">
+        <section aria-label="报价总览" className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+            <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">全部报价单</p>
+            <p className="mt-1.5 text-lg font-semibold tabular-nums text-zinc-900">{summary ? summary.totalCount : "—"}</p>
+            <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">库内全部报价（不受筛选影响）</p>
+          </div>
+          <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+            <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">草稿 / 测算中</p>
+            <p className="mt-1.5 text-lg font-semibold tabular-nums text-zinc-900">{summary ? summary.draftCount : "—"}</p>
+            <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">尚未提交审批的报价</p>
+          </div>
+          <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+            <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">触发红线待审批</p>
+            <p className={`mt-1.5 text-lg font-semibold tabular-nums ${summary && summary.pendingApprovalCount > 0 ? "text-red-600" : "text-zinc-900"}`}>{summary ? summary.pendingApprovalCount : "—"}</p>
+            <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">{summary ? `当前版本毛利破线 ${summary.redlineCount} 单` : "毛利红线与审批联动"}</p>
+          </div>
+          <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+            <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">累计报价总额（含税）</p>
+            <p className="mt-1.5 text-lg font-semibold tabular-nums text-zinc-900">{summary ? formatMoneyStat(summary.totalAmountCents) : "¥0.00"}</p>
+            <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">平均毛利率 {averageMargin == null ? "—" : `${averageMargin.toFixed(1)}%`}</p>
+          </div>
+        </section>
+
+        <section className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 bg-zinc-50/50 px-5 py-3.5">
+            <div className="grid min-w-[280px] flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem]">
               <div className="relative">
                 <Search className="absolute left-3 top-2.5 size-4 text-zinc-500" />
-                <Input value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索报价编号、客户或标题" placeholder="搜索报价编号、客户或标题" className="h-10 rounded-xl border-zinc-200 pl-9" />
+                <Input value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索报价编号、客户或标题" placeholder="搜索报价编号、客户或标题" className="h-9 rounded-lg border-zinc-200 bg-white pl-9 text-sm" />
               </div>
-              <select aria-label="按报价状态筛选" value={urlStatus} onChange={event => changeStatusFilter(event.target.value as QuoteStatus | "all")} className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
+              <select aria-label="按报价状态筛选" value={urlStatus} onChange={event => changeStatusFilter(event.target.value as QuoteStatus | "all")} className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
                 <option value="all">全部状态</option>
                 {Object.entries(QUOTE_STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              <select aria-label="报价排序" value={urlSort} onChange={event => changeSort(event.target.value as "updated" | "amount")} className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
+              <select aria-label="报价排序" value={urlSort} onChange={event => changeSort(event.target.value as "updated" | "amount")} className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
                 <option value="updated">最近更新</option>
                 <option value="amount">金额从高到低</option>
               </select>
             </div>
-            <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[11px] text-zinc-500">
-              <span aria-hidden className="size-1.5 rounded-full bg-red-600" />
-              {activeBook ? `${displayPriceBookName(activeBook.name)} · v${activeBook.version} · ${(activeBook.rulesJson as PriceBookRules).laborRoles.length} 个角色` : catalogs.isLoading ? "价目表加载中…" : "尚未启用价目表"}
-            </span>
+            {refreshing && !loading && (
+              <p role="status" className="flex items-center gap-2 text-[11px] text-zinc-500"><Loader2 className="size-3.5 animate-spin" />正在按新条件查询…</p>
+            )}
           </div>
-          {catalogs.error && <p role="alert" className="text-xs text-red-600">价目表加载失败：{catalogs.error.message}</p>}
-          {refreshing && !loading && (
-            <p role="status" className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="size-3.5 animate-spin" />正在按新条件查询…</p>
-          )}
+          {catalogs.error && <p role="alert" className="border-b border-zinc-100 px-5 py-2 text-xs text-red-600">价目表加载失败：{catalogs.error.message}</p>}
 
+          <div className="space-y-4 px-5 py-4">
           {loading ? (
             <div role="status" className="flex justify-center py-16"><Loader2 className="size-6 animate-spin text-zinc-500" /></div>
           ) : list.error ? (
@@ -212,11 +297,28 @@ export default function QuoteList() {
               <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>清除筛选</Button>
             </div>
           ) : (list.data?.items.length ?? 0) === 0 ? (
-            <div className="py-16 text-center">
+            <div className="px-1 py-14 text-center">
               <span className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-red-50 text-red-500"><FileText className="size-5" /></span>
               <p className="text-sm font-medium text-zinc-800">还没有报价</p>
-              <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-zinc-500">上传客户需求，AI 会帮你拆出工作量和报价，再逐项核对。</p>
+              <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-zinc-500">上传客户需求，AI 会帮你拆出工作量和报价，再逐项核对；也可以直接从下面的模板开始。</p>
               <Button className="mt-5" onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建第一份报价</Button>
+              <div className="mx-auto mt-6 grid max-w-2xl grid-cols-1 gap-3 text-left md:grid-cols-3">
+                {QUOTE_TEMPLATES.map(template => (
+                  <button
+                    key={template.id}
+                    type="button"
+                    onClick={() => applyTemplate(template)}
+                    disabled={!templatesReady}
+                    className="relative cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50/40 p-3.5 transition-all hover:border-red-200 hover:bg-red-50/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <span className="absolute right-3 top-3.5 text-[11px] font-medium text-red-600">套用 →</span>
+                    <p className="pr-14 text-sm font-medium leading-5 text-zinc-900"><span aria-hidden className="mr-1.5">{template.emoji}</span>{template.title}</p>
+                    <p className="mt-1.5 text-[11px] leading-5 text-zinc-500">{template.description}</p>
+                    <p className="mt-2 text-[11px] leading-4 text-zinc-400">{template.footnote}</p>
+                  </button>
+                ))}
+              </div>
+              {templateError && <p role="alert" className="mx-auto mt-3 max-w-2xl rounded-lg bg-red-50 px-3 py-2 text-left text-[11px] leading-5 text-red-700">{templateError}</p>}
             </div>
           ) : (
             <>
@@ -297,10 +399,10 @@ export default function QuoteList() {
               </div>
             </nav>
           )}
-        </div>
-      </section>
+          </div>
+        </section>
 
-      <Dialog open={previewId != null} onOpenChange={open => { if (!open) setPreviewId(null); }}>
+        <Dialog open={previewId != null} onOpenChange={open => { if (!open) setPreviewId(null); }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto p-0 sm:max-w-3xl">
           <DialogHeader className="sticky top-0 z-10 border-b border-zinc-100 bg-white/95 px-6 pb-3 pt-5 backdrop-blur">
             <DialogTitle className="text-base">{previewDetail.data?.quote.title ?? "报价单预览"}</DialogTitle>
@@ -347,6 +449,7 @@ export default function QuoteList() {
       </Dialog>
 
       <QuoteGuideDialog open={guideOpen} onOpenChange={setGuideOpen} />
+      </div>
     </div>
   );
 }
