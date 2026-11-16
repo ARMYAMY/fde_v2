@@ -4,7 +4,8 @@ export const spreadsheetMessages = {
   SPREADSHEET_DENIED: "工作台无权读取 Excel 附件，请联系管理员检查文件权限。",
   SPREADSHEET_READ_FAILED: "Excel 附件读取失败，请稍后重试。",
   SPREADSHEET_INVALID: "无法解析 Excel 内容，请确认工作簿能正常打开，并保存为有效的 .xlsx 或 .xls。",
-  SPREADSHEET_CELL_LIMIT: "Excel 超过 5 万个非空单元格，请拆分工作表后上传。",
+  SPREADSHEET_CELL_LIMIT: "Excel 超过 5 万个单元格（含空白格式单元格），请拆分工作表后上传。",
+  SPREADSHEET_RANGE_LIMIT: "Excel 工作表范围合计超过 100 万格，请删除多余空白行列或拆分文件后上传。",
 };
 export function spreadsheetFailure(value: unknown) {
   const code = value instanceof Error ? value.message : value;

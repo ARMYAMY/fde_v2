@@ -47,6 +47,7 @@ describe("persistent invalid-document handling",()=>{
     ["SPREADSHEET_MISSING", "未找到"],
     ["SPREADSHEET_INVALID", "无法解析"],
     ["SPREADSHEET_CELL_LIMIT", "5 万"],
+    ["SPREADSHEET_RANGE_LIMIT", "100 万"],
   ])("preserves actionable Excel failure %s without calling AI", async (code, message) => {
     const f = fixture(), run = f.run();
     db.update(schema.sourceDocuments).set({ originalFileName: "虚构表.xlsx" }).where(eq(schema.sourceDocuments.id, f.source.id)).run();

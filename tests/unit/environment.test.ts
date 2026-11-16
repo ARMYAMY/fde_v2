@@ -35,7 +35,7 @@ describe("foundation environment guard", () => {
     ["PROJECT_FILE_ROOT","/root/fde-app-dev/project-files"],
     ["LLM_API_KEY","forbidden-test-value"],
     ["GITHUB_READ_TOKEN","forbidden-test-value"],
-    ["LLM_BASE_URL","https://api.senseaudio.cn"],
+    ["LLM_BASE_URL","https://token.sensetime.com/api"],
     ["FEATURE_PROJECT_MEMORY_WORKER","true"],
     ["NODE_ENV","production"],
     ["NODE_OPTIONS","--require=unexpected.cjs"],
