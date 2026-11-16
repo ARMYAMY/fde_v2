@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { PriceBookRulesSchema, QuoteConfigSchema, QuotePresentationSchema, QuotePricingError, QuoteStatusSchema } from "@contracts/quote";
+import { PriceBookRulesSchema, QuoteConfigSchema, QuoteListStatusFilterSchema, QuotePresentationSchema, QuotePricingError, QuoteStatusSchema } from "@contracts/quote";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { LLM_CONFIG } from "../lib/llm";
 import { resolveAiConfig } from "../services/aiServiceConfig";
@@ -16,7 +16,7 @@ import { AdviceNarrativeInputSchema, adviceNarrative } from "../services/quoteAd
 import { BuilderEstimateInputSchema, BuilderEstimateResultSchema } from "@contracts/quoteBuilderEstimate";
 import { estimateBuilderWithAi } from "../services/quoteBuilderEstimateService";
 import { addRetroSample, applyCalibration as applyRetroCalibration, confirmRetroSample, getCalibratedBoost, listCalibrationProfiles, listRetroSamples, QuoteRetroAddInputSchema, removeRetroSample } from "../services/quoteRetroService";
-import { activatePriceBook, changeQuoteStatus, createQuote, duplicateQuote, ensureDefaultPriceBook, getQuoteDetail, listPriceBooks, listQuoteCustomerOptions, listQuotes, updateQuoteMeta, updateQuotePresentation, previewQuote, recordQuoteExport, reviseQuote, savePriceBook } from "../services/quoteService";
+import { activatePriceBook, changeQuoteStatus, countDeletedQuotes, createQuote, deleteQuote, duplicateQuote, ensureDefaultPriceBook, getQuoteDetail, listPriceBooks, listQuoteCustomerOptions, listQuotes, restoreQuote, updateQuoteMeta, updateQuotePresentation, previewQuote, recordQuoteExport, reviseQuote, savePriceBook } from "../services/quoteService";
 import { listQuotesByCustomerGroup } from "../services/customerLink";
 import { getCompanyProfile, writeCompanyProfilePatch } from "../services/companyProfile";
 
@@ -140,9 +140,14 @@ export const quoteRouter = createRouter({
   changeStatus: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), expectedRevisionNo: ExpectedRevision, status: QuoteStatusSchema, note: z.string().trim().max(500).optional() })).mutation(({ input, ctx }) => changeQuoteStatus(ctx.user, input)),
   recordExport: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), revisionNo: z.number().int().min(0).optional(), note: z.string().trim().max(200).optional() })).mutation(({ input, ctx }) => recordQuoteExport(ctx.user, input)),
   list: protectedQuery.input(z.object({
-    page: z.number().int().min(1).optional(), pageSize: z.number().int().min(1).max(50).default(20), status: QuoteStatusSchema.optional(),
+    page: z.number().int().min(1).optional(), pageSize: z.number().int().min(1).max(50).default(20), status: QuoteListStatusFilterSchema.optional(),
     search: z.string().trim().max(100).optional(), mode: z.enum(["product", "project"]).optional(), sort: z.enum(["updated", "amount"]).optional(),
   })).query(({ input }) => listQuotes(input)),
+  // 软删除（回收站）：仅草稿/测算中可删，服务端强校验；恢复把状态还原成删除前的值。
+  delete: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), note: z.string().trim().max(200).optional() })).mutation(({ input, ctx }) => deleteQuote(ctx.user, input)),
+  restore: protectedQuery.input(QuoteIdSchema).mutation(({ input, ctx }) => restoreQuote(ctx.user, input)),
+  // 「已删除」筛选的数量徽标（与列表同一口径，只数软删除记录）。
+  deletedCount: protectedQuery.query(() => countDeletedQuotes()),
   get: protectedQuery.input(QuoteIdSchema).query(({ input }) => getQuoteDetail(input.quoteId)),
   optimizeWithAi: protectedQuery.input(BuilderOptimizeInputSchema).mutation(({ input, ctx }) => optimizeQuoteWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 75_000 })),
   copilotParse: protectedQuery.input(CopilotParseInputSchema).mutation(({ input, ctx }) => parseCopilotInstruction(input, { signal: ctx.req.signal, operationTimeoutMs: 45_000 })),

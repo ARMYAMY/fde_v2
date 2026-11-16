@@ -1588,3 +1588,22 @@ export function canTransitionQuoteStatus(
   if (from === to) return false;
   return (QUOTE_STATUS_TRANSITIONS[from] ?? []).includes(to);
 }
+
+/**
+ * 可删除（软删除）的报价状态。
+ * 只有还在「草稿 / 测算中」阶段的报价允许删除；一旦提交审批或已发送给客户，
+ * 报价就变成对外承诺的一部分，只能归档、不能隐藏。
+ */
+export const QUOTE_DELETABLE_STATUSES: readonly QuoteStatus[] = ["draft"];
+
+export function canDeleteQuoteStatus(status: QuoteStatus | string): boolean {
+  return QUOTE_DELETABLE_STATUSES.includes(status as QuoteStatus);
+}
+
+/** 列表/回收站筛选用的特殊取值：不是报价状态，只是「已删除」这一层筛选。 */
+export const QUOTE_DELETED_FILTER = "deleted" as const;
+export const QuoteListStatusFilterSchema = z.union([
+  QuoteStatusSchema,
+  z.literal(QUOTE_DELETED_FILTER),
+]);
+export type QuoteListStatusFilter = z.infer<typeof QuoteListStatusFilterSchema>;

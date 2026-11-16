@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSqliteClient } from "../queries/connection";
 import { createRouter, protectedQuery } from "../middleware";
 import { addQuoteMemoryNote, QuoteMemoryAddInputSchema } from "../services/quoteMemoryService";
+import { migrateQuoteDeleteSchema } from "@db/quote-delete-schema";
 
 const id = z.number().int().positive();
 const kind = z.enum(["feedback", "outcome"]);
@@ -43,8 +44,10 @@ export const quoteMemoryRouter = createRouter({
     limit: z.number().int().min(1).max(50).default(20),
   })).query(({ input }) => {
     const db = getSqliteClient();
+    migrateQuoteDeleteSchema(db);
     // 记忆是团队共同资产：所有登录成员都可以检索全量经验，便于销售与 FDE 共享上下文。
-    const conditions: string[] = [];
+    // 已删除（回收站）报价的经验不参与检索：报价已隐藏，其历史经验也不应继续被推荐。
+    const conditions: string[] = ["q.deleted_at IS NULL"];
     const params: (string | number)[] = [];
     if (input.quoteId !== undefined) { conditions.push("q.id = ?"); params.push(input.quoteId); }
     if (input.kind !== undefined) { conditions.push("n.kind = ?"); params.push(input.kind); }
@@ -55,7 +58,6 @@ export const quoteMemoryRouter = createRouter({
       params.push(term, term, term, term);
     }
     params.push(input.limit);
-    if (!conditions.length) conditions.push("1 = 1");
     return db
       .prepare(
         `SELECT n.id, n.quote_id AS quoteId, n.revision_no AS revisionNo, n.kind, n.content, n.created_by AS createdBy, n.created_at * 1000 AS createdAt, COALESCE(u.display_name, u.username) AS creatorName, q.quote_no AS quoteNo, q.title AS quoteTitle, q.customer_name AS customerName FROM quote_memory_notes n JOIN quotes q ON q.id = n.quote_id JOIN users u ON u.id = n.created_by WHERE ${conditions.join(

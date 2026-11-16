@@ -2061,6 +2061,10 @@ export const quotes = sqliteTable(
       .$type<import("../contracts/quote").QuotePresentation>(),
     currentRevisionNo: integer("current_revision_no").notNull().default(0),
     totalCents: integer("total_cents").notNull().default(0),
+    // 软删除（回收站）：只对「草稿 / 测算中」开放；物理记录与修订版本全部保留。
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
+    deletedFromStatus: text("deleted_from_status"),
     createdBy: integer("created_by")
       .notNull()
       .references(() => users.id),
@@ -2074,6 +2078,7 @@ export const quotes = sqliteTable(
   table => [
     index("idx_quotes_owner").on(table.ownerUserId, table.id),
     index("idx_quotes_status").on(table.status, table.id),
+    index("idx_quotes_deleted").on(table.deletedAt, table.id),
   ]
 );
 

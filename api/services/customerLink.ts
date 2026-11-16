@@ -5,7 +5,8 @@
  */
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { customerGroups, quoteEvents, quotes, users } from "@db/schema";
-import { getDb } from "../queries/connection";
+import { getDb, getSqliteClient } from "../queries/connection";
+import { migrateQuoteDeleteSchema } from "@db/quote-delete-schema";
 import { TRPCError } from "@trpc/server";
 
 /** 与 api/routers/customerGroup.ts normalizeName 同规则：去空格、小写、全角转半角。 */
@@ -93,6 +94,8 @@ export async function listQuotesByCustomerGroup(customerGroupId: number, limit =
   if (!Number.isSafeInteger(customerGroupId) || customerGroupId <= 0) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "客户 ID 无效" });
   }
+  // 旧库可能还没跑过软删除迁移；列表查询会引用 deleted_at，先补齐列。
+  migrateQuoteDeleteSchema(getSqliteClient());
   const db = getDb();
   const group = db
     .select({ id: customerGroups.id, name: customerGroups.name })
@@ -119,7 +122,8 @@ export async function listQuotesByCustomerGroup(customerGroupId: number, limit =
     })
     .from(quotes)
     .leftJoin(users, eq(quotes.ownerUserId, users.id))
-    .where(eq(quotes.customerGroupId, customerGroupId))
+    // 报价软删除：客户维度列表同样默认不返回回收站里的报价。
+    .where(and(eq(quotes.customerGroupId, customerGroupId), isNull(quotes.deletedAt)))
     .orderBy(desc(sql`coalesce(${quotes.updatedAt}, 0)`), desc(quotes.id))
     .limit(Math.max(1, Math.min(200, limit)));
   return { customerGroup: group, items: rows };
