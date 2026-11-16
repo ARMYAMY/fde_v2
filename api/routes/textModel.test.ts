@@ -26,7 +26,7 @@ describe("minimal authenticated text-model relay", () => {
   });
   it.each([false, true])("forwards the server model and preserves the response (stream=%s)", async streaming => {
     const content = streaming ? 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n' : '{"choices":[{"message":{"content":"OK"}}]}';
-    const fetch = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(content));
+    const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(content));
     vi.stubGlobal("fetch", fetch);
     const response = await request({ ...body, stream: streaming, model: "client-model-must-not-override-server" });
     expect(response.status).toBe(200);
