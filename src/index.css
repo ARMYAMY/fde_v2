@@ -181,3 +181,93 @@
     max-width: 100% !important;
   }
 }
+
+/* 报价模块轻量动效：150–250ms 过渡与反馈；尊重 prefers-reduced-motion，打印/PDF 导出时全部关闭。 */
+@media (prefers-reduced-motion: no-preference) {
+  .quote-theme .quote-doc {
+    animation: quote-fade-in 200ms ease-out;
+  }
+  .quote-theme details[open] > * {
+    animation: quote-fade-in 180ms ease-out;
+  }
+  .quote-theme .animate-quote-pulse {
+    animation: quote-pulse-once 250ms ease-out;
+  }
+}
+@keyframes quote-fade-in {
+  from { opacity: 0.4; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes quote-pulse-once {
+  0% { box-shadow: 0 0 0 0 rgba(208, 0, 24, 0.25); }
+  100% { box-shadow: 0 0 0 6px rgba(208, 0, 24, 0); }
+}
+
+/* ── 新建报价页 v3 视觉动效：fade 上浮 / 刻度条生长 / 步骤当前态轻呼吸；
+   数字滚动由 React rAF 驱动、结束后精确落值，不产生布局抖动。
+   reduced-motion 用户与打印/PDF 导出全部关闭。 ── */
+@media (prefers-reduced-motion: no-preference) {
+  .quote-theme .quote-v3-rise {
+    animation: quote-v3-rise 220ms ease-out both;
+  }
+  .quote-theme .quote-v3-gauge-fill {
+    animation: quote-v3-grow 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .quote-theme .quote-v3-step-active {
+    animation: quote-v3-breathe 2.4s ease-in-out infinite;
+  }
+}
+@keyframes quote-v3-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes quote-v3-grow {
+  from { transform: scaleX(0); transform-origin: left; }
+  to { transform: scaleX(1); transform-origin: left; }
+}
+@keyframes quote-v3-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.18); }
+  50% { box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.10); }
+}
+@media print {
+  .quote-theme .quote-v3-rise,
+  .quote-theme .quote-v3-gauge-fill,
+  .quote-theme .quote-v3-step-active {
+    animation: none !important;
+  }
+}
+@media print {
+  .quote-theme .quote-doc,
+  .quote-theme details[open] > *,
+  .quote-theme .animate-quote-pulse {
+    animation: none !important;
+  }
+}
+
+/* —— 底部轻状态条与渐进呈现抽屉（quote-drawer）—— */
+@media (prefers-reduced-motion: no-preference) {
+  .quote-drawer {
+    animation: quote-fade-in 200ms ease-out;
+  }
+}
+@media print {
+  .quote-drawer { animation: none; }
+}
+
+/* —— 报价明细下方区块 Tab（quote-tabs）：面板切换 160ms 轻过渡 —— */
+@media (prefers-reduced-motion: no-preference) {
+  .quote-tabs-panel {
+    animation: quote-fade-in 160ms ease-out;
+  }
+}
+@media print {
+  .quote-tabs-panel { animation: none; }
+  .quote-tabs .overflow-x-auto { overflow: visible; }
+}
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
