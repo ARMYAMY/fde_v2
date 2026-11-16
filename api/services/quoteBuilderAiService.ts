@@ -14,6 +14,10 @@ import {
   type CopilotAction,
 } from "@contracts/builder";
 
+const NUL = String.fromCharCode(0);
+const HIDDEN_RE = new RegExp(NUL + "([0-9]+)" + NUL, "g");
+const HIDDEN_ONLY_RE = new RegExp(NUL + "[0-9]+" + NUL, "g");
+
 export const BuilderOptimizeInputSchema = z.object({
   items: BuilderItemsSchema,
   roles: z.array(BuilderRoleSchema).max(100),
@@ -117,13 +121,13 @@ function instructionClauses(input: CopilotParseInput): Clause[] {
   const quoted = /"(?:\\.|[^"\\])*"|“[^”]*”|'[^']*'|‘[^’]*’|「[^」]*」|『[^』]*』|`[^`]*`/g;
   const hidden: string[] = [];
   const masked = instruction.replace(quoted, value => {
-    const token = `\u0000${hidden.length}\u0000`;
+    const token = `${NUL}${hidden.length}${NUL}`;
     hidden.push(value);
     return token;
   });
   return masked.split(split).filter(Boolean).map(part => {
-    const original = part.replace(/\u0000(\d+)\u0000/g, (_match, index: string) => hidden[Number(index)]);
-    let command = part.replace(/\u0000\d+\u0000/g, " ");
+    const original = part.replace(HIDDEN_RE, (_match, index: string) => hidden[Number(index)]);
+    let command = part.replace(HIDDEN_ONLY_RE, " ");
     for (const entry of [...input.items, ...input.roles]) {
       const name = normalize(entry.name);
       if (name.length > 1 && instruction !== name) command = command.split(name).join("条目");

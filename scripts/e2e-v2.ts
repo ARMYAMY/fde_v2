@@ -95,7 +95,7 @@ async function simulateCreateFromPack(params: {
   slug: string; name: string; transcript: string; visitAt: number; data?: Record<string, unknown>;
 }) {
   // 分组解析（与路由同逻辑：按规范化名匹配/新建）
-  const norm = params.name.trim().toLowerCase().replace(/[\s　]+/g, "");
+  const norm = params.name.trim().toLowerCase().replace(/[\s ]+/g, "");
   let group = (await db.select().from(customerGroups).where(eq(customerGroups.normalizedName, norm)).limit(1))[0];
   if (!group) {
     const g = await db.insert(customerGroups).values({ name: params.name, normalizedName: norm }).returning();

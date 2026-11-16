@@ -20,7 +20,7 @@ const normalizeName = (name: string): string =>
   name
     .trim()
     .toLowerCase()
-    .replace(/[\s　]+/g, "")
+    .replace(/[\s ]+/g, "")
     .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
     .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
 

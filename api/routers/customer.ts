@@ -311,7 +311,7 @@ export const customerRouter = createRouter({
         const groupName = input.newCustomerGroupName.trim();
         const normalized = groupName
           .toLowerCase()
-          .replace(/[\s　]+/g, "")
+          .replace(/[\s\u3000]+/g, "")
           .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
           .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
         const existingGroup = await db
@@ -334,7 +334,7 @@ export const customerRouter = createRouter({
         const normalized = input.name
           .trim()
           .toLowerCase()
-          .replace(/[\s　]+/g, "")
+          .replace(/[\s\u3000]+/g, "")
           .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
           .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
         const matched = await db

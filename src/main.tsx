@@ -1,7 +1,7 @@
 import { StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router'
-import { TRPCProvider } from '@/providers/trpc'
+import { TRPCProvider } from '@/providers/trpc-provider'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import './index.css'
 import App from './App.tsx'

@@ -99,7 +99,8 @@ describe("separate-process SQLite contention",()=>{
     expect(f.read(kind==="job"?"background_jobs":"domain_outbox")).toHaveLength(1);
   },30_000);
   it.each(["job","outbox"])("only one %s claim succeeds when both processes selected the same row",async(kind)=>{
-    const f=fixture();kind==="job"?job(f):event(f);
+    const f=fixture();
+    if (kind === "job") job(f); else event(f);
     const input={operation:kind==="job"?"claim_job":"claim_outbox",pauseTable:kind==="job"?"background_jobs":"domain_outbox"};
     const results=await race(f,input,input);
     expect(results.every(result=>result.ok)).toBe(true);
@@ -136,7 +137,8 @@ describe("separate-process SQLite contention",()=>{
   it.each(["job","outbox"])("an old recovery scan cannot steal a newly claimed %s lease",async(kind)=>{
     const f=fixture(),table=kind==="job"?"background_jobs":"domain_outbox";
     const old=new Date(Date.now()-30*60_000);
-    kind==="job"?job(f,{status:"running",runToken:"old-fixture-lease",lockedAt:old,attempts:1}):event(f,{status:"processing",runToken:"old-fixture-lease",lockedAt:old,attempts:1});
+    if (kind === "job") job(f,{status:"running",runToken:"old-fixture-lease",lockedAt:old,attempts:1});
+    else event(f,{status:"processing",runToken:"old-fixture-lease",lockedAt:old,attempts:1});
     const recovery=actor(f,{operation:`recover_${kind}`,pauseTable:table});await recovery.wait("ready");recovery.go();await recovery.wait("paused");
     await invoke(f,{operation:`recover_${kind}`});const claimed=await invoke(f,{operation:`claim_${kind}`}) as {runToken:string};
     recovery.release();const result=await recovery.result();expect(result.ok).toBe(true);expect(result.value).toEqual({recovered:0,failed:0});

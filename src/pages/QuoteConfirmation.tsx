@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
   ArrowLeft,
@@ -100,16 +100,14 @@ export default function QuoteConfirmation() {
   const regenerate = trpc.quoteConfirmation.regenerate.useMutation();
   const mailStatus = trpc.quoteConfirmation.mailStatus.useQuery(undefined, { retry: false });
 
-  const [items, setItems] = useState<ConfirmationItem[]>([]);
+  const [draftItems, setDraftItems] = useState<ConfirmationItem[] | null>(null);
+  // 未编辑时直接展示服务器数据；编辑后以本地草稿为准（等价于原「数据到达时同步」）
+  const items = draftItems ?? detail.data?.items ?? [];
   const [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState<"" | "word" | "pdf" | "im" | "email" | "regenerate">("");
   const [sendOpen, setSendOpen] = useState(false);
   const [manualCopy, setManualCopy] = useState<{ open: boolean; text: string; kind: string }>({ open: false, text: "", kind: "" });
-
-  useEffect(() => {
-    if (detail.data && !dirty) setItems(detail.data.items);
-  }, [detail.data, dirty]);
 
   const doc = detail.data;
 
@@ -168,7 +166,7 @@ export default function QuoteConfirmation() {
     setBusy("regenerate");
     try {
       const next = await regenerate.mutateAsync({ quoteId: id });
-      setItems(next.items);
+      setDraftItems(next.items);
       setDirty(false);
       await utils.quoteConfirmation.get.invalidate({ quoteId: id });
       setMessage({ tone: "ok", text: "已按当前报价内容重新生成确认事项" });
@@ -350,7 +348,7 @@ export default function QuoteConfirmation() {
             items={items}
             disabled={saveItems.isPending}
             onChange={next => {
-              setItems(next);
+              setDraftItems(next);
               setDirty(true);
               setMessage(null);
             }}

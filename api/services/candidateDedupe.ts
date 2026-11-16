@@ -27,7 +27,7 @@ export function canonicalizeCandidatePayload(payload: ActionItemCandidatePayload
 }
 
 export function normalizeActionItemContent(value: string): string {
-  return value.trim().toLowerCase().replace(/[\s　，。,.、；;：:]/gu, "");
+  return value.trim().toLowerCase().replace(/[\s ，。,.、；;：:]/gu, "");
 }
 
 export function makeActionItemFingerprint(input: {

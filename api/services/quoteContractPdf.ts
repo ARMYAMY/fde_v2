@@ -97,7 +97,7 @@ export async function buildContractPdf(doc: QuoteContractDocument): Promise<Buff
     ctx.font = fontOf(false, 8);
     const footerY = PAGE_H - 32;
     ctx.fillText(doc.vendor.name, MARGIN, footerY);
-    const label = `${doc.contractNo}　第 ${pageIndex} 页`;
+    const label = `${doc.contractNo}\u3000第 ${pageIndex} 页`;
     const width = ctx.measureText(label).width;
     ctx.fillText(label, PAGE_W - MARGIN - width, footerY);
     runs.push({ text: doc.vendor.name, x: MARGIN, y: PAGE_H - footerY, size: 8 });
@@ -251,7 +251,7 @@ export async function buildContractPdf(doc: QuoteContractDocument): Promise<Buff
 
   text(MARGIN, y + 22, "技术开发与服务合同（初稿）", { size: 18, bold: true, color: ZINC_900, align: "center", maxWidth: CONTENT_W });
   text(MARGIN, y + 36, "TECHNICAL DEVELOPMENT & SERVICE CONTRACT (DRAFT)", { size: 7, color: ZINC_400, align: "center", maxWidth: CONTENT_W });
-  text(MARGIN, y + 52, `合同编号 ${doc.contractNo}　·　依据报价 ${doc.quoteNo} v${doc.revisionNo}　·　${doc.issuedOn}`, {
+  text(MARGIN, y + 52, `合同编号 ${doc.contractNo}\u3000·\u3000依据报价 ${doc.quoteNo} v${doc.revisionNo}\u3000·\u3000${doc.issuedOn}`, {
     size: 8.5,
     color: ZINC_500,
     align: "center",

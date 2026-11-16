@@ -71,7 +71,9 @@ async function load(
     ),
   };
 }
-function nextCode(tx: any, projectId: number) {
+type DecisionTx = Parameters<Parameters<ReturnType<typeof import("../queries/connection").getDb>["transaction"]>[0]>[0];
+
+function nextCode(tx: DecisionTx, projectId: number) {
   const latest = tx
     .select({ code: decisions.code })
     .from(decisions)

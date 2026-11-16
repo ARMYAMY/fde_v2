@@ -156,12 +156,13 @@ function Timeline({
         4
       )
     : latest;
+  const focusedProgressId = focusedProgress?.id;
   useEffect(() => {
-    if (focusedProgress)
+    if (focusedProgressId)
       document
-        .getElementById(`progress-${focusedProgress.id}`)
+        .getElementById(`progress-${focusedProgressId}`)
         ?.scrollIntoView({ block: "center" });
-  }, [focusedProgress?.id]);
+  }, [focusedProgressId]);
 
   const createProgress = trpc.projectMemory.createProgressUpdate.useMutation({
     onSuccess: async () => {

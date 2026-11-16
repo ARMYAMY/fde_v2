@@ -97,14 +97,9 @@ export default function CustomerDetail() {
 
   // Selected visit index (default 0 = newest)
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const customer = sortedVisits[selectedIndex];
-
-  // Reset selection when visits change
-  useMemo(() => {
-    if (sortedVisits.length > 0 && selectedIndex >= sortedVisits.length) {
-      setSelectedIndex(0);
-    }
-  }, [sortedVisits.length, selectedIndex]);
+  // 拜访列表变化后把选中项钳制到有效范围（派生值，不再在 useMemo 中 setState）
+  const safeIndex = sortedVisits.length > 0 ? Math.min(selectedIndex, sortedVisits.length - 1) : 0;
+  const customer = sortedVisits[safeIndex];
 
   // ── Data from selected visit ──
   const numericId = customer?.id;
@@ -203,7 +198,7 @@ export default function CustomerDetail() {
       if (sortedVisits.length <= 1) {
         navigate('/customers');
       }
-      // selectedIndex auto-adjusts via useMemo above
+      // selectedIndex 由 safeIndex 钳制，无需额外重置
     }
   };
 
@@ -302,7 +297,7 @@ export default function CustomerDetail() {
                     key={v.slug}
                     onClick={() => setSelectedIndex(i)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                      i === selectedIndex
+                      i === safeIndex
                         ? 'bg-[#3b82f6] text-white'
                         : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white'
                     }`}

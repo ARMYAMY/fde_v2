@@ -99,7 +99,7 @@ export async function buildConfirmationPdf(doc: QuoteConfirmationDocument): Prom
     ctx.font = fontOf(false, 8);
     const footerY = PAGE_H - 32;
     ctx.fillText(VENDOR_FOOTER, MARGIN, footerY);
-    const label = `${doc.quoteNo}　第 ${pageIndex} 页`;
+    const label = `${doc.quoteNo}\u3000第 ${pageIndex} 页`;
     const width = ctx.measureText(label).width;
     ctx.fillText(label, PAGE_W - MARGIN - width, footerY);
     runs.push({ text: VENDOR_FOOTER, x: MARGIN, y: PAGE_H - footerY, size: 8 });
@@ -248,7 +248,7 @@ export async function buildConfirmationPdf(doc: QuoteConfirmationDocument): Prom
 
   text(MARGIN, y + 22, "客户需求与报价确认单", { size: 19, bold: true, color: ZINC_900, align: "center", maxWidth: CONTENT_W });
   text(MARGIN, y + 36, "CUSTOMER REQUIREMENT & QUOTATION CONFIRMATION", { size: 7, color: ZINC_400, align: "center", maxWidth: CONTENT_W });
-  text(MARGIN, y + 52, `单号 ${doc.quoteNo}　·　版本 v${doc.summary.revisionNo}　·　${doc.issuedOn}`, {
+  text(MARGIN, y + 52, `单号 ${doc.quoteNo}\u3000·\u3000版本 v${doc.summary.revisionNo}\u3000·\u3000${doc.issuedOn}`, {
     size: 8.5,
     color: ZINC_500,
     align: "center",
@@ -316,8 +316,8 @@ export async function buildConfirmationPdf(doc: QuoteConfirmationDocument): Prom
       item.topic,
       item.assumption ? `${item.question}\n我方默认假设：${item.assumption}` : item.question,
       item.replyMode === "fill_blank"
-        ? `□ 同意　□ 修改　□ 待定\n客户填写：\n${item.placeholder ?? ""}`
-        : "□ 同意　□ 修改　□ 待定\n客户说明：",
+        ? `□ 同意\u3000□ 修改\u3000□ 待定\n客户填写：\n${item.placeholder ?? ""}`
+        : "□ 同意\u3000□ 修改\u3000□ 待定\n客户说明：",
     ]),
     itemsColumns,
   );
@@ -346,8 +346,8 @@ export async function buildConfirmationPdf(doc: QuoteConfirmationDocument): Prom
   drawRow(["客户方确认（甲方）", "服务提供方（乙方）"], signHeader, 5, true);
   drawRow(
     [
-      `单位名称：${doc.customer.name}\n\n授权代表（签字）：\n\n联系邮箱 / 电话：\n\n日期：      年    月    日　　（盖章）`,
-      `单位名称：${VENDOR_FOOTER}\n\n授权代表（签字）：\n\n联系邮箱 / 电话：${[doc.vendor.contactEmail, doc.vendor.contactPhone].filter(Boolean).join(" / ") || "-"}\n\n日期：      年    月    日　　（盖章）`,
+      `单位名称：${doc.customer.name}\n\n授权代表（签字）：\n\n联系邮箱 / 电话：\n\n日期：      年    月    日\u3000\u3000（盖章）`,
+      `单位名称：${VENDOR_FOOTER}\n\n授权代表（签字）：\n\n联系邮箱 / 电话：${[doc.vendor.contactEmail, doc.vendor.contactPhone].filter(Boolean).join(" / ") || "-"}\n\n日期：      年    月    日\u3000\u3000（盖章）`,
     ],
     signBody,
     8,

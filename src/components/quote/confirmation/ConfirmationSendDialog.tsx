@@ -47,17 +47,21 @@ export function ConfirmationSendDialog({ open, onOpenChange, doc }: Props) {
 
   useEffect(() => {
     if (!open || !draft.data) return;
-    setTo(draft.data.to);
-    setSubject(draft.data.subject);
-    setBody(draft.data.body);
-    setResult(null);
-    setError("");
+    const draftValue = draft.data;
+    // 延后到微任务：避免 effect 同步 setState 的级联渲染提示（填充语义不变）
+    queueMicrotask(() => {
+      setTo(draftValue.to);
+      setSubject(draftValue.subject);
+      setBody(draftValue.body);
+      setResult(null);
+      setError("");
+    });
   }, [open, draft.data]);
 
   useEffect(() => {
     const smtp = status.data;
     if (!smtp) return;
-    setForm(current => ({
+    queueMicrotask(() => setForm(current => ({
       ...current,
       host: smtp.host,
       port: String(smtp.port),
@@ -65,7 +69,7 @@ export function ConfirmationSendDialog({ open, onOpenChange, doc }: Props) {
       user: smtp.user,
       from: smtp.from,
       fromName: smtp.fromName,
-    }));
+    })));
   }, [status.data]);
 
   const configured = Boolean(status.data?.configured);

@@ -106,11 +106,14 @@ export function ProjectAiUploadDialog({
 
   useEffect(() => {
     if (!open) return;
-    setFiles([]);
-    setSummary("");
-    setUploaded(0);
-    setRunId(null);
-    setLocalError("");
+    // 延后到微任务：避免在 effect 同步阶段触发级联渲染（重置语义不变）
+    queueMicrotask(() => {
+      setFiles([]);
+      setSummary("");
+      setUploaded(0);
+      setRunId(null);
+      setLocalError("");
+    });
   }, [open]);
 
   const start = async () => {

@@ -556,7 +556,7 @@ export default function ProcessRecording() {
                     />
                   )}
                   {state.customerGroupId == null && state.customerName.trim() && customerGroups?.some(
-                    g => g.name.trim().toLowerCase().replace(/[\s　]+/g, '') === state.customerName.trim().toLowerCase().replace(/[\s　]+/g, '')
+                    g => g.name.trim().toLowerCase().replace(/[\s\u3000]+/g, '') === state.customerName.trim().toLowerCase().replace(/[\s\u3000]+/g, '')
                   ) && (
                     <p className="text-xs text-orange-600 mt-1">
                       提示：已有同名客户分组，建议直接从下拉框选择，避免重复建组

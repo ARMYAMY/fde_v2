@@ -43,10 +43,10 @@ export default function QuoteBuilder() {
   // 主档模糊建议：normalize 规则与服务端一致（去空格/小写），双向包含匹配。
   const customerSuggestions = useMemo(() => {
     const list = customerOptions.data ?? [];
-    const kw = customerFilter.trim().toLowerCase().replace(/[\s　]+/g, "");
+    const kw = customerFilter.trim().toLowerCase().replace(/[\s ]+/g, "");
     if (!kw) return list.slice(0, 8);
     return list.filter(item => {
-      const name = item.name.toLowerCase().replace(/[\s　]+/g, "");
+      const name = item.name.toLowerCase().replace(/[\s ]+/g, "");
       return name.includes(kw) || kw.includes(name);
     }).slice(0, 8);
   }, [customerOptions.data, customerFilter]);

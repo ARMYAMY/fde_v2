@@ -142,7 +142,7 @@ export function buildConfirmationDocx(doc: QuoteConfirmationDocument): Buffer {
     paragraph(run("客户需求与报价确认单", { bold: true, size: 40, color: "18181B", spacing: 20 }), { align: "center", after: 60 }),
     paragraph(run("CUSTOMER REQUIREMENT & QUOTATION CONFIRMATION", { size: 16, color: "71717A", spacing: 30 }), { align: "center", after: 80 }),
     paragraph(
-      run(`单号 ${doc.quoteNo}　·　版本 v${doc.summary.revisionNo}　·　${doc.issuedOn}`, { size: 17, color: "52525B" }),
+      run(`单号 ${doc.quoteNo}\u3000·\u3000版本 v${doc.summary.revisionNo}\u3000·\u3000${doc.issuedOn}`, { size: 17, color: "52525B" }),
       { align: "center", after: 240 },
     ),
   );
@@ -219,7 +219,7 @@ export function buildConfirmationDocx(doc: QuoteConfirmationDocument): Buffer {
         size: 18,
       },
       {
-        content: `${answerHint}□ 同意　□ 修改　□ 待定\n\n`,
+        content: `${answerHint}□ 同意\u3000□ 修改\u3000□ 待定\n\n`,
         width: colWidths[3],
         size: 18,
       },
@@ -292,8 +292,8 @@ export function buildConfirmationDocx(doc: QuoteConfirmationDocument): Buffer {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<w:ftr xmlns:w="${NS_W}" xmlns:r="${NS_R}">` +
     paragraph(
-      run(`${VENDOR_FOOTER}　·　${doc.quoteNo}`, { size: 15, color: "A1A1AA" }) +
-        run("　·　第 ", { size: 15, color: "A1A1AA" }) +
+      run(`${VENDOR_FOOTER}\u3000·\u3000${doc.quoteNo}`, { size: 15, color: "A1A1AA" }) +
+        run("\u3000·\u3000第 ", { size: 15, color: "A1A1AA" }) +
         field("PAGE") +
         run(" 页 / 共 ", { size: 15, color: "A1A1AA" }) +
         field("NUMPAGES") +

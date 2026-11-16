@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect } from "react";
+import { useCallback } from "react";
 import { trpc } from "@/providers/trpc";
 
 // Local data shape from customer.data JSON
@@ -20,7 +20,6 @@ export function useCustomerModules(
 ) {
   const utils = trpc.useUtils();
   const enabled = !!customerId && customerId > 0;
-  const [useLocal, setUseLocal] = useState(false);
 
   const pocQuery = trpc.pocScenario.listByCustomer.useQuery(
     { customerId: customerId! },
@@ -55,13 +54,6 @@ export function useCustomerModules(
     { enabled, retry: false }
   );
 
-  // Detect API failures and switch to local mode
-  useEffect(() => {
-    if (pocQuery.isError || painQuery.isError || oppQuery.isError) {
-      setUseLocal(true);
-    }
-  }, [pocQuery.isError, painQuery.isError, oppQuery.isError]);
-
   // Use API data if available, otherwise fall back to local JSON data
   const hasPocData = pocQuery.data && !pocQuery.isError;
   const hasPainData = painQuery.data && !painQuery.isError;
@@ -95,7 +87,8 @@ export function useCustomerModules(
   const anyLoading = pocQuery.isLoading || painQuery.isLoading || oppQuery.isLoading ||
     talkQuery.isLoading || faqQuery.isLoading || riskQuery.isLoading ||
     stakeholderQuery.isLoading || questionQuery.isLoading;
-  const isLoading = anyLoading && !useLocal && enabled;
+  const usingLocal = pocQuery.isError || painQuery.isError || oppQuery.isError;
+  const isLoading = anyLoading && !usingLocal && enabled;
 
   const invalidateAll = useCallback(async () => {
     if (!customerId) return;

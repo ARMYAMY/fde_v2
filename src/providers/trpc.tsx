@@ -1,9 +1,8 @@
 import { createTRPCReact } from "@trpc/react-query";
 import { httpBatchLink } from "@trpc/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import superjson from "superjson";
 import type { AppRouter } from "../../api/router";
-import type { ReactNode } from "react";
 
 export const trpc = createTRPCReact<AppRouter>();
 
@@ -13,7 +12,7 @@ const isStaticDeployment = typeof window !== "undefined" &&
   window.location.hostname !== "localhost" &&
   window.location.port === "80";
 
-const queryClient = new QueryClient({
+export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: isStaticDeployment ? false : 3,
@@ -29,7 +28,7 @@ const queryClient = new QueryClient({
   },
 });
 
-const trpcClient = trpc.createClient({
+export const trpcClient = trpc.createClient({
   links: [
     httpBatchLink({
       url: "/api/trpc",
@@ -60,10 +59,10 @@ const trpcClient = trpc.createClient({
             return res
               .clone()
               .json()
-              .then((body: any) => {
+              .then((body: unknown) => {
                 const arr = Array.isArray(body) ? body : [body];
                 const unauthorized = arr.some(
-                  (r: any) => r?.error?.data?.code === "UNAUTHORIZED"
+                  (r: { error?: { data?: { code?: string } } } | null) => r?.error?.data?.code === "UNAUTHORIZED"
                 );
                 if (unauthorized) handle401();
                 return res;
@@ -84,12 +83,3 @@ const trpcClient = trpc.createClient({
   ],
 });
 
-export function TRPCProvider({ children }: { children: ReactNode }) {
-  return (
-    <trpc.Provider client={trpcClient} queryClient={queryClient}>
-      <QueryClientProvider client={queryClient}>
-        {children}
-      </QueryClientProvider>
-    </trpc.Provider>
-  );
-}

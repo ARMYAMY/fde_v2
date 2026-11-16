@@ -32,8 +32,10 @@ export type ParsedDocument = {
   requiresReview: boolean;
 };
 
+const NUL_RE = new RegExp(String.fromCharCode(0), "g");
+
 function bounded(text: string) {
-  return text.replace(/\u0000/g, "").slice(0, MAX_EXTRACTED_CHARACTERS);
+  return text.replace(NUL_RE, "").slice(0, MAX_EXTRACTED_CHARACTERS);
 }
 
 async function recognizeImage(input: string | Buffer) {
@@ -171,7 +173,7 @@ async function parseSpreadsheet(bytes: Buffer): Promise<ParsedDocument> {
         last = entries[index++];
         cells.push(`${last.address}: ${last.value}`);
       }
-      const line = `[${sheetName}] ${cells.join(" | ")}`.replace(/\u0000/g, "");
+      const line = `[${sheetName}] ${cells.join(" | ")}`.replace(NUL_RE, "");
       lines.push(line);
       locators.push({
         kind: "spreadsheet",
@@ -227,9 +229,9 @@ async function parsePdf(bytes: Buffer): Promise<ParsedDocument> {
           Math.ceil(viewport.height)
         );
         await page.render({
-          canvasContext: canvas.getContext("2d") as any,
+          canvasContext: canvas.getContext("2d") as unknown as Parameters<typeof page.render>[0]["canvasContext"],
           viewport,
-        } as any).promise;
+        } as unknown as Parameters<typeof page.render>[0]).promise;
         const ocr = await recognizeImage(canvas.toBuffer("image/png"));
         pageText = ocr.text.trim();
         ocrConfidences.push(ocr.confidence);

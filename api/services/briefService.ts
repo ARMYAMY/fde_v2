@@ -24,6 +24,7 @@ import { chatJson, LLM_CONFIG } from "../lib/llm";
 import { buildBriefPrompt } from "../prompts/visitBrief";
 import { handleTaskFailure } from "./analysisTaskLifecycle";
 import { updateAnalysisTask } from "./analysisTaskStore";
+import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 
 /** 计算逾期天数（派生状态，不入库） */
 function overdueDays(dueDate: string | null): number | null {
@@ -83,9 +84,8 @@ export async function runVisitBrief(taskId: number): Promise<void> {
 
     // 聚合各拜访的结构化数据（每类取最近 3 次拜访的数据）
     const recentVisitIds = visits.slice(0, 3).map((v) => v.id);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const gather = async <T>(
-      table: any,
+      table: SQLiteTable & { customerId: SQLiteColumn },
       pick: (row: Record<string, unknown>) => T
     ): Promise<T[]> => {
       const out: T[] = [];

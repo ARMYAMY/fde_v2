@@ -117,14 +117,14 @@ function draftDocx(questions: string[], label: Props["quoteLabel"]): Blob {
   const rows = questions
     .map(
       (question, index) =>
-        `<w:tr><w:tc><w:p><w:r><w:t xml:space="preserve">${String(index + 1).padStart(2, "0")}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space="preserve">${esc(question)}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space="preserve">　</w:t></w:r></w:p></w:tc></w:tr>`,
+        `<w:tr><w:tc><w:p><w:r><w:t xml:space="preserve">${String(index + 1).padStart(2, "0")}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space="preserve">${esc(question)}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space="preserve">\u3000</w:t></w:r></w:p></w:tc></w:tr>`,
     )
     .join("");
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
 <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>客户需求与报价确认单</w:t></w:r></w:p>
 <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t xml:space="preserve">${esc(label.title)}</w:t></w:r></w:p>
-<w:p><w:r><w:t xml:space="preserve">客户：${esc(label.customerName ?? "-")}　报价单号：${esc(label.quoteNo || "草稿（未保存）")}　日期：${esc(label.issuedOn)}</w:t></w:r></w:p>
+<w:p><w:r><w:t xml:space="preserve">客户：${esc(label.customerName ?? "-")}\u3000报价单号：${esc(label.quoteNo || "草稿（未保存）")}\u3000日期：${esc(label.issuedOn)}</w:t></w:r></w:p>
 <w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders></w:tblPr>
 <w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t>编号</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>待确认事项</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>客户答复</w:t></w:r></w:p></w:tc></w:tr>${rows}</w:tbl>
 <w:p><w:r><w:t xml:space="preserve">请在客户答复栏逐项填写「同意」或「修改：具体意见」，确认后我方按此口径继续报价与交付。</w:t></w:r></w:p>

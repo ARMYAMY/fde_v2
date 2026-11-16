@@ -197,7 +197,7 @@ const [events, audits, outbox, finalFirst] = await Promise.all([
     .select({ n: sql<number>`count(*)` })
     .from(schema.domainOutbox)
     .where(
-      sql`${schema.domainOutbox.payloadJson} LIKE ${`%\"projectId\":${project.id}%`}`
+      sql`${schema.domainOutbox.payloadJson} LIKE ${`%"projectId":${project.id}%`}`
     ),
   db
     .select()

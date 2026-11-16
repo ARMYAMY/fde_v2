@@ -5,6 +5,8 @@ import { formatCents, formatDocDate } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { DualBrandMark } from "@/components/quote/QuoteBrand";
 import { QUOTE_LINE_CATEGORY_LABELS } from "@/components/quote/labels";
+import { DEFAULT_SHEET_COMPANY, type SheetCompanyProfile } from "./quoteSheetCompany";
+export type { SheetCompanyProfile };
 
 type DocumentQuote = {
   quoteNo: string;
@@ -27,20 +29,7 @@ type DocumentRevision = {
   breakdownJson: QuoteBreakdown;
 };
 
-/** 系统级公司（乙方）单一事实来源：调用方经 quote.companyProfile.get 注入；缺省回落历史硬编码值。 */
-export type SheetCompanyProfile = {
-  fullName: string;
-  website: string;
-  defaultOwnerPhone: string;
-  defaultOwnerEmail: string;
-};
-
-export const DEFAULT_SHEET_COMPANY: SheetCompanyProfile = {
-  fullName: "北京神州鲲泰信息技术有限公司 · FDE 技术交付中心",
-  website: "fde.shenzhoukuntai.com",
-  defaultOwnerPhone: "",
-  defaultOwnerEmail: "",
-};
+/** 系统级公司（乙方）单一事实来源：调用方经 quote.companyProfile.get 注入；缺省回落 DEFAULT_SHEET_COMPANY。 */
 
 type Props = {
   quote: DocumentQuote;

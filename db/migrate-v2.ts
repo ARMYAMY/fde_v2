@@ -17,13 +17,6 @@ console.log(`[migrate-v2] target: ${DB_PATH}`);
 
 // ── 工具 ──────────────────────────────────────────────────
 
-function tableExists(name: string): boolean {
-  const row = db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
-    .get(name);
-  return !!row;
-}
-
 function columnExists(table: string, column: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   return cols.some((c) => c.name === column);
@@ -34,7 +27,7 @@ export function normalizeName(name: string): string {
   return name
     .trim()
     .toLowerCase()
-    .replace(/[\s　]+/g, "")
+    .replace(/[\s ]+/g, "")
     .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
     .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) =>
       String.fromCharCode(ch.charCodeAt(0) - 0xfee0)

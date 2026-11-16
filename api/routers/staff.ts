@@ -24,7 +24,7 @@ export const staffRouter = createRouter({
     )
     .query(async ({ input }) => {
       const db = getDb();
-      let query = db.select().from(fdeStaff);
+      const query = db.select().from(fdeStaff);
       const conditions = [];
 
       if (input?.role) conditions.push(eq(fdeStaff.role, input.role));

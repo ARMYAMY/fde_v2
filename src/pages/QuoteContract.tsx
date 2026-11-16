@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
   ArrowLeft,
@@ -111,7 +111,7 @@ export default function QuoteContract() {
   const regenerate = trpc.quoteContract.regenerate.useMutation();
   const copyTextQuery = trpc.quoteContract.copyText.useQuery({ contractId: id }, { enabled: false });
 
-  const [content, setContent] = useState<ContractContent | null>(null);
+  const [draftContent, setDraftContent] = useState<ContractContent | null>(null);
   const [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState<"" | "word" | "pdf" | "copy" | "regenerate">("");
@@ -119,9 +119,8 @@ export default function QuoteContract() {
 
   const doc = detail.data;
 
-  useEffect(() => {
-    if (detail.data && !dirty) setContent(detail.data.content);
-  }, [detail.data, dirty]);
+  // 未编辑时直接用服务器正文；编辑后以本地草稿为准（等价于原「数据到达时同步」）
+  const content = draftContent ?? detail.data?.content ?? null;
 
   const copy = useCallback(async () => {
     setMessage(null);
@@ -326,7 +325,7 @@ export default function QuoteContract() {
               <Textarea
                 value={content?.background ?? ""}
                 onChange={event => {
-                  setContent(prev => (prev ? { ...prev, background: event.target.value } : prev));
+                  setDraftContent(prev => (prev ? { ...prev, background: event.target.value } : prev));
                   setDirty(true);
                 }}
                 className="mt-2 min-h-[80px] text-[13px] leading-6"
@@ -395,7 +394,7 @@ export default function QuoteContract() {
                 <Textarea
                   value={content?.template[field.key] ?? ""}
                   onChange={event => {
-                    setContent(prev => (prev ? { ...prev, template: { ...prev.template, [field.key]: event.target.value } } : prev));
+                    setDraftContent(prev => (prev ? { ...prev, template: { ...prev.template, [field.key]: event.target.value } } : prev));
                     setDirty(true);
                   }}
                   className="mt-2 min-h-[120px] text-[13px] leading-6"
@@ -420,7 +419,7 @@ export default function QuoteContract() {
                   <p className="font-medium text-zinc-900">{party.title}</p>
                   <p className="mt-2">单位名称：{party.name}</p>
                   <p>授权代表（签字）：</p>
-                  <p>日期：　　年　　月　　日</p>
+                  <p>日期：\u3000\u3000年\u3000\u3000月\u3000\u3000日</p>
                 </div>
               ))}
             </div>
@@ -440,7 +439,7 @@ export default function QuoteContract() {
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setContent(doc.content);
+                  setDraftContent(doc.content);
                   setDirty(false);
                 }}
               >

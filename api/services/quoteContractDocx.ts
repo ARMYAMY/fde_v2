@@ -150,7 +150,7 @@ export function buildContractDocx(doc: QuoteContractDocument): Buffer {
     paragraph(run("技术开发与服务合同（初稿）", { bold: true, size: 40, color: "18181B", spacing: 20 }), { align: "center", after: 60 }),
     paragraph(run("TECHNICAL DEVELOPMENT & SERVICE CONTRACT (DRAFT)", { size: 16, color: "71717A", spacing: 30 }), { align: "center", after: 80 }),
     paragraph(
-      run(`合同编号 ${doc.contractNo}　·　依据报价 ${doc.quoteNo} v${doc.revisionNo}　·　${doc.issuedOn}`, { size: 17, color: "52525B" }),
+      run(`合同编号 ${doc.contractNo}\u3000·\u3000依据报价 ${doc.quoteNo} v${doc.revisionNo}\u3000·\u3000${doc.issuedOn}`, { size: 17, color: "52525B" }),
       { align: "center", after: 240 },
     ),
   );
@@ -299,8 +299,8 @@ export function buildContractDocx(doc: QuoteContractDocument): Buffer {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<w:ftr xmlns:w="${NS_W}" xmlns:r="${NS_R}">` +
     paragraph(
-      run(`${doc.vendor.name}　·　${doc.contractNo}`, { size: 15, color: "A1A1AA" }) +
-        run("　·　第 ", { size: 15, color: "A1A1AA" }) +
+      run(`${doc.vendor.name}\u3000·\u3000${doc.contractNo}`, { size: 15, color: "A1A1AA" }) +
+        run("\u3000·\u3000第 ", { size: 15, color: "A1A1AA" }) +
         field("PAGE") +
         run(" 页 / 共 ", { size: 15, color: "A1A1AA" }) +
         field("NUMPAGES") +

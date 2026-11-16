@@ -82,7 +82,7 @@ export function extractKnowledgeTerms(query: string): string[] {
 
   const stripped = normalized
     .replace(/哪些客户|哪些|请问|麻烦|帮我|告诉我|是否|有没有|有什么|为什么|怎么样|怎么|相关|情况|信息|资料|一个月/g, " ")
-    .replace(/[，。！？、；：,.!?;:()（）\[\]{}'"“”‘’]/g, " ")
+    .replace(/[，。！？、；：,.!?;:()（）[]{}'"“”‘’]/g, " ")
     .split(/\s+/)
     .filter((item) => item.length >= 2 && item.length <= 12);
   terms.push(...stripped);

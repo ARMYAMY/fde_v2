@@ -117,7 +117,7 @@ export async function listQuoteCustomerOptions(): Promise<QuoteCustomerOption[]>
     db.select({ id: customerGroups.id, name: customerGroups.name }).from(customerGroups),
     db.select({ name: customers.name, customerGroupId: customers.customerGroupId }).from(customers),
   ]);
-  const normalize = (value: string) => value.trim().toLowerCase().replace(/[\s　]+/g, "");
+  const normalize = (value: string) => value.trim().toLowerCase().replace(/[\s ]+/g, "");
   const options = new Map<string, QuoteCustomerOption>();
   for (const group of groups) {
     const key = normalize(group.name);

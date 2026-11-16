@@ -82,9 +82,13 @@ export function clientQuoteLines(breakdown: QuoteBreakdown, mode: PresentationMo
   return result;
 }
 
+const CONTROL_LEADING_RE = new RegExp(
+  "[" + String.fromCharCode(0) + "-" + String.fromCharCode(32) + String.fromCharCode(127) + "-" + String.fromCharCode(159) + "]*[=+@-]"
+);
+
 function csvEscape(value: string): string {
   // Excel 会把 =、+、-、@ 起始的用户文本当公式；数值金额单独允许负数。
-  const text = /^[\u0000-\u0020\u007f-\u009f]*[=+@-]/.test(value) && !/^-\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
+  const text = CONTROL_LEADING_RE.test(value) && !/^-\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

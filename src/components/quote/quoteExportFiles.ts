@@ -3,7 +3,7 @@ import type { QuoteBreakdown, QuotePresentation } from "@contracts/quote";
 import { clientQuoteLines, type PresentationMode } from "@contracts/quoteExport";
 import { formatCentsInChinese } from "@contracts/money";
 import { QUOTE_LINE_CATEGORY_LABELS } from "./labels";
-import { DEFAULT_SHEET_COMPANY } from "./QuoteSheetDocument";
+import { DEFAULT_SHEET_COMPANY } from "./quoteSheetCompany";
 
 /**
  * 报价单多格式导出：xlsx（可再计算）、PNG 封面、HTML 自包含。

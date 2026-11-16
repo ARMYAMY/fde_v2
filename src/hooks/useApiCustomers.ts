@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback } from 'react';
 import { trpc } from '@/providers/trpc';
 import { getAllCustomers, getCustomerById } from '@/lib/customers';
 import type { CustomerEditableData } from '@/lib/editableStore';
@@ -68,7 +68,6 @@ function localToApiCustomer(slug: string): ApiCustomer | null {
 
 export function useApiCustomers() {
   const utils = trpc.useUtils();
-  const [useLocal, setUseLocal] = useState(false);
 
   const listQuery = trpc.customer.list.useQuery(undefined, {
     retry: false,
@@ -80,17 +79,11 @@ export function useApiCustomers() {
     ? (listQuery.data as unknown as ApiCustomer[])
     : localToApiCustomers();
 
-  // Enable local mode when API fails
-  useEffect(() => {
-    if (listQuery.isError) {
-      setUseLocal(true);
-    }
-  }, [listQuery.isError]);
-
   // Loading: only show loading if API is still loading AND we haven't decided to use local
-  const isLoading = listQuery.isLoading && !useLocal;
+  const usingLocal = listQuery.isError;
+  const isLoading = listQuery.isLoading && !usingLocal;
   // Error: only show error if API failed AND we're not using local fallback
-  const isError = listQuery.isError && !useLocal && !hasRemoteData;
+  const isError = listQuery.isError && !usingLocal && !hasRemoteData;
 
   const createMutation = trpc.customer.create.useMutation({
     onSuccess: () => utils.customer.list.invalidate(),
@@ -161,26 +154,20 @@ export function useApiCustomers() {
 }
 
 export function useApiCustomer(slug: string) {
-  const [useLocal, setUseLocal] = useState(false);
 
   const query = trpc.customer.getBySlug.useQuery(
     { slug },
     { enabled: !!slug, retry: false }
   );
 
-  useEffect(() => {
-    if (query.isError) {
-      setUseLocal(true);
-    }
-  }, [query.isError]);
-
   const hasRemoteData = query.data && !query.isError;
   const customer = hasRemoteData
     ? (query.data as unknown as ApiCustomer)
     : localToApiCustomer(slug);
 
-  const isLoading = query.isLoading && !useLocal;
-  const isError = query.isError && !useLocal && !hasRemoteData;
+  const usingLocal = query.isError;
+  const isLoading = query.isLoading && !usingLocal;
+  const isError = query.isError && !usingLocal && !hasRemoteData;
 
   return { customer, isLoading, isError };
 }

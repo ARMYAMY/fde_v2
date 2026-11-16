@@ -16,7 +16,7 @@ export class HttpClient {
     };
   }
 
-  async request<T>(endpoint: string, config: RequestConfig = {}): Promise<T> {
+  async request<T>(endpoint: string, config: Omit<RequestConfig, "body"> & { body?: unknown } = {}): Promise<T> {
     const {
       method = "GET",
       params,
@@ -55,8 +55,8 @@ export class HttpClient {
       }
 
       return (await response.json()) as T;
-    } catch (error: any) {
-      if (error.name === "AbortError") {
+    } catch (error) {
+      if ((error as { name?: string }).name === "AbortError") {
         throw new Error("Request timeout");
       }
       throw error;
@@ -71,7 +71,7 @@ export class HttpClient {
     return this.request<T>(url, { ...config, method: "GET", params });
   }
 
-  post<T>(url: string, body?: any, config?: RequestConfig) {
+  post<T>(url: string, body?: unknown, config?: RequestConfig) {
     return this.request<T>(url, { ...config, method: "POST", body });
   }
 }
