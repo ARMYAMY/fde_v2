@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  canDeleteQuoteStatus,
   computeQuote,
   defaultPriceBookRules,
+  QUOTE_DELETABLE_STATUSES,
   normalizeQuoteConfig,
   quoteFingerprintInput,
   QuotePricingError,
@@ -280,5 +282,15 @@ describe("quote pricing engine", () => {
     const second = computeQuote(config({ seats: 42 }), rules, 3);
     expect(second).toEqual(first);
     expect(total({ seats: 42 })).toBe(first.totals.totalCents);
+  });
+});
+
+describe("报价软删除的状态白名单", () => {
+  it("只有草稿（测算中）可删，审批链路及已生效状态一律拒绝", () => {
+    expect(QUOTE_DELETABLE_STATUSES).toEqual(["draft"]);
+    expect(canDeleteQuoteStatus("draft")).toBe(true);
+    for (const status of ["pending_approval", "sent", "accepted", "rejected", "expired", "archived"] as const) {
+      expect(canDeleteQuoteStatus(status)).toBe(false);
+    }
   });
 });

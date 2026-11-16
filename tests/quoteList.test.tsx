@@ -10,6 +10,10 @@ const api = vi.hoisted(() => ({
   listItems: [] as unknown[],
   listTotal: 0,
   listTotalPages: 1,
+  deletedTotal: 0,
+  deleteCalls: [] as number[],
+  restoreCalls: [] as number[],
+  deleteError: null as null | Error,
   catalogs: [] as unknown[],
   saveState: { isPending: false },
   query: new URLSearchParams(),
@@ -25,7 +29,7 @@ vi.mock("react-router", () => ({
 vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: api.isAdmin, user: { id: 1, role: "admin", username: "tester" } }) }));
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
-    useUtils: () => ({ quote: { preview: { invalidate: api.invalidate } } }),
+    useUtils: () => ({ quote: { preview: { invalidate: api.invalidate }, list: { invalidate: api.invalidate }, deletedCount: { invalidate: api.invalidate } } }),
     quote: {
       catalogs: {
         list: { useQuery: () => ({ data: api.catalogs, isLoading: false, error: null, refetch: api.refetch }) },
@@ -35,7 +39,17 @@ vi.mock("../src/providers/trpc", () => ({
         }) },
         activate: { useMutation: () => ({ isPending: false, mutateAsync: async (input: unknown) => { api.activateBook(input); return { success: true }; } }) },
       },
-      list: { useQuery: () => ({ data: { items: api.listItems, page: 1, pageSize: 20, total: api.listTotal, totalPages: api.listTotalPages, summary: api.summary }, isLoading: false, error: null, isFetching: false, isPlaceholderData: false }) },
+      list: { useQuery: () => ({ data: { items: api.listItems, page: 1, pageSize: 20, total: api.listTotal, totalPages: api.listTotalPages, summary: api.summary }, isLoading: false, error: null, isFetching: false, isPlaceholderData: false, refetch: api.refetch }) },
+      deletedCount: { useQuery: () => ({ data: api.deletedTotal, refetch: api.refetch }) },
+      delete: { useMutation: () => ({ isPending: false, mutateAsync: async (input: { quoteId: number }) => {
+        if (api.deleteError) throw api.deleteError;
+        api.deleteCalls.push(input.quoteId);
+        return { quoteId: input.quoteId, quoteNo: "SZKT-TEST", status: "draft", deletedAt: new Date() };
+      } }) },
+      restore: { useMutation: () => ({ isPending: false, mutateAsync: async (input: { quoteId: number }) => {
+        api.restoreCalls.push(input.quoteId);
+        return { quoteId: input.quoteId, quoteNo: "SZKT-TEST", status: "draft" };
+      } }) },
       companyProfile: {
         get: { useQuery: () => ({ data: { fullName: "北京神州鲲泰信息技术有限公司 · FDE 技术交付中心", website: "", defaultOwnerPhone: "", defaultOwnerEmail: "" }, isLoading: false, error: null }) },
       },
@@ -70,6 +84,10 @@ beforeEach(() => {
   api.listTotal = 0;
   api.listTotalPages = 1;
   api.summary = null;
+  api.deletedTotal = 0;
+  api.deleteCalls = [];
+  api.restoreCalls = [];
+  api.deleteError = null;
   api.query = new URLSearchParams();
   api.catalogs = [{ id: 3, name: "FDE 标准价目表", version: 3, status: "active", contentHash: "hash-3", activatedAt: new Date(), rulesJson: rules }];
   api.saveState.isPending = false;
@@ -178,5 +196,71 @@ describe("报价列表首页 UI 规范（工具栏/搜索栏/统计条/模板卡
     expect(draft.builder.items[0].roleId).toBeTruthy();
     expect(draft.priceBookHash).toBe("hash-3");
     expect(api.navigate).toHaveBeenCalledWith("/quotes/builder");
+  });
+});
+
+describe("报价软删除：行内删除入口、二次确认与回收站恢复", () => {
+  function row(id: number, status: string) {
+    return { id, quoteNo: `SZKT-20261117-${String(id).padStart(4, "0")}`, title: `报价 ${id}`, customerName: "客户", status, currentRevisionNo: 0, totalCents: 1000, mode: "product", ownerUserId: 1, ownerName: "负责人", ownerUsername: "owner", createdAt: new Date(), updatedAt: new Date() };
+  }
+
+  it("草稿行有删除入口，待审批行没有；点击后弹含报价名称的二次确认并说明可恢复", async () => {
+    api.listItems = [row(1, "draft"), row(2, "pending_approval")];
+    api.listTotal = 2;
+    await render();
+    // 移动端卡片与桌面表格各渲染一份入口；只有草稿行有「删除」，待审批行没有。
+    const deleteButtons = Array.from(document.querySelectorAll("button")).filter(candidate => candidate.textContent?.trim() === "删除");
+    expect(deleteButtons).toHaveLength(2);
+    await click(deleteButtons[0]);
+    expect(document.body.textContent).toContain("删除这份报价？");
+    expect(document.body.textContent).toContain("报价 1");
+    expect(document.body.textContent).toContain("「已删除」里恢复");
+  });
+
+  it("确认删除后调用接口并刷新列表与「已删除」徽标，统计条不再把该报价算进去", async () => {
+    api.listItems = [row(1, "draft")];
+    api.listTotal = 1;
+    await render();
+    await click(button("删除"));
+    const confirm = Array.from(document.querySelectorAll("button")).find(candidate => candidate.textContent?.trim() === "确认删除");
+    if (!confirm) throw new Error("missing confirm button");
+    await click(confirm);
+    expect(api.deleteCalls).toEqual([1]);
+    // 列表与「已删除」徽标一起失效，切回其它筛选时不会读到旧缓存。
+    expect(api.invalidate).toHaveBeenCalled();
+    // 删除成功后列表数据由后端刷新：这里模拟后端返回空列表，统计条与回收站徽标同步。
+    api.listItems = []; api.listTotal = 0; api.deletedTotal = 1;
+    await render();
+    expect(host.textContent).toContain("已删除（1）");
+    expect(host.textContent).toContain("还没有报价");
+  });
+
+  it("服务端拒绝删除时展示中文错误，不静默失败", async () => {
+    api.listItems = [row(1, "draft")];
+    api.listTotal = 1;
+    api.deleteError = new Error("当前状态为「待审批」，只有草稿（测算中）报价可以删除；已提交审批或已生效的报价请使用归档");
+    await render();
+    await click(button("删除"));
+    const confirm = Array.from(document.querySelectorAll("button")).find(candidate => candidate.textContent?.trim() === "确认删除");
+    if (!confirm) throw new Error("missing confirm button");
+    await click(confirm);
+    expect(document.querySelector("[role='alert']")?.textContent).toContain("只有草稿（测算中）报价可以删除");
+    expect(api.deleteCalls).toEqual([]);
+  });
+
+  it("状态筛选含「已删除」入口并显示数量徽标，已删除行只给恢复操作", async () => {
+    api.listItems = [row(7, "draft")];
+    api.listTotal = 1;
+    api.deletedTotal = 2;
+    api.query = new URLSearchParams("status=deleted");
+    await render();
+    const select = host.querySelector('[aria-label="按报价状态筛选"]') as HTMLSelectElement;
+    expect(Array.from(select.options).map(option => option.value)).toContain("deleted");
+    expect(Array.from(select.options).map(option => option.textContent)).toContain("已删除（2）");
+    expect(select.value).toBe("deleted");
+    expect(document.body.textContent).toContain("已删除");
+    await click(button("恢复"));
+    expect(api.restoreCalls).toEqual([7]);
+    expect(api.invalidate).toHaveBeenCalled();
   });
 });

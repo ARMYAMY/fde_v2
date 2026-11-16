@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, like, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import superjson from "superjson";
 import { z } from "zod";
+import { migrateQuoteDeleteSchema } from "@db/quote-delete-schema";
 import { migrateQuoteWrites } from "@db/quote-write-schema";
 import { itemEffortDays } from "@contracts/builder";
 import {
@@ -20,6 +21,7 @@ import { resolveCustomerGroupId } from "./customerLink";
 import {
   bindQuoteConfigToPriceBook,
   builderTaxConfigFromRules,
+  canDeleteQuoteStatus,
   canTransitionQuoteStatus,
   computeQuote,
   PriceBookRulesSchema,
@@ -28,7 +30,9 @@ import {
   defaultPriceBookName,
   defaultPriceBookRules,
   quoteFingerprintInput,
+  QUOTE_DELETED_FILTER,
   QUOTE_STATUS_LABELS,
+  type QuoteListStatusFilter,
   mergePriceBookCatalogSeeds,
   stableStringify,
   type PriceBookRules,
@@ -62,6 +66,9 @@ const RequestIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/);
 function ensureWriteSchema() {
   // Also safe after an enclosing transaction/savepoint has rolled back schema creation.
   migrateQuoteWrites(getSqliteClient());
+  // 报价软删除列（deleted_at / deleted_by / deleted_from_status）同样按需补齐，
+  // 所有读写入口都先经过这里，避免旧库缺列时 Drizzle 直接报错。
+  migrateQuoteDeleteSchema(getSqliteClient());
 }
 
 function withQuoteWrite<T>(
@@ -467,6 +474,16 @@ function assertCanEdit(actor: QuoteActor, quote: QuoteRow) {
   }
 }
 
+/** 已删除（回收站）的报价不能再修订、改抬头、换状态或导出；必须先恢复。 */
+function assertNotDeleted(quote: QuoteRow) {
+  if (quote.deletedAt) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "该报价已删除（可恢复），请先在报价列表的「已删除」中恢复后再操作",
+    });
+  }
+}
+
 function assertEditable(quote: QuoteRow) {
   if (quote.status === "accepted" || quote.status === "archived") {
     throw new TRPCError({
@@ -610,6 +627,7 @@ export async function reviseQuote(
       throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
     }
     assertCanEdit(actor, quote);
+    assertNotDeleted(quote);
     assertExpectedRevision(quote, input.expectedRevisionNo);
     assertEditable(quote);
     const current = tx
@@ -712,6 +730,7 @@ export async function changeQuoteStatus(
     const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
     if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
     assertCanEdit(actor, quote);
+    assertNotDeleted(quote);
     assertExpectedRevision(quote, input.expectedRevisionNo);
     const from = quote.status as QuoteStatus;
     if (!canTransitionQuoteStatus(from, input.status)) {
@@ -763,6 +782,109 @@ export async function changeQuoteStatus(
   }, { behavior: "immediate" });
 }
 
+export type QuoteDeleteResult = {
+  quoteId: number;
+  quoteNo: string;
+  status: QuoteStatus;
+  deletedAt: Date;
+};
+
+/**
+ * 软删除（回收站）：只打标记，物理行与修订、事件、审计全部保留。
+ * 服务端强校验状态，前端隐藏按钮只是体验，不是权限边界。
+ */
+export async function deleteQuote(
+  actor: QuoteActor,
+  input: { quoteId: number; note?: string }
+): Promise<QuoteDeleteResult> {
+  ensureWriteSchema();
+  const db = getDb();
+  return db.transaction(tx => {
+    const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
+    if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
+    if (quote.deletedAt) {
+      throw new TRPCError({ code: "CONFLICT", message: "该报价已在「已删除」中，无需重复删除" });
+    }
+    assertCanEdit(actor, quote);
+    const status = quote.status as QuoteStatus;
+    if (!canDeleteQuoteStatus(status)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `当前状态为「${QUOTE_STATUS_LABELS[status] ?? status}」，只有草稿（测算中）报价可以删除；已提交审批或已生效的报价请使用归档`,
+      });
+    }
+    const deletedAt = new Date();
+    const update = tx.update(quotes)
+      .set({ deletedAt, deletedBy: actor.id, deletedFromStatus: status, updatedAt: deletedAt })
+      .where(and(eq(quotes.id, quote.id), isNull(quotes.deletedAt)))
+      .run();
+    if (update.changes !== 1) throw new TRPCError({ code: "CONFLICT", message: "报价已被其他操作修改，请刷新后重试" });
+    writeEvent(tx, {
+      quoteId: quote.id,
+      revisionNo: quote.currentRevisionNo,
+      eventType: "deleted",
+      summary: `删除报价（原状态：${QUOTE_STATUS_LABELS[status] ?? status}），可从「已删除」恢复`,
+      metadata: { deletedFromStatus: status, note: input.note ?? null },
+      actorUserId: actor.id,
+    });
+    writeAudit(tx, {
+      actorUserId: actor.id,
+      entityId: quote.id,
+      action: "quote.deleted",
+      before: { status, deletedAt: null, currentRevisionNo: quote.currentRevisionNo },
+      after: { status, deletedAt: deletedAt.toISOString(), deletedFromStatus: status, note: input.note ?? null },
+    });
+    return { quoteId: quote.id, quoteNo: quote.quoteNo, status, deletedAt };
+  }, { behavior: "immediate" });
+}
+
+/** 从回收站恢复：清掉删除标记，并把业务状态还原成删除前那一刻的值。 */
+export async function restoreQuote(
+  actor: QuoteActor,
+  input: { quoteId: number }
+): Promise<{ quoteId: number; quoteNo: string; status: QuoteStatus }> {
+  ensureWriteSchema();
+  const db = getDb();
+  return db.transaction(tx => {
+    const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
+    if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
+    if (!quote.deletedAt) throw new TRPCError({ code: "CONFLICT", message: "该报价不在「已删除」中，无需恢复" });
+    assertCanEdit(actor, quote);
+    const restoredStatus = ((quote.deletedFromStatus as QuoteStatus | null) ?? quote.status) as QuoteStatus;
+    const update = tx.update(quotes)
+      .set({ deletedAt: null, deletedBy: null, deletedFromStatus: null, status: restoredStatus, updatedAt: new Date() })
+      .where(and(eq(quotes.id, quote.id), isNotNull(quotes.deletedAt)))
+      .run();
+    if (update.changes !== 1) throw new TRPCError({ code: "CONFLICT", message: "报价已被其他操作修改，请刷新后重试" });
+    writeEvent(tx, {
+      quoteId: quote.id,
+      revisionNo: quote.currentRevisionNo,
+      eventType: "restored",
+      summary: `从「已删除」恢复（状态还原为：${QUOTE_STATUS_LABELS[restoredStatus] ?? restoredStatus}）`,
+      metadata: { restoredStatus, deletedAt: quote.deletedAt?.toISOString() ?? null },
+      actorUserId: actor.id,
+    });
+    writeAudit(tx, {
+      actorUserId: actor.id,
+      entityId: quote.id,
+      action: "quote.restored",
+      before: { deletedAt: quote.deletedAt.toISOString(), deletedFromStatus: quote.deletedFromStatus, status: quote.status },
+      after: { deletedAt: null, status: restoredStatus },
+    });
+    return { quoteId: quote.id, quoteNo: quote.quoteNo, status: restoredStatus };
+  }, { behavior: "immediate" });
+}
+
+/** 「已删除」筛选的数量徽标：与列表同一口径（只数软删除记录）。 */
+export async function countDeletedQuotes(): Promise<number> {
+  ensureWriteSchema();
+  const [{ count }] = await getDb()
+    .select({ count: sql<number>`count(*)` })
+    .from(quotes)
+    .where(isNotNull(quotes.deletedAt));
+  return Number(count ?? 0);
+}
+
 export async function recordQuoteExport(
   actor: QuoteActor,
   input: { quoteId: number; revisionNo?: number; note?: string }
@@ -780,6 +902,7 @@ export async function recordQuoteExport(
       throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
     }
     assertCanEdit(actor, quote);
+    assertNotDeleted(quote);
     const revisionNo = input.revisionNo ?? quote.currentRevisionNo;
     const revision = tx
       .select()
@@ -916,7 +1039,8 @@ export async function activatePriceBook(
 export type QuoteListInput = {
   page?: number;
   pageSize?: number;
-  status?: QuoteStatus;
+  /** "deleted" 不是业务状态，而是回收站筛选：只返回已软删除的报价。 */
+  status?: QuoteListStatusFilter;
   search?: string;
   mode?: "product" | "project";
   sort?: "updated" | "amount";
@@ -944,7 +1068,11 @@ export async function listQuotes(input: QuoteListInput) {
   const updatedValue: SQL<number> = sql`coalesce(${quotes.updatedAt}, 0)`;
   const sortValue: SQL<number> = sort === "amount" ? amountValue : updatedValue;
   const filters: SQL[] = [];
-  if (input.status) filters.push(eq(quotes.status, input.status));
+  // 默认口径：删除 = 归档到回收站，所有列表与计数查询都不再返回它；
+  // 只有显式筛选「已删除」时才反转这个条件（回收站视图）。
+  const deletedView = input.status === QUOTE_DELETED_FILTER;
+  filters.push(deletedView ? isNotNull(quotes.deletedAt) : isNull(quotes.deletedAt));
+  if (input.status && !deletedView) filters.push(eq(quotes.status, input.status));
   const revisionMode = sql<string | null>`(SELECT json_extract(input_json, '$.mode') FROM quote_revisions WHERE quote_id = ${quotes.id} AND revision_no = ${quotes.currentRevisionNo})`;
   if (input.mode) filters.push(input.mode === "product" ? sql`coalesce(${revisionMode}, 'product') = 'product'` : sql`${revisionMode} = 'project'`);
   if (input.search) {
@@ -1028,6 +1156,9 @@ export async function getQuoteDetail(quoteId: number) {
       presentationJson: quotes.presentationJson,
       currentRevisionNo: quotes.currentRevisionNo,
       totalCents: quotes.totalCents,
+      deletedAt: quotes.deletedAt,
+      deletedBy: quotes.deletedBy,
+      deletedFromStatus: quotes.deletedFromStatus,
       createdAt: quotes.createdAt,
       updatedAt: quotes.updatedAt,
     })
@@ -1038,6 +1169,9 @@ export async function getQuoteDetail(quoteId: number) {
     .get();
   if (!quote) {
     throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
+  }
+  if (quote.deletedAt) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "该报价已删除（可恢复），请在报价列表的「已删除」中恢复后再打开" });
   }
   const [revisions, events] = await Promise.all([
     db
@@ -1097,6 +1231,7 @@ export async function updateQuotePresentation(
   const quote = db.select().from(quotes).where(eq(quotes.id, input.quoteId)).limit(1).get();
   if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
   assertCanEdit(actor, quote);
+  assertNotDeleted(quote);
   const presentation = QuotePresentationSchema.parse(input.presentation);
   db.transaction(tx => {
     tx.update(quotes)
@@ -1123,6 +1258,7 @@ export async function updateQuoteMeta(
   const quote = db.select().from(quotes).where(eq(quotes.id, input.quoteId)).limit(1).get();
   if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
   assertCanEdit(actor, quote);
+  assertNotDeleted(quote);
   if (quote.status === "archived") {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "已归档报价不能修改基本信息" });
   }
@@ -1160,6 +1296,7 @@ export async function duplicateQuote(
   return withQuoteWrite(actor, "duplicate", input, tx => {
     const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
     if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
+    assertNotDeleted(quote);
     const revision = tx.select().from(quoteRevisions)
       .where(and(eq(quoteRevisions.quoteId, quote.id), eq(quoteRevisions.revisionNo, quote.currentRevisionNo))).get();
     if (!revision) throw new TRPCError({ code: "NOT_FOUND", message: "报价当前版本不存在，无法复制" });

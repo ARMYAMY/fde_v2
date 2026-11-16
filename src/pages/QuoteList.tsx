@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { BookOpen, Bot, ChevronLeft, ChevronRight, FileText, Loader2, Plus, Search, Settings2 } from "lucide-react";
-import { QUOTE_STATUS_LABELS, priceBookCatalogEntries, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
+import { BookOpen, Bot, ChevronLeft, ChevronRight, FileText, Loader2, Plus, RotateCcw, Search, Settings2, Trash2 } from "lucide-react";
+import { canDeleteQuoteStatus, QUOTE_DELETED_FILTER, QUOTE_STATUS_LABELS, priceBookCatalogEntries, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
 import type { BuilderRole } from "@contracts/builder";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../api/router";
@@ -55,7 +55,8 @@ export default function QuoteList() {
   const draftKey = quoteDraftKey(user?.id);
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get("search") ?? "";
-  const urlStatus = (searchParams.get("status") ?? "all") as QuoteStatus | "all";
+  // "deleted" 是回收站筛选（不是业务状态）：列表默认口径永远不含已删除报价。
+  const urlStatus = (searchParams.get("status") ?? "all") as QuoteStatus | "deleted" | "all";
   const urlSort = (searchParams.get("sort") ?? "updated") as "updated" | "amount";
   const urlPageSize = Number.parseInt(searchParams.get("pageSize") ?? "", 10);
   const pageSize = (PAGE_SIZE_OPTIONS as readonly number[]).includes(urlPageSize) ? urlPageSize : DEFAULT_PAGE_SIZE;
@@ -64,6 +65,9 @@ export default function QuoteList() {
 
   const [search, setSearch] = useState(urlSearch);
   const [previewId, setPreviewId] = useState<number | null>(null);
+  // 删除走二次确认：先记住待删报价，确认后才发请求。
+  const [deleteTarget, setDeleteTarget] = useState<QuoteRow | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [templateError, setTemplateError] = useState("");
   const [guideDismissed, setGuideDismissed] = useState(() => {
@@ -114,6 +118,45 @@ export default function QuoteList() {
     { retry: false, placeholderData: previous => previous }
   );
   const previewDetail = trpc.quote.get.useQuery({ quoteId: previewId ?? 0 }, { enabled: previewId != null, retry: false });
+  const deletedCount = trpc.quote.deletedCount.useQuery(undefined, { retry: false });
+
+  const utils = trpc.useUtils();
+  const deletingQuote = trpc.quote.delete.useMutation();
+  const restoringQuote = trpc.quote.restore.useMutation();
+  const deletedView = urlStatus === QUOTE_DELETED_FILTER;
+  const deletedTotal = deletedCount.data ?? 0;
+  const mutationPending = deletingQuote.isPending || restoringQuote.isPending;
+
+  /**
+   * 删除/恢复成功后让全部列表查询失效（含其它筛选组合的缓存），再刷新当前列表与
+   * 「已删除」徽标：这样切回「全部状态」时看到的是真实数据，而不是切换前的旧结果。
+   */
+  async function refreshAfterAction() {
+    await Promise.all([utils.quote.list.invalidate(), utils.quote.deletedCount.invalidate()]);
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setActionError(null);
+    try {
+      await deletingQuote.mutateAsync({ quoteId: deleteTarget.id });
+      setDeleteTarget(null);
+      await refreshAfterAction();
+    } catch (error) {
+      // 服务端拒绝（如待审批不可删）时保留弹窗并展示中文原因，不静默失败。
+      setActionError(error instanceof Error ? error.message : "删除失败，请稍后重试");
+    }
+  }
+
+  async function restore(row: QuoteRow) {
+    setActionError(null);
+    try {
+      await restoringQuote.mutateAsync({ quoteId: row.id });
+      await refreshAfterAction();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "恢复失败，请稍后重试");
+    }
+  }
 
   const total = list.data?.total ?? 0;
   const totalPages = list.data?.totalPages ?? 1;
@@ -145,7 +188,7 @@ export default function QuoteList() {
       return next;
     });
   }
-  function changeStatusFilter(value: QuoteStatus | "all") {
+  function changeStatusFilter(value: QuoteStatus | "deleted" | "all") {
     setSearchParams(previous => {
       const next = new URLSearchParams(previous);
       if (value === "all") next.delete("status");
@@ -270,9 +313,11 @@ export default function QuoteList() {
                 <Search className="absolute left-3 top-2.5 size-4 text-zinc-500" />
                 <Input value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索报价编号、客户或标题" placeholder="搜索报价编号、客户或标题" className="h-9 rounded-lg border-zinc-200 bg-white pl-9 text-sm" />
               </div>
-              <select aria-label="按报价状态筛选" value={urlStatus} onChange={event => changeStatusFilter(event.target.value as QuoteStatus | "all")} className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
+              <select aria-label="按报价状态筛选" value={urlStatus} onChange={event => changeStatusFilter(event.target.value as QuoteStatus | "deleted" | "all")} className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
                 <option value="all">全部状态</option>
                 {Object.entries(QUOTE_STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                {/* 回收站入口：#已删除（数量徽标），轻量入口而不是新页面。 */}
+                <option value="deleted">已删除{deletedTotal > 0 ? `（${deletedTotal}）` : ""}</option>
               </select>
               <select aria-label="报价排序" value={urlSort} onChange={event => changeSort(event.target.value as "updated" | "amount")} className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
                 <option value="updated">最近更新</option>
@@ -284,6 +329,9 @@ export default function QuoteList() {
             )}
           </div>
           {catalogs.error && <p role="alert" className="border-b border-zinc-100 px-5 py-2 text-xs text-red-600">价目表加载失败：{catalogs.error.message}</p>}
+          {actionError && !deleteTarget && (
+            <p role="alert" className="border-b border-zinc-100 px-5 py-2 text-sm text-red-700">{actionError} <button type="button" onClick={() => setActionError(null)} className="ml-2 text-xs text-red-600 underline underline-offset-2">知道了</button></p>
+          )}
 
           <div className="space-y-4 px-5 py-4">
           {loading ? (
@@ -292,8 +340,8 @@ export default function QuoteList() {
             <div role="alert" className="py-16 text-center text-sm leading-6 text-red-600">报价列表加载失败：{list.error.message}<div className="mt-4"><Button size="sm" variant="outline" onClick={() => void list.refetch()}>重试</Button></div></div>
           ) : (list.data?.items.length ?? 0) === 0 && activeFilters ? (
             <div className="py-12 text-center">
-              <p className="text-sm font-medium text-zinc-700">没有匹配的报价</p>
-              <p className="mt-1 text-sm text-zinc-500">试试更换搜索词或清除筛选。</p>
+              <p className="text-sm font-medium text-zinc-700">{deletedView ? "回收站是空的" : "没有匹配的报价"}</p>
+              <p className="mt-1 text-sm text-zinc-500">{deletedView ? "删除的草稿报价会先放到这里，随时可以恢复。" : "试试更换搜索词或清除筛选。"}</p>
               <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>清除筛选</Button>
             </div>
           ) : (list.data?.items.length ?? 0) === 0 ? (
@@ -325,6 +373,18 @@ export default function QuoteList() {
               <div className="space-y-3 md:hidden">
                 {list.data?.items.map((row: QuoteRow) => (
                   <article key={row.id} className="rounded-xl border border-zinc-200 bg-white">
+                    {deletedView ? (
+                    <div className="block rounded-t-xl p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0"><p className="break-words font-medium text-zinc-900">{row.title}</p><p className="mt-1 break-words text-sm text-zinc-500">{row.customerName}</p></div>
+                        <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-1 text-xs text-zinc-500">已删除</span>
+                      </div>
+                      <div className="mt-4 flex items-end justify-between gap-3 border-t border-zinc-100 pt-3">
+                        <div className="min-w-0 text-xs leading-5 text-zinc-500"><p className="break-all">{row.quoteNo} · v{row.currentRevisionNo}</p><p>原状态 {QUOTE_STATUS_LABELS[row.status as QuoteStatus] ?? row.status}</p></div>
+                        <p className="shrink-0 text-base font-semibold tabular-nums text-zinc-500">{formatCents(row.totalCents)}</p>
+                      </div>
+                    </div>
+                    ) : (
                     <Link to={`/quotes/${row.id}`} className="block rounded-t-xl p-4 transition hover:bg-zinc-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0"><p className="break-words font-medium text-zinc-900">{row.title}</p><p className="mt-1 break-words text-sm text-zinc-500">{row.customerName}</p></div>
@@ -335,7 +395,19 @@ export default function QuoteList() {
                         <p className="shrink-0 text-base font-semibold tabular-nums text-zinc-900">{formatCents(row.totalCents)}</p>
                       </div>
                     </Link>
-                    <div className="flex justify-end border-t border-zinc-100 px-4 py-2"><button type="button" onClick={() => setPreviewId(row.id)} className="rounded px-2 py-1 text-sm text-zinc-600 hover:bg-zinc-100">快速预览</button></div>
+                    )}
+                    <div className="flex justify-end gap-1 border-t border-zinc-100 px-4 py-2">
+                      {deletedView ? (
+                        <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={() => void restore(row)}><RotateCcw className="size-3.5" />恢复</Button>
+                      ) : (
+                        <>
+                          <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setPreviewId(row.id)}>快速预览</Button>
+                          {canDeleteQuoteStatus(row.status) && (
+                            <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={() => { setActionError(null); setDeleteTarget(row); }}><Trash2 className="size-3.5" />删除</Button>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </article>
                 ))}
               </div>
@@ -346,18 +418,36 @@ export default function QuoteList() {
                   </TableHeader>
                   <TableBody>
                     {list.data?.items.map((row: QuoteRow) => (
-                      <TableRow key={row.id} className="cursor-pointer" onClick={() => navigate(`/quotes/${row.id}`)}>
+                      <TableRow key={row.id} className={deletedView ? "" : "cursor-pointer"} onClick={deletedView ? undefined : () => navigate(`/quotes/${row.id}`)}>
                         <TableCell className="font-mono text-xs text-zinc-500">{row.quoteNo}</TableCell>
                         <TableCell>
-                          <Link to={`/quotes/${row.id}`} onClick={event => event.stopPropagation()} className="font-medium text-zinc-900 underline-offset-4 hover:text-red-700 hover:underline focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">{row.title}</Link>
+                          {deletedView ? (
+                            <span className="font-medium text-zinc-700">{row.title}</span>
+                          ) : (
+                            <Link to={`/quotes/${row.id}`} onClick={event => event.stopPropagation()} className="font-medium text-zinc-900 underline-offset-4 hover:text-red-700 hover:underline focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">{row.title}</Link>
+                          )}
                           <p className="text-xs text-zinc-500">{row.customerName}</p>
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-xs text-zinc-500">v{row.currentRevisionNo}</TableCell>
                         <TableCell className="whitespace-nowrap pr-5 text-right font-semibold tabular-nums text-zinc-900">{formatCents(row.totalCents)}</TableCell>
-                        <TableCell className="whitespace-nowrap pl-5"><span className={`rounded-full px-2 py-1 text-xs ${quoteStatusClass[row.status as QuoteStatus] ?? "bg-zinc-100 text-zinc-600"}`}>{QUOTE_STATUS_LABELS[row.status as QuoteStatus] ?? row.status}</span></TableCell>
+                        <TableCell className="whitespace-nowrap pl-5">
+                          <span className={`rounded-full px-2 py-1 text-xs ${quoteStatusClass[row.status as QuoteStatus] ?? "bg-zinc-100 text-zinc-600"}`}>{QUOTE_STATUS_LABELS[row.status as QuoteStatus] ?? row.status}</span>
+                          {deletedView && <span className="ml-1.5 rounded-full bg-zinc-100 px-2 py-1 text-xs text-zinc-500">已删除</span>}
+                        </TableCell>
                         <TableCell className="text-xs text-zinc-500">{row.ownerName || row.ownerUsername || "-"}</TableCell>
                         <TableCell className="text-xs text-zinc-500">{formatDateTime(row.updatedAt)}</TableCell>
-                        <TableCell className="text-right"><Button variant="ghost" size="sm" onClick={event => { event.stopPropagation(); setPreviewId(row.id); }}>快速预览</Button></TableCell>
+                        <TableCell className="whitespace-nowrap text-right">
+                          {deletedView ? (
+                            <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={event => { event.stopPropagation(); void restore(row); }}><RotateCcw className="size-3.5" />恢复</Button>
+                          ) : (
+                            <>
+                              <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={event => { event.stopPropagation(); setPreviewId(row.id); }}>快速预览</Button>
+                              {canDeleteQuoteStatus(row.status) && (
+                                <Button variant="ghost" size="sm" className="ml-1 h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={event => { event.stopPropagation(); setActionError(null); setDeleteTarget(row); }}><Trash2 className="size-3.5" />删除</Button>
+                              )}
+                            </>
+                          )}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -369,7 +459,7 @@ export default function QuoteList() {
           {(list.data?.items.length ?? 0) > 0 && (
             <nav aria-label="报价分页" className="flex flex-col items-center justify-between gap-3 border-t pt-3 sm:flex-row">
               <div className="flex items-center gap-2 text-xs text-zinc-500">
-                <span>共 {total} 条</span>
+                <span>共 {total} 条{deletedView ? "（已删除）" : ""}</span>
                 <select aria-label="每页条数" value={pageSize} onChange={event => changePageSize(Number.parseInt(event.target.value, 10))} className="h-8 rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
                   {PAGE_SIZE_OPTIONS.map(option => <option key={option} value={option}>{option} 条 / 页</option>)}
                 </select>
@@ -444,6 +534,26 @@ export default function QuoteList() {
           <DialogFooter className="sticky bottom-0 z-10 flex-col border-t border-zinc-100 bg-white/95 px-6 py-3 backdrop-blur sm:flex-row">
             <Button className="w-full sm:w-auto" variant="outline" onClick={() => setPreviewId(null)}>关闭</Button>
             <Button className="w-full sm:w-auto" disabled={previewId == null} onClick={() => { if (previewId != null) navigate(`/quotes/${previewId}`); }}>打开详情</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 删除二次确认：明确报价名称与「可从已删除恢复」，危险动作只用红色 hover。 */}
+      <Dialog open={deleteTarget != null} onOpenChange={open => { if (!open && !deletingQuote.isPending) { setDeleteTarget(null); setActionError(null); } }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base">删除这份报价？</DialogTitle>
+            <DialogDescription className="text-sm leading-6 text-zinc-600">
+              「{deleteTarget?.title}」{deleteTarget ? `（${deleteTarget.customerName}）` : ""}将从报价列表和统计中隐藏，
+              物理数据不会删除，之后可以在状态筛选的「已删除」里恢复。
+            </DialogDescription>
+          </DialogHeader>
+          {actionError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{actionError}</p>}
+          <DialogFooter className="flex-col gap-2 sm:flex-row">
+            <Button variant="outline" className="w-full sm:w-auto" disabled={deletingQuote.isPending} onClick={() => { setDeleteTarget(null); setActionError(null); }}>取消</Button>
+            <Button variant="ghost" className="w-full text-sm text-red-600 hover:bg-red-50 hover:text-red-700 sm:w-auto" disabled={deletingQuote.isPending} onClick={() => void confirmDelete()}>
+              {deletingQuote.isPending ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}确认删除
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
