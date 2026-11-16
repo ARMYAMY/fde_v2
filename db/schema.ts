@@ -1,6 +1,7 @@
 import {
   sqliteTable,
   integer,
+  real,
   text,
   index,
   uniqueIndex,
@@ -2003,6 +2004,190 @@ export const analysisTasks = sqliteTable("analysis_tasks", {
     () => new Date()
   ),
   completedAt: integer("completed_at", { mode: "timestamp" }),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+    () => new Date()
+  ),
+});
+
+// ── 记忆AI 报价系统（2026-11 新增）────────────────────
+// 价目表按版本沉淀；报价修订不可变；每个操作写入 quote_events，历史过程可追溯。
+
+export const quotePriceBooks = sqliteTable(
+  "quote_price_books",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    name: text("name").notNull(),
+    version: integer("version").notNull(),
+    status: text("status").notNull().default("draft"), // draft / active / retired
+    currency: text("currency").notNull().default("CNY"),
+    rulesJson: text("rules_json", { mode: "json" })
+      .notNull()
+      .$type<import("../contracts/quote").PriceBookRules>(),
+    contentHash: text("content_hash").notNull(),
+    note: text("note"),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    activatedAt: integer("activated_at", { mode: "timestamp" }),
+    retiredAt: integer("retired_at", { mode: "timestamp" }),
+  },
+  table => [
+    uniqueIndex("idx_quote_price_books_name_version").on(
+      table.name,
+      table.version
+    ),
+    index("idx_quote_price_books_status").on(table.status, table.id),
+  ]
+);
+
+export const quotes = sqliteTable(
+  "quotes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    quoteNo: text("quote_no").notNull().unique(),
+    title: text("title").notNull(),
+    customerName: text("customer_name").notNull(),
+    customerGroupId: integer("customer_group_id"),
+    projectId: integer("project_id"),
+    ownerUserId: integer("owner_user_id")
+      .notNull()
+      .references(() => users.id),
+    status: text("status").notNull().default("draft"),
+    currency: text("currency").notNull().default("CNY"),
+    presentationJson: text("presentation_json", { mode: "json" })
+      .$type<import("../contracts/quote").QuotePresentation>(),
+    currentRevisionNo: integer("current_revision_no").notNull().default(0),
+    totalCents: integer("total_cents").notNull().default(0),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    index("idx_quotes_owner").on(table.ownerUserId, table.id),
+    index("idx_quotes_status").on(table.status, table.id),
+  ]
+);
+
+export const quoteRevisions = sqliteTable(
+  "quote_revisions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    quoteId: integer("quote_id")
+      .notNull()
+      .references(() => quotes.id),
+    revisionNo: integer("revision_no").notNull(),
+    priceBookId: integer("price_book_id")
+      .notNull()
+      .references(() => quotePriceBooks.id),
+    priceBookVersion: integer("price_book_version").notNull(),
+    priceBookHash: text("price_book_hash").notNull(),
+    pricingVersion: text("pricing_version").notNull(),
+    inputJson: text("input_json", { mode: "json" })
+      .notNull()
+      .$type<import("../contracts/quote").QuoteConfig>(),
+    breakdownJson: text("breakdown_json", { mode: "json" })
+      .notNull()
+      .$type<import("../contracts/quote").QuoteBreakdown>(),
+    subtotalCents: integer("subtotal_cents").notNull(),
+    discountCents: integer("discount_cents").notNull(),
+    taxCents: integer("tax_cents").notNull(),
+    totalCents: integer("total_cents").notNull(),
+    contentHash: text("content_hash").notNull(),
+    changeNote: text("change_note"),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("idx_quote_revisions_no").on(table.quoteId, table.revisionNo),
+    index("idx_quote_revisions_created").on(table.quoteId, table.createdAt),
+  ]
+);
+
+export const quoteEvents = sqliteTable(
+  "quote_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    quoteId: integer("quote_id")
+      .notNull()
+      .references(() => quotes.id),
+    revisionNo: integer("revision_no"),
+    eventType: text("event_type").notNull(), // created / revised / calculated / status_changed / exported / noted
+    summary: text("summary").notNull(),
+    metadataJson: text("metadata_json", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
+    actorUserId: integer("actor_user_id").references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [index("idx_quote_events_timeline").on(table.quoteId, table.id)]
+);
+
+// ── 报价经验与结果记录（轻量记忆）──────────────
+// 保存报价反馈、成交/丢单原因，供后续报价检索；SQLite 即权威数据源。
+
+export const quoteMemoryNotes = sqliteTable(
+  "quote_memory_notes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    quoteId: integer("quote_id")
+      .notNull()
+      .references(() => quotes.id),
+    revisionNo: integer("revision_no"),
+    kind: text("kind").notNull(), // feedback / outcome
+    content: text("content").notNull(),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    index("idx_quote_memory_quote").on(table.quoteId, table.id),
+  ]
+);
+
+// ── 结项复盘自进化（2026-11 新增）────────────────────
+// 录入「报价人天 vs 实际消耗人天」，按偏差率反向校准估期复杂度系数 calibrated_boost。
+
+export const quoteRetroSamples = sqliteTable(
+  "quote_retro_samples",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    project: text("project").notNull(),
+    quotedDays: real("quoted_days").notNull(),
+    actualDays: real("actual_days").notNull(),
+    note: text("note"),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    index("idx_quote_retro_created").on(table.createdAt),
+  ]
+);
+
+export const quoteSettings = sqliteTable("quote_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
     () => new Date()
   ),
