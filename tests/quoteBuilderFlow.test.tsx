@@ -83,6 +83,12 @@ function button(text: string): HTMLButtonElement {
   if (!found) throw new Error(`Missing button: ${text}`);
   return found;
 }
+function tabButton(labelPrefix: string): HTMLButtonElement {
+  const list = host.querySelector('[role="tablist"]');
+  const found = Array.from(list?.querySelectorAll("button") ?? []).find(candidate => candidate.textContent?.trim().startsWith(labelPrefix));
+  if (!found) throw new Error(`Missing tab: ${labelPrefix}`);
+  return found as HTMLButtonElement;
+}
 async function click(element: Element) { await act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true })); }); }
 async function fill(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {
@@ -127,15 +133,19 @@ describe("需求到可编辑报价的完整交互", () => {
   it("报价建议用文字区分核算状态，金额与当前明细同步", async () => {
     await render(<QuoteBuilder />);
     await startText();
-    const advice = getLabel<HTMLElement>("报价建议");
-    expect(advice.textContent).toContain("当前未税报价");
-    expect(advice.textContent).toContain("达到团队毛利底线");
-    expect(advice.textContent).toContain("当前未税议价空间");
-    const before = advice.textContent;
+    // 报价建议已并入明细下方 Tab（交付排期/待确认/报价建议/价格核算），断言前先切到该 Tab。
+    await click(tabButton("报价建议"));
+    const adviceText = () => getLabel<HTMLElement>("报价建议").textContent ?? "";
+    expect(adviceText()).toContain("当前未税报价");
+    expect(adviceText()).toContain("达到团队毛利底线");
+    expect(adviceText()).toContain("当前未税议价空间");
+    const before = adviceText();
     await fill(getLabel<HTMLInputElement>("第 1 项人天"), "20");
-    expect(advice.textContent).not.toBe(before);
+    // 明细变化后金额同步更新；断言时重新取当前 Tab 面板，避免依赖已卸载的节点。
+    const advice = getLabel<HTMLElement>("报价建议");
+    expect(adviceText()).not.toBe(before);
     expect(advice.querySelector("details")?.open).toBe(false);
-    expect(advice.textContent).toContain("未税底价 = 已录入成本");
+    expect(adviceText()).toContain("未税底价 = 已录入成本");
   });
 
   it.each([undefined, { getRandomValues: (bytes: Uint8Array) => { for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256); return bytes; } }])("HTTP without randomUUID renders, uploads materials and estimates: %s", async crypto => {
@@ -175,9 +185,8 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(getLabel<HTMLSelectElement>("第 1 项负责角色").selectedOptions[0].textContent).toBe("解决方案架构师");
     expect(host.textContent).not.toContain("solution_architect");
     expect(getLabel("预估含税总价").textContent).toContain("20,776");
-    const scheduleSummary = Array.from(host.querySelectorAll("summary")).find(summary => summary.textContent?.includes("交付排期参考"));
-    if (!scheduleSummary) throw new Error("Missing delivery schedule section");
-    await click(scheduleSummary);
+    // 交付排期区块已改为明细下方 Tab 的首个面板（不再有折叠 summary）。
+    await click(tabButton("交付排期"));
     expect((getLabel("同时投入人数") as HTMLInputElement).value).toBe("2");
     expect(host.textContent).toContain("7 个工作日");
     await fill(getLabel("第 1 项人天"), "10");
@@ -447,6 +456,8 @@ describe("需求到可编辑报价的完整交互", () => {
     result.calibration = { status: "applied", reason: "采用三个同类已确认项目的复盘", profileKey: "custom", version: "calibration-v1", sampleCount: 3, independentQuotes: 3, boost: 1.625, uncalibratedDays: 8, adjustedDays: 13, adjustments: [{ itemId: "ai-1", beforeDays: 3, afterDays: 5 }, { itemId: "ai-2", beforeDays: 5, afterDays: 8 }] };
     api.estimate.mockResolvedValue(result);
     await render(<QuoteBuilder />); await startText();
+    // 校准来源与假设/原文依据并入「待确认」Tab（有内容时才出现）。
+    await click(tabButton("待确认"));
     expect(host.querySelector('[aria-label="本次估算参考"]')?.textContent).toContain("参考 3 个同类项目");
     expect(host.textContent).toContain("工作量由 8 人天调整为 13 人天");
     expect(host.textContent).toContain("已参考 1 条团队经验");
