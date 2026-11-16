@@ -55,28 +55,3 @@ export function quoteAgentEnvironment(shell: QuoteAgentShell, token = "") {
   const credential = token.trim() || QUOTE_AGENT_TOKEN_PLACEHOLDER;
   return shell === "powershell" ? `$env:FDE_QUOTE_TOKEN = '${credential}'` : `export FDE_QUOTE_TOKEN='${credential}'`;
 }
-
-/**
- * 每个客户端 Tab 只展示一个代码块：把「设置本机令牌」和「客户端配置」合在一起，
- * 右上角一次「复制」即可拿到全部内容（Claude Code / 通用 JSON 令牌已内联，无需环境变量）。
- */
-export function quoteAgentSetup(client: QuoteAgentClient, origin: string, token = ""): QuoteAgentConfig {
-  const config = quoteAgentConfig(client, origin, "bash", token);
-  if (client === "claude" || client === "generic") return config;
-  const lines = [
-    "# 1) 设置本机令牌：下面两行按你的 Shell 任选一行执行",
-    quoteAgentEnvironment("bash", token),
-    quoteAgentEnvironment("powershell", token),
-    "",
-    `# 2) 合并到 ${config.label}`,
-    config.text,
-  ];
-  return {
-    label: config.label,
-    text: lines.join("\n"),
-    hint:
-      client === "codex"
-        ? "先执行上面两行中的一行设置令牌，再把配置合并进 ~/.codex/config.toml，重启 Codex 后运行 /mcp 检查工具。"
-        : "先执行上面两行中的一行设置令牌，再把配置合并进 ~/.hermes/config.yaml 的 mcp_servers 下，重启 Hermes 后运行 /mcp 检查工具。",
-  };
-}
