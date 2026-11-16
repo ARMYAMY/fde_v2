@@ -238,6 +238,7 @@ beforeEach(() => {
   vi.stubEnv("LLM_API_KEY", secret);
   vi.stubEnv("LLM_MOCK", "0");
   vi.stubEnv("LLM_BASE_URL", providerUrl);
+  vi.stubEnv("ASR_BASE_URL", providerUrl);
   vi.stubEnv("AI_CONFIG_ENCRYPTION_KEY", master);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), backendUrl);

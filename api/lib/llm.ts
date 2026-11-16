@@ -4,18 +4,18 @@
  * 原则：浏览器永不持有 Provider Secret，所有 AI 调用由后端发起。
  * 环境变量：
  *   LLM_API_KEY   — Provider 密钥（必填，未配置时 AI 功能降级为不可用并明确报错）
- *   LLM_BASE_URL  — 默认 https://api.senseaudio.cn
- *   LLM_MODEL     — 默认 senseaudio-s2
+ *   LLM_BASE_URL  — 默认 https://token.sensetime.com/api/v1
+ *   LLM_MODEL     — 默认 sensenova-6.8-flash
  *   LLM_MOCK=1    — 测试模式：不发起真实请求，返回确定性模拟数据
  */
 import { z, type ZodType } from "zod";
-import { resolveAiConfig } from "../services/aiServiceConfig";
+import { aiDefaults, resolveAiConfig } from "../services/aiServiceConfig";
 import { providerCall } from "../services/aiProvider";
 import { AiServiceError } from "../services/aiResources";
 
 export const LLM_CONFIG = {
-  baseUrl: process.env.LLM_BASE_URL || "https://api.senseaudio.cn",
-  model: process.env.LLM_MODEL || "senseaudio-s2",
+  get baseUrl() { return aiDefaults().baseUrl; },
+  get model() { return aiDefaults().model; },
   get apiKey() {
     return resolveAiConfig().apiKey;
   },

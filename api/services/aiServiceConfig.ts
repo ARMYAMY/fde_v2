@@ -70,11 +70,12 @@ function decrypt(record: NonNullable<ReturnType<typeof row>>) {
 }
 export function aiDefaults() {
   return {
-    baseUrl: (process.env.LLM_BASE_URL || "https://api.senseaudio.cn").replace(
+    baseUrl: (process.env.LLM_BASE_URL || "https://token.sensetime.com/api/v1").replace(
       /\/$/,
       ""
     ),
-    model: process.env.LLM_MODEL || "senseaudio-s2",
+    model: process.env.LLM_MODEL || "sensenova-6.8-flash",
+    audioBaseUrl: process.env.ASR_BASE_URL || "https://api.senseaudio.cn",
     audioModel: process.env.ASR_MODEL || "senseaudio-asr-pro-1.5-260319",
   };
 }

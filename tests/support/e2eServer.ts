@@ -17,6 +17,7 @@ await new Promise<void>(resolve=>provider.listen(0,"127.0.0.1",resolve));
 const providerAddress=provider.address();
 if(!providerAddress || typeof providerAddress==="string")throw Error("Fixture provider address missing");
 process.env.LLM_BASE_URL=`http://127.0.0.1:${providerAddress.port}`;
+process.env.ASR_BASE_URL=process.env.LLM_BASE_URL;
 process.env.LLM_API_KEY="test-only-browser-shared-provider";
 process.env.AI_CONFIG_ENCRYPTION_KEY=Buffer.alloc(32,11).toString("base64");
 const [{createApp},{serve},{serveStaticFiles},{getDb,getSqliteClient},schema,{hashPassword},kit,{ProjectAiCandidateSchema},{candidateDedupeKey}]=await Promise.all([

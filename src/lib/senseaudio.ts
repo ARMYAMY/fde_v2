@@ -1,6 +1,4 @@
-// SenseAudio API Service
-// API Base: https://api.senseaudio.cn
-// Docs: https://docs.senseaudio.cn
+// Team AI API client; provider model and endpoint are configured on the server.
 
 const API_BASE = '/api/ai';
 function sessionHeaders(): Record<string, string> {
@@ -211,7 +209,7 @@ async function readChatStream(
 }
 
 /**
- * Streaming chat completion with senseaudio-s2 model.
+ * Streaming chat completion with sensenova-6.8-flash model.
  * Falls back to non-streaming if the server does not support SSE.
  */
 export async function chatCompletionStream(
@@ -325,7 +323,7 @@ export async function transcribeAudio(
 // ── Chat: Text Processing ─────────────────────────────────
 
 /**
- * Chat completion with senseaudio-s2 model
+ * Chat completion with sensenova-6.8-flash model
  * Endpoint: POST /v1/chat/completions
  */
 export async function chatCompletion(
@@ -621,7 +619,7 @@ export async function processTranscript(
       content: prompt,
     },
   ], {
-    model: 'senseaudio-s2',
+    model: 'sensenova-6.8-flash',
     temperature: 0.3,
     maxTokens: 32768,
     onProgress: metadata.onProgress,

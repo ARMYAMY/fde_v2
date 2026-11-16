@@ -6,12 +6,19 @@ export type AiSnapshot = {
   baseUrl: string;
   model: string;
   audioModel: string;
+  audioBaseUrl?: string;
   version: number;
 };
 export const aiTimeout = (name: string, fallback: number) => {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
 };
+
+// Support both legacy host-only URLs and OpenAI-compatible bases ending in /v1.
+export function providerEndpoint(baseUrl: string, endpoint: string) {
+  const base = baseUrl.replace(/\/+$/, "");
+  return `${base}${base.endsWith("/v1") ? endpoint.replace(/^\/v1(?=\/)/, "") : endpoint}`;
+}
 
 /** Lease covers headers AND body. Call finish only when the body has completed. */
 export function providerCall(
@@ -42,7 +49,10 @@ export function providerCall(
         Math.min(timeoutMs, aiTimeout("AI_CHAT_IDLE_TIMEOUT_MS", 20 * 60_000))
       );
       try {
-        const response = await fetch(`${config.baseUrl}${endpoint}`, {
+        const response = await fetch(providerEndpoint(
+          endpoint === "/v1/audio/transcriptions"
+            ? config.audioBaseUrl ?? config.baseUrl
+            : config.baseUrl, endpoint), {
           method: "POST",
           redirect: "error",
           signal: controller.signal,
