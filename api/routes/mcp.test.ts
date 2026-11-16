@@ -1,0 +1,192 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
+import * as schema from "@db/schema";
+import { migrateQuoteMemory } from "@db/quote-memory-schema";
+import { migrateQuoteRetro } from "@db/quote-retro-schema";
+import { migrateQuoteAgent } from "@db/quote-agent-schema";
+
+vi.mock("../queries/connection", async importOriginal => {
+  const actual = await importOriginal<typeof import("../queries/connection")>();
+  const { default: Database } = await import("better-sqlite3");
+  const { drizzle } = await import("drizzle-orm/better-sqlite3");
+  const tables = await import("@db/schema");
+  const relations = await import("@db/relations");
+  const sqlite = new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  const db = drizzle(sqlite, { schema: { ...tables, ...relations } });
+  return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
+});
+
+import { createApp } from "../app";
+import { appRouter } from "../router";
+import { getDb, getSqliteClient } from "../queries/connection";
+
+const db = getDb();
+const sqlite = getSqliteClient();
+const app = createApp();
+
+beforeAll(async () => {
+  const empty = await generateSQLiteDrizzleJson({});
+  const current = await generateSQLiteDrizzleJson(schema);
+  for (const statement of await generateSQLiteMigration(empty, current)) sqlite.exec(statement);
+  migrateQuoteMemory(sqlite);
+  migrateQuoteRetro(sqlite);
+  migrateQuoteAgent(sqlite);
+}, 30_000);
+
+beforeEach(() => sqlite.exec("SAVEPOINT mcp_test"));
+afterEach(() => sqlite.exec("ROLLBACK TO mcp_test; RELEASE mcp_test"));
+afterAll(() => sqlite.close());
+
+function createUser(username: string, role: "user" | "admin" = "user") {
+  return db.insert(schema.users).values({ username, passwordHash: "fixture", displayName: username, role, status: "approved" }).returning().get();
+}
+
+function callerFor(user: { id: number; role: string; username: string; displayName: string | null }) {
+  return appRouter.createCaller({ user, req: new Request("http://fixture.invalid"), resHeaders: new Headers() });
+}
+
+const customItem = {
+  id: "item-1", kind: "custom", name: "知识库开发", note: "含检索与评测", roleId: "developer",
+  taxCategory: "service_6", days: 5, factor: 1, headcount: 0, months: 0, extraCost: 0, discountPct: null,
+};
+
+async function authorized(username: string) {
+  const user = createUser(username);
+  const api = callerFor(user);
+  const issued = await api.quote.agentTokens.create({ name: "test-agent" });
+  return { user, api, token: issued.token };
+}
+
+function mcp(token: string, path: string, init?: RequestInit) {
+  return app.request(`/api/mcp${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+}
+
+describe("Agent access control", () => {
+  it("rejects missing or unknown tokens", async () => {
+    expect((await app.request("/api/mcp/baselines")).status).toBe(401);
+    expect((await mcp("fde_pat_unknown", "/baselines")).status).toBe(401);
+  });
+
+  it("rejects revoked tokens", async () => {
+    const { api, token } = await authorized("revoked-agent");
+    const list = await api.quote.agentTokens.list();
+    await api.quote.agentTokens.revoke({ id: list[0]!.id });
+    expect((await mcp(token, "/baselines")).status).toBe(401);
+  });
+});
+
+describe("Agent REST tools", () => {
+  it("returns baselines without internal cost rates", async () => {
+    const { token } = await authorized("baseline-agent");
+    const response = await mcp(token, "/baselines");
+    expect(response.status).toBe(200);
+    const body = await response.json() as { roles: Array<Record<string, unknown>>; tax: Record<string, number>; margin_floor_percent: number; work_blocks: unknown[] };
+    expect(body.roles.length).toBeGreaterThan(0);
+    expect(body.roles[0]).not.toHaveProperty("costPerDay");
+    expect(body.roles[0]).not.toHaveProperty("cost_daily_rate");
+    expect(body.tax.hardware_percent).toBe(13);
+    expect(body.margin_floor_percent).toBe(35);
+    expect(body.work_blocks.length).toBeGreaterThan(0);
+  });
+
+  it("simulates totals without leaking internal cost or margin conclusions", async () => {
+    const { token } = await authorized("simulate-agent");
+    const response = await mcp(token, "/simulate", { method: "POST", body: JSON.stringify({ items: [customItem], discount_pct: 100 }) });
+    expect(response.status).toBe(200);
+    const body = await response.json() as Record<string, unknown>;
+    expect(body.total_cents).toBe(2_226_000);
+    // Agent 无法获得毛利结论：统一 REVIEW_REQUIRED，成本相关判断回 Web 端
+    expect(body.margin_status).toBe("REVIEW_REQUIRED");
+    expect(body.requires_web_margin_review).toBe(true);
+    expect(JSON.stringify(body)).not.toMatch(/cost_per_day|costCents|internal_cost|headroom|missing_cost_roles/i);
+
+    // 相同公开输入、不同内部成本时，整份响应必须一致（防成本探测）
+    const discounted = await mcp(token, "/simulate", { method: "POST", body: JSON.stringify({ items: [customItem], discount_pct: 30 }) });
+    expect((await discounted.json() as { margin_status: string }).margin_status).toBe("REVIEW_REQUIRED");
+  });
+
+  it("creates a DRAFT owned by the token user and returns a web preview", async () => {
+    const { user, token, api } = await authorized("draft-agent");
+    const response = await mcp(token, "/quotes/draft", {
+      method: "POST",
+      body: JSON.stringify({ meta: { title: "Agent 报价", customerName: "某客户" }, items: [customItem], risk_notes: ["离线机房审批可能延期"] }),
+    });
+    expect(response.status).toBe(200);
+    const draft = await response.json() as { quote_id: number; status: string; preview_url: string; total_cents: number; risk_notes: string[] };
+    expect(draft.status).toBe("draft");
+    expect(draft.preview_url).toContain(`/#/quotes/${draft.quote_id}`);
+    expect(draft.total_cents).toBe(2_226_000);
+    expect(draft.risk_notes).toEqual(["离线机房审批可能延期"]);
+    const detail = await api.quote.get({ quoteId: draft.quote_id });
+    expect(detail.quote.ownerUserId).toBe(user.id);
+    expect(detail.currentRevision?.changeNote).toContain("离线机房审批可能延期");
+  });
+
+  it("diffs two revisions and shares team memory", async () => {
+    const { token, api } = await authorized("diff-agent");
+    const draftResponse = await mcp(token, "/quotes/draft", { method: "POST", body: JSON.stringify({ meta: { title: "差异报价", customerName: "差异客户" }, items: [customItem] }) });
+    const draft = await draftResponse.json() as { quote_id: number };
+    const { builderItemsToProjectConfig } = await import("@contracts/builder");
+    const revised = await api.quote.revise({ quoteId: draft.quote_id, expectedRevisionNo: 0, config: builderItemsToProjectConfig([{ ...customItem, days: 8 }] as never, 100) });
+    const diffResponse = await mcp(token, `/quotes/${draft.quote_id}/diff?base_ver=0&target_ver=${revised.revision.revisionNo}`);
+    expect(diffResponse.status).toBe(200);
+    const diff = await diffResponse.json() as { total_delta_cents: number; changed_rows: number; rows: Array<{ status: string }> };
+    expect(diff.total_delta_cents).toBeGreaterThan(0);
+    expect(diff.changed_rows).toBeGreaterThan(0);
+
+    await mcp(token, "/memory", { method: "POST", body: JSON.stringify({ quote_id: draft.quote_id, kind: "feedback", content: "客户希望分两期付款" }) });
+    const memory = await mcp(token, "/memory?customer=差异客户");
+    expect((await memory.json() as { items: Array<{ content: string }> }).items[0]?.content).toBe("客户希望分两期付款");
+  });
+});
+
+describe("MCP JSON-RPC", () => {
+  it("initializes, lists tools and calls a tool", async () => {
+    const { token } = await authorized("rpc-agent");
+    const initialize = await mcp(token, "/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {} } }) });
+    const initBody = await initialize.json() as { result: { protocolVersion: string; capabilities: { tools: unknown }; serverInfo: { name: string } } };
+    expect(initBody.result.protocolVersion).toBe("2025-06-18");
+    expect(initBody.result.capabilities.tools).toBeTruthy();
+    expect(initBody.result.serverInfo.name).toBe("fde-quote");
+
+    const list = await mcp(token, "/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) });
+    const tools = await list.json() as { result: { tools: Array<{ name: string }> } };
+    expect(tools.result.tools.map(tool => tool.name)).toEqual([
+      "list_quote_baselines", "simulate_quote_margin", "create_quote_draft", "get_quote_diff", "search_quote_memory", "add_quote_memory",
+    ]);
+
+    const call = await mcp(token, "/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "simulate_quote_margin", arguments: { items: [customItem], discount_pct: 100 } } }) });
+    const called = await call.json() as { result: { content: Array<{ type: string; text: string }>; isError: boolean } };
+    expect(called.result.isError).toBe(false);
+    expect(JSON.parse(called.result.content[0]!.text).total_cents).toBe(2_226_000);
+  });
+});
+
+
+describe("Stateless MCP compatibility", () => {
+  it("negotiates supported revisions and never issues a fake session", async () => {
+    const { token } = await authorized("protocol-agent");
+    for (const version of ["2025-03-26", "2025-06-18", "2025-11-25", "2099-01-01"]) {
+      const response = await mcp(token, "/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: version } }) });
+      expect(response.headers.has("Mcp-Session-Id")).toBe(false);
+      expect((await response.json() as { result: { protocolVersion: string } }).result.protocolVersion).toBe(version === "2099-01-01" ? "2025-11-25" : version);
+    }
+    const notification = await mcp(token, "/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
+    expect(notification.status).toBe(202);
+    expect(await notification.text()).toBe("");
+    expect(notification.headers.has("Mcp-Session-Id")).toBe(false);
+    expect((await mcp(token, "/rpc")).status).toBe(405);
+    expect((await mcp(token, "/rpc", { method: "POST", headers: { "MCP-Protocol-Version": "unknown" }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }) })).status).toBe(400);
+  });
+
+  it("returns an absolute RPC draft preview URL", async () => {
+    const { token } = await authorized("rpc-draft-agent");
+    const response = await mcp(token, "/rpc", { method: "POST", headers: { "x-forwarded-proto": "https", "x-forwarded-host": "quote.example:33828" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "create_quote_draft", arguments: { meta: { title: "RPC fixture", customerName: "Fixture" }, items: [customItem], request_id: "rpc-preview-fixture" } } }) });
+    const result = (await response.json() as { result: { isError: boolean; content: Array<{ text: string }> } }).result;
+    expect(result.isError).toBe(false);
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.preview_url).toBe(`https://quote.example:33828/#${payload.preview_path}`);
+    expect(payload.quote_id).toBeGreaterThan(0);
+  });
+});

@@ -1,0 +1,147 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
+import * as schema from "@db/schema";
+import { migrateQuoteMemory } from "@db/quote-memory-schema";
+
+vi.mock("../queries/connection", async importOriginal => {
+  const actual = await importOriginal<typeof import("../queries/connection")>();
+  const { default: Database } = await import("better-sqlite3");
+  const { drizzle } = await import("drizzle-orm/better-sqlite3");
+  const tables = await import("@db/schema");
+  const relations = await import("@db/relations");
+  const sqlite = new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  const db = drizzle(sqlite, { schema: { ...tables, ...relations } });
+  return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
+});
+
+import { appRouter } from "../router";
+import { getDb, getSqliteClient } from "../queries/connection";
+
+const db = getDb();
+const sqlite = getSqliteClient();
+
+beforeAll(async () => {
+  const empty = await generateSQLiteDrizzleJson({});
+  const current = await generateSQLiteDrizzleJson(schema);
+  for (const statement of await generateSQLiteMigration(empty, current)) sqlite.exec(statement);
+  migrateQuoteMemory(sqlite);
+}, 30_000);
+
+beforeEach(() => sqlite.exec("SAVEPOINT quote_memory"));
+afterEach(() => sqlite.exec("ROLLBACK TO quote_memory; RELEASE quote_memory"));
+afterAll(() => sqlite.close());
+
+function createUser(role: "user" | "admin", username: string) {
+  return db.insert(schema.users).values({ username, passwordHash: "fixture", displayName: username, role, status: "approved" }).returning().get();
+}
+
+function callerFor(user: { id: number; role: string; username: string; displayName: string | null }) {
+  return appRouter.createCaller({ user, req: new Request("http://fixture.invalid"), resHeaders: new Headers() });
+}
+
+const config = { editionKey: "standard", seats: 20, storageGb: 500, projects: 5, termMonths: 12, taxMode: "inclusive" as const, addons: [], manualDiscountPercent: 0 };
+
+async function createQuote(ownerUsername: string, title: string, customerName = "客户") {
+  const owner = createUser("user", ownerUsername);
+  const api = callerFor(owner);
+  const created = await api.quote.create({ title, customerName, config });
+  const revised = await api.quote.revise({ quoteId: created.quote.id, expectedRevisionNo: 0, config: { ...config, seats: 30 }, changeNote: "追加席位" });
+  return { owner, api, quote: created.quote, revision: revised.revision };
+}
+
+describe("quote memory deletion", () => {
+  it("lets the owner delete a note and blocks unrelated users", async () => {
+    const { owner, api, quote } = await createQuote("delete-owner", "删除测试报价", "删除客户");
+    const note = await api.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "待删除的反馈" });
+    const stranger = createUser("user", "delete-stranger");
+    await expect(callerFor(stranger).quoteMemory.remove({ id: note.id })).rejects.toThrow(/note author or an admin/);
+    await api.quoteMemory.remove({ id: note.id });
+    const remaining = await api.quoteMemory.search({ quoteId: quote.id });
+    expect(remaining).toHaveLength(0);
+    expect(owner.id).toBeGreaterThan(0);
+  });
+
+  it("filters notes by kind", async () => {
+    const { api, quote } = await createQuote("kind-owner", "类型筛选报价", "类型客户");
+    await api.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "反馈一" });
+    await api.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "成交结果一" });
+    const onlyFeedback = await api.quoteMemory.search({ quoteId: quote.id, kind: "feedback" });
+    expect(onlyFeedback.map(item => item.content)).toEqual(["反馈一"]);
+  });
+});
+
+describe("quote memory sharing", () => {
+  it("shares notes across members and lets any member contribute", async () => {
+    const { api, quote } = await createQuote("shared-owner", "共享记忆报价", "共享客户");
+    await api.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "客户更关注交付周期" });
+    const sales = createUser("user", "shared-sales");
+    const salesApi = callerFor(sales);
+    const seen = await salesApi.quoteMemory.search({ quoteId: quote.id });
+    expect(seen.map(item => item.content)).toEqual(["客户更关注交付周期"]);
+    await salesApi.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "销售补充：客户已确认预算" });
+    const after = await api.quoteMemory.search({ quoteId: quote.id });
+    expect(after).toHaveLength(2);
+    expect(after[0]?.creatorName).toBe("shared-sales");
+  });
+});
+
+describe("quote memory", () => {
+  it("stores feedback and outcome notes with quote and revision references", async () => {
+    const { api, quote, revision } = await createQuote("memory-owner", "试点报价", "某客户");
+    const feedback = await api.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "客户认为实施费偏高" });
+    const outcome = await api.quoteMemory.add({ quoteId: quote.id, revisionNo: revision.revisionNo, kind: "outcome", content: "成交，最终折扣 5%" });
+    const firstRevisionFeedback = await api.quoteMemory.add({ quoteId: quote.id, revisionNo: 0, kind: "feedback", content: "首版客户反馈" });
+
+    const result = await api.quoteMemory.search({ quoteId: quote.id });
+    expect(result.map(item => item.id)).toEqual([firstRevisionFeedback.id, outcome.id, feedback.id]);
+    // 未显式指定版本时默认绑定当前最新修订（幂等写入按该版本去重）
+    expect(result[2]).toMatchObject({ quoteId: quote.id, revisionNo: revision.revisionNo, kind: "feedback", quoteNo: quote.quoteNo, quoteTitle: "试点报价", customerName: "某客户" });
+    expect(result[0]).toMatchObject({ revisionNo: 0, kind: "feedback" });
+    expect(result[1]).toMatchObject({ revisionNo: revision.revisionNo, kind: "outcome", createdBy: expect.any(Number) });
+  });
+
+  it("shares notes with every member while keeping write attribution", async () => {
+    const { owner, quote } = await createQuote("memory-secret", "共享报价", "共享客户");
+    await callerFor(owner).quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "内部成本备注" });
+
+    const sales = createUser("user", "memory-sales");
+    const salesApi = callerFor(sales);
+    expect(await salesApi.quoteMemory.search({})).toHaveLength(1);
+    const salesNote = await salesApi.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "销售补充的客户反馈" });
+    const shared = await salesApi.quoteMemory.search({ quoteId: quote.id });
+    expect(shared.map(item => item.id)).toEqual([salesNote.id, expect.any(Number)]);
+    expect(shared[0]).toMatchObject({ creatorName: "memory-sales", kind: "feedback" });
+
+    const admin = createUser("admin", "memory-admin");
+    const adminNote = await callerFor(admin).quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "管理员跟进" });
+    expect((await callerFor(admin).quoteMemory.search({ quoteId: quote.id })).map(item => item.id)).toEqual([adminNote.id, salesNote.id, expect.any(Number)]);
+  });
+
+  it("escapes LIKE wildcards and applies bounded limits and cursor pagination", async () => {
+    const { api, quote } = await createQuote("memory-search", "搜索报价", "搜索客户");
+    for (const content of ["折扣 10%", "折扣 20%", "普通备注"]) {
+      await api.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content });
+    }
+    const percent = await api.quoteMemory.search({ query: "%" });
+    expect(percent).toHaveLength(2);
+    const underscore = await api.quoteMemory.search({ query: "_" });
+    expect(underscore).toHaveLength(0);
+
+    const first = await api.quoteMemory.search({ limit: 1 });
+    expect(first).toHaveLength(1);
+    const next = await api.quoteMemory.search({ limit: 50, beforeId: first[0].id });
+    expect(next).toHaveLength(2);
+    expect(next.every(item => item.id < first[0].id)).toBe(true);
+  });
+
+  it("rejects blank notes, invalid kinds, oversized content, and unknown revisions", async () => {
+    const { api, quote } = await createQuote("memory-validation", "校验报价");
+    await expect(api.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "   " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(api.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "x".repeat(4001) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(api.quoteMemory.add({ quoteId: quote.id, revisionNo: 99, kind: "feedback", content: "无此修订" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(api.quoteMemory.search({ limit: 51 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(api.quoteMemory.add({ quoteId: 999_999, kind: "feedback", content: "不存在" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(api.quoteMemory.add({ quoteId: quote.id, kind: "other" as never, content: "类型" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
