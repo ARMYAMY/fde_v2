@@ -126,8 +126,15 @@ function run(label, cmd, skip) {
   }
 }
 
-let ok = outside.length === 0 && conflictMarkers.length === 0;
-if (outside.length) console.error(`❌ 改动越界（${outside.length} 个文件不在 scope 内）：\n${outside.map(f => "  - " + f).join("\n")}`);
+let ok = trueOutside.length === 0 && concurrentConflicts.length === 0 && conflictMarkers.length === 0;
+if (trueOutside.length) {
+  console.error("[X] 越界: " + trueOutside.length + " 个文件不在 scope 内且不在开工基线中:");
+  for (const f of trueOutside) console.error("  - " + f);
+}
+if (concurrentConflicts.length) {
+  console.error("[!] 并行写冲突风险: " + concurrentConflicts.length + " 个文件是其他 lane 在途文件，本次也发生了变化，提交前必须协调:");
+  for (const f of concurrentConflicts) console.error("  - " + f);
+}
 if (conflictMarkers.length) console.error(`❌ 发现冲突标记：\n${conflictMarkers.map(f => "  - " + f).join("\n")}`);
 
 if (ok) {
