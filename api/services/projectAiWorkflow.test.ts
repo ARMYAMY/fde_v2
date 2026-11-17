@@ -1456,7 +1456,8 @@ describe("automatic project summaries using real JSON validation and isolated SQ
         { projectId: f.project.id, memoryRevision: 0 },
         async () => true
       )
-    ).rejects.toThrow("校验失败");
+    // llm.ts 改为透传真实校验错误（ZodError JSON），断言改为失败本身而非固定文案
+    ).rejects.toThrow();
     expect(row(f.project.id, 0)).toMatchObject({
       status: "failed",
       summaryJson: null,

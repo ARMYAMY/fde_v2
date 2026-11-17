@@ -1,6 +1,13 @@
 /** Deterministic quote plans and intent-checked Copilot proposals. */
 import { z } from "zod";
 import { chatJson, type LlmOperationOptions } from "../lib/llm";
+import { env } from "../lib/env";
+import {
+  auditOpenJiuwenFallback,
+  callOpenJiuwenAgent,
+  OpenJiuwenError,
+} from "../integrations/openjiuwen";
+import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
 import {
   BuilderItemSchema,
   CopilotParseResultSchema,
@@ -29,11 +36,56 @@ export type BuilderOptimizeInput = z.infer<typeof BuilderOptimizeInputSchema>;
 
 const OptimizeNarrativeSchema = z.object({ note: z.string().trim().max(500).default("") });
 
+/**
+ * 中台 agent 通道（接入点 2）：把保毛利三方案数字发给 openJiuwen 上的
+ * 「FDE报价专家」取决策建议（≤200 字）。方案权威数字由 fde_v2 确定性生成，
+ * agent 只做解释与建议。任一失败返回 null（调用方降级商汤直连）。
+ */
+async function optimizeNoteFromOpenJiuwen(
+  parsed: BuilderOptimizeInput,
+  plans: ReturnType<typeof generateOptimizePlans>,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (!env.featureOpenjiuwenAgent) return null;
+  try {
+    const config = resolveOpenJiuwenConfig();
+    if (!config) return null;
+    const planLines = plans
+      .map(plan => `${plan.key} ${plan.title}：含税总价 ${plan.grandTotal.toFixed(2)} 元、毛利率 ${plan.marginPct.toFixed(1)}%${plan.meetsFloor ? "" : "（低于红线底线）"}`)
+      .join("；");
+    const query =
+      `这是当前报价单的保毛利调价方案对比（数字为系统确定性计算，禁止改动或编造）：` +
+      `当前应付比例 ${parsed.discountPct}%${parsed.budgetTotal !== null ? `；客户预算 ${parsed.budgetTotal.toFixed(2)} 元` : ""}。` +
+      `方案：${planLines}。` +
+      `请给不超过 200 字的中文决策建议：如何在守住毛利红线（软件 35%／硬件 8%）的前提下回应客户预算，推荐哪个方案、让价空间怎么用、什么情况必须走审批。直接输出建议正文，不要标题或 JSON。`;
+    const reply = await callOpenJiuwenAgent(config, query, { signal, channel: "optimize_note" });
+    const text = reply.text.trim();
+    return text.length >= 10 && text.length <= 600 ? text : null;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    auditOpenJiuwenFallback(error, "optimize_note", { shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "" });
+    console.warn(JSON.stringify({
+      event: "oj_agent_fallback",
+      channel: "optimize_note",
+      kind: error instanceof OpenJiuwenError ? error.kind : "unknown",
+      message: (error as Error)?.message?.slice(0, 120) ?? String(error).slice(0, 120),
+    }));
+    return null;
+  }
+}
+
 export async function optimizeQuoteWithAi(input: BuilderOptimizeInput, opts: LlmOperationOptions = {}) {
   const parsed = BuilderOptimizeInputSchema.parse(input);
   const plans = generateOptimizePlans(parsed.items, parsed.roles, parsed.discountPct, parsed.taxConfig);
   let note = "";
+  // 一级：中台 agent（openJiuwen FDE报价专家）——开关开启且配置齐全时优先
   try {
+    const agentNote = await optimizeNoteFromOpenJiuwen(parsed, plans, opts.signal);
+    if (agentNote) note = agentNote;
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+  }
+  if (!note) try {
     const narrative = await chatJson([
       {
         role: "system",
@@ -54,6 +106,7 @@ export async function optimizeQuoteWithAi(input: BuilderOptimizeInput, opts: Llm
     // Deterministic plans remain available during an outage, but never return a cancelled request as success.
     if (opts.signal?.aborted || (error instanceof Error && "resourceCode" in error && error.resourceCode === "cancelled")) throw error;
   }
+  // 中台与商汤都未产出 note 时静默为空：三方案本身是确定性生成的，永远可用
   return { plans, note };
 }
 
@@ -62,6 +115,7 @@ export const CopilotParseInputSchema = z.object({
   items: BuilderItemsSchema,
   roles: z.array(BuilderRoleSchema).max(100),
   discountPct: z.number().min(0).max(100),
+  taxConfig: BuilderTaxConfigSchema.optional(),
 });
 export type CopilotParseInput = z.infer<typeof CopilotParseInputSchema>;
 

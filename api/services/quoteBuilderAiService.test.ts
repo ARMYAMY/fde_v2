@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BuilderItemSchema, DEFAULT_TAX_CONFIG, type BuilderItem, type CopilotAction } from "@contracts/builder";
 
 vi.mock("../lib/llm", () => ({ chatJson: vi.fn() }));
+// 单测隔离：中台 agent 走真实网络的开关必须在测试里关掉（.env 的联调配置只服务开发环境）
+vi.mock("../lib/env", async importOriginal => {
+  const actual = await importOriginal<typeof import("../lib/env")>();
+  return { ...actual, env: { ...actual.env, featureOpenjiuwenAgent: false } };
+});
 import { chatJson } from "../lib/llm";
 import { optimizeQuoteWithAi, parseCopilotInstruction, type CopilotParseInput } from "./quoteBuilderAiService";
 

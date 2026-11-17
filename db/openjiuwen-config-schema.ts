@@ -1,0 +1,72 @@
+/**
+ * openJiuwen 中台配置表（单行 id=1）：6 项接入参数 + 加密 client_secret + 测试结果。
+ * 运行时幂等迁移（schema_migrations 记账），secret 密文复用 AI 配置同一主密钥体系。
+ */
+import type Database from "better-sqlite3";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+export const MIGRATION_ID = "20261117_openjiuwen_config_v1";
+
+export const openJiuwenConfigs = sqliteTable(
+  "openjiuwen_configs",
+  {
+    id: integer("id").primaryKey(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+    /** client_secret 密文（AES-256-GCM）；空 = 未配置 secret，回退 env。 */
+    encryptedKey: text("encrypted_key"),
+    nonce: text("nonce"),
+    authTag: text("auth_tag"),
+    authBase: text("auth_base"),
+    realm: text("realm"),
+    clientId: text("client_id"),
+    gateway: text("gateway"),
+    workspaceId: text("workspace_id"),
+    agentShortCode: text("agent_shortcode"),
+    /** 合同审查独立渠道；空 = 复用默认 agentShortCode。 */
+    contractShortCode: text("contract_shortcode"),
+    checksJson: text("checks_json"),
+    checkedAt: integer("checked_at", { mode: "timestamp" }),
+    updatedBy: integer("updated_by"),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+    /** 乐观锁。 */
+    version: integer("version").notNull().default(1),
+  },
+  table => [index("oj_config_version_idx").on(table.version)],
+);
+
+export function migrateOpenJiuwenConfig(db: Database.Database): void {
+  if (db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(MIGRATION_ID)) return;
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS openjiuwen_configs (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        enabled INTEGER NOT NULL CHECK(enabled IN (0,1)) DEFAULT 0,
+        encrypted_key TEXT,
+        nonce TEXT,
+        auth_tag TEXT,
+        auth_base TEXT,
+        realm TEXT,
+        client_id TEXT,
+        gateway TEXT,
+        workspace_id TEXT,
+        agent_shortcode TEXT,
+        contract_shortcode TEXT,
+        checks_json TEXT,
+        checked_at INTEGER,
+        updated_by INTEGER,
+        updated_at INTEGER NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1
+      );
+      INSERT OR IGNORE INTO schema_migrations(id) VALUES ('${MIGRATION_ID}');
+    `);
+    // 逐列补齐（若表先于本迁移被建过）
+    const columns = db.pragma("table_info(openjiuwen_configs)") as Array<{ name: string }>;
+    const names = columns.map(column => column.name);
+    const ensure = (name: string, ddl: string) => { if (!names.includes(name)) db.exec(`ALTER TABLE openjiuwen_configs ADD COLUMN ${ddl}`); };
+    ensure("contract_shortcode", "contract_shortcode TEXT");
+    ensure("checks_json", "checks_json TEXT");
+    ensure("checked_at", "checked_at INTEGER");
+    ensure("updated_by", "updated_by INTEGER");
+    ensure("version", "version INTEGER NOT NULL DEFAULT 1");
+  })();
+}

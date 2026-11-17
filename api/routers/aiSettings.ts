@@ -1,20 +1,34 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { configInputSchema } from "@contracts/aiService";
+import { configInputSchema, listModelsInputSchema } from "@contracts/aiService";
+import { OpenJiuwenDisableInputSchema, OpenJiuwenSaveInputSchema, OpenJiuwenTestInputSchema } from "@contracts/openjiuwen";
 import { createRouter, adminQuery, protectedQuery } from "../middleware";
 import {
   aiAdminSettings,
   aiServiceStatus,
   disableAiSettings,
+  listAiModels,
   saveAiSettings,
   testAiSettings,
 } from "../services/aiServiceConfig";
+import {
+  disableOpenJiuwenConfig,
+  openJiuwenStatus,
+  saveOpenJiuwenConfig,
+  testOpenJiuwenConfig,
+  OpenJiuwenConfigError,
+} from "../services/openjiuwenConfig";
 import { AiServiceError } from "../services/aiResources";
 
 async function safe<T>(fn: () => T | Promise<T>) {
   try {
     return await fn();
   } catch (error) {
+    if (error instanceof OpenJiuwenConfigError)
+      throw new TRPCError({
+        code: error.status === 409 ? "CONFLICT" : "BAD_REQUEST",
+        message: error.message,
+      });
     if (error instanceof AiServiceError)
       throw new TRPCError({
         code:
@@ -39,6 +53,11 @@ export const aiSettingsRouter = createRouter({
     .mutation(({ input, ctx }) =>
       safe(() => testAiSettings(input, ctx.user.id))
     ),
+  listModels: adminQuery
+    .input(listModelsInputSchema)
+    .mutation(({ input, ctx }) =>
+      safe(() => listAiModels(input, ctx.user.id))
+    ),
   save: adminQuery
     .input(configInputSchema)
     .mutation(({ input, ctx }) =>
@@ -51,4 +70,16 @@ export const aiSettingsRouter = createRouter({
     .mutation(({ input, ctx }) =>
       safe(() => disableAiSettings(input.expectedVersion, ctx.user.id))
     ),
+
+  // —— openJiuwen（AI 中台）配置：库配置优先、env 兜底；secret 只存密文 ——
+  openjiuwenStatus: adminQuery.query(() => openJiuwenStatus()),
+  openjiuwenTest: adminQuery
+    .input(OpenJiuwenTestInputSchema)
+    .mutation(({ input }) => safe(() => testOpenJiuwenConfig(input))),
+  openjiuwenSave: adminQuery
+    .input(OpenJiuwenSaveInputSchema)
+    .mutation(({ input, ctx }) => safe(() => saveOpenJiuwenConfig(input, ctx.user.id))),
+  openjiuwenDisable: adminQuery
+    .input(OpenJiuwenDisableInputSchema)
+    .mutation(({ input, ctx }) => safe(() => disableOpenJiuwenConfig(input.expectedVersion, ctx.user.id))),
 });
