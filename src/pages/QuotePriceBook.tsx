@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { PriceBookEditor } from "@/components/quote/PriceBookEditor";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
+import { QuotePriceBookArtwork } from "@/components/quote/QuotePriceBookArtwork";
 import { formatDateTime, displayPriceBookName } from "@/lib/quote";
 
 /** 价目表独立页：销售随时查阅费率，管理员直接修改并启用新版本。 */
@@ -67,7 +68,7 @@ export default function QuotePriceBook() {
         onBack={() => navigate("/quotes")}
         eyebrow="FDE · RATE CARD"
         title="价目表"
-        description="四大类全口径价目表（人力、硬件一体机、云与 Token、软件 License 与差旅）与税费红线集中在这里。销售查价、估算与报价都以这份基线为准。"
+        description="人力、硬件、云与 Token、软件 License 与差旅四大类价目，以及税费红线，都集中在这里；销售查价、估算和报价都以这份基线为准。"
         actions={activeBook && (
           <span className="inline-flex flex-wrap items-center gap-2 rounded-full border border-zinc-200 bg-white px-3.5 py-2 text-xs text-zinc-500 shadow-[0_1px_2px_rgba(24,24,27,0.04)]">
             <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
@@ -84,7 +85,11 @@ export default function QuotePriceBook() {
       ) : catalogs.error ? (
         <div role="alert" className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600"><p>暂时未能加载价目表，请重试。</p><Button variant="outline" onClick={() => void catalogs.refetch()}>重新加载</Button></div>
       ) : !rules ? (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm leading-6 text-amber-800">还没有启用中的价目表。请管理员先保存并启用一份。</p>
+        <div className="rounded-2xl border border-zinc-200 bg-white px-6 pb-12 pt-4 text-center">
+          <QuotePriceBookArtwork className="mx-auto -mt-1 w-full max-w-3xl select-none" />
+          <p className="text-sm font-medium text-zinc-800">还没有启用中的价目表</p>
+          <p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-zinc-500">请管理员先保存并启用一份价目表；启用后销售查价、估算和报价都会以这份基线为准。</p>
+        </div>
       ) : (
         <>
           {!isAdmin && <p className="rounded-xl border border-zinc-200 bg-white px-4 py-3 text-xs leading-5 text-zinc-500">当前为只读视图。需要调整费率或红线，请联系管理员。</p>}

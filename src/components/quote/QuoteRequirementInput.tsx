@@ -442,7 +442,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 px-3 py-3">
               <div className="flex flex-wrap items-center gap-1">
                 <Button variant="ghost" size="sm" className="text-zinc-600" disabled={disabled || busy} onClick={() => fileInput.current?.click()}><Paperclip className="size-4" />上传文档或图片</Button>
-                <Button variant="ghost" size="sm" className="text-zinc-500" disabled={disabled || busy} onClick={() => { setRequirement("客户需要一个内部知识库问答系统，导入现有 Word/PDF 文档，支持引用来源和权限控制，接入企业微信，部署在客户服务器上，并给业务团队做一次操作培训。"); setError(""); }}>填入示例</Button>
+                <Button variant="ghost" size="sm" className="text-zinc-500" disabled={disabled || busy || requirementText(requirement, materials).trim().length > 0} title={requirementText(requirement, materials).trim().length > 0 ? "已有需求内容，清空后可使用示例" : undefined} onClick={() => { setRequirement("客户需要一个内部知识库问答系统，导入现有 Word/PDF 文档，支持引用来源和权限控制，接入企业微信，部署在客户服务器上，并给业务团队做一次操作培训。"); setError(""); }}>填入示例</Button>
               </div>
               <Button className="h-10 rounded-lg px-4 disabled:bg-zinc-100 disabled:text-zinc-500 disabled:opacity-100" disabled={disabled || busy || (!hasRecognitionError && ready === 0 && !requirementText(requirement, materials).trim())} onClick={() => void estimateText()}>
                 {busy ? <Loader2 className="size-4 animate-spin" /> : completed ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />}

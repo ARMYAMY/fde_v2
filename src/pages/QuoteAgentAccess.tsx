@@ -1,11 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { Check, Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
+import { Check, Copy, KeyRound, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
-import { quoteAgentConfig, quoteAgentEnvironment, type QuoteAgentClient, type QuoteAgentShell } from "@/lib/quoteAgentConfig";
+import { quoteAgentSetup, type QuoteAgentClient } from "@/lib/quoteAgentConfig";
 import { formatDateTime } from "@/lib/quote";
 
 const SKILL_MD = `---
@@ -34,29 +34,27 @@ type CodeBlockProps = {
   onCopy: () => void;
   /** 令牌尚未生成时的 Header 右侧提示。 */
   note?: ReactNode;
-  tone?: "dark" | "light";
 };
 
-/** 代码块：文件路径/用途与复制按钮内嵌在顶部 Header，不再让按钮飘在块外。 */
-function CodeBlock({ label, code, copied, onCopy, note, tone = "dark" }: CodeBlockProps) {
-  const dark = tone === "dark";
+/** 代码块：浅灰高定风格（红白灰主题），文件路径/用途与复制按钮内嵌在顶部 Header。 */
+function CodeBlock({ label, code, copied, onCopy, note }: CodeBlockProps) {
   return (
-    <div className={dark ? "overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900" : "overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50"}>
-      <div className={dark ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-zinc-800 bg-zinc-800/60 px-4 py-2" : "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-zinc-200 bg-zinc-100/70 px-4 py-2"}>
-        <span className={dark ? "w-full min-w-0 truncate font-mono text-[11px] text-zinc-400 sm:w-auto sm:flex-1" : "w-full min-w-0 truncate font-mono text-[11px] text-zinc-500 sm:w-auto sm:flex-1"}>{label}</span>
+    <div className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-zinc-200 bg-zinc-100/80 px-4 py-2 text-xs text-zinc-600">
+        <span className="w-full min-w-0 truncate font-mono text-[11px] text-zinc-500 sm:w-auto sm:flex-1">{label}</span>
         <div className="flex shrink-0 items-center gap-2">
           {note}
           <button
             type="button"
             onClick={onCopy}
             aria-label={`复制${label}`}
-            className={dark ? "inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-zinc-300 transition-colors hover:bg-zinc-700/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300" : "inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-zinc-500 transition-colors hover:bg-white hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"}
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 shadow-xs transition-colors hover:border-red-200 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
           >
             {copied ? <Check className="size-3" /> : <Copy className="size-3" />}{copied ? "已复制" : "复制"}
           </button>
         </div>
       </div>
-      <pre className={dark ? "whitespace-pre-wrap break-all p-4 font-mono text-xs leading-6 text-zinc-100" : "whitespace-pre-wrap break-words p-4 font-mono text-xs leading-6 text-zinc-800"}>
+      <pre className="whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed text-zinc-800">
         <code>{code}</code>
       </pre>
     </div>
@@ -93,19 +91,24 @@ export default function QuoteAgentAccess() {
   const revokeToken = trpc.quote.agentTokens.revoke.useMutation({
     onSuccess: async () => { await utils.quote.agentTokens.list.invalidate(); },
   });
+  const clearRevoked = trpc.quote.agentTokens.clearRevoked.useMutation({
+    onSuccess: async () => { setShowRevoked(false); await utils.quote.agentTokens.list.invalidate(); },
+  });
   const [newName, setNewName] = useState("Codex");
   const [client, setClient] = useState<QuoteAgentClient>("codex");
-  const [shell, setShell] = useState<QuoteAgentShell>("bash");
   const [issued, setIssued] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
+  const [showRevoked, setShowRevoked] = useState(false);
 
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const mcpUrl = `${origin}/api/mcp/rpc`;
-  const tokenForConfig = issued ?? "";
-  const config = quoteAgentConfig(client, origin, shell, tokenForConfig);
-  const environment = quoteAgentEnvironment(shell, tokenForConfig);
+  const config = quoteAgentSetup(client, origin, issued ?? "");
   const curlBaselines = `curl -s ${origin}/api/mcp/baselines \\\n  -H "Authorization: Bearer ${issued ?? "<你的访问令牌>"}"`;
   const tokenNote = issued ? undefined : <span className="text-[11px] text-zinc-400">请先在上方生成令牌以自动填充</span>;
+
+  // 主列表只保留生效中的令牌，已撤销历史默认折叠在底部。
+  const activeTokens = useMemo(() => (tokens.data ?? []).filter(token => !token.revokedAt), [tokens.data]);
+  const revokedTokens = useMemo(() => (tokens.data ?? []).filter(token => token.revokedAt), [tokens.data]);
 
   const restRows = useMemo(() => [
     { method: "GET", path: "/api/mcp/baselines", description: "角色单价、税率、红线与工作块（无内部成本）" },
@@ -126,6 +129,12 @@ export default function QuoteAgentAccess() {
     }
   }
 
+  function handleClearRevoked() {
+    const count = revokedTokens.length;
+    if (!window.confirm(`清空 ${count} 条已撤销记录？生效中的令牌不会被删除。`)) return;
+    clearRevoked.mutate();
+  }
+
   return (
     <div className="quote-theme mx-auto w-full max-w-4xl space-y-5 pb-6">
       <QuotePageHeader
@@ -133,7 +142,7 @@ export default function QuoteAgentAccess() {
         eyebrow="FDE · AGENT ACCESS"
         title="Agent 接入"
         description="让 FDE 自己的 Codex / Hermes / Claude Code 读取公司价目表，在本地分析客户材料、试算公开金额，再把结构化草稿推回公共报价系统。价目表与团队记忆由所有人共用。"
-        actions={<span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">🛡️ 仅限读取公开基线与创建草稿</span>}
+        actions={<span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 ring-1 ring-red-100"><ShieldCheck className="size-3.5" aria-hidden />仅限读取公开基线与创建草稿</span>}
       />
 
       <section className="rounded-2xl border border-zinc-200 bg-white">
@@ -164,47 +173,70 @@ export default function QuoteAgentAccess() {
 
         <div className="divide-y divide-zinc-100">
           {tokens.isLoading ? (
-            <div role="status" className="flex items-center gap-2 px-5 py-6 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在加载令牌…</div>
-          ) : (tokens.data?.length ?? 0) === 0 ? (
-            <p className="px-5 py-6 text-sm text-zinc-500">还没有令牌。生成一个后，就可以在自己的 Agent 中连接报价系统。</p>
-          ) : tokens.data?.map(token => (
+            <div role="status" className="flex items-center gap-2 px-5 py-4 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在加载令牌…</div>
+          ) : activeTokens.length === 0 ? (
+            <p className="px-5 py-3 text-[11px] text-zinc-400">当前没有生效中的令牌。生成一个后即可在自己的 Agent 中连接报价系统。</p>
+          ) : activeTokens.map(token => (
             <div key={token.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">
-                <p className="text-sm font-medium text-zinc-800">{token.name}{token.revokedAt && <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-normal text-zinc-500">已撤销</span>}</p>
-                <p className="mt-0.5 text-[11px] text-zinc-400"><span className="font-mono">{token.prefix}</span> · 创建 {formatDateTime(token.createdAt)} · {token.lastUsedAt ? `最近使用 ${formatDateTime(token.lastUsedAt)}` : "未使用"}</p>
+                <p className="text-sm font-medium text-zinc-800">{token.name}</p>
+                <p className="mt-0.5 text-[11px] text-zinc-400"><span className="font-mono">{token.prefix}</span> · 生效中 · 创建 {formatDateTime(token.createdAt)} · {token.lastUsedAt ? `最近使用 ${formatDateTime(token.lastUsedAt)}` : "未使用"}</p>
               </div>
-              {!token.revokedAt && (
-                <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={() => { if (window.confirm(`撤销令牌「${token.name}」？使用它的 Agent 会立即失效。`)) revokeToken.mutate({ id: token.id }); }}><Trash2 className="size-3.5" />撤销</Button>
-              )}
+              <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={() => { if (window.confirm(`撤销令牌「${token.name}」？使用它的 Agent 会立即失效。`)) revokeToken.mutate({ id: token.id }); }}><Trash2 className="size-3.5" />撤销</Button>
             </div>
           ))}
         </div>
+
+        {revokeToken.error && <p role="alert" className="border-t border-zinc-100 px-5 py-2 text-[11px] text-red-600">撤销失败：{revokeToken.error.message}</p>}
+
+        {revokedTokens.length > 0 && (
+          <div className="border-t border-zinc-100 px-5 py-2.5">
+            <button
+              type="button"
+              onClick={() => setShowRevoked(value => !value)}
+              aria-expanded={showRevoked}
+              className="text-[11px] text-zinc-400 transition-colors hover:text-zinc-600"
+            >查看已撤销的历史令牌 ({revokedTokens.length}) {showRevoked ? "▴" : "▾"}</button>
+
+            {showRevoked && (
+              <div className="mt-2 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-zinc-400">只删除下面这些已撤销记录，生效中的令牌不受影响。</p>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-zinc-500 hover:bg-red-50 hover:text-red-600" disabled={clearRevoked.isPending} onClick={handleClearRevoked}>
+                    {clearRevoked.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" aria-hidden />}一键清空已撤销记录
+                  </Button>
+                </div>
+                {clearRevoked.error && <p role="alert" className="text-[11px] text-red-600">清空失败：{clearRevoked.error.message}</p>}
+                <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-100 bg-zinc-50/60">
+                  {revokedTokens.map(token => (
+                    <div key={token.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <p className="min-w-0 text-[11px] text-zinc-500"><span className="font-medium text-zinc-600">{token.name}</span> · <span className="font-mono">{token.prefix}</span> · 撤销于 {formatDateTime(token.revokedAt ?? token.createdAt)}</p>
+                      <span className="rounded bg-zinc-200/70 px-1.5 py-0.5 text-[10px] text-zinc-500">已撤销</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="rounded-2xl border border-zinc-200 bg-white">
-        <div className="px-5 pb-3 pt-5">
+        <div className="px-5 pt-5">
           <h2 className="text-sm font-semibold text-zinc-900">2. 连接你的 Agent</h2>
           <p className="mt-0.5 text-xs leading-5 text-zinc-500">服务端地址：<code>{mcpUrl}</code>。使用 MCP Streamable HTTP 和个人访问令牌。</p>
         </div>
-        {/* 客户端切换固定在应用顶栏正下方（57px），不透明的白底让按钮不会被顶栏毛玻璃层覆盖。 */}
-        <div className="sticky top-[57px] z-20 border-y border-zinc-100 bg-white px-5 py-2.5">
+        {/* 切换按钮行紧跟副标题（mt-4），并固定在应用顶栏正下方（57px），不被顶栏毛玻璃覆盖。 */}
+        <div className="sticky top-[57px] z-20 mt-4 border-y border-zinc-100 bg-white px-5 py-2.5">
           <div className="flex flex-wrap gap-2" role="group" aria-label="选择 Agent 客户端">
             {([ ["codex", "Codex"], ["hermes", "Hermes"], ["claude", "Claude Code"], ["generic", "通用 MCP JSON"] ] as const).map(([value, label]) => <Button key={value} size="sm" variant={client === value ? "default" : "outline"} aria-pressed={client === value} onClick={() => setClient(value)}>{label}</Button>)}
           </div>
         </div>
 
-        <div className="space-y-3 px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-medium text-zinc-700">先设置本机环境变量</p>
-            <div className="flex flex-wrap gap-1">
-              {([ ["bash", "Bash / zsh"], ["powershell", "Windows PowerShell"] ] as const).map(([value, label]) => <Button key={value} size="sm" variant={shell === value ? "secondary" : "ghost"} aria-pressed={shell === value} onClick={() => setShell(value)}>{label}</Button>)}
-            </div>
-          </div>
-          <CodeBlock label={shell === "powershell" ? "环境变量 · Windows PowerShell" : "环境变量 · Bash / zsh"} code={environment} copied={copied === "environment"} onCopy={() => copy(environment, "environment")} note={tokenNote} />
-          <p className="text-[11px] leading-5 text-zinc-500">复制上方命令在终端执行，或写入 {shell === "powershell" ? "$PROFILE" : "~/.zshrc"} 永久生效。</p>
-
+        {/* 每个 Tab 只有一个完整代码块：环境变量与配置合并，右上角一次「复制」即拿到全部内容。 */}
+        <div className="px-5 pb-4 pt-4">
           <CodeBlock label={config.label} code={config.text} copied={copied === "config"} onCopy={() => copy(config.text, "config")} note={tokenNote} />
-          <p className="text-[11px] leading-5 text-zinc-500">{config.hint}</p>
+          <p className="mt-2 text-[11px] leading-5 text-zinc-500">{config.hint}</p>
         </div>
 
         <div className="border-t border-zinc-100 px-5 py-4">
@@ -221,7 +253,7 @@ export default function QuoteAgentAccess() {
       </section>
 
       <FoldCard title="3. 给 Agent 的 SKILL" subtitle="复制到 Codex / Hermes / Claude 的 skill 或直接贴进对话">
-        <CodeBlock label="SKILL.md" code={SKILL_MD} copied={copied === "skill"} onCopy={() => copy(SKILL_MD, "skill")} tone="light" />
+        <CodeBlock label="SKILL.md" code={SKILL_MD} copied={copied === "skill"} onCopy={() => copy(SKILL_MD, "skill")} />
       </FoldCard>
 
       <FoldCard title="4. 不用 MCP？直接调用 REST API" subtitle="脚本、Python 或自建 Agent 均可">

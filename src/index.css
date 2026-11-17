@@ -300,3 +300,70 @@
 @media print {
   .quote-flow { display: none !important; }
 }
+
+/* —— 合同模块动效（2026-11-17 颜值增补）——
+   原则与报价 v4 一致：轻量、一次性、reduced-motion 与打印全关。 */
+@keyframes contract-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes contract-dash {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes contract-glow {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+@keyframes contract-dot-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.14); }
+  50% { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .contract-rise { animation: contract-rise 220ms ease-out both; }
+  .contract-stagger > * { animation: contract-rise 260ms ease-out both; }
+  .contract-stagger > *:nth-child(2) { animation-delay: 40ms; }
+  .contract-stagger > *:nth-child(3) { animation-delay: 80ms; }
+  .contract-stagger > *:nth-child(4) { animation-delay: 120ms; }
+  .contract-stagger > *:nth-child(n+5) { animation-delay: 150ms; }
+  .contract-dash { animation: contract-dash 900ms ease-out both; }
+  .contract-glow { animation: contract-glow 2.4s ease-in-out infinite; }
+  .contract-dot-breathe { animation: contract-dot-breathe 2s ease-in-out infinite; }
+}
+@media print {
+  .contract-rise, .contract-stagger > *, .contract-dash, .contract-glow, .contract-dot-breathe {
+    animation: none !important;
+  }
+}
+
+/* —— 报价模块 SVG 插画动效（2026-11-17 颜值增补）——
+   仅用于插画/图标，不参与表单与金额交互；reduced-motion 与打印全关。 */
+@keyframes quote-art-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes quote-icon-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.12); }
+  50% { box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.07); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .quote-art-float { animation: quote-art-float 4s ease-in-out infinite; }
+  .quote-icon-glow { animation: quote-icon-glow 2.6s ease-in-out infinite; }
+}
+@media print {
+  .quote-art-float, .quote-icon-glow { animation: none !important; }
+}
+
+/* —— 报价模块交互动效（2026-11-17 增补）—— */
+@keyframes quote-sheet-enter {
+  from { opacity: 0; transform: translateY(10px) scale(0.995); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .quote-sheet-enter { animation: quote-sheet-enter 320ms ease-out both; }
+  .quote-row-hover { transition: background-color 150ms ease-out, box-shadow 150ms ease-out; }
+  .quote-row-hover:hover { box-shadow: 0 2px 10px rgba(24, 24, 27, 0.05); }
+}
+@media print {
+  .quote-sheet-enter, .quote-row-hover { animation: none !important; transition: none !important; }
+}

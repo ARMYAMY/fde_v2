@@ -292,9 +292,9 @@ export default function QuoteConfirmation() {
           {busy === "pdf" ? <Loader2 className="animate-spin" /> : <Download />}
           下载 PDF
         </Button>
-        <Button className="col-span-2 w-full sm:col-span-1 sm:w-auto" disabled={!canSend} onClick={() => setSendOpen(true)}>
+        <Button className="col-span-2 w-full sm:col-span-1 sm:w-auto" disabled={!canSend} title={canSend ? "通过邮件把确认单正文发给客户" : "邮件直发未启用（SMTP 未配置）"} onClick={() => setSendOpen(true)}>
           <Send />
-          发送给客户
+          发送给客户{!canSend && <span className="font-normal opacity-80">（SMTP 未配置）</span>}
         </Button>
       </div>
 

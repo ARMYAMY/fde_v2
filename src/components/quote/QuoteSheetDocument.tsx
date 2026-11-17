@@ -191,7 +191,7 @@ export function QuoteSheetDocument({
   return (
     <article
       className={cn(
-        "quote-doc quote-doc-v2 relative bg-white text-zinc-900",
+        "quote-doc quote-doc-v2 quote-sheet-enter relative bg-white text-zinc-900",
         paper && "mx-auto w-full max-w-[840px] px-9 py-8 shadow-[0_1px_2px_rgba(24,24,27,0.06),0_12px_40px_-16px_rgba(24,24,27,0.18)] sm:px-12 sm:py-10",
         className
       )}

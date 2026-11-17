@@ -416,14 +416,14 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
         {!hasItems && builder.canUndo && (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-5 py-3">
             <p className="text-sm text-zinc-500">明细已清空，可以撤销恢复。</p>
-            <Button variant="ghost" size="sm" onClick={builder.undo}><Undo2 className="size-4" />撤销</Button>
+            <Button variant="ghost" size="sm" onClick={builder.undo}><Undo2 className="size-4" />撤销上一步</Button>
           </div>
         )}
 
         {hasItems && (
           /* LANE-D:footer start */
           <div className="z-20 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-zinc-200 bg-white/95 px-4 py-2.5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.22)] backdrop-blur sm:px-5 lg:sticky lg:bottom-3">
-            <Button variant="ghost" size="sm" onClick={builder.undo} disabled={!builder.canUndo} title={builder.undoLabel || "暂无可撤销操作"}><Undo2 className="size-4" />撤销</Button>
+            <Button variant="ghost" size="sm" onClick={builder.undo} disabled={!builder.canUndo} title={builder.undoLabel ? `撤销上一步：${builder.undoLabel}` : "暂无可撤销操作"}><Undo2 className="size-4" />撤销上一步{builder.undoCount > 1 ? `（${builder.undoCount}）` : ""}</Button>
             <Button variant="outline" size="sm" onClick={() => setCopilotOpen(true)}><Sparkles className="size-3.5" />AI 对话改单</Button>
             {onSendToQuote && <Button className="h-10 rounded-lg bg-red-600 px-5 text-white hover:bg-red-700" onClick={() => estimateId ? onSendToQuote(items, discountPct, estimateId) : onSendToQuote(items, discountPct)} disabled={!prepared.config || !!pricing.error}>保存并预览报价单<ArrowRight className="size-4" /></Button>}
           </div>

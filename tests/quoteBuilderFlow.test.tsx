@@ -79,9 +79,10 @@ function getLabel<T extends Element = HTMLInputElement>(label: string): T {
   return found as T;
 }
 function button(text: string): HTMLButtonElement {
-  const found = Array.from(document.querySelectorAll("button")).find(candidate => candidate.textContent?.trim() === text);
-  if (!found) throw new Error(`Missing button: ${text}`);
-  return found;
+  // 按钮文案可带计数后缀（如「撤销上一步（3）」），按前缀匹配并要求唯一。
+  const found = Array.from(document.querySelectorAll("button")).filter(candidate => (candidate.textContent?.trim() ?? "").startsWith(text));
+  if (found.length !== 1) throw new Error(`Missing or ambiguous button: ${text} (matched ${found.length})`);
+  return found[0];
 }
 function tabButton(labelPrefix: string): HTMLButtonElement {
   const list = host.querySelector('[role="tablist"]');
@@ -335,8 +336,8 @@ describe("需求到可编辑报价的完整交互", () => {
     await click(getLabel("第 1 项更多设置"));
     await click(getLabel("删除第 1 项"));
     expect(host.querySelector('[aria-label="可编辑报价明细"]')).toBeNull();
-    expect(button("撤销").disabled).toBe(false);
-    await click(button("撤销"));
+    expect(button("撤销上一步").disabled).toBe(false);
+    await click(button("撤销上一步"));
     expect(getLabel<HTMLInputElement>("第 1 项人天").value).toBe("9");
     expect(getLabel<HTMLInputElement>("第 1 项交付说明").value).toBe("已经人工核对过的交付范围");
   });
@@ -350,7 +351,7 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(getLabel<HTMLInputElement>("第 1 项交付说明").value).toBe("包含接口设计与部署方案");
     await click(getLabel("删除第 1 项"));
     expect(host.querySelectorAll('[aria-label^="报价项 "]')).toHaveLength(1);
-    await click(button("撤销"));
+    await click(button("撤销上一步"));
     expect(host.querySelectorAll('[aria-label^="报价项 "]')).toHaveLength(2);
     expect(getLabel<HTMLInputElement>("第 1 项交付说明").value).toBe("包含接口设计与部署方案");
   });
@@ -360,7 +361,7 @@ describe("需求到可编辑报价的完整交互", () => {
     await render(<BuilderPanel roles={roles} priceBookId={7} priceBookHash="book-hash-7" initialItems={[item("manual", { name: "已有服务" })]} initialDiscount={90} onSendToQuote={onSave} />);
     await click(button("提供需求")); await startText();
     expect(host.querySelectorAll('[aria-label^="报价项 "]')).toHaveLength(3);
-    await click(button("撤销"));
+    await click(button("撤销上一步"));
     expect(host.querySelectorAll('[aria-label^="报价项 "]')).toHaveLength(1);
     await click(button("保存并预览报价单"));
     expect(onSave).toHaveBeenCalledWith([expect.objectContaining({ id: "manual", name: "已有服务" })], 90);
@@ -381,7 +382,7 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(host.querySelectorAll('[aria-label^="报价项 "]')).toHaveLength(4);
     expect(getLabel<HTMLInputElement>("第 1 项工作内容").value).toBe("原有手动服务");
     expect(getLabel<HTMLInputElement>("第 4 项工作内容").value).toBe("额外手动服务");
-    await click(button("撤销"));
+    await click(button("撤销上一步"));
     expect(getLabel<HTMLInputElement>("第 2 项人天").value).toBe("11");
     await click(button("保存并预览报价单"));
     expect(onSave.mock.calls[0][0].map((entry: BuilderItem) => entry.id)).toEqual(["manual", "ai-1", "ai-2", expect.any(String)]);

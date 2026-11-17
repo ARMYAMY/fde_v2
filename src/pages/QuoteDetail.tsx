@@ -80,6 +80,9 @@ export default function QuoteDetail() {
   const reviseRequestIds = useRef(new Map<string, string>());
   const duplicateRequestIds = useRef(new Map<string, string>());
   const duplicateInFlight = useRef(false);
+  const [contractPrompt, setContractPrompt] = useState<null | { checking: boolean; existing: Array<{ id: number; contractNo: string; statusLabel: string }> }>(null);
+  const [duplicatePrompt, setDuplicatePrompt] = useState(false);
+  const [actionsOverflowOpen, setActionsOverflowOpen] = useState(false);
   const exportInFlight = useRef(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState("");
@@ -288,6 +291,17 @@ export default function QuoteDetail() {
     }
   }
 
+  async function openContractPrompt() {
+    if (!revision || !quote || createContract.isPending) return;
+    setContractPrompt({ checking: true, existing: [] });
+    try {
+      const rows = await utils.client.quoteContract.list.query({ search: quote.quoteNo, limit: 10 });
+      setContractPrompt({ checking: false, existing: rows.items.filter(item => item.quoteId === id).map(item => ({ id: item.id, contractNo: item.contractNo, statusLabel: item.statusLabel })) });
+    } catch {
+      setContractPrompt({ checking: false, existing: [] });
+    }
+  }
+
   async function duplicateQuote() {
     if (!revision || duplicateInFlight.current) return;
     const payload = { quoteId: id };
@@ -387,7 +401,7 @@ export default function QuoteDetail() {
             FDE · QUOTATION RECORD
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.025em] text-zinc-900 sm:text-[30px]">{quote.title}</h1>
+            <h1 className="text-balance text-[22px] font-semibold leading-tight tracking-[-0.025em] text-zinc-900 sm:text-[30px]">{quote.title}</h1>
             <span
               className={`rounded-full px-2.5 py-1 text-xs ${
                 quoteStatusClass[quote.status as QuoteStatus] ?? "bg-zinc-100 text-zinc-600"
@@ -408,11 +422,11 @@ export default function QuoteDetail() {
             <span>负责人 {quote.ownerName || quote.ownerUsername || "-"}</span>
           </p>
           {quote.customerGroupId == null && (
-            <p className="mt-1.5 text-xs leading-5 text-zinc-400">该报价尚未关联系统客户主档；点击「基本信息」重选客户名即可自动关联。</p>
+            <p className="mt-1.5 text-xs leading-5 text-zinc-400">该报价还没关联到系统客户，点「基本信息」重选客户即可自动关联。</p>
           )}
         </div>
         {/* 顶部操作栏：单行紧凑布局（窄屏横向滚动而不是换行），主/次按钮样式统一，不再出现按钮掉行或没边框 */}
-        <div data-quote-actions className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 print:hidden lg:mx-0 lg:shrink-0 lg:flex-nowrap lg:overflow-visible lg:px-0 lg:pb-0">
+        <div data-quote-actions role="toolbar" aria-label="报价操作，可左右滑动查看更多" className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 print:hidden lg:mx-0 lg:shrink-0 lg:flex-nowrap lg:overflow-visible lg:px-0 lg:pb-0">
           <button type="button" onClick={openRevise} disabled={!revision || !canRevise || !activeBook || exportBusy || savingRevision} className={PRIMARY_ACTION_CLASS}>
             <PencilLine className="h-3.5 w-3.5" />
             修订报价
@@ -425,23 +439,35 @@ export default function QuoteDetail() {
             <FileSpreadsheet className="h-3.5 w-3.5" />
             导出 Excel
           </button>
-          <button type="button" onClick={() => navigate(`/quotes/${id}/confirmation`)} disabled={exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
-            <ClipboardList className="h-3.5 w-3.5" />
-            客户确认单
-          </button>
-          <button type="button" onClick={createContractDraft} disabled={createContract.isPending || !revision || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
+          <button type="button" onClick={() => void openContractPrompt()} disabled={createContract.isPending || !revision || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
             {createContract.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSignature className="h-3.5 w-3.5" />}
             生成合同初稿
           </button>
-          <button type="button" onClick={() => setMetaOpen(true)} disabled={!canRevise || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
-            <PencilLine className="h-3.5 w-3.5" />
-            基本信息
-          </button>
-          <button type="button" onClick={duplicateQuote} disabled={duplicate.isPending || !revision || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
-            {duplicate.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}
-            复制
-          </button>
+          {/* 低频操作收进「更多」：操作条保持 修订/打印/Excel/生成合同 + 更多 */}
+          <div className="relative shrink-0">
+            <button type="button" onClick={() => setActionsOverflowOpen(v => !v)} disabled={exportBusy || savingRevision} aria-expanded={actionsOverflowOpen} aria-haspopup="menu" className={SECONDARY_ACTION_CLASS}>
+              <ChevronDown className="h-3.5 w-3.5" />
+              更多
+            </button>
+            {actionsOverflowOpen && (
+              <>
+                <button type="button" aria-label="关闭更多操作" className="fixed inset-0 z-40 cursor-default" onClick={() => setActionsOverflowOpen(false)} />
+                <div role="menu" className="absolute right-0 top-[34px] z-50 w-44 overflow-hidden rounded-lg border border-zinc-200 bg-white py-1 shadow-[0_8px_28px_-12px_rgba(24,24,27,0.25)]">
+                  <button type="button" role="menuitem" onClick={() => { setActionsOverflowOpen(false); navigate(`/quotes/${id}/confirmation`); }} disabled={exportBusy || savingRevision} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50">
+                    <ClipboardList className="h-3.5 w-3.5" />客户确认单
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => { setActionsOverflowOpen(false); setMetaOpen(true); }} disabled={!canRevise || exportBusy || savingRevision} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50">
+                    <PencilLine className="h-3.5 w-3.5" />基本信息
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => { setActionsOverflowOpen(false); setDuplicatePrompt(true); }} disabled={duplicate.isPending || !revision || exportBusy || savingRevision} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50">
+                    {duplicate.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}复制为新报价
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
+          <p className="mt-1 text-[11px] text-zinc-400 lg:hidden">左右滑动查看全部操作</p>
       </div>
       {revision && revision.revisionNo !== latestRevisionNo && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 print:hidden">正在查看历史版本 v{revision.revisionNo}。导出使用此版本及其审批结果；修订会基于此历史内容创建新的主版本，并注明来源，仍须核对当前主版本 v{latestRevisionNo}。<button type="button" disabled={exportBusy || savingRevision} onClick={() => selectRevision(null)} className="ml-2 font-medium underline underline-offset-4 disabled:opacity-50">返回最新版本</button></p>}
       {locked && canEdit && <p className="text-xs text-zinc-500 print:hidden">报价已{quote.status === "accepted" ? "成交" : "归档"}，不能修订或修改基本信息与报价单格式；可复制为新报价。</p>}
@@ -872,6 +898,55 @@ export default function QuoteDetail() {
               {savingRevision && <Loader2 className="animate-spin" />}
               保存为 v{(reviseBasis?.expectedRevisionNo ?? latestRevisionNo) + 1}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={duplicatePrompt} onOpenChange={open => { if (!open) setDuplicatePrompt(false); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>复制这份报价？</DialogTitle>
+            <DialogDescription>
+              将基于报价 {quote?.quoteNo} 当前版本 v{revision?.revisionNo ?? 0} 复制一份新报价（状态为草稿），原报价保持不变；复制后会跳转到新报价。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDuplicatePrompt(false)}>取消</Button>
+            <Button onClick={() => { setDuplicatePrompt(false); void duplicateQuote(); }}>复制为新报价</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={contractPrompt !== null} onOpenChange={open => { if (!open) setContractPrompt(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>生成合同初稿</DialogTitle>
+            <DialogDescription>
+              将基于报价 {quote?.quoteNo} 当前版本 v{revision?.revisionNo ?? 0} 生成一份新的合同初稿，并跳转到合同页；不会改动报价本身。
+            </DialogDescription>
+          </DialogHeader>
+          {contractPrompt?.checking ? (
+            <p className="text-xs text-zinc-500">正在检查这份报价是否已有合同…</p>
+          ) : contractPrompt && contractPrompt.existing.length > 0 ? (
+            <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+              <p>这份报价已有 {contractPrompt.existing.length} 份合同初稿：</p>
+              <ul className="space-y-1">
+                {contractPrompt.existing.map(item => (
+                  <li key={item.id}>
+                    <button type="button" onClick={() => { setContractPrompt(null); navigate(`/contracts/${item.id}`); }} className="font-mono underline underline-offset-4 hover:text-amber-950">
+                      {item.contractNo}
+                    </button>
+                    <span className="ml-1">（{item.statusLabel}）</span>
+                  </li>
+                ))}
+              </ul>
+              <p>继续生成会再新建一份。</p>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setContractPrompt(null)}>取消</Button>
+            {contractPrompt && contractPrompt.existing.length > 0 && (
+              <Button variant="outline" onClick={() => { setContractPrompt(null); navigate(`/contracts/${contractPrompt.existing[0].id}`); }}>打开最新合同</Button>
+            )}
+            <Button onClick={() => { setContractPrompt(null); void createContractDraft(); }}>继续生成</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

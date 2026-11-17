@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { BookOpen, Bot, ChevronLeft, ChevronRight, FileText, Loader2, Plus, RotateCcw, Search, Settings2, Trash2 } from "lucide-react";
+import { BookOpen, Bot, ChevronLeft, ChevronRight, GraduationCap, Loader2, Plus, RotateCcw, Search, Server, Settings2, Trash2, X, type LucideIcon } from "lucide-react";
 import { canDeleteQuoteStatus, QUOTE_DELETED_FILTER, QUOTE_STATUS_LABELS, priceBookCatalogEntries, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
 import type { BuilderRole } from "@contracts/builder";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -15,6 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
+import { QuoteEmptyArtwork } from "@/components/quote/QuoteEmptyArtwork";
+import { QuoteSpotArtwork } from "@/components/quote/QuoteSpotArtwork";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
 import { QuoteSheetDocument } from "@/components/quote/QuoteSheetDocument";
 import { QuoteGuideBanner, QuoteGuideDialog } from "@/components/quote/QuoteGuide";
@@ -26,6 +28,13 @@ type QuoteRow = RouterOutputs["quote"]["list"]["items"][number];
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_PAGE_SIZE = 20;
 const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort"] as const;
+
+/** 模板卡左侧图标：与模板语义一一对应，统一用线性图标，不用 emoji。 */
+const TEMPLATE_ICONS: Record<QuoteTemplate["id"], LucideIcon> = {
+  "agent-software": Bot,
+  "ai-compute": Server,
+  "training-onsite": GraduationCap,
+};
 
 /** 统计条金额统一两位小数（空数据时即 ¥0.00），不复用列表里省略尾零的格式。 */
 function formatMoneyStat(cents: number): string {
@@ -266,15 +275,16 @@ export default function QuoteList() {
             title="报价"
             description="新建报价从客户需求开始；这里用于查找、预览和继续处理已经保存的报价单。"
             actions={<>
-              <button type="button" onClick={() => setGuideOpen(true)} className={SECONDARY_ACTION_CLASS}><BookOpen className="size-4" />使用指引</button>
-              <button type="button" onClick={() => navigate("/quotes/agent")} className={SECONDARY_ACTION_CLASS}><Bot className="size-4" />Agent 接入</button>
-              <button type="button" onClick={() => navigate("/quotes/price-book")} className={SECONDARY_ACTION_CLASS}>
+              {/* 手机上「新建报价」提到最前，避免换行掉到第二行；桌面保持原顺序（次级在左、主按钮在右）。 */}
+              <Button className="order-first sm:order-none" onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建报价</Button>
+              <button type="button" onClick={() => setGuideOpen(true)} className={`${SECONDARY_ACTION_CLASS} order-last sm:order-none`}><BookOpen className="size-4" />使用指引</button>
+              <button type="button" onClick={() => navigate("/quotes/agent")} className={`${SECONDARY_ACTION_CLASS} order-last sm:order-none`}><Bot className="size-4" />Agent 接入</button>
+              <button type="button" onClick={() => navigate("/quotes/price-book")} className={`${SECONDARY_ACTION_CLASS} order-last sm:order-none`}>
                 <Settings2 className="size-4" />价目表
                 <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-normal tabular-nums text-zinc-500">
                   {catalogs.isLoading ? "…" : `${catalogCategoryCount}大类`}
                 </span>
               </button>
-              <Button onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建报价</Button>
             </>}
           />
         </div>
@@ -287,7 +297,7 @@ export default function QuoteList() {
           <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
             <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">全部报价单</p>
             <p className="mt-1.5 text-lg font-semibold tabular-nums text-zinc-900">{summary ? summary.totalCount : "—"}</p>
-            <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">库内全部报价（不受筛选影响）</p>
+            <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">全部报价，不受筛选影响</p>
           </div>
           <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
             <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">草稿 / 测算中</p>
@@ -297,7 +307,7 @@ export default function QuoteList() {
           <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
             <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">触发红线待审批</p>
             <p className={`mt-1.5 text-lg font-semibold tabular-nums ${summary && summary.pendingApprovalCount > 0 ? "text-red-600" : "text-zinc-900"}`}>{summary ? summary.pendingApprovalCount : "—"}</p>
-            <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">{summary ? `当前版本毛利破线 ${summary.redlineCount} 单` : "毛利红线与审批联动"}</p>
+            <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">{summary ? `当前版本低于毛利红线 ${summary.redlineCount} 单` : "毛利红线与审批联动"}</p>
           </div>
           <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
             <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">累计报价总额（含税）</p>
@@ -311,7 +321,10 @@ export default function QuoteList() {
             <div className="grid min-w-[280px] flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem]">
               <div className="relative">
                 <Search className="absolute left-3 top-2.5 size-4 text-zinc-500" />
-                <Input value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索报价编号、客户或标题" placeholder="搜索报价编号、客户或标题" className="h-9 rounded-lg border-zinc-200 bg-white pl-9 text-sm" />
+                <Input value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索报价编号、客户或标题" placeholder="搜索报价编号、客户或标题" className="h-9 rounded-lg border-zinc-200 bg-white pl-9 pr-8 text-sm" />
+                {search && (
+                  <button type="button" aria-label="清空搜索" onClick={() => setSearch("")} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"><X className="size-3.5" /></button>
+                )}
               </div>
               <select aria-label="按报价状态筛选" value={urlStatus} onChange={event => changeStatusFilter(event.target.value as QuoteStatus | "deleted" | "all")} className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-700 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100">
                 <option value="all">全部状态</option>
@@ -340,31 +353,38 @@ export default function QuoteList() {
             <div role="alert" className="py-16 text-center text-sm leading-6 text-red-600">报价列表加载失败：{list.error.message}<div className="mt-4"><Button size="sm" variant="outline" onClick={() => void list.refetch()}>重试</Button></div></div>
           ) : (list.data?.items.length ?? 0) === 0 && activeFilters ? (
             <div className="py-12 text-center">
+              <QuoteSpotArtwork variant="search" className="quote-art-float mx-auto mb-1 w-36 select-none" />
               <p className="text-sm font-medium text-zinc-700">{deletedView ? "回收站是空的" : "没有匹配的报价"}</p>
               <p className="mt-1 text-sm text-zinc-500">{deletedView ? "删除的草稿报价会先放到这里，随时可以恢复。" : "试试更换搜索词或清除筛选。"}</p>
               <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>清除筛选</Button>
             </div>
           ) : (list.data?.items.length ?? 0) === 0 ? (
-            <div className="px-1 py-14 text-center">
-              <span className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-red-50 text-red-500"><FileText className="size-5" /></span>
-              <p className="text-sm font-medium text-zinc-800">还没有报价</p>
+            <div className="px-1 pb-14 pt-4 text-center">
+              <QuoteEmptyArtwork className="quote-art-float mx-auto -mt-2 w-full max-w-3xl select-none" />
+              <p className="-mt-2 text-sm font-medium text-zinc-800">还没有报价</p>
               <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-zinc-500">上传客户需求，AI 会帮你拆出工作量和报价，再逐项核对；也可以直接从下面的模板开始。</p>
               <Button className="mt-5" onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建第一份报价</Button>
               <div className="mx-auto mt-6 grid max-w-2xl grid-cols-1 gap-3 text-left md:grid-cols-3">
-                {QUOTE_TEMPLATES.map(template => (
-                  <button
-                    key={template.id}
-                    type="button"
-                    onClick={() => applyTemplate(template)}
-                    disabled={!templatesReady}
-                    className="relative cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50/40 p-3.5 transition-all hover:border-red-200 hover:bg-red-50/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <span className="absolute right-3 top-3.5 text-[11px] font-medium text-red-600">套用 →</span>
-                    <p className="pr-14 text-sm font-medium leading-5 text-zinc-900"><span aria-hidden className="mr-1.5">{template.emoji}</span>{template.title}</p>
-                    <p className="mt-1.5 text-[11px] leading-5 text-zinc-500">{template.description}</p>
-                    <p className="mt-2 text-[11px] leading-4 text-zinc-400">{template.footnote}</p>
-                  </button>
-                ))}
+                {QUOTE_TEMPLATES.map(template => {
+                  const TemplateIcon = TEMPLATE_ICONS[template.id];
+                  return (
+                    <button
+                      key={template.id}
+                      type="button"
+                      onClick={() => applyTemplate(template)}
+                      disabled={!templatesReady}
+                      className="cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50/40 p-3.5 text-left transition-all hover:border-red-200 hover:bg-red-50/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><TemplateIcon className="size-4" /></span>
+                        <span className="text-[11px] font-medium text-red-600">套用 →</span>
+                      </div>
+                      <p className="mt-2.5 text-sm font-medium leading-5 text-zinc-900">{template.title}</p>
+                      <p className="mt-1.5 text-[11px] leading-5 text-zinc-500">{template.description}</p>
+                      <p className="mt-2 text-[11px] leading-4 text-zinc-400">{template.footnote}</p>
+                    </button>
+                  );
+                })}
               </div>
               {templateError && <p role="alert" className="mx-auto mt-3 max-w-2xl rounded-lg bg-red-50 px-3 py-2 text-left text-[11px] leading-5 text-red-700">{templateError}</p>}
             </div>
@@ -376,7 +396,7 @@ export default function QuoteList() {
                     {deletedView ? (
                     <div className="block rounded-t-xl p-4">
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0"><p className="break-words font-medium text-zinc-900">{row.title}</p><p className="mt-1 break-words text-sm text-zinc-500">{row.customerName}</p></div>
+                        <div className="min-w-0"><p className="text-balance break-words font-medium text-zinc-900">{row.title}</p><p className="mt-1 break-words text-sm text-zinc-500">{row.customerName}</p></div>
                         <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-1 text-xs text-zinc-500">已删除</span>
                       </div>
                       <div className="mt-4 flex items-end justify-between gap-3 border-t border-zinc-100 pt-3">
@@ -385,9 +405,9 @@ export default function QuoteList() {
                       </div>
                     </div>
                     ) : (
-                    <Link to={`/quotes/${row.id}`} className="block rounded-t-xl p-4 transition hover:bg-zinc-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">
+                    <Link to={`/quotes/${row.id}`} className="quote-row-hover block rounded-t-xl p-4 transition hover:bg-zinc-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0"><p className="break-words font-medium text-zinc-900">{row.title}</p><p className="mt-1 break-words text-sm text-zinc-500">{row.customerName}</p></div>
+                        <div className="min-w-0"><p className="text-balance break-words font-medium text-zinc-900">{row.title}</p><p className="mt-1 break-words text-sm text-zinc-500">{row.customerName}</p></div>
                         <span className={`shrink-0 rounded-full px-2 py-1 text-xs ${quoteStatusClass[row.status as QuoteStatus] ?? "bg-zinc-100 text-zinc-600"}`}>{QUOTE_STATUS_LABELS[row.status as QuoteStatus] ?? row.status}</span>
                       </div>
                       <div className="mt-4 flex items-end justify-between gap-3 border-t border-zinc-100 pt-3">

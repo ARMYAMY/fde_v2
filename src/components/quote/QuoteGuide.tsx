@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { QuoteGuideArtwork } from "@/components/quote/QuoteGuideArtwork";
 import {
   Dialog,
   DialogContent,
@@ -50,10 +51,10 @@ export function QuoteGuideBanner({
   onDismiss: () => void;
 }) {
   return (
-    <Card className="border-[#dc2626]/20 bg-gradient-to-br from-white to-[#fff5f5]">
+    <Card className="quote-v3-rise border-[#dc2626]/20 bg-gradient-to-br from-white to-[#fff5f5]">
       <CardContent className="p-4 sm:p-5">
         <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#dc2626]/10">
+          <span className="quote-icon-glow mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#dc2626]/10">
             <Sparkles className="h-4 w-4 text-[#dc2626]" />
           </span>
           <div className="min-w-0 flex-1">
@@ -102,6 +103,10 @@ export function QuoteGuideDialog({
             AI 帮你拆工作和估算投入，价格按公司价目表计算；保存前请核对工作范围与人天。
           </DialogDescription>
         </DialogHeader>
+
+        <div className="overflow-hidden rounded-xl border border-zinc-100 bg-gradient-to-br from-zinc-50/70 via-white to-red-50/30">
+          <QuoteGuideArtwork className="mx-auto w-full max-w-xl" />
+        </div>
 
         <div className="space-y-4">
           {/* 3-step handbook */}

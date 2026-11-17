@@ -1,7 +1,9 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
+  AlertTriangle,
   ArrowLeft,
+  Check,
   ClipboardCopy,
   Download,
   FileSignature,
@@ -10,20 +12,28 @@ import {
   Save,
   Send,
 } from "lucide-react";
-import type { ContractContent } from "@contracts/quoteContract";
+import type { ContractContent, ContractStatus } from "@contracts/quoteContract";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { ContractHeaderArt } from "@/components/contract/ContractArtwork";
 import { getToken } from "@/hooks/useAuth";
+import { formatDateTime } from "@/lib/quote";
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
 
 const STATUS_CLASS: Record<string, string> = {
-  draft: "bg-zinc-100 text-zinc-600",
-  finalized: "bg-blue-50 text-blue-700",
-  signed: "bg-emerald-50 text-emerald-700",
-  void: "bg-red-50 text-red-600",
+  draft: "bg-zinc-100 text-zinc-600 ring-zinc-200",
+  finalized: "bg-blue-50 text-blue-700 ring-blue-200",
+  signed: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  void: "bg-red-50 text-red-600 ring-red-200",
+};
+const STATUS_DOT: Record<string, string> = {
+  draft: "bg-zinc-400",
+  finalized: "bg-blue-500",
+  signed: "bg-emerald-500",
+  void: "bg-red-500",
 };
 
 const CLAUSE_FIELDS: Array<{ key: keyof ContractContent["template"]; label: string }> = [
@@ -34,6 +44,28 @@ const CLAUSE_FIELDS: Array<{ key: keyof ContractContent["template"]; label: stri
   { key: "warranty", label: "质保与售后" },
   { key: "liability", label: "违约责任" },
   { key: "disputeResolution", label: "争议解决" },
+];
+
+const STATUS_STEPS: Array<{ key: ContractStatus; label: string }> = [
+  { key: "draft", label: "草稿" },
+  { key: "finalized", label: "已定稿" },
+  { key: "signed", label: "已签署" },
+];
+
+/** 条款目录：与正文 12 个 Section 的 index 一一对应。 */
+const TOC_ITEMS: Array<{ index: string; label: string }> = [
+  { index: "一", label: "双方" },
+  { index: "二", label: "背景" },
+  { index: "三", label: "范围" },
+  { index: "四", label: "价款" },
+  { index: "五", label: "交付验收" },
+  { index: "六", label: "付款" },
+  { index: "七", label: "知识产权" },
+  { index: "八", label: "保密" },
+  { index: "九", label: "质保" },
+  { index: "十", label: "违约" },
+  { index: "十一", label: "争议" },
+  { index: "十二", label: "签署" },
 ];
 
 async function copyText(text: string): Promise<boolean> {
@@ -99,6 +131,81 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** 合同正文区块：序号 + 标题 + 细分隔线；带 scroll-margin 供目录跳转，打印时保持层级。 */
+function Section({ index, title, hint, children }: { index: string; title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section id={`contract-section-${index}`} className="scroll-mt-24">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-zinc-100 pb-2">
+        <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-red-50 px-1 text-[10px] font-semibold text-red-600">{index}</span>
+        <h2 className="text-[13px] font-semibold tracking-[0.01em] text-zinc-900">{title}</h2>
+        {hint && <span className="ml-auto text-[10px] uppercase tracking-[0.14em] text-zinc-400">{hint}</span>}
+      </div>
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+/** 条款正文：按换行拆段，编号行做悬挂缩进，长文更好读。 */
+function ClauseBody({ text }: { text: string }) {
+  const paragraphs = text.split(/\n+/).map(line => line.trim()).filter(Boolean);
+  return (
+    <div className="space-y-1.5 text-[13px] leading-7 text-zinc-700">
+      {paragraphs.map((line, index) => (
+        // 仅编号条款做悬挂缩进；普通段落保持自然换行
+        <p key={index} className={/^\d+[.、)）]/.test(line) ? "pl-5 -indent-5" : undefined}>{line}</p>
+      ))}
+    </div>
+  );
+}
+
+/** 状态轨迹：草稿 → 已定稿 → 已签署；已作废单独红色提示，不进入轨迹。 */
+function StatusTrail({ status }: { status: ContractStatus }) {
+  if (status === "void") {
+    return (
+      <span className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs text-red-700">
+        <span aria-hidden className="size-1.5 rounded-full bg-red-500" />
+        合同已作废，正文锁定为只读
+      </span>
+    );
+  }
+  const currentIndex = status === "draft" ? 0 : status === "finalized" ? 1 : 2;
+  return (
+    <ol aria-label="合同状态进度" className="flex flex-wrap items-center gap-1.5">
+      {STATUS_STEPS.map((step, index) => {
+        const done = index < currentIndex || (status === "signed" && index === currentIndex);
+        const active = index === currentIndex && status !== "signed";
+        return (
+          <li key={step.key} className="flex items-center gap-1.5" aria-current={active ? "step" : undefined}>
+            {index > 0 && <span aria-hidden className={cn("h-px w-4", done ? "bg-zinc-300" : "bg-zinc-200")} />}
+            <span
+              className={cn(
+                "flex size-5 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums transition-colors",
+                done && (status === "signed" ? "bg-emerald-600 text-white" : "bg-zinc-900 text-white"),
+                active && "bg-red-600 text-white ring-4 ring-red-50",
+                !done && !active && "border border-dashed border-zinc-300 bg-white text-zinc-400",
+              )}
+            >
+              {done ? <Check className="size-3" aria-hidden /> : index + 1}
+            </span>
+            <span className={cn("text-xs", active ? "font-medium text-zinc-900" : done ? "text-zinc-600" : "text-zinc-400")}>
+              {step.label}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function StatusBadge({ status, label }: { status: string; label: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset", STATUS_CLASS[status] ?? "bg-zinc-100 text-zinc-600 ring-zinc-200")}>
+      <span aria-hidden className={cn("size-1.5 rounded-full", STATUS_DOT[status] ?? "bg-zinc-400")} />
+      {label}
+    </span>
+  );
+}
+
 export default function QuoteContract() {
   const { contractId } = useParams();
   const id = Number(contractId);
@@ -116,6 +223,7 @@ export default function QuoteContract() {
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState<"" | "word" | "pdf" | "copy" | "regenerate">("");
   const [manualCopy, setManualCopy] = useState<{ open: boolean; text: string }>({ open: false, text: "" });
+  const [confirmAction, setConfirmAction] = useState<null | "void" | "regenerate">(null);
 
   const doc = detail.data;
 
@@ -171,7 +279,7 @@ export default function QuoteContract() {
     }
   };
 
-  const setStatus = async (status: "draft" | "finalized" | "signed" | "void", note?: string) => {
+  const setStatus = async (status: ContractStatus, note?: string) => {
     setMessage(null);
     try {
       await changeStatus.mutateAsync({ contractId: id, status, note });
@@ -198,23 +306,49 @@ export default function QuoteContract() {
     }
   };
 
+  const runConfirmed = async () => {
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (action === "void") await setStatus("void", "作废");
+    if (action === "regenerate") await regen();
+  };
+
   if (detail.isError) {
     return (
-      <div className="mx-auto max-w-4xl space-y-4 p-6">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)} className="text-zinc-500 hover:text-zinc-900">
-          <ArrowLeft /> 返回
-        </Button>
-        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {(detail.error as unknown as Error)?.message || "合同加载失败"}
-        </p>
+      <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
+        <button
+          type="button"
+          onClick={() => navigate("/contracts")}
+          className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs text-zinc-500 transition-colors hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden /> 返回合同列表
+        </button>
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <p className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="size-4" aria-hidden /> 合同加载失败
+          </p>
+          <p className="mt-1 text-[13px]">{(detail.error as unknown as Error)?.message || "请稍后重试"}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => navigate("/quotes")}>打开报价列表</Button>
+            <Button size="sm" variant="ghost" onClick={() => void detail.refetch()}>重试</Button>
+          </div>
+        </div>
       </div>
     );
   }
 
   if (!doc) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-zinc-500">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 合同加载中…
+      <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6" aria-busy="true">
+        <div className="h-3 w-24 rounded bg-zinc-100" />
+        <div className="space-y-2">
+          <div className="h-7 w-2/3 rounded bg-zinc-100" />
+          <div className="h-3 w-1/2 rounded bg-zinc-100" />
+        </div>
+        <div className="h-72 rounded-xl border border-zinc-200 bg-white" />
+        <p role="status" className="flex items-center gap-2 text-xs text-zinc-500">
+          <Loader2 className="size-3.5 animate-spin" aria-hidden /> 合同加载中…
+        </p>
       </div>
     );
   }
@@ -223,46 +357,93 @@ export default function QuoteContract() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
-      {/* 头部：标题 + 状态 + 动作 */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      {/* 返回 + 页头 + 动作 */}
+      <button
+        type="button"
+        onClick={() => navigate("/contracts")}
+        className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs text-zinc-500 transition-colors hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 print:hidden"
+      >
+        <ArrowLeft className="size-3.5" aria-hidden /> 返回合同列表
+      </button>
+
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
+          <span aria-hidden className="mb-3 block h-[2px] w-8 rounded-full bg-red-600" />
           <p className="flex items-center gap-2.5 text-[10px] font-medium uppercase tracking-[0.2em] text-zinc-500">
-            <FileSignature className="h-4 w-4" aria-hidden />
+            <FileSignature className="size-4" aria-hidden />
             CONTRACT DRAFT
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2.5">
             <h1 className="text-[24px] font-semibold leading-tight tracking-[-0.02em] text-zinc-900 sm:text-[28px]">
-              技术开发与服务合同（初稿）
+              技术开发与服务合同
             </h1>
-            <span className={cn("rounded-full px-2.5 py-1 text-xs", STATUS_CLASS[doc.status] ?? "bg-zinc-100 text-zinc-600")}>
-              {doc.statusLabel}
-            </span>
+            <StatusBadge status={doc.status} label={doc.statusLabel} />
           </div>
-          <p className="mt-2 text-sm text-zinc-500">
-            <span className="font-mono text-xs text-zinc-500">{doc.contractNo}</span>
-            <span aria-hidden className="mx-2 text-zinc-300">·</span>依据报价 <button type="button" className="font-mono text-xs underline underline-offset-4 hover:text-zinc-700" onClick={() => navigate(`/quotes/${doc.quoteId}`)}>{doc.quoteNo}</button>（v{doc.revisionNo}）
-            <span aria-hidden className="mx-2 text-zinc-300">·</span>{doc.customerName}
-          </p>
+          {/* 元信息：桌面全量一行；手机只留 3 项（合同号 / 报价号 / 客户），其余收进 title */}
+          <div
+            className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500"
+            title={`负责人 ${doc.ownerName}\n出具日期 ${doc.issuedOn}\n最后更新 ${formatDateTime(doc.updatedAt)}`}
+          >
+            <span className="font-mono tabular-nums text-zinc-500">{doc.contractNo}</span>
+            <span aria-hidden className="text-zinc-300 hidden sm:inline">·</span>
+            <span className="hidden sm:inline">
+              依据报价{" "}
+              <button
+                type="button"
+                onClick={() => navigate(`/quotes/${doc.quoteId}`)}
+                className="font-mono underline underline-offset-4 transition-colors hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+              >
+                {doc.quoteNo}
+              </button>
+              （v{doc.revisionNo}）
+            </span>
+            <span className="sm:hidden">
+              报价{" "}
+              <button
+                type="button"
+                onClick={() => navigate(`/quotes/${doc.quoteId}`)}
+                className="font-mono underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+              >
+                {doc.quoteNo}
+              </button>
+            </span>
+            <span aria-hidden className="text-zinc-300">·</span>
+            <span>{doc.customerName}</span>
+            <span aria-hidden className="text-zinc-300 hidden lg:inline">·</span>
+            <span className="hidden lg:inline">负责人 {doc.ownerName}</span>
+            <span aria-hidden className="text-zinc-300 hidden lg:inline">·</span>
+            <span className="hidden lg:inline tabular-nums">出具 {doc.issuedOn}</span>
+            <span aria-hidden className="text-zinc-300 hidden lg:inline">·</span>
+            <span className="hidden lg:inline tabular-nums">更新 {formatDateTime(doc.updatedAt)}</span>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={copy} disabled={busy !== ""}>
-            {busy === "copy" ? <Loader2 className="animate-spin" /> : <ClipboardCopy />}
-            复制纯文本
-          </Button>
-          <Button variant="outline" onClick={() => download("docx")} disabled={busy !== ""}>
-            {busy === "word" ? <Loader2 className="animate-spin" /> : <Download />}
-            导出 Word
-          </Button>
-          <Button variant="outline" onClick={() => download("pdf")} disabled={busy !== ""}>
-            {busy === "pdf" ? <Loader2 className="animate-spin" /> : <Download />}
-            导出 PDF
-          </Button>
-          <Button variant="ghost" size="sm" onClick={regen} disabled={busy !== ""} className="text-zinc-500 hover:text-zinc-900">
-            {busy === "regenerate" ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+        <div className="flex flex-col items-end gap-2 print:hidden lg:items-end">
+          {/* 主操作一行：导出 Word 为主按钮 */}
+          <div className="flex items-center gap-2">
+            <Button onClick={() => download("docx")} disabled={busy !== ""}>
+              {busy === "word" ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
+              导出 Word
+            </Button>
+            <Button variant="outline" onClick={() => download("pdf")} disabled={busy !== ""}>
+              {busy === "pdf" ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
+              导出 PDF
+            </Button>
+            <Button variant="outline" onClick={copy} disabled={busy !== ""}>
+              {busy === "copy" ? <Loader2 className="animate-spin" aria-hidden /> : <ClipboardCopy aria-hidden />}
+              复制正文
+            </Button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setConfirmAction("regenerate")}
+            disabled={busy !== ""}
+            className="inline-flex items-center gap-1.5 text-xs text-zinc-500 transition-colors hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:opacity-50"
+          >
+            {busy === "regenerate" ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RotateCcw className="size-3.5" aria-hidden />}
             从报价重新生成
-          </Button>
+          </button>
         </div>
-      </div>
+      </header>
 
       {message && (
         <p role={message.tone === "ok" ? "status" : "alert"} className={cn(
@@ -273,54 +454,84 @@ export default function QuoteContract() {
         </p>
       )}
 
-      {/* 状态操作条 */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2 print:hidden">
-        {doc.status === "draft" && (
-          <Button size="sm" variant="outline" onClick={() => setStatus("finalized")} disabled={changeStatus.isPending}>
-            <Send /> 定稿
-          </Button>
-        )}
-        {doc.status === "finalized" && (
-          <>
-            <Button size="sm" variant="outline" onClick={() => setStatus("signed")} disabled={changeStatus.isPending}>
-              <FileSignature /> 标记已签署
+      {/* 状态轨迹 + 状态操作 */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(24,24,27,0.04)] print:hidden">
+        <div className="relative flex flex-wrap items-center gap-3">
+          {/* 页头氛围插画：合同纸 + 印章，lg 起展示 */}
+          <ContractHeaderArt className="absolute right-full top-1/2 mr-4 hidden w-[104px] -translate-y-1/2 xl:block" />
+          <StatusTrail status={doc.status} />
+          <StatusTrail status={doc.status} />
+          {doc.statusNote && <span className="text-xs text-zinc-500">备注：{doc.statusNote}</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {doc.status === "draft" && (
+            <Button size="sm" onClick={() => setStatus("finalized")} disabled={changeStatus.isPending}>
+              <Send aria-hidden /> 定稿
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setStatus("draft")} disabled={changeStatus.isPending} className="text-zinc-500">
-              退回草稿
+          )}
+          {doc.status === "finalized" && (
+            <>
+              <Button size="sm" onClick={() => setStatus("signed")} disabled={changeStatus.isPending}>
+                <FileSignature aria-hidden /> 标记已签署
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setStatus("draft")} disabled={changeStatus.isPending} className="text-zinc-500">
+                退回草稿
+              </Button>
+            </>
+          )}
+          {doc.status !== "void" && doc.status !== "signed" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setConfirmAction("void")}
+              disabled={changeStatus.isPending}
+              className="text-red-600 hover:text-red-700"
+            >
+              作废
             </Button>
-          </>
-        )}
-        {doc.status !== "void" && doc.status !== "signed" && (
-          <Button size="sm" variant="ghost" onClick={() => setStatus("void", "作废")} disabled={changeStatus.isPending} className="text-red-600 hover:text-red-700">
-            作废
-          </Button>
-        )}
-        {doc.statusNote && <span className="text-xs text-zinc-500">备注：{doc.statusNote}</span>}
-        {!doc.editable && <span className="text-xs text-zinc-500">合同已{doc.statusLabel}，正文只读</span>}
-      </div>
+          )}
+          {doc.status === "signed" && <span className="text-xs text-zinc-500">已签署，正文只读</span>}
+        </div>
+      </section>
 
-      {/* 合同正文预览/编辑 */}
-      <Card className="overflow-hidden border-zinc-200">
-        <CardContent className="space-y-5 p-5 sm:p-6">
-          {/* 双方信息（只读） */}
-          <section>
-            <h2 className="text-[13px] font-semibold text-zinc-900">一、甲乙双方信息</h2>
-            <div className="mt-2 grid gap-x-8 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <InfoRow label="甲方（客户）" value={doc.customer.name} />
-                <InfoRow label="甲方联系人" value={[doc.customer.contactName, doc.customer.contactPhone, doc.customer.contactEmail].filter(Boolean).join(" · ") || "以签署页为准"} />
+      {/* 合同正文（纸张观感） */}
+      <Card className="contract-rise overflow-hidden border-zinc-200 bg-white shadow-[0_2px_8px_rgba(24,24,27,0.05)] print:border-0 print:shadow-none">
+        <CardContent className="mx-auto w-full max-w-[880px] space-y-7 px-5 py-7 sm:px-10 sm:py-9">
+          {/* 条款目录：12 节快捷跳转（可横向滚动），打印隐藏 */}
+          <nav aria-label="合同章节目录" className="scrollbar-none -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 print:hidden">
+            {TOC_ITEMS.map(item => (
+              <button
+                key={item.index}
+                type="button"
+                onClick={() => document.getElementById(`contract-section-${item.index}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                className="shrink-0 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+              >
+                <span className="tabular-nums text-red-500">{item.index}</span>
+                <span className="ml-1">{item.label}</span>
+              </button>
+            ))}
+          </nav>
+
+          <Section index="一" title="甲乙双方信息">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50/50 px-4 py-3">
+                <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-400">甲方 / PARTY A</p>
+                <p className="mt-1.5 text-[13px] font-medium text-zinc-900">{doc.customer.name}</p>
+                <p className="mt-1 text-[11.5px] leading-5 text-zinc-500">
+                  联系人 {[doc.customer.contactName, doc.customer.contactPhone, doc.customer.contactEmail].filter(Boolean).join(" · ") || "以签署页为准"}
+                </p>
               </div>
-              <div className="space-y-1.5">
-                <InfoRow label="乙方（服务提供方）" value={doc.vendor.name} />
-                <InfoRow label="项目名称" value={doc.title} />
-                <InfoRow label="我方负责人" value={doc.ownerName} />
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50/50 px-4 py-3">
+                <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-400">乙方 / PARTY B</p>
+                <p className="mt-1.5 text-[13px] font-medium text-zinc-900">{doc.vendor.name}</p>
+                <p className="mt-1 line-clamp-2 text-[11.5px] leading-5 text-zinc-500">
+                  项目 {doc.title} · 负责人 {doc.ownerName}
+                </p>
               </div>
             </div>
-          </section>
+          </Section>
 
-          {/* 项目背景（可编辑） */}
-          <section>
-            <h2 className="text-[13px] font-semibold text-zinc-900">二、项目背景</h2>
+          <Section index="二" title="项目背景">
             {doc.editable ? (
               <Textarea
                 value={content?.background ?? ""}
@@ -328,68 +539,79 @@ export default function QuoteContract() {
                   setDraftContent(prev => (prev ? { ...prev, background: event.target.value } : prev));
                   setDirty(true);
                 }}
-                className="mt-2 min-h-[80px] text-[13px] leading-6"
+                className="mt-0 min-h-[96px] border-zinc-200 bg-white text-[13px] leading-7"
                 aria-label="项目背景"
                 maxLength={2000}
               />
             ) : (
-              <p className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-zinc-700">{doc.content.background}</p>
+              <ClauseBody text={doc.content.background} />
             )}
-          </section>
+          </Section>
 
-          {/* 明细（只读，派生） */}
-          <section>
-            <h2 className="text-[13px] font-semibold text-zinc-900">三、服务 / 货物范围（按报价明细展开）</h2>
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full table-fixed border-collapse text-[12.5px]">
+          <Section index="三" title="服务 / 货物范围" hint="按报价明细展开">
+            {/* 桌面表格 */}
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full border-collapse text-[12.5px]">
                 <thead>
                   <tr className="border-b-[1.5px] border-zinc-300 bg-zinc-50 text-left text-[10px] font-medium tracking-[0.12em] text-zinc-500">
-                    <th className="w-10 py-2 pl-1 font-medium">No.</th>
+                    <th className="w-10 py-2 pl-2 font-medium">NO.</th>
                     <th className="py-2 font-medium">交付内容</th>
-                    <th className="w-32 py-2 font-medium">数量 / 工作量</th>
-                    <th className="w-28 py-2 pr-1 text-right font-medium">金额</th>
+                    <th className="w-36 py-2 font-medium">数量 / 工作量</th>
+                    <th className="w-32 py-2 pr-2 text-right font-medium">金额</th>
                   </tr>
                 </thead>
                 <tbody>
                   {doc.lines.map((line, index) => (
                     <tr key={line.key} className="border-b border-zinc-200 align-top">
-                      <td className="py-2.5 pl-1 text-[11px] tabular-nums text-zinc-400">{String(index + 1).padStart(2, "0")}</td>
+                      <td className="py-2.5 pl-2 text-[11px] tabular-nums text-zinc-400">{String(index + 1).padStart(2, "0")}</td>
                       <td className="break-words py-2.5 pr-4 font-medium leading-5 text-zinc-900">{line.label}</td>
                       <td className="py-2.5 text-[11.5px] leading-5 text-zinc-600">{line.workload}</td>
-                      <td className="py-2.5 pr-1 text-right font-medium tabular-nums leading-5 text-zinc-900">{line.amountText}</td>
+                      <td className="py-2.5 pr-2 text-right font-mono font-medium tabular-nums leading-5 text-zinc-900">{line.amountText}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </section>
+            {/* 手机：卡片列表，避免固定表格把中文压成逐字竖排 */}
+            <ul className="space-y-2 sm:hidden">
+              {doc.lines.map((line, index) => (
+                <li key={line.key} className="rounded-lg border border-zinc-200 px-3.5 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-[10px] tabular-nums text-zinc-400">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="min-w-0 flex-1 font-medium leading-5 text-zinc-900">{line.label}</span>
+                    <span className="shrink-0 font-mono text-[12.5px] font-medium tabular-nums text-zinc-900">{line.amountText}</span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-5 text-zinc-500">{line.workload}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2.5 text-[11px] leading-5 text-zinc-500">交付范围：{doc.deliveryText}</p>
+          </Section>
 
-          {/* 价款（只读，派生） */}
-          <section>
-            <h2 className="text-[13px] font-semibold text-zinc-900">四、合同价款</h2>
-            <div className="mt-2 rounded-lg border border-zinc-200 px-4 py-3">
-              <div className="grid gap-x-8 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <InfoRow label="计价口径" value={doc.priceModeLabel} />
-                  <InfoRow label="未税小计" value={doc.amounts.subtotalText} />
-                  <InfoRow label="折扣" value={doc.amounts.discountText} />
-                </div>
-                <div className="space-y-1.5">
-                  <InfoRow label="增值税" value={doc.amounts.taxText} />
-                  <InfoRow label="价税合计" value={doc.amounts.totalText} />
-                  <InfoRow label="价税合计（大写）" value={doc.amounts.totalChinese || "-"} />
-                </div>
+          <Section index="四" title="合同价款">
+            <div className="grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50/50 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+              <div className="space-y-1">
+                <InfoRow label="计价口径" value={doc.priceModeLabel} />
+                <InfoRow label="未税小计" value={doc.amounts.subtotalText} />
+                <InfoRow label="增值税" value={doc.amounts.taxText} />
+                <InfoRow label="折扣" value={doc.amounts.discountText} />
               </div>
-              <p className="mt-2 border-t border-zinc-100 pt-2 text-[11px] leading-5 text-zinc-500">
-                金额以报价系统对应版本计算，合同本身不改变任何金额；最终以双方签署文本为准。报价有效期：{doc.validUntil ?? "以报价单约定为准"}。
-              </p>
+              <div className="contract-rise border-t border-zinc-200 pt-3 text-right sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
+                <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-500">价税合计 / TOTAL</p>
+                <p className="mt-1.5 font-mono text-[28px] font-semibold leading-none tabular-nums text-[#d00018]">
+                  {doc.amounts.totalText}
+                </p>
+                <p className="mt-2 text-[11px] text-zinc-500">大写：{doc.amounts.totalChinese || "以签署文本为准"}</p>
+              </div>
             </div>
-          </section>
+            <p className="mt-2.5 text-[11px] leading-5 text-zinc-500">
+              金额以报价系统对应版本计算，合同本身不改变任何金额；最终以双方签署文本为准。报价有效期：{doc.validUntil ?? "以报价单约定为准"}。
+            </p>
+          </Section>
 
           {/* 法务条款（可编辑） */}
           {CLAUSE_FIELDS.map((field, index) => (
-            <section key={field.key}>
-              <h2 className="text-[13px] font-semibold text-zinc-900">{["五", "六", "七", "八", "九", "十", "十一"][index]}、{field.label}</h2>
+            <Section key={field.key} index={["五", "六", "七", "八", "九", "十", "十一"][index]} title={field.label}>
               {doc.editable ? (
                 <Textarea
                   value={content?.template[field.key] ?? ""}
@@ -397,41 +619,48 @@ export default function QuoteContract() {
                     setDraftContent(prev => (prev ? { ...prev, template: { ...prev.template, [field.key]: event.target.value } } : prev));
                     setDirty(true);
                   }}
-                  className="mt-2 min-h-[120px] text-[13px] leading-6"
+                  className="min-h-[132px] border-zinc-200 bg-white text-[13px] leading-7"
                   aria-label={field.label}
                   maxLength={4000}
                 />
               ) : (
-                <p className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-zinc-700">{doc.content.template[field.key]}</p>
+                <ClauseBody text={doc.content.template[field.key]} />
               )}
-            </section>
+            </Section>
           ))}
 
-          {/* 签署区（只读） */}
-          <section>
-            <h2 className="text-[13px] font-semibold text-zinc-900">十二、签署页</h2>
-            <div className="mt-2 grid gap-4 sm:grid-cols-2">
+          <Section index="十二" title="签署页">
+            <div className="grid gap-4 sm:grid-cols-2">
               {[
                 { title: "甲方（盖章）", name: doc.customer.name },
                 { title: "乙方（盖章）", name: doc.vendor.name },
               ].map(party => (
-                <div key={party.title} className="rounded-lg border border-zinc-200 bg-zinc-50/60 px-4 py-3 text-[12.5px] leading-7 text-zinc-700">
+                <div key={party.title} className="rounded-lg border border-zinc-200 bg-zinc-50/50 px-4 py-3.5 text-[12.5px] leading-7 text-zinc-700">
                   <p className="font-medium text-zinc-900">{party.title}</p>
                   <p className="mt-2">单位名称：{party.name}</p>
-                  <p>授权代表（签字）：</p>
-                  <p>日期：\u3000\u3000年\u3000\u3000月\u3000\u3000日</p>
+                  <p className="mt-4 flex items-center">
+                    授权代表（签字）：
+                    <span aria-hidden className="ml-1 inline-block h-4 w-32 border-b border-dashed border-zinc-300" />
+                  </p>
+                  <p className="mt-1.5 flex flex-wrap items-center">
+                    日期：
+                    <span aria-hidden className="mx-1 inline-block h-4 w-14 border-b border-dashed border-zinc-300" />年
+                    <span aria-hidden className="mx-1 inline-block h-4 w-8 border-b border-dashed border-zinc-300" />月
+                    <span aria-hidden className="mx-1 inline-block h-4 w-8 border-b border-dashed border-zinc-300" />日
+                  </p>
                 </div>
               ))}
             </div>
-          </section>
+          </Section>
         </CardContent>
       </Card>
 
       {/* 保存条 */}
       {doc.editable && (
-        <div className="sticky bottom-0 z-10 flex items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white/95 px-4 py-2.5 backdrop-blur print:hidden">
-          <span className={cn("text-xs", dirty ? "text-amber-700" : "text-zinc-500")}>
-            {dirty ? "正文有未保存修改" : "正文与保存版本一致"}
+        <div className="sticky bottom-0 z-10 flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white/95 px-4 py-2.5 shadow-[0_-4px_12px_rgba(24,24,27,0.06)] backdrop-blur print:hidden">
+          <span className={cn("flex items-center gap-1.5 text-xs", dirty ? "text-amber-700" : "text-zinc-500")}>
+            <span aria-hidden className={cn("size-1.5 rounded-full", dirty ? "bg-amber-500" : "bg-emerald-500")} />
+            {dirty ? "有未保存的修改" : "正文与保存版本一致"}
           </span>
           <div className="flex items-center gap-2">
             {dirty && (
@@ -447,7 +676,7 @@ export default function QuoteContract() {
               </Button>
             )}
             <Button size="sm" onClick={save} disabled={!editing || saveDraft.isPending}>
-              {saveDraft.isPending ? <Loader2 className="animate-spin" /> : <Save />}
+              {saveDraft.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Save aria-hidden />}
               保存正文
             </Button>
           </div>
@@ -461,6 +690,25 @@ export default function QuoteContract() {
             <DialogDescription>浏览器拒绝了剪贴板访问，请在下方文本框中手动复制。</DialogDescription>
           </DialogHeader>
           <Textarea readOnly value={manualCopy.text} className="min-h-[240px] font-mono text-xs" onFocus={event => event.currentTarget.select()} />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={confirmAction !== null} onOpenChange={open => { if (!open) setConfirmAction(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{confirmAction === "void" ? "确认作废这份合同？" : "从报价重新生成新版本？"}</DialogTitle>
+            <DialogDescription>
+              {confirmAction === "void"
+                ? "作废后合同正文锁定为只读，且无法恢复为草稿或定稿；历史记录仍会保留。"
+                : "将基于当前报价的最新内容生成一份新的合同初稿，现有合同保留不变。"}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setConfirmAction(null)}>取消</Button>
+            <Button variant={confirmAction === "void" ? "destructive" : "default"} onClick={() => void runConfirmed()}>
+              {confirmAction === "void" ? "确认作废" : "生成新版本"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
