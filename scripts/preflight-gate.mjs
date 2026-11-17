@@ -17,10 +17,13 @@ import path from "node:path";
 
 const args = process.argv.slice(2);
 const flags = new Map();
-for (const arg of args) {
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
   if (!arg.startsWith("--")) continue;
-  const [key, value] = arg.slice(2).split("=");
-  flags.set(key, value ?? true);
+  const [key, inline] = arg.slice(2).split("=");
+  if (inline !== undefined) flags.set(key, inline);
+  else if (i + 1 < args.length && !args[i + 1].startsWith("--")) { flags.set(key, args[i + 1]); i += 1; }
+  else flags.set(key, true);
 }
 
 function sh(cmd, opts = {}) {
@@ -44,6 +47,13 @@ function hashFile(file) {
   return createHash("sha256").update(fs.readFileSync(abs)).digest("hex");
 }
 
+/** 运行期噪声：数据库 WAL/SHM、日志、构建产物与门禁自身报告，不参与 scope 判定。 */
+const RUNTIME_NOISE = [/[.](db-(wal|shm|journal))$/i, /(^|[/])quality-gate[/]/, /(^|[/])ui-smoke[/]/, /[.]log$/i, /(^|[/])dist[/]/];
+
+function isRuntimeNoise(file) {
+  return RUNTIME_NOISE.some(pattern => pattern.test(file));
+}
+
 function dirtyEntries() {
   const out = sh("git status --porcelain=v1 -uall", { cwd: repo });
   const entries = [];
@@ -51,7 +61,8 @@ function dirtyEntries() {
     if (!line.trim()) continue;
     const raw = line.slice(3).trim();
     const file = raw.includes(" -> ") ? raw.split(" -> ").pop().trim() : raw;
-    entries.push(file.replace(/\\/g, "/"));
+    const normalized = file.split("\\").join("/");
+    if (!isRuntimeNoise(normalized)) entries.push(normalized);
   }
   return entries;
 }
@@ -68,8 +79,12 @@ if (flags.get("init")) {
     process.exit(2);
   }
   const data = { ...snapshot(), scope };
+  if (fs.existsSync(baselinePath)) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    fs.copyFileSync(baselinePath, path.join(runDir, `baseline-${stamp}.json`));
+  }
   fs.writeFileSync(baselinePath, JSON.stringify(data, null, 2));
-  console.log(`基线已写入 ${baselinePath}（已冻结 ${Object.keys(data.files).length} 个在途文件）`);
+  console.log(`基线已写入 ${baselinePath}（已冻结 ${Object.keys(data.files).length} 个在途文件；重置会留档）`);
   process.exit(0);
 }
 
@@ -86,6 +101,9 @@ function inScope(file) {
 }
 
 const outside = changed.filter(file => !inScope(file));
+// 反例边界：文件在基线里已有（其他 lane 在途），本次又变了 → 是并行写冲突风险，不是本次越界改写；单独列出要求协调
+const concurrentConflicts = outside.filter(file => baseline.files[file] !== undefined);
+const trueOutside = outside.filter(file => baseline.files[file] === undefined);
 const conflictMarkers = [];
 for (const file of changed) {
   const abs = path.join(repo, file);
