@@ -17,17 +17,21 @@ await buildClient({ build: { outDir: path.join(output, "public"), emptyOutDir: f
 const { scripts } = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const targets = new Map();
 for (const name of ["prebuild", "build", "postbuild", "build:document-parser"]) {
-  for (const match of scripts[name].matchAll(/esbuild\s+([\w/.-]+).*?--outfile=dist\/([\w.-]+)/g)) {
-    targets.set(match[2], match[1]);
+  for (const command of scripts[name].split(" && ")) {
+    const target = /^esbuild\s+([\w/.-]+).*?--outfile=dist\/([\w.-]+)/.exec(command);
+    if (target) {
+      const [, entry, filename] = target;
+      const external = Array.from(command.matchAll(/--external:([^\s"]+)/g), match => match[1]);
+      targets.set(filename, { entry, external });
+    }
   }
 }
 const banner = "import{createRequire}from'module';const require=createRequire(import.meta.url);import{fileURLToPath}from'url';import{dirname}from'path';const __filename=fileURLToPath(import.meta.url);const __dirname=dirname(__filename);";
-for (const [filename, entry] of targets) {
+for (const [filename, { entry, external }] of targets) {
   await buildServer({
     entryPoints: [entry], bundle: true, platform: "node", target: "node20", format: "esm",
     outfile: path.join(output, filename), banner: { js: banner },
-    external: entry.endsWith("documentParserChild.ts")
-      ? ["@napi-rs/canvas", "@napi-rs/canvas-*", "pdfjs-dist", "tesseract.js", "@tesseract.js-data/*"] : [],
+    external,
   });
 }
 if (fs.existsSync(path.join(output, "public/prototype.html"))) throw new Error("Prototype must not be published");
