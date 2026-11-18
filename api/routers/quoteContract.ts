@@ -5,7 +5,7 @@
 import { z } from "zod";
 import {
   ChangeContractStatusInputSchema,
-  ContractTemplateSchema,
+  ContractClausesSchema,
   CreateContractFromQuoteInputSchema,
   CreateContractResultSchema,
   GetContractInputSchema,
@@ -30,6 +30,11 @@ import {
   saveCompanyProfile,
   saveContractTemplate,
 } from "../services/quoteContractTemplate";
+import {
+  ContractAiReviewInputSchema,
+  ContractAiReviewResultSchema,
+  reviewContractClauses,
+} from "../services/quoteContractAiService";
 
 export const quoteContractRouter = createRouter({
   /** 报价详情页入口：从选定报价生成合同初稿。 */
@@ -42,6 +47,12 @@ export const quoteContractRouter = createRouter({
     .input(GetContractInputSchema)
     .output(QuoteContractDocumentSchema)
     .query(({ input, ctx }) => getQuoteContract(ctx.user, input.contractId)),
+
+  /** AI 条款审查（中台 agent 试点；失败自动降级规则清单）。 */
+  aiReview: protectedQuery
+    .input(ContractAiReviewInputSchema)
+    .output(ContractAiReviewResultSchema)
+    .mutation(({ input, ctx }) => reviewContractClauses(ctx.user, input)),
 
   list: protectedQuery
     .input(ListContractsInputSchema)
@@ -65,7 +76,7 @@ export const quoteContractRouter = createRouter({
   copyText: protectedQuery
     .input(GetContractInputSchema)
     .query(async ({ input, ctx }) => {
-      const doc = await getQuoteContract(ctx.user, input.contractId);
+      const doc = await getQuoteContract(ctx.user, input.contractId, true);
       return { text: buildContractPlainText(doc) };
     }),
 
@@ -77,10 +88,10 @@ export const quoteContractRouter = createRouter({
 
   /** 保存条款模板（管理员）。 */
   saveTemplate: adminQuery
-    .input(z.object({ template: ContractTemplateSchema }))
+    .input(z.object({ template: ContractClausesSchema }))
     .mutation(({ input, ctx }) => ({ template: saveContractTemplate(ctx.user, input.template) })),
 
-  /** 保存公司抬头（管理员）；报价单/确认单/合同同源生效。 */
+  /** 保存公司抬头与收款账户（管理员）；报价单/确认单/合同同源生效。 */
   saveCompany: adminQuery
     .input(
       z.object({
@@ -88,14 +99,24 @@ export const quoteContractRouter = createRouter({
         contactName: z.string().trim().max(80).nullable().optional(),
         contactPhone: z.string().trim().max(40).nullable().optional(),
         contactEmail: z.string().trim().max(120).nullable().optional(),
+        address: z.string().trim().max(200).nullable().optional(),
+        taxNo: z.string().trim().max(40).nullable().optional(),
+        bankName: z.string().trim().max(120).nullable().optional(),
+        bankAccount: z.string().trim().max(40).nullable().optional(),
+        bankCode: z.string().trim().max(40).nullable().optional(),
       }),
     )
     .mutation(({ input, ctx }) => ({
       company: saveCompanyProfile(ctx.user, {
         name: input.name,
-        contactName: input.contactName ?? null,
-        contactPhone: input.contactPhone ?? null,
-        contactEmail: input.contactEmail ?? null,
+        contactName: input.contactName,
+        contactPhone: input.contactPhone,
+        contactEmail: input.contactEmail,
+        address: input.address,
+        taxNo: input.taxNo,
+        bankName: input.bankName,
+        bankAccount: input.bankAccount,
+        bankCode: input.bankCode,
       }),
     })),
 });

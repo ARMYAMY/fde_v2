@@ -1,44 +1,15 @@
 /**
  * 《客户需求与报价确认单》A4 PDF 生成器。
  *
- * 无第三方依赖：@napi-rs/canvas 用系统 Noto CJK 字体把页面渲染成 JPEG，
+ * 无第三方依赖：@napi-rs/canvas 用系统 CJK 字体把页面渲染成 JPEG（字体由 api/lib/pdfCjkFonts 解析），
  * 由 api/lib/minipdf 组装为 PDF（图像层 + 不可见可检索文本层）。
  * 固定列宽表格 + 自动换行 + 跨页重复表头 + 页脚页码，桌面与手机打印均可用。
  */
-import { existsSync } from "node:fs";
 import type { Canvas, SKRSContext2D } from "@napi-rs/canvas";
 import type { QuoteConfirmationDocument } from "@contracts/quoteConfirmation";
 import { A4_HEIGHT_PT, A4_WIDTH_PT, buildPdf, type PdfPage, type PdfTextRun } from "../lib/minipdf";
+import { pdfFontCss, resolvePdfCjkFonts } from "../lib/pdfCjkFonts";
 import { VENDOR_FOOTER } from "./quoteConfirmationService";
-
-const FONT_CANDIDATES: Array<{ path: string; family: string; weight: "normal" | "bold" }> = [
-  { path: "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", family: "confirm-cjk", weight: "normal" },
-  { path: "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", family: "confirm-cjk-bold", weight: "bold" },
-  { path: "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", family: "confirm-cjk-fallback", weight: "normal" },
-];
-
-const FONTS = { ready: false, regular: "sans-serif", bold: "sans-serif" };
-
-export async function ensurePdfFonts(): Promise<{ regular: string; bold: string }> {
-  if (FONTS.ready) return { regular: FONTS.regular, bold: FONTS.bold };
-  const { GlobalFonts } = await import("@napi-rs/canvas");
-  let regular = "";
-  let bold = "";
-  for (const candidate of FONT_CANDIDATES) {
-    if (!existsSync(candidate.path)) continue;
-    try {
-      GlobalFonts.registerFromPath(candidate.path, candidate.family);
-      if (candidate.weight === "normal" && !regular) regular = candidate.family;
-      if (candidate.weight === "bold" && !bold) bold = candidate.family;
-    } catch {
-      // 单个字体注册失败不影响其它候选。
-    }
-  }
-  FONTS.regular = regular || "sans-serif";
-  FONTS.bold = bold || regular || "sans-serif";
-  FONTS.ready = true;
-  return { regular: FONTS.regular, bold: FONTS.bold };
-}
 
 const PAGE_W = A4_WIDTH_PT;
 const PAGE_H = A4_HEIGHT_PT;
@@ -68,9 +39,8 @@ export type PdfColumn = {
 const LINE_FACTOR = 1.42;
 
 export async function buildConfirmationPdf(doc: QuoteConfirmationDocument): Promise<Buffer> {
-  await ensurePdfFonts();
   const { createCanvas } = await import("@napi-rs/canvas");
-  const fonts = { regular: FONTS.regular, bold: FONTS.bold };
+  const fonts = await resolvePdfCjkFonts();
 
   const pages: PdfPage[] = [];
   let ctx!: SKRSContext2D;
@@ -79,7 +49,7 @@ export async function buildConfirmationPdf(doc: QuoteConfirmationDocument): Prom
   let y = MARGIN;
   let pageIndex = 0;
 
-  const fontOf = (bold: boolean, size: number) => `${bold ? fonts.bold : fonts.regular} ${size}px`;
+  const fontOf = (bold: boolean, size: number) => pdfFontCss(bold ? fonts.bold : fonts.regular, size);
 
   function newPage() {
     canvas = createCanvas(Math.round(PAGE_W * SCALE), Math.round(PAGE_H * SCALE)) as Canvas;

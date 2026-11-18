@@ -4,6 +4,7 @@
  * 鉴权与 tRPC 一致：Bearer token；只读接口，任何已登录账号都可下载。
  */
 import { Hono } from "hono";
+import { documentError, parseDocumentId, withQuoteDownload } from "../services/quoteDownload";
 import type { ConfirmationDocumentFormat } from "@contracts/quoteConfirmation";
 import { getSessionUserFromRequest } from "../context";
 import { buildConfirmationDocx } from "../services/quoteConfirmationDocx";
@@ -28,25 +29,28 @@ export const quoteConfirmationRoutes = new Hono();
 quoteConfirmationRoutes.get("/:quoteId/:format", async c => {
   const user = await getSessionUserFromRequest(c.req.raw);
   if (!user) return c.json({ error: "请先登录" }, 401);
-  const quoteId = Number.parseInt(c.req.param("quoteId"), 10);
+  const quoteId = parseDocumentId(c.req.param("quoteId"));
   const format = c.req.param("format").toLowerCase();
-  if (!Number.isFinite(quoteId) || quoteId <= 0) return c.json({ error: "报价编号不正确" }, 400);
+  if (quoteId === null) return c.json({ error: "报价编号不正确" }, 400);
   if (!FORMATS.has(format)) return c.json({ error: "不支持的导出格式" }, 400);
 
   try {
     const doc = publishedDocument(await loadQuoteConfirmation(quoteId));
     const typedFormat = format as ConfirmationDocumentFormat;
-    const buffer = typedFormat === "docx" ? buildConfirmationDocx(doc) : await buildConfirmationPdf(doc);
+    const buffer = await withQuoteDownload(user.id, async () => typedFormat === "docx" ? buildConfirmationDocx(doc) : await buildConfirmationPdf(doc));
     const filename = safeFilename(doc.customerName, doc.quoteNo, doc.summary.revisionNo, MAIL_ATTACHMENT_META[typedFormat].extension);
-    const bytes = new Uint8Array(buffer.length);
-    bytes.set(buffer);
+    const bytes = buffer.buffer instanceof ArrayBuffer
+      ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+      : new Uint8Array(buffer);
     return c.body(bytes, 200, {
       "Content-Type": MAIL_ATTACHMENT_META[typedFormat].mime,
       "Content-Length": String(buffer.length),
       "Content-Disposition": contentDisposition(filename),
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
     });
   } catch (error) {
-    return c.json({ error: `生成确认单失败：${(error as Error).message}` }, 500);
+    const failure = documentError(error);
+    return c.json({ error: failure.message }, failure.status);
   }
 });

@@ -34,19 +34,23 @@ import { getQuoteDetail } from "./quoteService";
 import { moneyText, docDate } from "./quoteConfirmationService";
 import { containsInternalTerm } from "./quoteConfirmationRules";
 import { contractClausesFromLegacy, loadCompanyProfile, loadContractTemplate } from "./quoteContractTemplate";
-import { migrateQuoteContractSchema, migrateSignedContractSnapshots, quoteContracts } from "./quoteContractSchema";
+import { migrateQuoteContractSchema, migrateSignedContractSnapshots, migrateFinalizedContractSnapshots, quoteContracts } from "./quoteContractSchema";
 
-export type ContractActor = { id: number; role: string; displayName?: string | null };
+export type ContractActor = { id: number; role: string; username?: string | null; displayName?: string | null };
 
 export function contractSchema(): void {
   migrateQuoteContractSchema(getSqliteClient());
   migrateSignedContractSnapshots(getSqliteClient());
+  migrateFinalizedContractSnapshots(getSqliteClient());
 }
 
 type ContractRow = typeof quoteContracts.$inferSelect;
 const editTokenOf = (row: ContractRow) => createHash("sha256").update(JSON.stringify([row.status, row.contentJson, row.revisionNo, row.statusNote])).digest("hex");
-function assertEditToken(row: ContractRow, token?: string) {
-  if (token !== undefined && token !== editTokenOf(row)) throw new TRPCError({ code: "CONFLICT", message: "合同已被其他页面修改，请刷新后重新编辑" });
+function draftEditToken(row: ContractRow, quote: Awaited<ReturnType<typeof getQuoteDetail>>["quote"]) {
+  return createHash("sha256").update(JSON.stringify([editTokenOf(row), quote.currentRevisionNo, quote.presentationJson])).digest("hex");
+}
+function assertEditToken(expected: string, token?: string) {
+  if (token !== undefined && token !== expected) throw new TRPCError({ code: "CONFLICT", message: "合同已被其他页面修改，请刷新后重新编辑" });
 }
 
 function contractNoPrefix(date = new Date()): string {
@@ -223,8 +227,7 @@ function parseContent(raw: unknown, fallback: () => ContractContent): ContractCo
 }
 
 /** 草稿金额跟随当前报价；历史签署记录回退到其绑定版本，新签署记录优先读完整快照。 */
-async function loadContractDocument(row: ContractRow, actor: ContractActor, requireApproval = false): Promise<QuoteContractDocument> {
-  const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, revisionNo: row.status === "signed" ? row.revisionNo : undefined, allowDeleted: true });
+function loadContractDocument(row: ContractRow, actor: ContractActor, detail: Awaited<ReturnType<typeof getQuoteDetail>>, requireApproval = false): QuoteContractDocument {
   if (requireApproval && !detail.currentRevision?.approvalGate.canExport) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价成本不完整或尚未审批，不能正式导出合同" });
   }
@@ -243,8 +246,7 @@ async function loadContractDocument(row: ContractRow, actor: ContractActor, requ
   const content = parseContent(row.contentJson, fallback);
   const purchaseOrder = purchaseOrderOf(breakdown, presentation, company);
   const acceptance = acceptanceReportOf(row, purchaseOrder, content.acceptance);
-  const locked = row.status === "signed" || row.status === "void";
-  const editable = !locked && (actor.role === "admin" || quote.ownerUserId === actor.id);
+  const editable = row.status === "draft" && (actor.role === "admin" || quote.ownerUserId === actor.id);
   return {
     id: row.id,
     contractNo: row.contractNo,
@@ -290,7 +292,7 @@ async function loadContractDocument(row: ContractRow, actor: ContractActor, requ
     acceptance,
     content,
     editable,
-    editToken: editTokenOf(row),
+    editToken: row.status === "draft" ? draftEditToken(row, quote) : editTokenOf(row),
     updatedAt: new Date(row.updatedAt).toISOString(),
   };
 }
@@ -301,9 +303,10 @@ function getRow(contractId: number): ContractRow {
   return row;
 }
 
-async function ownerUserIdOf(quoteId: number): Promise<number> {
-  const detail = await getQuoteDetail(quoteId, { currentOnly: true, allowDeleted: true });
-  return detail.quote.ownerUserId;
+function readContractSnapshot(row: ContractRow) {
+  const table = row.status === "signed" ? "quote_contract_signed_snapshots" : "quote_contract_finalized_snapshots";
+  const snapshot = getSqliteClient().prepare(`SELECT document_json AS document FROM ${table} WHERE contract_id=?`).get(row.id) as { document: string } | undefined;
+  return snapshot ? QuoteContractDocumentSchema.parse(JSON.parse(snapshot.document)) : null;
 }
 
 /** 从报价生成合同初稿：每次生成新记录（同一报价可多次生成新版本）。 */
@@ -312,7 +315,7 @@ export async function createContractFromQuote(
   input: { quoteId: number },
 ): Promise<{ contractId: number; contractNo: string }> {
   contractSchema();
-  const detail = await getQuoteDetail(input.quoteId, { currentOnly: true, allowDeleted: true });
+  const detail = await getQuoteDetail(input.quoteId, { currentOnly: true });
   const quote = detail.quote;
   if (actor.role !== "admin" && quote.ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以生成合同初稿" });
@@ -361,12 +364,14 @@ export async function createContractFromQuote(
 export async function getQuoteContract(actor: ContractActor, contractId: number, requireApproval = false): Promise<QuoteContractDocument> {
   contractSchema();
   const row = getRow(contractId);
-  if (row.status === "signed") {
-    // New signatures freeze the complete document, including company/contacts and presentation.
-    const snapshot = getSqliteClient().prepare("SELECT document_json AS document FROM quote_contract_signed_snapshots WHERE contract_id = ?").get(contractId) as { document: string } | undefined;
-    if (snapshot) return QuoteContractDocumentSchema.parse(JSON.parse(snapshot.document));
+  if (requireApproval && row.status === "void") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "已作废合同不能正式导出" });
+  if (row.status === "signed" || row.status === "finalized") {
+    const snapshot = readContractSnapshot(row);
+    if (snapshot) return snapshot;
+    if (requireApproval && row.status === "finalized") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "旧合同缺少定稿快照，请退回草稿重新定稿" });
   }
-  return loadContractDocument(row, actor, requireApproval);
+  const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, revisionNo: row.status === "signed" ? row.revisionNo : undefined, allowDeleted: !requireApproval || row.status === "signed" });
+  return loadContractDocument(row, actor, detail, requireApproval);
 }
 
 /** 列表：金额/负责人从 quotes/users 关联派生，主表分页。 */
@@ -395,7 +400,7 @@ export async function listContracts(input: ListContractsInput): Promise<ListCont
         title: quoteContracts.title, customerName: quoteContracts.customerName,
         status: quoteContracts.status, updatedAt: quoteContracts.updatedAt,
       },
-      totalCents: sql<number | null>`case when ${quoteContracts.status} = 'signed' then ${quoteRevisions.totalCents} else ${quotes.totalCents} end`,
+      totalCents: sql<number | null>`case when ${quoteContracts.status} IN ('finalized','signed') then ${quoteRevisions.totalCents} else ${quotes.totalCents} end`,
       ownerName: users.displayName,
       ownerUsername: users.username,
     })
@@ -425,21 +430,21 @@ export async function listContracts(input: ListContractsInput): Promise<ListCont
   return { items, nextCursor: hasMore && page.length ? page[page.length - 1].row.id : null };
 }
 
-/** 保存合同正文（草稿/已定稿均可编辑；签署/作废后锁定）。 */
+/** 保存合同正文（仅草稿可编辑）。 */
 export async function saveContractDraft(actor: ContractActor, input: { contractId: number; content: ContractContent; editToken?: string }) {
   contractSchema();
   const row = getRow(input.contractId);
-  assertEditToken(row, input.editToken);
-  const ownerUserId = await ownerUserIdOf(row.quoteId);
-  if (actor.role !== "admin" && ownerUserId !== actor.id) {
+  const { quote } = await getQuoteDetail(row.quoteId, { currentOnly: true, allowDeleted: true });
+  if (actor.role !== "admin" && quote.ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以修改合同初稿" });
   }
-  if (row.status === "signed" || row.status === "void") {
+  if (row.status !== "draft") {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: `合同已${CONTRACT_STATUS_LABELS[row.status as ContractStatus]}，正文已锁定`,
     });
   }
+  assertEditToken(draftEditToken(row, quote), input.editToken);
   const parsed = ContractContentSchema.parse(input.content);
   const texts = [
     parsed.background,
@@ -460,7 +465,7 @@ export async function saveContractDraft(actor: ContractActor, input: { contractI
   const result = getDb()
     .update(quoteContracts)
     .set({ contentJson: parsed, updatedBy: actor.id, updatedAt: new Date() })
-    .where(and(eq(quoteContracts.id, input.contractId), eq(quoteContracts.status, row.status), eq(quoteContracts.contentJson, row.contentJson)))
+    .where(and(eq(quoteContracts.id, input.contractId), eq(quoteContracts.status, row.status), eq(quoteContracts.contentJson, row.contentJson), actor.role === "admin" ? undefined : sql`EXISTS (SELECT 1 FROM ${quotes} WHERE ${quotes.id}=${quoteContracts.quoteId} AND ${quotes.ownerUserId}=${actor.id})`))
     .run();
   if (!result.changes) throw new TRPCError({ code: "CONFLICT", message: "合同已被其他操作修改，请刷新后重试" });
   return { savedAt: new Date().toISOString() };
@@ -473,11 +478,12 @@ export async function changeContractStatus(
 ) {
   contractSchema();
   const row = getRow(input.contractId);
-  assertEditToken(row, input.editToken);
-  const ownerUserId = await ownerUserIdOf(row.quoteId);
-  if (actor.role !== "admin" && ownerUserId !== actor.id) {
+  const advancing = input.status === "finalized" || input.status === "signed";
+  const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, allowDeleted: !advancing });
+  if (actor.role !== "admin" && detail.quote.ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以变更合同状态" });
   }
+  assertEditToken(row.status === "draft" ? draftEditToken(row, detail.quote) : editTokenOf(row), input.editToken);
   const allowed = CONTRACT_STATUS_TRANSITIONS[row.status as ContractStatus] ?? [];
   if (!allowed.includes(input.status)) {
     throw new TRPCError({
@@ -485,29 +491,38 @@ export async function changeContractStatus(
       message: `合同状态「${CONTRACT_STATUS_LABELS[row.status as ContractStatus]}」不能变更为「${CONTRACT_STATUS_LABELS[input.status]}」`,
     });
   }
-  const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, allowDeleted: true });
-  if ((input.status === "finalized" || input.status === "signed") && !detail.currentRevision?.approvalGate.canExport) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价成本不完整或尚未审批，不能定稿或签署合同" });
+  if (input.status === "finalized" && !detail.currentRevision?.approvalGate.canExport) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价成本不完整或尚未审批，不能定稿合同" });
   }
-  const signedDoc = input.status === "signed" ? await loadContractDocument(row, actor, true) : null;
-  return getDb().transaction(() => {
-    const result = getDb()
-      .update(quoteContracts)
-      .set({
-        status: input.status,
-        revisionNo: signedDoc?.revisionNo ?? row.revisionNo,
-        statusNote: input.note?.trim() || null,
-        updatedBy: actor.id,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(quoteContracts.id, input.contractId), eq(quoteContracts.status, row.status), eq(quoteContracts.contentJson, row.contentJson)))
+  const finalized = input.status === "finalized" ? loadContractDocument(row, actor, detail, true) : null;
+  const signed = input.status === "signed" ? readContractSnapshot(row) : null;
+  if (input.status === "signed" && !signed) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "旧合同缺少定稿快照，请退回草稿重新定稿" });
+  }
+  return getDb().transaction(tx => {
+    const current = tx.select({ owner: quotes.ownerUserId, deleted: quotes.deletedAt, revision: quotes.currentRevisionNo, presentation: quotes.presentationJson })
+      .from(quotes).where(eq(quotes.id, row.quoteId)).get();
+    if (!current || (actor.role !== "admin" && current.owner !== actor.id) || (advancing && current.deleted)
+      || (finalized && (current.revision !== detail.quote.currentRevisionNo || JSON.stringify(current.presentation) !== JSON.stringify(detail.quote.presentationJson)))) {
+      throw new TRPCError({ code: "CONFLICT", message: "关联报价已变化，请刷新后重试" });
+    }
+    const snapshot = finalized ?? signed;
+    const changedAt = new Date();
+    const revisionNo = snapshot?.revisionNo ?? row.revisionNo;
+    const statusNote = input.note?.trim() || null;
+    const result = tx.update(quoteContracts)
+      .set({ status: input.status, revisionNo, statusNote, updatedBy: actor.id, updatedAt: changedAt })
+      .where(and(eq(quoteContracts.id, input.contractId), eq(quoteContracts.status, row.status), eq(quoteContracts.contentJson, row.contentJson), eq(quoteContracts.revisionNo, row.revisionNo), sql`${quoteContracts.statusNote} IS ${row.statusNote}`))
       .run();
     if (!result.changes) throw new TRPCError({ code: "CONFLICT", message: "合同状态已变化，请刷新后重试" });
-    if (signedDoc) {
-      const document = { ...signedDoc, status: "signed", statusLabel: CONTRACT_STATUS_LABELS.signed, statusNote: input.note?.trim() || null, editable: false, updatedAt: new Date().toISOString() };
-      getSqliteClient().prepare("INSERT INTO quote_contract_signed_snapshots (contract_id, document_json) VALUES (?, ?)").run(row.id, JSON.stringify(document));
+    const sqlite = getSqliteClient();
+    if (snapshot) {
+      const document = { ...snapshot, status: input.status, statusLabel: CONTRACT_STATUS_LABELS[input.status], statusNote, editable: false, editToken: editTokenOf({ ...row, status: input.status, revisionNo, statusNote }), updatedAt: changedAt.toISOString() };
+      const table = signed ? "quote_contract_signed_snapshots" : "quote_contract_finalized_snapshots";
+      sqlite.prepare(`INSERT INTO ${table} (contract_id, document_json) VALUES (?, ?)`).run(row.id, JSON.stringify(document));
     }
-    return { status: input.status, changedAt: new Date().toISOString() };
+    if (row.status === "finalized") sqlite.prepare("DELETE FROM quote_contract_finalized_snapshots WHERE contract_id=?").run(row.id);
+    return { status: input.status, changedAt: changedAt.toISOString() };
   }, { behavior: "immediate" });
 }
 

@@ -13,6 +13,7 @@ import {
   defaultPriceBookRules,
   type QuoteConfig,
 } from "@contracts/quote";
+import type { ContractContent } from "@contracts/quoteContract";
 
 vi.mock("../queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../queries/connection")>();
@@ -43,6 +44,8 @@ import {
 } from "./quoteContractTemplate";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { quoteSettings } from "@db/schema";
+import { getQuoteDetail } from "./quoteService";
+import { loadQuoteConfirmation, saveQuoteConfirmationItems } from "./quoteConfirmationService";
 import { eq } from "drizzle-orm";
 import { migrateQuoteContractSchema, quoteContracts, MIGRATION_ID } from "./quoteContractSchema";
 
@@ -161,24 +164,144 @@ describe("合同持久化与迁移", () => {
 describe("模板与公司抬头", () => {
   it("默认模板可解析，未配置时回落默认", () => {
     const template = loadContractTemplate();
-    expect(template.paymentTerms).toBe(DEFAULT_CONTRACT_TEMPLATE.paymentTerms);
-    expect(template.paymentTerms.length).toBeGreaterThan(20);
+    expect(template.payment).toBe(DEFAULT_CONTRACT_TEMPLATE.payment);
+    expect(template.payment.length).toBeGreaterThan(20);
   });
 
   it("saveContractTemplate 拒绝非管理员并写入 settings", () => {
-    expect(() => saveContractTemplate(OTHER, { ...DEFAULT_CONTRACT_TEMPLATE, warranty: "custom" })).toThrow();
-    saveContractTemplate(ADMIN, { ...DEFAULT_CONTRACT_TEMPLATE, warranty: "质保期 24 个月" });
-    expect(loadContractTemplate().warranty).toBe("质保期 24 个月");
+    expect(() => saveContractTemplate(OTHER, { ...DEFAULT_CONTRACT_TEMPLATE, otherTerms: "custom" })).toThrow();
+    saveContractTemplate(ADMIN, { ...DEFAULT_CONTRACT_TEMPLATE, otherTerms: "质保期 24 个月" });
+    expect(loadContractTemplate().otherTerms).toBe("质保期 24 个月");
     const row = db.select().from(quoteSettings).where(eq(quoteSettings.key, CONTRACT_TEMPLATE_KEY)).get();
     expect(row).toBeTruthy();
   });
 
   it("公司抬头默认值与确认单 VENDOR_PARTY 一致", () => {
     expect(loadCompanyProfile().name).toBe("神州数码集团 · 神州鲲泰 · FDE 技术交付中心");
+    expect(loadCompanyProfile().bankAccount).toBe("110915322310301");
+    expect(loadCompanyProfile().bankCode).toBe("308100005086");
   });
 });
 
 describe("生成与派生", () => {
+  it("拒绝非负责人生成或重新生成合同", async () => {
+    insertUser(2, "user", "owner"); insertUser(3, "user", "other");
+    const quoteId = insertQuote();
+    await expect(createContractFromQuote(OTHER, { quoteId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(regenerateFromQuote(OTHER, { quoteId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("未审批报价不能借合同定稿绕过门禁；签署后金额绑定签署版本", async () => {
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const revision = db.select().from(schema.quoteRevisions).where(eq(schema.quoteRevisions.quoteId, quoteId)).get()!;
+    db.update(schema.quoteRevisions).set({ breakdownJson: { ...revision.breakdownJson, flags: { ...revision.breakdownJson.flags, belowRedline: true } } }).where(eq(schema.quoteRevisions.id, revision.id)).run();
+    await expect(changeContractStatus(OWNER, { contractId, status: "finalized" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(getQuoteContract(OWNER, contractId, true)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    db.update(schema.quoteRevisions).set({ breakdownJson: revision.breakdownJson }).where(eq(schema.quoteRevisions.id, revision.id)).run();
+    await changeContractStatus(OWNER, { contractId, status: "finalized" });
+    await changeContractStatus(OWNER, { contractId, status: "signed" });
+    const signed = await getQuoteContract(OWNER, contractId);
+    db.insert(quoteSettings).values({ key: "company.profile", value: JSON.stringify({ name: "签署后修改的抬头" }) }).onConflictDoUpdate({ target: quoteSettings.key, set: { value: JSON.stringify({ name: "签署后修改的抬头" }) } }).run();
+    const { id: _id, ...copy } = revision;
+    db.insert(schema.quoteRevisions).values({ ...copy, revisionNo: 2, totalCents: 999, breakdownJson: { ...revision.breakdownJson, totals: { ...revision.breakdownJson.totals, totalCents: 999 } } }).run();
+    db.update(schema.quotes).set({ currentRevisionNo: 2, totalCents: 999 }).where(eq(schema.quotes.id, quoteId)).run();
+    const reread = await getQuoteContract(OWNER, contractId);
+    expect(reread.revisionNo).toBe(1);
+    expect(reread.amounts).toEqual(signed.amounts);
+    expect(reread.vendor).toEqual(signed.vendor);
+    expect(reread.content).toEqual(signed.content);
+    expect((await listContracts({ limit: 30 })).items[0].totalText).toBe(signed.amounts.totalText);
+  });
+
+  it("定稿固定资料和金额，报价更新不能换件签署，定稿正文须退回草稿后编辑", async () => {
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const oldDraft = await getQuoteContract(OWNER, contractId);
+    db.update(schema.quotes).set({ presentationJson: { showLineExplanations: false, contactName: "定稿联系人" } }).where(eq(schema.quotes.id, quoteId)).run();
+    await expect(changeContractStatus(OWNER, { contractId, status: "finalized", editToken: oldDraft.editToken })).rejects.toMatchObject({ code: "CONFLICT" });
+    const draft = await getQuoteContract(OWNER, contractId);
+    await changeContractStatus(OWNER, { contractId, status: "finalized", editToken: draft.editToken });
+    const finalized = await getQuoteContract(OWNER, contractId, true);
+    expect(finalized).toMatchObject({ editable: false, revisionNo: 1, customer: { contactName: "定稿联系人" } });
+    await expect(saveContractDraft(OWNER, { contractId, content: draft.content })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const { id: _id, ...revision } = db.select().from(schema.quoteRevisions).where(eq(schema.quoteRevisions.quoteId, quoteId)).get()!;
+    db.insert(schema.quoteRevisions).values({ ...revision, revisionNo: 2, totalCents: 999 }).run();
+    db.update(schema.quotes).set({ currentRevisionNo: 2, totalCents: 999, presentationJson: { showLineExplanations: false, contactName: "新版联系人" } }).where(eq(schema.quotes.id, quoteId)).run();
+    await changeContractStatus(OWNER, { contractId, status: "signed", editToken: finalized.editToken });
+    expect(await getQuoteContract(OWNER, contractId, true)).toMatchObject({ status: "signed", revisionNo: 1, amounts: finalized.amounts, customer: finalized.customer });
+  });
+
+  it("旧定稿须重新定稿，作废合同只供内部留档", async () => {
+    insertUser(2, "user", "owner");
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId: insertQuote() });
+    db.update(quoteContracts).set({ status: "finalized" }).where(eq(quoteContracts.id, contractId)).run();
+    await expect(changeContractStatus(OWNER, { contractId, status: "signed" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await changeContractStatus(OWNER, { contractId, status: "draft" });
+    await changeContractStatus(OWNER, { contractId, status: "void" });
+    expect((await getQuoteContract(OWNER, contractId)).status).toBe("void");
+    await expect(getQuoteContract(OWNER, contractId, true)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+
+  it("模板和联系人/地址不能绕过内部术语守卫", async () => {
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    expect(() => saveContractTemplate(ADMIN, { ...DEFAULT_CONTRACT_TEMPLATE, payment: "内部成本 1000 元" })).toThrow(/内部核算信息/);
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const doc = await getQuoteContract(OWNER, contractId);
+    for (const key of ["customerAddress", "customerContactText"] as const) {
+      await expect(saveContractDraft(OWNER, { contractId, content: { ...doc.content, meta: { ...doc.content.meta, [key]: "毛利 35%" } } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+  });
+
+  it("并发签署后迟到的正文保存不能解锁或覆盖合同", async () => {
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const doc = await getQuoteContract(OWNER, contractId);
+    const pending = saveContractDraft(OWNER, { contractId, content: { ...doc.content, background: "迟到的编辑" } });
+    db.update(quoteContracts).set({ status: "signed" }).where(eq(quoteContracts.id, contractId)).run();
+    await expect(pending).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await getQuoteContract(OWNER, contractId)).content.background).toBe(doc.content.background);
+  });
+
+  it("已完成的另一页保存使旧页面令牌失效", async () => {
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const old = await getQuoteContract(OWNER, contractId);
+    await saveContractDraft(OWNER, { contractId, editToken: old.editToken, content: { ...old.content, background: "新页面已保存" } });
+    await expect(saveContractDraft(OWNER, { contractId, editToken: old.editToken, content: old.content })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(changeContractStatus(OWNER, { contractId, editToken: old.editToken, status: "finalized" })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("当前版本读取不加载历史/事件；修订后不复用旧版人工确认事项", async () => {
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    await saveQuoteConfirmationItems(OWNER, { quoteId, items: [{ id: "manual", ruleKey: "manual", topic: "旧版专用", question: "旧版范围？", assumption: "旧版", replyMode: "yes_no_note", source: "manual" }] });
+    expect((await loadQuoteConfirmation(quoteId)).itemsEdited).toBe(true);
+    const revision = db.select().from(schema.quoteRevisions).where(eq(schema.quoteRevisions.quoteId, quoteId)).get()!;
+    for (let revisionNo = 2; revisionNo <= 40; revisionNo++) {
+      const { id: _id, ...copy } = revision;
+      db.insert(schema.quoteRevisions).values({ ...copy, revisionNo }).run();
+    }
+    db.update(schema.quotes).set({ currentRevisionNo: 40 }).where(eq(schema.quotes.id, quoteId)).run();
+    const prepares = vi.spyOn(sqlite, "prepare");
+    const all = await getQuoteDetail(quoteId);
+    expect(prepares.mock.calls.filter(([query]) => /from "quote_price_books"/i.test(query))).toHaveLength(1);
+    expect(prepares.mock.calls.filter(([query]) => /FROM quote_revision_approvals WHERE quote_id/i.test(query))).toHaveLength(1);
+    prepares.mockRestore();
+    const current = await getQuoteDetail(quoteId, { currentOnly: true });
+    expect(all.revisions).toHaveLength(40);
+    expect(current.revisions).toHaveLength(1);
+    expect(current.events).toHaveLength(0);
+    expect(current.currentRevision).toEqual(all.currentRevision);
+    expect(JSON.stringify(current).length).toBeLessThan(JSON.stringify(all).length / 10);
+    expect((await loadQuoteConfirmation(quoteId)).itemsEdited).toBe(false);
+  });
+
   it("从报价生成合同：金额派生与 breakdown 一致，编号 CT- 前缀", async () => {
     insertUser(1, "admin", "admin");
     insertUser(2, "user", "owner");
@@ -201,7 +324,13 @@ describe("生成与派生", () => {
     for (const line of doc.lines) {
       expect(line.amountText).toMatch(/^¥[\d,]+\.\d{2}$/);
     }
-    expect(doc.content.template.paymentTerms).toContain("付款节点");
+    expect(doc.content.clauses.payment).toContain("付款节点");
+    // 采购订单两段表：年度订阅 + 定制化，逐行派生；金额与报价未税/含税口径对齐。
+    expect(doc.purchaseOrder.annualLines.length + doc.purchaseOrder.customLines.length).toBeGreaterThan(0);
+    const poExcluding = doc.purchaseOrder.annualTotals.excludingTaxText + doc.purchaseOrder.customTotals.excludingTaxText;
+    expect(poExcluding.length).toBeGreaterThan(0);
+    expect(doc.acceptance.contractNo).toBe(result.contractNo);
+    expect(doc.acceptance.resultText).toBeTruthy();
   });
 
   it("非负责人不能编辑；负责人可以编辑正文", async () => {
@@ -217,11 +346,11 @@ describe("生成与派生", () => {
     ).rejects.toThrow(/只有报价负责人或管理员/);
     const saved = await saveContractDraft(OWNER, {
       contractId,
-      content: { ...doc.content, template: { ...doc.content.template, confidentiality: "双方对商业秘密保密 5 年。" } },
+      content: { ...doc.content, clauses: { ...doc.content.clauses, confidentialityCompliance: "双方对商业秘密保密 5 年。" } },
     });
     expect(saved.savedAt).toBeTruthy();
     const reread = await getQuoteContract(OWNER, contractId);
-    expect(reread.content.template.confidentiality).toBe("双方对商业秘密保密 5 年。");
+    expect(reread.content.clauses.confidentialityCompliance).toBe("双方对商业秘密保密 5 年。");
   });
 
   it("正文命中内部术语直接拒绝", async () => {
@@ -233,6 +362,28 @@ describe("生成与派生", () => {
     await expect(
       saveContractDraft(OWNER, { contractId, content: { ...doc.content, background: "本项目毛利红线 35%" } }),
     ).rejects.toThrow(/内部核算信息/);
+  });
+
+  it("旧版 7 字段正文按语义迁移到 11 章，不丢已编辑条款", async () => {
+    insertUser(1, "admin", "admin");
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const legacy = {
+      background: "旧版项目背景",
+      template: {
+        paymentTerms: "旧付款条款", deliveryAcceptance: "旧验收条款", intellectualProperty: "旧知识产权条款",
+        confidentiality: "旧保密条款", warranty: "旧质保条款", liability: "旧违约条款", disputeResolution: "旧争议条款",
+      },
+    };
+    db.update(quoteContracts).set({ contentJson: legacy as unknown as ContractContent }).where(eq(quoteContracts.id, contractId)).run();
+    const doc = await getQuoteContract(OWNER, contractId);
+    expect(doc.content.background).toBe("旧版项目背景");
+    expect(doc.content.clauses.payment).toBe("旧付款条款");
+    expect(doc.content.clauses.acceptance).toBe("旧验收条款");
+    expect(doc.content.clauses.intellectualProperty).toBe("旧知识产权条款");
+    expect(doc.content.clauses.otherTerms).toContain("旧质保条款");
+    expect(doc.content.meta.copies).toBe("肆");
   });
 
   it("状态机：draft→finalized→signed；signed 终态；非法跳转拒绝", async () => {

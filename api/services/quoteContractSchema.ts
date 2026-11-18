@@ -7,6 +7,27 @@ import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import type { ContractContent } from "@contracts/quoteContract";
 
 export const MIGRATION_ID = "20261116_quote_contract_v1";
+const SNAPSHOT_MIGRATION = "20261117_contract_signed_snapshot_v1";
+
+export function migrateSignedContractSnapshots(db: Database.Database) {
+  if (db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(SNAPSHOT_MIGRATION)) return;
+  db.transaction(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS quote_contract_signed_snapshots (
+      contract_id INTEGER PRIMARY KEY REFERENCES quote_contracts(id),
+      document_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch())
+    )`);
+    db.prepare("INSERT OR IGNORE INTO schema_migrations(id) VALUES (?)").run(SNAPSHOT_MIGRATION);
+  })();
+}
+
+export function migrateFinalizedContractSnapshots(db: Database.Database) {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quote_contract_finalized_snapshots'").get()) return;
+  db.exec(`CREATE TABLE IF NOT EXISTS quote_contract_finalized_snapshots (
+    contract_id INTEGER PRIMARY KEY REFERENCES quote_contracts(id),
+    document_json TEXT NOT NULL
+  ); INSERT OR IGNORE INTO schema_migrations(id) VALUES ('20261118_contract_finalized_snapshot_v1');`);
+}
 
 export const quoteContracts = sqliteTable(
   "quote_contracts",
@@ -22,7 +43,7 @@ export const quoteContracts = sqliteTable(
     customerGroupId: integer("customer_group_id"),
     status: text("status").notNull().default("draft"),
     statusNote: text("status_note"),
-    /** 可编辑正文快照（background + 法务条款）；派生金额不入此字段。 */
+    /** 可编辑正文快照；定稿与签署时分别保存完整文档快照。 */
     contentJson: text("content_json", { mode: "json" }).$type<ContractContent>().notNull(),
     createdBy: integer("created_by").notNull(),
     updatedBy: integer("updated_by"),
