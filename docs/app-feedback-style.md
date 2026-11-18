@@ -85,6 +85,9 @@ if (confirmed) await deleteQuote.mutateAsync({ quoteId });
 ## 4. 验证
 
 - 类型检查：本 lane 改动文件 0 新增错误（基线自身 89 个未合并文件错误不计入）。
+- 单元/组件测试：`pnpm test` 715/721 通过；剩余 6 个失败全部位于 `api/services` / `api/routers`（合同迁移函数、AI 设置路由等基线未合并文件），与本轮 UI 改动无关。受影响的 4 个 UI 测试文件（quoteList / quotePriceBook / quoteRetroPanel / quoteBuilderFlow）统一挂载 `AppProviders` 后 42/42 通过。
 - 真实客户端：主工作树当前界面 + 本 lane 改动，在本地独立端口跑通登录、导出、进入新建报价、报价删除确认、移动端窄屏。
 - 截图：`D:/agent/fde_v2/notify-verify-20261118/screens/`
 - 页面冒烟：`/quotes`、`/quotes/builder`、`/quotes/price-book`、`/quotes/agent`、`/quotes/:id`、`/quotes/:id/confirmation`、`/contracts`、`/user-admin`、`/projects`、`/customers` 均无 console/page error。
+- 前端产物：验证沙箱 `vite build` 通过（1783 modules → 7.47s）。
+
