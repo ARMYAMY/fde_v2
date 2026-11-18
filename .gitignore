@@ -31,3 +31,15 @@ chi_sim.traineddata
 # 发布回滚副本（目录级原子替换产生的备份），不纳入版本控制
 dist.bak-*/
 dist.prev-*/
+.env.openjiuwen.local
+.env.local
+
+# SQLite 运行期文件（WAL/SHM 随进程生成，不入库）
+*.db-shm
+*.db-wal
+# 本地数据库快照备份命名（*.db.bak* 覆盖不到 .db.pre-*.bak）
+*.db.pre-*.bak
+# 本地临时探针/截图/渲染产物（各 lane 的一次性脚本）
+tmp/
+# 本地验收用 vite 覆盖配置
+vite.verify.config.ts
