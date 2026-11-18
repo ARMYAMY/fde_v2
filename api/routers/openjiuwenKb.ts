@@ -12,6 +12,10 @@ import { kbSyncStatus, runOpenjiuwenKbSync } from "../services/openjiuwenKbSync"
 import { getSqliteClient } from "../queries/connection";
 import { ensureKbSchema } from "../services/openjiuwenKbStore";
 import { aiServiceStatus } from "../services/aiServiceConfig";
+import { draftWithKb, estimateWithKb, reviewQuoteWithKb } from "../services/openjiuwenKbActions";
+import { getQuoteDetail } from "../services/quoteService";
+import { migrateQuoteContractSchema } from "../services/quoteContractSchema";
+import { BuilderItemSchema } from "@contracts/builder";
 
 const quoteId = z.number().int().positive();
 
@@ -92,4 +96,166 @@ export const openjiuwenKbRouter = createRouter({
   adminJobs: adminQuery
     .input(z.object({ limit: z.number().int().min(1).max(200).default(50) }).default({ limit: 50 }))
     .query(({ input }) => failedJobs(input.limit)),
+
+  // ── AI 动作层（层③）：起草 / 审查 / 试算，均只产建议，不落库 ──
+
+  /**
+   * AI 起草：基于知识库历史报价生成草稿建议（结构化，引用带溯源）。
+   * 结果仅是建议，人工确认后由现有 Builder 保存流程写入。
+   */
+  draft: protectedQuery
+    .input(
+      z.object({
+        requirement: z.string().trim().min(1, "请先写下客户需求").max(4000),
+        customerName: z.string().trim().max(200).optional(),
+        customerGroupId: z.number().int().positive().nullable().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      if (!env.featureOpenjiuwenKb) return { enabled: false as const, data: null };
+      const roles = listLaborRoles();
+      const data = await draftWithKb({
+        requirement: input.requirement,
+        customerName: input.customerName ?? null,
+        customerGroupId: input.customerGroupId ?? null,
+        catalogRoles: roles,
+        userId: ctx.user.id,
+        signal: ctx.req.signal,
+        operationTimeoutMs: 90_000,
+      });
+      return { enabled: true as const, data };
+    }),
+
+  /**
+   * AI 审查：对指定报价做红线/金额档/完整性/合同条款检查。
+   * 服务端装配报价快照（含审批门结论），前端不可传快照。
+   */
+  review: protectedQuery
+    .input(z.object({ quoteId: quoteId }))
+    .mutation(async ({ input, ctx }) => {
+      if (!env.featureOpenjiuwenKb) return { enabled: false as const, data: null };
+      const detail = await getQuoteDetail(input.quoteId);
+      const revision = detail.currentRevision;
+      const contract = latestContractOf(input.quoteId);
+      const data = await reviewQuoteWithKb({
+        quoteId: input.quoteId,
+        userId: ctx.user.id,
+        signal: ctx.req.signal,
+        operationTimeoutMs: 60_000,
+        snapshot: {
+          quote: {
+            title: detail.quote.title,
+            customerName: detail.quote.customerName,
+            status: detail.quote.status,
+            totalCents: detail.quote.totalCents,
+            presentationJson: (detail.quote.presentationJson ?? null) as { contactName?: string; contactPhone?: string; contactEmail?: string; paymentTerms?: string; deliveryScope?: string; validUntil?: string } | null,
+          },
+          breakdown: (revision?.breakdownJson ?? null) as never,
+          approvalGate: revision?.approvalGate ?? {
+            requiresApproval: false, costUnknown: true, belowMarginFloor: false, reasons: ["cost_unknown"], approved: false, canExport: false,
+          },
+          contract: contract ? { status: contract.status, clauses: contract.contentJson?.template ?? {} } : null,
+        },
+      });
+      return { enabled: true as const, data };
+    }),
+
+  /**
+   * AI 试算：输入明细行（Builder items），服务端确定性计价 + AI 汇总说明。
+   * 金额全部来自现有 computeBuilderQuote，模型不算钱。
+   */
+  estimate: protectedQuery
+    .input(
+      z.object({
+        items: z.array(BuilderItemSchema).min(1, "请先添加明细行").max(60),
+        discountPct: z.number().min(0).max(100).default(100),
+        quoteId: quoteId.nullable().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      if (!env.featureOpenjiuwenKb) return { enabled: false as const, data: null };
+      const roles = laborRolesOf();
+      const data = await estimateWithKb({
+        items: input.items,
+        roles,
+        discountPct: input.discountPct,
+        taxConfig: taxConfigOf(),
+        userId: ctx.user.id,
+        signal: ctx.req.signal,
+        operationTimeoutMs: 60_000,
+      });
+      return { enabled: true as const, data };
+    }),
 });
+
+// ── 服务端装配辅助：价目表/税配/合同最新版（前端不传，防篡改） ──
+
+function listLaborRoles(): Array<{ id: string; name: string; description?: string }> {
+  const book = getSqliteClient()
+    .prepare("SELECT rules_json AS rulesJson FROM quote_price_books WHERE status = 'active' ORDER BY id DESC LIMIT 1")
+    .get() as { rulesJson: string } | undefined;
+  if (!book) return [];
+  try {
+    const rules = JSON.parse(book.rulesJson) as { laborRoles?: Array<{ key: string; name: string; description?: string }> };
+    return (rules.laborRoles ?? []).map(role => ({ id: role.key, name: role.name, description: role.description }));
+  } catch {
+    return [];
+  }
+}
+
+function laborRolesOf(): Array<{ id: string; name: string; costPerDay: number; pricePerDay: number }> {
+  const book = getSqliteClient()
+    .prepare("SELECT rules_json AS rulesJson FROM quote_price_books WHERE status = 'active' ORDER BY id DESC LIMIT 1")
+    .get() as { rulesJson: string } | undefined;
+  if (!book) return [];
+  try {
+    const rules = JSON.parse(book.rulesJson) as { laborRoles?: Array<{ key: string; name: string; costDailyRate?: number; dailyRate?: number }> };
+    return (rules.laborRoles ?? []).map(role => ({
+      id: role.key,
+      name: role.name,
+      costPerDay: role.costDailyRate ?? 0,
+      pricePerDay: role.dailyRate ?? 0,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function taxConfigOf() {
+  const book = getSqliteClient()
+    .prepare("SELECT rules_json AS rulesJson FROM quote_price_books WHERE status = 'active' ORDER BY id DESC LIMIT 1")
+    .get() as { rulesJson: string } | undefined;
+  if (!book) return undefined;
+  try {
+    const rules = JSON.parse(book.rulesJson) as Record<string, unknown>;
+    const pick = (key: string, fallback: number) => (typeof rules[key] === "number" ? (rules[key] as number) : fallback);
+    return {
+      serviceTaxPct: pick("serviceTaxPct", 6),
+      hardwareTaxPct: pick("hardwareTaxPct", 13),
+      softwareLicenseTaxPct: pick("softwareLicenseTaxPct", 13),
+      techDevTaxPct: pick("techDevTaxPct", 0),
+      selfSoftwareEffectiveTaxPct: pick("selfSoftwareEffectiveTaxPct", 3),
+      surchargeAndStampPct: pick("surchargeAndStampPct", 0.6),
+      stampDutyPct: pick("stampDutyPct", 0.03),
+      marginFloorPct: pick("marginFloorPct", 35),
+      hardwareMarginFloorPct: pick("hardwareMarginFloorPct", 12),
+      daysPerMonth: pick("daysPerMonth", 21.75),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function latestContractOf(quoteId: number): { status: string; contentJson: { template?: Record<string, string> } | null } | null {
+  migrateQuoteContractSchema(getSqliteClient());
+  const row = getSqliteClient()
+    .prepare("SELECT status, content_json AS contentJson FROM quote_contracts WHERE quote_id = ? ORDER BY id DESC LIMIT 1")
+    .get(quoteId) as { status: string; contentJson: string } | undefined;
+  if (!row) return null;
+  try {
+    const content = JSON.parse(row.contentJson) as { template?: Record<string, string> };
+    return { status: row.status, contentJson: { template: content.template ?? {} } };
+  } catch {
+    return { status: row.status, contentJson: { template: {} } };
+  }
+}

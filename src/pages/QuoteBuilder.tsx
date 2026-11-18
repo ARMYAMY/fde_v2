@@ -7,6 +7,7 @@ import { builderItemsToProjectConfig, DEFAULT_TAX_CONFIG, type BuilderItem, type
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { BuilderPanel } from "@/components/quote/BuilderPanel";
+import { OpenjiuwenKbDraftSection } from "@/components/quote/OpenjiuwenKbDraftSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -129,6 +130,7 @@ export default function QuoteBuilder() {
           {/* LANE-A:shell 页面容器：灰底白卡由页面提供，原来的「计价基线」长条已并入需求卡底部，不再单独占一行 */}
           <BuilderPanel roles={roles} catalog={catalog} priceBookId={activeBook.id} priceBookVersion={activeBook.version} priceBookHash={activeBook.contentHash} priceBookRules={rules} taxConfig={taxConfig} initialDraft={restored?.builder} onDraftChange={setBuilderDraft} onAiTitle={suggestion => setTitle(current => current || suggestion)} onStageChange={handleStageChange} onSendToQuote={openCreate} disabled={createQuote.isPending} baseline={{ bookName: displayPriceBookName(activeBook.name), version: activeBook.version, roleCount: roles.length, catalogCount: catalog.length, taxSummary: `服务 ${taxConfig.serviceTaxPct}% / 硬件 ${taxConfig.hardwareTaxPct}% / 软件 ${taxConfig.softwareLicenseTaxPct}%（退 ${taxConfig.softwareLicenseTaxPct - taxConfig.selfSoftwareEffectiveTaxPct}%）/ 技术开发 0%`, floorSummary: `红线 软件 ${taxConfig.marginFloorPct}% / 硬件 ${taxConfig.hardwareMarginFloorPct}% · 人月按 ${taxConfig.daysPerMonth} 天折算`, onOpenPriceBook: () => navigate("/quotes/price-book") }} />
           {draftKey && builderDraft && !storageFailed && <p className="text-center text-xs leading-5 text-zinc-500">草稿在当前账号的此标签页内暂存，刷新或返回可恢复；保存报价后自动清除。</p>}
+          <OpenjiuwenKbDraftSection requirement={builderDraft?.requirement.text ?? ""} customerName={customerName || null} disabled={createQuote.isPending} />
         </>
       )}
       <Dialog open={pending !== null} onOpenChange={open => { if (!open && !createQuote.isPending) setPending(null); }}>
