@@ -3,7 +3,7 @@ import path from "node:path";
 import ts from "typescript";
 import { compareTypeIssues } from "./frontend-type-policy.ts";
 
-const commit = "7d1290af4f341605d27837755d36ca42abc3d502";
+const commit = "45c5d2c4662f810b6189870608a146dbcfae14fe";
 const currentRoot = process.cwd(), baselineRoot = "/scratch/type-baseline";
 if (currentRoot !== "/scratch/workspace" || process.platform !== "linux" ||
     fs.readFileSync("/type-baseline-source/approved-commit.txt", "utf8").trim() !== commit)
@@ -33,6 +33,7 @@ function diagnose(root) {
   return issues;
 }
 const baseline = diagnose(baselineRoot), current = diagnose(currentRoot);
+if (baseline.length !== 0) throw new Error("The approved frontend baseline must have zero type errors");
 const comparison = compareTypeIssues(baseline, current);
 const report = { baselineCommit: commit, compiler: ts.version, baselineCount: baseline.length,
   currentCount: current.length, newCount: comparison.added.length, resolvedCount: comparison.resolvedCount,
@@ -43,4 +44,4 @@ if (comparison.added.length) {
   for (const issue of comparison.added) console.error(`NEW_FRONTEND_TYPE_ERROR ${issue.file} TS${issue.code}: ${issue.message}`);
   throw new Error("Frontend type regressions are not allowed");
 }
-console.log("Existing frontend type debt is recorded, not declared fixed.");
+console.log("Frontend types match the approved zero-error baseline.");
