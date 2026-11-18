@@ -15,9 +15,9 @@ import {
   Mic,
   ReceiptText,
   Search,
-  Settings,
   ShieldCheck,
   FileSignature,
+  Activity,
   User,
   UserCircle,
   Users,
@@ -42,7 +42,6 @@ const navItems: Array<WorkspaceFrameNavItem & { projectFeature?: boolean }> = [
   { path: '/faq', label: 'FAQ中心', icon: HelpCircle },
   { path: '/search', label: '全局搜索', icon: Search },
   { path: '/process-recording', label: '知识包生成', icon: Mic },
-  { path: '/settings', label: 'API设置', icon: Settings },
 ];
 
 export default function AppShell() {
@@ -67,9 +66,12 @@ function WorkspaceShell() {
   const customersQuery = trpc.customer.list.useQuery(undefined, { retry: false, refetchOnWindowFocus: true });
 
   const visibleNavItems: WorkspaceFrameNavItem[] = navItems
-    .filter(item => (item.path !== '/settings' || isAdmin) && (!item.projectFeature || projectFlagsQuery.data?.projectSpace === true))
+    .filter(item => !item.projectFeature || projectFlagsQuery.data?.projectSpace === true)
     .map(item => ({ ...item, badge: item.path === '/my-tasks' ? taskStatsQuery.data?.totalOpen ?? 0 : undefined }));
-  if (isAdmin) visibleNavItems.push({ path: '/user-admin', label: '用户管理', icon: ShieldCheck, badge: pendingCountQuery.data?.count ?? 0 });
+  if (isAdmin) {
+    visibleNavItems.push({ path: '/user-admin', label: '用户管理', icon: ShieldCheck, badge: pendingCountQuery.data?.count ?? 0 });
+    visibleNavItems.push({ path: '/ai-middle', label: 'AI 中台', icon: Activity });
+  }
 
   const seen = new Set<string>();
   const uniqueCustomers = (customersQuery.data ?? []).filter(customer => {

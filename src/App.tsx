@@ -17,7 +17,6 @@ const GlobalSearch = lazyPage(() => import('@/pages/GlobalSearch'));
 const ProcessRecording = lazyPage(() => import('@/pages/ProcessRecording'));
 const StaffList = lazyPage(() => import('@/pages/StaffList'));
 const StaffDetail = lazyPage(() => import('@/pages/StaffDetail'));
-const ApiSettings = lazyPage(() => import('@/pages/ApiSettings'));
 const MyTasks = lazyPage(() => import('@/pages/MyTasks'));
 const ProjectList = lazyPage(() => import('@/pages/ProjectList'));
 const ProjectOverview = lazyPage(() => import('@/pages/ProjectOverview'));
@@ -28,7 +27,7 @@ const QuoteContract = lazyPage(() => import('@/pages/QuoteContract'));
 const ContractList = lazyPage(() => import('@/pages/ContractList'));
 const QuoteBuilder = lazyPage(() => import('@/pages/QuoteBuilder'));
 const QuotePriceBook = lazyPage(() => import('@/pages/QuotePriceBook'));
-const QuoteAgentAccess = lazyPage(() => import('@/pages/QuoteAgentAccess'));
+const AiMiddle = lazyPage(() => import('@/pages/AiMiddle'));
 
 // A tab can outlive the release that supplied its chunk URLs. Only reload when
 // the server actually has a different entry, and preserve the requested hash.
@@ -73,7 +72,8 @@ function App() {
         <Route path="/quotes" element={<QuoteList />} />
         <Route path="/quotes/builder" element={<QuoteBuilder />} />
         <Route path="/quotes/price-book" element={<QuotePriceBook />} />
-        <Route path="/quotes/agent" element={<QuoteAgentAccess />} />
+        {/* Agent 接入已并入 AI 中台「设置」Tab，旧链接保留重定向 */}
+        <Route path="/quotes/agent" element={<Navigate to="/ai-middle?tab=settings" replace />} />
         <Route path="/quotes/:quoteId/confirmation" element={<QuoteConfirmation />} />
         <Route path="/contracts" element={<ContractList />} />
         <Route path="/contracts/:contractId" element={<QuoteContract />} />
@@ -89,8 +89,11 @@ function App() {
         <Route path="/process-recording" element={<ProcessRecording />} />
         <Route path="/staff" element={<StaffList />} />
         <Route path="/staff/:staffId" element={<StaffDetail />} />
-        <Route path="/settings" element={<ApiSettings />} />
+        {/* 旧 API 设置页已并入 AI 中台「设置」Tab，保留旧链接重定向 */}
+        <Route path="/settings" element={<Navigate to="/ai-middle?tab=settings" replace />} />
         <Route path="/user-admin" element={<UserAdmin />} />
+        <Route path="/ai-middle" element={<AiMiddle />} />
+        <Route path="/ai-audit" element={<Navigate to="/ai-middle?tab=audit" replace />} />
       </Route>
 
       {/* 未知路由兜底：避免 HashRouter 下白屏 */}
