@@ -42,6 +42,8 @@ python D:/agent/fde_v2/work/ojkb-hunks.py       # 把层①②的 7 个小改动
 python D:/agent/fde_v2/work/ojkb-hunks-l3.py    # 把层③的面板挂载打回（QuoteDetail / QuoteBuilder）
 ```
 
+> 说明：合并态只是**验证用的临时工作区状态**。本次验证结束后已执行 `git checkout HEAD -- .` 并把从 `code` 复制来的未跟踪文件清掉，worktree 回到干净的分支 HEAD 状态（只保留 gitignored 的 `.env`、本地 DB 副本与 `tmp/` 验证脚本）。仓库里只多了本次提交的证据目录。
+
 ### 1.3 本次踩到的合并态陷阱（重要，已修复）
 
 > 首次尝试直接 `git stash apply stash@{0}`（上一轮留下的 `l3-verify-snapshot`）**是不够的**，会同时引入三个跨层缺陷，全部属于「合并态搭错」，不是层①/②/③ 的功能缺陷：
