@@ -1,6 +1,6 @@
 // 414 根治回归测试：quote.preview 为 POST mutation；超大 payload 走请求体可正常预览；
 // 未鉴权访问被拒绝；预览结果与 GET 时代语义一致（价格表+定价）。
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
@@ -10,6 +10,12 @@ import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { hashPassword } from "../../api/services/passwords";
 import { issueAccessToken } from "../../api/services/authToken";
+
+vi.hoisted(() => {
+  const root = process.env.FDE_TEST_ROOT;
+  if (!root) throw new Error("The isolated test runner must provide a fixture directory");
+  vi.stubEnv("DATABASE_PATH", `${root}/preview414.sqlite`);
+});
 
 const app = createApp();
 const db = getDb();
@@ -39,7 +45,10 @@ beforeAll(async () => {
 }, 30_000);
 beforeEach(() => sqlite.exec("SAVEPOINT preview414"));
 afterEach(() => sqlite.exec("ROLLBACK TO preview414; RELEASE preview414"));
-afterAll(() => sqlite.close());
+afterAll(() => {
+  sqlite.close();
+  vi.unstubAllEnvs();
+});
 
 // 构造与生产 quote 24（最长 22,208B URL）等价的超大 project config。
 function oversizedProjectConfig() {

@@ -1,11 +1,12 @@
 import path from "node:path";
-import { defineConfig, mergeConfig } from "vitest/config";
+import { configDefaults, defineConfig, mergeConfig } from "vitest/config";
 import foundation from "./vitest.foundation.config";
 
 // One report from both existing regression and the new HTTP boundary tests.
 export default mergeConfig(foundation, defineConfig({
   test: {
     include:["tests/unit/**/*.test.ts","tests/integration/**/*.test.ts","api/**/*.test.ts","api/**/*.spec.ts","contracts/**/*.test.ts"],
+    exclude:[...configDefaults.exclude, "**/*.real.test.ts"],
     coverage: {
       provider:"v8",
       reportsDirectory:path.join(process.env.FDE_TEST_ROOT!,"coverage"),
