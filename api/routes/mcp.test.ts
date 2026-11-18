@@ -176,7 +176,9 @@ describe("Stateless MCP compatibility", () => {
     expect(notification.status).toBe(202);
     expect(await notification.text()).toBe("");
     expect(notification.headers.has("Mcp-Session-Id")).toBe(false);
-    expect((await mcp(token, "/rpc")).status).toBe(405);
+    const getSse = await mcp(token, "/rpc");
+    expect(getSse.status).toBe(405);
+    expect(getSse.headers.get("Allow")).toBe("POST");
     expect((await mcp(token, "/rpc", { method: "POST", headers: { "MCP-Protocol-Version": "unknown" }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }) })).status).toBe(400);
   });
 

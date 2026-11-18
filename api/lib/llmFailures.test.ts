@@ -41,7 +41,8 @@ describe("LLM outage and response-stream boundaries",()=>{
     const fetch=vi.fn(async()=>new Response(raw,{status:503}));vi.stubGlobal("fetch",fetch);
     const error=await chatJson(messages,schema,{maxAttempts:2}).catch(error=>error);
     expect(String(error)).toContain("503");expect(String(error)).not.toContain("test-only-provider-secret");
-    expect(String(error)).not.toContain("private synthetic document");expect(fetch).toHaveBeenCalledTimes(2);
+    // 5xx 属于通道故障：第一次失败即返回，不再自动重试（避免把等待时间翻倍）。
+    expect(String(error)).not.toContain("private synthetic document");expect(fetch).toHaveBeenCalledTimes(1);
   });
   it("does not expose arbitrary transport exception text and uses the job lifecycle for later recovery",async()=>{
     const fetch=vi.fn(async()=>{throw Error("connection failed with test-only-provider-secret and synthetic private text");});vi.stubGlobal("fetch",fetch);
@@ -64,5 +65,79 @@ describe("LLM outage and response-stream boundaries",()=>{
   it("preserves plain-text AI callers that share the same transport",async()=>{
     vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify({choices:[{message:{content:"Synthetic plain text result"}}]}))));
     await expect(chatText(messages)).resolves.toBe("Synthetic plain text result");
+  });
+  it("does not retry a slow failed attempt, so a timeout is not doubled",async()=>{
+    vi.useFakeTimers();
+    const fetch=vi.fn(()=>new Promise<Response>(resolve=>setTimeout(()=>resolve(new Response("{}",{status:503})),40_000)));
+    vi.stubGlobal("fetch",fetch);
+    const outcome=chatJson(messages,schema,{maxAttempts:2}).then(value=>({value}),error=>({error}));
+    await vi.advanceTimersByTimeAsync(40_100);
+    const result=await outcome;
+    expect(result).toEqual({error:expect.objectContaining({kind:"provider",message:expect.stringContaining("503")})});
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+describe("streamed chat completions", () => {
+  const sse = (events: string[]) => {
+    const encoder = new TextEncoder();
+    const body = events.map(e => `data: ${e}\n\n`).join("");
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          // 分两片推送：验证跨 chunk 的 SSE 行缓冲正确拼接。
+          const bytes = encoder.encode(body);
+          const half = Math.ceil(bytes.length / 2);
+          controller.enqueue(bytes.slice(0, half));
+          setTimeout(() => { controller.enqueue(bytes.slice(half)); controller.close(); }, 5);
+        },
+      }),
+      { headers: { "Content-Type": "text/event-stream" } }
+    );
+  };
+  it("reassembles delta chunks into full content across split chunks", async () => {
+    const delta = (text: string) => JSON.stringify({ choices: [{ delta: { content: text } }] });
+    vi.stubGlobal("fetch", vi.fn(async () => sse([
+      delta('{"val'), delta('ue":"'), delta('fixture"}'), "[DONE]",
+    ])));
+    await expect(chatJson(messages, schema, { maxAttempts: 1 })).resolves.toEqual({ value: "fixture" });
+  });
+  it("ignores non-JSON heartbeat lines without aborting the stream", async () => {
+    const delta = (text: string) => JSON.stringify({ choices: [{ delta: { content: text } }] });
+    vi.stubGlobal("fetch", vi.fn(async () => sse([": keep-alive", "data: not-json", delta('{"value":"fixture"}'), "[DONE]"])));
+    await expect(chatJson(messages, schema, { maxAttempts: 1 })).resolves.toEqual({ value: "fixture" });
+  });
+  it("fails fast when a stream stalls between chunks", async () => {
+    vi.useFakeTimers();
+    const encoder = new TextEncoder();
+    // 只发一个分片后不再 end()：留一个始终打开的流，用于验证分片超时。
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"x"}}]}\n\n')); } });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(stream, { headers: { "Content-Type": "text/event-stream" } })));
+    const outcome = chatJson(messages, schema, { maxAttempts: 1, operationTimeoutMs: 180_000 }).catch(error => error);
+    await vi.advanceTimersByTimeAsync(61_000);
+    const error = await outcome;
+    expect(error).toMatchObject({ kind: "network" });
+    expect(String(error)).toContain("分片超时");
+  });
+  it("falls back to non-stream JSON when the endpoint ignores stream:true", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ value: "fixture" }) } }] }), { headers: { "Content-Type": "application/json" } })));
+    await expect(chatJson(messages, schema, { maxAttempts: 1 })).resolves.toEqual({ value: "fixture" });
+  });
+});
+describe("stream truncation detection", () => {
+  it("reports a truncation cause instead of a bare validation failure when finish_reason=length", async () => {
+    const encoder = new TextEncoder();
+    const body = [
+      'data: ' + JSON.stringify({ choices: [{ delta: { content: '{"value":"never ' } }] }),
+      'data: ' + JSON.stringify({ choices: [{ delta: { content: 'closes' } }], finish_reason: null }),
+      'data: ' + JSON.stringify({ choices: [{ delta: {} }], finish_reason: "length" }),
+      "data: [DONE]",
+    ].map(e => e + "\n\n").join("");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      new ReadableStream<Uint8Array>({ start(c) { c.enqueue(encoder.encode(body)); c.close(); } }),
+      { headers: { "Content-Type": "text/event-stream" } }
+    )));
+    const error = await chatJson(messages, schema, { maxAttempts: 1 }).catch(error => error);
+    expect(error).toMatchObject({ kind: "provider" });
+    expect(String(error)).toContain("长度上限截断");
   });
 });

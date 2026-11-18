@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { withAiTaskProgress, type AiTaskProgressEvent } from "../services/aiTaskProgress";
+import { aiHasCapacity } from "../services/aiResources";
 
 import {
   __setCachedToken,
   callOpenJiuwenAgent,
   fetchOpenJiuwenToken,
+  listOpenJiuwenPlatformAgents,
   OpenJiuwenError,
   parseOpenJiuwenSse,
   resolveOpenJiuwenConfigFromEnv,
@@ -93,15 +96,75 @@ describe("fetchOpenJiuwenToken", () => {
     __setCachedToken(null);
   });
 
+  it("changing credentials or gateway never reuses the former configuration's token", async () => {
+    __setCachedToken(null);
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(200, { access_token: "old", expires_in: 300 }))
+      .mockResolvedValueOnce(jsonResponse(200, { access_token: "new", expires_in: 300 }));
+    expect(await fetchOpenJiuwenToken(config, undefined, fetchImpl)).toBe("old");
+    expect(await fetchOpenJiuwenToken({ ...config, clientSecret: "changed", gateway: "http://another.example" }, undefined, fetchImpl)).toBe("new");
+    expect(fetchImpl.mock.calls[1][1]).toMatchObject({ redirect: "error" });
+    __setCachedToken(null);
+  });
+
   it("token 端点失败抛 auth 错误", async () => {
     __setCachedToken(null);
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(401, { error: "unauthorized_client", error_description: "Invalid client credentials" }));
-    await expect(fetchOpenJiuwenToken(config, undefined, fetchImpl as unknown as typeof fetch)).rejects.toThrow(/Invalid client credentials/);
+    await expect(fetchOpenJiuwenToken(config, undefined, fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({ kind: "auth", message: "openJiuwen 认证失败 (HTTP 401)" });
     __setCachedToken(null);
   });
 });
 
 describe("callOpenJiuwenAgent", () => {
+  it("publishes answer deltas before the final summary without leaking reasoning or tool arguments", async () => {
+    const events: AiTaskProgressEvent[] = [];
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } });
+    const fetchImpl = vi.fn(async () => new Response(body));
+    const encode = (event: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n`);
+    const pending = withAiTaskProgress(event => events.push(event), () => callOpenJiuwenAgent(config, "fixture", { token: "tok", fetchImpl }));
+    stream.enqueue(encode({ event: "message", reasoning_content: "HIDDEN-THOUGHT" }));
+    stream.enqueue(encode({ event: "plugin_start", plugin: { name: "tool", arguments: "PRIVATE-ARGS" } }));
+    const visible = encode({ event: "message", content: "结论：请复核" });
+    // Split inside a UTF-8 code point as a real network transport may do.
+    const boundary = visible.indexOf(0xe7) + 1;
+    stream.enqueue(visible.slice(0, boundary)); stream.enqueue(visible.slice(boundary));
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "text", text: "结论：请复核", replace: false }));
+    expect(JSON.stringify(events)).not.toMatch(/HIDDEN-THOUGHT|PRIVATE-ARGS/);
+    stream.enqueue(encode({ event: "summary_response", content: "结论：最终确认" })); stream.close();
+    expect((await pending).text).toBe("结论：最终确认");
+    expect(events.at(-1)).toEqual({ type: "text", text: "结论：最终确认", replace: true });
+  });
+  it("进度过滤器只发布可展示文本：原始结构化输出不写进进度，最终正文按过滤器校正", async () => {
+    const events: AiTaskProgressEvent[] = [];
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } });
+    const fetchImpl = vi.fn(async () => new Response(body));
+    const encode = (event: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n`);
+    const filter = { feed: (chunk: string) => chunk.includes("SAFE") ? "SAFE" : "", final: (text: string) => text.includes("SAFE") ? "SAFE-FINAL" : "" };
+    const pending = withAiTaskProgress(event => events.push(event), () => callOpenJiuwenAgent(config, "fixture", { token: "tok", fetchImpl, progressFilter: filter }));
+    stream.enqueue(encode({ event: "message", content: '{"secret":"RAW-DATA' }));
+    stream.enqueue(encode({ event: "message", content: '","reply":"SAFE"}' }));
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "text", text: "SAFE", replace: false }));
+    expect(JSON.stringify(events)).not.toMatch(/RAW-DATA/);
+    stream.enqueue(encode({ event: "summary_response", content: '{"secret":"RAW-DATA","reply":"SAFE-FINAL"}' })); stream.close();
+    const final = await pending;
+    expect(final.text).toContain("RAW-DATA");
+    expect(events.at(-1)).toEqual({ type: "text", text: "SAFE-FINAL", replace: true });
+    expect(JSON.stringify(events)).not.toMatch(/RAW-DATA/);
+  });
+  it("aborts a stalled upstream and releases its concurrency lease at the shared deadline", async () => {
+    let signal!: AbortSignal;
+    const cancel = vi.fn();
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      signal = init!.signal as AbortSignal;
+      return new Response(new ReadableStream({ cancel }));
+    });
+    await expect(callOpenJiuwenAgent(config, "fixture", { token: "tok", fetchImpl, operationTimeoutMs: 25 })).rejects.toThrow(/超时/);
+    expect(signal.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(aiHasCapacity()).toBe(true);
+  });
   const sseBody = [
     'data: {"event": "plugin_start", "plugin": {"name": "simulate_quote_margin", "arguments": "{}", "tool_call_id": "tc"}}',
     'data: {"event": "summary_response", "content": "可以报。"}',
@@ -128,5 +191,68 @@ describe("callOpenJiuwenAgent", () => {
     await expect(
       callOpenJiuwenAgent(config, "q", { token: "bad", fetchImpl: fetchImpl as unknown as typeof fetch })
     ).rejects.toThrow(OpenJiuwenError);
+  });
+});
+
+describe("listOpenJiuwenPlatformAgents", () => {
+  const listPayload = {
+    count: 1,
+    agent_list: [{
+      agent_id: "b2f0d399-bd95-4d66-ac84-ccfcabbff48b",
+      name: "FDE报价专家",
+      description: "报价助手",
+      status: "published",
+      creator: "严文会",
+      update_time: 1794971379000,
+    }],
+  };
+
+  it("读取 Agent 名称/发布状态并取已发布网页渠道短码", async () => {
+    __setCachedToken({ token: "tok", expiresAt: Date.now() + 120_000 });
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes("/channels")) {
+        return jsonResponse(200, {
+          count: 1,
+          channel_list: [{ short_code: "Xq2J3QLR", channel_type: "WEB_PAGE", status: "released" }],
+        });
+      }
+      return jsonResponse(200, listPayload);
+    });
+    const agents = await listOpenJiuwenPlatformAgents(config, { fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(agents).toHaveLength(1);
+    expect(agents[0]).toMatchObject({
+      agentId: "b2f0d399-bd95-4d66-ac84-ccfcabbff48b",
+      name: "FDE报价专家",
+      status: "published",
+      shortCode: "Xq2J3QLR",
+      channelStatus: "released",
+      channelType: "WEB_PAGE",
+    });
+    expect(String((fetchImpl.mock.calls[0] as [string])[0])).toContain(
+      "/v1/0/agent-manager/agents?workspace_id=7cc1b890588049ef8bd48fbb9ef7ac51"
+    );
+    __setCachedToken(null);
+  });
+
+  it("渠道接口失败时仍返回 Agent 目录，短码为空", async () => {
+    __setCachedToken({ token: "tok", expiresAt: Date.now() + 120_000 });
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes("/channels")) return jsonResponse(500, { error_msg: "boom" });
+      return jsonResponse(200, listPayload);
+    });
+    const agents = await listOpenJiuwenPlatformAgents(config, { fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(agents[0].name).toBe("FDE报价专家");
+    expect(agents[0].shortCode).toBeNull();
+    __setCachedToken(null);
+  });
+
+  it("目录接口 401 抛 auth 错误", async () => {
+    __setCachedToken({ token: "tok", expiresAt: Date.now() + 120_000 });
+    const fetchImpl = vi.fn(async () => jsonResponse(401, { error_msg: "认证失败" }));
+    await expect(
+      listOpenJiuwenPlatformAgents(config, { fetchImpl: fetchImpl as unknown as typeof fetch })
+    ).rejects.toMatchObject({ kind: "auth", status: 401 });
+    __setCachedToken(null);
   });
 });

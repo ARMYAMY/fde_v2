@@ -1,7 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { configInputSchema, listModelsInputSchema } from "@contracts/aiService";
-import { OpenJiuwenDisableInputSchema, OpenJiuwenSaveInputSchema, OpenJiuwenTestInputSchema } from "@contracts/openjiuwen";
+import {
+  OpenJiuwenBindAgentInputSchema,
+  OpenJiuwenDisableInputSchema,
+  OpenJiuwenSaveInputSchema,
+  OpenJiuwenTestInputSchema,
+} from "@contracts/openjiuwen";
 import { createRouter, adminQuery, protectedQuery } from "../middleware";
 import {
   aiAdminSettings,
@@ -16,8 +21,10 @@ import {
   openJiuwenStatus,
   saveOpenJiuwenConfig,
   testOpenJiuwenConfig,
+  testSavedOpenJiuwenConfig,
   OpenJiuwenConfigError,
 } from "../services/openjiuwenConfig";
+import { bindOpenJiuwenAgent, listOpenJiuwenAgents } from "../services/openjiuwenAgents";
 import { AiServiceError } from "../services/aiResources";
 
 async function safe<T>(fn: () => T | Promise<T>) {
@@ -75,11 +82,20 @@ export const aiSettingsRouter = createRouter({
   openjiuwenStatus: adminQuery.query(() => openJiuwenStatus()),
   openjiuwenTest: adminQuery
     .input(OpenJiuwenTestInputSchema)
-    .mutation(({ input }) => safe(() => testOpenJiuwenConfig(input))),
+    .mutation(({ input, ctx }) => safe(() => testOpenJiuwenConfig(input, ctx.user))),
+  openjiuwenTestSaved: adminQuery
+    .mutation(({ ctx }) => safe(() => testSavedOpenJiuwenConfig(ctx.user))),
   openjiuwenSave: adminQuery
     .input(OpenJiuwenSaveInputSchema)
-    .mutation(({ input, ctx }) => safe(() => saveOpenJiuwenConfig(input, ctx.user.id))),
+    .mutation(({ input, ctx }) => safe(() => saveOpenJiuwenConfig(input, ctx.user))),
   openjiuwenDisable: adminQuery
     .input(OpenJiuwenDisableInputSchema)
     .mutation(({ input, ctx }) => safe(() => disableOpenJiuwenConfig(input.expectedVersion, ctx.user.id))),
+
+  // —— Agent 中台智能体目录：名称来自平台，缓存用于展示与路由绑定 ——
+  openjiuwenAgents: adminQuery.query(() => safe(() => listOpenJiuwenAgents())),
+  openjiuwenAgentsSync: adminQuery.mutation(() => safe(() => listOpenJiuwenAgents({ refresh: true }))),
+  openjiuwenBindAgent: adminQuery
+    .input(OpenJiuwenBindAgentInputSchema)
+    .mutation(({ input, ctx }) => safe(() => bindOpenJiuwenAgent(input, ctx.user))),
 });

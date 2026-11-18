@@ -18,11 +18,53 @@ export const OpenJiuwenStatusSchema = z.object({
   source: z.enum(["database", "env", "none"]),
   version: z.number().int(),
   hasSecret: z.boolean(),
+  /** 连接口径（不含 secret）：对接页只读展示。 */
+  authBase: z.string().nullable(),
+  gateway: z.string().nullable(),
+  realm: z.string().nullable(),
+  clientId: z.string().nullable(),
+  workspaceId: z.string().nullable(),
+  agentShortCode: z.string().nullable(),
   contractShortCode: z.string().nullable(),
   checkedAt: z.string().nullable(),
   checks: OpenJiuwenChecksSchema.nullable(),
 });
 export type OpenJiuwenStatus = z.infer<typeof OpenJiuwenStatusSchema>;
+
+/** Agent 中台智能体目录项：名称与渠道短码以平台为准。 */
+export const OpenJiuwenAgentSchema = z.object({
+  agentId: z.string(),
+  name: z.string(),
+  description: z.string(),
+  status: z.string().nullable(),
+  creator: z.string().nullable(),
+  shortCode: z.string().nullable(),
+  channelStatus: z.string().nullable(),
+  channelType: z.string().nullable(),
+  /** 当前绑定的业务入口；同一 Agent 可同时承担默认与合同审查。 */
+  roles: z.array(z.enum(["default", "contract"])),
+});
+export type OpenJiuwenAgent = z.infer<typeof OpenJiuwenAgentSchema>;
+
+export const OpenJiuwenAgentsResultSchema = z.object({
+  ok: z.boolean(),
+  /** 同步失败时的可读原因；有缓存时仍返回上次同步的目录。 */
+  error: z.string().nullable(),
+  /** true = 当前展示的是上次同步缓存。 */
+  stale: z.boolean(),
+  workspaceId: z.string().nullable(),
+  syncedAt: z.string().nullable(),
+  agents: z.array(OpenJiuwenAgentSchema),
+});
+export type OpenJiuwenAgentsResult = z.infer<typeof OpenJiuwenAgentsResultSchema>;
+
+export const OpenJiuwenBindAgentInputSchema = z.object({
+  role: z.enum(["default", "contract"]),
+  /** 空串仅对 contract 有效：合同审查跟随默认 Agent。 */
+  agentId: z.string().trim().max(200),
+  expectedVersion: z.number().int().min(1),
+});
+export type OpenJiuwenBindAgentInput = z.infer<typeof OpenJiuwenBindAgentInputSchema>;
 
 export const OpenJiuwenTestInputSchema = z.object({
   authBase: z.string().min(1, "认证地址未填写"),

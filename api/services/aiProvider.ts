@@ -75,8 +75,11 @@ export function providerCall(
     signal: controller.signal,
     abort: onAbort,
     async fetch(
-      endpoint: "/v1/chat/completions" | "/v1/audio/transcriptions",
-      body: string | FormData
+      endpoint:
+        | "/v1/chat/completions"
+        | "/v1/audio/transcriptions"
+        | "/v1/models",
+      body?: string | FormData
     ) {
       const headerTimer = setTimeout(
         onAbort,
@@ -86,7 +89,7 @@ export function providerCall(
         if (controller.signal.aborted) throw new AiServiceError("network", "AI请求已中止或超时");
         const response = await abortableProvider(
           fetch(`${config.baseUrl}${endpoint}`, {
-            method: "POST",
+            method: endpoint === "/v1/models" ? "GET" : "POST",
             redirect: "error",
             signal: controller.signal,
             headers: {
@@ -95,7 +98,7 @@ export function providerCall(
                 ? { "Content-Type": "application/json" }
                 : {}),
             },
-            body,
+            ...(body === undefined ? {} : { body }),
           }).then(response => {
             if (controller.signal.aborted) {
               void response.body?.cancel().catch(() => undefined);

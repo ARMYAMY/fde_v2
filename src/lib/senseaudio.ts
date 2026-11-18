@@ -14,11 +14,7 @@ function sessionHeaders(): Record<string, string> {
 
 // ── Types ─────────────────────────────────────────────────
 
-export type AsrModel =
-  | 'senseaudio-asr-lite-1.5-260319'
-  | 'senseaudio-asr-1.5-260319'
-  | 'senseaudio-asr-pro-1.5-260319'
-  | 'senseaudio-asr-deepthink-1.5-260319';
+export type AsrModel = 'seed-asr-2.0';
 
 export interface TranscriptionSegment {
   id: number;
@@ -210,7 +206,7 @@ async function readChatStream(
 }
 
 /**
- * Streaming chat completion with senseaudio-s2 model.
+ * Streaming chat completion with qwen3.8-27b model.
  * Falls back to non-streaming if the server does not support SSE.
  */
 export async function chatCompletionStream(
@@ -324,7 +320,7 @@ export async function transcribeAudio(
 // ── Chat: Text Processing ─────────────────────────────────
 
 /**
- * Chat completion with senseaudio-s2 model
+ * Chat completion with qwen3.8-27b model
  * Endpoint: POST /v1/chat/completions
  */
 export async function chatCompletion(
@@ -620,7 +616,7 @@ export async function processTranscript(
       content: prompt,
     },
   ], {
-    model: 'senseaudio-s2',
+    model: 'qwen3.8-27b',
     temperature: 0.3,
     maxTokens: 32768,
     onProgress: metadata.onProgress,

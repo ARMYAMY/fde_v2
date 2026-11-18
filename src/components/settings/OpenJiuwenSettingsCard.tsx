@@ -1,24 +1,104 @@
-import { useState } from "react";
-import { Bot, Key, Loader2, ShieldCheck, Sparkles } from "lucide-react";
-import type { OpenJiuwenChecks, OpenJiuwenStatus } from "@contracts/openjiuwen";
+import { useEffect, useRef, useState } from "react";
+import { Bot, FileSignature, Loader2, PlugZap, RefreshCw, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
+import type { OpenJiuwenAgent, OpenJiuwenChecks, OpenJiuwenStatus } from "@contracts/openjiuwen";
 import { trpc } from "@/providers/trpc";
-import { Card, CardContent } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+import {
+  settingsDangerButton as buttonDanger,
+  settingsInputClass as inputClass,
+  settingsOutlineButton as buttonOutline,
+  settingsPrimaryButton as buttonPrimary,
+  SettingsSectionTitle as SectionTitle,
+  SettingsStatusBadge,
+  type SettingsBadgeTone,
+} from "./settingsUi";
 
 type Props = { isAdmin: boolean };
 
-const inputClass =
-  "w-full px-4 py-2.5 rounded-lg border border-[#e5e5e0] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6] focus:border-transparent disabled:opacity-60";
-const buttonPrimary =
-  "inline-flex items-center gap-1.5 rounded-lg bg-[#3b82f6] px-4 py-2 text-sm font-medium text-white hover:bg-[#2563eb] disabled:cursor-not-allowed disabled:opacity-50";
-const buttonOutline =
-  "inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e0] bg-white px-4 py-2 text-sm font-medium text-[#374151] hover:bg-[#f9fafb] disabled:cursor-not-allowed disabled:opacity-50";
-const buttonDanger =
-  "inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50";
+/** 检测结果行：token / agent / 工具数三段，成功绿勾、失败红叉（lucide，不用 emoji）。 */
+function ChecksStrip({ checks }: { checks: OpenJiuwenChecks }) {
+  const items = [
+    { label: "token", ok: checks.tokenOk, okText: checks.tokenLatencyMs != null ? `${checks.tokenLatencyMs}ms` : "通过", err: checks.tokenError },
+    { label: "agent", ok: checks.agentOk, okText: checks.agentLatencyMs != null ? `${checks.agentLatencyMs}ms` : "通过", err: checks.agentError },
+    ...(checks.toolCount != null ? [{ label: "工具", ok: true, okText: `${checks.toolCount} 个`, err: null as string | null | undefined }] : []),
+  ];
+  return (
+    <div className="space-y-1.5">
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        {items.map(item => (
+          <span key={item.label} className={cn("inline-flex items-center gap-1 tabular-nums", item.ok ? "text-zinc-700" : "text-red-700")}>
+            {item.ok
+              ? <ShieldCheck className="size-3.5 text-emerald-600" aria-hidden />
+              : <Sparkles className="size-3.5 text-red-500" aria-hidden />}
+            {item.label} {item.ok ? item.okText : `失败${item.err ? `：${item.err}` : ""}`}
+          </span>
+        ))}
+      </p>
+      {checks.checkedNote && !checks.agentOk && <p className="text-[11px] leading-4 text-zinc-500">{checks.checkedNote}</p>}
+    </div>
+  );
+}
 
 /**
- * 管理页第三张卡片：AI 中台（openJiuwen）配置区块。
- * 库配置优先、.env 兜底；secret 只存密文、页面永不回显；
- * 测试连接（token 必过、agent ping 允许失败）后保存；停用即降级商汤。
+ * 一行 Agent 目录：名称/状态/渠道短码来自平台；已绑定的入口显示徽标，未绑定的入口提供快捷绑定。
+ */
+function AgentRow({
+  agent,
+  canBind,
+  onBind,
+}: {
+  agent: OpenJiuwenAgent;
+  canBind: boolean;
+  onBind: (role: "default" | "contract") => void;
+}) {
+  const published = agent.status?.toLowerCase() === "published";
+  const tone: SettingsBadgeTone = published ? "ok" : agent.status ? "warning" : "neutral";
+  const statusText = published ? "已发布" : agent.status ? `状态：${agent.status}` : "状态未知";
+  const smallButton =
+    "inline-flex items-center rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 shadow-xs transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50";
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-semibold text-zinc-900">{agent.name}</p>
+          <SettingsStatusBadge tone={tone} text={statusText} />
+          {agent.roles.includes("default") && (
+            <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-700">报价默认</span>
+          )}
+          {agent.roles.includes("contract") && (
+            <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10px] font-medium text-zinc-600">合同审查</span>
+          )}
+        </div>
+        {agent.description && <p className="mt-1 line-clamp-2 text-xs leading-5 text-zinc-500">{agent.description}</p>}
+        <p className="mt-1 text-[11px] leading-4 text-zinc-400">
+          {agent.shortCode
+            ? <>渠道 <span className="font-mono text-zinc-600">{agent.shortCode}</span>{agent.channelStatus ? ` · ${agent.channelStatus}` : ""}</>
+            : "未发布网页渠道，暂时不能绑定"}
+          {agent.creator ? ` · 创建人 ${agent.creator}` : ""}
+        </p>
+      </div>
+      {agent.shortCode && (
+        <div className="flex shrink-0 flex-wrap gap-2">
+          {!agent.roles.includes("default") && (
+            <button type="button" onClick={() => onBind("default")} disabled={!canBind} className={smallButton}>
+              设为报价默认
+            </button>
+          )}
+          {!agent.roles.includes("contract") && (
+            <button type="button" onClick={() => onBind("contract")} disabled={!canBind} className={smallButton}>
+              设为合同审查
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * AI 中台「设置」Tab：接入参数 + Agent 中台智能体目录/路由 + 连通性检测。
+ * 契约（R9）：库配置优先、.env 兜底；secret 只存密文、页面永不回显；
+ * 测试连接（token 必过、agent ping 允许失败）只验证不落库；停用即降级商汤。
  */
 export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const utils = trpc.useUtils();
@@ -41,23 +121,61 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
 
   const test = trpc.aiSettings.openjiuwenTest.useMutation({
     onError,
-    onSuccess(data) { setChecks(data); notify("ok", "检测完成，尚未保存。"); },
+    onSuccess(data) { setChecks(data); notify("ok", "连通性检测完成：结果只用于确认，尚未写入配置。"); },
   });
   const save = trpc.aiSettings.openjiuwenSave.useMutation({
     onError,
     onSuccess(data) {
       utils.aiSettings.openjiuwenStatus.setData(undefined, data);
+      setAgentShortCode(data.agentShortCode ?? "");
+      setContractShortCode(data.contractShortCode ?? "");
       setClientSecret("");
-      notify("ok", "AI 中台配置已保存，三个入口即时切换到库配置。");
+      notify("ok", "配置已保存，三个入口立即改用新配置。");
     },
   });
   const disable = trpc.aiSettings.openjiuwenDisable.useMutation({
     onError,
     onSuccess(data) {
       utils.aiSettings.openjiuwenStatus.setData(undefined, data);
-      notify("ok", "AI 中台已停用，所有入口自动降级商汤/规则。");
+      notify("ok", "已停用：中台调用全部降级商汤/规则，配置保留，可随时再启用。");
     },
   });
+
+  // Agent 中台目录：名称/状态/渠道短码以平台为准，本地只缓存。
+  const agentsQuery = trpc.aiSettings.openjiuwenAgents.useQuery(undefined, { enabled: isAdmin, retry: false });
+  const syncAgents = trpc.aiSettings.openjiuwenAgentsSync.useMutation({
+    onError,
+    onSuccess(data) {
+      utils.aiSettings.openjiuwenAgents.setData(undefined, data);
+      if (data.ok) notify("ok", `已同步 ${data.agents.length} 个 Agent（名称与状态来自 Agent 中台）。`);
+      else notify("error", data.error ?? "Agent 目录同步失败");
+    },
+  });
+  const bindAgent = trpc.aiSettings.openjiuwenBindAgent.useMutation({
+    onError,
+    onSuccess(data) {
+      utils.aiSettings.openjiuwenStatus.setData(undefined, data);
+      setAgentShortCode(data.agentShortCode ?? "");
+      setContractShortCode(data.contractShortCode ?? "");
+      void utils.aiSettings.openjiuwenAgents.invalidate();
+      notify("ok", "智能体路由已更新，下一个请求立即生效。");
+    },
+  });
+
+  // 首次拿到状态时回填非密文字段；之后保留用户正在编辑的值。
+  const hydrated = useRef(false);
+  useEffect(() => {
+    const value = status.data;
+    if (!value || hydrated.current) return;
+    hydrated.current = true;
+    setAuthBase(value.authBase ?? "");
+    setRealm(value.realm ?? "");
+    setClientId(value.clientId ?? "");
+    setGateway(value.gateway ?? "");
+    setWorkspaceId(value.workspaceId ?? "");
+    setAgentShortCode(value.agentShortCode ?? "");
+    setContractShortCode(value.contractShortCode ?? "");
+  }, [status.data]);
 
   if (!isAdmin) return null;
 
@@ -68,35 +186,45 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const effectiveVersion = data?.version ?? 0;
   const shownChecks = checks ?? data?.checks ?? null;
 
-  const stateBadge =
+  const agentData = agentsQuery.data;
+  const agents = agentData?.agents ?? [];
+  const channelAgents = agents.filter(agent => !!agent.shortCode);
+  const agentError = agentsQuery.error?.message ?? agentData?.error ?? "";
+  const agentsLoading = agentsQuery.isLoading || syncAgents.isPending;
+  const canBind = state === "enabled" && effectiveVersion > 0 && !bindAgent.isPending;
+
+  const stateBadge: { tone: SettingsBadgeTone; text: string } =
     state === "enabled"
-      ? { className: "bg-green-50 border-green-200 text-green-800", text: source === "database" ? "已启用（配置来自数据库）" : "已启用（回退环境变量）" }
+      ? { tone: "ok", text: source === "database" ? "已启用 · 库配置" : "已启用 · 环境变量" }
       : state === "disabled"
-        ? { className: "bg-orange-50 border-orange-200 text-orange-800", text: source === "env" ? "已停用（当前走环境变量）" : "已停用" }
+        ? { tone: "warning", text: source === "env" ? "已停用 · 走环境变量" : "已停用" }
         : state === "error"
-          ? { className: "bg-red-50 border-red-200 text-red-800", text: "配置读取异常" }
-          : { className: "bg-zinc-50 border-zinc-200 text-zinc-600", text: "未配置（回退环境变量）" };
+          ? { tone: "error", text: "配置读取异常" }
+          : { tone: "neutral", text: "未配置" };
 
   const draft = {
     authBase: authBase.trim(), realm: realm.trim(), clientId: clientId.trim(),
     clientSecret: clientSecret.trim(), gateway: gateway.trim(),
     workspaceId: workspaceId.trim(), agentShortCode: agentShortCode.trim(),
   };
-  const requiredFilled = Object.values(draft).every(value => value.length > 0);
+  const baseFilled = [authBase, realm, clientId, gateway, workspaceId, agentShortCode].every(value => value.trim().length > 0);
+  const testReady = baseFilled && (clientSecret.trim().length > 0 || !!data?.hasSecret);
 
   const handleTest = () => {
-    if (!requiredFilled) { notify("error", "请先填齐认证地址、Realm、Client ID、Secret、网关、工作空间与智能体渠道。"); return; }
+    if (!testReady) {
+      notify("error", data?.hasSecret
+        ? "认证地址、Realm、Client ID、网关、工作空间、默认渠道都填好即可测试（Secret 留空则用已保存的那份）。"
+        : "测试前需要填齐接入参数，并填写 Client Secret（首次配置没有已保存的密文可用）。");
+      return;
+    }
     setChecks(null); setMessage("");
     test.mutate(draft);
   };
 
   const handleSave = () => {
-    if (!draft.authBase || !draft.gateway || !draft.realm || !draft.clientId || !draft.workspaceId || !draft.agentShortCode) {
-      notify("error", "还有必填项为空，无法保存。");
-      return;
-    }
+    if (!baseFilled) { notify("error", "接入参数与默认渠道还有必填项为空。"); return; }
     if (!clientSecret.trim() && !(data?.hasSecret)) {
-      notify("error", "首次保存需要填写 Client Secret（之后留空表示保持现有）。");
+      notify("error", "首次保存需要填写 Client Secret；保存后就不再需要重复填写。");
       return;
     }
     setMessage("");
@@ -109,118 +237,243 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   };
 
   const handleDisable = () => {
-    if (!window.confirm("停用后所有中台调用立即降级商汤/规则；配置保留，可再次启用。确认停用？")) return;
+    if (!window.confirm("停用后中台调用立即降级商汤/规则；配置保留，可再次启用。确认停用？")) return;
     setMessage("");
     disable.mutate({ expectedVersion: effectiveVersion });
   };
 
   return (
-    <Card>
-      <CardContent className="p-6 space-y-6">
+    <div className="space-y-4">
+      {/* 状态条：当前生效状态 + 保存 / 停用（动效与审计 Tab 同套 quote-v3-rise） */}
+      <section aria-label="中台状态" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white px-5 py-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-9 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-100">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
               <Bot className="size-4.5" aria-hidden />
             </span>
             <div>
-              <h3 className="text-sm font-semibold text-[#1a2332]">AI 中台（openJiuwen 智能体平台）</h3>
-              <p className="text-xs text-[#6b7280]">报价建议、保毛利 note、合同条款审查的智能体通道；调用失败自动降级商汤/规则</p>
+              <h3 className="text-sm font-semibold text-zinc-900">openJiuwen 智能体平台</h3>
+              <p className="text-xs text-zinc-500">配置存数据库、环境变量兜底；调用失败自动降级商汤/规则</p>
             </div>
           </div>
-          <span className={`rounded-full border px-3 py-1 text-xs font-medium ${stateBadge.className}`}>{stateBadge.text}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <SettingsStatusBadge tone={stateBadge.tone} text={stateBadge.text} />
+            <button type="button" onClick={handleSave} disabled={busy} className={buttonPrimary}>
+              {save.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ShieldCheck className="size-4" aria-hidden />}
+              保存配置
+            </button>
+            {state === "enabled" && (
+              <button type="button" onClick={handleDisable} disabled={busy} className={buttonDanger}>
+                {disable.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+                停用
+              </button>
+            )}
+          </div>
         </div>
+        {message && (
+          <p role={messageTone === "ok" ? "status" : "alert"} className={cn("mt-3 text-xs leading-5", messageTone === "ok" ? "text-zinc-600" : "text-red-700")}>
+            {message}
+          </p>
+        )}
+      </section>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+      {/* 接入参数：openJiuwen 平台侧一次性信息 */}
+      <section aria-label="接入参数" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
+        <SectionTitle icon={PlugZap} title="接入参数" note="对接 openJiuwen 平台的信息，全部保存在本系统数据库；改这里会同时影响下面所有智能体入口" />
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <label htmlFor="oj-auth-base" className="block text-sm font-medium text-[#374151]">认证地址（Keycloak）</label>
+            <label htmlFor="oj-auth-base" className="block text-sm font-medium text-zinc-700">认证地址（Keycloak）</label>
             <input id="oj-auth-base" type="text" value={authBase} onChange={e => setAuthBase(e.target.value.trim())} disabled={busy}
               placeholder="http://172.16.1.17:18083" className={inputClass} />
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="oj-gateway" className="block text-sm font-medium text-[#374151]">网关地址</label>
+            <label htmlFor="oj-gateway" className="block text-sm font-medium text-zinc-700">网关地址</label>
             <input id="oj-gateway" type="text" value={gateway} onChange={e => setGateway(e.target.value.trim())} disabled={busy}
               placeholder="http://172.16.1.17:18080" className={inputClass} />
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="oj-realm" className="block text-sm font-medium text-[#374151]">Realm</label>
+            <label htmlFor="oj-realm" className="block text-sm font-medium text-zinc-700">Realm</label>
             <input id="oj-realm" type="text" value={realm} onChange={e => setRealm(e.target.value.trim())} disabled={busy}
               placeholder="jiuwen-test" className={inputClass} />
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="oj-client-id" className="block text-sm font-medium text-[#374151]">Client ID（服务账号）</label>
+            <label htmlFor="oj-client-id" className="block text-sm font-medium text-zinc-700">Client ID（服务账号）</label>
             <input id="oj-client-id" type="text" value={clientId} onChange={e => setClientId(e.target.value.trim())} disabled={busy}
               placeholder="fde-integration" className={inputClass} />
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="oj-secret" className="block text-sm font-medium text-[#374151]">Client Secret</label>
-            <div className="relative">
-              <Key className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#9ca3af]" aria-hidden />
-              <input id="oj-secret" type="password" value={clientSecret} onChange={e => setClientSecret(e.target.value)} disabled={busy} autoComplete="new-password"
-                placeholder={data?.hasSecret ? "已配置；留空保持现有，输入新值即更换" : "请输入服务账号 Secret"}
-                className={`${inputClass} pl-10`} />
-            </div>
-            <p className="text-xs text-[#6b7280]">密文存储（与商汤 Key 同一主密钥）；页面与接口永不回显明文。</p>
+            <label htmlFor="oj-secret" className="block text-sm font-medium text-zinc-700">
+              Client Secret
+              {data?.hasSecret && <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">已保存，留空不改动</span>}
+            </label>
+            <input id="oj-secret" type="password" value={clientSecret} onChange={e => setClientSecret(e.target.value)} disabled={busy} autoComplete="new-password"
+              placeholder={data?.hasSecret ? "填写新值即替换；留空沿用已保存的 Secret" : "尚未保存，请填写"}
+              className={inputClass} />
+            <p className="text-[11px] leading-4 text-zinc-500">加密存储；页面与接口不回显明文。首次保存必填，之后只有换新 Secret 才需要再填。</p>
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="oj-workspace" className="block text-sm font-medium text-[#374151]">工作空间 ID</label>
+            <label htmlFor="oj-workspace" className="block text-sm font-medium text-zinc-700">工作空间 ID</label>
             <input id="oj-workspace" type="text" value={workspaceId} onChange={e => setWorkspaceId(e.target.value.trim())} disabled={busy}
               placeholder="7cc1b890588049ef8bd48fbb9ef7ac51" className={inputClass} />
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor="oj-agent" className="block text-sm font-medium text-[#374151]">默认智能体渠道（报价）</label>
-            <input id="oj-agent" type="text" value={agentShortCode} onChange={e => setAgentShortCode(e.target.value.trim())} disabled={busy}
-              placeholder="Xq2J3QLR" className={inputClass} />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="oj-contract" className="block text-sm font-medium text-[#374151]">合同审查渠道（可选）</label>
-            <input id="oj-contract" type="text" value={contractShortCode} onChange={e => setContractShortCode(e.target.value.trim())} disabled={busy}
-              placeholder="留空 = 复用默认渠道" className={inputClass} />
-          </div>
+        </div>
+      </section>
+
+      {/* 智能体目录与路由：名称/状态/渠道短码来自 Agent 中台；后续新增 Agent 点同步即出现 */}
+      <section aria-label="Agent 中台智能体" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <SectionTitle
+            icon={Waypoints}
+            title="Agent 中台智能体"
+            note="名称、发布状态与渠道短码实时取自 openJiuwen Agent 中台；本地不改名。新增 Agent 发布网页渠道后点「同步」即可选择"
+          />
+          <button type="button" onClick={() => syncAgents.mutate()} disabled={busy || agentsLoading} className={buttonOutline}>
+            {syncAgents.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
+            同步 Agent 目录
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={handleTest} disabled={busy || !requiredFilled} className={buttonOutline}>
-            {test.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
+        {(agentData?.syncedAt || agentData?.stale) && (
+          <p className="mt-2 text-[11px] text-zinc-400">
+            {agentData?.stale ? "使用上次同步的目录：" : "最近同步："}
+            {agentData?.syncedAt ? new Date(agentData.syncedAt).toLocaleString() : "未同步"}
+            {agentData?.workspaceId ? ` · 工作空间 ${agentData.workspaceId.slice(0, 8)}…` : ""}
+          </p>
+        )}
+
+        {agentError && (
+          <p role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50/60 px-3 py-2 text-xs leading-5 text-red-700">
+            {agentError}{agents.length > 0 ? "；下方为上次成功同步的目录。" : ""}
+          </p>
+        )}
+
+        {agentsLoading && agents.length === 0 ? (
+          <div role="status" className="mt-4 flex items-center gap-2 text-xs text-zinc-500">
+            <Loader2 className="size-4 animate-spin" aria-hidden />正在从 Agent 中台读取智能体…
+          </div>
+        ) : agents.length === 0 ? (
+          <div className="mt-4 rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 px-4 py-5 text-xs leading-5 text-zinc-500">
+            当前工作空间还没有可用的 Agent。先在 openJiuwen 创建智能体并发布网页渠道，然后点「同步 Agent 目录」。
+          </div>
+        ) : (
+          <div className="mt-4 divide-y divide-zinc-100 rounded-xl border border-zinc-200">
+            {agents.map(agent => (
+              <AgentRow
+                key={agent.agentId}
+                agent={agent}
+                canBind={canBind}
+                onBind={role => bindAgent.mutate({ role, agentId: agent.agentId, expectedVersion: effectiveVersion })}
+              />
+            ))}
+          </div>
+        )}
+
+        {!canBind && agents.length > 0 && (
+          <p className="mt-2 text-[11px] leading-4 text-zinc-400">保存接入参数并启用后，可直接在列表中把 Agent 设为报价默认或合同审查。</p>
+        )}
+
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label htmlFor="oj-agent" className="flex items-center gap-1.5 text-sm font-medium text-zinc-700">
+              <Sparkles className="size-3.5 text-zinc-400" aria-hidden />
+              默认智能体（报价）
+            </label>
+            {channelAgents.length > 0 ? (
+              <select
+                id="oj-agent"
+                value={agentShortCode}
+                onChange={event => setAgentShortCode(event.target.value)}
+                disabled={busy}
+                className={inputClass}
+              >
+                <option value="">请选择 Agent</option>
+                {channelAgents.map(agent => (
+                  <option key={agent.agentId} value={agent.shortCode!}>
+                    {agent.name} · {agent.shortCode}
+                  </option>
+                ))}
+                {agentShortCode && !channelAgents.some(agent => agent.shortCode === agentShortCode) && (
+                  <option value={agentShortCode}>{agentShortCode}（目录中未找到对应 Agent）</option>
+                )}
+              </select>
+            ) : (
+              <input
+                id="oj-agent"
+                type="text"
+                value={agentShortCode}
+                onChange={event => setAgentShortCode(event.target.value.trim())}
+                disabled={busy}
+                placeholder="Xq2J3QLR"
+                className={inputClass}
+              />
+            )}
+            <p className="text-[11px] leading-4 text-zinc-500">报价建议、AI 改价助手与保毛利 note 走这个 Agent，必填；保存配置时生效。</p>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="oj-contract" className="flex items-center gap-1.5 text-sm font-medium text-zinc-700">
+              <FileSignature className="size-3.5 text-zinc-400" aria-hidden />
+              合同审查智能体
+            </label>
+            {channelAgents.length > 0 ? (
+              <select
+                id="oj-contract"
+                value={contractShortCode}
+                onChange={event => setContractShortCode(event.target.value)}
+                disabled={busy}
+                className={inputClass}
+              >
+                <option value="">跟随默认智能体</option>
+                {channelAgents.map(agent => (
+                  <option key={agent.agentId} value={agent.shortCode!}>
+                    {agent.name} · {agent.shortCode}
+                  </option>
+                ))}
+                {contractShortCode && !channelAgents.some(agent => agent.shortCode === contractShortCode) && (
+                  <option value={contractShortCode}>{contractShortCode}（目录中未找到对应 Agent）</option>
+                )}
+              </select>
+            ) : (
+              <input
+                id="oj-contract"
+                type="text"
+                value={contractShortCode}
+                onChange={event => setContractShortCode(event.target.value.trim())}
+                disabled={busy}
+                placeholder="留空 = 跟随默认"
+                className={inputClass}
+              />
+            )}
+            <p className="text-[11px] leading-4 text-zinc-500">留空时合同审查跟随默认 Agent；选择器名称与短码来自 Agent 中台。</p>
+          </div>
+        </div>
+        <p className="mt-3 text-[11px] leading-4 text-zinc-400">
+          {agents.length > 1
+            ? `当前工作空间共 ${agents.length} 个 Agent；新增入口时在这里按名称选择，不再手抄渠道短码。`
+            : "后续新增 Agent（知识库、灰度、记忆等）时，发布网页渠道后同步即可在这里按名称选择。"}
+        </p>
+      </section>
+
+      {/* Agent 卡片列表的快捷绑定在目录区内；这里只保留连通性检测 */}
+
+      {/* 连通性检测：只验证、不落库 */}
+      <section aria-label="连通性检测" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
+        <SectionTitle icon={ShieldCheck} title="连通性检测" note="按上方当前填写值真实调一次 token + agent ping；只验证，不保存" />
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={handleTest} disabled={busy || !testReady} className={buttonOutline}>
+            {test.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <PlugZap className="size-4" aria-hidden />}
             测试连接
           </button>
-          <button type="button" onClick={handleSave} disabled={busy} className={buttonPrimary}>
-            {save.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ShieldCheck className="size-4" aria-hidden />}
-            保存配置
-          </button>
-          {state === "enabled" && (
-            <button type="button" onClick={handleDisable} disabled={busy} className={buttonDanger}>
-              {disable.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
-              停用
-            </button>
-          )}
+          {data?.checkedAt && <span className="text-[11px] text-zinc-400">上次检测：{new Date(data.checkedAt).toLocaleString()}</span>}
         </div>
-
+        {testReady || data?.hasSecret ? null : (
+          <p className="mt-2 text-[11px] leading-4 text-zinc-500">填齐接入参数与 Secret 后可测试。</p>
+        )}
         {shownChecks && (
-          <div className="rounded-lg border border-[#f0f0ec] bg-[#fafaf8] px-3 py-2 text-xs text-[#374151]">
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>token {shownChecks.tokenOk ? `✓ ${shownChecks.tokenLatencyMs ?? "?"}ms` : `✗ ${shownChecks.tokenError ?? "失败"}`}</span>
-              <span>agent {shownChecks.agentOk ? `✓ ${shownChecks.agentLatencyMs ?? "?"}ms` : `✗ ${shownChecks.agentError ?? "失败"}`}</span>
-              {shownChecks.toolCount != null && <span>工具 {shownChecks.toolCount} 个</span>}
-            </p>
-            {shownChecks.checkedNote && <p className="mt-1 text-[#6b7280]">{shownChecks.checkedNote}</p>}
+          <div className="mt-3 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2.5">
+            <ChecksStrip checks={shownChecks} />
           </div>
         )}
-
-        {message && (
-          <p role={messageTone === "ok" ? "status" : "alert"} className={messageTone === "ok" ? "text-sm text-[#374151]" : "text-sm text-red-700"}>
-            {message}
-          </p>
-        )}
-
-        {data?.checkedAt && <p className="text-xs text-[#6b7280]">上次检测：{new Date(data.checkedAt).toLocaleString()}</p>}
-
-        <div className="border-t border-[#f0f0ec] pt-3">
-          <p className="text-xs text-[#6b7280]">
-            库配置优先，`.env` 的 OPENJIUWEN_* 作为兜底；停用或未配置时三个入口自动降级商汤/规则，页面无感。
-            中台调用审计（调用量/降级率/耗时）已落库，可经 openjiuwen.recentCalls / callStats 查询。
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+      </section>
+    </div>
   );
 }

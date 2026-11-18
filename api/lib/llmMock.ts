@@ -3,10 +3,18 @@
  * 返回能通过 Zod 校验的确定性数据，用于无 Key 环境下的全量测试。
  */
 import type { ZodType } from "zod";
-import type { ChatMessage } from "./llm";
+import { chatMessageText, type ChatMessage } from "./llm";
 
 export function mockChatJson<T>(messages: ChatMessage[], schema: ZodType<T>): T {
-  const joined = messages.map((m) => m.content).join("\n");
+  const joined = messages.map(chatMessageText).join("\n");
+
+  // 客户需求图片转写场景（视觉识别）
+  if (joined.includes("客户需求图片转写")) {
+    return schema.parse({
+      text: "【模拟】客户需要一个内部知识库问答系统，接入企业微信并完成操作培训。",
+      unclear: false,
+    }) as T;
+  }
 
   // 报价文案改写场景
   if (joined.includes("报价文案助手")) {

@@ -191,7 +191,7 @@ function rest(handler: (c: Context<AgentEnv>) => Promise<unknown>) {
   };
 }
 
-/** PAT 鉴权：仅接受在「报价 → Agent 接入」创建的个人令牌。 */
+/** PAT 鉴权：仅接受在「AI 中台 → 设置 → Agent 接入」创建的个人令牌。 */
 export const mcpRoutes = new Hono<AgentEnv>();
 
 mcpRoutes.use("*", async (c, next) => {
@@ -199,7 +199,7 @@ mcpRoutes.use("*", async (c, next) => {
   const user = token ? resolveAgentToken(token) : null;
   if (!user) {
     return c.json(
-      { error: "Unauthorized", message: "缺少有效的 Agent 访问令牌。请在「报价 → Agent 接入」创建 PAT，并以 Authorization: Bearer <token> 调用。" },
+      { error: "Unauthorized", message: "缺少有效的 Agent 访问令牌。请在「AI 中台 → 设置 → Agent 接入」创建 PAT，并以 Authorization: Bearer <token> 调用。" },
       401,
       { "WWW-Authenticate": 'Bearer realm="fde-quote"' }
     );
@@ -275,7 +275,10 @@ mcpRoutes.post("/rpc", async c => {
   const fail = (code: number, message: string) => c.json({ jsonrpc: "2.0", id, error: { code, message } }, 200);
 
   if (!request || Array.isArray(request) || request.jsonrpc !== "2.0" || typeof request.method !== "string" || !request.method) return fail(-32600, "Invalid Request");
-  if (request.method.startsWith("notifications/")) return c.body(null, 202);
+  // MCP 通知：规范要求 202 Accepted 且无响应体。注意不能用 c.body(null, 202)——
+  // Hono 会补上 content-type: text/plain，MCP Java SDK 会把非 JSON/SSE 的类型当作
+  // "Unknown media type" 致命错误（openJiuwen 平台因此误报认证失败 02401164）。
+  if (request.method.startsWith("notifications/")) return new Response(null, { status: 202, headers: { "Content-Length": "0" } });
 
   switch (request.method) {
     case "initialize":
@@ -308,8 +311,17 @@ mcpRoutes.post("/rpc", async c => {
   }
 });
 
+/**
+ * MCP Streamable HTTP GET：按协议规范，服务端可不提供 SSE 事件流。
+ * 正确行为是返回 405 + Allow: POST，让客户端按无服务端推送模式继续用 POST JSON-RPC。
+ * （此前 405 响应未带 Allow 头，且正文为普通 JSON——Java SDK 会把没有 Allow: POST 的 405
+ * 当成致命错误走异常分支，最终被平台误报为「认证失败 02401164」。）
+ */
 mcpRoutes.get("/rpc", c =>
-  c.json({ error: "Method Not Allowed", message: "MCP 使用 POST + JSON-RPC；SSE 流未启用。" }, 405)
+  c.body("SSE stream not supported. Use POST with JSON-RPC.", 405, {
+    "Allow": "POST",
+    "Content-Type": "text/plain; charset=utf-8",
+  })
 );
 
 export async function callTool(user: SessionUser, name: string | undefined, args: Record<string, unknown>) {

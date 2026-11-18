@@ -1,6 +1,7 @@
 /** openJiuwen 调用审计落库测试：建表幂等 + 成功/降级各写一条（内存 SQLite）。 */
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+process.env.OPENJIUWEN_AUDIT_TEST = "1";
 
 vi.mock("../queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../queries/connection")>();
@@ -12,7 +13,8 @@ vi.mock("../queries/connection", async importOriginal => {
 
 import { __setCachedToken, auditOpenJiuwenFallback, callOpenJiuwenAgent, OpenJiuwenError, type OpenJiuwenConfig } from "./openjiuwen";
 import { getSqliteClient } from "../queries/connection";
-import { migrateOpenJiuwenCalls } from "../../db/openjiuwen-call-schema";
+import { openjiuwenRouter } from "../routers/openjiuwen";
+import { MIGRATION_ID_V3, migrateOpenJiuwenCalls } from "../../db/openjiuwen-call-schema";
 
 const config: OpenJiuwenConfig = {
   authBase: "http://kc.example",
@@ -54,6 +56,62 @@ describe("migrateOpenJiuwenCalls", () => {
     }
     db.close();
   });
+  it("clears legacy content without losing the audit event", () => {
+    const db = new Database(":memory:");
+    db.exec("CREATE TABLE schema_migrations (id TEXT PRIMARY KEY)");
+    migrateOpenJiuwenCalls(db);
+    db.prepare("DELETE FROM schema_migrations WHERE id=?").run("20261118_openjiuwen_audit_metadata_v1");
+    db.prepare(`INSERT INTO openjiuwen_agent_calls (request_id, short_code, status, fallback_kind, latency_ms, created_at_ms, query_brief, error_brief)
+      VALUES ('legacy', 'agent', 'fallback', 'network', 20, 1, '报价内容', '上游原文')`).run();
+    migrateOpenJiuwenCalls(db);
+    migrateOpenJiuwenCalls(db);
+    expect(db.prepare("SELECT request_id, query_brief, error_brief FROM openjiuwen_agent_calls").get()).toEqual({ request_id: "legacy", query_brief: null, error_brief: "network" });
+    db.close();
+  });
+  it("preserves fast historical calls and explicitly tagged tests on upgrade", () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec("CREATE TABLE schema_migrations (id TEXT PRIMARY KEY)");
+      migrateOpenJiuwenCalls(db);
+      db.prepare("DELETE FROM schema_migrations WHERE id=?").run(MIGRATION_ID_V3);
+      db.exec(`INSERT INTO openjiuwen_agent_calls (request_id, short_code, status, latency_ms, created_at_ms, source)
+        VALUES ('business', 'agent', 'success', 20, 1, 'runtime'), ('test', 'agent', 'success', 20, 1, 'test')`);
+      migrateOpenJiuwenCalls(db);
+      expect(db.prepare("SELECT request_id, source FROM openjiuwen_agent_calls ORDER BY id").all()).toEqual([
+        { request_id: "business", source: "runtime" }, { request_id: "test", source: "test" },
+      ]);
+    } finally { db.close(); }
+  });
+});
+
+it("aggregates only measured latencies across channels and days, with admin access and source filtering", async () => {
+  const db = getSqliteClient();
+  migrateOpenJiuwenCalls(db);
+  db.exec("SAVEPOINT latency_fixture");
+  try {
+    const insert = db.prepare(`INSERT INTO openjiuwen_agent_calls (request_id, channel, short_code, status, latency_ms, created_at_ms, source)
+      VALUES (?, ?, 'agent', ?, ?, ?, ?)`);
+    const now = Date.now();
+    insert.run("a", "advice", "success", 100, now, "runtime");
+    insert.run("b", "advice", "fallback", 0, now, "runtime");
+    insert.run("c", "contract", "success", 301, now, "runtime");
+    insert.run("d", "contract", "fallback", 0, now - 86_400_000, "runtime");
+    insert.run("e", "contract", "success", 900, now, "test");
+    const caller = (role: string) => openjiuwenRouter.createCaller({
+      user: { id: 1, username: "fixture", role, displayName: null }, req: new Request("http://fixture.invalid"), resHeaders: new Headers(),
+    });
+    const stats = await caller("admin").callStats({ days: 7 });
+    expect(stats.avgLatencyMs).toBe(201);
+    expect(stats.days.map(({ total, fallback, avgLatencyMs }) => ({ total, fallback, avgLatencyMs }))).toEqual([
+      { total: 3, fallback: 1, avgLatencyMs: 201 }, { total: 1, fallback: 1, avgLatencyMs: 0 },
+    ]);
+    expect(stats.overall).toEqual([
+      { channel: "advice", total: 2, fallback: 1, avgLatencyMs: 100 },
+      { channel: "contract", total: 2, fallback: 1, avgLatencyMs: 301 },
+    ]);
+    expect((await caller("admin").callStats({ days: 7, source: "test" })).avgLatencyMs).toBe(900);
+    await expect(caller("user").callStats({ days: 7 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  } finally { db.exec("ROLLBACK TO latency_fixture; RELEASE latency_fixture"); }
 });
 
 describe("audit 落库", () => {
@@ -61,7 +119,7 @@ describe("audit 落库", () => {
     ensure();
     const sseBody = 'data: {"event": "plugin_start", "plugin": {"name": "simulate_quote_margin", "arguments": "{}", "tool_call_id": "tc"}}\ndata: {"event": "summary_response", "content": "可以报。"}';
     const fetchImpl = vi.fn().mockResolvedValue(new Response(sseBody, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
-    const reply = await callOpenJiuwenAgent(config, "q", { token: "tok", fetchImpl: fetchImpl as unknown as typeof fetch });
+    const reply = await callOpenJiuwenAgent(config, "合同业务正文", { token: "tok", fetchImpl: fetchImpl as unknown as typeof fetch, context: { queryBrief: "客户敏感内容" } });
 
     const rows = allRows();
     expect(rows).toHaveLength(1);
@@ -73,6 +131,7 @@ describe("audit 落库", () => {
     expect(row.fallback_kind).toBeNull();
     expect(row.tool_count).toBe(1);
     expect(row.text_length).toBe("可以报。".length);
+    expect(row.query_brief).toBeNull();
     expect(row.latency_ms).toBeGreaterThanOrEqual(0);
   });
 
@@ -91,6 +150,7 @@ describe("audit 落库", () => {
     expect(row.request_id).toBe("req-fallback-1");
     expect(row.channel).toBe("contract_review");
     expect(row.fallback_kind).toBe("network");
+    expect(row.error_brief).toBe("network");
     expect(row.latency_ms).toBe(420);
     expect(row.tool_count).toBe(0);
   });

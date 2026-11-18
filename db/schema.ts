@@ -17,6 +17,8 @@ export const aiServiceConfigs = sqliteTable("ai_service_configs", {
   encryptedKey: text("encrypted_key"),
   nonce: text("nonce"),
   authTag: text("auth_tag"),
+  baseUrl: text("base_url"),
+  model: text("model"),
   version: integer("version").notNull(),
   checksJson: text("checks_json", { mode: "json" }).$type<import("../contracts/aiService").AiChecks | null>(),
   checkedAt: integer("checked_at", { mode: "timestamp" }),

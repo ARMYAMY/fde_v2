@@ -74,8 +74,19 @@ export function aiDefaults() {
       /\/$/,
       ""
     ),
-    model: process.env.LLM_MODEL || "senseaudio-s2",
-    audioModel: process.env.ASR_MODEL || "senseaudio-asr-pro-1.5-260319",
+    model: process.env.LLM_MODEL || "qwen3.8-27b",
+    audioModel: process.env.ASR_MODEL || "seed-asr-2.0",
+  };
+}
+// Saved overrides win over env defaults; blank clears the override.
+function mergeOverrides(
+  record: { baseUrl: string | null; model: string | null } | undefined
+) {
+  const defaults = aiDefaults();
+  return {
+    baseUrl: record?.baseUrl?.trim() || defaults.baseUrl,
+    model: record?.model?.trim() || defaults.model,
+    audioModel: defaults.audioModel,
   };
 }
 export function resolveAiConfig(): AiSnapshot {
@@ -85,7 +96,11 @@ export function resolveAiConfig(): AiSnapshot {
   const apiKey = record ? decrypt(record) : process.env.LLM_API_KEY?.trim();
   if (!apiKey)
     throw new AiServiceError("config", "AI服务尚未配置，请联系管理员");
-  return { ...aiDefaults(), apiKey, version: record?.version ?? 0 };
+  return {
+    ...mergeOverrides(record),
+    apiKey,
+    version: record?.version ?? 0,
+  };
 }
 export function aiServiceStatus(): AiStatus {
   try {
@@ -103,10 +118,13 @@ export function aiServiceStatus(): AiStatus {
 export function aiAdminSettings() {
   const record = row();
   return {
-    ...aiDefaults(),
+    // Effective values (override or default) for display; raw override below.
+    ...mergeOverrides(record),
     ...aiServiceStatus(),
     version: record?.version ?? 0,
     hasKey: !!(record ? record.encryptedKey : process.env.LLM_API_KEY?.trim()),
+    savedBaseUrl: record?.baseUrl ?? null,
+    savedModel: record?.model ?? null,
     checks: record?.checksJson ?? null,
     checkedAt: record?.checkedAt?.toISOString() ?? null,
   };
@@ -119,6 +137,8 @@ export function aiWorkPaused() {
 }
 function draft(input: {
   apiKey?: string;
+  baseUrl?: string;
+  model?: string;
   expectedVersion: number;
 }): AiSnapshot {
   const record = row();
@@ -132,7 +152,13 @@ function draft(input: {
     input.apiKey?.trim() ||
     (record ? decrypt(record) : process.env.LLM_API_KEY?.trim());
   if (!apiKey) throw new AiServiceError("config", "请填写API Key", 400);
-  return { ...aiDefaults(), apiKey, version: input.expectedVersion };
+  // Unlike the key, these fields are submitted verbatim: blank clears the
+  // override and falls back to the env default.
+  const overrides = mergeOverrides({
+    baseUrl: input.baseUrl !== undefined ? input.baseUrl : record?.baseUrl ?? null,
+    model: input.model !== undefined ? input.model : record?.model ?? null,
+  });
+  return { ...overrides, apiKey, version: input.expectedVersion };
 }
 
 // Small synthetic WAV; never submits a real department recording during a probe.
@@ -223,13 +249,59 @@ async function check(config: AiSnapshot, userId: number): Promise<AiChecks> {
   return { text, audio };
 }
 export async function testAiSettings(
-  input: { apiKey?: string; expectedVersion: number },
+  input: {
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+    expectedVersion: number;
+  },
   userId: number
 ) {
   return check(draft(input), userId);
 }
+export async function listAiModels(
+  input: { apiKey?: string; baseUrl?: string; expectedVersion: number },
+  userId: number
+) {
+  const config = draft(input);
+  const call = providerCall(
+    config,
+    "settings_models",
+    undefined,
+    aiTimeout("AI_PROBE_TIMEOUT_MS", 30_000),
+    userId
+  );
+  let state = "failed";
+  try {
+    const data = await providerJson(
+      await call.fetch("/v1/models", undefined)
+    );
+    const raw = Array.isArray(data.data) ? data.data : [];
+    const models: { id: string; ownedBy?: string }[] = [];
+    for (const item of raw) {
+      const m = item as { id?: unknown; owned_by?: unknown };
+      if (typeof m?.id === "string" && m.id.trim())
+        models.push({
+          id: m.id,
+          ownedBy: typeof m.owned_by === "string" ? m.owned_by : undefined,
+        });
+    }
+    if (!models.length)
+      throw new AiServiceError("provider", "模型列表为空或格式不正确");
+    state = "success";
+    return { baseUrl: config.baseUrl, models };
+  } finally {
+    call.abort();
+    call.finish(state);
+  }
+}
 export async function saveAiSettings(
-  input: { apiKey?: string; expectedVersion: number },
+  input: {
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+    expectedVersion: number;
+  },
   userId: number
 ) {
   const config = draft(input);
@@ -237,9 +309,21 @@ export async function saveAiSettings(
   const checks = await check(config, userId);
   if (checks.text.state !== "passed")
     throw new AiServiceError("provider", "文本检测未通过，原配置已保留", 400);
+  // Blank input clears the override (null column, env default applies);
+  // undefined keeps whatever the draft already resolved for that field.
+  const baseUrlToSave =
+    input.baseUrl === undefined
+      ? row()?.baseUrl ?? null
+      : input.baseUrl.trim() || null;
+  const modelToSave =
+    input.model === undefined
+      ? row()?.model ?? null
+      : input.model.trim() || null;
   getDb().transaction(tx => {
     const values = {
       ...encrypted,
+      baseUrl: baseUrlToSave,
+      model: modelToSave,
       enabled: true,
       checksJson: checks,
       checkedAt: new Date(),
@@ -276,7 +360,12 @@ export async function saveAiSettings(
         entityType: "ai_service",
         entityId: 1,
         action: "configure",
-        afterJson: { version: values.version, enabled: true },
+        afterJson: {
+          version: values.version,
+          enabled: true,
+          baseUrl: values.baseUrl,
+          model: values.model,
+        },
       })
       .run();
   });

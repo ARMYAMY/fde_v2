@@ -130,6 +130,12 @@ export type OpenJiuwenStatus = {
   source: "database" | "env" | "none";
   version: number;
   hasSecret: boolean;
+  authBase: string | null;
+  gateway: string | null;
+  realm: string | null;
+  clientId: string | null;
+  workspaceId: string | null;
+  agentShortCode: string | null;
   contractShortCode: string | null;
   checkedAt: string | null;
   checks: OpenJiuwenChecks | null;
@@ -143,8 +149,8 @@ export function openJiuwenStatus(): OpenJiuwenStatus {
     if (!record) {
       const envConfig = (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
       return envConfig
-        ? { state: "disabled", source: "env", version: 0, hasSecret: !!envConfig.clientSecret, contractShortCode: resolveContractShortCode(), checkedAt: null, checks: null }
-        : { state: "unconfigured", source: "none", version: 0, hasSecret: false, contractShortCode: null, checkedAt: null, checks: null };
+        ? { state: "disabled", source: "env", version: 0, hasSecret: !!envConfig.clientSecret, ...configFacts(envConfig), contractShortCode: resolveContractShortCode(), checkedAt: null, checks: null }
+        : { state: "unconfigured", source: "none", version: 0, hasSecret: false, authBase: null, gateway: null, realm: null, clientId: null, workspaceId: null, agentShortCode: null, contractShortCode: null, checkedAt: null, checks: null };
     }
     const parsedChecks = record.checksJson ? safeParseChecks(record.checksJson) : null;
     let state: OpenJiuwenStatus["state"] = "enabled";
@@ -154,18 +160,31 @@ export function openJiuwenStatus(): OpenJiuwenStatus {
       const envConfig = (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
       source = envConfig ? "env" : "none";
     }
+    const effective = record.enabled ? resolveOpenJiuwenConfig() : (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
     return {
       state,
       source,
       version: record.version,
       hasSecret: !!(record.encryptedKey ?? process.env.OPENJIUWEN_CLIENT_SECRET?.trim()),
+      ...configFacts(effective),
       contractShortCode: (record.contractShortCode ?? "").trim() || null,
       checkedAt: record.checkedAt ? new Date(record.checkedAt).toISOString() : null,
       checks: parsedChecks,
     };
   } catch {
-    return { state: "error", source: "none", version: 0, hasSecret: false, contractShortCode: null, checkedAt: null, checks: null };
+    return { state: "error", source: "none", version: 0, hasSecret: false, authBase: null, gateway: null, realm: null, clientId: null, workspaceId: null, agentShortCode: null, contractShortCode: null, checkedAt: null, checks: null };
   }
+}
+
+function configFacts(config: OpenJiuwenConfig | null) {
+  return {
+    authBase: config?.authBase ?? null,
+    gateway: config?.gateway ?? null,
+    realm: config?.realm ?? null,
+    clientId: config?.clientId ?? null,
+    workspaceId: config?.workspaceId ?? null,
+    agentShortCode: config?.shortCode ?? null,
+  };
 }
 
 function safeParseChecks(raw: string): OpenJiuwenChecks | null {
@@ -185,7 +204,7 @@ export async function testOpenJiuwenConfig(input: {
   gateway: string;
   workspaceId: string;
   agentShortCode: string;
-}): Promise<OpenJiuwenChecks> {
+}, actor?: { id: number; username: string }): Promise<OpenJiuwenChecks> {
   const checks: OpenJiuwenChecks = { tokenOk: false, tokenLatencyMs: null, agentOk: false, agentLatencyMs: null, toolCount: null, checkedNote: "" };
   const required: Array<[string, string]> = [
     ["认证地址", input.authBase], ["Realm", input.realm], ["Client ID", input.clientId],
@@ -218,7 +237,15 @@ export async function testOpenJiuwenConfig(input: {
 
   const agentStarted = Date.now();
   try {
-    const reply = await callOpenJiuwenAgent(candidate, "连通性测试：请回复「ok」。", { token, channel: "config_test" });
+    const reply = await callOpenJiuwenAgent(candidate, "连通性测试：请回复「ok」。", {
+      token, channel: "config_test",
+      context: {
+        userId: actor?.id ?? null,
+        username: actor?.username ?? null,
+        originLabel: "AI 中台 · 连接测试",
+        queryBrief: "token 连通性 + agent ping（不发送业务数据）",
+      },
+    });
     checks.agentOk = true;
     checks.agentLatencyMs = Date.now() - agentStarted;
     checks.toolCount = reply.toolCalls.length;
@@ -227,6 +254,23 @@ export async function testOpenJiuwenConfig(input: {
     checks.agentLatencyMs = Date.now() - agentStarted;
     checks.agentError = error instanceof OpenJiuwenError ? `${error.kind}: ${(error as Error).message.slice(0, 120)}` : String(error).slice(0, 160);
     checks.checkedNote = `token 通过（${checks.tokenLatencyMs}ms）；agent ping 失败（${checks.agentError}）——渠道可能未发布新版本，允许保存但上线前请复核。`;
+  }
+  return checks;
+}
+
+/** 测试当前生效配置（库或 env），不要求重新输入 secret；结果写回状态条。 */
+export async function testSavedOpenJiuwenConfig(user: { id: number; username: string }): Promise<OpenJiuwenChecks> {
+  const config = resolveOpenJiuwenConfig();
+  if (!config) throw new OpenJiuwenConfigError("AI 中台尚未配置，先在「设置」填写连接参数。");
+  const checks = await testOpenJiuwenConfig({ ...config, agentShortCode: config.shortCode }, user);
+  const record = row();
+  if (record) {
+    getDb().transaction(tx => {
+      tx.update(openJiuwenConfigs)
+        .set({ checksJson: JSON.stringify(checks), checkedAt: new Date(), updatedBy: user.id, updatedAt: new Date() })
+        .where(eq(openJiuwenConfigs.id, 1))
+        .run();
+    });
   }
   return checks;
 }
@@ -243,7 +287,7 @@ export async function saveOpenJiuwenConfig(
     contractShortCode?: string;
     expectedVersion: number;
   },
-  userId: number
+  actor: { id: number; username: string }
 ): Promise<OpenJiuwenStatus> {
   const record = row();
   if ((record?.version ?? 0) !== input.expectedVersion)
@@ -257,7 +301,7 @@ export async function saveOpenJiuwenConfig(
   const checks = await testOpenJiuwenConfig({
     authBase: input.authBase, realm: input.realm, clientId: input.clientId,
     clientSecret: secretForTest, gateway: input.gateway, workspaceId: input.workspaceId, agentShortCode: input.agentShortCode,
-  });
+  }, actor);
   if (!checks.tokenOk)
     throw new OpenJiuwenConfigError(`token 检测未通过，配置未保存：${checks.tokenError ?? "未知错误"}`);
 
@@ -279,7 +323,7 @@ export async function saveOpenJiuwenConfig(
       contractShortCode,
       checksJson: JSON.stringify(checks),
       checkedAt: new Date(),
-      updatedBy: userId,
+      updatedBy: actor.id,
       updatedAt: new Date(),
       version: input.expectedVersion + 1,
     };
@@ -288,7 +332,7 @@ export async function saveOpenJiuwenConfig(
       : tx.update(openJiuwenConfigs).set(values).where(and(eq(openJiuwenConfigs.id, 1), eq(openJiuwenConfigs.version, input.expectedVersion))).run().changes;
     if (changed !== 1) throw new OpenJiuwenConfigError("配置已变更，原提交未覆盖，请刷新后重试", 409);
     tx.insert(auditLogs).values({
-      actorUserId: userId, entityType: "openjiuwen_config", entityId: 1, action: "configure",
+      actorUserId: actor.id, entityType: "openjiuwen_config", entityId: 1, action: "configure",
       afterJson: { version: values.version, enabled: true, agentShortCode: values.agentShortCode, contractShortCode: values.contractShortCode, tokenOk: checks.tokenOk, agentOk: checks.agentOk },
     }).run();
   });
@@ -308,6 +352,37 @@ export function disableOpenJiuwenConfig(expectedVersion: number, userId: number)
     tx.insert(auditLogs).values({
       actorUserId: userId, entityType: "openjiuwen_config", entityId: 1, action: "disable",
       afterJson: { version: expectedVersion + 1, enabled: false },
+    }).run();
+  });
+  return openJiuwenStatus();
+}
+
+/**
+ * 绑定业务入口 → Agent 渠道短码。
+ * 只改路由字段，不重测连接、不碰 secret；contract 传空串表示跟随默认 Agent。
+ */
+export function bindOpenJiuwenChannel(
+  input: { role: "default" | "contract"; shortCode: string; expectedVersion: number },
+  actor: { id: number; username: string }
+): OpenJiuwenStatus {
+  const record = row();
+  if (!record || record.version !== input.expectedVersion)
+    throw new OpenJiuwenConfigError("配置已变更或尚未保存，请刷新后重试", 409);
+  const shortCode = input.shortCode.trim();
+  if (input.role === "default" && !shortCode)
+    throw new OpenJiuwenConfigError("默认智能体的渠道短码不能为空");
+  getDb().transaction(tx => {
+    const values = input.role === "default"
+      ? { agentShortCode: shortCode, version: input.expectedVersion + 1, updatedBy: actor.id, updatedAt: new Date() }
+      : { contractShortCode: shortCode || null, version: input.expectedVersion + 1, updatedBy: actor.id, updatedAt: new Date() };
+    const changed = tx.update(openJiuwenConfigs)
+      .set(values)
+      .where(and(eq(openJiuwenConfigs.id, 1), eq(openJiuwenConfigs.version, input.expectedVersion)))
+      .run().changes;
+    if (changed !== 1) throw new OpenJiuwenConfigError("配置已变更，原提交未覆盖，请刷新后重试", 409);
+    tx.insert(auditLogs).values({
+      actorUserId: actor.id, entityType: "openjiuwen_config", entityId: 1, action: "bind_agent",
+      afterJson: { version: input.expectedVersion + 1, role: input.role, shortCode: shortCode || null },
     }).run();
   });
   return openJiuwenStatus();

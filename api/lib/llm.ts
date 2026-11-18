@@ -5,17 +5,24 @@
  * 环境变量：
  *   LLM_API_KEY   — Provider 密钥（必填，未配置时 AI 功能降级为不可用并明确报错）
  *   LLM_BASE_URL  — 默认 https://token.sensetime.com/api
- *   LLM_MODEL     — 默认 senseaudio-s2
+ *   LLM_MODEL     — 默认 qwen3.8-27b
  *   LLM_MOCK=1    — 测试模式：不发起真实请求，返回确定性模拟数据
  */
 import { z, type ZodType } from "zod";
 import { resolveAiConfig } from "../services/aiServiceConfig";
 import { providerCall, providerJson } from "../services/aiProvider";
 import { AiServiceError } from "../services/aiResources";
+import { reportAiFirstToken, reportAiText } from "../services/aiTaskProgress";
+
+/** 与 aiProvider 同名配置读取保持一致：env 优先，缺省回退。 */
+const aiTimeout = (name: string, fallback: number) => {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
 
 export const LLM_CONFIG = {
   baseUrl: process.env.LLM_BASE_URL || "https://token.sensetime.com/api",
-  model: process.env.LLM_MODEL || "senseaudio-s2",
+  model: process.env.LLM_MODEL || "qwen3.8-27b",
   get apiKey() {
     return resolveAiConfig().apiKey;
   },
@@ -24,9 +31,19 @@ export const LLM_CONFIG = {
   },
 };
 
+/** OpenAI 兼容多模态内容：文本片段或 data URL 图片。 */
+export type ChatContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
-  content: string;
+  content: string | ChatContentPart[];
+}
+
+/** 把多模态消息压平成可搜索/断言的文本（图片部分忽略）。 */
+export function chatMessageText(message: ChatMessage): string {
+  return typeof message.content === "string"
+    ? message.content
+    : message.content.filter(part => part.type === "text").map(part => part.text).join("\n");
 }
 
 export class LlmError extends Error {
@@ -48,6 +65,8 @@ export interface LlmOperationOptions {
   signal?: AbortSignal;
   /** Wall-clock budget for the entire operation, including all retries. */
   operationTimeoutMs?: number;
+  /** 触发人（供中台调用审计落库；不参与模型请求）。 */
+  actor?: { id: number; username: string };
 }
 
 export interface LlmChatOptions extends LlmOperationOptions {
@@ -98,7 +117,7 @@ function llmOperation(opts?: LlmOperationOptions) {
 
 async function rawChatCompletion(
   messages: ChatMessage[],
-  opts: LlmChatOptions & { timeoutMs: number }
+  opts: LlmChatOptions & { timeoutMs: number; visibleText?: boolean }
 ): Promise<string> {
   if (opts.signal?.aborted) throw new LlmError("AI请求已取消", "network", "cancelled");
   let config: ReturnType<typeof resolveAiConfig>;
@@ -117,18 +136,34 @@ async function rawChatCompletion(
       messages,
       temperature: opts.temperature ?? 0.3,
       max_tokens: opts.maxTokens ?? 8192,
+      // 流式返回：网关/代理对“连接已建立但长时间无字节”的非流式请求会主动掐断
+      // （实测 60–75s 必断）；流式持续出片可保活，同时让首片到达即可判定通道健康。
+      // 上游不支持流式时按非流式响应回退解析（content-type 判别）。
+      stream: true,
     }));
-    const data = (await providerJson(response, call.signal)) as {
-      choices?: { message?: { content?: string } }[];
-      usage?: unknown;
-    } | null;
+    const isSse = (response.headers.get("content-type") ?? "").includes("text/event-stream");
+    if (!isSse) {
+      const data = (await providerJson(response, call.signal)) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: unknown;
+      } | null;
+      if (call.signal.aborted) throw new LlmError("AI请求已取消或超时", "network");
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content !== "string" || !content.trim()) {
+        throw new LlmError("LLM 返回内容为空", "provider");
+      }
+      call.finish("success", data?.usage);
+      reportAiFirstToken();
+      if (opts.visibleText) reportAiText(content, true);
+      return content;
+    }
+    const result = await readStreamedCompletion(response, call.signal, opts.visibleText);
     if (call.signal.aborted) throw new LlmError("AI请求已取消或超时", "network");
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) {
+    if (typeof result.content !== "string" || !result.content.trim()) {
       throw new LlmError("LLM 返回内容为空", "provider");
     }
-    call.finish("success", data?.usage);
-    return content;
+    call.finish("success", result.usage);
+    return result.content;
   } catch (error) {
     if (call.signal.aborted) throw new LlmError("LLM 网络请求失败：请求已取消或超时", "network", opts.signal?.aborted ? "cancelled" : "timeout");
     if (error instanceof LlmError) throw error;
@@ -144,6 +179,106 @@ async function rawChatCompletion(
     call.finish("failed");
     call.abort();
   }
+}
+
+/**
+ * 读取流式 chat completion（SSE）。拼回完整 content；usage 只接受末尾
+ * 累计块（OpenAI 兼容：finish_reason 块带 usage 时优先）。分片间静默超过
+ * idleTimeoutMs 判死（默认 60s）：流式下每个分片都证明通道健康，静默即断流。
+ */
+async function readStreamedCompletion(
+  response: Response,
+  signal?: AbortSignal,
+  visibleText = false
+): Promise<{ content: string; usage?: unknown }> {
+  if (!response.body) throw new LlmError("AI服务响应为空", "provider");
+  const idleTimeoutMs = aiTimeout("AI_STREAM_IDLE_TIMEOUT_MS", 60_000);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let usage: unknown;
+  let finished = false;
+  let lengthTruncated = false;
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  const failStream = (message: string) => {
+    cancel();
+    throw new LlmError(message, "provider");
+  };
+  try {
+    while (true) {
+      const chunk = await abortableStreamRead(
+        reader.read(),
+        signal,
+        idleTimeoutMs
+      );
+      if (signal?.aborted) throw new LlmError("AI请求已取消或超时", "network");
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let boundary: number;
+      while ((boundary = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, boundary).trimEnd();
+        buffer = buffer.slice(boundary + 1);
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (payload === "[DONE]") { finished = true; continue; }
+        try {
+          const event = JSON.parse(payload) as {
+            choices?: { delta?: { content?: string }; finish_reason?: string | null }[];
+            usage?: unknown;
+          };
+          const delta = event.choices?.[0]?.delta?.content;
+          if (typeof delta === "string" && delta) {
+            if (!content) reportAiFirstToken();
+            content += delta;
+            if (visibleText) reportAiText(delta);
+          }
+          if (event.usage != null) usage = event.usage;
+          // finish_reason 兼容两种位置：块级（OpenAI 规范，在 choices[0]）与事件级（部分网关平铺）。
+          const finishReason = event.choices?.[0]?.finish_reason ?? (event as { finish_reason?: string | null }).finish_reason ?? null;
+          if (finishReason) finished = true;
+          // length 截断 = 输出被 max_tokens 切断，JSON 必不完整：显式报因，别让 ZodError 顶包。
+          if (finishReason === "length") lengthTruncated = true;
+        } catch {
+          // 上游偶发非 JSON 心跳/注释行：忽略该行，不中断整条流。
+        }
+      }
+    }
+    // 流自然结束但没看到 [DONE]/finish_reason，且没有任何内容 → 判无效响应。
+    if (!content.trim() && !finished) failStream("LLM 服务返回无效JSON响应");
+    if (lengthTruncated) throw new LlmError("AI 输出被长度上限截断，请精简需求或拆分估算", "provider");
+    if (visibleText) reportAiText(content, true);
+    return { content, usage };
+  } catch (error) {
+    if (signal?.aborted) throw new LlmError("AI请求已取消或超时", "network");
+    if (error instanceof LlmError) throw error;
+    throw new LlmError("AI服务连接中断，请稍后重试", "network");
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    reader.releaseLock();
+  }
+}
+
+/** 单次 read 附加空闲超时：流式断流必须快速失败，而不是陪挂到总预算结束。 */
+function abortableStreamRead<T>(read: Promise<{ done: boolean; value: T }>, signal: AbortSignal | undefined, idleTimeoutMs: number): Promise<{ done: boolean; value: T }> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new LlmError("AI服务响应中断（流式分片超时）", "network"));
+    }, idleTimeoutMs);
+    const onAbort = () => {
+      cleanup();
+      reject(new LlmError("AI请求已取消或超时", "network"));
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) { cleanup(); onAbort(); return; }
+    read.then(resolve, reject).finally(cleanup);
+  });
 }
 
 /** 从 AI 输出中提取 JSON（容忍 ```json 代码块和前后杂文本） */
@@ -184,8 +319,11 @@ export async function chatJson<T>(
 
     let lastError: Error | null = null;
     const history = [...messages];
+    /** 单次尝试超过该耗时后失败不再重试：长输出重试只会把等待翻倍，并再次撞上超时预算。 */
+    const slowAttemptMs = Number(process.env.LLM_RETRY_SLOW_ATTEMPT_MS) || 30_000;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       operation.check();
+      const attemptStarted = Date.now();
       try {
         const raw = await operation.wait(rawChatCompletion(history, {
           ...opts,
@@ -202,13 +340,18 @@ export async function chatJson<T>(
         operation.check();
         lastError = err instanceof Error ? err : new Error(String(err));
         if (err instanceof LlmError && (err.kind === "config" || err.kind === "network")) throw err;
+        // 上游明确异常（5xx/截断）不重试；瞬时空响应/解析失败保留一次修复机会。
+        if (err instanceof LlmError && err.kind === "provider" && /返回 \d{3}|长度上限截断/.test(err.message)) throw err;
+        // 已经花了几十秒才失败（断流/慢校验失败），剩余预算不够再跑一轮，直接报真实原因。
+        if (Date.now() - attemptStarted >= slowAttemptMs) throw err;
         history.push({
           role: "user",
           content: `你的上一次输出无法解析为要求的 JSON 格式。错误信息：${lastError.message}\n请严格按要求重新输出，只输出 JSON，不要输出任何其他内容。`,
         });
       }
     }
-    throw new LlmError(`LLM 输出校验失败（重试 ${maxAttempts} 次）：${lastError?.message}`, "parse");
+    // 保留真实错误类型（provider 5xx / ZodError / SyntaxError），避免统一包装成"校验失败"误导用户。
+    throw lastError ?? new LlmError(`LLM 输出校验失败（重试 ${maxAttempts} 次）`, "parse");
   } finally {
     operation.dispose();
   }
@@ -230,6 +373,7 @@ export async function chatText(
     } else {
       result = await operation.wait(rawChatCompletion(messages, {
         ...opts,
+        visibleText: true,
         signal: operation.signal,
         timeoutMs: operation.remainingMs(),
       }));

@@ -31,6 +31,15 @@ export const chatRequestSchema = z
 export const configInputSchema = z
   .object({
     apiKey: z.string().trim().max(4096).optional(),
+    baseUrl: z.string().trim().max(512).optional(),
+    model: z.string().trim().max(200).optional(),
+    expectedVersion: z.number().int().nonnegative(),
+  })
+  .strict();
+export const listModelsInputSchema = z
+  .object({
+    apiKey: z.string().trim().max(4096).optional(),
+    baseUrl: z.string().trim().max(512).optional(),
     expectedVersion: z.number().int().nonnegative(),
   })
   .strict();
@@ -43,3 +52,7 @@ export type CapabilityCheck = {
   message: string;
 };
 export type AiChecks = { text: CapabilityCheck; audio: CapabilityCheck };
+export type AiModelList = {
+  baseUrl: string;
+  models: { id: string; ownedBy?: string }[];
+};

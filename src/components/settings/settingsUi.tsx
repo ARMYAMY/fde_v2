@@ -1,0 +1,67 @@
+import { AlertTriangle, CheckCircle2, type LucideIcon } from "lucide-react";
+import type { AiChecks } from "@contracts/aiService";
+import { cn } from "@/lib/utils";
+
+/** AI 中台设置卡共用样式：红白灰体系（ui_design_style），所有设置分区只从这里取样式。 */
+export const settingsInputClass =
+  "w-full rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm text-zinc-800 placeholder:text-zinc-400 outline-none transition-colors focus:border-red-300 focus:ring-2 focus:ring-red-100 disabled:opacity-60";
+export const settingsPrimaryButton =
+  "inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white shadow-xs hover:bg-red-700 active:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none";
+export const settingsOutlineButton =
+  "inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 shadow-xs hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none";
+export const settingsDangerButton =
+  "inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none";
+
+export type SettingsBadgeTone = "ok" | "warning" | "error" | "neutral";
+
+const BADGE_TONE: Record<SettingsBadgeTone, string> = {
+  ok: "bg-emerald-50 border-emerald-200 text-emerald-700",
+  warning: "bg-orange-50 border-orange-200 text-orange-700",
+  error: "bg-red-50 border-red-200 text-red-700",
+  neutral: "bg-zinc-50 border-zinc-200 text-zinc-600",
+};
+
+/** 链路状态徽标：对接页与设置页共用同一套状态语义。 */
+export function SettingsStatusBadge({ tone, text }: { tone: SettingsBadgeTone; text: string }) {
+  return (
+    <span className={cn("rounded-full border px-3 py-1 text-xs font-medium", BADGE_TONE[tone])}>{text}</span>
+  );
+}
+
+/** 检测结果行：文本 / 录音两项，通过绿勾、未通过或待验证黄叹号（lucide，不用 emoji）。 */
+export function AiChecksStrip({ checks }: { checks: AiChecks }) {
+  const items = [
+    { label: "文本", check: checks.text },
+    { label: "录音", check: checks.audio },
+  ];
+  return (
+    <div className="space-y-1.5">
+      {items.map(({ label, check }) => {
+        const passed = check.state === "passed";
+        return (
+          <p key={label} className={cn("flex items-start gap-1.5 text-xs leading-5", passed ? "text-zinc-700" : "text-amber-700")}>
+            {passed
+              ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600" aria-hidden />
+              : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-500" aria-hidden />}
+            <span>{label}：{check.message}</span>
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 分区标题：图标位统一品牌红浅底（ui_design_style）。 */
+export function SettingsSectionTitle({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <span className="flex size-8 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+        <Icon className="size-4" aria-hidden />
+      </span>
+      <div>
+        <h3 className="text-[13px] font-semibold text-zinc-900">{title}</h3>
+        <p className="text-[11px] leading-4 text-zinc-500">{note}</p>
+      </div>
+    </div>
+  );
+}
