@@ -37,6 +37,12 @@ export default defineConfig(({ command }) => ({
   ],
   server: {
     port: 3000,
+    // 远程/公网验收：需要时在 .env.local 设置 VITE_DEV_HOST（非空即监听 0.0.0.0）
+    // 与 VITE_ALLOWED_HOSTS（逗号分隔的主机名）。不设置时依然只监听 localhost。
+    host: process.env.VITE_DEV_HOST ? true : undefined,
+    allowedHosts: process.env.VITE_ALLOWED_HOSTS?.split(",")
+      .map((host) => host.trim())
+      .filter(Boolean),
   },
   resolve: {
     alias: {
