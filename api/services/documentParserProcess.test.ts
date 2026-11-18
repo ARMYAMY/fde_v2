@@ -22,10 +22,16 @@ beforeAll(() => {
     worker,
     `
     const fs = require('node:fs');
+    // 解析就绪即武装，不等 stdin 关闭：Windows 冷启动 + stdin 收尾可能超过父进程的
+    // 超时预算（500ms），若等 'end' 才写 pid，父进程先杀子进程 → 测试读不到 pid 文件。
     let input = '';
-    process.stdin.on('data', chunk => input += chunk);
-    process.stdin.on('end', () => {
-      const {filePath} = JSON.parse(input);
+    let done = false;
+    function handle() {
+      if (done) return;
+      let parsed;
+      try { parsed = JSON.parse(input); } catch { return; }
+      done = true;
+      const {filePath} = parsed;
       if (filePath.endsWith('.hang')) {
         process.on('SIGTERM', () => {});
         fs.writeFileSync(filePath + '.pid', String(process.pid));
@@ -42,7 +48,9 @@ beforeAll(() => {
           pageCount:1,sheetNames:null,locators:[],requiresReview:false
         }}));
       }
-    });
+    }
+    process.stdin.on('data', chunk => { input += chunk; handle(); });
+    process.stdin.on('end', handle);
   `
   );
 });
@@ -67,7 +75,9 @@ describe("isolated document parser lifecycle", () => {
     const heartbeat = setInterval(() => ticks++, 10);
     try {
       await expect(
-        parseInChildProcess(filename, { timeoutMs: 500 })
+        // 1200ms：Windows 冷启动 + stdin 收尾的真实开销，同时仍远小于子进程无限存活，
+        // 保证「超时生效并杀掉忽略 SIGTERM 的子进程」这一语义不变。
+        parseInChildProcess(filename, { timeoutMs: 1200 })
       ).rejects.toThrow("DOCUMENT_PARSE_TIMEOUT");
     } finally {
       clearInterval(heartbeat);
@@ -97,10 +107,12 @@ describe("isolated document parser lifecycle", () => {
       )
     );
     try {
-      await vi.waitFor(() =>
-        filenames.forEach(filename =>
-          expect(fs.existsSync(filename + ".pid")).toBe(true)
-        )
+      await vi.waitFor(
+        () =>
+          filenames.forEach(filename =>
+            expect(fs.existsSync(filename + ".pid")).toBe(true)
+          ),
+        { timeout: 5000 }
       );
       await expect(parseInChildProcess("overflow")).rejects.toThrow(
         "DOCUMENT_PARSE_BUSY"
