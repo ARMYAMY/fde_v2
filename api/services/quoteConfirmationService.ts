@@ -153,7 +153,7 @@ export type LoadedConfirmation = QuoteConfirmationDocument & {
 
 export async function loadQuoteConfirmation(quoteId: number): Promise<LoadedConfirmation> {
   confirmationSchema();
-  const detail = await getQuoteDetail(quoteId);
+  const detail = await getQuoteDetail(quoteId, { currentOnly: true, allowDeleted: true });
   const quote = detail.quote;
   const revision = detail.currentRevision;
   const presentation = QuotePresentationSchema.parse((quote.presentationJson ?? {}) as Record<string, unknown>);
@@ -176,7 +176,7 @@ export async function loadQuoteConfirmation(quoteId: number): Promise<LoadedConf
 
   let items: ConfirmationItem[] = [];
   let itemsEdited = false;
-  if (saved) {
+  if (saved && saved.revisionNo === revisionNo) {
     const parsed = ConfirmationItemsSchema.safeParse(saved.itemsJson);
     items = parsed.success ? parsed.data : [];
     itemsEdited = parsed.success && parsed.data.length > 0;
@@ -231,7 +231,7 @@ export async function saveQuoteConfirmationItems(
   input: { quoteId: number; items: ConfirmationItem[] },
 ) {
   confirmationSchema();
-  const detail = await getQuoteDetail(input.quoteId);
+  const detail = await getQuoteDetail(input.quoteId, { currentOnly: true, allowDeleted: true });
   if (actor.role !== "admin" && detail.quote.ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以修改客户确认单" });
   }
@@ -279,7 +279,7 @@ export async function saveQuoteConfirmationItems(
 /** 恢复自动生成（删除人工覆盖）。 */
 export async function resetQuoteConfirmationItems(actor: ConfirmationActor, quoteId: number) {
   confirmationSchema();
-  const detail = await getQuoteDetail(quoteId);
+  const detail = await getQuoteDetail(quoteId, { currentOnly: true, allowDeleted: true });
   if (actor.role !== "admin" && detail.quote.ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以修改客户确认单" });
   }

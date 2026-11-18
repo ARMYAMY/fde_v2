@@ -347,6 +347,26 @@ function revisionGate(revision: RevisionRow): QuoteApprovalGate {
   return approvalGate(revision.breakdownJson, parsed.success ? parsed.data : undefined, approval?.approvedBy ?? null);
 }
 
+/** One pair of reads per quote, rather than two queries per historical revision. */
+function detailRevisionGates(quoteId: number, revisions: RevisionRow[]) {
+  if (!revisions.length) return [];
+  const books = getDb().select({ id: quotePriceBooks.id, rules: quotePriceBooks.rulesJson })
+    .from(quotePriceBooks)
+    .where(revisions.length === 1 ? eq(quotePriceBooks.id, revisions[0].priceBookId) : sql`${quotePriceBooks.id} IN (SELECT price_book_id FROM quote_revisions WHERE quote_id = ${quoteId})`).all();
+  const rules = new Map(books.map(book => {
+    const parsed = PriceBookRulesSchema.safeParse(book.rules);
+    return [book.id, parsed.success ? parsed.data : undefined] as const;
+  }));
+  const approvals = getSqliteClient().prepare(
+    "SELECT revision_no AS revisionNo, revision_hash AS hash, approved_by AS approvedBy FROM quote_revision_approvals WHERE quote_id = ?"
+  ).all(quoteId) as Array<{ revisionNo: number; hash: string; approvedBy: number }>;
+  const approved = new Map(approvals.map(row => [row.revisionNo, row]));
+  return revisions.map(revision => {
+    const approval = approved.get(revision.revisionNo);
+    return { ...revision, approvalGate: approvalGate(revision.breakdownJson, rules.get(revision.priceBookId), approval?.hash === revision.contentHash ? approval.approvedBy : null) };
+  });
+}
+
 export function previewQuote(input: {
   config: QuoteConfig;
   priceBookId?: number;
@@ -1108,6 +1128,7 @@ export async function listQuotes(input: QuoteListInput) {
   // 列表首页统计条：全部/草稿/待审批/累计含税金额/平均毛利率。
   // 只读聚合，取当前版本已落库的 breakdown（金额、红线与毛利都由既有计价规则算出），不改任何业务口径；
   // 不受搜索/状态筛选影响，保证首页统计是「整个报价库」的口径。
+  // 唯一例外是回收站：与列表同口径排除已软删除报价，避免「统计 4 单、列表却还没有报价」。
   const [summaryRow] = await db
     .select({
       totalCount: sql<number>`count(*)`,
@@ -1118,7 +1139,8 @@ export async function listQuotes(input: QuoteListInput) {
       averageMarginPercent: sql<number | null>`avg(coalesce(json_extract(${quoteRevisions.breakdownJson}, '$.projectSummary.marginPercent'), json_extract(${quoteRevisions.breakdownJson}, '$.totals.marginPercent')))`,
     })
     .from(quotes)
-    .leftJoin(quoteRevisions, and(eq(quoteRevisions.quoteId, quotes.id), eq(quoteRevisions.revisionNo, quotes.currentRevisionNo)));
+    .leftJoin(quoteRevisions, and(eq(quoteRevisions.quoteId, quotes.id), eq(quoteRevisions.revisionNo, quotes.currentRevisionNo)))
+    .where(isNull(quotes.deletedAt));
   const summary = {
     totalCount: summaryRow?.totalCount ?? 0,
     draftCount: summaryRow?.draftCount ?? 0,
@@ -1137,7 +1159,7 @@ export async function listQuotes(input: QuoteListInput) {
   };
 }
 
-export async function getQuoteDetail(quoteId: number) {
+export async function getQuoteDetail(quoteId: number, options: { currentOnly?: boolean; revisionNo?: number; /** 下游单据（合同/确认单）允许读软删报价：单据已存在不应因报价进回收站而 404 */ allowDeleted?: boolean } = {}) {
   ensureWriteSchema();
   const db = getDb();
   const quote = db
@@ -1170,16 +1192,16 @@ export async function getQuoteDetail(quoteId: number) {
   if (!quote) {
     throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
   }
-  if (quote.deletedAt) {
+  if (quote.deletedAt && !options.allowDeleted) {
     throw new TRPCError({ code: "NOT_FOUND", message: "该报价已删除（可恢复），请在报价列表的「已删除」中恢复后再打开" });
   }
   const [revisions, events] = await Promise.all([
     db
       .select()
       .from(quoteRevisions)
-      .where(eq(quoteRevisions.quoteId, quoteId))
+      .where(and(eq(quoteRevisions.quoteId, quoteId), options.currentOnly ? eq(quoteRevisions.revisionNo, options.revisionNo ?? quote.currentRevisionNo) : undefined))
       .orderBy(desc(quoteRevisions.revisionNo)),
-    db
+    options.currentOnly ? Promise.resolve([]) : db
       .select({
         id: quoteEvents.id,
         revisionNo: quoteEvents.revisionNo,
@@ -1196,7 +1218,7 @@ export async function getQuoteDetail(quoteId: number) {
       .where(eq(quoteEvents.quoteId, quoteId))
       .orderBy(desc(quoteEvents.id)),
   ]);
-  const gatedRevisions = revisions.map(revision => ({ ...revision, approvalGate: revisionGate(revision) }));
+  const gatedRevisions = detailRevisionGates(quoteId, revisions);
   const currentRevision = gatedRevisions.find(
     revision => revision.revisionNo === quote.currentRevisionNo
   ) ?? gatedRevisions[0] ?? null;

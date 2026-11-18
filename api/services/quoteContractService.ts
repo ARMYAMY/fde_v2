@@ -4,37 +4,50 @@
  * 正文编辑守卫与确认单一致：命中内部核算语义直接拒绝。
  */
 import { TRPCError } from "@trpc/server";
+import { createHash } from "node:crypto";
 import { and, desc, eq, like, or, sql } from "drizzle-orm";
-import { quotes, users } from "@db/schema";
+import { quotes, quoteRevisions, users } from "@db/schema";
 import { formatCentsInChinese } from "@contracts/money";
-import { clientQuoteLines } from "@contracts/quoteExport";
+import { clientQuoteLines, purchaseOrderLines, purchaseOrderTotals, type PurchaseOrderLineData, type PurchaseOrderTotalsData } from "@contracts/quoteExport";
 import { QuotePresentationSchema, type QuoteBreakdown, type QuotePresentation } from "@contracts/quote";
 import {
   CONTRACT_STATUS_LABELS,
   CONTRACT_STATUS_TRANSITIONS,
   ContractContentSchema,
+  LegacyContractContentSchema,
+  QuoteContractDocumentSchema,
+  type AcceptanceReport,
   type ContractContent,
   type ContractLine,
   type ContractListItem,
+  type ContractMeta,
   type ContractStatus,
   type ListContractsInput,
   type ListContractsResult,
+  type PurchaseOrder,
+  type PurchaseOrderLine,
+  type PurchaseOrderTotals,
   type QuoteContractDocument,
 } from "@contracts/quoteContract";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { getQuoteDetail } from "./quoteService";
 import { moneyText, docDate } from "./quoteConfirmationService";
 import { containsInternalTerm } from "./quoteConfirmationRules";
-import { loadCompanyProfile, loadContractTemplate } from "./quoteContractTemplate";
-import { migrateQuoteContractSchema, quoteContracts } from "./quoteContractSchema";
+import { contractClausesFromLegacy, loadCompanyProfile, loadContractTemplate } from "./quoteContractTemplate";
+import { migrateQuoteContractSchema, migrateSignedContractSnapshots, quoteContracts } from "./quoteContractSchema";
 
 export type ContractActor = { id: number; role: string; displayName?: string | null };
 
 export function contractSchema(): void {
   migrateQuoteContractSchema(getSqliteClient());
+  migrateSignedContractSnapshots(getSqliteClient());
 }
 
 type ContractRow = typeof quoteContracts.$inferSelect;
+const editTokenOf = (row: ContractRow) => createHash("sha256").update(JSON.stringify([row.status, row.contentJson, row.revisionNo, row.statusNote])).digest("hex");
+function assertEditToken(row: ContractRow, token?: string) {
+  if (token !== undefined && token !== editTokenOf(row)) throw new TRPCError({ code: "CONFLICT", message: "合同已被其他页面修改，请刷新后重新编辑" });
+}
 
 function contractNoPrefix(date = new Date()): string {
   const y = date.getFullYear();
@@ -90,24 +103,146 @@ function backgroundOf(title: string, presentation: QuotePresentation, customerNa
   return delivery ? `${base}项目范围口径：${delivery}`.slice(0, 2000) : base.slice(0, 2000);
 }
 
-function parseContent(raw: unknown, fallback: () => ContractContent): ContractContent {
-  const parsed = ContractContentSchema.safeParse(raw);
-  return parsed.success ? parsed.data : fallback();
+/** 合同业务信息默认值：服务期限留空（文档保留占位），税率按报价税目汇总，甲方联系人取报价联系人。 */
+function defaultContractMeta(presentation?: QuotePresentation): ContractMeta {
+  return {
+    serviceStart: "",
+    serviceEnd: "",
+    invoiceTaxRate: "服务 6% / 硬件 13%",
+    signingPlace: "北京市海淀区",
+    copies: "肆",
+    customerContactText: [presentation?.contactName, presentation?.contactPhone, presentation?.contactEmail].filter(Boolean).join(" · ").slice(0, 200),
+    customerAddress: "",
+  };
 }
 
-/** 装载完整合同文档（金额/明细每次从报价当前版本实时派生；正文从合同快照读取）。 */
-async function loadContractDocument(row: ContractRow, actor: ContractActor): Promise<QuoteContractDocument> {
-  const detail = await getQuoteDetail(row.quoteId);
+function defaultAcceptance() {
+  return { resultText: "合格 / 不合格（需说明）：", remark: "" };
+}
+
+function quantityTextOf(value: number): string {
+  if (!Number.isFinite(value)) return "1";
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function poLineOf(row: PurchaseOrderLineData): PurchaseOrderLine {
+  return {
+    key: row.key,
+    group: row.group,
+    productType: row.productType,
+    label: row.label,
+    quantityText: quantityTextOf(row.quantity),
+    unitText: row.unitText,
+    unitPriceText: moneyText(row.unitPriceCents),
+    totalText: moneyText(row.amountCents),
+    taxRateText: row.rateLabel,
+    remark: row.remark,
+  };
+}
+
+function poTotalsOf(totals: PurchaseOrderTotalsData): PurchaseOrderTotals {
+  return {
+    taxRateText: totals.taxRateText,
+    excludingTaxText: moneyText(totals.excludingTaxCents),
+    taxText: moneyText(totals.taxCents),
+    includingTaxText: moneyText(totals.includingTaxCents),
+  };
+}
+
+/** 采购订单附件：两段表 + 交付信息；金额逐行派生自报价折后未税金额与实际税目税率。 */
+function purchaseOrderOf(
+  breakdown: QuoteBreakdown | null,
+  presentation: QuotePresentation,
+  company: { contactEmail: string | null; name: string },
+): PurchaseOrder {
+  const rows = breakdown ? purchaseOrderLines(breakdown) : [];
+  const annual = rows.filter(row => row.group === "annual");
+  const custom = rows.filter(row => row.group === "custom");
+  const buyerEmail = presentation.contactEmail?.trim() || "以双方书面确认的邮箱为准";
+  const sellerEmail = company.contactEmail || "以双方书面确认的邮箱为准";
+  return {
+    annualLines: annual.map(poLineOf),
+    customLines: custom.map(poLineOf),
+    annualTotals: poTotalsOf(purchaseOrderTotals(annual)),
+    customTotals: poTotalsOf(purchaseOrderTotals(custom)),
+    deliveryText: `软件及无实物交付方式为指定邮箱交付。双方通过本合同及采购订单中约定的指定联系人邮箱交付产品：甲方 ${buyerEmail}；乙方 ${sellerEmail}。`.slice(0, 500),
+  };
+}
+
+function acceptanceReportOf(
+  row: ContractRow,
+  purchaseOrder: PurchaseOrder,
+  acceptance: { resultText: string; remark: string },
+): AcceptanceReport {
+  const allLines = [...purchaseOrder.annualLines, ...purchaseOrder.customLines];
+  const products = Array.from(new Set(allLines.map(line => line.productType)));
+  const content = allLines
+    .map(line => `${line.label}（${line.quantityText} ${line.unitText}）`)
+    .join("；")
+    .slice(0, 4000);
+  return {
+    contractName: `${row.title}（报价单 ${row.quoteNo}）`.slice(0, 320),
+    contractNo: row.contractNo,
+    serviceProduct: (products.length ? products.join("、") : "软件及技术服务").slice(0, 320),
+    serviceContent: content || "以采购订单约定的服务内容为准",
+    resultText: acceptance.resultText.slice(0, 2000),
+    remark: acceptance.remark.slice(0, 2000),
+  };
+}
+
+/** 兼容旧版（技术开发与服务合同 7 条条款）content_json：按语义迁移，不丢已编辑条款。 */
+function migrateLegacyContent(raw: unknown): ContractContent | null {
+  const legacy = LegacyContractContentSchema.safeParse(raw);
+  if (!legacy.success) return null;
+  const clauses = contractClausesFromLegacy(legacy.data.template);
+  if (!clauses) return null;
+  return {
+    background: legacy.data.background,
+    clauses,
+    meta: defaultContractMeta(),
+    acceptance: defaultAcceptance(),
+  };
+}
+
+function parseContent(raw: unknown, fallback: () => ContractContent): ContractContent {
+  const parsed = ContractContentSchema.safeParse(raw);
+  if (parsed.success) {
+    const content = parsed.data;
+    // 旧草稿：服务期限曾存在 meta.serviceStart/serviceEnd（日期输入框），迁移进可手填的条款正文。
+    const rawTerm = (raw as { clauses?: { serviceTerm?: unknown } } | null)?.clauses?.serviceTerm;
+    if (rawTerm == null) {
+      const start = content.meta.serviceStart.trim();
+      const end = content.meta.serviceEnd.trim();
+      if (start || end) {
+        content.clauses.serviceTerm = `1. 服务期限：本合同项下服务期限为 ${start || "________"} 起至 ${end || "________"} 止。`;
+      }
+    }
+    return content;
+  }
+  return migrateLegacyContent(raw) ?? fallback();
+}
+
+/** 草稿金额跟随当前报价；历史签署记录回退到其绑定版本，新签署记录优先读完整快照。 */
+async function loadContractDocument(row: ContractRow, actor: ContractActor, requireApproval = false): Promise<QuoteContractDocument> {
+  const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, revisionNo: row.status === "signed" ? row.revisionNo : undefined, allowDeleted: true });
+  if (requireApproval && !detail.currentRevision?.approvalGate.canExport) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价成本不完整或尚未审批，不能正式导出合同" });
+  }
   const quote = detail.quote;
   const presentation = QuotePresentationSchema.parse((quote.presentationJson ?? {}) as Record<string, unknown>);
   const breakdown = (detail.currentRevision?.breakdownJson ?? null) as QuoteBreakdown | null;
   const mode = breakdown?.mode ?? breakdown?.config.mode ?? "product";
   const fallback: () => ContractContent = () => ({
     background: backgroundOf(row.title, presentation, row.customerName),
-    template: loadContractTemplate(),
+    clauses: loadContractTemplate(),
+    meta: defaultContractMeta(presentation),
+    acceptance: defaultAcceptance(),
   });
   const ownerName = quote.ownerName || quote.ownerUsername || "-";
   const company = loadCompanyProfile();
+  const content = parseContent(row.contentJson, fallback);
+  const purchaseOrder = purchaseOrderOf(breakdown, presentation, company);
+  const acceptance = acceptanceReportOf(row, purchaseOrder, content.acceptance);
   const locked = row.status === "signed" || row.status === "void";
   const editable = !locked && (actor.role === "admin" || quote.ownerUserId === actor.id);
   return {
@@ -115,7 +250,7 @@ async function loadContractDocument(row: ContractRow, actor: ContractActor): Pro
     contractNo: row.contractNo,
     quoteId: row.quoteId,
     quoteNo: row.quoteNo,
-    revisionNo: row.revisionNo,
+    revisionNo: detail.currentRevision?.revisionNo ?? row.revisionNo,
     title: row.title,
     customerName: row.customerName,
     status: row.status as ContractStatus,
@@ -129,20 +264,33 @@ async function loadContractDocument(row: ContractRow, actor: ContractActor): Pro
       contactName: presentation.contactName?.trim() || null,
       contactPhone: presentation.contactPhone?.trim() || null,
       contactEmail: presentation.contactEmail?.trim() || null,
+      address: null,
+      taxNo: null,
+      bankName: null,
+      bankAccount: null,
+      bankCode: null,
     },
     vendor: {
       name: company.name,
       contactName: company.contactName,
       contactPhone: company.contactPhone,
       contactEmail: company.contactEmail,
+      address: company.address,
+      taxNo: company.taxNo,
+      bankName: company.bankName,
+      bankAccount: company.bankAccount,
+      bankCode: company.bankCode,
     },
     modeLabel: mode === "project" ? "项目型交付" : "产品 / 服务",
     priceModeLabel: breakdown?.config.taxMode === "exclusive" ? "未税单价 + 增值税" : "含税",
     lines: breakdown ? contractLinesOf(breakdown) : [],
     amounts: amountsOf(breakdown),
     deliveryText: presentation.deliveryScope?.trim() || "以双方确认的交付物清单为准",
-    content: parseContent(row.contentJson, fallback),
+    purchaseOrder,
+    acceptance,
+    content,
     editable,
+    editToken: editTokenOf(row),
     updatedAt: new Date(row.updatedAt).toISOString(),
   };
 }
@@ -154,7 +302,7 @@ function getRow(contractId: number): ContractRow {
 }
 
 async function ownerUserIdOf(quoteId: number): Promise<number> {
-  const detail = await getQuoteDetail(quoteId);
+  const detail = await getQuoteDetail(quoteId, { currentOnly: true, allowDeleted: true });
   return detail.quote.ownerUserId;
 }
 
@@ -164,44 +312,61 @@ export async function createContractFromQuote(
   input: { quoteId: number },
 ): Promise<{ contractId: number; contractNo: string }> {
   contractSchema();
-  const detail = await getQuoteDetail(input.quoteId);
+  const detail = await getQuoteDetail(input.quoteId, { currentOnly: true, allowDeleted: true });
   const quote = detail.quote;
+  if (actor.role !== "admin" && quote.ownerUserId !== actor.id) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以生成合同初稿" });
+  }
   if (!detail.currentRevision) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "该报价还没有有效版本，不能生成合同" });
   }
   const presentation = QuotePresentationSchema.parse((quote.presentationJson ?? {}) as Record<string, unknown>);
-  const contractNo = nextContractNo();
+  const breakdown = detail.currentRevision.breakdownJson as QuoteBreakdown;
+  const purchaseOrder = purchaseOrderOf(breakdown, presentation, loadCompanyProfile());
+  const rates = [purchaseOrder.annualTotals.taxRateText, purchaseOrder.customTotals.taxRateText]
+    .filter(text => text !== "以采购订单约定为准");
+  const meta = { ...defaultContractMeta(presentation), invoiceTaxRate: Array.from(new Set(rates)).join(" / ") || defaultContractMeta(presentation).invoiceTaxRate };
   const content: ContractContent = {
     background: backgroundOf(quote.title, presentation, quote.customerName),
-    template: loadContractTemplate(),
+    clauses: loadContractTemplate(),
+    meta,
+    acceptance: defaultAcceptance(),
   };
-  const inserted = getDb()
-    .insert(quoteContracts)
-    .values({
-      contractNo,
-      quoteId: quote.id,
-      quoteNo: quote.quoteNo,
-      revisionNo: detail.currentRevision.revisionNo ?? 0,
-      title: quote.title,
-      customerName: quote.customerName,
-      customerGroupId: quote.customerGroupId ?? null,
-      status: "draft",
-      statusNote: null,
-      contentJson: content,
-      createdBy: actor.id,
-      updatedBy: actor.id,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .returning({ id: quoteContracts.id })
-    .get();
-  return { contractId: inserted.id, contractNo };
+  return getDb().transaction(() => {
+    const contractNo = nextContractNo();
+    const inserted = getDb()
+      .insert(quoteContracts)
+      .values({
+        contractNo,
+        quoteId: quote.id,
+        quoteNo: quote.quoteNo,
+        revisionNo: detail.currentRevision.revisionNo ?? 0,
+        title: quote.title,
+        customerName: quote.customerName,
+        customerGroupId: quote.customerGroupId ?? null,
+        status: "draft",
+        statusNote: null,
+        contentJson: content,
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .returning({ id: quoteContracts.id })
+      .get();
+    return { contractId: inserted.id, contractNo };
+  }, { behavior: "immediate" });
 }
 
-export async function getQuoteContract(actor: ContractActor, contractId: number): Promise<QuoteContractDocument> {
+export async function getQuoteContract(actor: ContractActor, contractId: number, requireApproval = false): Promise<QuoteContractDocument> {
   contractSchema();
   const row = getRow(contractId);
-  return loadContractDocument(row, actor);
+  if (row.status === "signed") {
+    // New signatures freeze the complete document, including company/contacts and presentation.
+    const snapshot = getSqliteClient().prepare("SELECT document_json AS document FROM quote_contract_signed_snapshots WHERE contract_id = ?").get(contractId) as { document: string } | undefined;
+    if (snapshot) return QuoteContractDocumentSchema.parse(JSON.parse(snapshot.document));
+  }
+  return loadContractDocument(row, actor, requireApproval);
 }
 
 /** 列表：金额/负责人从 quotes/users 关联派生，主表分页。 */
@@ -224,13 +389,19 @@ export async function listContracts(input: ListContractsInput): Promise<ListCont
   if (cursorId) conditions.push(sql`${quoteContracts.id} < ${cursorId}`);
   const rows = getDb()
     .select({
-      row: quoteContracts,
-      totalCents: quotes.totalCents,
+      row: {
+        id: quoteContracts.id, contractNo: quoteContracts.contractNo,
+        quoteId: quoteContracts.quoteId, quoteNo: quoteContracts.quoteNo,
+        title: quoteContracts.title, customerName: quoteContracts.customerName,
+        status: quoteContracts.status, updatedAt: quoteContracts.updatedAt,
+      },
+      totalCents: sql<number | null>`case when ${quoteContracts.status} = 'signed' then ${quoteRevisions.totalCents} else ${quotes.totalCents} end`,
       ownerName: users.displayName,
       ownerUsername: users.username,
     })
     .from(quoteContracts)
     .leftJoin(quotes, eq(quoteContracts.quoteId, quotes.id))
+    .leftJoin(quoteRevisions, and(eq(quoteRevisions.quoteId, quoteContracts.quoteId), eq(quoteRevisions.revisionNo, quoteContracts.revisionNo)))
     .leftJoin(users, eq(quotes.ownerUserId, users.id))
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(quoteContracts.id))
@@ -255,9 +426,10 @@ export async function listContracts(input: ListContractsInput): Promise<ListCont
 }
 
 /** 保存合同正文（草稿/已定稿均可编辑；签署/作废后锁定）。 */
-export async function saveContractDraft(actor: ContractActor, input: { contractId: number; content: ContractContent }) {
+export async function saveContractDraft(actor: ContractActor, input: { contractId: number; content: ContractContent; editToken?: string }) {
   contractSchema();
   const row = getRow(input.contractId);
+  assertEditToken(row, input.editToken);
   const ownerUserId = await ownerUserIdOf(row.quoteId);
   if (actor.role !== "admin" && ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以修改合同初稿" });
@@ -269,7 +441,14 @@ export async function saveContractDraft(actor: ContractActor, input: { contractI
     });
   }
   const parsed = ContractContentSchema.parse(input.content);
-  for (const text of [parsed.background, ...Object.values(parsed.template)]) {
+  const texts = [
+    parsed.background,
+    ...Object.values(parsed.clauses),
+    ...Object.values(parsed.meta),
+    parsed.acceptance.resultText,
+    parsed.acceptance.remark,
+  ];
+  for (const text of texts) {
     const hit = containsInternalTerm(text);
     if (hit) {
       throw new TRPCError({
@@ -278,21 +457,23 @@ export async function saveContractDraft(actor: ContractActor, input: { contractI
       });
     }
   }
-  getDb()
+  const result = getDb()
     .update(quoteContracts)
     .set({ contentJson: parsed, updatedBy: actor.id, updatedAt: new Date() })
-    .where(eq(quoteContracts.id, input.contractId))
+    .where(and(eq(quoteContracts.id, input.contractId), eq(quoteContracts.status, row.status), eq(quoteContracts.contentJson, row.contentJson)))
     .run();
+  if (!result.changes) throw new TRPCError({ code: "CONFLICT", message: "合同已被其他操作修改，请刷新后重试" });
   return { savedAt: new Date().toISOString() };
 }
 
 /** 状态流转（状态机守卫：draft→finalized/void；finalized→signed/draft/void；signed/void 终态）。 */
 export async function changeContractStatus(
   actor: ContractActor,
-  input: { contractId: number; status: ContractStatus; note?: string },
+  input: { contractId: number; status: ContractStatus; note?: string; editToken?: string },
 ) {
   contractSchema();
   const row = getRow(input.contractId);
+  assertEditToken(row, input.editToken);
   const ownerUserId = await ownerUserIdOf(row.quoteId);
   if (actor.role !== "admin" && ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以变更合同状态" });
@@ -304,17 +485,30 @@ export async function changeContractStatus(
       message: `合同状态「${CONTRACT_STATUS_LABELS[row.status as ContractStatus]}」不能变更为「${CONTRACT_STATUS_LABELS[input.status]}」`,
     });
   }
-  getDb()
-    .update(quoteContracts)
-    .set({
-      status: input.status,
-      statusNote: input.note?.trim() || null,
-      updatedBy: actor.id,
-      updatedAt: new Date(),
-    })
-    .where(eq(quoteContracts.id, input.contractId))
-    .run();
-  return { status: input.status, changedAt: new Date().toISOString() };
+  const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, allowDeleted: true });
+  if ((input.status === "finalized" || input.status === "signed") && !detail.currentRevision?.approvalGate.canExport) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价成本不完整或尚未审批，不能定稿或签署合同" });
+  }
+  const signedDoc = input.status === "signed" ? await loadContractDocument(row, actor, true) : null;
+  return getDb().transaction(() => {
+    const result = getDb()
+      .update(quoteContracts)
+      .set({
+        status: input.status,
+        revisionNo: signedDoc?.revisionNo ?? row.revisionNo,
+        statusNote: input.note?.trim() || null,
+        updatedBy: actor.id,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(quoteContracts.id, input.contractId), eq(quoteContracts.status, row.status), eq(quoteContracts.contentJson, row.contentJson)))
+      .run();
+    if (!result.changes) throw new TRPCError({ code: "CONFLICT", message: "合同状态已变化，请刷新后重试" });
+    if (signedDoc) {
+      const document = { ...signedDoc, status: "signed", statusLabel: CONTRACT_STATUS_LABELS.signed, statusNote: input.note?.trim() || null, editable: false, updatedAt: new Date().toISOString() };
+      getSqliteClient().prepare("INSERT INTO quote_contract_signed_snapshots (contract_id, document_json) VALUES (?, ?)").run(row.id, JSON.stringify(document));
+    }
+    return { status: input.status, changedAt: new Date().toISOString() };
+  }, { behavior: "immediate" });
 }
 
 /** 从同一报价重新生成新版本（新记录，旧记录保留）。 */
