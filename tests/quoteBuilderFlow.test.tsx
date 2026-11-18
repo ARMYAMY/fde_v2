@@ -48,6 +48,7 @@ vi.mock("../src/providers/trpc", () => ({
 
 import QuoteBuilder from "../src/pages/QuoteBuilder";
 import { BuilderPanel } from "../src/components/quote/BuilderPanel";
+import { AppProviders } from "./support/AppProviders";
 
 const rules = defaultPriceBookRules();
 rules.laborRoles = [
@@ -72,7 +73,7 @@ const estimateResult = (): BuilderEstimateResult => ({
 let host: HTMLDivElement;
 let root: Root;
 
-async function render(node: ReactNode) { await act(async () => { root.render(node); }); }
+async function render(node: ReactNode) { await act(async () => { root.render(<AppProviders>{node}</AppProviders>); }); }
 function getLabel<T extends Element = HTMLInputElement>(label: string): T {
   const found = host.querySelector(`[aria-label="${label}"]`);
   if (!found) throw new Error(`Missing element: ${label}`);
@@ -407,7 +408,7 @@ describe("需求到可编辑报价的完整交互", () => {
     await act(async () => root.unmount());
     root = createRoot(host);
     await render(<QuoteBuilder />);
-    expect(host.textContent).toContain("已恢复此标签页中尚未保存的报价");
+    expect(document.body.textContent).toContain("已恢复上次未保存的报价");
     expect(getLabel<HTMLInputElement>("第 1 项工作内容").value).toBe("人工核对的权限范围");
     expect(getLabel<HTMLInputElement>("第 1 项人天").value).toBe("9.5");
     await click(button("补充需求"));
