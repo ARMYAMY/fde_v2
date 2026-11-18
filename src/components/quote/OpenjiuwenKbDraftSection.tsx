@@ -5,6 +5,8 @@ import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { useRetryingAiMutation } from "@/hooks/useRetryingAiMutation";
+import { AiBusyRetryHint } from "@/components/quote/AiBusyRetryHint";
 
 type Citation = {
   docKey: string;
@@ -34,11 +36,14 @@ type DraftData = {
 };
 
 type DraftMutation = {
-  mutate: ((input: { requirement: string; customerName?: string }) => void) | undefined;
-  isPending: boolean;
-  error: { message: string } | null;
-  data: { enabled: boolean; data: DraftData | null } | null | undefined;
+  mutateAsync?: (input: { requirement: string; customerName?: string }) => Promise<{ enabled: boolean; data: DraftData | null }>;
+  isPending?: boolean;
+  error?: unknown;
+  data?: { enabled: boolean; data: DraftData | null } | null;
 };
+
+/** 测试桩可能没有 openjiuwenKb 命名空间：缺省 mutation 视为未启用。 */
+const NO_DRAFT: DraftMutation = { isPending: false, error: null, data: null };
 
 const KIND_LABELS: Record<string, string> = {
   custom: "定制",
@@ -68,7 +73,8 @@ export function OpenjiuwenKbDraftSection({ requirement, customerName, disabled }
       status: { useQuery: (input: undefined, opts?: unknown) => { data: { enabled: boolean } | undefined } };
     };
   }).openjiuwenKb;
-  const draft = kb?.draft.useMutation() ?? { mutate: undefined, isPending: false, error: null, data: null };
+  // busy 时自动重试（限次指数退避），重试期间由 AiBusyRetryHint 提示，不闪中间错误。
+  const draft = useRetryingAiMutation(kb?.draft.useMutation() ?? NO_DRAFT);
   const status = kb?.status.useQuery(undefined, { retry: false, staleTime: 5 * 60_000 }) ?? { data: undefined };
   const ready = requirement.trim().length >= 10;
 
@@ -104,6 +110,7 @@ export function OpenjiuwenKbDraftSection({ requirement, customerName, disabled }
               正在检索知识库历史报价并生成建议…
             </p>
           )}
+          {draft.retry && <AiBusyRetryHint label="起草" info={draft.retry} />}
           {draft.error && (
             <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11.5px] leading-5 text-red-700">
               起草暂时不可用：{draft.error.message.slice(0, 120)}。不影响正常估算流程。

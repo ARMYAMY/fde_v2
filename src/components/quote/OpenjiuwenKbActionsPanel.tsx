@@ -4,6 +4,8 @@ import { ArrowUpRight, BrainCircuit, ClipboardCheck, Loader2, MessageSquareWarni
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { useRetryingAiMutation } from "@/hooks/useRetryingAiMutation";
+import { AiBusyRetryHint } from "@/components/quote/AiBusyRetryHint";
 
 type Citation = {
   docKey: string;
@@ -43,12 +45,15 @@ type EstimateData = {
   citations: Citation[];
 };
 
-type Loose<T> = {
-  mutate: ((input: T) => void) | undefined;
-  isPending: boolean;
-  error: { message: string } | null;
-  data: { enabled: boolean; data: unknown } | null | undefined;
+type LooseMutation = {
+  mutateAsync?: (input: unknown) => Promise<{ enabled: boolean; data: unknown }>;
+  isPending?: boolean;
+  error?: unknown;
+  data?: { enabled: boolean; data: unknown } | null;
 };
+
+/** 测试桩可能没有 openjiuwenKb 命名空间：缺省 mutation 视为未启用。 */
+const NO_MUTATION: LooseMutation = { isPending: false, error: null, data: null };
 
 const SEVERITY_STYLES = {
   blocker: { badge: "bg-red-50 text-red-700", dot: "bg-red-500", label: "阻断" },
@@ -102,13 +107,18 @@ export function OpenjiuwenKbActionsPanel({ quoteId }: { quoteId: number }) {
   // 防御式访问：测试桩可能没有 openjiuwenKb 命名空间，缺省视为未启用。
   const kb = (trpc as {
     openjiuwenKb?: {
-      review: { useMutation: () => Loose<{ quoteId: number }> };
-      estimate: { useMutation: () => Loose<{ items: unknown[]; discountPct?: number; quoteId?: number }> };
+      review: { useMutation: () => LooseMutation & { mutateAsync?: (input: { quoteId: number }) => Promise<{ enabled: boolean; data: unknown }> } };
+      estimate: { useMutation: () => LooseMutation & { mutateAsync?: (input: { items: unknown[]; discountPct?: number; quoteId?: number }) => Promise<{ enabled: boolean; data: unknown }> } };
       status: { useQuery: (input: undefined, opts?: unknown) => { data: { enabled: boolean } | undefined } };
     };
   }).openjiuwenKb;
-  const review = kb?.review.useMutation() ?? { mutate: undefined, isPending: false, error: null, data: null };
-  const estimate = kb?.estimate.useMutation() ?? { mutate: undefined, isPending: false, error: null, data: null };
+  // busy 时自动重试（限次指数退避），重试期间由 AiBusyRetryHint 提示，不闪中间错误。
+  const review = useRetryingAiMutation<{ quoteId: number }, { enabled: boolean; data: unknown }>(
+    kb?.review.useMutation() ?? NO_MUTATION
+  );
+  const estimate = useRetryingAiMutation<{ items: unknown[]; discountPct?: number; quoteId?: number }, { enabled: boolean; data: unknown }>(
+    kb?.estimate.useMutation() ?? NO_MUTATION
+  );
   const status = kb?.status.useQuery(undefined, { retry: false, staleTime: 5 * 60_000 }) ?? { data: undefined };
   if (status.data && !status.data.enabled) return null;
   if (!kb) return null;
@@ -177,6 +187,8 @@ export function OpenjiuwenKbActionsPanel({ quoteId }: { quoteId: number }) {
           ))}
         </div>
 
+        {review.retry && <AiBusyRetryHint label="审查" info={review.retry} />}
+        {estimate.retry && <AiBusyRetryHint label="试算" info={estimate.retry} />}
         {review.error && <p role="alert" className="text-[11.5px] text-red-600">审查暂时不可用：{review.error.message.slice(0, 80)}</p>}
         {estimate.error && <p role="alert" className="text-[11.5px] text-red-600">试算暂时不可用：{estimate.error.message.slice(0, 80)}</p>}
 

@@ -6,6 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useRetryingAiMutation } from "@/hooks/useRetryingAiMutation";
+import { AiBusyRetryHint } from "@/components/quote/AiBusyRetryHint";
 
 const STATUS_LABELS: Record<string, string> = {
   draft: "草稿",
@@ -105,7 +107,8 @@ export function OpenjiuwenKbPanel({ quoteId, contractId }: { quoteId: number; co
     { quoteId },
     { enabled: quoteId > 0, retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: false }
   );
-  const ask = trpc.openjiuwenKb.ask.useMutation();
+  // 「问一问」同样会被 AI 资源闸门瞬时拒绝：busy 时自动限次重试，重试中给出提示。
+  const ask = useRetryingAiMutation(trpc.openjiuwenKb.ask.useMutation());
 
   if (recall.data && !recall.data.enabled) return null;
 
@@ -118,7 +121,7 @@ export function OpenjiuwenKbPanel({ quoteId, contractId }: { quoteId: number; co
 
   function submit() {
     const trimmed = question.trim();
-    if (trimmed.length < 2 || ask.isPending) return;
+    if (trimmed.length < 2 || ask.isPending || !ask.mutate) return;
     ask.mutate({ question: trimmed, quoteId, contractId });
   }
 
@@ -222,6 +225,7 @@ export function OpenjiuwenKbPanel({ quoteId, contractId }: { quoteId: number; co
               {ask.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : "提问"}
             </Button>
           </div>
+          {ask.retry && <AiBusyRetryHint label="问答" info={ask.retry} />}
           {ask.error && (
             <p className="mt-1.5 text-[11px] text-amber-700">问答暂时不可用，可稍后重试。</p>
           )}
