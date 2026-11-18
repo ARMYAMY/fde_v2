@@ -60,6 +60,22 @@ type Citation = {
   score: number;
 };
 
+type PriceProfile = {
+  label: string;
+  minBandCents: number;
+  maxBandCents: number;
+  sampleCount: number;
+  acceptedCount: number;
+  rejectedCount: number;
+};
+
+type HistoryData = {
+  history?: Citation[];
+  similar?: Citation[];
+  priceProfile?: PriceProfile | null;
+  degraded?: string;
+};
+
 function CitationRow({ citation, showSnippet = false }: { citation: Citation; showSnippet?: boolean }) {
   const to = citation.sourceType === "quote_contract" && citation.contractId
     ? `/contracts/${citation.contractId}`
@@ -97,18 +113,25 @@ function CitationRow({ citation, showSnippet = false }: { citation: Citation; sh
 }
 
 /**
- * 报价/合同页侧栏「历史报价参考」：该客户历史记录、价格区间、相似配置，
- * 以及一个「问一问」入口（答案带引用溯源）。
- * 知识库开关关闭时整块不渲染（不占位、不报错）。
+ * 「历史参考」证据层：该客户历史记录、历史价位带与配置相近的历史报价。
+ * 报价详情页把它并进「发送前检查」卡；合同页仍由 OpenjiuwenKbPanel 单独成卡。
+ * 知识库为空时只留一行说明，不占一整块虚线空框；知识库开关关闭时整块不渲染。
  */
-export function OpenjiuwenKbPanel({ quoteId, contractId }: { quoteId: number; contractId?: number }) {
-  const [question, setQuestion] = useState("");
-  const recall = trpc.openjiuwenKb.recall.useQuery(
+export function OpenjiuwenHistorySection({
+  quoteId,
+  showLabel = true,
+  className,
+}: {
+  quoteId: number;
+  showLabel?: boolean;
+  className?: string;
+}) {
+  const recall = ((trpc as {
+    openjiuwenKb?: { recall?: { useQuery: (input: { quoteId: number }, opts?: unknown) => { data?: { enabled: boolean; data: HistoryData | null } | null; isPending?: boolean; error?: unknown } } };
+  }).openjiuwenKb?.recall?.useQuery?.(
     { quoteId },
     { enabled: quoteId > 0, retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: false }
-  );
-  // 「问一问」同样会被 AI 资源闸门瞬时拒绝：busy 时自动限次重试，重试中给出提示。
-  const ask = useRetryingAiMutation(trpc.openjiuwenKb.ask.useMutation());
+  )) ?? { data: undefined, isPending: false, error: null };
 
   if (recall.data && !recall.data.enabled) return null;
 
@@ -117,6 +140,95 @@ export function OpenjiuwenKbPanel({ quoteId, contractId }: { quoteId: number; co
   const similar = data?.similar ?? [];
   const profile = data?.priceProfile ?? null;
   const loading = recall.isPending && !recall.data;
+
+  return (
+    <section className={cn("space-y-2", className)}>
+      {showLabel && (
+        <div className="flex items-center gap-1.5">
+          <History className="size-3.5 text-zinc-400" aria-hidden />
+          <p className="text-[12px] font-medium text-zinc-700">历史参考</p>
+          <span className="ml-auto text-[10px] text-zinc-400">该客户 · 金额按区间脱敏</span>
+        </div>
+      )}
+
+      {loading && (
+        <p className="flex items-center gap-1.5 text-xs text-zinc-500">
+          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+          正在召回该客户的历史报价…
+        </p>
+      )}
+
+      {!loading && Boolean(recall.error) && (
+        <p className="text-[11.5px] text-zinc-500">历史参考暂时不可用，不影响当前报价。</p>
+      )}
+
+      {!loading && !recall.error && !history.length && !similar.length && (
+        <p className="text-[11.5px] leading-5 text-zinc-500">
+          知识库暂无该客户的历史报价；完成一次「已发送/成交」后自动沉淀。
+        </p>
+      )}
+
+      {profile && (
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="text-[11px] text-zinc-500">历史价位带</span>
+          <span className="text-[15px] font-semibold leading-tight tabular-nums text-zinc-900">
+            {bandRangeText(profile.minBandCents, profile.maxBandCents)}
+          </span>
+          <span className="text-[11px] text-zinc-500">
+            {profile.label} · 样本 {profile.sampleCount} 单
+            {profile.acceptedCount > 0 && ` · 成交 ${profile.acceptedCount}`}
+            {profile.rejectedCount > 0 && ` · 丢单/过期 ${profile.rejectedCount}`}
+          </span>
+        </div>
+      )}
+
+      {history.length > 0 && (
+        <details open={history.length <= 3} className="rounded-lg border border-zinc-100 px-2 py-1.5">
+          <summary className="cursor-pointer text-[11px] text-zinc-500">该客户历史报价与合同（{history.length}）</summary>
+          <div className="mt-1 space-y-0.5">
+            {history.slice(0, 6).map(item => (
+              <CitationRow key={item.docKey} citation={item as Citation} />
+            ))}
+          </div>
+        </details>
+      )}
+
+      {similar.length > 0 && (
+        <details className="rounded-lg border border-zinc-100 px-2 py-1.5">
+          <summary className="cursor-pointer text-[11px] text-zinc-500">配置相近的历史报价（{similar.length}）</summary>
+          <div className="mt-1 space-y-0.5">
+            {similar.slice(0, 4).map(item => (
+              <CitationRow key={item.docKey} citation={item as Citation} showSnippet />
+            ))}
+          </div>
+        </details>
+      )}
+
+      {data?.degraded && data.degraded !== "empty" && (
+        <p className="text-[10.5px] text-zinc-400">
+          {data.degraded === "embedding" ? "向量检索暂不可用，已回落关键词检索。" : data.degraded === "rerank" ? "重排暂不可用，按相似度顺序展示。" : "知识库暂无匹配记录。"}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 合同页「历史报价参考」：历史参考 + 「问一问」问答（答案带引用溯源）。
+ * 报价详情页不再使用本组件：问答统一走「报价参谋」，历史证据并入「发送前检查」卡。
+ */
+export function OpenjiuwenKbPanel({ quoteId, contractId }: { quoteId: number; contractId?: number }) {
+  const [question, setQuestion] = useState("");
+  const ask = useRetryingAiMutation(trpc.openjiuwenKb.ask.useMutation());
+  const recall = ((trpc as {
+    openjiuwenKb?: { recall?: { useQuery: (input: { quoteId: number }, opts?: unknown) => { data?: { enabled: boolean; data: HistoryData | null } | null; isPending?: boolean; error?: unknown } } };
+  }).openjiuwenKb?.recall?.useQuery?.(
+    { quoteId },
+    { enabled: quoteId > 0, retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: false }
+  )) ?? { data: undefined, isPending: false, error: null };
+
+  if (recall.data && !recall.data.enabled) return null;
+
   const askAnswer = ask.data?.enabled ? ask.data.data : null;
 
   function submit() {
@@ -139,66 +251,7 @@ export function OpenjiuwenKbPanel({ quoteId, contractId }: { quoteId: number; co
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {loading && (
-          <p className="flex items-center gap-1.5 text-xs text-zinc-500">
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
-            正在召回该客户的历史报价…
-          </p>
-        )}
-
-        {!loading && recall.error && (
-          <p className="rounded-lg border border-dashed border-zinc-200 px-3 py-2 text-[11.5px] text-zinc-500">
-            历史参考暂时不可用，不影响当前报价。
-          </p>
-        )}
-
-        {!loading && !recall.error && !history.length && !similar.length && (
-          <p className="rounded-lg border border-dashed border-zinc-200 px-3 py-4 text-center text-[12px] text-zinc-500">
-            知识库还没有该客户的历史报价记录。完成一次「已发送/成交」后将自动沉淀。
-          </p>
-        )}
-
-        {history.length > 0 && (
-          <section>
-            <p className="mb-1 text-[10px] tracking-[0.08em] text-zinc-500">该客户历史报价与合同</p>
-            <div className="space-y-0.5">
-              {history.slice(0, 6).map(item => (
-                <CitationRow key={item.docKey} citation={item as Citation} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {profile && (
-          <section className="rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2">
-            <p className="text-[10px] tracking-[0.08em] text-zinc-500">历史价位带</p>
-            <p className="mt-1 text-lg font-semibold leading-tight tabular-nums text-zinc-900">
-              {bandRangeText(profile.minBandCents, profile.maxBandCents)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-zinc-500">
-              {profile.label} · 样本 {profile.sampleCount} 单
-              {profile.acceptedCount > 0 && ` · 成交 ${profile.acceptedCount}`}
-              {profile.rejectedCount > 0 && ` · 丢单/过期 ${profile.rejectedCount}`}
-            </p>
-          </section>
-        )}
-
-        {similar.length > 0 && (
-          <section>
-            <p className="mb-1 text-[10px] tracking-[0.08em] text-zinc-500">配置相近的历史报价</p>
-            <div className="space-y-0.5">
-              {similar.slice(0, 4).map(item => (
-                <CitationRow key={item.docKey} citation={item as Citation} showSnippet />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {data?.degraded && data.degraded !== "empty" && (
-          <p className="text-[10.5px] text-zinc-400">
-            {data.degraded === "embedding" ? "向量检索暂不可用，已回落关键词检索。" : data.degraded === "rerank" ? "重排暂不可用，按相似度顺序展示。" : "知识库暂无匹配记录。"}
-          </p>
-        )}
+        <OpenjiuwenHistorySection quoteId={quoteId} showLabel={false} />
 
         <section className="border-t border-zinc-100 pt-3">
           <p className="mb-1.5 flex items-center gap-1 text-[12px] font-medium text-zinc-700">

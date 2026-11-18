@@ -35,7 +35,6 @@ import { BuilderCopilot } from "@/components/quote/BuilderCopilot";
 import { QuoteRetroPanel } from "@/components/quote/QuoteRetroPanel";
 import { clientQuoteLines, type PresentationMode } from "@contracts/quoteExport";
 import { QuoteMemoryPanel } from "@/components/quote/QuoteMemoryPanel";
-import { OpenjiuwenKbPanel } from "@/components/quote/OpenjiuwenKbPanel";
 import { OpenjiuwenKbActionsPanel } from "@/components/quote/OpenjiuwenKbActionsPanel";
 import { QuotePresentationPanel } from "@/components/quote/QuotePresentationPanel";
 import { QuoteMetaDialog } from "@/components/quote/QuoteMetaDialog";
@@ -743,9 +742,7 @@ export default function QuoteDetail() {
         </CardContent>
       </Card>
 
-      {/* 历史报价参考（openJiuwen 自建知识库召回）：打开报价页即自动展示该客户历史与相近配置 */}
-      <OpenjiuwenKbPanel quoteId={id} />
-
+      {/* 发送前检查（规则检查 findings）＋该客户历史参考：一张卡；AI 问答统一走页头「报价参谋」 */}
       <OpenjiuwenKbActionsPanel quoteId={id} />
 
       {/* —— 底部工作流卡片：审批状态条 + 版本/过程/内部测算抽屉 + 经验记忆与结项复盘，统一收进同一张卡片 —— */}
@@ -860,6 +857,23 @@ export default function QuoteDetail() {
                   marginPercent={costUnknown ? null : revision.breakdownJson.projectSummary.marginPercent}
                   floorPercent={marginFloorPercent}
                 /> : <p className="text-xs text-amber-800">历史价目表红线暂不可用，无法判断毛利是否达标。</p>}
+                {revision.breakdownJson.lines.some(line => line.category === "tax" && line.amountCents > 0) && (
+                  <div className="rounded-lg bg-zinc-50/70 px-3 py-2">
+                    <p className="text-[10px] tracking-[0.08em] text-zinc-500">
+                      税额构成 · 含税总价 {formatQuoteMoney(revision.breakdownJson.totals.totalCents)} · 税额 {formatQuoteMoney(revision.breakdownJson.totals.taxCents)}
+                    </p>
+                    <ul className="mt-1 space-y-0.5">
+                      {revision.breakdownJson.lines
+                        .filter(line => line.category === "tax")
+                        .map(line => (
+                          <li key={line.key} className="flex items-center justify-between gap-3 text-[11.5px] text-zinc-600">
+                            <span className="truncate">{line.label}</span>
+                            <span className="shrink-0 tabular-nums">{formatQuoteMoney(line.amountCents)}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </details>
           )}

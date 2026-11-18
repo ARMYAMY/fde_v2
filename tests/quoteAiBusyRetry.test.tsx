@@ -310,12 +310,12 @@ describe("KB 动作面板：重试提示与可读错误", () => {
   });
 
   function reviewButton(): Element {
-    const found = Array.from(panelHost.querySelectorAll("button")).find(candidate => (candidate.textContent ?? "").includes("审查"));
-    if (!found) throw new Error("缺少「审查」按钮");
+    const found = Array.from(panelHost.querySelectorAll("button")).find(candidate => (candidate.textContent ?? "").includes("检查"));
+    if (!found) throw new Error("缺少「检查」按钮");
     return found;
   }
 
-  it("点审查遇到 busy 时面板显示「正在自动重试」，耗尽后显示可读错误", async () => {
+  it("点检查遇到 busy 时面板显示「正在自动重试」，耗尽后显示可读错误", async () => {
     const mutateAsync = vi.fn<(input: { quoteId: number }) => Promise<{ enabled: boolean; data: unknown }>>().mockRejectedValue(busyError());
     await mountPanel({ mutateAsync });
     await act(async () => {
@@ -327,13 +327,13 @@ describe("KB 动作面板：重试提示与可读错误", () => {
     expect(mutateAsync).toHaveBeenCalledTimes(1);
     expect(panelHost.textContent).toContain("正在自动重试");
     expect(panelHost.textContent).toContain("第 1/3 次");
-    expect(panelHost.textContent).not.toContain("审查暂时不可用");
+    expect(panelHost.textContent).not.toContain("检查暂时不可用");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000 + 2_000 + 4_000 + 1);
     });
     expect(mutateAsync).toHaveBeenCalledTimes(4);
-    expect(panelHost.textContent).toContain("审查暂时不可用：AI 服务繁忙，已自动重试 3 次仍失败");
+    expect(panelHost.textContent).toContain("检查暂时不可用：AI 服务繁忙，已自动重试 3 次仍失败");
     expect(panelHost.textContent).not.toContain("正在自动重试");
   });
 
@@ -347,7 +347,7 @@ describe("KB 动作面板：重试提示与可读错误", () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(mutateAsync).toHaveBeenCalledTimes(1);
-    expect(panelHost.textContent).toContain("审查暂时不可用：AI服务尚未配置");
+    expect(panelHost.textContent).toContain("检查暂时不可用：AI服务尚未配置");
     expect(panelHost.textContent).not.toContain("正在自动重试");
   });
 });
