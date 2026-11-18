@@ -18,6 +18,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { ContractHeaderArt } from "@/components/contract/ContractArtwork";
+import { OpenjiuwenKbPanel } from "@/components/quote/OpenjiuwenKbPanel";
 import { getToken } from "@/hooks/useAuth";
 import { formatDateTime } from "@/lib/quote";
 import { trpc } from "@/providers/trpc";
@@ -444,6 +445,9 @@ export default function QuoteContract() {
           </button>
         </div>
       </header>
+
+      {/* 历史报价参考（openJiuwen 自建知识库召回）：打开合同页即自动展示该客户历史与相近配置 */}
+      <OpenjiuwenKbPanel quoteId={doc.quoteId} contractId={doc.id} />
 
       {message && (
         <p role={message.tone === "ok" ? "status" : "alert"} className={cn(

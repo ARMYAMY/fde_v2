@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import type { AiChecks } from '@contracts/aiService';
 import { Card, CardContent } from '@/components/ui/card';
 import { OpenJiuwenSettingsCard } from '@/components/settings/OpenJiuwenSettingsCard';
+import { OpenjiuwenKbCard } from '@/components/audit/OpenjiuwenKbCard';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 export default function ApiSettings() {
@@ -247,6 +248,9 @@ export default function ApiSettings() {
 
       {/* AI 中台配置（库配置优先、env 兜底；secret 密文） */}
       <OpenJiuwenSettingsCard isAdmin={isAdmin} />
+
+      {/* 报价知识库（写入沉淀）：状态、水位、失败任务与手动同步 */}
+      <OpenjiuwenKbCard />
 
       {/* Help */}
       <Card>
