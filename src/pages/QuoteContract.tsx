@@ -36,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ContractHeaderArt } from "@/components/contract/ContractArtwork";
 import { annotationAnchor, AnnotationCard, AnnotatedClauseBody, ClauseAnnotationRail, type AppliedAnnotation } from "@/components/contract/ContractReviewAnnotations";
 import { OpenjiuwenKbPanel } from "@/components/quote/OpenjiuwenKbPanel";
+import { useNotify } from "@/components/common/AppNotifications";
 import { getToken, useAuth } from "@/hooks/useAuth";
 import { formatDateTime } from "@/lib/quote";
 import { trpc } from "@/providers/trpc";
@@ -342,8 +343,13 @@ export default function QuoteContract() {
   const [draftContent, setDraftContent] = useState<ContractContent | null>(null);
   const [dirty, setDirty] = useState(false);
   const [draftEditToken, setDraftEditToken] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const [busy, setBusy] = useState<"" | "word" | "pdf" | "copy" | "regenerate">("");
+  const notify = useNotify();
+  // 历史调用点继续用 setMessage(tone/text) 表达结果，实际统一走右上角通知中心。
+  const setMessage = useCallback((message: { tone: "ok" | "error"; text: string } | null) => {
+    if (!message) return;
+    if (message.tone === "ok") notify.success(message.text);
+    else notify.error(message.text);
+  }, [notify]);  const [busy, setBusy] = useState<"" | "word" | "pdf" | "copy" | "regenerate">("");
   const [manualCopy, setManualCopy] = useState<{ open: boolean; text: string }>({ open: false, text: "" });
   const [confirmAction, setConfirmAction] = useState<null | "void" | "regenerate">(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -419,7 +425,6 @@ export default function QuoteContract() {
       setBusy("");
     }
   };
-
   const download = async (format: "docx" | "pdf") => {
       setMessage(null);
       setBusy(format === "docx" ? "word" : "pdf");
@@ -889,17 +894,6 @@ export default function QuoteContract() {
 
       {/* 历史报价参考（openJiuwen 自建知识库召回）：打开合同页即自动展示该客户历史与相近配置 */}
       <OpenjiuwenKbPanel quoteId={doc.quoteId} contractId={doc.id} />
-
-      {message && (
-        <p role={message.tone === "ok" ? "status" : "alert"} className={cn(
-          "flex w-fit max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-xs print:hidden",
-          message.tone === "ok" ? "border-zinc-200 bg-white text-zinc-600" : "border-red-200 bg-red-50 text-red-700",
-        )}>
-          {message.tone === "ok" ? <Check className="size-3.5 shrink-0 text-zinc-500" aria-hidden /> : <AlertTriangle className="size-3.5 shrink-0" aria-hidden />}
-          {message.text}
-        </p>
-      )}
-
       {/* 状态轨迹 + 状态操作 */}
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(24,24,27,0.04)] print:hidden">
         <div className="flex flex-wrap items-center gap-3">

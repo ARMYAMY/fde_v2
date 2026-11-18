@@ -1,7 +1,7 @@
 import { createBusinessId } from "@/lib/businessId";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronDown, ChevronUp, ClipboardList, Clock, Copy, Download, FileSignature, FileSpreadsheet, FileText, FileType, History, Loader2, PencilLine, Printer } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpen, ChevronDown, ChevronUp, ClipboardList, Clock, Copy, Download, FileSignature, FileSpreadsheet, FileText, FileType, History, Loader2, PencilLine, Printer } from "lucide-react";
 import {
   QUOTE_STATUS_LABELS,
   builderTaxConfigFromRules,
@@ -15,6 +15,7 @@ import {
 } from "@contracts/quote";
 import { builderItemsToProjectConfig, type FdeAssistantContext, type ProjectQuoteConfigLike } from "@contracts/builder";
 import { trpc } from "@/providers/trpc";
+import { useNotify } from "@/components/common/AppNotifications";
 import { getToken, useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -94,8 +95,7 @@ export default function QuoteDetail() {
   const [actionsOverflowOpen, setActionsOverflowOpen] = useState(false);
   const exportInFlight = useRef(false);
   const [exportBusy, setExportBusy] = useState(false);
-  const [exportError, setExportError] = useState("");
-  const [exportNotice, setExportNotice] = useState("");
+  const notify = useNotify();
   // BuilderPanel 的有效性回调可重复触发，按内容去重；无效后恢复同一内容也要恢复可保存状态。
   const lastMixedSignature = useRef("");
   const updateMixedRevision = useCallback((config: ProjectQuoteConfigLike | null) => {
@@ -156,7 +156,7 @@ export default function QuoteDetail() {
       setReviseNote("");
       setReviseBasis(null);
       setSelectedRevisionNo(null);
-      setExportNotice("修订已保存为新版本，请核对新版本的审批提示后发送或导出。");
+      notify.success("修订已保存为新版本", "请核对新版本的审批提示后发送或导出。", { dedupeKey: "quote-revised" });
     },
   });
 
@@ -166,6 +166,7 @@ export default function QuoteDetail() {
       duplicateRequestIds.current.clear();
       navigate(`/quotes/${created.quote.id}`);
     },
+    onError: error => notify.error("复制失败", error.message, { dedupeKey: "quote-duplicate-failed" }),
   });
 
   const createContract = trpc.quoteContract.createFromQuote.useMutation({
@@ -173,6 +174,7 @@ export default function QuoteDetail() {
       await Promise.allSettled([utils.quoteContract.list.invalidate()]);
       navigate(`/contracts/${created.contractId}`);
     },
+    onError: error => notify.error("生成合同失败", error.message, { dedupeKey: "quote-create-contract-failed" }),
   });
 
   const changeStatus = trpc.quote.changeStatus.useMutation({
@@ -277,8 +279,6 @@ export default function QuoteDetail() {
   function selectRevision(revisionNo: number | null) {
     if (exportInFlight.current || reviseInFlight.current) return;
     setSelectedRevisionNo(revisionNo);
-    setExportError("");
-    setExportNotice("");
   }
 
   function openRevise() {
@@ -450,10 +450,8 @@ export default function QuoteDetail() {
 
   async function exportRevision(kind: "print" | "client_pdf" | "client_xlsx" | "client_docx") {
     if (!revision || !quote || exportInFlight.current) return;
-    setExportError("");
-    setExportNotice("");
     if (!canExportRevision) {
-      setExportError(`未执行导出：${exportBlockReason}`);
+      notify.error("未执行导出", exportBlockReason, { dedupeKey: "quote-export-blocked" });
       return;
     }
     const note = kind === "print" ? "打印报价单" : kind === "client_pdf" ? "导出 PDF 报价单" : kind === "client_xlsx" ? "导出 Excel 报价单" : "导出 Word 报价单";
@@ -464,7 +462,11 @@ export default function QuoteDetail() {
     try {
       await recordExport.mutateAsync({ quoteId: id, revisionNo: revision.revisionNo, note });
     } catch (error) {
-      setExportError(`未执行导出：${operationErrorMessage(error)}。请核对权限和本修订审批状态后重试。`);
+      notify.error(
+        "未执行导出",
+        `${operationErrorMessage(error)}。请核对权限和本修订审批状态后重试。`,
+        { dedupeKey: "quote-export-record-failed" },
+      );
       exportInFlight.current = false;
       setExportBusy(false);
       return;
@@ -472,10 +474,10 @@ export default function QuoteDetail() {
     try {
       if (kind === "print") {
         await printQuoteDocument(await quoteDocumentSnapshot());
-        setExportNotice("已记录本次打印，并打开打印窗口。");
+        notify.success("已打开打印窗口", "本次导出已记录留痕。", { dedupeKey: "quote-export-print" });
       } else if (kind === "client_pdf") {
         await downloadQuotePdf(revision.revisionNo);
-        setExportNotice("PDF 报价单已生成并开始下载，本次导出已留痕。");
+        notify.success("PDF 报价单已生成并开始下载", "本次导出已记录留痕。", { dedupeKey: "quote-export-pdf" });
       } else if (kind === "client_docx") {
         const blob = buildQuoteDocx(
           quote,
@@ -485,7 +487,7 @@ export default function QuoteDetail() {
           companyProfileQuery.data ?? undefined
         );
         downloadBlob(blob, `${quote.quoteNo}-报价单.docx`);
-        setExportNotice("Word 报价单已生成并开始下载，本次导出已留痕。");
+        notify.success("Word 报价单已生成并开始下载", "本次导出已记录留痕。", { dedupeKey: "quote-export-docx" });
       } else {
         const wb = buildQuoteWorkbook(
           { ...quote, revisionNo: revision.revisionNo },
@@ -496,10 +498,10 @@ export default function QuoteDetail() {
         );
         const buffer = await quoteWorkbookToArrayBuffer(wb);
         downloadBlob(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `${quote.quoteNo}-报价单.xlsx`);
-        setExportNotice("Excel 报价单已生成并开始下载，本次导出已留痕。");
+        notify.success("Excel 报价单已开始下载", "本次导出已记录留痕。", { dedupeKey: "quote-export-excel" });
       }
     } catch (error) {
-      setExportError(`导出未完成：${operationErrorMessage(error)}，请重试。`);
+      notify.error("导出未完成", `${operationErrorMessage(error)}，请重试。`, { dedupeKey: "quote-export-failed" });
     } finally {
       exportInFlight.current = false;
       setExportBusy(false);
@@ -665,16 +667,6 @@ export default function QuoteDetail() {
         </p>
       )}
 
-      {exportError && (
-        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 print:hidden">{exportError}</p>
-      )}
-      {exportNotice && (
-        <p role="status" className="flex w-fit max-w-full items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-600 print:hidden">
-          <Check className="size-3.5 shrink-0 text-zinc-500" aria-hidden />
-          {exportNotice}
-        </p>
-      )}
-
       {/* 报价单正文：流转操作之后展示报价内容 */}
       <Card className="quote-sheet overflow-hidden border-zinc-200 print:border-0 print:shadow-none">
         {revision && (
@@ -712,7 +704,7 @@ export default function QuoteDetail() {
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-[11px] text-zinc-500">价税合计<span className="ml-1.5 text-[17px] font-semibold tracking-[-0.01em] tabular-nums text-zinc-900">{formatQuoteMoney(revision.breakdownJson.totals.totalCents)}</span></p>
-              <Button size="sm" variant="outline" onClick={async () => { try { setPaperPreview(await quoteDocumentSnapshot()); } catch (error) { setExportError(operationErrorMessage(error)); } }}>A4 预览</Button>
+              <Button size="sm" variant="outline" onClick={async () => { try { setPaperPreview(await quoteDocumentSnapshot()); } catch (error) { notify.error("A4 预览失败", operationErrorMessage(error), { dedupeKey: "quote-preview-failed" }); } }}>A4 预览</Button>
               <QuoteAssistantLauncher onClick={() => setAssistantOpen(true)} className="h-8 rounded-lg" />
             </div>
           </div>

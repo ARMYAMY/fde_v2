@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores(['dist', '.local']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -38,6 +38,15 @@ export default defineConfig([
     files: ['src/components/quote/*.{ts,tsx}'],
     rules: {
       'react-hooks/set-state-in-effect': 'off',
+    },
+  },
+  {
+    // 通知中心/确认弹窗：Provider 与配套 hook（useNotify/useConfirm）必须同文件导出
+    // （hook 依赖本文件的 Context 实例）。这是 context+hook 的既定协作模式，
+    // 拆文件会改动全仓几十处 import，故在此做配置级豁免而非散落 inline disable。
+    files: ['src/components/common/AppNotifications.tsx', 'src/components/common/AppConfirm.tsx'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
     },
   },
 ])

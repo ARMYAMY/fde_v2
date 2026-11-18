@@ -28,6 +28,7 @@ vi.mock("../src/providers/trpc", () => ({
 }));
 
 import { QuoteRetroPanel } from "../src/components/quote/QuoteRetroPanel";
+import { AppProviders } from "./support/AppProviders";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -37,7 +38,7 @@ const sample = (patch: Partial<Sample>): Sample => ({
   confirmed: true, eligible: true, eligibilityReason: null, ...patch,
 });
 
-async function render(node: ReactNode) { await act(async () => { root.render(node); }); }
+async function render(node: ReactNode) { await act(async () => { root.render(<AppProviders>{node}</AppProviders>); }); }
 function button(text: string | RegExp): HTMLButtonElement {
   const found = Array.from(host.querySelectorAll("button")).find(candidate => {
     const content = candidate.textContent?.trim() ?? "";

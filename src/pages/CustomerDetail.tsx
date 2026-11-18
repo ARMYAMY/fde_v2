@@ -10,6 +10,7 @@ import {
   BarChart3, Calendar, CheckCircle2, Circle, Plus, Flag, Milestone,
 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
+import { useConfirm } from '@/components/common/AppConfirm';
 import { useApiCustomers } from '@/hooks/useApiCustomers';
 import { useStages } from '@/hooks/useStages';
 import { useMilestones } from '@/hooks/useMilestones';
@@ -78,6 +79,7 @@ export default function CustomerDetail() {
   const navigate = useNavigate();
   const { deleteCustomer, isDeleting } = useApiCustomers();
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
 
   // Fetch all visits for this customer name
   const { data: allVisits, isLoading: visitsLoading } = trpc.customer.listByName.useQuery(
@@ -189,7 +191,14 @@ export default function CustomerDetail() {
   const handleDeleteVisit = async () => {
     if (!customer) return;
     const visitLabel = customer.visitNumber ? `第${customer.visitNumber}次拜访${customer.visitPurpose ? `(${customer.visitPurpose})` : ''}` : (customer.meetingContext || '本次');
-    if (confirm(`确定要删除「${customer.name}」的「${visitLabel}」拜访记录吗？将同时删除该拜访记录下的痛点、AI机会、话术、FAQ等全部关联数据，此操作不可恢复。`)) {
+    const confirmed = await confirmDialog({
+      title: `删除「${visitLabel}」拜访记录？`,
+      description: `将同时删除该拜访记录下的痛点、AI机会、话术、FAQ 等全部关联数据，此操作不可恢复。客户「${customer.name}」保留。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+      icon: Trash2,
+    });
+    if (confirmed) {
       await deleteCustomer(slug);
       // Force refresh listByName and list queries
       await utils.customer.listByName.invalidate({ name: customerName! });

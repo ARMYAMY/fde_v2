@@ -4,6 +4,7 @@ import { ChevronRight, History, Loader2 } from "lucide-react";
 import { PriceBookRulesSchema, type PriceBookRules } from "@contracts/quote";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
+import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
 import { PriceBookEditor } from "@/components/quote/PriceBookEditor";
 import { PriceBookHistoryDialog } from "@/components/quote/PriceBookHistoryDialog";
@@ -20,9 +21,9 @@ export default function QuotePriceBook() {
   const [draft, setDraft] = useState<PriceBookRules | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const editorRef = useRef<HTMLDivElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
+  const notify = useNotify();
 
   const activeBook = catalogs.data?.find(book => book.status === "active");
   const selectedBook = useMemo(
@@ -43,7 +44,6 @@ export default function QuotePriceBook() {
     setSelectedBookId(id);
     setDraft(PriceBookRulesSchema.parse(book.rulesJson));
     setError("");
-    setNotice("");
   }
 
   function loadHistoryIntoEditor(id: number) {
@@ -60,13 +60,11 @@ export default function QuotePriceBook() {
     setSelectedBookId(null);
     setDraft(null);
     setError("");
-    setNotice("");
   }
 
   async function save() {
     if (!draft || !isAdmin) return;
     setError("");
-    setNotice("");
     const parsed = PriceBookRulesSchema.safeParse(draft);
     if (!parsed.success) {
       setError(parsed.error.issues.map(issue => `${issue.path.join(".")}：${issue.message}`).join("；"));
@@ -79,9 +77,11 @@ export default function QuotePriceBook() {
       // 价目表更新后，修订对话框会按新价目表重算预览（preview 为 POST mutation，无 query 缓存可失效）。
       setSelectedBookId(saved.id);
       setDraft(null);
-      setNotice("已保存并启用，新报价将使用这份价目表。");
+      notify.success("价目表已保存并启用", "新报价将使用这份价目表。", { dedupeKey: "price-book-saved" });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "保存失败，请稍后重试。");
+      const message = cause instanceof Error ? cause.message : "保存失败，请稍后重试。";
+      setError(message);
+      notify.error("价目表保存失败", message, { dedupeKey: "price-book-save-failed" });
     }
   }
 
@@ -126,10 +126,9 @@ export default function QuotePriceBook() {
             </div>
           )}
           <div ref={editorRef}>
-            <PriceBookEditor key={selectedBook?.id ?? "active"} value={rules} onChange={value => { setDraft(value); setNotice(""); }} disabled={saving} onSave={save} canEdit={isAdmin} />
+            <PriceBookEditor key={selectedBook?.id ?? "active"} value={rules} onChange={value => { setDraft(value); setError(""); }} disabled={saving} onSave={save} canEdit={isAdmin} />
           </div>
           {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">{error}</p>}
-          {notice && <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-800">{notice}</p>}
 
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3">
             <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-red-50 text-red-600"><History className="size-4" /></span>

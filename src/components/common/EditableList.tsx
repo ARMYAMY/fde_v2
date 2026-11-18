@@ -1,5 +1,6 @@
 import { useState, type ComponentType } from 'react';
 import { Plus, Pencil, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
+import { useConfirm } from '@/components/common/AppConfirm';
 import { cn } from '@/lib/utils';
 
 interface EditableListProps<T> {
@@ -34,6 +35,7 @@ export default function EditableList<T>({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+  const confirmDialog = useConfirm();
 
   const handleSave = (item: T) => {
     if (isAdding) {
@@ -122,7 +124,17 @@ export default function EditableList<T>({
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => { if (confirm('确定删除此项？')) onDelete(index); }}
+                        onClick={() => {
+                          void confirmDialog({
+                            title: '删除这一项？',
+                            description: '删除后需要重新添加才能恢复。',
+                            confirmLabel: '确认删除',
+                            tone: 'danger',
+                            icon: Trash2,
+                          }).then(confirmed => {
+                            if (confirmed) onDelete(index);
+                          });
+                        }}
                         className="p-1.5 rounded-md hover:bg-red-50 text-[#ef4444] transition-colors"
                         title="删除"
                       >

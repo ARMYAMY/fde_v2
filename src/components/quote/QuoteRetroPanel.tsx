@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { trpc } from "@/providers/trpc";
+import { useConfirm } from "@/components/common/AppConfirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Check, Zap } from "lucide-react";
@@ -17,6 +18,7 @@ const SOURCE_LABEL: Record<string, string> = {
  */
 export function QuoteRetroPanel({ quoteId, revisionNo, canManage }: { quoteId: number; revisionNo: number | null; canManage: boolean }) {
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
   const [actualDays, setActualDays] = useState("25");
   const [note, setNote] = useState("");
   const [manualOpen, setManualOpen] = useState(false);
@@ -143,7 +145,7 @@ export function QuoteRetroPanel({ quoteId, revisionNo, canManage }: { quoteId: n
                         {!sample.confirmed && sample.baselineSource !== "legacy_unknown" && (
                           <button type="button" onClick={() => confirm.mutate({ id: sample.id })} disabled={confirm.isPending} className="text-xs font-medium text-emerald-700 hover:underline disabled:opacity-50">确认</button>
                         )}
-                        <button type="button" onClick={() => { if (window.confirm("删除这条复盘样本？已发布的校准需要重新发布才会应用变化。")) remove.mutate({ id: sample.id }); }} disabled={remove.isPending} className="text-xs text-zinc-500 hover:text-rose-600 disabled:opacity-50">删除</button>
+                        <button type="button" onClick={() => { void confirmDialog({ title: "删除这条复盘样本？", description: "已发布的校准需要重新发布才会应用变化。", confirmLabel: "确认删除", tone: "danger" }).then(confirmed => { if (confirmed) remove.mutate({ id: sample.id }); }); }} disabled={remove.isPending} className="text-xs text-zinc-500 hover:text-rose-600 disabled:opacity-50">删除</button>
                       </div>
                     </td>
                   )}

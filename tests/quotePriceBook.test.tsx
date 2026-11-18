@@ -25,6 +25,7 @@ vi.mock("../src/providers/trpc", () => ({
 }));
 
 import QuotePriceBook from "../src/pages/QuotePriceBook";
+import { AppProviders } from "./support/AppProviders";
 
 const rules = defaultPriceBookRules();
 rules.laborRoles = [
@@ -34,7 +35,7 @@ rules.laborRoles = [
 let host: HTMLDivElement;
 let root: Root;
 
-async function render() { await act(async () => { root.render(<QuotePriceBook />); }); }
+async function render() { await act(async () => { root.render(<AppProviders><QuotePriceBook /></AppProviders>); }); }
 function button(text: string): HTMLButtonElement {
   const found = Array.from(document.querySelectorAll("button")).find(candidate => candidate.textContent?.trim().startsWith(text));
   if (!found) throw new Error(`Missing button: ${text}`);
@@ -71,7 +72,7 @@ describe("价目表独立页", () => {
     await fill(rate, "2400");
     expect(host.textContent).toContain("58.3%");
     await click(button("保存并启用"));
-    await vi.waitFor(() => expect(host.textContent).toContain("已保存并启用"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("已保存并启用"));
     const saved = api.saveBook.mock.calls[0][0] as { rules: PriceBookRules };
     expect(saved.rules.laborRoles[0].dailyRate).toBe(2400);
     expect(saved.rules.laborRoles[0].costDailyRate).toBe(1000);

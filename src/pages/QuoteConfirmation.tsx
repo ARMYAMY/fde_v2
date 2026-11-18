@@ -2,7 +2,6 @@ import { useCallback, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
   ArrowLeft,
-  CheckCircle2,
   ClipboardCopy,
   Download,
   FileText,
@@ -13,6 +12,7 @@ import {
   Send,
 } from "lucide-react";
 import type { ConfirmationItem } from "@contracts/quoteConfirmation";
+import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
@@ -105,7 +105,7 @@ export default function QuoteConfirmation() {
   // 未编辑时直接展示服务器数据；编辑后以本地草稿为准（等价于原「数据到达时同步」）
   const items = draftItems ?? detail.data?.items ?? [];
   const [dirty, setDirty] = useState(false);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const notify = useNotify();
   const [busy, setBusy] = useState<"" | "word" | "pdf" | "im" | "email" | "regenerate">("");
   const [sendOpen, setSendOpen] = useState(false);
   const [manualCopy, setManualCopy] = useState<{ open: boolean; text: string; kind: string }>({ open: false, text: "", kind: "" });
@@ -114,65 +114,61 @@ export default function QuoteConfirmation() {
 
   const copy = useCallback(
     async (kind: "im" | "email") => {
-      setMessage(null);
       setBusy(kind);
       try {
         const output = await utils.quoteConfirmation.copyText.fetch({ quoteId: id, kind });
         const ok = await copyText(output.text);
         if (ok) {
-          setMessage({ tone: "ok", text: kind === "im" ? "IM 精简版已复制到剪贴板" : "邮件正文版已复制到剪贴板" });
+          notify.success(kind === "im" ? "IM 精简版已复制" : "邮件正文版已复制", "可直接粘贴发送。");
         } else {
           setManualCopy({ open: true, text: output.text, kind: kind === "im" ? "IM 精简版" : "邮件正文版" });
-          setMessage({ tone: "error", text: "浏览器拒绝了剪贴板访问，请在弹窗中手动复制" });
+          notify.error("无法写入剪贴板", "请在弹窗中手动复制。");
         }
       } catch (error) {
-        setMessage({ tone: "error", text: (error as Error).message || "复制失败" });
+        notify.error("复制失败", (error as Error).message || "请稍后重试。");
       } finally {
         setBusy("");
       }
     },
-    [id, utils],
+    [id, utils, notify],
   );
 
   const download = useCallback(
     async (format: "docx" | "pdf") => {
-      setMessage(null);
       setBusy(format === "docx" ? "word" : "pdf");
       try {
         await downloadFile(id, format);
-        setMessage({ tone: "ok", text: `已下载 ${format === "docx" ? "Word" : "PDF"} 确认单` });
+        notify.success(`已下载 ${format === "docx" ? "Word" : "PDF"} 确认单`);
       } catch (error) {
-        setMessage({ tone: "error", text: (error as Error).message || "下载失败" });
+        notify.error("下载失败", (error as Error).message || "请稍后重试。");
       } finally {
         setBusy("");
       }
     },
-    [id],
+    [id, notify],
   );
 
   const save = async () => {
-    setMessage(null);
     try {
       await saveItems.mutateAsync({ quoteId: id, items });
       setDirty(false);
       await utils.quoteConfirmation.get.invalidate({ quoteId: id });
-      setMessage({ tone: "ok", text: "确认事项已保存" });
+      notify.success("确认事项已保存");
     } catch (error) {
-      setMessage({ tone: "error", text: (error as Error).message || "保存失败" });
+      notify.error("保存失败", (error as Error).message || "请稍后重试。");
     }
   };
 
   const reset = async () => {
-    setMessage(null);
     setBusy("regenerate");
     try {
       const next = await regenerate.mutateAsync({ quoteId: id });
       setDraftItems(next.items);
       setDirty(false);
       await utils.quoteConfirmation.get.invalidate({ quoteId: id });
-      setMessage({ tone: "ok", text: "已按当前报价内容重新生成确认事项" });
+      notify.success("已按当前报价内容重新生成确认事项");
     } catch (error) {
-      setMessage({ tone: "error", text: (error as Error).message || "重新生成失败" });
+      notify.error("重新生成失败", (error as Error).message || "请稍后重试。");
     } finally {
       setBusy("");
     }
@@ -305,18 +301,6 @@ export default function QuoteConfirmation() {
         </p>
       )}
 
-      {message && (
-        <p
-          className={cn(
-            "flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[12px] leading-5",
-            message.tone === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-800",
-          )}
-        >
-          {message.tone === "ok" && <CheckCircle2 className="h-3.5 w-3.5" />}
-          {message.text}
-        </p>
-      )}
-
       <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -351,7 +335,6 @@ export default function QuoteConfirmation() {
             onChange={next => {
               setDraftItems(next);
               setDirty(true);
-              setMessage(null);
             }}
           />
         </div>

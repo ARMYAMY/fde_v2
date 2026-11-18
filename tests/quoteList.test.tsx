@@ -59,6 +59,7 @@ vi.mock("../src/providers/trpc", () => ({
 }));
 
 import QuoteList from "../src/pages/QuoteList";
+import { AppProviders } from "./support/AppProviders";
 
 const rules = defaultPriceBookRules();
 rules.laborRoles = [
@@ -68,7 +69,7 @@ rules.laborRoles = [
 let host: HTMLDivElement;
 let root: Root;
 
-async function render() { await act(async () => { root.render(<QuoteList />); }); }
+async function render() { await act(async () => { root.render(<AppProviders><QuoteList /></AppProviders>); }); }
 function button(text: string): HTMLButtonElement {
   const found = Array.from(document.querySelectorAll("button")).find(candidate => candidate.textContent?.trim().startsWith(text));
   if (!found) throw new Error(`Missing button: ${text}`);

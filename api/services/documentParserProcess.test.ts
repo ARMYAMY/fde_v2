@@ -22,8 +22,11 @@ beforeAll(() => {
     worker,
     `
     const fs = require('node:fs');
-    // 解析就绪即武装，不等 stdin 关闭：Windows 冷启动 + stdin 收尾可能超过父进程的
-    // 超时预算（500ms），若等 'end' 才写 pid，父进程先杀子进程 → 测试读不到 pid 文件。
+    // 启动即写 pid：父进程超时可能早于 stdin 处理完成，等 'end' 才写会导致
+    // 「进程已被杀但测试读不到 pid 文件」，进而泄漏并发槽位、级联出 BUSY。
+    const earlyTarget = process.env.FIXTURE_HANG_TARGET;
+    if (earlyTarget) fs.writeFileSync(earlyTarget + '.pid', String(process.pid));
+    // 解析就绪即武装，不等 stdin 关闭（冷启动 + stdin 收尾可能超过超时预算）。
     let input = '';
     let done = false;
     function handle() {
@@ -71,13 +74,15 @@ describe("isolated document parser lifecycle", () => {
   it("times out a child that ignores SIGTERM and frees capacity only after it exits", async () => {
     configureWorker();
     const filename = path.join(directory, "timeout.hang");
+    // 让假 worker 在启动瞬间就把 pid 落盘，断言与被杀时机解耦（冷启动不再是随机项）。
+    vi.stubEnv("FIXTURE_HANG_TARGET", filename);
     let ticks = 0;
     const heartbeat = setInterval(() => ticks++, 10);
     try {
       await expect(
-        // 1200ms：Windows 冷启动 + stdin 收尾的真实开销，同时仍远小于子进程无限存活，
-        // 保证「超时生效并杀掉忽略 SIGTERM 的子进程」这一语义不变。
-        parseInChildProcess(filename, { timeoutMs: 1200 })
+        // 4000ms：全量套件满载并行时，Windows 上「spawn node + 加载模块」本身可能 >1s；
+        // 这里只要求「超时生效并杀掉忽略 SIGTERM 的子进程」，与子进程永生的语义无关。
+        parseInChildProcess(filename, { timeoutMs: 4000 })
       ).rejects.toThrow("DOCUMENT_PARSE_TIMEOUT");
     } finally {
       clearInterval(heartbeat);

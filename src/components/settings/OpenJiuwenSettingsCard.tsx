@@ -12,6 +12,7 @@ import {
   SettingsStatusBadge,
   type SettingsBadgeTone,
 } from "./settingsUi";
+import { useConfirm } from "@/components/common/AppConfirm";
 
 type Props = { isAdmin: boolean };
 
@@ -102,6 +103,7 @@ function AgentRow({
  */
 export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
   const status = trpc.aiSettings.openjiuwenStatus.useQuery(undefined, { enabled: isAdmin, retry: false });
 
   const [authBase, setAuthBase] = useState("");
@@ -236,8 +238,14 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
     });
   };
 
-  const handleDisable = () => {
-    if (!window.confirm("停用后中台调用立即降级商汤/规则；配置保留，可再次启用。确认停用？")) return;
+  const handleDisable = async () => {
+    const confirmed = await confirmDialog({
+      title: "停用 openJiuwen 中台？",
+      description: "停用后所有中台调用立即降级商汤/规则；配置保留，可再次启用。",
+      confirmLabel: "确认停用",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setMessage("");
     disable.mutate({ expectedVersion: effectiveVersion });
   };
