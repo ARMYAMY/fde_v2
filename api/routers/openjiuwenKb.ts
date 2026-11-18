@@ -19,18 +19,22 @@ import { BuilderItemSchema } from "@contracts/builder";
 
 const quoteId = z.number().int().positive();
 
-const summarizeReview = protectedQuery.input(z.object({ quoteId })).mutation(async ({ input, ctx }) => {
-  if (!env.featureOpenjiuwenKb) return { enabled: false as const, data: null };
-  const detail = await getQuoteDetail(input.quoteId);
-  const data = await reviewQuoteWithKb({
-    quoteId: input.quoteId,
-    userId: ctx.user.id,
-    signal: ctx.req.signal,
-    operationTimeoutMs: 60_000,
-    snapshot: buildQuoteReviewSnapshot(detail),
+function quoteReview(legacy: boolean) {
+  return protectedQuery.input(z.object({ quoteId })).mutation(async ({ input, ctx }) => {
+    const includeHistory = env.featureOpenjiuwenKb;
+    if (legacy && !includeHistory) return { enabled: false as const, data: null };
+    const detail = await getQuoteDetail(input.quoteId);
+    const data = await reviewQuoteWithKb({
+      quoteId: input.quoteId,
+      userId: ctx.user.id,
+      signal: ctx.req.signal,
+      operationTimeoutMs: 60_000,
+      includeHistory,
+      snapshot: buildQuoteReviewSnapshot(detail),
+    });
+    return { enabled: true as const, data };
   });
-  return { enabled: true as const, data };
-});
+}
 
 /** 队列/文档明细只回有界元数据，正文不出管理页。 */
 function adminDocs(limit: number) {
@@ -140,8 +144,8 @@ export const openjiuwenKbRouter = createRouter({
     }),
 
   /** 报价参谋按需归纳。自动规则检查随 quote.get 返回。 */
-  summarizeReview,
-  review: summarizeReview,
+  summarizeReview: quoteReview(false),
+  review: quoteReview(true),
 
   /**
    * AI 试算：输入明细行（Builder items），服务端确定性计价 + AI 汇总说明。

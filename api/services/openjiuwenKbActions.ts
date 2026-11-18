@@ -364,6 +364,7 @@ export async function reviewQuoteWithKb(input: {
   userId: number;
   signal?: AbortSignal;
   operationTimeoutMs?: number;
+  includeHistory?: boolean;
   /** 供规则检查的报价快照（服务端装配，前端不可传）。 */
   snapshot: Parameters<typeof reviewQuoteRules>[0];
 }): Promise<KbReviewResult> {
@@ -371,10 +372,12 @@ export async function reviewQuoteWithKb(input: {
   const findings = reviewQuoteRules(input.snapshot);
   const band = amountBandOf(input.snapshot.quote.totalCents);
 
-  const context = await kbContext(`${input.snapshot.quote.title} ${input.snapshot.quote.status} ${band.label} 审查 异常`, {
-    userId: input.userId,
-    excludeQuoteId: input.quoteId,
-  });
+  const context: KbContext = input.includeHistory === false
+    ? { citations: [], contextText: "" }
+    : await kbContext(`${input.snapshot.quote.title} ${input.snapshot.quote.status} ${band.label} 审查 异常`, {
+      userId: input.userId,
+      excludeQuoteId: input.quoteId,
+    });
 
   let summary: string;
   let source: KbReviewResult["source"] = "rule";
@@ -411,7 +414,7 @@ export async function reviewQuoteWithKb(input: {
       } else throw error;
     }
   } else {
-    summary = "规则检查与知识库检索均未发现问题，可以按流程推进。";
+    summary = "规则检查未发现待补项，可以按流程推进。";
   }
 
   // findings 全部来自确定性规则（AI 只做归纳总结，不新增发现，避免编造）。

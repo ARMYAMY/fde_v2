@@ -319,6 +319,21 @@ describe("AI 审查（层③）", () => {
     expect(result.summary).toContain("规则");
     expect(result.summary).not.toContain("503");
   });
+
+  it("知识库关闭时按需归纳规则，跳过向量检索", async () => {
+    chatText.mockResolvedValue("补齐付款条件后再核对。");
+    const result = await reviewQuoteWithKb({
+      quoteId: 70,
+      userId: 1,
+      includeHistory: false,
+      snapshot: snapshotOf(),
+    });
+    expect(result.summary).toBe("补齐付款条件后再核对。");
+    expect(result.source).toBe("rule+ai");
+    expect(result.citations).toEqual([]);
+    expect(embedQuery).not.toHaveBeenCalled();
+    expect(rerankDocuments).not.toHaveBeenCalled();
+  });
 });
 
 describe("AI 试算（层③）", () => {

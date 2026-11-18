@@ -45,7 +45,7 @@ for (const width of [1440, 390]) {
     await expect(assistant).toBeVisible();
     expect(aiRequests).toHaveLength(0);
     await assistant.getByRole("button", { name: "生成 AI 归纳" }).click();
-    await expect(assistant.getByText(/AI 归纳暂未启用/)).toBeVisible();
+    await expect(assistant.getByText("【模拟】这是一段测试文本。")).toBeVisible();
     expect(aiRequests).toHaveLength(1);
     expect(aiRequests[0]).toContain("openjiuwenKb.summarizeReview");
     expect(errors).toEqual([]);
