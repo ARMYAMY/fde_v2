@@ -90,9 +90,9 @@ try {
   report.saved = { clientPreviewAndSavedMatch: true, editedDaysPreserved: true, mixedKindsPreserved: true, totalCents: summary.totals.totalCents };
   const screenshotPath = path.join(repo, "tmp/price-book-v1-screenshot.png");
   const image = await readFile(screenshotPath);
-  const ocr = await api.quote.recognizeRequirement.mutate({ fileName: "中文截图.png", dataBase64: image.toString("base64") });
-  assert.equal(ocr.parserType, "image_ocr"); assert(ocr.text.length > 100); assert.match(ocr.text, /价\s*目\s*表/u);
-  report.ocr = { imageBytes: image.length, recognizedCharacters: ocr.text.length, parserType: ocr.parserType };
+  const vision = await api.quote.recognizeRequirement.mutate({ fileName: "中文截图.png", dataBase64: image.toString("base64") });
+  assert.equal(vision.parserType, "image_vision"); assert(vision.text.length > 100); assert.match(vision.text, /价\s*目\s*表/u);
+  report.imageVision = { imageBytes: image.length, recognizedCharacters: vision.text.length, parserType: vision.parserType };
   assert.equal(child.exitCode, null, "图片识别后正式构建进程必须继续运行");
   assert.equal((await api.ping.query()).ok, true);
   report.serviceSurvivedOcr = true;

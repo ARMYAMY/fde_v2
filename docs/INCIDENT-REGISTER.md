@@ -21,6 +21,15 @@
 | 14 | 11-18 | 估算/刷新中断后重复调用模型、结果丢失 | 幂等 Bug | 重复计费、用户等待 | 任务状态绑在组件 mutation，无 requestId 幂等（R9） | `estimate-recovery-20261117/REPORT.md`、`ai-task-recovery-20261118/REPORT.md` |
 | 15 | 11-17 | 首屏 JS 未压缩、单包 1.89MB，加载慢（issue #43/#83） | 性能欠账 | 用户多次反馈慢 | 无性能预算门禁（R3/R4） | GitHub #43、#83 |
 | 16 | 11-17/18 | 公网 Tailscale Funnel 跨境链路 12–37KB/s，页面打不开 | 环境坑 | 手机验收受阻 | 网络路径/限速未进 runbook，默认假设公网可用（R1） | 本轮实测；`fde_v2_deployment` 2026-11-16 记录 |
+| 17 | 11-18 | AI 审计留存部分业务原文、定稿仍随报价变化、后台轮询重复扫表 | 数据与状态 Bug | 用审计排查、签署或刷新恢复时受影响 | 审计保存上游文本、合同在签署前没有快照、清理与读取共用热路径（R5/R9） | `three-surface-review-20261118/REPORT.md` |
+| 18 | 11-18 | 过期估算刷新时可能重发；审计均值把未发起的记录一起加权，迁移曾按速度猜测来源 | 幂等与审计口径 | 额外模型调用、对账结果有偏差 | 查询不存在不代表从未提交；耗时样本数不等于事件数；来源必须显式记录（R5/R9） | `review-cleanup-20261118/REPORT.md` |
+| 19 | 11-18 | 批注无 AI 建议时不能就地编辑，重生成单条常长时间等待 | 交互与性能 | 日期空白等要切回正文，单点改写被整份审查阻塞 | 写入按钮绑定 AI 建议；单条和整份审查共用慢队列及通用智能体（R7/R9） | `contract-annotation-edit-20261118/REPORT.md` |
+| 20 | 11-18 | 合同手写编辑框在批注窄栏中挤压长句 | 交互布局 | 对照原文和输入都需要在小区域反复滚动 | 编辑器与摘要共用窄栏；改为宽幅编辑弹窗，手机折叠原文（R4/R7） | `contract-annotation-editor-layout-20261118/REPORT.md` |
+| 21 | 11-18 | 合同/确认单导出 PDF 中文全变成 □，拉丁字母与数字正常 | 导出 Bug | 客户拿到的合同、确认单不可用（用户截图复现） | 字体串写成 `family size`（canvas 只认 CSS 顺序 `9px "family"`）被忽略后回退 sans-serif；候选字体只有 Debian Noto/WQY 路径，Windows/macOS 无字体可注册（R1/R4） | `contract-pdf-fontfix-20261118/before-page1.jpg` vs `after-page1.jpg`；`api/lib/pdfCjkFonts.ts` |
+| 22 | 11-18 | 报价修订手机端保存按钮越界，编辑区与底栏挤压 | UI 缺陷 | 390 宽下保存入口被挤出视口，长内容压住底栏 | 两个全宽且不收缩的按钮并排，滚动区直接使用 fieldset 的固有尺寸（R4/R7） | 已改为视口内弹窗、独立 div 滚动区和两列按钮；`quote-adviser-layout-20261118/interactions.json` 包含按钮边界断言 |
+| 23 | 11-18 | 报价工期图缺时间刻度，统一人数把驻场约定周期压缩 | 排期语义缺陷 | 工期与人天、人数关系难辨，驻场周期计算失真 | 同一个人数同时用于所有工作项，驻场按人月形成的人天再次被人数折算，缺少驻场专门规则（R4/R6/R7） | 已逐项配置人数，驻场取约定人数与月数；`contracts/builderSchedule.test.ts`、`quote-schedule-clarity-20261118/interactions.json` |
+| 24 | 11-18 | 报价/合同页「更多」下拉被下层卡片盖住，窄屏整个被操作条裁掉 | 交互层叠/裁切 | 菜单第三项看不到、点不到（用户截图复现） | 头部容器带入场动画 transform 形成层叠上下文，z-50 困在其中无法越过后续卡片；窄屏操作条 `overflow-x-auto` 同时裁掉绝对定位菜单（R4/R7） | `quote-dropdown-overlap-20261118/before-desktop-viewport.png` vs `after-desktop-menu.png`、`after-mobile-menu.png`；新增 `src/components/ui/dropdown-menu.tsx`（Radix Portal） |
+| 24 | 11-18 | 报价列表有状态，详情状态入口多层折叠，已发送等状态后入口消失 | 流程入口缺失 | 用户无法发现或继续操作发送、成交、拒绝、过期及归档 | 状态组件置于底部抽屉的审批折叠项，渲染条件仅允许草稿或显式approval分组，缺少跨状态页面验收（R4/R8） | 已将同一组件前置详情首屏并展示全部状态，`quote-status-flow-20261118/REPORT.md` |
 
 ## 规律（用于季度复盘）
 
