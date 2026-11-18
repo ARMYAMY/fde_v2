@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowRight, BookOpen, ChevronDown, ExternalLink, Library, ReceiptText, X } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { useQuoteAiTask } from "@/hooks/useQuoteAiTask";
@@ -50,6 +50,7 @@ type Props = {
   onApply?: (actions: CopilotAction[]) => void;
   /** detail 阶段识别到改单意图时，把原话交给父级打开修订窗口。 */
   onEditHandoff?: (instruction: string) => void;
+  reviewSummary?: ReactNode;
   /** 修订窗口打开时的待执行指令（一次性：自动发送后回调消费）。 */
   handoffInstruction?: string | null;
   onHandoffConsumed?: () => void;
@@ -226,6 +227,7 @@ export function BuilderCopilot({
   disabled = false,
   onApply,
   onEditHandoff,
+  reviewSummary,
   handoffInstruction,
   onHandoffConsumed,
   onUndo,
@@ -581,6 +583,7 @@ export function BuilderCopilot({
         </header>
 
         <div role="log" aria-label="报价参谋对话记录" aria-live="polite" aria-relevant="additions text" className="min-h-0 flex-1 overflow-y-auto bg-white">
+          {reviewSummary}
           {/* 恢复/后台运行中的任务即使 log 为空也要显示思考气泡，不能只留静态引导页 */}
           {log.length === 0 && !isGenerating ? (
             <IntroPanel stage={stage} priceBookVersion={priceBookVersion} itemCount={consultOnly ? null : items.length} onAsk={question => void send(question)} disabled={sendDisabled} />

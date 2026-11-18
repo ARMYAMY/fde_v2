@@ -40,13 +40,13 @@ export function useRetryingAiMutation<TInput, TOutput>(
   const [failure, setFailure] = useState<string | null>(null);
   const runToken = useRef(0);
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
       runToken.current += 1;
-    },
-    []
-  );
+    };
+  }, []);
   const mutateAsync = mutation.mutateAsync;
 
   const mutate = useCallback(

@@ -22,6 +22,8 @@ import { addRetroSample, applyCalibration as applyRetroCalibration, confirmRetro
 import { activatePriceBook, changeQuoteStatus, countDeletedQuotes, createQuote, deleteQuote, duplicateQuote, ensureDefaultPriceBook, getQuoteDetail, listPriceBooks, listQuoteCustomerOptions, listQuotes, restoreQuote, updateQuoteMeta, updateQuotePresentation, previewQuote, recordQuoteExport, reviseQuote, savePriceBook } from "../services/quoteService";
 import { listQuotesByCustomerGroup } from "../services/customerLink";
 import { getCompanyProfile, writeCompanyProfilePatch } from "../services/companyProfile";
+import { reviewQuoteRules } from "../services/openjiuwenKbActions";
+import { buildQuoteReviewSnapshot } from "../services/quoteReviewSnapshot";
 
 const QuoteIdSchema = z.object({ quoteId: z.number().int().positive() });
 const CustomerRef = z.number().int().positive().nullable().optional();
@@ -168,7 +170,10 @@ export const quoteRouter = createRouter({
   restore: protectedQuery.input(QuoteIdSchema).mutation(({ input, ctx }) => restoreQuote(ctx.user, input)),
   // 「已删除」筛选的数量徽标（与列表同一口径，只数软删除记录）。
   deletedCount: protectedQuery.query(() => countDeletedQuotes()),
-  get: protectedQuery.input(QuoteIdSchema).query(({ input }) => getQuoteDetail(input.quoteId)),
+  get: protectedQuery.input(QuoteIdSchema).query(async ({ input }) => {
+    const detail = await getQuoteDetail(input.quoteId);
+    return { ...detail, ruleFindings: reviewQuoteRules(buildQuoteReviewSnapshot(detail)) };
+  }),
   optimizeWithAi: protectedQuery.input(BuilderOptimizeInputSchema).mutation(({ input, ctx }) => optimizeQuoteWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 75_000, actor: { id: ctx.user.id, username: ctx.user.username } })),
   copilotParse: protectedQuery.input(CopilotParseInputSchema).mutation(({ input, ctx }) => parseCopilotInstruction(input, { signal: ctx.req.signal, operationTimeoutMs: 45_000, actor: { id: ctx.user.id, username: ctx.user.username } })),
   // 「这单怎么报价更稳妥」AI 解释：真实数字驱动，超时/失败降级规则模板（后端内存缓存 5 分钟）。

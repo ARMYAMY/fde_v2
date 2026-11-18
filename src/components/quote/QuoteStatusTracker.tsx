@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/components/quote/QuoteDialog";
 import { formatDateTime } from "@/lib/quote";
 import { cn } from "@/lib/utils";
+import type { KbReviewFinding } from "../../../api/services/openjiuwenKbActions";
 
 type StatusEvent = { id: number; createdAt: string | Date | null; actorName?: string | null; actorUsername?: string | null; note?: string | null; summary?: string | null; from?: QuoteStatus };
 
@@ -33,6 +34,8 @@ type Props = {
   updatedAt: string | Date | null;
   lastEventAt?: string | Date | null;
   events: StatusEvent[];
+  ruleFindings?: KbReviewFinding[];
+  onViewChecks?: () => void;
   onPrepareChange?: () => void;
   onChange: (input: { status: QuoteStatus; note?: string }) => void;
 };
@@ -75,8 +78,9 @@ function staleness(status: QuoteStatus, last: string | Date | null): { days: num
 }
 
 /** 主行动只展示当前可做的一步，审批只进入有风险报价的主线。 */
-export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approvalGate, isAdmin, canEdit, isPending, error, updatedAt, lastEventAt, events, onPrepareChange, onChange }: Props) {
+export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approvalGate, isAdmin, canEdit, isPending, error, updatedAt, lastEventAt, events, ruleFindings, onViewChecks, onPrepareChange, onChange }: Props) {
   const [note, setNote] = useState("");
+  const [acknowledgedFindings, setAcknowledgedFindings] = useState<string | null>(null);
   const [action, setAction] = useState<{ target: QuoteStatus; revisionNo?: number } | null>(null);
   const actionTrigger = useRef<HTMLElement | null>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
@@ -141,12 +145,18 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
             : null;
 
   const versionChanged = action !== null && action.revisionNo !== currentRevisionNo;
-  const canSubmit = action !== null && !versionChanged && canEdit && !isPending && nexts.includes(action.target);
+  const pendingFindings = ruleFindings?.filter(finding => finding.severity !== "info") ?? [];
+  const checkingBeforeSend = action?.target === "sent" && pendingFindings.length > 0;
+  const checkVersion = JSON.stringify(pendingFindings);
+  const acknowledged = acknowledgedFindings === checkVersion;
+  const canSubmit = action !== null && !versionChanged && canEdit && !isPending &&
+    nexts.includes(action.target) && (!checkingBeforeSend || acknowledged);
 
   function prepare(target: QuoteStatus, trigger: HTMLElement | null) {
     actionTrigger.current = trigger;
     onPrepareChange?.();
     setNote("");
+    setAcknowledgedFindings(null);
     setAction({ target, revisionNo: currentRevisionNo });
   }
 
@@ -157,6 +167,11 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
           <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><Icon className="size-3.5" aria-hidden /></span>
           <span className="text-sm font-medium text-zinc-900">报价进展</span>
           <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700">{STAGE_LABEL[status]}</span>
+          {(status === "draft" || status === "pending_approval") && pendingFindings.length > 0 && (
+            <Button type="button" variant="ghost" size="sm" className="h-7 rounded-full bg-zinc-100 px-2 text-xs text-zinc-700 hover:bg-zinc-200" onClick={onViewChecks}>
+              {pendingFindings.length} 项待补
+            </Button>
+          )}
           <Dialog>
             <DialogTrigger asChild>
               <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-xs text-zinc-600"><History className="size-3.5" aria-hidden />查看记录</Button>
@@ -255,6 +270,19 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
             }}
           >
             <QuoteDialogHeader icon={Icon} title={actionLabel} description={actionHint} />
+            {checkingBeforeSend && (
+              <div className="space-y-2 rounded-lg bg-zinc-50 p-3 text-xs leading-5 text-zinc-700">
+                <p className="font-medium">发送前还有 {pendingFindings.length} 项待补</p>
+                <ul className="max-h-32 list-disc space-y-1 overflow-y-auto pl-4">
+                  {pendingFindings.map(finding => <li key={finding.message}>{finding.message}</li>)}
+                </ul>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" className="mt-1 size-4 shrink-0 accent-red-600" checked={acknowledged} disabled={isPending}
+                    onChange={event => setAcknowledgedFindings(event.target.checked ? checkVersion : null)} />
+                  <span>我已核对这些待补项，确认可以推进</span>
+                </label>
+              </div>
+            )}
             <div className="space-y-2">
               <label htmlFor={`quote-status-note-${quoteId}`} className="text-xs font-medium text-zinc-700">{noteLabel}</label>
               <Textarea id={`quote-status-note-${quoteId}`} value={note} disabled={isPending} onChange={event => setNote(event.target.value)} maxLength={500} rows={3} className="min-h-20 resize-y text-sm" />

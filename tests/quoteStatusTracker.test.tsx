@@ -48,6 +48,28 @@ async function confirmAction(label: string, note?: string) {
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
 
+it("shows actionable check counts and requires acknowledgement before recording a send", async () => {
+  const onViewChecks = vi.fn();
+  await render({
+    status: "draft",
+    onViewChecks,
+    ruleFindings: [
+      { severity: "warning", area: "completeness", message: "付款条件未填写" },
+      { severity: "info", area: "completeness", message: "有效期未填写" },
+    ],
+  });
+  await click(button("1 项待补"));
+  expect(onViewChecks).toHaveBeenCalledOnce();
+  await click(button("标记已发送"));
+  expect(text()).toContain("付款条件未填写");
+  expect(text()).not.toContain("有效期未填写");
+  expect(button("确认更新").disabled).toBe(true);
+  await act(async () => { document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(); });
+  expect(button("确认更新").disabled).toBe(false);
+  await click(button("确认更新"));
+  expect(onChange).toHaveBeenCalledWith({ status: "sent", note: undefined });
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

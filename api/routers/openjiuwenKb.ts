@@ -14,10 +14,23 @@ import { ensureKbSchema } from "../services/openjiuwenKbStore";
 import { aiServiceStatus } from "../services/aiServiceConfig";
 import { draftWithKb, estimateWithKb, reviewQuoteWithKb } from "../services/openjiuwenKbActions";
 import { getQuoteDetail } from "../services/quoteService";
-import { migrateQuoteContractSchema } from "../services/quoteContractSchema";
+import { buildQuoteReviewSnapshot } from "../services/quoteReviewSnapshot";
 import { BuilderItemSchema } from "@contracts/builder";
 
 const quoteId = z.number().int().positive();
+
+const summarizeReview = protectedQuery.input(z.object({ quoteId })).mutation(async ({ input, ctx }) => {
+  if (!env.featureOpenjiuwenKb) return { enabled: false as const, data: null };
+  const detail = await getQuoteDetail(input.quoteId);
+  const data = await reviewQuoteWithKb({
+    quoteId: input.quoteId,
+    userId: ctx.user.id,
+    signal: ctx.req.signal,
+    operationTimeoutMs: 60_000,
+    snapshot: buildQuoteReviewSnapshot(detail),
+  });
+  return { enabled: true as const, data };
+});
 
 /** 队列/文档明细只回有界元数据，正文不出管理页。 */
 function adminDocs(limit: number) {
@@ -126,39 +139,9 @@ export const openjiuwenKbRouter = createRouter({
       return { enabled: true as const, data };
     }),
 
-  /**
-   * AI 审查：对指定报价做红线/金额档/完整性/合同条款检查。
-   * 服务端装配报价快照（含审批门结论），前端不可传快照。
-   */
-  review: protectedQuery
-    .input(z.object({ quoteId: quoteId }))
-    .mutation(async ({ input, ctx }) => {
-      if (!env.featureOpenjiuwenKb) return { enabled: false as const, data: null };
-      const detail = await getQuoteDetail(input.quoteId);
-      const revision = detail.currentRevision;
-      const contract = latestContractOf(input.quoteId);
-      const data = await reviewQuoteWithKb({
-        quoteId: input.quoteId,
-        userId: ctx.user.id,
-        signal: ctx.req.signal,
-        operationTimeoutMs: 60_000,
-        snapshot: {
-          quote: {
-            title: detail.quote.title,
-            customerName: detail.quote.customerName,
-            status: detail.quote.status,
-            totalCents: detail.quote.totalCents,
-            presentationJson: (detail.quote.presentationJson ?? null) as { contactName?: string; contactPhone?: string; contactEmail?: string; paymentTerms?: string; deliveryScope?: string; validUntil?: string } | null,
-          },
-          breakdown: (revision?.breakdownJson ?? null) as never,
-          approvalGate: revision?.approvalGate ?? {
-            requiresApproval: false, costUnknown: true, belowMarginFloor: false, reasons: ["cost_unknown"], approved: false, canExport: false,
-          },
-          contract: contract ? { status: contract.status, clauses: contract.contentJson?.template ?? {} } : null,
-        },
-      });
-      return { enabled: true as const, data };
-    }),
+  /** 报价参谋按需归纳。自动规则检查随 quote.get 返回。 */
+  summarizeReview,
+  review: summarizeReview,
 
   /**
    * AI 试算：输入明细行（Builder items），服务端确定性计价 + AI 汇总说明。
@@ -243,19 +226,5 @@ function taxConfigOf() {
     };
   } catch {
     return undefined;
-  }
-}
-
-function latestContractOf(quoteId: number): { status: string; contentJson: { template?: Record<string, string> } | null } | null {
-  migrateQuoteContractSchema(getSqliteClient());
-  const row = getSqliteClient()
-    .prepare("SELECT status, content_json AS contentJson FROM quote_contracts WHERE quote_id = ? ORDER BY id DESC LIMIT 1")
-    .get(quoteId) as { status: string; contentJson: string } | undefined;
-  if (!row) return null;
-  try {
-    const content = JSON.parse(row.contentJson) as { template?: Record<string, string> };
-    return { status: row.status, contentJson: { template: content.template ?? {} } };
-  } catch {
-    return { status: row.status, contentJson: { template: {} } };
   }
 }

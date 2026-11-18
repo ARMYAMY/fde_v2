@@ -102,6 +102,11 @@ describe("quote presentation", () => {
       customerName: "格式客户",
       config: config(),
     });
+    const before = await api.quote.get({ quoteId: created.quote.id });
+    expect(before.ruleFindings.map(finding => finding.message)).toEqual(expect.arrayContaining([
+      "付款条件未填写，建议发送前补充。",
+      "联系人姓名和邮箱均为空，建议补充至少一项。",
+    ]));
     const presentation = await api.quote.updatePresentation({
       quoteId: created.quote.id,
       presentation: {
@@ -116,6 +121,7 @@ describe("quote presentation", () => {
     expect(presentation.validUntil).toBe("2026-12-31");
     const detail = await api.quote.get({ quoteId: created.quote.id });
     expect(detail.quote.presentationJson).toMatchObject({ contactName: "张工", showLineExplanations: true });
+    expect(detail.ruleFindings.filter(finding => finding.area === "completeness" && finding.severity === "warning")).toEqual([]);
     expect(detail.currentRevision?.breakdownJson.totals.totalCents).toBe(created.quote.totalCents);
     expect(detail.events.map(event => event.eventType)).toContain("presentation_updated");
     await expect(

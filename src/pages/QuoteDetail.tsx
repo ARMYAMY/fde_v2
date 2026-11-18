@@ -36,7 +36,7 @@ import { BuilderCopilot } from "@/components/quote/BuilderCopilot";
 import { QuoteRetroPanel } from "@/components/quote/QuoteRetroPanel";
 import { clientQuoteLines, type PresentationMode } from "@contracts/quoteExport";
 import { QuoteMemoryPanel } from "@/components/quote/QuoteMemoryPanel";
-import { OpenjiuwenKbActionsPanel } from "@/components/quote/OpenjiuwenKbActionsPanel";
+import { OpenjiuwenKbActionsPanel, QuoteReviewSummary } from "@/components/quote/OpenjiuwenKbActionsPanel";
 import { QuotePresentationPanel } from "@/components/quote/QuotePresentationPanel";
 import { QuoteMetaDialog } from "@/components/quote/QuoteMetaDialog";
 import { QuoteSheetDocument } from "@/components/quote/QuoteSheetDocument";
@@ -632,6 +632,12 @@ export default function QuoteDetail() {
         key={`${id}:${quote.status}`}
         currentRevisionNo={latestRevisionNo}
         quoteId={id}
+        ruleFindings={detail.data?.ruleFindings}
+        onViewChecks={() => {
+          const section = document.getElementById("quote-preflight");
+          section?.focus({ preventScroll: true });
+          section?.scrollIntoView({ block: "center" });
+        }}
         status={quote.status as QuoteStatus}
         approvalGate={detail.data?.currentRevision?.approvalGate ?? null}
         isAdmin={isAdmin}
@@ -735,7 +741,7 @@ export default function QuoteDetail() {
       </Card>
 
       {/* 发送前检查（规则检查 findings）＋该客户历史参考：一张卡；AI 问答统一走页头「报价参谋」 */}
-      <OpenjiuwenKbActionsPanel quoteId={id} />
+      <OpenjiuwenKbActionsPanel key={id} quoteId={id} findings={detail.data?.ruleFindings ?? []} />
 
       {/* —— 底部工作流卡片：审批状态条 + 版本/过程/内部测算抽屉 + 经验记忆与结项复盘，统一收进同一张卡片 —— */}
       <section aria-label="报价流程与复盘" className="quote-flow overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] print:hidden">
@@ -1205,6 +1211,7 @@ export default function QuoteDetail() {
         context={assistantContext}
         priceBookVersion={activeBook?.version ?? null}
         quoteId={id}
+        reviewSummary={<QuoteReviewSummary key={`${id}:${latestRevisionNo}:${quote.updatedAt}`} quoteId={id} />}
         onEditHandoff={instruction => {
           // 只对可修订、且修订弹窗内挂有报价助手（mixed 明细）的报价做联动；否则保留答疑内容等用户处理权限
           if (!canRevise || !activeBook || !revision) return;

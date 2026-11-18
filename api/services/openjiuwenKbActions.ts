@@ -334,16 +334,12 @@ export function reviewQuoteRules(input: {
   }
 
   // 必填项（对客呈现层）
-  const presentation = input.quote.presentationJson;
-  if (presentation) {
-    if (!presentation.paymentTerms?.trim()) findings.push({ severity: "warning", area: "completeness", message: "对客付款条件未填写：建议在发送前补充。" });
-    if (!presentation.deliveryScope?.trim()) findings.push({ severity: "info", area: "completeness", message: "交付范围未填写：合同派生时会退化为默认背景描述。" });
-    if (!presentation.validUntil?.trim()) findings.push({ severity: "info", area: "completeness", message: "报价有效期未填写：默认无截止，建议注明。" });
-    if (!presentation.contactName?.trim() && !presentation.contactEmail?.trim()) {
-      findings.push({ severity: "warning", area: "completeness", message: "客户联系人姓名与邮箱均为空：确认单/合同无法定向发送。" });
-    }
-  } else if (input.quote.status !== "draft") {
-    findings.push({ severity: "warning", area: "completeness", message: "对客呈现层完全未配置：发送前建议至少补付款条件与联系人。" });
+  const presentation = input.quote.presentationJson ?? {};
+  if (!presentation.paymentTerms?.trim()) findings.push({ severity: "warning", area: "completeness", message: "付款条件未填写，建议发送前补充。" });
+  if (!presentation.deliveryScope?.trim()) findings.push({ severity: "info", area: "completeness", message: "交付范围未填写，生成合同时会使用默认描述。" });
+  if (!presentation.validUntil?.trim()) findings.push({ severity: "info", area: "completeness", message: "报价有效期未填写，建议注明。" });
+  if (!presentation.contactName?.trim() && !presentation.contactEmail?.trim()) {
+    findings.push({ severity: "warning", area: "completeness", message: "联系人姓名和邮箱均为空，建议补充至少一项。" });
   }
 
   // 合同红线条款（只查关键字面：空/占位符，与合同 AI 审查同口径但不重复其结论）

@@ -264,21 +264,19 @@ describe("useRetryingAiMutation：UI 可见的重试态", () => {
 
 /** tRPC 桩：只暴露 KB 动作面板真正用到的命名空间。 */
 const kbStub = vi.hoisted(() => ({
-  enabled: true,
   reviewMutation: undefined as undefined | { mutateAsync?: (input: { quoteId: number }) => Promise<{ enabled: boolean; data: unknown }>; isPending?: boolean; error?: unknown; data?: { enabled: boolean; data: unknown } | null },
 }));
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
     openjiuwenKb: {
-      status: { useQuery: () => ({ data: { enabled: kbStub.enabled } }) },
-      review: { useMutation: () => kbStub.reviewMutation ?? { isPending: false, error: null, data: null } },
+      summarizeReview: { useMutation: () => kbStub.reviewMutation ?? { isPending: false, error: null, data: null } },
       estimate: { useMutation: () => ({ isPending: false, error: null, data: null }) },
     },
     quote: { get: { useQuery: () => ({ data: null }) } },
   },
 }));
 
-import { OpenjiuwenKbActionsPanel } from "../src/components/quote/OpenjiuwenKbActionsPanel";
+import { OpenjiuwenKbActionsPanel, QuoteReviewSummary } from "../src/components/quote/OpenjiuwenKbActionsPanel";
 
 describe("KB 动作面板：重试提示与可读错误", () => {
   let panelHost: HTMLDivElement;
@@ -286,13 +284,12 @@ describe("KB 动作面板：重试提示与可读错误", () => {
 
   /** 先给桩装好 mutation，再挂载面板（面板挂载时就读取 useMutation 返回值）。 */
   async function mountPanel(mutation: { mutateAsync?: (input: { quoteId: number }) => Promise<{ enabled: boolean; data: unknown }> }) {
-    kbStub.enabled = true;
     kbStub.reviewMutation = { ...mutation, isPending: false, error: null, data: null };
     panelHost = document.createElement("div");
     document.body.append(panelHost);
     panelRoot = createRoot(panelHost);
     await act(async () => {
-      panelRoot.render(createElement(OpenjiuwenKbActionsPanel, { quoteId: 1 }));
+      panelRoot.render(createElement(QuoteReviewSummary, { quoteId: 1 }));
     });
   }
 
@@ -310,12 +307,26 @@ describe("KB 动作面板：重试提示与可读错误", () => {
   });
 
   function reviewButton(): Element {
-    const found = Array.from(panelHost.querySelectorAll("button")).find(candidate => (candidate.textContent ?? "").includes("检查"));
-    if (!found) throw new Error("缺少「检查」按钮");
+    const found = Array.from(panelHost.querySelectorAll("button")).find(candidate => (candidate.textContent ?? "").includes("生成 AI 归纳"));
+    if (!found) throw new Error("缺少「生成 AI 归纳」按钮");
     return found;
   }
 
-  it("点检查遇到 busy 时面板显示「正在自动重试」，耗尽后显示可读错误", async () => {
+  it("规则结论直接显示，报价参谋打开后也只在点击时触发 AI", async () => {
+    const mutateAsync = vi.fn().mockResolvedValue({ enabled: false, data: null });
+    await mountPanel({ mutateAsync });
+    expect(mutateAsync).not.toHaveBeenCalled();
+    await act(async () => {
+      panelRoot.render(createElement(OpenjiuwenKbActionsPanel, {
+        quoteId: 1,
+        findings: [{ severity: "warning", area: "completeness", message: "付款条件未填写" }],
+      }));
+    });
+    expect(panelHost.textContent).toContain("付款条件未填写");
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("点归纳遇到 busy 时面板显示「正在自动重试」，耗尽后显示可读错误", async () => {
     const mutateAsync = vi.fn<(input: { quoteId: number }) => Promise<{ enabled: boolean; data: unknown }>>().mockRejectedValue(busyError());
     await mountPanel({ mutateAsync });
     await act(async () => {
@@ -327,13 +338,13 @@ describe("KB 动作面板：重试提示与可读错误", () => {
     expect(mutateAsync).toHaveBeenCalledTimes(1);
     expect(panelHost.textContent).toContain("正在自动重试");
     expect(panelHost.textContent).toContain("第 1/3 次");
-    expect(panelHost.textContent).not.toContain("检查暂时不可用");
+    expect(panelHost.textContent).not.toContain("AI 归纳暂时不可用");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000 + 2_000 + 4_000 + 1);
     });
     expect(mutateAsync).toHaveBeenCalledTimes(4);
-    expect(panelHost.textContent).toContain("检查暂时不可用：AI 服务繁忙，已自动重试 3 次仍失败");
+    expect(panelHost.textContent).toContain("AI 归纳暂时不可用");
     expect(panelHost.textContent).not.toContain("正在自动重试");
   });
 
@@ -347,7 +358,7 @@ describe("KB 动作面板：重试提示与可读错误", () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(mutateAsync).toHaveBeenCalledTimes(1);
-    expect(panelHost.textContent).toContain("检查暂时不可用：AI服务尚未配置");
+    expect(panelHost.textContent).toContain("AI 归纳暂时不可用");
     expect(panelHost.textContent).not.toContain("正在自动重试");
   });
 });
