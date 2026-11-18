@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/common/AppConfirm";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
@@ -88,6 +89,7 @@ export default function ProjectOverview() {
   const [searchParams, setSearchParams] = useSearchParams();
   const projectId = Number(params.projectId);
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiUploadOpen, setAiUploadOpen] = useState(false);
   const [message, setMessage] = useState("");
@@ -1010,14 +1012,21 @@ export default function ProjectOverview() {
                             variant="ghost"
                             size="sm"
                             disabled={busy}
-                            onClick={() =>
-                              window.confirm("确认移出该成员？") &&
-                              removeMember.mutate({
-                                projectId,
-                                memberId: member.id,
-                                expectedProjectVersion: project.version,
-                              })
-                            }
+                            onClick={async () => {
+                              const confirmed = await confirmDialog({
+                                title: "移出该成员？",
+                                description: "移出后该成员不再参与本项目，其历史记录仍保留。",
+                                confirmLabel: "确认移出",
+                                tone: "danger",
+                              });
+                              if (confirmed) {
+                                removeMember.mutate({
+                                  projectId,
+                                  memberId: member.id,
+                                  expectedProjectVersion: project.version,
+                                });
+                              }
+                            }}
                           >
                             移出
                           </Button>
@@ -1036,14 +1045,20 @@ export default function ProjectOverview() {
                     <Button
                       variant="outline"
                       disabled={busy}
-                      onClick={() =>
-                        window.confirm("确认转为正式项目？历史记录将保留。") &&
-                        convertProject.mutate({
-                          projectId,
-                          expectedVersion: project.version,
-                          reason: "负责人确认商机转项目",
-                        })
-                      }
+                      onClick={async () => {
+                        const confirmed = await confirmDialog({
+                          title: "转为正式项目？",
+                          description: "历史记录将保留。",
+                          confirmLabel: "确认转为项目",
+                        });
+                        if (confirmed) {
+                          convertProject.mutate({
+                            projectId,
+                            expectedVersion: project.version,
+                            reason: "负责人确认商机转项目",
+                          });
+                        }
+                      }}
                     >
                       <BriefcaseBusiness />
                       转为项目
@@ -1103,14 +1118,22 @@ export default function ProjectOverview() {
                     <Button
                       variant="destructive"
                       disabled={busy}
-                      onClick={() =>
-                        window.confirm("归档后项目历史仍保留，确认归档？") &&
-                        archiveProject.mutate({
-                          projectId,
-                          expectedVersion: project.version,
-                          reason: "负责人归档项目",
-                        })
-                      }
+                      onClick={async () => {
+                        const confirmed = await confirmDialog({
+                          title: "归档这个项目？",
+                          description: "归档后项目历史仍保留，当前列表不再展示进行中的条目。",
+                          confirmLabel: "确认归档",
+                          tone: "danger",
+                          icon: Archive,
+                        });
+                        if (confirmed) {
+                          archiveProject.mutate({
+                            projectId,
+                            expectedVersion: project.version,
+                            reason: "负责人归档项目",
+                          });
+                        }
+                      }}
                     >
                       <Archive />
                       归档

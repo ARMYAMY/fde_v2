@@ -10,6 +10,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Check, ChevronDown, Copy, Download, FileText, Loader2, Send, CheckCircle2 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
+import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
 import { getToken } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -185,8 +186,8 @@ function createZip(entries: Array<{ name: string; data: string }>): Uint8Array {
 export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disabled = false, onBackfillRequirement }: Props) {
   const [open, setOpen] = useState(false);
   const [answers, setAnswers] = useState<Record<number, Answer>>({});
-  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState<"" | "im" | "markdown" | "single" | "docx" | "pdf" | "feishu" | "backfill">("");
+  const notify = useNotify();
   const navigate = useNavigate();
   const feishu = trpc.quoteConfirmation.feishuStatus.useQuery(undefined, { retry: false });
   const sendFeishu = trpc.quoteConfirmation.sendFeishu.useMutation();
@@ -201,23 +202,22 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
   if (questions.length === 0) return null;
 
   async function copy(kind: "im" | "markdown" | "single", text: string) {
-    setNotice(null);
     setBusy(kind);
     try {
       const ok = await copyText(text);
-      setNotice(ok ? { tone: "ok", text: kind === "markdown" ? "飞书 Markdown 已复制" : "确认清单已复制，可直接粘贴给客户" } : { tone: "error", text: "浏览器拒绝了剪贴板访问，请选中文本后手动复制" });
+      if (ok) notify.success(kind === "markdown" ? "飞书 Markdown 已复制" : "确认清单已复制", kind === "markdown" ? undefined : "可直接粘贴给客户。");
+      else notify.error("无法写入剪贴板", "请在展开面板中选中文本后手动复制。");
     } finally {
       setBusy("");
     }
   }
 
   async function download(format: "docx" | "pdf") {
-    setNotice(null);
     setBusy(format);
     try {
       if (quoteId != null && quoteId > 0) {
         await downloadFile(quoteId, format);
-        setNotice({ tone: "ok", text: `${format === "docx" ? "Word" : "PDF"} 已开始下载` });
+        notify.success(`${format === "docx" ? "Word" : "PDF"} 已开始下载`);
       } else if (format === "docx") {
         const blob = draftDocx(questions, quoteLabel);
         const url = URL.createObjectURL(blob);
@@ -228,12 +228,12 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
         anchor.click();
         anchor.remove();
         setTimeout(() => URL.revokeObjectURL(url), 2_000);
-        setNotice({ tone: "ok", text: "Word 已开始下载（草稿版，保存报价后可导出完整确认单）" });
+        notify.success("Word 已开始下载", "草稿版；保存报价后可导出完整确认单。");
       } else {
         // 草稿态 PDF：打开打印视图（浏览器打印为 A4 PDF），零依赖。
         const printWindow = window.open("", "_blank", "width=900,height=700");
         if (!printWindow) {
-          setNotice({ tone: "error", text: "浏览器拦截了打印窗口，请允许弹窗后重试；或先保存报价再导出 PDF" });
+          notify.error("浏览器拦截了打印窗口", "请允许弹窗后重试；或先保存报价再导出 PDF。");
           return;
         }
         const rows = questions
@@ -249,23 +249,22 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
         <p class="note">请在客户答复栏逐项填写「同意」或「修改：具体意见」，确认后我方按此口径继续报价与交付。</p>
         <script>window.onload = () => window.print()</script></body></html>`);
         printWindow.document.close();
-        setNotice({ tone: "ok", text: "已打开打印视图，选择「另存为 PDF」即可（草稿版）" });
+        notify.success("已打开打印视图", "选择「另存为 PDF」即可（草稿版）。");
       }
     } catch (error) {
-      setNotice({ tone: "error", text: (error as Error).message || "导出失败" });
+      notify.error("导出失败", (error as Error).message || "请稍后重试。");
     } finally {
       setBusy("");
     }
   }
 
   async function pushFeishu() {
-    setNotice(null);
     setBusy("feishu");
     try {
       const result = await sendFeishu.mutateAsync({ quoteId: quoteId!, markdown: markdownText });
-      setNotice({ tone: "ok", text: result.message });
+      notify.success("飞书推送完成", result.message);
     } catch (error) {
-      setNotice({ tone: "error", text: (error as Error).message || "飞书推送失败" });
+      notify.error("飞书推送失败", (error as Error).message || "请稍后重试。");
     } finally {
       setBusy("");
     }
@@ -279,7 +278,7 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
       .join("\n");
     const appendix = `【客户确认回填 ${new Date().toLocaleDateString("zh-CN")}】\n${replies || "（尚未填写答复）"}`;
     onBackfillRequirement(appendix);
-    setNotice({ tone: "ok", text: "答复已带入需求补充，请在需求框检查后点「重新估算」" });
+    notify.success("答复已带入需求补充", "请在需求框检查后点「重新估算」。");
   }
 
   const rowAnswer = (index: number): Answer => answers[index] ?? { confirmed: false, reply: "" };
@@ -391,12 +390,6 @@ export function EstimateQuestionsPanel({ questions, quoteLabel, quoteId, disable
             )}
           </div>
         </div>
-      )}
-
-      {notice && (
-        <p role="status" className={cn("border-t px-4 py-2 text-[11px] leading-5", notice.tone === "ok" ? "border-zinc-200 bg-zinc-50 text-zinc-700" : "border-red-200/60 bg-red-50/60 text-red-700")}>
-          {notice.text}
-        </p>
       )}
     </div>
   );

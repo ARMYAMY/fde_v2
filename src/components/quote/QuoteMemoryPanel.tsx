@@ -2,6 +2,7 @@ import { useDeferredValue, useState } from "react";
 import { Link } from "react-router";
 import { Brain, Loader2, Search, Trash2 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
+import { useConfirm } from "@/components/common/AppConfirm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -33,6 +34,7 @@ interface QuoteMemoryPanelProps {
  */
 export function QuoteMemoryPanel({ quoteId, revisionNo, viewerId, isAdmin = false }: QuoteMemoryPanelProps) {
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
   const [kind, setKind] = useState<MemoryKind>("feedback");
   const [content, setContent] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -152,7 +154,15 @@ export function QuoteMemoryPanel({ quoteId, revisionNo, viewerId, isAdmin = fals
                   showQuote={false}
                   currentQuoteId={quoteId}
                   onDelete={note.quoteId === quoteId && (isAdmin || viewerId === note.createdBy) ? () => {
-                    if (window.confirm("删除这条报价记忆？删除后无法恢复。")) remove.mutate({ id: note.id });
+                    void confirmDialog({
+                      title: "删除这条报价记忆？",
+                      description: "删除后无法恢复。",
+                      confirmLabel: "确认删除",
+                      tone: "danger",
+                      icon: Trash2,
+                    }).then(confirmed => {
+                      if (confirmed) remove.mutate({ id: note.id });
+                    });
                   } : undefined}
                   deleting={remove.isPending}
                 />

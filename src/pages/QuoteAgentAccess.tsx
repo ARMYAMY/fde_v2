@@ -2,6 +2,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { Check, Copy, KeyRound, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
+import { useNotify } from "@/components/common/AppNotifications";
+import { useConfirm } from "@/components/common/AppConfirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
@@ -81,18 +83,31 @@ export default function QuoteAgentAccess() {
   const navigate = useNavigate();
   const utils = trpc.useUtils();
   const tokens = trpc.quote.agentTokens.list.useQuery(undefined, { retry: false });
+  const notify = useNotify();
+  const confirm = useConfirm();
   const createToken = trpc.quote.agentTokens.create.useMutation({
     onSuccess: async result => {
       setIssued(result.token);
       setNewName("");
       await utils.quote.agentTokens.list.invalidate();
+      notify.success("访问令牌已生成", "请立即复制，关闭提示后不再展示完整令牌。", { dedupeKey: "agent-token-created" });
     },
+    onError: error => notify.error("生成令牌失败", error.message, { dedupeKey: "agent-token-create-failed" }),
   });
   const revokeToken = trpc.quote.agentTokens.revoke.useMutation({
-    onSuccess: async () => { await utils.quote.agentTokens.list.invalidate(); },
+    onSuccess: async () => {
+      await utils.quote.agentTokens.list.invalidate();
+      notify.success("访问令牌已撤销", "使用它的 Agent 已立即失效。", { dedupeKey: "agent-token-revoked" });
+    },
+    onError: error => notify.error("撤销失败", error.message, { dedupeKey: "agent-token-revoke-failed" }),
   });
   const clearRevoked = trpc.quote.agentTokens.clearRevoked.useMutation({
-    onSuccess: async () => { setShowRevoked(false); await utils.quote.agentTokens.list.invalidate(); },
+    onSuccess: async () => {
+      setShowRevoked(false);
+      await utils.quote.agentTokens.list.invalidate();
+      notify.success("已清空撤销记录", undefined, { dedupeKey: "agent-token-cleared" });
+    },
+    onError: error => notify.error("清空失败", error.message, { dedupeKey: "agent-token-clear-failed" }),
   });
   const [newName, setNewName] = useState("Codex");
   const [client, setClient] = useState<QuoteAgentClient>("codex");
@@ -129,10 +144,27 @@ export default function QuoteAgentAccess() {
     }
   }
 
-  function handleClearRevoked() {
+  async function handleClearRevoked() {
     const count = revokedTokens.length;
-    if (!window.confirm(`清空 ${count} 条已撤销记录？生效中的令牌不会被删除。`)) return;
-    clearRevoked.mutate();
+    const confirmed = await confirm({
+      title: "清空已撤销记录？",
+      description: `将清空 ${count} 条已撤销记录，生效中的令牌不会被删除。`,
+      confirmLabel: "清空记录",
+      tone: "danger",
+      icon: Trash2,
+    });
+    if (confirmed) clearRevoked.mutate();
+  }
+
+  async function requestRevoke(tokenId: number, tokenName: string) {
+    const confirmed = await confirm({
+      title: "撤销这个访问令牌？",
+      description: `「${tokenName}」撤销后，使用它的 Agent 会立即失效。`,
+      confirmLabel: "确认撤销",
+      tone: "danger",
+      icon: Trash2,
+    });
+    if (confirmed) revokeToken.mutate({ id: tokenId });
   }
 
   return (
@@ -159,8 +191,6 @@ export default function QuoteAgentAccess() {
           </div>
         </div>
 
-        {createToken.error && <p role="alert" className="border-b border-zinc-100 px-5 py-3 text-sm text-red-600">{createToken.error.message}</p>}
-
         {issued && (
           <div className="border-b border-zinc-100 bg-amber-50/70 px-5 py-4">
             <p className="text-xs font-medium text-amber-900">令牌只显示这一次，已自动填入下方配置。请立即复制并妥善保存。</p>
@@ -182,12 +212,10 @@ export default function QuoteAgentAccess() {
                 <p className="text-sm font-medium text-zinc-800">{token.name}</p>
                 <p className="mt-0.5 text-[11px] text-zinc-400"><span className="font-mono">{token.prefix}</span> · 生效中 · 创建 {formatDateTime(token.createdAt)} · {token.lastUsedAt ? `最近使用 ${formatDateTime(token.lastUsedAt)}` : "未使用"}</p>
               </div>
-              <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={() => { if (window.confirm(`撤销令牌「${token.name}」？使用它的 Agent 会立即失效。`)) revokeToken.mutate({ id: token.id }); }}><Trash2 className="size-3.5" />撤销</Button>
+              <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={() => void requestRevoke(token.id, token.name)}><Trash2 className="size-3.5" />撤销</Button>
             </div>
           ))}
         </div>
-
-        {revokeToken.error && <p role="alert" className="border-t border-zinc-100 px-5 py-2 text-[11px] text-red-600">撤销失败：{revokeToken.error.message}</p>}
 
         {revokedTokens.length > 0 && (
           <div className="border-t border-zinc-100 px-5 py-2.5">
@@ -202,11 +230,10 @@ export default function QuoteAgentAccess() {
               <div className="mt-2 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[11px] text-zinc-400">只删除下面这些已撤销记录，生效中的令牌不受影响。</p>
-                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-zinc-500 hover:bg-red-50 hover:text-red-600" disabled={clearRevoked.isPending} onClick={handleClearRevoked}>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-zinc-500 hover:bg-red-50 hover:text-red-600" disabled={clearRevoked.isPending} onClick={() => void handleClearRevoked()}>
                     {clearRevoked.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" aria-hidden />}一键清空已撤销记录
                   </Button>
                 </div>
-                {clearRevoked.error && <p role="alert" className="text-[11px] text-red-600">清空失败：{clearRevoked.error.message}</p>}
                 <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-100 bg-zinc-50/60">
                   {revokedTokens.map(token => (
                     <div key={token.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">

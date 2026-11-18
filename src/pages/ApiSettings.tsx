@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router';
 import { ArrowLeft, Key, Check, AlertTriangle, ExternalLink, RefreshCw, Globe } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { useAuth } from '@/hooks/useAuth';
+import { useConfirm } from '@/components/common/AppConfirm';
 import type { AiChecks } from '@contracts/aiService';
 import { Card, CardContent } from '@/components/ui/card';
 import { OpenJiuwenSettingsCard } from '@/components/settings/OpenJiuwenSettingsCard';
@@ -15,6 +16,7 @@ export default function ApiSettings() {
   const [modelInput, setModelInput] = useState('');
   const { isAdmin } = useAuth();
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
   const settings = trpc.aiSettings.get.useQuery(undefined, { enabled: isAdmin, retry: false });
   const [message, setMessage] = useState('');
   const [checks, setChecks] = useState<AiChecks | null>(null);
@@ -70,9 +72,15 @@ export default function ApiSettings() {
     });
   };
 
-  const handleClear = () => {
-    if (window.confirm('停用后禁止新的模型调用，已发出的请求可能继续完成。已保存的数据保留。确认停用团队AI？'))
-      disable.mutate({ expectedVersion: settings.data!.version });
+  const handleClear = async () => {
+    const confirmed = await confirmDialog({
+      title: '停用团队 AI？',
+      description: '停用后禁止新的模型调用，已发出的请求可能继续完成；已保存的数据保留。',
+      confirmLabel: '确认停用',
+      tone: 'danger',
+      icon: AlertTriangle,
+    });
+    if (confirmed) disable.mutate({ expectedVersion: settings.data!.version });
   };
 
   // The manual fallback input syncs with the dropdown selection.

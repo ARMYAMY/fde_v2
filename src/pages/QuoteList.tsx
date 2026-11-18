@@ -7,6 +7,8 @@ import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../api/router";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
+import { useNotify } from "@/components/common/AppNotifications";
+import { useConfirm } from "@/components/common/AppConfirm";
 import { createBusinessId } from "@/lib/businessId";
 import { quoteDraftKey, writeQuoteDraft } from "@/lib/quoteDraft";
 import { QUOTE_TEMPLATES, buildTemplateDraft, type QuoteTemplate } from "@/lib/quoteTemplates";
@@ -74,11 +76,10 @@ export default function QuoteList() {
 
   const [search, setSearch] = useState(urlSearch);
   const [previewId, setPreviewId] = useState<number | null>(null);
-  // 删除走二次确认：先记住待删报价，确认后才发请求。
-  const [deleteTarget, setDeleteTarget] = useState<QuoteRow | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [templateError, setTemplateError] = useState("");
+  const notify = useNotify();
+  const confirm = useConfirm();
   const [guideDismissed, setGuideDismissed] = useState(() => {
     try { return localStorage.getItem("fde:quote-guide:v1") === "1"; } catch { return false; }
   });
@@ -144,26 +145,32 @@ export default function QuoteList() {
     await Promise.all([utils.quote.list.invalidate(), utils.quote.deletedCount.invalidate()]);
   }
 
-  async function confirmDelete() {
-    if (!deleteTarget) return;
-    setActionError(null);
+  async function requestDelete(row: QuoteRow) {
+    const confirmed = await confirm({
+      title: "删除这份报价？",
+      description: `「${row.title}」（${row.customerName}）将从报价列表和统计中隐藏，物理数据不会删除，之后可以在状态筛选的「已删除」里恢复。`,
+      confirmLabel: "确认删除",
+      tone: "danger",
+      icon: Trash2,
+    });
+    if (!confirmed) return;
     try {
-      await deletingQuote.mutateAsync({ quoteId: deleteTarget.id });
-      setDeleteTarget(null);
+      await deletingQuote.mutateAsync({ quoteId: row.id });
       await refreshAfterAction();
+      notify.success("报价已删除", "可在状态筛选的「已删除」中恢复。", { dedupeKey: "quote-deleted" });
     } catch (error) {
-      // 服务端拒绝（如待审批不可删）时保留弹窗并展示中文原因，不静默失败。
-      setActionError(error instanceof Error ? error.message : "删除失败，请稍后重试");
+      // 服务端拒绝（如待审批不可删）时给出中文原因，不静默失败。
+      notify.error("删除失败", error instanceof Error ? error.message : "请稍后重试。", { dedupeKey: "quote-delete-failed" });
     }
   }
 
   async function restore(row: QuoteRow) {
-    setActionError(null);
     try {
       await restoringQuote.mutateAsync({ quoteId: row.id });
       await refreshAfterAction();
+      notify.success("报价已恢复", undefined, { dedupeKey: "quote-restored" });
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "恢复失败，请稍后重试");
+      notify.error("恢复失败", error instanceof Error ? error.message : "请稍后重试。", { dedupeKey: "quote-restore-failed" });
     }
   }
 
@@ -342,9 +349,6 @@ export default function QuoteList() {
             )}
           </div>
           {catalogs.error && <p role="alert" className="border-b border-zinc-100 px-5 py-2 text-xs text-red-600">价目表加载失败：{catalogs.error.message}</p>}
-          {actionError && !deleteTarget && (
-            <p role="alert" className="border-b border-zinc-100 px-5 py-2 text-sm text-red-700">{actionError} <button type="button" onClick={() => setActionError(null)} className="ml-2 text-xs text-red-600 underline underline-offset-2">知道了</button></p>
-          )}
 
           <div className="space-y-4 px-5 py-4">
           {loading ? (
@@ -423,7 +427,7 @@ export default function QuoteList() {
                         <>
                           <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setPreviewId(row.id)}>快速预览</Button>
                           {canDeleteQuoteStatus(row.status) && (
-                            <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={() => { setActionError(null); setDeleteTarget(row); }}><Trash2 className="size-3.5" />删除</Button>
+                            <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={() => void requestDelete(row)}><Trash2 className="size-3.5" />删除</Button>
                           )}
                         </>
                       )}
@@ -463,7 +467,7 @@ export default function QuoteList() {
                             <>
                               <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={event => { event.stopPropagation(); setPreviewId(row.id); }}>快速预览</Button>
                               {canDeleteQuoteStatus(row.status) && (
-                                <Button variant="ghost" size="sm" className="ml-1 h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={event => { event.stopPropagation(); setActionError(null); setDeleteTarget(row); }}><Trash2 className="size-3.5" />删除</Button>
+                                <Button variant="ghost" size="sm" className="ml-1 h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={event => { event.stopPropagation(); void requestDelete(row); }}><Trash2 className="size-3.5" />删除</Button>
                               )}
                             </>
                           )}
@@ -559,25 +563,6 @@ export default function QuoteList() {
       </Dialog>
 
       {/* 删除二次确认：明确报价名称与「可从已删除恢复」，危险动作只用红色 hover。 */}
-      <Dialog open={deleteTarget != null} onOpenChange={open => { if (!open && !deletingQuote.isPending) { setDeleteTarget(null); setActionError(null); } }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-base">删除这份报价？</DialogTitle>
-            <DialogDescription className="text-sm leading-6 text-zinc-600">
-              「{deleteTarget?.title}」{deleteTarget ? `（${deleteTarget.customerName}）` : ""}将从报价列表和统计中隐藏，
-              物理数据不会删除，之后可以在状态筛选的「已删除」里恢复。
-            </DialogDescription>
-          </DialogHeader>
-          {actionError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{actionError}</p>}
-          <DialogFooter className="flex-col gap-2 sm:flex-row">
-            <Button variant="outline" className="w-full sm:w-auto" disabled={deletingQuote.isPending} onClick={() => { setDeleteTarget(null); setActionError(null); }}>取消</Button>
-            <Button variant="ghost" className="w-full text-sm text-red-600 hover:bg-red-50 hover:text-red-700 sm:w-auto" disabled={deletingQuote.isPending} onClick={() => void confirmDelete()}>
-              {deletingQuote.isPending ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}确认删除
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       <QuoteGuideDialog open={guideOpen} onOpenChange={setGuideOpen} />
       </div>
     </div>

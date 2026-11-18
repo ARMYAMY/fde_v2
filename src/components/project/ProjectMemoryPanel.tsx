@@ -19,6 +19,7 @@ import {
   Upload,
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
+import { useConfirm } from "@/components/common/AppConfirm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -849,6 +850,7 @@ function Sources({
   focusId,
 }: Props) {
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
   const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
   const sources = trpc.projectMemory.listSources.useQuery(
     { projectId, includeArchived: false },
@@ -1432,12 +1434,14 @@ function Sources({
                         variant="outline"
                         className="text-slate-600 hover:text-red-600"
                         onClick={async () => {
-                          if (
-                            !window.confirm(
-                              `确认归档《${selectedSource.title}》？归档后不再出现在当前资料列表，原文和审计记录仍会保留。`
-                            )
-                          )
-                            return;
+                          const confirmed = await confirmDialog({
+                            title: `确认归档《${selectedSource.title}》？`,
+                            description: "归档后不再出现在当前资料列表，原文和审计记录仍会保留。",
+                            confirmLabel: "确认归档",
+                            tone: "danger",
+                            icon: Archive,
+                          });
+                          if (!confirmed) return;
                           setError("");
                           try {
                             await archiveSource.mutateAsync({
@@ -2482,6 +2486,7 @@ function DecisionDetails({
   embedded?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const confirmDialog = useConfirm();
   const [optionDraft, setOptionDraft] = useState<{
     id: number | null;
     version: number;
@@ -2592,14 +2597,21 @@ function DecisionDetails({
                     className="text-red-600"
                     disabled={removeOption.isPending}
                     onClick={() => {
-                      if (!window.confirm("确认删除这个草稿候选方案？")) return;
-                      run(() =>
-                        removeOption.mutateAsync({
-                          optionId: option.id,
-                          expectedDecisionVersion: currentDecisionVersion,
-                          expectedProjectVersion: projectVersion,
-                        })
-                      );
+                      void confirmDialog({
+                        title: "删除这个草稿候选方案？",
+                        description: "删除后不可恢复。",
+                        confirmLabel: "确认删除",
+                        tone: "danger",
+                      }).then(confirmed => {
+                        if (!confirmed) return;
+                        void run(() =>
+                          removeOption.mutateAsync({
+                            optionId: option.id,
+                            expectedDecisionVersion: currentDecisionVersion,
+                            expectedProjectVersion: projectVersion,
+                          })
+                        );
+                      });
                     }}
                   >
                     删除

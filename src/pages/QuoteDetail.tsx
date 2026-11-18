@@ -16,6 +16,7 @@ import {
 import { builderItemsToProjectConfig, type ProjectQuoteConfigLike } from "@contracts/builder";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
+import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -85,8 +86,7 @@ export default function QuoteDetail() {
   const [actionsOverflowOpen, setActionsOverflowOpen] = useState(false);
   const exportInFlight = useRef(false);
   const [exportBusy, setExportBusy] = useState(false);
-  const [exportError, setExportError] = useState("");
-  const [exportNotice, setExportNotice] = useState("");
+  const notify = useNotify();
   // BuilderPanel 的有效性回调可重复触发，按内容去重；无效后恢复同一内容也要恢复可保存状态。
   const lastMixedSignature = useRef("");
   const updateMixedRevision = useCallback((config: ProjectQuoteConfigLike | null) => {
@@ -142,7 +142,7 @@ export default function QuoteDetail() {
       setReviseNote("");
       setReviseBasis(null);
       setSelectedRevisionNo(null);
-      setExportNotice("修订已保存为新版本，请核对新版本的审批提示后发送或导出。");
+      notify.success("修订已保存为新版本", "请核对新版本的审批提示后发送或导出。", { dedupeKey: "quote-revised" });
     },
   });
 
@@ -152,6 +152,7 @@ export default function QuoteDetail() {
       duplicateRequestIds.current.clear();
       navigate(`/quotes/${created.quote.id}`);
     },
+    onError: error => notify.error("复制失败", error.message, { dedupeKey: "quote-duplicate-failed" }),
   });
 
   const createContract = trpc.quoteContract.createFromQuote.useMutation({
@@ -159,6 +160,7 @@ export default function QuoteDetail() {
       await Promise.allSettled([utils.quoteContract.list.invalidate()]);
       navigate(`/contracts/${created.contractId}`);
     },
+    onError: error => notify.error("生成合同失败", error.message, { dedupeKey: "quote-create-contract-failed" }),
   });
 
   const changeStatus = trpc.quote.changeStatus.useMutation({
@@ -218,8 +220,6 @@ export default function QuoteDetail() {
   function selectRevision(revisionNo: number | null) {
     if (exportInFlight.current || reviseInFlight.current) return;
     setSelectedRevisionNo(revisionNo);
-    setExportError("");
-    setExportNotice("");
   }
 
   function openRevise() {
@@ -326,10 +326,8 @@ export default function QuoteDetail() {
 
   async function exportRevision(kind: "print" | "client_xlsx") {
     if (!revision || !quote || exportInFlight.current) return;
-    setExportError("");
-    setExportNotice("");
     if (!canExportRevision) {
-      setExportError(`未执行导出：${exportBlockReason}`);
+      notify.error("未执行导出", exportBlockReason, { dedupeKey: "quote-export-blocked" });
       return;
     }
     const note = kind === "print" ? "打印/导出报价单" : "导出 Excel 报价单";
@@ -340,7 +338,11 @@ export default function QuoteDetail() {
     try {
       await recordExport.mutateAsync({ quoteId: id, revisionNo: revision.revisionNo, note });
     } catch (error) {
-      setExportError(`未执行导出：${operationErrorMessage(error)}。请核对权限和本修订审批状态后重试。`);
+      notify.error(
+        "未执行导出",
+        `${operationErrorMessage(error)}。请核对权限和本修订审批状态后重试。`,
+        { dedupeKey: "quote-export-record-failed" },
+      );
       exportInFlight.current = false;
       setExportBusy(false);
       return;
@@ -348,15 +350,15 @@ export default function QuoteDetail() {
     try {
       if (kind === "print") {
         await printQuoteDocument(await quoteDocumentSnapshot());
-        setExportNotice("已记录本次导出，并打开打印窗口。");
+        notify.success("已打开打印窗口", "本次导出已记录留痕。", { dedupeKey: "quote-export-print" });
       } else {
         const wb = buildQuoteWorkbook(quote, revision.breakdownJson, presentation, presentationMode, companyProfileQuery.data ? { fullName: companyProfileQuery.data.fullName } : undefined);
         const buffer = quoteWorkbookToArrayBuffer(wb);
         downloadBlob(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `${quote.quoteNo}-报价单.xlsx`);
-        setExportNotice("Excel 报价单已生成并开始下载，本次导出已留痕。");
+        notify.success("Excel 报价单已开始下载", "本次导出已记录留痕。", { dedupeKey: "quote-export-excel" });
       }
     } catch (error) {
-      setExportError(`导出未完成：${operationErrorMessage(error)}，请重试。`);
+      notify.error("导出未完成", `${operationErrorMessage(error)}，请重试。`, { dedupeKey: "quote-export-failed" });
     } finally {
       exportInFlight.current = false;
       setExportBusy(false);
@@ -473,17 +475,6 @@ export default function QuoteDetail() {
       {locked && canEdit && <p className="text-xs text-zinc-500 print:hidden">报价已{quote.status === "accepted" ? "成交" : "归档"}，不能修订或修改基本信息与报价单格式；可复制为新报价。</p>}
       {exportBlockReason && <p id="quote-export-block" role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-6 text-amber-900 print:hidden">{exportBlockReason}</p>}
 
-      {duplicate.error && (
-        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 print:hidden">
-          复制失败：{duplicate.error.message}
-        </p>
-      )}
-
-      {exportError && (
-        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 print:hidden">{exportError}</p>
-      )}
-      {exportNotice && <p role="status" className="animate-quote-pulse rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-700 print:hidden">{exportNotice}</p>}
-
       {/* 报价单正文：页面第一主角——先看到报价单，再看内部信息 */}
       <Card className="quote-sheet overflow-hidden border-zinc-200 print:border-0 print:shadow-none">
         {revision && (
@@ -506,7 +497,7 @@ export default function QuoteDetail() {
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-[11px] text-zinc-500">价税合计<span className="ml-1.5 text-[17px] font-semibold tracking-[-0.01em] tabular-nums text-zinc-900">{formatQuoteMoney(revision.breakdownJson.totals.totalCents)}</span></p>
-              <Button size="sm" variant="outline" onClick={async () => { try { setPaperPreview(await quoteDocumentSnapshot()); } catch (error) { setExportError(operationErrorMessage(error)); } }}>A4 预览</Button>
+              <Button size="sm" variant="outline" onClick={async () => { try { setPaperPreview(await quoteDocumentSnapshot()); } catch (error) { notify.error("A4 预览失败", operationErrorMessage(error), { dedupeKey: "quote-preview-failed" }); } }}>A4 预览</Button>
             </div>
           </div>
         )}

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ShieldCheck, Check, X, Users, KeyRound, Ban, RotateCcw, Loader2 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { useAuth } from '@/hooks/useAuth';
+import { useConfirm } from '@/components/common/AppConfirm';
 import { Card, CardContent } from '@/components/ui/card';
 
 interface UserRow {
@@ -17,6 +18,7 @@ interface UserRow {
 export default function UserAdmin() {
   const { user: me } = useAuth();
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
   const [tab, setTab] = useState<'pending' | 'all'>('pending');
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
   const [newPassword, setNewPassword] = useState('');
@@ -186,10 +188,14 @@ export default function UserAdmin() {
                     <span className="w-56 flex items-center justify-end gap-1.5 flex-wrap">
                       {u.role === 'admin' ? (
                         <button
-                          onClick={() => {
-                            if (window.confirm(`确认取消「${u.displayName || u.username}」的管理员权限？该用户需要重新登录。`)) {
-                              setRoleMut.mutate({ id: u.id, role: 'user' });
-                            }
+                          onClick={async () => {
+                            const confirmed = await confirmDialog({
+                              title: `取消「${u.displayName || u.username}」的管理员权限？`,
+                              description: '该用户需要重新登录。',
+                              confirmLabel: '设为成员',
+                              tone: 'danger',
+                            });
+                            if (confirmed) setRoleMut.mutate({ id: u.id, role: 'user' });
                           }}
                           disabled={busy || u.id === me?.id || u.status !== 'approved'}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-[#1a2332] hover:bg-gray-100 rounded disabled:opacity-40"
@@ -199,10 +205,13 @@ export default function UserAdmin() {
                         </button>
                       ) : (
                         <button
-                          onClick={() => {
-                            if (window.confirm(`确认将「${u.displayName || u.username}」设为管理员？该用户需要重新登录。`)) {
-                              setRoleMut.mutate({ id: u.id, role: 'admin' });
-                            }
+                          onClick={async () => {
+                            const confirmed = await confirmDialog({
+                              title: `将「${u.displayName || u.username}」设为管理员？`,
+                              description: '该用户需要重新登录。',
+                              confirmLabel: '设为管理员',
+                            });
+                            if (confirmed) setRoleMut.mutate({ id: u.id, role: 'admin' });
                           }}
                           disabled={busy || u.status !== 'approved'}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-purple-600 hover:bg-purple-50 rounded disabled:opacity-40"
@@ -221,10 +230,14 @@ export default function UserAdmin() {
                       </button>
                       {u.status === 'approved' ? (
                         <button
-                          onClick={() => {
-                            if (window.confirm(`确认禁用「${u.displayName || u.username}」？其现有登录会立即失效。`)) {
-                              disableMut.mutate({ id: u.id });
-                            }
+                          onClick={async () => {
+                            const confirmed = await confirmDialog({
+                              title: `禁用「${u.displayName || u.username}」？`,
+                              description: '其现有登录会立即失效。',
+                              confirmLabel: '确认禁用',
+                              tone: 'danger',
+                            });
+                            if (confirmed) disableMut.mutate({ id: u.id });
                           }}
                           disabled={busy || u.id === me?.id}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-red-500 hover:bg-red-50 rounded disabled:opacity-40"
@@ -234,10 +247,13 @@ export default function UserAdmin() {
                         </button>
                       ) : u.status === 'disabled' ? (
                         <button
-                          onClick={() => {
-                            if (window.confirm(`确认重新启用「${u.displayName || u.username}」？启用后仍需重新登录。`)) {
-                              enableMut.mutate({ id: u.id });
-                            }
+                          onClick={async () => {
+                            const confirmed = await confirmDialog({
+                              title: `重新启用「${u.displayName || u.username}」？`,
+                              description: '启用后仍需重新登录。',
+                              confirmLabel: '确认启用',
+                            });
+                            if (confirmed) enableMut.mutate({ id: u.id });
                           }}
                           disabled={busy}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-green-600 hover:bg-green-50 rounded disabled:opacity-40"
@@ -247,10 +263,13 @@ export default function UserAdmin() {
                         </button>
                       ) : u.status === 'rejected' ? (
                         <button
-                          onClick={() => {
-                            if (window.confirm(`确认重新批准「${u.displayName || u.username}」的注册申请？`)) {
-                              approveMut.mutate({ id: u.id });
-                            }
+                          onClick={async () => {
+                            const confirmed = await confirmDialog({
+                              title: `重新批准「${u.displayName || u.username}」的注册申请？`,
+                              description: '批准后该用户可立即登录。',
+                              confirmLabel: '确认批准',
+                            });
+                            if (confirmed) approveMut.mutate({ id: u.id });
                           }}
                           disabled={busy}
                           className="px-2 py-1 text-xs text-[#6b7280] hover:text-green-600 hover:bg-green-50 rounded disabled:opacity-40"

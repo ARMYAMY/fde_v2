@@ -4,6 +4,7 @@ import { History, Loader2 } from "lucide-react";
 import { PriceBookRulesSchema, type PriceBookRules } from "@contracts/quote";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
+import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
 import { PriceBookEditor } from "@/components/quote/PriceBookEditor";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
@@ -18,7 +19,7 @@ export default function QuotePriceBook() {
   const [selectedBookId, setSelectedBookId] = useState<number | null>(null);
   const [draft, setDraft] = useState<PriceBookRules | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const notify = useNotify();
 
   const activeBook = catalogs.data?.find(book => book.status === "active");
   const selectedBook = useMemo(
@@ -37,13 +38,11 @@ export default function QuotePriceBook() {
     setSelectedBookId(id);
     setDraft(PriceBookRulesSchema.parse(book.rulesJson));
     setError("");
-    setNotice("");
   }
 
   async function save() {
     if (!draft || !isAdmin) return;
     setError("");
-    setNotice("");
     const parsed = PriceBookRulesSchema.safeParse(draft);
     if (!parsed.success) {
       setError(parsed.error.issues.map(issue => `${issue.path.join(".")}：${issue.message}`).join("；"));
@@ -56,9 +55,11 @@ export default function QuotePriceBook() {
       // 价目表更新后，修订对话框会按新价目表重算预览（preview 为 POST mutation，无 query 缓存可失效）。
       setSelectedBookId(saved.id);
       setDraft(null);
-      setNotice("已保存并启用，新报价将使用这份价目表。");
+      notify.success("价目表已保存并启用", "新报价将使用这份价目表。", { dedupeKey: "price-book-saved" });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "保存失败，请稍后重试。");
+      const message = cause instanceof Error ? cause.message : "保存失败，请稍后重试。";
+      setError(message);
+      notify.error("价目表保存失败", message, { dedupeKey: "price-book-save-failed" });
     }
   }
 
@@ -93,9 +94,8 @@ export default function QuotePriceBook() {
       ) : (
         <>
           {!isAdmin && <p className="rounded-xl border border-zinc-200 bg-white px-4 py-3 text-xs leading-5 text-zinc-500">当前为只读视图。需要调整费率或红线，请联系管理员。</p>}
-          <PriceBookEditor key={selectedBook?.id ?? "active"} value={rules} onChange={value => { setDraft(value); setNotice(""); }} disabled={saving} onSave={save} canEdit={isAdmin} />
+          <PriceBookEditor key={selectedBook?.id ?? "active"} value={rules} onChange={value => { setDraft(value); setError(""); }} disabled={saving} onSave={save} canEdit={isAdmin} />
           {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">{error}</p>}
-          {notice && <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-800">{notice}</p>}
 
           <details className="rounded-xl border border-zinc-200 bg-white">
             <summary className="flex cursor-pointer items-center gap-2 px-5 py-4 text-sm text-zinc-600"><History className="size-4 text-zinc-500" />历史版本<span className="ml-1 text-xs text-zinc-500">共 {(catalogs.data ?? []).length} 份</span></summary>

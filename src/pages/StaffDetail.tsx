@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router';
 import { ArrowLeft, Phone, Mail, Calendar, Plus, Trash2, Pencil, X, Check } from 'lucide-react';
 import { useStaff, useStaffProjects } from '@/hooks/useStaff';
 import { trpc } from '@/providers/trpc';
+import { useConfirm } from '@/components/common/AppConfirm';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 
@@ -16,6 +17,7 @@ export default function StaffDetail() {
 
   const { getById, update, deleteStaff } = useStaff();
   const { assign, remove, update: updateProject } = useStaffProjects(id);
+  const confirmDialog = useConfirm();
 
   const staffQuery = getById(id);
   const staff = staffQuery.data;
@@ -96,9 +98,16 @@ export default function StaffDetail() {
     }, { onSuccess: () => { setEditing(false); staffQuery.refetch(); } });
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!staff) return;
-    if (confirm(`确定删除「${staff.name}」吗？`)) {
+    const confirmed = await confirmDialog({
+      title: `删除「${staff.name}」？`,
+      description: '员工资料与项目分配记录将一并删除，此操作不可恢复。',
+      confirmLabel: '确认删除',
+      tone: 'danger',
+      icon: Trash2,
+    });
+    if (confirmed) {
       deleteStaff.mutate({ id }, { onSuccess: () => navigate('/staff') });
     }
   };
@@ -121,8 +130,14 @@ export default function StaffDetail() {
     });
   };
 
-  const handleRemoveProject = (projectId: number) => {
-    if (confirm('确定移除该项目分配吗？')) {
+  const handleRemoveProject = async (projectId: number) => {
+    const confirmed = await confirmDialog({
+      title: '移除该项目分配？',
+      description: '该员工在本项目中的角色与投入记录会移除，项目本身不受影响。',
+      confirmLabel: '确认移除',
+      tone: 'danger',
+    });
+    if (confirmed) {
       remove.mutate({ id: projectId }, { onSuccess: () => staffQuery.refetch() });
     }
   };

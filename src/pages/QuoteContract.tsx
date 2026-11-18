@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from "@/components/ui/textarea";
 import { ContractHeaderArt } from "@/components/contract/ContractArtwork";
 import { getToken } from "@/hooks/useAuth";
+import { useNotify } from "@/components/common/AppNotifications";
 import { formatDateTime } from "@/lib/quote";
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
@@ -220,7 +221,13 @@ export default function QuoteContract() {
 
   const [draftContent, setDraftContent] = useState<ContractContent | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const notify = useNotify();
+  // 历史调用点继续用 setMessage(tone/text) 表达结果，实际统一走右上角通知中心。
+  const setMessage = useCallback((message: { tone: "ok" | "error"; text: string } | null) => {
+    if (!message) return;
+    if (message.tone === "ok") notify.success(message.text);
+    else notify.error(message.text);
+  }, [notify]);
   const [busy, setBusy] = useState<"" | "word" | "pdf" | "copy" | "regenerate">("");
   const [manualCopy, setManualCopy] = useState<{ open: boolean; text: string }>({ open: false, text: "" });
   const [confirmAction, setConfirmAction] = useState<null | "void" | "regenerate">(null);
@@ -248,7 +255,7 @@ export default function QuoteContract() {
     } finally {
       setBusy("");
     }
-  }, [copyTextQuery]);
+  }, [copyTextQuery, setMessage]);
 
   const download = useCallback(
     async (format: "docx" | "pdf") => {
@@ -444,15 +451,6 @@ export default function QuoteContract() {
           </button>
         </div>
       </header>
-
-      {message && (
-        <p role={message.tone === "ok" ? "status" : "alert"} className={cn(
-          "rounded-lg border px-3 py-2 text-xs print:hidden",
-          message.tone === "ok" ? "border-emerald-100 bg-emerald-50 text-emerald-700" : "border-red-200 bg-red-50 text-red-700",
-        )}>
-          {message.text}
-        </p>
-      )}
 
       {/* 状态轨迹 + 状态操作 */}
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(24,24,27,0.04)] print:hidden">

@@ -1,17 +1,17 @@
 import { createBusinessId } from "@/lib/businessId";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { Loader2 } from "lucide-react";
+import { History, Loader2 } from "lucide-react";
 import { builderTaxConfigFromRules, computeQuote, priceBookCatalogEntries, QuoteConfigSchema, stableStringify, type PriceBookRules } from "@contracts/quote";
 import { builderItemsToProjectConfig, DEFAULT_TAX_CONFIG, type BuilderItem, type BuilderRole, type ProjectQuoteConfigLike } from "@contracts/builder";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
+import { useNotify } from "@/components/common/AppNotifications";
 import { BuilderPanel } from "@/components/quote/BuilderPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { QuotePageHeader, QuoteStepTrail } from "@/components/quote/QuotePageHeader";
-import { QuoteRestoredToast } from "@/components/quote/QuoteRestoredToast";
 import { displayPriceBookName, formatCents } from "@/lib/quote";
 import { clearQuoteDraft, quoteDraftKey, readQuoteDraft, writeQuoteDraft, type BuilderDraft } from "@/lib/quoteDraft";
 
@@ -53,7 +53,8 @@ export default function QuoteBuilder() {
   }, [customerOptions.data, customerFilter]);
   const [createError, setCreateError] = useState("");
   const [stage, setStage] = useState<1 | 2>(1);
-  const [restoredBarVisible, setRestoredBarVisible] = useState(true);
+  const notify = useNotify();
+  const restoredNoticeShown = useRef(false);
   const handleStageChange = useCallback((next: "requirements" | "review") => setStage(next === "review" ? 2 : 1), []);
   const createQuote = trpc.quote.create.useMutation({
     onSuccess: result => {
@@ -76,6 +77,18 @@ export default function QuoteBuilder() {
     } catch { setStorageFailed(true); }
   }, [builderDraft, title, customerName, draftKey, activeBook?.contentHash, restored?.priceBookHash, requestVersion]);
 
+  // 进入页面时用统一通知说明草稿恢复；等价目表加载完再判断版本是否变化，避免提示先出现再改口。
+  useEffect(() => {
+    if (!restored || restoredNoticeShown.current || catalogs.isLoading) return;
+    restoredNoticeShown.current = true;
+    const priceBookChanged = Boolean(activeBook && restored.priceBookHash !== activeBook.contentHash);
+    notify.info(
+      "已恢复上次未保存的报价",
+      priceBookChanged ? "价目表已更新，金额已按最新版本重算，请核对后保存。" : "需求材料和人工修改均已保留。",
+      { icon: History, dedupeKey: "quote-builder-restored", durationMs: 4200 },
+    );
+  }, [restored, catalogs.isLoading, activeBook, notify]);
+
   function openCreate(items: BuilderItem[], discountPct: number, estimateId?: string) {
     if (!activeBook || !rules) return;
     try {
@@ -83,7 +96,11 @@ export default function QuoteBuilder() {
       const breakdown = computeQuote(QuoteConfigSchema.parse(config), rules, activeBook.version);
       setPending({ items: config.mixedItems, config, priceBookId: activeBook.id, totalCents: breakdown.totals.totalCents });
       setCreateError("");
-    } catch (error) { setCreateError(error instanceof Error ? error.message : "请检查报价明细后再保存。"); }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "请检查报价明细后再保存。";
+      setCreateError(message);
+      notify.error("未能生成报价单", message);
+    }
   }
 
   function handleCreate() {
@@ -101,11 +118,7 @@ export default function QuoteBuilder() {
     <div className="-m-4 min-h-[calc(100vh-57px)] bg-zinc-100 p-4 lg:-m-6 lg:p-6">
     <div className="quote-theme mx-auto w-full max-w-6xl space-y-6 pb-28">
       <QuotePageHeader onBack={() => navigate("/quotes")} eyebrow="FDE · QUOTATION WORKSPACE" title="新建报价" description="把客户材料交给 AI，拆出可核对的工作量；价格按公司价目表计算，每一行都可以修改。" actions={<QuoteStepTrail current={stage} />} />
-      {restored && restoredBarVisible && (
-        <QuoteRestoredToast priceBookChanged={Boolean(activeBook && restored.priceBookHash !== activeBook.contentHash)} onDismiss={() => setRestoredBarVisible(false)} />
-      )}
       {storageFailed && <p role="alert" className="rounded-xl border border-red-200/70 bg-red-50 px-4 py-3 text-sm text-red-700">当前浏览器无法暂存草稿，请在离开页面前保存报价单。</p>}
-      {createError && !pending && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{createError}</p>}
       {catalogs.isLoading ? (
         <div role="status" className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-200 bg-white py-20 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在准备公司价目表…</div>
       ) : catalogs.error ? (
