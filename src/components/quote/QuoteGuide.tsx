@@ -41,6 +41,13 @@ const steps = [
   },
 ];
 
+const guideRules = [
+  { label: "折扣", text: "不超过公司规定的上限" },
+  { label: "修订", text: "生成新版本，旧版与原金额保留" },
+  { label: "成交/丢单", text: "原因记在详情页，下次搜索可查" },
+  { label: "价目表", text: "管理员维护，改价不影响历史报价单" },
+];
+
 export function QuoteGuideBanner({
   onCreate,
   onOpenGuide,
@@ -125,17 +132,21 @@ export function QuoteGuideDialog({
           </div>
 
           {/* tips */}
-          <div className="space-y-2 rounded-lg bg-zinc-50 p-3">
-            <p className="flex items-center gap-1.5 text-xs font-medium text-zinc-700">
-              <Lightbulb className="h-3.5 w-3.5 text-amber-500" />
-              几个不用记规则
+          <div className="rounded-lg bg-zinc-50 px-3.5 py-3">
+            <p className="flex items-center gap-2 text-xs font-medium text-zinc-700">
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-zinc-100 text-zinc-500 ring-1 ring-zinc-200" aria-hidden>
+                <Lightbulb className="size-3" />
+              </span>
+              几条固定规则
             </p>
-            <ul className="list-disc space-y-1 pl-5 text-xs leading-relaxed text-zinc-500">
-              <li>折扣不能超过公司规定的上限。</li>
-              <li>修订会产生新版本，旧版本和原金额一直保留。</li>
-              <li>成交或丢单原因记在报价详情页，下次搜索客户就能找到。</li>
-              <li>价目表由管理员维护；改价不会影响已经保存的历史报价单。</li>
-            </ul>
+            <dl className="mt-2.5 grid grid-cols-1 gap-x-8 gap-y-1.5 sm:grid-cols-2">
+              {guideRules.map((rule) => (
+                <div key={rule.label} className="text-xs leading-relaxed">
+                  <dt className="inline font-medium text-zinc-600">{rule.label}：</dt>
+                  <dd className="inline text-zinc-500">{rule.text}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
         </div>
 

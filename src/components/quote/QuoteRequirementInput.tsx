@@ -1,11 +1,13 @@
 import { createBusinessId } from "@/lib/businessId";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowRight, Check, ChevronDown, ClipboardList, FileText, Loader2, Paperclip, ReceiptText, RefreshCw, Sparkles, Timer, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, ChevronDown, ClipboardList, FileText, Info, Loader2, Paperclip, ReceiptText, RefreshCw, Sparkles, Timer, X } from "lucide-react";
 import type { BuilderEstimateResult } from "@contracts/quoteBuilderEstimate";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { RequirementDraft } from "@/lib/quoteDraft";
+import { readEstimateJobRef, writeEstimateJobRef, waitForQuoteEstimate, type EstimateJobRef } from "@/lib/quoteEstimateJob";
+import { useAuth } from "@/hooks/useAuth";
 
 type Material = {
   id: string;
@@ -21,7 +23,6 @@ type Material = {
 
 type Props = {
   priceBookId: number;
-  priceBookVersion?: number;
   priceBookHash?: string;
   hasItems: boolean;
   replacesEstimate?: boolean;
@@ -34,10 +35,10 @@ type Props = {
   footer?: ReactNode;
 };
 
-const MAX_REQUIREMENT_LENGTH = 8000;
+const MAX_REQUIREMENT_LENGTH = 20_000;
 const MAX_FILE_BYTES = 6 * 1024 * 1024;
 const MAX_MATERIALS = 20;
-const SUPPORTED_FILE = /\.(pdf|docx|xlsx|xls|png|jpe?g|webp|txt|md|csv)$/i;
+const SUPPORTED_FILE = /\.(pdf|docx|pptx|xlsx|xls|png|jpe?g|webp|txt|md|csv)$/i;
 
 function quoteAiErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
@@ -91,31 +92,47 @@ function requirementText(text: string, materials: Material[]): string {
 
 const readyCount = (materials: Material[]) => materials.filter(material => material.status === "ready").length;
 
-/** 上传后连续读取与估算；材料会累积，新增一份会用全部材料重新完整估算。 */
-export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBookHash, hasItems, replacesEstimate = false, initialDraft, onDraftChange, disabled = false, onEstimated, onBusyChange, footer }: Props) {
+/** 上传只读取材料（图片走视觉模型），用户补充说明后手动点一次估算，全部材料一起参与。 */
+export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, replacesEstimate = false, initialDraft, onDraftChange, disabled = false, onEstimated, onBusyChange, footer }: Props) {
   const inputId = useId();
+  const { user } = useAuth();
+  const jobKey = `fde:quote-estimate:${user?.id ?? "anonymous"}:${window.location.hash.split("?")[0]}`;
+  const [recoverableJob] = useState(() => initialDraft?.estimateJob ?? readEstimateJobRef(jobKey));
   const utils = trpc.useUtils();
   const fileInput = useRef<HTMLInputElement>(null);
   const operation = useRef(0);
   const running = useRef(false);
   const controller = useRef<AbortController | null>(null);
+  const recognitionTask = useRef<string | null>(null);
   const currentBook = useRef({ id: priceBookId, hash: priceBookHash });
-  const [requirement, setRequirement] = useState(initialDraft?.text ?? "");
+  const [requirement, setRequirement] = useState(initialDraft?.text || recoverableJob?.content || "");
   const [materials, setMaterials] = useState<Material[]>(initialDraft?.materials ?? []);
   const [expanded, setExpanded] = useState(!hasItems || Boolean(initialDraft?.materials.some(material => material.status === "error")));
   const [completed, setCompleted] = useState(initialDraft?.completed ?? false);
+  const [estimateJob, setEstimateJob] = useState<EstimateJobRef | undefined>(recoverableJob);
+  const estimateJobRef = useRef(estimateJob);
   const [phase, setPhase] = useState<"idle" | "reading" | "estimating">("idle");
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [queuedCount, setQueuedCount] = useState(0);
   const queuedFiles = useRef<File[]>([]);
   const materialsRef = useRef(materials);
   const requirementRef = useRef(requirement);
+  const completedRef = useRef(completed);
   const [dragging, setDragging] = useState(false);
   const busy = phase !== "idle";
   const ready = readyCount(materials);
   const hasRecognitionError = materials.some(material => material.status === "error");
   const anyTruncated = materials.some(material => material.status === "ready" && material.truncated);
+  const readingStep = progress ? `${Math.min(progress.done + 1, progress.total)}/${progress.total}` : "";
+  const statusTitle = busy
+    ? phase === "reading" ? `正在读取材料${readingStep ? ` · ${readingStep}` : ""}` : "正在估算工作量与报价"
+    : notice || `已收到 ${queuedCount} 份新材料，本轮读取结束后自动处理。`;
+  const statusDetail = busy
+    ? notice || (phase === "reading" ? "图片由 AI 视觉识别，读取完成后不会自动估算。" : "估算在后台进行，可以离开或刷新页面，返回后继续查看。")
+    : "";
 
   // 手动加项后自动收起大面积需求框，把首屏让给金额与明细；再次点“提供需求”仍可展开。
   useEffect(() => {
@@ -124,18 +141,27 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
   useEffect(() => {
     currentBook.current = { id: priceBookId, hash: priceBookHash };
   }, [priceBookId, priceBookHash]);
-  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  // 明细区只在真正估算时锁定；读取材料阶段用户仍可继续编辑需求与明细。
+  useEffect(() => { onBusyChange?.(phase === "estimating"); }, [phase, onBusyChange]);
   useEffect(() => { materialsRef.current = materials; }, [materials]);
   useEffect(() => { requirementRef.current = requirement; }, [requirement]);
+  useEffect(() => { completedRef.current = completed; }, [completed]);
+  useEffect(() => {
+    if (!busy) { setElapsed(0); return; }
+    const startedAt = Date.now();
+    setElapsed(0);
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
   useEffect(() => {
     onDraftChange?.({
-      text: requirement, completed,
+      text: requirement, completed, ...(estimateJob ? { estimateJob } : {}),
       materials: materials.map(({ id, name, text, requiresReview, truncated, status, error }) => ({
         id, name, text, requiresReview, truncated, status: status === "ready" ? "ready" : "error",
         ...(status === "ready" ? {} : { error: error || "这份材料尚未读取完成，请重新上传。" }),
       })),
     });
-  }, [requirement, materials, completed, onDraftChange]);
+  }, [requirement, materials, completed, estimateJob, onDraftChange]);
   useEffect(() => () => { operation.current += 1; controller.current?.abort(); }, []);
 
   function beginOperation() {
@@ -158,6 +184,18 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
   }
 
   function cancelOperation() {
+    const wasReading = phase === "reading";
+    if (wasReading && recognitionTask.current) void utils.client.quote.aiTasks.cancel.mutate({ requestId: recognitionTask.current }).catch(() => setError("取消尚未送达后台，重新打开页面可继续查看读取结果。"));
+    if (!wasReading && estimateJobRef.current) {
+      const cancelling = estimateJobRef.current.requestId;
+      void utils.client.quote.estimateJobs.cancel.mutate({ requestId: cancelling }).then(() => {
+        if (estimateJobRef.current?.requestId === cancelling) {
+          estimateJobRef.current = undefined; setEstimateJob(undefined); writeEstimateJobRef(jobKey);
+        }
+      }).catch(() => {
+        setError("取消请求尚未送达后台，任务记录已保留；可返回页面继续查看。");
+      });
+    }
     operation.current += 1;
     controller.current?.abort();
     running.current = false;
@@ -165,25 +203,35 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
       id: `material-${createBusinessId()}`, name: fileNameFor(file), text: "", requiresReview: false,
       truncated: false, status: "error" as const, error: "本次读取已取消，可重新读取。", file,
     }));
-    setMaterials(current => [...current.map(material => material.status === "reading" ? { ...material, status: "error" as const, error: "本次读取已取消，可重新读取。" } : material), ...queued]);
+    setMaterials(current => [
+      ...current.map(material => wasReading && material.status === "reading"
+        ? { ...material, status: "error" as const, error: "本次读取已取消，可重新读取。" }
+        : material),
+      ...queued,
+    ]);
     setQueuedCount(0);
+    setProgress(null);
     setPhase("idle");
     setError("");
-    setNotice("已取消本次估算，需求材料和已有明细均已保留。");
+    setNotice(wasReading ? "已取消本次读取，已读取的材料和已有明细均已保留。" : "已取消本次估算，需求材料和已有明细均已保留。");
   }
 
-  async function generate(text: string, currentMaterials: Material[], token: number) {
-    const content = requirementText(text, currentMaterials);
+  async function generate(text: string, currentMaterials: Material[], token: number, resume?: EstimateJobRef) {
+    const content = resume?.content ?? requirementText(text, currentMaterials);
     if (!content.trim()) throw new Error("请先写下客户需求，或上传一份需求材料。");
     if (content.length > MAX_REQUIREMENT_LENGTH) {
-      throw new Error("需求材料与补充说明合计超过 8000 字，请移除部分材料或精简后重新估算。");
+      throw new Error("需求材料与补充说明合计超过 20000 字，请移除部分材料或精简后重新估算。");
     }
     const requestedBook = { id: priceBookId, hash: priceBookHash };
     setPhase("estimating");
-    const result = await utils.client.quote.estimateBuilderWithAi.mutate({ requirement: content, priceBookId: requestedBook.id }, { signal: controller.current?.signal });
+    const job = resume ?? { requestId: createBusinessId(), content, priceBookId: requestedBook.id };
+    estimateJobRef.current = job;
+    setEstimateJob(job);
+    writeEstimateJobRef(jobKey, job);
+    const result = await waitForQuoteEstimate(utils.client.quote.estimateJobs, job, controller.current!.signal, setNotice, Boolean(resume));
     if (token !== operation.current) return;
     if (result.priceBookId !== currentBook.current.id || (currentBook.current.hash && result.priceBookHash !== currentBook.current.hash)) {
-      throw new Error("公司价目表刚刚更新，需求已保留，请重新估算。");
+      throw Object.assign(new Error("公司价目表刚刚更新，需求已保留，请重新估算。"), { terminalJob: true });
     }
     const questions = [...result.questions];
     if (currentMaterials.some(material => material.status === "ready" && material.requiresReview)) {
@@ -192,32 +240,65 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
     if (currentMaterials.some(material => material.status === "ready" && material.truncated)) {
       questions.push("材料较长，部分内容未完整读取，请补充后续交付范围，避免漏项。");
     }
+    const latestContent = requirementText(requirementRef.current, materialsRef.current);
     onEstimated({ ...result, questions });
+    estimateJobRef.current = undefined;
+    setEstimateJob(undefined);
+    writeEstimateJobRef(jobKey);
     setCompleted(true);
-    setExpanded(false);
-    setNotice("");
+    // 估算期间需求有变化时保持展开，让用户看到“请用最新内容重算”的提示。
+    setExpanded(latestContent !== content);
+    setNotice(latestContent === content
+      ? ""
+      : "估算期间需求有更新，当前明细基于提交时的内容；请再点「重新估算并更新明细」用最新内容重算。");
   }
 
-  /** 逐份识别后，用全部可读材料一次性估算；单份失败不影响其他材料。 */
-  async function recognizeAndEstimate(entries: Array<{ id: string; name: string; file: File }>, base: Material[], token: number) {
+  // A refresh/navigation only stops polling. Resume the SAME idempotent server job on remount.
+  useEffect(() => {
+    const pending = recoverableJob;
+    if (!pending) return;
+    const token = beginOperation();
+    setExpanded(true);
+    void generate(requirementRef.current, materialsRef.current, token, pending).catch(cause => {
+      if (token !== operation.current) return;
+      if ((cause as { terminalJob?: boolean }).terminalJob) { estimateJobRef.current = undefined; setEstimateJob(undefined); writeEstimateJobRef(jobKey); }
+      setError(quoteAiErrorMessage(cause));
+    }).finally(() => finishOperation(token));
+    // Mount scope only; changing input must not start another estimate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * 只读取材料，不自动估算：图片由多模态模型视觉转写，Word/PDF/Excel 由解析器抽取文字。
+   * 单份失败不影响其他材料；用户补充说明后再点一次估算。
+   */
+  async function readEntries(entries: Array<{ id: string; name: string; file: File }>, base: Material[], token: number): Promise<Material[] | null> {
     let list = base;
     setPhase("reading");
-    for (const entry of entries) {
-      try {
-        const dataBase64 = await readFile(entry.file);
-        if (token !== operation.current) return;
-        const result = await utils.client.quote.recognizeRequirement.mutate({ fileName: entry.name, dataBase64 }, { signal: controller.current?.signal });
-        if (token !== operation.current) return;
-        list = list.map(material => material.id === entry.id
-          ? { ...material, status: "ready" as const, text: result.text, requiresReview: result.requiresReview, truncated: result.truncated, file: undefined, error: undefined }
-          : material);
-      } catch (cause) {
-        if (token !== operation.current) return;
-        list = list.map(material => material.id === entry.id
-          ? { ...material, status: "error" as const, error: quoteAiErrorMessage(cause), file: entry.file }
-          : material);
+    setProgress({ done: 0, total: entries.length });
+    try {
+      for (const [index, entry] of entries.entries()) {
+        try {
+          const dataBase64 = await readFile(entry.file);
+          if (token !== operation.current) return null;
+          const oldTask = await utils.client.quote.aiTasks.latest.query({ scope: recognitionScope(entry.id) }, { signal: controller.current?.signal });
+          const task = oldTask && ["queued", "running", "succeeded"].includes(oldTask.status) ? oldTask : await utils.client.quote.aiTasks.start.mutate({ kind: "recognize", scope: recognitionScope(entry.id), requestId: createBusinessId(), input: { fileName: entry.name, dataBase64 } }, { signal: controller.current?.signal });
+          const result = await readRecognitionTask(task, controller.current!.signal);
+          if (token !== operation.current) return null;
+          list = list.map(material => material.id === entry.id
+            ? { ...material, status: "ready" as const, text: result.text, requiresReview: result.requiresReview, truncated: result.truncated, file: undefined, error: undefined }
+            : material);
+        } catch (cause) {
+          if (token !== operation.current) return null;
+          list = list.map(material => material.id === entry.id
+            ? { ...material, status: "error" as const, error: quoteAiErrorMessage(cause), file: entry.file }
+            : material);
+        }
+        setMaterials(list);
+        setProgress({ done: index + 1, total: entries.length });
       }
-      setMaterials(list);
+    } finally {
+      setProgress(null);
     }
     const readyMaterials = list.filter(material => material.status === "ready");
     if (readyMaterials.length === 0) {
@@ -227,10 +308,56 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
     if (list.some(material => material.status === "error")) {
       // 有材料没读成功时不估算，避免用“缺一份”的材料给出看似完整的结论。
       setError("有材料读取失败，材料已全部保留；请点击「重新读取并估算」或移除失败材料后再评估。");
-      return;
+      return null;
     }
-    await generate(requirementRef.current, readyMaterials, token);
+    setNotice(completedRef.current
+      ? "材料已更新，当前报价明细未包含新材料；请点「重新估算并更新明细」用全部材料重算。"
+      : `材料已读取（共 ${readyMaterials.length} 份），可继续补充说明，准备好后点「估算工作量与报价」。`);
+    return list;
   }
+
+  function recognitionScope(id: string) { return `${window.location.hash.split("?")[0]}:recognize:${id}`.slice(0, 240); }
+  async function readRecognitionTask(initial: Awaited<ReturnType<typeof utils.client.quote.aiTasks.get.query>>, signal: AbortSignal) {
+    let task = initial;
+    let failures = 0;
+    recognitionTask.current = task.requestId;
+    while (!signal.aborted) {
+      if (task.status === "succeeded") return task.result as { text: string; requiresReview: boolean; truncated: boolean };
+      if (["failed", "cancelled"].includes(task.status)) throw new Error(task.error || "读取未完成，请重新上传");
+      await new Promise<void>(resolve => setTimeout(resolve, 1500));
+      signal.throwIfAborted();
+      try { task = await utils.client.quote.aiTasks.get.query({ requestId: task.requestId }, { signal }); failures = 0; }
+      catch (cause) {
+        signal.throwIfAborted();
+        const code = (cause as { data?: { code?: string } }).data?.code;
+        if (++failures > 8 || (code && !["INTERNAL_SERVER_ERROR", "SERVICE_UNAVAILABLE", "TIMEOUT"].includes(code))) throw cause;
+        setNotice("材料仍在后台读取，正在恢复连接；可以离开或刷新后继续查看。");
+      }
+    }
+    throw new DOMException("Stopped viewing", "AbortError");
+  }
+  useEffect(() => {
+    if (recoverableJob) return;
+    const pending = initialDraft?.materials.filter(material => material.status === "error") ?? [];
+    if (!pending.length) return;
+    const token = beginOperation();
+    setPhase("reading");
+    void (async () => {
+      for (const material of pending) {
+        const task = await utils.client.quote.aiTasks.latest.query({ scope: recognitionScope(material.id) }, { signal: controller.current?.signal });
+        if (!task || token !== operation.current) continue;
+        try {
+          const result = await readRecognitionTask(task, controller.current!.signal);
+          if (token !== operation.current) return;
+          setMaterials(current => current.map(entry => entry.id === material.id ? { ...entry, ...result, status: "ready", error: undefined } : entry));
+        } catch (cause) {
+          if (token === operation.current) setError(quoteAiErrorMessage(cause));
+        }
+      }
+    })().catch(cause => { if (token === operation.current) setError(quoteAiErrorMessage(cause)); }).finally(() => finishOperation(token));
+    // Resume the saved per-material tasks once, without needing the original binary again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function uploadFiles(files: File[]) {
     if (disabled) return;
@@ -241,10 +368,10 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
       return;
     }
     if (running.current) {
-      // 估算/识别进行中追加的材料不丢弃：排队到本轮结束后自动并入，再完整评估一次。
+      // 读取或估算进行中追加的材料不丢弃：排队到本轮结束后自动读取，随后可重新估算。
       queuedFiles.current = [...queuedFiles.current, ...files];
       setQueuedCount(queuedFiles.current.length);
-      setNotice(`已收到 ${queuedFiles.current.length} 份新材料，本轮完成后会自动加入，并用全部材料重新评估。`);
+      setNotice(`已收到 ${queuedFiles.current.length} 份新材料，本轮读取结束后自动处理，无需重新上传。`);
       return;
     }
     setNotice("");
@@ -252,7 +379,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
     let skipped = "";
     for (const file of files) {
       const name = fileNameFor(file);
-      if (!SUPPORTED_FILE.test(name)) { skipped = "有文件类型不支持，请上传 Word、PDF、Markdown、图片、Excel 或文本文件。"; continue; }
+      if (!SUPPORTED_FILE.test(name)) { skipped = "有文件类型不支持，请上传 Word、PPT、PDF、Markdown、图片、Excel 或文本文件。"; continue; }
       if (file.size > MAX_FILE_BYTES) { skipped = `「${name}」超过 6 MB，已跳过；请压缩后上传，或把需求分段粘贴。`; continue; }
       accepted.push({ id: `material-${createBusinessId()}`, name, file });
     }
@@ -269,7 +396,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
       ...accepted.map(entry => ({ id: entry.id, name: entry.name, text: "", requiresReview: false, truncated: false, status: "reading" as const, file: entry.file })),
     ];
     try {
-      await recognizeAndEstimate(accepted, base, token);
+      await readEntries(accepted, base, token);
     } catch (cause) {
       if (token === operation.current) setError(quoteAiErrorMessage(cause));
     } finally {
@@ -292,23 +419,27 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
     return () => document.removeEventListener("paste", onPaste);
   }, []);
 
-  async function estimateText() {    if (disabled || running.current) return;
+  async function estimateText() {
+    if (disabled || running.current) return;
     if (hasRecognitionError) {
-      await retryFailed();
+      await retryFailed(true);
       return;
     }
     const token = beginOperation();
     setError("");
     try {
-      await generate(requirementRef.current, materialsRef.current, token);
+      await generate(requirementRef.current, materialsRef.current, token, estimateJobRef.current);
     } catch (cause) {
-      if (token === operation.current) setError(quoteAiErrorMessage(cause));
+      if (token === operation.current) {
+        if ((cause as { terminalJob?: boolean }).terminalJob) { estimateJobRef.current = undefined; setEstimateJob(undefined); writeEstimateJobRef(jobKey); }
+        setError(quoteAiErrorMessage(cause));
+      }
     } finally {
       finishOperation(token);
     }
   }
 
-  async function retryFailed() {
+  async function retryFailed(estimateAfter = false) {
     if (disabled || running.current) return;
     if (materials.some(material => material.status === "error" && !material.file)) {
       setError("部分材料尚未读取完成，刷新后原文件无法恢复。请移除标记失败的附件，再重新上传；已读取的材料仍然保留。");
@@ -322,7 +453,11 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
     const base = materials.map(material => material.status === "error" ? { ...material, status: "reading" as const, error: undefined } : material);
     setMaterials(base);
     try {
-      await recognizeAndEstimate(entries, base, token);
+      const list = await readEntries(entries, base, token);
+      if (list && estimateAfter) {
+        const readyMaterials = list.filter(material => material.status === "ready");
+        if (readyMaterials.length > 0) await generate(requirementRef.current, readyMaterials, token);
+      }
     } catch (cause) {
       if (token === operation.current) setError(quoteAiErrorMessage(cause));
     } finally {
@@ -363,8 +498,8 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
         aria-label="上传需求材料"
         className="sr-only"
         multiple
-        accept=".pdf,.docx,.md,.txt,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv"
-        disabled={disabled || busy}
+        accept=".pdf,.docx,.pptx,.md,.txt,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv"
+        disabled={disabled}
         onChange={event => {
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
@@ -372,18 +507,16 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
         }}
       />
       {!expanded && hasItems ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", replacesEstimate ? "bg-zinc-100 text-zinc-600 ring-1 ring-zinc-200" : "bg-zinc-100 text-zinc-600")}>
-              {replacesEstimate ? <Check className="size-4" /> : <FileText className="size-4" />}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", replacesEstimate ? "bg-zinc-100 text-zinc-600 ring-1 ring-zinc-200" : "bg-zinc-100 text-zinc-600")}>
+              {replacesEstimate ? <Check className="size-3.5" /> : <FileText className="size-3.5" />}
             </span>
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-zinc-800">
                 {replacesEstimate ? materialTitle || "客户需求已整理" : "还可以让 AI 帮你估算"}
               </p>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                {replacesEstimate ? `估算已放入下方明细；已保留 ${ready} 份材料，可随时继续补充。` : "上传文档或粘贴对话，自动拆出工作量；多份材料会一起评估。"}
-              </p>
+              {!replacesEstimate && <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">补充材料后可重新估算</p>}
             </div>
           </div>
           <Button variant="ghost" size="sm" onClick={() => setExpanded(true)} disabled={disabled}>
@@ -397,7 +530,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
             <div className="min-w-0 flex-1">
               <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-zinc-500">AI · REQUIREMENT ANALYSIS</p>
               <h2 className="mt-1 text-base font-semibold tracking-tight text-zinc-900">把客户需求交给 AI</h2>
-              <p className="mt-1.5 max-w-2xl text-sm leading-6 text-zinc-500">上传文档、图片或粘贴对话。材料会累积，每次估算都会完整读取全部材料，随时可以继续补充。</p>
+              <p className="mt-1.5 max-w-2xl text-sm leading-6 text-zinc-500">上传文档、图片或对话，AI 只提取需求、不自动估算；准备好后点一次估算，全部材料一起参与。</p>
             </div>
             {hasItems && <Button size="icon-sm" variant="ghost" aria-label="收起需求输入" disabled={busy} onClick={() => setExpanded(false)}><X className="size-4" /></Button>}
           </div>
@@ -418,10 +551,10 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
                     <span className="max-w-[13rem] truncate">{material.name}</span>
                     {material.status === "reading" && <span className="shrink-0 text-[10px] text-zinc-500">读取中</span>}
                     {material.status === "error" && <span className="shrink-0 text-[10px] text-red-700">读取失败</span>}
-                    <button type="button" aria-label={`移除需求附件 ${material.name}`} disabled={disabled || busy} className="shrink-0 rounded text-zinc-500 hover:text-zinc-800 disabled:opacity-40" onClick={() => removeMaterial(material.id)}><X className="size-3.5" /></button>
+                    <button type="button" aria-label={`移除需求附件 ${material.name}`} disabled={disabled || phase === "reading"} className="shrink-0 rounded text-zinc-500 hover:text-zinc-800 disabled:opacity-40" onClick={() => removeMaterial(material.id)}><X className="size-3.5" /></button>
                   </span>
                 ))}
-                {ready > 0 && <span className="px-1 text-[11px] text-zinc-400">共 {ready} 份材料参与本次评估</span>}
+                {ready > 0 && <span className="px-1 text-[11px] text-zinc-400">共 {ready} 份材料已读取</span>}
               </div>
             )}
             <label htmlFor={inputId} className="sr-only">客户需求或补充说明</label>
@@ -429,7 +562,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
               id={inputId}
               value={requirement}
               maxLength={MAX_REQUIREMENT_LENGTH}
-              disabled={disabled || busy}
+              disabled={disabled}
               onChange={event => { setRequirement(event.target.value); setError(""); }}
               onPaste={event => {
                 const images = imageFilesFromClipboard(event.clipboardData);
@@ -441,8 +574,8 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
             />
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 px-3 py-3">
               <div className="flex flex-wrap items-center gap-1">
-                <Button variant="ghost" size="sm" className="text-zinc-600" disabled={disabled || busy} onClick={() => fileInput.current?.click()}><Paperclip className="size-4" />上传文档或图片</Button>
-                <Button variant="ghost" size="sm" className="text-zinc-500" disabled={disabled || busy || requirementText(requirement, materials).trim().length > 0} title={requirementText(requirement, materials).trim().length > 0 ? "已有需求内容，清空后可使用示例" : undefined} onClick={() => { setRequirement("客户需要一个内部知识库问答系统，导入现有 Word/PDF 文档，支持引用来源和权限控制，接入企业微信，部署在客户服务器上，并给业务团队做一次操作培训。"); setError(""); }}>填入示例</Button>
+                <Button variant="ghost" size="sm" className="text-zinc-600" disabled={disabled} onClick={() => fileInput.current?.click()}><Paperclip className="size-4" />上传文档或图片</Button>
+                <Button variant="ghost" size="sm" className="text-zinc-500" disabled={disabled || requirementText(requirement, materials).trim().length > 0} title={requirementText(requirement, materials).trim().length > 0 ? "已有需求内容，清空后可使用示例" : undefined} onClick={() => { setRequirement("客户需要一个内部知识库问答系统，导入现有 Word/PDF 文档，支持引用来源和权限控制，接入企业微信，部署在客户服务器上，并给业务团队做一次操作培训。"); setError(""); }}>填入示例</Button>
               </div>
               <Button className="h-10 rounded-lg px-4 disabled:bg-zinc-100 disabled:text-zinc-500 disabled:opacity-100" disabled={disabled || busy || (!hasRecognitionError && ready === 0 && !requirementText(requirement, materials).trim())} onClick={() => void estimateText()}>
                 {busy ? <Loader2 className="size-4 animate-spin" /> : completed ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />}
@@ -451,20 +584,41 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
               </Button>
             </div>
           </div>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs leading-5 text-zinc-500">
-            <span>Word / PDF / Markdown / 图片，单个不超过 6 MB；可一次多选，随时追加 · Ctrl+V 粘贴截图<span className="hidden sm:inline"> · Ctrl/⌘ + Enter 快速估算</span></span>
-            {priceBookVersion != null && <span>公司价目表 v{priceBookVersion}</span>}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] leading-5 text-zinc-500">
+            <span>支持 Word、PPT、PDF、Excel、Markdown、图片 · 单份 ≤ 6 MB · 可多选、随时追加</span>
+            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1">截图<kbd className="rounded border border-zinc-200 bg-white px-1 py-px text-[10px] leading-4 text-zinc-600">Ctrl+V</kbd>粘贴</span>
+              <span aria-hidden className="text-zinc-300">·</span>
+              <span className="inline-flex items-center gap-1"><kbd className="rounded border border-zinc-200 bg-white px-1 py-px text-[10px] leading-4 text-zinc-600">Ctrl/⌘ + Enter</kbd>快速估算</span>
+            </span>
           </div>
-          {!hasItems && (
-            <div className="mt-5 grid gap-4 border-t border-zinc-100 pt-5 sm:grid-cols-3">
+          {(busy || notice || queuedCount > 0) && (
+            <div role="status" aria-live="polite" className="mt-3 rounded-lg border border-zinc-200/70 bg-zinc-50 px-3.5 py-2.5">
+              <div className="flex flex-wrap items-start gap-x-2.5 gap-y-2">
+                <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+                  {busy ? <Loader2 className="size-4 animate-spin text-red-500" /> : <Info className="size-4 text-zinc-400" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <p className={cn("text-sm leading-5", busy ? "font-medium text-zinc-800" : "text-zinc-700")}>{statusTitle}</p>
+                    {busy && elapsed >= 3 && <span aria-hidden className="hidden shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] tabular-nums text-zinc-500 ring-1 ring-zinc-200/80 sm:inline-flex">已等待 {elapsed} 秒</span>}
+                  </div>
+                  {statusDetail && <p className="mt-1 text-xs leading-5 text-zinc-500">{statusDetail}</p>}
+                </div>
+                {busy && <Button variant="ghost" size="sm" className="ml-auto shrink-0 text-zinc-600" onClick={cancelOperation}>{phase === "reading" ? "取消本次读取" : "取消本次估算"}</Button>}
+              </div>
+            </div>
+          )}
+          {!hasItems && materials.length === 0 && !busy && (
+            <div className="mt-4 grid gap-3 border-t border-zinc-100 pt-4 sm:grid-cols-3 sm:gap-4">
               {([
-                [ClipboardList, "拆解交付任务", "把文档或对话拆成可验收的工作项"],
-                [Timer, "估算人天", "按功能范围给出初步投入，随时可改"],
-                [ReceiptText, "按价目表计价", "按角色单价与税率算出报价"],
+                [ClipboardList, "拆解交付任务", "拆成可验收的工作项"],
+                [Timer, "估算人天", "按功能范围给出初步投入"],
+                [ReceiptText, "按价目表计价", "按角色单价与税率算报价"],
               ] as const).map(([Icon, title, description]) => (
-                <div key={title} className="flex items-start gap-3">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-zinc-50 text-zinc-500"><Icon className="size-4" /></span>
-                  <div className="min-w-0"><p className="text-xs font-medium text-zinc-800">{title}</p><p className="mt-0.5 text-xs leading-5 text-zinc-500">{description}</p></div>
+                <div key={title} className="flex items-start gap-2.5">
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-zinc-50 text-zinc-500 ring-1 ring-zinc-100"><Icon className="size-3.5" /></span>
+                  <div className="min-w-0"><p className="text-xs font-medium leading-5 text-zinc-800">{title}</p><p className="mt-0.5 text-[11px] leading-5 text-zinc-500">{description}</p></div>
                 </div>
               ))}
             </div>
@@ -480,7 +634,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
                       aria-label={ready === 1 ? "需求材料原文" : `需求材料原文 ${index + 1}`}
                       className="max-h-60 min-h-32 w-full rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs leading-6 text-zinc-600"
                       value={material.text}
-                      disabled={disabled || busy}
+                      disabled={disabled || phase === "reading"}
                       onChange={event => updateMaterialText(material.id, event.target.value)}
                     />
                   </div>
@@ -488,19 +642,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookVersion, priceBook
               </div>
             </details>
           )}
-          {(notice || queuedCount > 0) && (
-            <p role="status" className="mt-4 rounded-lg bg-zinc-50 px-3 py-2.5 text-sm leading-6 text-zinc-700">
-              {notice || `已收到 ${queuedCount} 份新材料，本轮完成后会自动加入，并用全部材料重新评估。`}
-            </p>
-          )}
-          {busy && (
-            <div role="status" aria-live="polite" className="mt-4 flex flex-wrap items-center gap-2.5 text-sm text-zinc-600">
-              <Loader2 className="size-4 animate-spin text-red-500" />
-              <span className="flex-1">{phase === "reading" ? "正在读取材料，完成后会用全部材料一起估算，无需额外操作。" : "正在完整拆分交付任务、估算投入，并匹配公司单价…"}</span>
-              <Button variant="ghost" size="sm" onClick={cancelOperation}>取消本次估算</Button>
-            </div>
-          )}
-          {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2.5 text-sm leading-6 text-red-700">{error}</p>}
+          {error && <p role="alert" className="mt-3 rounded-lg border border-red-200/70 bg-red-50 px-3.5 py-2.5 text-sm leading-6 text-red-700">{error}</p>}
           {replacesEstimate && <p className="mt-3 text-xs leading-5 text-zinc-500">重新估算会更新上一次 AI 明细，包括你对这些明细的修改；手动添加的服务会保留。更新后可一步撤销。</p>}
         </div>
       )}

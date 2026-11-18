@@ -13,7 +13,6 @@ export type QuoteTemplateId = "agent-software" | "ai-compute" | "training-onsite
 
 export type QuoteTemplate = {
   id: QuoteTemplateId;
-  emoji: string;
   title: string;
   /** 卡片副标题：与模板预置明细一一对应，不改写用户给定的口径。 */
   description: string;
@@ -40,7 +39,6 @@ type TemplateRow =
 export const QUOTE_TEMPLATES: QuoteTemplate[] = [
   {
     id: "agent-software",
-    emoji: "🤖",
     title: "智能体软件开发示例",
     description: "意图路由、RAG 知识库、MCP 工具接入与自研 License，预估毛利 56%",
     footnote: "软件 13% / 服务 6% 混合税目",
@@ -56,7 +54,6 @@ export const QUOTE_TEMPLATES: QuoteTemplate[] = [
   },
   {
     id: "ai-compute",
-    emoji: "🖥️",
     title: "软硬一体算力中心示例",
     description: "8 卡昇腾/GPU 服务器代采、推理调优与 Token 年包，混合税率示例",
     footnote: "硬件 13% / 服务 6% 混合税率",
@@ -72,7 +69,6 @@ export const QUOTE_TEMPLATES: QuoteTemplate[] = [
   },
   {
     id: "training-onsite",
-    emoji: "🎓",
     title: "企业实训与驻场外包示例",
     description: "3 天定制内训课包、2 人月 FDE 驻场与异地差旅包干",
     footnote: "服务 6% 税目，含差旅包干",

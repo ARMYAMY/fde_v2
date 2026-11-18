@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { History, Loader2 } from "lucide-react";
+import { ChevronRight, History, Loader2 } from "lucide-react";
 import { PriceBookRulesSchema, type PriceBookRules } from "@contracts/quote";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { PriceBookEditor } from "@/components/quote/PriceBookEditor";
+import { PriceBookHistoryDialog } from "@/components/quote/PriceBookHistoryDialog";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
 import { QuotePriceBookArtwork } from "@/components/quote/QuotePriceBookArtwork";
 import { formatDateTime, displayPriceBookName } from "@/lib/quote";
@@ -17,14 +18,19 @@ export default function QuotePriceBook() {
   const catalogs = trpc.quote.catalogs.list.useQuery(undefined, { retry: false });
   const [selectedBookId, setSelectedBookId] = useState<number | null>(null);
   const [draft, setDraft] = useState<PriceBookRules | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const editorRef = useRef<HTMLDivElement>(null);
+  const bannerRef = useRef<HTMLDivElement>(null);
 
   const activeBook = catalogs.data?.find(book => book.status === "active");
   const selectedBook = useMemo(
     () => catalogs.data?.find(book => book.id === selectedBookId) ?? activeBook,
     [activeBook, catalogs.data, selectedBookId]
   );
+  const viewingHistory = Boolean(selectedBook && activeBook && selectedBook.id !== activeBook.id);
+  const latestHistorical = catalogs.data?.find(book => book.id !== activeBook?.id);
   const rules = draft ?? (activeBook?.rulesJson ? PriceBookRulesSchema.parse(activeBook.rulesJson) : null);
 
   const saveBook = trpc.quote.catalogs.save.useMutation();
@@ -36,6 +42,23 @@ export default function QuotePriceBook() {
     if (!book) return;
     setSelectedBookId(id);
     setDraft(PriceBookRulesSchema.parse(book.rulesJson));
+    setError("");
+    setNotice("");
+  }
+
+  function loadHistoryIntoEditor(id: number) {
+    selectBook(id);
+    setHistoryOpen(false);
+    // 滚到版本提示条而不是编辑器顶部，避免提示被顶栏/滚动一起带出视口。
+    window.requestAnimationFrame(() => {
+      const target = bannerRef.current ?? editorRef.current;
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  function backToActive() {
+    setSelectedBookId(null);
+    setDraft(null);
     setError("");
     setNotice("");
   }
@@ -93,27 +116,49 @@ export default function QuotePriceBook() {
       ) : (
         <>
           {!isAdmin && <p className="rounded-xl border border-zinc-200 bg-white px-4 py-3 text-xs leading-5 text-zinc-500">当前为只读视图。需要调整费率或红线，请联系管理员。</p>}
-          <PriceBookEditor key={selectedBook?.id ?? "active"} value={rules} onChange={value => { setDraft(value); setNotice(""); }} disabled={saving} onSave={save} canEdit={isAdmin} />
+          {viewingHistory && selectedBook && (
+            <div ref={bannerRef} className="flex scroll-mt-16 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs leading-5 text-amber-900">
+              <History className="size-3.5 text-amber-600" aria-hidden />
+              <span className="font-medium">正在查看 v{selectedBook.version} 历史版本</span>
+              <span className="text-amber-700">{selectedBook.activatedAt ? `${formatDateTime(selectedBook.activatedAt)} 启用` : "未记录启用时间"} · 当前生效 v{activeBook?.version}</span>
+              <span className="w-full text-amber-700 sm:w-auto">基于此版本编辑并保存会生成新版本，历史报价仍按原版本计价。</span>
+              <button type="button" onClick={backToActive} className="font-medium underline underline-offset-2 hover:text-amber-950 sm:ml-auto">回到生效版本</button>
+            </div>
+          )}
+          <div ref={editorRef}>
+            <PriceBookEditor key={selectedBook?.id ?? "active"} value={rules} onChange={value => { setDraft(value); setNotice(""); }} disabled={saving} onSave={save} canEdit={isAdmin} />
+          </div>
           {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">{error}</p>}
           {notice && <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-800">{notice}</p>}
 
-          <details className="rounded-xl border border-zinc-200 bg-white">
-            <summary className="flex cursor-pointer items-center gap-2 px-5 py-4 text-sm text-zinc-600"><History className="size-4 text-zinc-500" />历史版本<span className="ml-1 text-xs text-zinc-500">共 {(catalogs.data ?? []).length} 份</span></summary>
-            <div className="divide-y divide-zinc-100 border-t border-zinc-100">
-              {(catalogs.data ?? []).map(book => (
-                <button key={book.id} type="button" onClick={() => selectBook(book.id)} className={`flex w-full flex-wrap items-center justify-between gap-2 px-5 py-3 text-left text-sm hover:bg-zinc-50 ${selectedBook?.id === book.id ? "bg-zinc-50" : ""}`}>
-                  <span className="font-medium text-zinc-800">{displayPriceBookName(book.name)}</span>
-                  <span className="flex items-center gap-3 text-xs text-zinc-500">
-                    <span>v{book.version}</span>
-                    <span className={book.status === "active" ? "rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700" : "rounded-full bg-zinc-100 px-2 py-0.5"}>{book.status === "active" ? "生效中" : "历史版本"}</span>
-                    <span>{book.activatedAt ? formatDateTime(book.activatedAt) : "-"}</span>
-                    <span>{((book.rulesJson as PriceBookRules).laborRoles ?? []).length} 个角色</span>
-                    <span>{((book.rulesJson as PriceBookRules).catalogItems ?? []).length} 条标准价目</span>
-                  </span>
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3">
+            <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-red-50 text-red-600"><History className="size-4" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-zinc-900">
+                历史版本
+                <span className="ml-1.5 text-xs font-normal text-zinc-500">共 {(catalogs.data ?? []).length} 份</span>
+              </p>
+              <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">
+                {latestHistorical
+                  ? `上一版 v${latestHistorical.version} · ${latestHistorical.activatedAt ? formatDateTime(latestHistorical.activatedAt) : "启用时间未记录"}；可查看每版费率与红线`
+                  : "除当前生效版本外暂无历史版本"}
+              </p>
             </div>
-          </details>
+            <Button variant="outline" size="sm" className="h-8 shrink-0 rounded-lg px-3 text-xs" onClick={() => setHistoryOpen(true)}>
+              查看历史版本<ChevronRight className="size-3.5" />
+            </Button>
+          </div>
+
+          {catalogs.data && catalogs.data.length > 0 && (
+            <PriceBookHistoryDialog
+              books={catalogs.data}
+              activeBookId={activeBook?.id ?? null}
+              canLoad={isAdmin}
+              open={historyOpen}
+              onOpenChange={setHistoryOpen}
+              onLoadIntoEditor={loadHistoryIntoEditor}
+            />
+          )}
         </>
       )}
     </div>

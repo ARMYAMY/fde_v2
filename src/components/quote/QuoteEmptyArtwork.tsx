@@ -41,7 +41,7 @@ export function QuoteEmptyArtwork({ className }: { className?: string }) {
 
       {/* 左侧：客户需求卡片 */}
       <g>
-        <text x="330" y="96" fill="#A1A1AA" fontSize="11" fontWeight="500">客户需求</text>
+        <text x="330" y="96" fill="#A1A1AA" fontSize="14" fontWeight="500">客户需求</text>
         <path d="M372 198 L386 214 L400 198" fill="#FFFFFF" stroke="#E4E4E7" strokeWidth="1.5" strokeLinejoin="round" />
         <rect x="330" y="106" width="120" height="92" rx="14" fill="#FFFFFF" stroke="#E4E4E7" />
         <circle cx="352" cy="126" r="5" fill="#FEF2F2" stroke="#FCA5A5" />
@@ -57,7 +57,7 @@ export function QuoteEmptyArtwork({ className }: { className?: string }) {
       <path d="M492 126 L494.4 132.6 L501 135 L494.4 137.4 L492 144 L489.6 137.4 L483 135 L489.6 132.6 Z" fill="#DC2626" opacity="0.82" />
 
       {/* 主报价单：抬头、明细行、合计条与印章 */}
-      <text x="520" y="48" fill="#A1A1AA" fontSize="11" fontWeight="500">报价单</text>
+      <text x="520" y="48" fill="#A1A1AA" fontSize="14" fontWeight="500">报价单</text>
       <g transform="rotate(-3 645 150)" filter="url(#quote-empty-shadow)">
         <rect x="520" y="58" width="250" height="180" rx="16" fill="#FFFFFF" stroke="#D4D4D8" />
         <rect x="546" y="80" width="64" height="8" rx="4" fill="#DC2626" opacity="0.85" />
@@ -85,15 +85,15 @@ export function QuoteEmptyArtwork({ className }: { className?: string }) {
         <path d="M790 140 C 816 118 820 96 838 95" stroke="#E4E4E7" strokeDasharray="3 5" strokeLinecap="round" />
         <rect x="838" y="82" width="104" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
         <circle cx="852" cy="95" r="3" fill="#DC2626" opacity="0.7" />
-        <text x="862" y="99" fill="#71717A" fontSize="10" fontWeight="500">人天</text>
+        <text x="862" y="99" fill="#71717A" fontSize="13" fontWeight="500">人天</text>
 
         <rect x="862" y="120" width="92" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
         <circle cx="876" cy="133" r="3" fill="#F87171" opacity="0.8" />
-        <text x="886" y="137" fill="#71717A" fontSize="10" fontWeight="500">税率</text>
+        <text x="886" y="137" fill="#71717A" fontSize="13" fontWeight="500">税率</text>
 
         <rect x="838" y="158" width="112" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
         <circle cx="852" cy="171" r="3" fill="#DC2626" opacity="0.7" />
-        <text x="862" y="175" fill="#71717A" fontSize="10" fontWeight="500">毛利</text>
+        <text x="862" y="175" fill="#71717A" fontSize="13" fontWeight="500">毛利</text>
       </g>
 
       {/* 点缀：星芒与漂浮点 */}

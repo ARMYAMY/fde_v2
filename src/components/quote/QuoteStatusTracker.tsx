@@ -1,12 +1,15 @@
-import { useState } from "react";
-import { AlertCircle, ArrowRight, CalendarClock, Check, ChevronDown, Clock, Loader2, Mail, PartyPopper, TrendingDown, X } from "lucide-react";
-import { QUOTE_STATUS_TRANSITIONS, type QuoteStatus } from "@contracts/quote";
+import { useRef, useState } from "react";
+import { AlertCircle, ArrowRight, CalendarClock, Check, ChevronDown, Clock, Loader2, Mail, PartyPopper, TrendingDown, History } from "lucide-react";
+import { QUOTE_STATUS_LABELS, QUOTE_STATUS_TRANSITIONS, type QuoteStatus } from "@contracts/quote";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogTrigger } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/components/quote/QuoteDialog";
 import { formatDateTime } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 
-type StatusEvent = { id: number; createdAt: string | Date | null; actorName?: string | null; actorUsername?: string | null; note?: string | null };
+type StatusEvent = { id: number; createdAt: string | Date | null; actorName?: string | null; actorUsername?: string | null; note?: string | null; summary?: string | null; from?: QuoteStatus };
 
 export type QuoteApprovalGate = {
   requiresApproval: boolean;
@@ -20,6 +23,7 @@ export type QuoteApprovalGate = {
 
 type Props = {
   quoteId: number;
+  currentRevisionNo?: number;
   status: QuoteStatus;
   approvalGate: QuoteApprovalGate | null;
   isAdmin: boolean;
@@ -29,20 +33,30 @@ type Props = {
   updatedAt: string | Date | null;
   lastEventAt?: string | Date | null;
   events: StatusEvent[];
+  onPrepareChange?: () => void;
   onChange: (input: { status: QuoteStatus; note?: string }) => void;
 };
 
 const MAIN_FLOW: QuoteStatus[] = ["draft", "sent", "accepted", "archived"];
-const STAGE_LABEL: Record<QuoteStatus, string> = { draft: "草稿", sent: "已发客户", accepted: "已成交", rejected: "未成交", expired: "已过期", archived: "已归档", pending_approval: "待审批" };
+const STAGE_LABEL = QUOTE_STATUS_LABELS;
+const ACTION_LABEL: Record<QuoteStatus, string> = {
+  draft: "退回草稿",
+  pending_approval: "提交审批",
+  sent: "标记已发送",
+  accepted: "标记已成交",
+  rejected: "标记已拒绝",
+  expired: "标记已过期",
+  archived: "归档报价",
+};
 const STAGE_ICON: Record<QuoteStatus, typeof Mail> = { draft: Clock, sent: Mail, accepted: PartyPopper, archived: Check, rejected: TrendingDown, expired: CalendarClock, pending_approval: Clock };
 const NEXT_HINT: Partial<Record<QuoteStatus, string>> = {
   pending_approval: "提交后由管理员核对本修订，批准后才能发送或导出",
-  sent: "发出后点这里，客户跟进就有时间线可查",
-  accepted: "客户确认成交时点这里",
-  rejected: "客户不做了，点这里并留下原因",
-  expired: "有效期过了没下文，点这里",
-  archived: "不再需要这份报价",
-  draft: "还要改，退回草稿",
+  sent: "请确认报价已发给客户。确认后，系统会记录发送状态。",
+  accepted: "请确认客户已接受这份报价。确认后，报价将锁定修订。",
+  rejected: "记录本次报价被拒绝，可补充原因。",
+  expired: "记录这份报价已超过有效期。",
+  archived: "归档后，仍可查看报价单和进展记录。",
+  draft: "退回草稿后，可以继续跟进或提交审批。",
 };
 
 function daysSince(date: string | Date): number {
@@ -53,7 +67,7 @@ function daysSince(date: string | Date): number {
 function staleness(status: QuoteStatus, last: string | Date | null): { days: number; message: string } | null {
   if (!last || status === "accepted" || status === "archived") return null;
   const days = daysSince(last);
-  if (status === "sent" && days >= 7) return { days, message: `已发客户 ${days} 天没动静，跟一下？` };
+  if (status === "sent" && days >= 7) return { days, message: `已发送 ${days} 天没动静，跟一下？` };
   if (status === "draft" && days >= 14) return { days, message: `草稿放了 ${days} 天，还没发出去` };
   if (status === "rejected" && days >= 7) return { days, message: `丢单 ${days} 天未归档` };
   if (status === "expired" && days >= 7) return { days, message: `已过期 ${days} 天，可以归档了` };
@@ -61,10 +75,13 @@ function staleness(status: QuoteStatus, last: string | Date | null): { days: num
 }
 
 /** 主行动只展示当前可做的一步，审批只进入有风险报价的主线。 */
-export function QuoteStatusTracker({ status, approvalGate, isAdmin, canEdit, isPending, error, updatedAt, lastEventAt, events, onChange }: Props) {
+export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approvalGate, isAdmin, canEdit, isPending, error, updatedAt, lastEventAt, events, onPrepareChange, onChange }: Props) {
   const [note, setNote] = useState("");
-  const [expanded, setExpanded] = useState(false);
-  const needsApproval = Boolean(approvalGate?.requiresApproval && !approvalGate.approved);
+  const [action, setAction] = useState<{ target: QuoteStatus; revisionNo?: number } | null>(null);
+  const actionTrigger = useRef<HTMLElement | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const openingFromMenu = useRef(false);
+  const needsApproval = Boolean(approvalGate?.requiresApproval && (status === "draft" || !approvalGate.approved));
   const costUnknown = approvalGate?.costUnknown === true;
   const nexts = (QUOTE_STATUS_TRANSITIONS[status] ?? []).filter(next => {
     if (costUnknown) return next === "draft" || next === "pending_approval";
@@ -80,19 +97,32 @@ export function QuoteStatusTracker({ status, approvalGate, isAdmin, canEdit, isP
     : nexts[0];
   const alternatives = nexts.filter(next => next !== primary);
   const approvalFlow = approvalGate?.requiresApproval || status === "pending_approval";
-  const stages: QuoteStatus[] = approvalFlow ? ["draft", "pending_approval", "sent", "accepted", "archived"] : MAIN_FLOW;
+  const stages: QuoteStatus[] = approvalFlow ? ["draft", "pending_approval", "sent", "accepted", "archived"] : [...MAIN_FLOW];
+  if (status === "rejected" || status === "expired") {
+    const previous = events[0]?.from ?? "sent";
+    const branchAt = Math.max(0, stages.indexOf(previous));
+    stages.splice(branchAt + 1, stages.length, status);
+  }
   const flow = stages.map(stage => {
     const index = stages.indexOf(stage);
     const currentIndex = stages.indexOf(status);
-    const state = status === "rejected" || status === "expired" ? "branch" : currentIndex > index ? "done" : currentIndex === index ? "current" : "todo";
+    const state = currentIndex > index ? "done" : currentIndex === index ? "current" : "todo";
     return { stage, state };
   });
   const stale = staleness(status, lastEventAt ?? updatedAt);
   const Icon = STAGE_ICON[status];
-  const approving = status === "pending_approval" && primary === "sent";
-  const primaryLabel = primary === "pending_approval" ? "下一步：提交审批" : approving ? "管理员批准并发送" : primary ? `下一步：${STAGE_LABEL[primary]}` : "";
-  const primaryHint = approving ? "批准只对当前修订有效；填写的审批说明会一起保存，重新修订后需重新审批。" : primary ? NEXT_HINT[primary] : undefined;
-  const activeNote = approving ? "审批说明（可选）" : status === "sent" ? "客户怎么反馈的？比如：正在走流程、压价 5%" : status === "rejected" ? "为什么没成？比如：预算砍了、选了别家" : "备注（可选）";
+  const approving = status === "pending_approval" && action?.target === "sent";
+  const primaryLabel = status === "pending_approval" && primary === "sent"
+    ? "批准并标记已发送"
+    : primary && ACTION_LABEL[primary];
+  const actionLabel = approving ? "批准并标记已发送" : action && ACTION_LABEL[action.target];
+  const actionHint = approving
+    ? "请确认当前版本已核对且报价已发给客户。批准只对当前修订有效。"
+    : action && NEXT_HINT[action.target];
+  const noteLabel = approving ? "审批说明（可选）"
+    : action?.target === "sent" ? "发送渠道或备注（可选）"
+    : action?.target === "rejected" ? "拒绝原因（可选）"
+    : "备注（可选）";
   const riskReasons = [
     approvalGate?.reasons.includes("below_redline") ? "真实毛利已跌破红线（红线一票否决）" : "",
     approvalGate?.reasons.includes("discount") ? "折扣超过审批阈值" : "",
@@ -110,121 +140,138 @@ export function QuoteStatusTracker({ status, approvalGate, isAdmin, canEdit, isP
             ? "当前修订已获批准，可以发送或导出；重新修订后审批失效。"
             : null;
 
-  function submit(next: QuoteStatus) {
-    if (!canEdit || isPending || !nexts.includes(next)) return;
-    onChange({ status: next, note: note.trim() || undefined });
+  const versionChanged = action !== null && action.revisionNo !== currentRevisionNo;
+  const canSubmit = action !== null && !versionChanged && canEdit && !isPending && nexts.includes(action.target);
+
+  function prepare(target: QuoteStatus, trigger: HTMLElement | null) {
+    actionTrigger.current = trigger;
+    onPrepareChange?.();
+    setNote("");
+    setAction({ target, revisionNo: currentRevisionNo });
   }
 
   return (
-    <section aria-label="报价进展" className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(24,24,27,0.04)] print:hidden">
-      <div className="flex flex-col gap-4 px-5 py-4 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0">
-          <p className="flex items-center gap-2 text-sm font-medium text-zinc-900">
-            <span className="flex size-6 items-center justify-center rounded-md bg-red-50 text-red-600"><Icon className="size-3.5" /></span>
-            当前：{STAGE_LABEL[status]}
-            <span className="text-xs font-normal text-zinc-500">· 更新于 {updatedAt ? formatDateTime(updatedAt) : "—"}</span>
-          </p>
-          <ol aria-label="报价状态步骤" className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-2 text-xs">
-            {flow.map(({ stage, state }, index) => (
-              <li key={stage} className="flex items-center gap-1">
-                {index > 0 && <span aria-hidden className={cn("mx-1 h-px w-4", state === "todo" ? "bg-zinc-200" : "bg-zinc-300")} />}
-                <span className={cn(
-                  "flex items-center gap-1.5 rounded-full px-2.5 py-1",
-                  state === "current" && "bg-red-600 font-medium text-white",
-                  state === "done" && "bg-emerald-50 text-emerald-700",
-                  state === "todo" && "text-zinc-400",
-                  state === "branch" && "bg-zinc-100 text-zinc-500",
-                )}>
-                  {state === "done" ? <Check className="size-3" /> : null}
-                  {STAGE_LABEL[stage]}
-                </span>
-              </li>
-            ))}
-            {(status === "rejected" || status === "expired") && (
-              <li className="flex items-center gap-1">
-                <span aria-hidden className="mx-1 h-px w-4 bg-zinc-300" />
-                <span className={cn("flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium", status === "rejected" ? "bg-rose-50 text-rose-600" : "bg-amber-50 text-amber-700")}><TrendingDown className="size-3" />{STAGE_LABEL[status]}</span>
-              </li>
-            )}
-          </ol>
+    <section data-testid="quote-status-tracker" data-status={status} aria-label="报价进展" className="rounded-2xl border border-zinc-200 bg-white print:hidden">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><Icon className="size-3.5" aria-hidden /></span>
+          <span className="text-sm font-medium text-zinc-900">报价进展</span>
+          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700">{STAGE_LABEL[status]}</span>
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-xs text-zinc-600"><History className="size-3.5" aria-hidden />查看记录</Button>
+            </DialogTrigger>
+            <QuoteDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+              <QuoteDialogHeader
+                icon={History}
+                title="报价进展记录"
+                description={<>{currentRevisionNo != null && `当前 v${currentRevisionNo} · `}更新于 {updatedAt ? formatDateTime(updatedAt) : "—"}</>}
+              />
+              <ol aria-label="报价状态步骤" className="flex flex-wrap items-center gap-x-1 gap-y-2 text-xs">
+                {flow.map(({ stage, state }, index) => (
+                  <li key={stage} className="flex items-center gap-1" aria-current={state === "current" ? "step" : undefined}>
+                    {index > 0 && <span aria-hidden className="mx-1 h-px w-3 bg-zinc-200" />}
+                    <span className={cn(
+                      "flex items-center gap-1 rounded-full px-2 py-1",
+                      state === "current" ? "bg-red-50 font-medium text-red-700" : "text-zinc-600",
+                    )}>
+                      {state === "done" && <Check className="size-3" aria-hidden />}
+                      {STAGE_LABEL[stage]}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {!events.length ? <p className="border-t border-zinc-100 pt-4 text-sm text-zinc-500">暂无流转记录</p> : (
+                <ol aria-label="流转时间线" className="divide-y divide-zinc-100 border-t border-zinc-100">
+                  {events.map(event => (
+                    <li key={event.id} className="py-3">
+                      <p className="break-words text-sm text-zinc-800">{event.summary ?? "状态更新"}</p>
+                      <p className="mt-0.5 text-xs text-zinc-500">
+                        {event.actorName || event.actorUsername || "系统"} · {event.createdAt ? formatDateTime(event.createdAt) : "—"}
+                      </p>
+                      {event.note && <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-zinc-600">{event.note}</p>}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </QuoteDialogContent>
+          </Dialog>
         </div>
+
         {canEdit && (primary || alternatives.length > 0) && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {primary && (
-              <Button size="sm" className="h-9 rounded-lg px-4" disabled={isPending} onClick={() => submit(primary)}>
-                {isPending ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
-                {primaryLabel}
+              <Button data-status-target={primary} size="sm" className="h-8 text-xs" disabled={isPending} onClick={event => prepare(primary, event.currentTarget)}>
+                <ArrowRight className="size-3.5" aria-hidden />{primaryLabel}
               </Button>
             )}
             {alternatives.length > 0 && (
-              <Button variant="outline" size="sm" className="h-9" disabled={isPending} onClick={() => setExpanded(value => !value)} aria-expanded={expanded}>
-                其他结果<ChevronDown className={cn("size-3.5 transition-transform", expanded && "rotate-180")} />
-              </Button>
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button ref={menuTrigger} variant="outline" size="sm" className="h-8 text-xs" disabled={isPending}>
+                    其他状态<ChevronDown className="size-3.5" aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-32" onCloseAutoFocus={event => {
+                  if (openingFromMenu.current) {
+                    event.preventDefault();
+                    openingFromMenu.current = false;
+                  }
+                }}>
+                  {alternatives.map(next => (
+                    <DropdownMenuItem key={next} data-status-target={next} onSelect={() => {
+                      openingFromMenu.current = true;
+                      prepare(next, menuTrigger.current);
+                    }}>
+                      {ACTION_LABEL[next]}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         )}
       </div>
 
-      {(stale || gateHint || (canEdit && (primary || expanded))) && (
-        <div className={cn("space-y-3 border-t px-5 py-4 sm:px-6", stale || (gateHint && !approvalGate?.approved) ? "border-amber-100 bg-amber-50/50" : "border-zinc-100 bg-zinc-50/50")}>
-          {gateHint && <p role="status" className="text-xs leading-6 text-amber-900">{gateHint}</p>}
-          {stale && (
-            <p role="status" className="flex items-center gap-2 text-xs font-medium text-amber-800">
-              <AlertCircle className="size-3.5" />
-              {stale.message}
-              <span className="font-normal text-amber-700">不用现在处理也行，这里会一直提醒。</span>
-            </p>
-          )}
-          {canEdit && (primary || (expanded && alternatives.length > 0)) && (
-            <>
-              <p className="text-xs leading-5 text-zinc-500">
-                {primaryHint ?? "记录一下最新情况"}{note.trim() ? " · 备注会随进展一起保存" : ""}
-              </p>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Input aria-label={activeNote} value={note} disabled={isPending} onChange={event => setNote(event.target.value)} placeholder={activeNote} maxLength={500} className="h-9 flex-1 rounded-lg bg-white" />
-                <Button variant="outline" size="sm" className="h-9 shrink-0" disabled={isPending || !note.trim()} onClick={() => setNote("")}>
-                  <X className="size-3.5" />清空备注
-                </Button>
-              </div>
-            </>
-          )}
+      {(stale || gateHint) && (
+        <div className="space-y-1 border-t border-zinc-100 px-4 py-2 text-xs leading-5 text-zinc-600 sm:px-5">
+          {gateHint && <p role="status">{gateHint}</p>}
+          {stale && <p role="status" className="flex items-center gap-1.5"><AlertCircle className="size-3.5 shrink-0" aria-hidden />{stale.message}</p>}
         </div>
       )}
 
-      {canEdit && expanded && alternatives.length > 0 && (
-        <div className="space-y-2 border-t border-zinc-100 bg-white px-5 py-4 sm:px-6">
-          {alternatives.map(next => (
-            <button key={next} type="button" disabled={isPending} onClick={() => submit(next)} className="flex w-full items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-left transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50">
-              <span>
-                <span className="block text-sm font-medium text-zinc-800">{STAGE_LABEL[next]}</span>
-                <span className="mt-0.5 block text-xs text-zinc-500">{NEXT_HINT[next] ?? "更新报价状态"}</span>
-              </span>
-              <ArrowRight className="size-4 shrink-0 text-zinc-400" />
-            </button>
-          ))}
-        </div>
-      )}
-
-      {events.length > 0 && (
-        <details className="border-t border-zinc-100">
-          <summary className="cursor-pointer px-5 py-3 text-xs text-zinc-500 hover:text-zinc-800 sm:px-6">进展时间线 · {events.length} 条</summary>
-          <ol className="space-y-0 border-t border-zinc-100 py-2">
-            {events.map(event => (
-              <li key={event.id} className="flex gap-3 px-5 py-2 sm:px-6">
-                <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-zinc-300" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs text-zinc-600">{event.note ?? "状态更新"}
-                    <span className="ml-2 text-zinc-400">{event.actorName || event.actorUsername || "系统"}</span>
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-zinc-500">{event.createdAt ? formatDateTime(event.createdAt) : "—"}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-
-      {error && <p role="alert" className="border-t border-red-100 px-5 py-3 text-sm text-red-600 sm:px-6">{error}</p>}
+      <Dialog open={action !== null} onOpenChange={open => { if (!open && !isPending) setAction(null); }}>
+        {action && (
+          <QuoteDialogContent
+            className="sm:max-w-md"
+            showCloseButton={!isPending}
+            onEscapeKeyDown={event => { if (isPending) event.preventDefault(); }}
+            onInteractOutside={event => { if (isPending) event.preventDefault(); }}
+            onCloseAutoFocus={event => {
+              if (actionTrigger.current?.isConnected) {
+                event.preventDefault();
+                actionTrigger.current.focus();
+              }
+            }}
+          >
+            <QuoteDialogHeader icon={Icon} title={actionLabel} description={actionHint} />
+            <div className="space-y-2">
+              <label htmlFor={`quote-status-note-${quoteId}`} className="text-xs font-medium text-zinc-700">{noteLabel}</label>
+              <Textarea id={`quote-status-note-${quoteId}`} value={note} disabled={isPending} onChange={event => setNote(event.target.value)} maxLength={500} rows={3} className="min-h-20 resize-y text-sm" />
+              {(versionChanged || error) && <p role="alert" className="text-xs leading-5 text-red-700">{versionChanged ? "报价版本已更新，请关闭后重新核对再操作。" : error}</p>}
+            </div>
+            <QuoteDialogFooter>
+              <Button variant="outline" disabled={isPending} onClick={() => setAction(null)}>取消</Button>
+              <Button disabled={!canSubmit} onClick={() => {
+                if (canSubmit) onChange({ status: action.target, note: note.trim() || undefined });
+              }}>
+                {isPending && <Loader2 className="size-4 animate-spin" aria-hidden />}
+                确认更新
+              </Button>
+            </QuoteDialogFooter>
+          </QuoteDialogContent>
+        )}
+      </Dialog>
     </section>
   );
 }

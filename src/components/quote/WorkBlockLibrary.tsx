@@ -87,12 +87,25 @@ export function WorkBlockLibrary({ onAssemble, defaultRoleId }: Props) {
 
   return (
     <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm print:hidden">
-      <div className="border-b border-zinc-200 bg-zinc-50/60 p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+      <div className="relative overflow-hidden border-b border-zinc-200 bg-gradient-to-b from-zinc-50/90 to-white p-4">
+        {/* 点阵 + 淡红光晕：只做背景质感，打印隐藏 */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(#d4d4d8_1px,transparent_1px)] [background-size:14px_14px] opacity-30 [mask-image:linear-gradient(to_right,black,transparent_58%)] print:hidden"
+        />
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -left-12 -top-16 size-48 rounded-full bg-[radial-gradient(circle,rgba(220,38,38,0.10),rgba(220,38,38,0)_70%)] print:hidden"
+        />
+        <div className="relative flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0">
             <h3 className="flex items-center gap-2 text-base font-semibold tracking-tight text-zinc-900">
-              <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold leading-4 tracking-wide text-white">可选</span>
-              常用服务清单
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600 py-0.5 pl-2 pr-2.5 text-[10px] font-bold leading-4 tracking-wide text-white shadow-[0_2px_10px_rgba(220,38,38,0.25)]">
+                <span aria-hidden className="size-1 rounded-full bg-white/90" />
+                可选
+              </span>
+              <span>常用服务清单</span>
+              <span className="text-xs font-normal tabular-nums text-zinc-400">{blocks.length} 条</span>
             </h3>
             <p className="mt-1.5 max-w-[70ch] text-xs leading-5 text-zinc-500">
               参考投入按团队历史项目经验估算；加入后仍可修改，最终价格按当前角色单价计算。
@@ -126,8 +139,9 @@ export function WorkBlockLibrary({ onAssemble, defaultRoleId }: Props) {
             <div
               key={block.key}
               className={cn(
-                "rounded-xl border p-3 transition-colors motion-reduce:transition-none",
-                isChecked ? "border-red-200 bg-red-50/40" : "border-zinc-200 bg-white"
+                "relative overflow-hidden rounded-xl border p-3 transition-colors duration-150 motion-reduce:transition-none",
+                "before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-red-600 before:opacity-0 before:transition-opacity before:duration-150 motion-reduce:before:transition-none",
+                isChecked ? "border-red-200 bg-red-50/50 before:opacity-100" : "border-zinc-200 bg-white"
               )}
             >
               <div className="flex items-start gap-2.5">
@@ -178,20 +192,28 @@ export function WorkBlockLibrary({ onAssemble, defaultRoleId }: Props) {
           <tbody className="divide-y divide-zinc-100">
             {blocks.map(block => {
               const expected = pertExpected(block);
+              const isChecked = checked.has(block.key);
               return (
-                <tr key={block.key} className={cn(checked.has(block.key) && "bg-red-50/40")}>
+                <tr
+                  key={block.key}
+                  className={cn(
+                    "group/row relative transition-colors duration-150 motion-reduce:transition-none",
+                    "before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:rounded-r-full before:bg-red-600 before:opacity-0 before:transition-opacity before:duration-150 motion-reduce:before:transition-none",
+                    isChecked ? "bg-red-50/50 before:opacity-100 hover:bg-red-50/70" : "hover:bg-zinc-50/80"
+                  )}
+                >
                   <td className="px-3 py-2.5 text-center">
                     <input
                       type="checkbox"
-                      checked={checked.has(block.key)}
+                      checked={isChecked}
                       onChange={() => toggle(block.key)}
-                      className="h-4 w-4 rounded border-zinc-300 accent-red-600"
+                      className="h-4 w-4 cursor-pointer rounded border-zinc-300 accent-red-600 transition-transform duration-150 checked:scale-105 motion-reduce:transition-none"
                       aria-label={`勾选 ${block.name}`}
                     />
                   </td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-xs text-zinc-600">{CATEGORY_LABEL[block.category]}</td>
                   <td className="px-4 py-2.5">
-                    <p className="font-medium text-zinc-900">{block.name}</p>
+                    <p className={cn("font-medium transition-colors duration-150 motion-reduce:transition-none", isChecked ? "text-red-700" : "text-zinc-900")}>{block.name}</p>
                     <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{block.note}</p>
                   </td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-xs text-zinc-600">{block.pricingMode}</td>

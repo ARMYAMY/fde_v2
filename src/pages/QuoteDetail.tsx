@@ -1,7 +1,7 @@
 import { createBusinessId } from "@/lib/businessId";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { AlertTriangle, ArrowLeft, BookOpen, ChevronDown, ChevronUp, ClipboardList, Clock, Copy, FileSignature, FileSpreadsheet, History, Loader2, PencilLine, Printer } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronDown, ChevronUp, ClipboardList, Clock, Copy, Download, FileSignature, FileSpreadsheet, FileText, FileType, History, Loader2, PencilLine, Printer } from "lucide-react";
 import {
   QUOTE_STATUS_LABELS,
   builderTaxConfigFromRules,
@@ -13,35 +13,35 @@ import {
   type QuotePresentation,
   type ProjectQuoteConfig,
 } from "@contracts/quote";
-import { builderItemsToProjectConfig, type ProjectQuoteConfigLike } from "@contracts/builder";
+import { builderItemsToProjectConfig, type FdeAssistantContext, type ProjectQuoteConfigLike } from "@contracts/builder";
 import { trpc } from "@/providers/trpc";
-import { useAuth } from "@/hooks/useAuth";
+import { getToken, useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/components/quote/QuoteDialog";
+import { QuoteConfirmDialog } from "@/components/quote/QuoteConfirmDialog";
 import { QuoteConfigForm } from "@/components/quote/QuoteConfigForm";
 import { ProjectConfigForm } from "@/components/quote/ProjectConfigForm";
 import { MarginFloorGauge } from "@/components/quote/MarginFloorGauge";
 import { QuoteDiffModal } from "@/components/quote/QuoteDiffModal";
 import { QuoteStatusTracker } from "@/components/quote/QuoteStatusTracker";
 import { EstimatorPanel } from "@/components/quote/EstimatorPanel";
+import { QuoteAssistantLauncher } from "@/components/quote/QuoteAssistantLauncher";
 import { BuilderPanel } from "@/components/quote/BuilderPanel";
+import { BuilderCopilot } from "@/components/quote/BuilderCopilot";
 import { QuoteRetroPanel } from "@/components/quote/QuoteRetroPanel";
 import { clientQuoteLines, type PresentationMode } from "@contracts/quoteExport";
 import { QuoteMemoryPanel } from "@/components/quote/QuoteMemoryPanel";
 import { QuotePresentationPanel } from "@/components/quote/QuotePresentationPanel";
 import { QuoteMetaDialog } from "@/components/quote/QuoteMetaDialog";
 import { QuoteSheetDocument } from "@/components/quote/QuoteSheetDocument";
+import { QuotePurchaseOrderDocument } from "@/components/quote/QuotePurchaseOrderDocument";
 import { quoteDocumentSnapshot, printQuoteDocument } from "@/components/quote/quoteDocumentSnapshot";
 import { buildQuoteWorkbook, quoteWorkbookToArrayBuffer } from "@/components/quote/quoteExportFiles";
+import { buildQuoteDocx } from "@/components/quote/quoteDocx";
 import { formatDateTime, quoteEventLabel, quoteStatusClass } from "@/lib/quote";
 import { formatQuoteMoney } from "@/components/quote/quoteMoney";
 import { cn } from "@/lib/utils";
@@ -65,6 +65,11 @@ export default function QuoteDetail() {
 
   const [selectedRevisionNo, setSelectedRevisionNo] = useState<number | null>(null);
   const [reviseOpen, setReviseOpen] = useState(false);
+  const [reviseCloseConfirm, setReviseCloseConfirm] = useState(false);
+  const [reviseCopilot, setReviseCopilot] = useState(false);
+  // 报价参谋（详情页只读答疑）；handoff 记录从助手带进修订弹窗的一次性指令。
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantHandoff, setAssistantHandoff] = useState<string | null>(null);
   const [metaOpen, setMetaOpen] = useState(false);
   const [reviseConfig, setReviseConfig] = useState<QuoteConfig | null>(null);
   const [reviseNote, setReviseNote] = useState("");
@@ -75,6 +80,8 @@ export default function QuoteDetail() {
   const [revisionRefreshBusy, setRevisionRefreshBusy] = useState(false);
   const [revisionRefreshError, setRevisionRefreshError] = useState("");
   const [mixedValid, setMixedValid] = useState(true);
+  // 关闭确认：记录打开时的配置签名，关闭时签名变化（或有修订说明）则先确认，防止误触丢编辑。
+  const reviseBaselineSignature = useRef("");
   const [retroOpen, setRetroOpen] = useState(false);
   const reviseInFlight = useRef(false);
   const reviseRequestIds = useRef(new Map<string, string>());
@@ -116,21 +123,26 @@ export default function QuoteDetail() {
   const [diffOpen, setDiffOpen] = useState(false);
   const [paperPreview, setPaperPreview] = useState<string | null>(null);
   const [presentationMode, setPresentationMode] = useState<"value_pack" | "man_day">("value_pack");
+  const [docFormat, setDocFormat] = useState<"quotation" | "purchase_order">("quotation");
   // —— 轻状态条 + 渐进呈现：抽屉与分组展开状态（默认全收起）——
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [openGroup, setOpenGroup] = useState<"approval" | "versions" | "history" | null>(null);
+  const [openGroup, setOpenGroup] = useState<"versions" | "history" | null>(null);
   // —— 轻状态条 + 渐进呈现：抽屉与分组展开状态（默认全收起）——
 
 
   // 预览走 POST 请求体（quote.preview 已改为 mutation）：整张报价配置不再序列化进
-  // GET URL（历史最长约 22KB，经 Apache 时 414）。按内容签名触发，避免每次渲染重复请求。
+  // GET URL（历史最长约 22KB，经 Apache 时 414）。按内容签名触发 + 400ms 防抖，
+  // 避免逐键请求；保存进行中不再发预览，也不因预览未完成而锁死保存。
   const revisePreview = trpc.quote.preview.useMutation({ retry: false });
   const previewSignature = preparedReviseConfig != null && activeBook
     ? `${activeBook.id}:${stableStringify(preparedReviseConfig)}`
     : null;
   useEffect(() => {
-    if (!reviseOpen || previewSignature == null || !mixedValid) return;
-    revisePreview.mutate({ config: preparedReviseConfig!, priceBookId: activeBook?.id });
+    if (!reviseOpen || previewSignature == null || !mixedValid || reviseInFlight.current) return;
+    const timer = setTimeout(() => {
+      if (!reviseInFlight.current) revisePreview.mutate({ config: preparedReviseConfig!, priceBookId: activeBook?.id });
+    }, 400);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reviseOpen, previewSignature, mixedValid]);
 
@@ -195,6 +207,19 @@ export default function QuoteDetail() {
   const savingRevision = reviseBusy || revise.isPending;
   const latestRevisionNo = detail.data?.currentRevision?.revisionNo ?? quote?.currentRevisionNo ?? 0;
   const needsRevisionReview = Boolean(reviseBasis && (reviseConflict || reviseBasis.expectedRevisionNo !== latestRevisionNo));
+  // 保存门控单一事实源：所有禁用条件集中在此，并给出对应文案；预览不阻断保存。
+  const reviseDirty = reviseOpen && (reviseNote.trim().length > 0 || (preparedReviseConfig != null && stableStringify(preparedReviseConfig) !== reviseBaselineSignature.current));
+  const saveBlockReason = !reviseOpen ? null
+    : !preparedReviseConfig ? "明细或参数暂不完整，请补全后再保存"
+    : !activeBook ? "价目表暂不可用，请刷新后重试"
+    : !canRevise ? "报价已成交、归档或无编辑权限"
+    : !mixedValid ? "报价明细未通过校验，请修正标出的项"
+    : needsRevisionReview ? "需先处理版本冲突提示"
+    : reviseBusy || revise.isPending ? "正在保存"
+    : reviseInFlight.current ? "正在保存"
+    : revisionRefreshBusy ? "正在刷新最新报价"
+    : null;
+  const canSave = reviseOpen && saveBlockReason === null;
   const gate = revision?.approvalGate;
   const canExportRevision = Boolean(revision && canEdit && gate?.canExport && !gate.costUnknown && (!gate.requiresApproval || gate.approved));
   const exportBlockReason = !canEdit
@@ -215,6 +240,38 @@ export default function QuoteDetail() {
     ? revisionInput.mixedConfig.marginFloorPct
     : revisionRules?.projectSettings?.marginFloorPercent;
 
+  /** 详情页 报价参谋的 grounded 上下文：全部来自既有查询，助手只能引用这些数字作答。 */
+  const assistantContext = useMemo<FdeAssistantContext | undefined>(() => {
+    if (!quote || !revision) return undefined;
+    const totals = revision.breakdownJson.totals;
+    return {
+      quoteNo: quote.quoteNo,
+      title: quote.title,
+      customerName: quote.customerName,
+      status: quote.status,
+      statusLabel: QUOTE_STATUS_LABELS[quote.status as QuoteStatus] ?? quote.status,
+      totalCents: totals.totalCents,
+      subtotalCents: totals.subtotalCents,
+      taxCents: totals.taxCents,
+      discountCents: totals.discountCents,
+      manualDiscountCents: totals.manualDiscountCents,
+      marginCents: projectSummary?.marginCents ?? null,
+      marginPercent: projectSummary?.marginPercent ?? null,
+      costUnknown,
+      belowRedline: projectSummary?.belowMarginFloor ?? undefined,
+      redlineBreaches: projectSummary?.redlineBreaches ?? [],
+      softwareFloorPct: projectSummary?.softwareFloorPercent ?? marginFloorPercent,
+      hardwareFloorPct: projectSummary?.hardwareFloorPercent,
+      currentRevisionNo: revision.revisionNo,
+      latestRevisionNo,
+      revisionCount: revisions.length,
+      changeNote: revision.changeNote ?? undefined,
+      approvalRequired: gate?.requiresApproval,
+      approvalReasons: gate?.reasons,
+      exportBlockReason: exportBlockReason ?? undefined,
+    };
+  }, [quote, revision, revisions.length, projectSummary, costUnknown, marginFloorPercent, latestRevisionNo, gate, exportBlockReason]);
+
   function selectRevision(revisionNo: number | null) {
     if (exportInFlight.current || reviseInFlight.current) return;
     setSelectedRevisionNo(revisionNo);
@@ -231,9 +288,13 @@ export default function QuoteDetail() {
     setRefreshedRevisionNo(null);
     setRevisionRefreshError("");
     revise.reset();
+    revisePreview.reset();
     setMixedValid(!((revision.inputJson as QuoteConfig).mode === "project" && (revision.inputJson as ProjectQuoteConfig).mixedItems));
     lastMixedSignature.current = "";
+    reviseBaselineSignature.current = stableStringify(revision.inputJson);
     setReviseOpen(true);
+    // 打开即刷新价目表缓存：弹窗打开期间外部换价目表时，保存/预览用的书不会一直用旧 id。
+    void catalogs.refetch().catch(() => undefined);
   }
 
   function applyEstimatedPhases(phases: ProjectQuoteConfig["phases"]) {
@@ -246,7 +307,8 @@ export default function QuoteDetail() {
   }
 
   async function saveRevision() {
-    if (!preparedReviseConfig || !reviseBasis || !canRevise || !activeBook || !mixedValid || !revisePreview.data || revisePreview.isPending || needsRevisionReview || reviseInFlight.current) return;
+    // 预览失败/未完成不再阻断保存：服务端 revise 本身会重算并校验金额，文案也承诺可直接保存。
+    if (!preparedReviseConfig || !reviseBasis || !canRevise || !activeBook || !mixedValid || needsRevisionReview || reviseInFlight.current) return;
     const note = reviseNote.trim();
     const changeNote = reviseBasis.sourceRevisionNo !== reviseBasis.expectedRevisionNo
       ? `基于历史版本 v${reviseBasis.sourceRevisionNo} 修订${note ? `：${note}` : ""}`
@@ -280,6 +342,44 @@ export default function QuoteDetail() {
     } finally {
       setRevisionRefreshBusy(false);
     }
+  }
+
+  // 预览失败（含价目表被外部更换）时的一键恢复：只刷新价目表缓存并重试预览，不动已编辑内容。
+  async function refreshPriceBookForPreview() {
+    if (reviseInFlight.current || revisionRefreshBusy) return;
+    setRevisionRefreshBusy(true);
+    setRevisionRefreshError("");
+    try {
+      const result = await catalogs.refetch();
+      if (result.error) throw result.error;
+      revisePreview.reset();
+      if (previewSignature != null && mixedValid && preparedReviseConfig != null) {
+        revisePreview.mutate({ config: preparedReviseConfig, priceBookId: (catalogs.data?.find(book => book.status === "active"))?.id });
+      }
+    } catch (error) {
+      setRevisionRefreshError(`价目表刷新未完成：${operationErrorMessage(error)}`);
+    } finally {
+      setRevisionRefreshBusy(false);
+    }
+  }
+
+  // 关闭前确认：有未保存编辑（含修订说明）时先弹应用内确认框；保存/刷新进行中仍禁止关闭。
+  function requestReviseClose() {
+    if (reviseInFlight.current || revisionRefreshBusy) return;
+    if (reviseDirty) {
+      // 确认框自身提升层级（z-60），保证盖在内嵌的助手浮层之上；取消后继续编辑，助手会话不受影响。
+      setReviseCloseConfirm(true);
+      return;
+    }
+    closeReviseNow();
+  }
+
+  /** 真正关闭修订弹窗：顺手收起弹窗内的助手，避免下次打开残留上一次会话。 */
+  function closeReviseNow() {
+    setReviseCloseConfirm(false);
+    setReviseCopilot(false);
+    setAssistantHandoff(null);
+    setReviseOpen(false);
   }
 
   async function createContractDraft() {
@@ -324,7 +424,29 @@ export default function QuoteDetail() {
     URL.revokeObjectURL(url);
   }
 
-  async function exportRevision(kind: "print" | "client_xlsx") {
+  async function downloadQuotePdf(revisionNo: number) {
+    const query = new URLSearchParams({ revisionNo: String(revisionNo), mode: presentationMode });
+    const response = await fetch(`/api/quote-document/${id}/pdf?${query.toString()}`, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    });
+    if (!response.ok) {
+      let message = `下载失败（HTTP ${response.status}）`;
+      try {
+        const payload = (await response.json()) as { error?: string };
+        if (payload.error) message = payload.error;
+      } catch {
+        // 保留默认提示。
+      }
+      throw new Error(message);
+    }
+    const disposition = response.headers.get("content-disposition") ?? "";
+    const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    const fallback = /filename="([^"]+)"/i.exec(disposition);
+    const filename = utf8 ? decodeURIComponent(utf8[1]) : fallback?.[1] ?? `${quote?.quoteNo ?? "报价单"}-报价单.pdf`;
+    downloadBlob(await response.blob(), filename);
+  }
+
+  async function exportRevision(kind: "print" | "client_pdf" | "client_xlsx" | "client_docx") {
     if (!revision || !quote || exportInFlight.current) return;
     setExportError("");
     setExportNotice("");
@@ -332,7 +454,7 @@ export default function QuoteDetail() {
       setExportError(`未执行导出：${exportBlockReason}`);
       return;
     }
-    const note = kind === "print" ? "打印/导出报价单" : "导出 Excel 报价单";
+    const note = kind === "print" ? "打印报价单" : kind === "client_pdf" ? "导出 PDF 报价单" : kind === "client_xlsx" ? "导出 Excel 报价单" : "导出 Word 报价单";
     exportInFlight.current = true;
     setExportBusy(true);
     // 固定本次留痕的修订，避免等待服务端时页面切到另一个版本后打印。
@@ -348,10 +470,29 @@ export default function QuoteDetail() {
     try {
       if (kind === "print") {
         await printQuoteDocument(await quoteDocumentSnapshot());
-        setExportNotice("已记录本次导出，并打开打印窗口。");
+        setExportNotice("已记录本次打印，并打开打印窗口。");
+      } else if (kind === "client_pdf") {
+        await downloadQuotePdf(revision.revisionNo);
+        setExportNotice("PDF 报价单已生成并开始下载，本次导出已留痕。");
+      } else if (kind === "client_docx") {
+        const blob = buildQuoteDocx(
+          quote,
+          revision,
+          presentation,
+          presentationMode,
+          companyProfileQuery.data ?? undefined
+        );
+        downloadBlob(blob, `${quote.quoteNo}-报价单.docx`);
+        setExportNotice("Word 报价单已生成并开始下载，本次导出已留痕。");
       } else {
-        const wb = buildQuoteWorkbook(quote, revision.breakdownJson, presentation, presentationMode, companyProfileQuery.data ? { fullName: companyProfileQuery.data.fullName } : undefined);
-        const buffer = quoteWorkbookToArrayBuffer(wb);
+        const wb = buildQuoteWorkbook(
+          { ...quote, revisionNo: revision.revisionNo },
+          revision.breakdownJson,
+          presentation,
+          presentationMode,
+          companyProfileQuery.data ?? undefined
+        );
+        const buffer = await quoteWorkbookToArrayBuffer(wb);
         downloadBlob(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `${quote.quoteNo}-报价单.xlsx`);
         setExportNotice("Excel 报价单已生成并开始下载，本次导出已留痕。");
       }
@@ -386,7 +527,7 @@ export default function QuoteDetail() {
   }
 
   return (
-    <div className="quote-theme mx-auto w-full max-w-6xl space-y-6 pb-6">
+    <div className="quote-theme contract-stagger mx-auto w-full max-w-6xl space-y-6 pb-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between print:hidden">
         <div>
           <button
@@ -426,49 +567,92 @@ export default function QuoteDetail() {
           )}
         </div>
         {/* 顶部操作栏：单行紧凑布局（窄屏横向滚动而不是换行），主/次按钮样式统一，不再出现按钮掉行或没边框 */}
-        <div data-quote-actions role="toolbar" aria-label="报价操作，可左右滑动查看更多" className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 print:hidden lg:mx-0 lg:shrink-0 lg:flex-nowrap lg:overflow-visible lg:px-0 lg:pb-0">
-          <button type="button" onClick={openRevise} disabled={!revision || !canRevise || !activeBook || exportBusy || savingRevision} className={PRIMARY_ACTION_CLASS}>
-            <PencilLine className="h-3.5 w-3.5" />
+        <div data-quote-actions role="toolbar" aria-label="报价操作，可左右滑动查看更多" className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 print:hidden lg:mx-0 lg:shrink-0 lg:flex-nowrap lg:overflow-visible lg:px-0 lg:pb-0">
+          <button type="button" onClick={() => { setReviseCopilot(false); setAssistantHandoff(null); openRevise(); }} disabled={!revision || !canRevise || !activeBook || exportBusy || savingRevision} className={PRIMARY_ACTION_CLASS}>
+            <PencilLine className={ACTION_ICON_CLASS} />
             修订报价
           </button>
-          <button type="button" onClick={() => exportRevision("print")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision} aria-describedby={exportBlockReason ? "quote-export-block" : undefined} className={SECONDARY_ACTION_CLASS}>
-            <Printer className="h-3.5 w-3.5" />
-            打印/PDF
-          </button>
-          <button type="button" onClick={() => exportRevision("client_xlsx")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision} aria-describedby={exportBlockReason ? "quote-export-block" : undefined} className={SECONDARY_ACTION_CLASS}>
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            导出 Excel
-          </button>
-          <button type="button" onClick={() => void openContractPrompt()} disabled={createContract.isPending || !revision || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
-            {createContract.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSignature className="h-3.5 w-3.5" />}
-            生成合同初稿
-          </button>
-          {/* 低频操作收进「更多」：操作条保持 修订/打印/Excel/生成合同 + 更多 */}
           <div className="relative shrink-0">
-            <button type="button" onClick={() => setActionsOverflowOpen(v => !v)} disabled={exportBusy || savingRevision} aria-expanded={actionsOverflowOpen} aria-haspopup="menu" className={SECONDARY_ACTION_CLASS}>
-              <ChevronDown className="h-3.5 w-3.5" />
-              更多
-            </button>
-            {actionsOverflowOpen && (
-              <>
-                <button type="button" aria-label="关闭更多操作" className="fixed inset-0 z-40 cursor-default" onClick={() => setActionsOverflowOpen(false)} />
-                <div role="menu" className="absolute right-0 top-[34px] z-50 w-44 overflow-hidden rounded-lg border border-zinc-200 bg-white py-1 shadow-[0_8px_28px_-12px_rgba(24,24,27,0.25)]">
-                  <button type="button" role="menuitem" onClick={() => { setActionsOverflowOpen(false); navigate(`/quotes/${id}/confirmation`); }} disabled={exportBusy || savingRevision} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50">
-                    <ClipboardList className="h-3.5 w-3.5" />客户确认单
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { setActionsOverflowOpen(false); setMetaOpen(true); }} disabled={!canRevise || exportBusy || savingRevision} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50">
-                    <PencilLine className="h-3.5 w-3.5" />基本信息
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { setActionsOverflowOpen(false); setDuplicatePrompt(true); }} disabled={duplicate.isPending || !revision || exportBusy || savingRevision} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50">
-                    {duplicate.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}复制为新报价
-                  </button>
-                </div>
-              </>
-            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision} aria-describedby={exportBlockReason ? "quote-export-block" : undefined} className={SECONDARY_ACTION_CLASS}>
+                  {exportBusy ? <Loader2 className={`${ACTION_ICON_CLASS} animate-spin`} /> : <Download className={ACTION_ICON_CLASS} />}
+                  导出<ChevronDown className={`${ACTION_ICON_CLASS} transition-transform duration-200 data-[state=open]:rotate-180`} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-48" align="end">
+                <DropdownMenuItem onSelect={() => void exportRevision("client_xlsx")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision}>
+                  <FileSpreadsheet className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />导出 Excel
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void exportRevision("client_pdf")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision}>
+                  <FileText className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />导出 PDF
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void exportRevision("client_docx")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision}>
+                  <FileType className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />导出 Word
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <button type="button" onClick={() => void openContractPrompt()} disabled={createContract.isPending || !revision || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
+            {createContract.isPending ? <Loader2 className={`${ACTION_ICON_CLASS} animate-spin`} /> : <FileSignature className={ACTION_ICON_CLASS} />}
+            生成服务销售合同
+          </button>
+          {/* 低频操作收进「更多」：操作条保持 修订/导出（Excel·PDF·Word）/生成合同 + 更多 */}
+          <div className="relative shrink-0">
+            <DropdownMenu open={actionsOverflowOpen} onOpenChange={setActionsOverflowOpen}>
+              <DropdownMenuTrigger asChild>
+                <button type="button" disabled={exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
+                  <ChevronDown className={`${ACTION_ICON_CLASS} transition-transform duration-200 ${actionsOverflowOpen ? "rotate-180" : ""}`} />
+                  更多
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-48">
+                <DropdownMenuItem onSelect={() => void exportRevision("print")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision}>
+                  <Printer className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />打印
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate(`/quotes/${id}/confirmation`)} disabled={exportBusy || savingRevision}>
+                  <ClipboardList className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />客户确认单
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setMetaOpen(true)} disabled={!canRevise || exportBusy || savingRevision}>
+                  <PencilLine className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />基本信息
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setDuplicatePrompt(true)} disabled={duplicate.isPending || !revision || exportBusy || savingRevision}>
+                  {duplicate.isPending ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-400" /> : <Copy className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />}复制为新报价
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
           <p className="mt-1 text-[11px] text-zinc-400 lg:hidden">左右滑动查看全部操作</p>
       </div>
+      <QuoteStatusTracker
+        key={`${id}:${quote.status}`}
+        currentRevisionNo={latestRevisionNo}
+        quoteId={id}
+        status={quote.status as QuoteStatus}
+        approvalGate={detail.data?.currentRevision?.approvalGate ?? null}
+        isAdmin={isAdmin}
+        canEdit={canEdit && !savingRevision && !exportBusy}
+        isPending={changeStatus.isPending}
+        onPrepareChange={() => changeStatus.reset()}
+        error={changeStatus.error ? isConflictError(changeStatus.error) ? "报价已更新，未改变状态。请刷新后重新核对当前修订再操作。" : changeStatus.error.message : undefined}
+        updatedAt={quote.updatedAt}
+        lastEventAt={events[0]?.createdAt ?? null}
+        events={events.filter(event => event.eventType === "status_changed").map(event => {
+          const metadata = event.metadataJson as { note?: string; from?: QuoteStatus } | null;
+          return {
+            id: event.id,
+            createdAt: event.createdAt,
+            actorName: event.actorName,
+            actorUsername: event.actorUsername,
+            summary: event.summary,
+            note: metadata?.note ?? null,
+            from: metadata?.from,
+          };
+        })}
+        onChange={input => { if (!reviseInFlight.current && !exportInFlight.current && canEdit) changeStatus.mutate({ quoteId: id, expectedRevisionNo: latestRevisionNo, status: input.status, note: input.note }); }}
+      />
+
       {revision && revision.revisionNo !== latestRevisionNo && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 print:hidden">正在查看历史版本 v{revision.revisionNo}。导出使用此版本及其审批结果；修订会基于此历史内容创建新的主版本，并注明来源，仍须核对当前主版本 v{latestRevisionNo}。<button type="button" disabled={exportBusy || savingRevision} onClick={() => selectRevision(null)} className="ml-2 font-medium underline underline-offset-4 disabled:opacity-50">返回最新版本</button></p>}
       {locked && canEdit && <p className="text-xs text-zinc-500 print:hidden">报价已{quote.status === "accepted" ? "成交" : "归档"}，不能修订或修改基本信息与报价单格式；可复制为新报价。</p>}
       {exportBlockReason && <p id="quote-export-block" role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-6 text-amber-900 print:hidden">{exportBlockReason}</p>}
@@ -482,24 +666,44 @@ export default function QuoteDetail() {
       {exportError && (
         <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 print:hidden">{exportError}</p>
       )}
-      {exportNotice && <p role="status" className="animate-quote-pulse rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-700 print:hidden">{exportNotice}</p>}
+      {exportNotice && (
+        <p role="status" className="flex w-fit max-w-full items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-600 print:hidden">
+          <Check className="size-3.5 shrink-0 text-zinc-500" aria-hidden />
+          {exportNotice}
+        </p>
+      )}
 
-      {/* 报价单正文：页面第一主角——先看到报价单，再看内部信息 */}
+      {/* 报价单正文：流转操作之后展示报价内容 */}
       <Card className="quote-sheet overflow-hidden border-zinc-200 print:border-0 print:shadow-none">
         {revision && (
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-200/80 bg-zinc-50/60 px-4 py-2.5 print:hidden">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-medium tracking-[0.08em] text-zinc-500">呈现方式</span>
+              <span className="text-[11px] font-medium tracking-[0.08em] text-zinc-500">单据格式</span>
               <select
-                value={presentationMode}
+                value={docFormat}
                 disabled={exportBusy || savingRevision}
-                onChange={event => setPresentationMode(event.target.value as PresentationMode)}
+                onChange={event => setDocFormat(event.target.value as "quotation" | "purchase_order")}
                 className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-800 focus:border-red-300 focus:outline-none"
-                aria-label="呈现模式"
+                aria-label="单据格式"
               >
-                <option value="value_pack">模式 A：按模块打包（不显示人天）</option>
-                <option value="man_day">模式 B：按人天明细（招投标审计）</option>
+                <option value="quotation">报价单（标准）</option>
+                <option value="purchase_order">采购订单（合同附件一）</option>
               </select>
+              {docFormat === "quotation" && (
+                <>
+                  <span className="text-[11px] font-medium tracking-[0.08em] text-zinc-500">呈现方式</span>
+                  <select
+                    value={presentationMode}
+                    disabled={exportBusy || savingRevision}
+                    onChange={event => setPresentationMode(event.target.value as PresentationMode)}
+                    className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-800 focus:border-red-300 focus:outline-none"
+                    aria-label="呈现模式"
+                  >
+                    <option value="value_pack">模式 A：按模块打包（不显示人天）</option>
+                    <option value="man_day">模式 B：按人天明细（招投标审计）</option>
+                  </select>
+                </>
+              )}
               <span className="rounded-full bg-white px-2 py-0.5 text-[11px] text-zinc-500 ring-1 ring-zinc-200">
                 v{revision.revisionNo}{revision.revisionNo === latestRevisionNo ? " · 当前版本" : ` · 最新 v${latestRevisionNo}`}
               </span>
@@ -507,26 +711,37 @@ export default function QuoteDetail() {
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-[11px] text-zinc-500">价税合计<span className="ml-1.5 text-[17px] font-semibold tracking-[-0.01em] tabular-nums text-zinc-900">{formatQuoteMoney(revision.breakdownJson.totals.totalCents)}</span></p>
               <Button size="sm" variant="outline" onClick={async () => { try { setPaperPreview(await quoteDocumentSnapshot()); } catch (error) { setExportError(operationErrorMessage(error)); } }}>A4 预览</Button>
+              <QuoteAssistantLauncher onClick={() => setAssistantOpen(true)} className="h-8 rounded-lg" />
             </div>
           </div>
         )}
         <CardContent className="p-0">
           {revision ? (
-            <QuoteSheetDocument
-              quote={quote}
-              revision={revision}
-              presentation={presentation}
-              presentationMode={presentationMode}
-              company={companyProfileQuery.data}
-              className="px-5 py-6 sm:px-7 sm:py-7"
-            />
+            docFormat === "purchase_order" ? (
+              <QuotePurchaseOrderDocument
+                quote={quote}
+                revision={revision}
+                presentation={presentation}
+                company={companyProfileQuery.data}
+                className="px-5 py-6 sm:px-7 sm:py-7"
+              />
+            ) : (
+              <QuoteSheetDocument
+                quote={quote}
+                revision={revision}
+                presentation={presentation}
+                presentationMode={presentationMode}
+                company={companyProfileQuery.data}
+                className="px-5 py-6 sm:px-7 sm:py-7"
+              />
+            )
           ) : (
             <p className="p-6 text-sm text-zinc-500">没有可展示的修订版本。</p>
           )}
         </CardContent>
       </Card>
 
-      {/* —— 底部工作流卡片：审批状态条 + 审批/版本/过程/内部测算抽屉 + 经验记忆与结项复盘，统一收进同一张卡片 —— */}
+      {/* —— 底部资料卡片：版本/过程/内部测算抽屉 + 经验记忆与结项复盘，统一收进同一张卡片 —— */}
       <section aria-label="报价流程与复盘" className="quote-flow overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] print:hidden">
       <WorkflowStatusRow
         drawerOpen={drawerOpen}
@@ -545,11 +760,7 @@ export default function QuoteDetail() {
             ) : presentation ? (
               <span className="rounded-full bg-zinc-50 px-2.5 py-0.5 text-[11px] text-zinc-400">格式已自动带出</span>
             ) : null}
-            {quote.status === "draft" && (
-              <button type="button" onClick={() => { setDrawerOpen(true); setOpenGroup("approval"); }} className="rounded-full px-2.5 py-0.5 text-[11px] font-medium text-red-700 underline-offset-4 transition-colors hover:bg-red-50 hover:underline print:hidden">
-                提交审批 →
-              </button>
-            )}
+
             {revisions.length > 1 && (
               <button type="button" onClick={() => setDiffOpen(true)} disabled={exportBusy || savingRevision} className="rounded-full px-2.5 py-0.5 text-[11px] text-zinc-500 underline-offset-4 transition-colors hover:bg-zinc-100 hover:text-zinc-800 hover:underline disabled:opacity-50 print:hidden">
                 版本对比 v1–v{latestRevisionNo}
@@ -567,31 +778,7 @@ export default function QuoteDetail() {
       {/* —— 渐进呈现抽屉：仅点「更多」或状态条入口时展开 —— */}
       {drawerOpen && (
         <div id="quote-drawer" className="quote-drawer space-y-3 border-t border-zinc-100 bg-zinc-50/40 p-4 print:hidden">
-          {(quote.status === "draft" || openGroup === "approval") && (
-            <details open={openGroup === "approval"} onToggle={event => setOpenGroup(event.currentTarget.open ? "approval" : null)} className="rounded-xl border border-zinc-200 bg-white">
-              <FlowSummary
-                icon={<ClipboardList className="h-4 w-4 shrink-0 text-zinc-400" />}
-                title="审批与流程"
-                hint="状态流转、审批门禁与导出前置条件"
-                actions={<span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-normal text-zinc-600">{QUOTE_STATUS_LABELS[quote.status as QuoteStatus] ?? quote.status}</span>}
-              />
-              <div className="border-t border-zinc-100 p-4">
-                <QuoteStatusTracker
-                  quoteId={id}
-                  status={quote.status as QuoteStatus}
-                  approvalGate={detail.data?.currentRevision?.approvalGate ?? null}
-                  isAdmin={isAdmin}
-                  canEdit={canEdit && !savingRevision && !exportBusy}
-                  isPending={changeStatus.isPending}
-                  error={changeStatus.error ? isConflictError(changeStatus.error) ? "报价已更新，未改变状态。请刷新后重新核对当前修订再操作。" : changeStatus.error.message : undefined}
-                  updatedAt={quote.updatedAt}
-                  lastEventAt={events[0]?.createdAt ?? null}
-                  events={events.filter(event => event.eventType === "status_changed").map(event => ({ id: event.id, createdAt: event.createdAt, actorName: event.actorName, actorUsername: event.actorUsername, note: (event.metadataJson as { note?: string } | null)?.note ?? null }))}
-                  onChange={input => { if (!reviseInFlight.current && !exportInFlight.current && canEdit) changeStatus.mutate({ quoteId: id, expectedRevisionNo: latestRevisionNo, status: input.status, note: input.note }); }}
-                />
-              </div>
-            </details>
-          )}
+
 
           <QuotePresentationPanel
             quoteId={id}
@@ -723,10 +910,17 @@ export default function QuoteDetail() {
       </section>
 
       <Dialog open={paperPreview !== null} onOpenChange={open => { if (!open) setPaperPreview(null); }}>
-        <DialogContent className="sm:max-w-5xl">
-          <DialogHeader><DialogTitle>A4 纸面预览</DialogTitle><DialogDescription>与 PDF 打印共用同一份报价正文；按浏览器 A4 设置打印。</DialogDescription></DialogHeader>
+        <QuoteDialogContent className="sm:max-w-5xl">
+          <QuoteDialogHeader
+            icon={FileText}
+            title="A4 纸面预览"
+            description="与 PDF 打印共用同一份报价正文；按浏览器 A4 设置打印。"
+          />
           <iframe title="A4 报价单预览" srcDoc={paperPreview ?? ""} className="h-[75vh] w-full border border-zinc-200" />
-        </DialogContent>
+          <QuoteDialogFooter>
+            <Button variant="outline" className="w-full sm:w-auto" onClick={() => setPaperPreview(null)}>关闭</Button>
+          </QuoteDialogFooter>
+        </QuoteDialogContent>
       </Dialog>
       <QuoteDiffModal key={revisions.map(item => item.revisionNo).join("-")} revisions={revisions} open={diffOpen} onOpenChange={setDiffOpen} />
 
@@ -740,26 +934,30 @@ export default function QuoteDetail() {
         onOpenChange={setMetaOpen}
       />
 
-      <Dialog open={reviseOpen} onOpenChange={open => { if (!reviseInFlight.current && !revisionRefreshBusy) setReviseOpen(open); }}>
-        <DialogContent className={cn("sm:max-w-5xl", mixedEditor && "sm:max-w-6xl")} showCloseButton={!savingRevision && !revisionRefreshBusy} onEscapeKeyDown={event => { if (reviseInFlight.current || revisionRefreshBusy) event.preventDefault(); }} onInteractOutside={event => { if (reviseInFlight.current || revisionRefreshBusy) event.preventDefault(); }}>
-          <DialogHeader>
-            <DialogTitle className="flex flex-wrap items-center gap-2 text-lg">
-              修改报价
+      <Dialog open={reviseOpen} onOpenChange={open => { if (!open) requestReviseClose(); else if (!reviseInFlight.current && !revisionRefreshBusy) setReviseOpen(true); }}>
+        <QuoteDialogContent className={cn("flex h-[calc(100dvh-2rem)] max-h-[56rem] flex-col sm:max-w-5xl", mixedEditor && "sm:max-w-6xl")} showCloseButton={!savingRevision && !revisionRefreshBusy} onEscapeKeyDown={event => { if (reviseInFlight.current || revisionRefreshBusy) event.preventDefault(); }} onInteractOutside={event => { if (reviseInFlight.current || revisionRefreshBusy) event.preventDefault(); }}>
+          <QuoteDialogHeader
+            icon={PencilLine}
+            title="修改报价"
+            className="shrink-0"
+            badge={
               <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
                 生成新版本 v{(reviseBasis?.expectedRevisionNo ?? latestRevisionNo) + 1}
               </span>
-            </DialogTitle>
-            <DialogDescription>每次修改都保存为新版本，旧版本与旧金额永久保留。当前以主版本 v{reviseBasis?.expectedRevisionNo} 为保存基准，使用最新价目表 v{activeBook?.version} 的角色、税率和成本重新计价。{reviseBasis && reviseBasis.sourceRevisionNo !== reviseBasis.expectedRevisionNo ? `本次内容来自历史版本 v${reviseBasis.sourceRevisionNo}，保存时会自动注明来源。` : ""}</DialogDescription>
-          </DialogHeader>
+            }
+            description={<>基于 v{reviseBasis?.expectedRevisionNo} 修订，按价目表 v{activeBook?.version} 重新计价。{reviseBasis && reviseBasis.sourceRevisionNo !== reviseBasis.expectedRevisionNo ? `内容来自历史版本 v${reviseBasis.sourceRevisionNo}。` : ""}保存后保留历史版本。</>}
+          />
 
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <fieldset disabled={savingRevision || !canRevise || revisionRefreshBusy} className="min-w-0">
-          <div className={`grid max-h-[70vh] gap-6 overflow-auto px-0.5 pr-1 ${mixedEditor ? "grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_360px]"}`}><div className="space-y-6">
+          <div className={`grid gap-6 px-0.5 pr-1 ${mixedEditor ? "grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_360px]"}`}><div className="space-y-6">
               <ReviseSection step="1" title="调整报价内容" hint="改动实时重算，不会影响当前版本">
                 {reviseConfig &&
                   (reviseConfig.mode === "project" ? (
                     reviseConfig.mixedItems ? (
                       <BuilderPanel
                         key={`revision-${reviseBasis?.sourceRevisionNo}`}
+                        draftScope={`revision-${id}-${reviseBasis?.sourceRevisionNo}`}
                         roles={reviseRoles}
                         priceBookId={activeBook?.id}
                         priceBookVersion={activeBook?.version}
@@ -770,6 +968,14 @@ export default function QuoteDetail() {
                         taxConfig={reviseTaxConfig}
                         onConfigChange={updateMixedRevision}
                         disabled={savingRevision || !canRevise || revisionRefreshBusy}
+                        kpiSticky={false}
+                        copilotOpen={reviseCopilot}
+                        onCopilotOpenChange={setReviseCopilot}
+                        quoteId={id}
+                        assistantStage="revise"
+                        assistantContext={assistantContext}
+                        copilotHandoff={assistantHandoff}
+                        onCopilotHandoffConsumed={() => setAssistantHandoff(null)}
                       />
                     ) : (
                       <>
@@ -874,60 +1080,76 @@ export default function QuoteDetail() {
             )}
           </div>
           </fieldset>
+          </div>
 
+          {/* —— 保存状态公共区（三种编辑器共用）：冲突/预览/校验的原因都在按钮旁可见 —— */}
           {needsRevisionReview && <div role="alert" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
             <p>报价已更新，本次修订未保存，编辑内容和修订说明已保留。请刷新最新报价，重新核对金额与审批要求后再保存。</p>
             <Button variant="outline" size="sm" disabled={savingRevision || revisionRefreshBusy} onClick={refreshForRevision}>{revisionRefreshBusy ? "正在刷新" : "刷新最新报价"}</Button>
             {refreshedRevisionNo != null && <div className="space-y-2"><p>最新主版本为 v{refreshedRevisionNo}，当前编辑内容仍来自 v{reviseBasis?.sourceRevisionNo}；请核对最新版本与本次预览。</p><Button size="sm" disabled={!canRevise || revisionRefreshBusy || refreshedRevisionNo !== latestRevisionNo} onClick={() => { setReviseBasis(current => current ? { ...current, expectedRevisionNo: refreshedRevisionNo } : current); setReviseConflict(false); setRefreshedRevisionNo(null); revise.reset(); }}>已核对，基于 v{refreshedRevisionNo} 继续保存</Button></div>}
           </div>}
           {revisionRefreshError && <p role="alert" className="text-sm text-red-600">{revisionRefreshError}</p>}
-          {!canRevise && <p role="alert" className="text-sm text-amber-800">报价已成交、归档或你已无编辑权限，不能继续保存。编辑内容仍保留，可复制后另建报价。</p>}
+          {!canRevise && reviseOpen && <p role="alert" className="text-sm text-amber-800">报价已成交、归档或你已无编辑权限，不能继续保存。编辑内容仍保留，可复制后另建报价。</p>}
           {revise.error && !needsRevisionReview && <p role="alert" className="text-sm text-red-600">暂未确认保存，编辑内容已保留：{operationErrorMessage(revise.error)}。可使用相同内容重试。</p>}
+          {reviseOpen && mixedValid && preparedReviseConfig != null && !needsRevisionReview && revisePreview.error && !revisePreview.data && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <span>价格预览暂时不可用（{operationErrorMessage(revisePreview.error)}）。不影响保存：服务端保存时会重算并校验金额。</span>
+              <Button variant="outline" size="sm" disabled={revisionRefreshBusy || savingRevision} onClick={() => { void refreshPriceBookForPreview(); }}>刷新价目表并重试预览</Button>
+            </div>
+          )}
+          {revisePreview.isPending && !savingRevision && <p role="status" className="flex items-center gap-1.5 text-xs text-zinc-500"><Loader2 className="size-3 animate-spin" />金额重算中（不阻塞保存）</p>}
           {revisePreview.data?.approvalGate.costUnknown && <p className="text-xs text-amber-800">新版本成本待补全，保存后仍不能批准或导出；请先补齐价目表成本。</p>}
           {savingRevision && <p role="status" className="text-xs text-zinc-500">正在保存新版本，请稍候，保存期间不能修改或关闭。</p>}
+          {canSave && !reviseDirty && <p className="text-xs text-zinc-400">尚未修改内容；直接保存也会生成新版本。</p>}
 
-          <DialogFooter className="flex-col sm:flex-row">
-            <Button className="w-full sm:w-auto" variant="outline" disabled={savingRevision || revisionRefreshBusy} onClick={() => { if (!reviseInFlight.current) setReviseOpen(false); }}>
-              取消
-            </Button>
-            <Button
-              className="w-full sm:w-auto"
-              disabled={!preparedReviseConfig || !canRevise || !activeBook || !mixedValid || !revisePreview.data || (Boolean(revisePreview.error) && !revisePreview.data) || revisePreview.isPending || savingRevision || needsRevisionReview || revisionRefreshBusy}
-              onClick={saveRevision}
-            >
-              {savingRevision && <Loader2 className="animate-spin" />}
-              保存为 v{(reviseBasis?.expectedRevisionNo ?? latestRevisionNo) + 1}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+          <QuoteDialogFooter className="shrink-0 flex-col items-start gap-3 bg-white sm:flex-row sm:items-center">
+            {mixedEditor && (
+              <QuoteAssistantLauncher onClick={() => setReviseCopilot(true)} disabled={savingRevision || revisionRefreshBusy || !canRevise} className="sm:mr-auto" />
+            )}
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:gap-3">
+              <Button className="w-full sm:w-auto" variant="outline" disabled={savingRevision || revisionRefreshBusy} onClick={requestReviseClose}>
+                取消
+              </Button>
+              <Button
+                className="w-full sm:w-auto"
+                disabled={!canSave}
+                onClick={saveRevision}
+              >
+                {savingRevision && <Loader2 className="animate-spin" />}
+                {canSave
+                  ? `保存为 v${(reviseBasis?.expectedRevisionNo ?? latestRevisionNo) + 1}`
+                  : "暂不能保存"}
+              </Button>
+            </div>
+            {saveBlockReason && <p className="text-xs text-zinc-500">{saveBlockReason}</p>}
+          </QuoteDialogFooter>
+        </QuoteDialogContent>
       </Dialog>
       <Dialog open={duplicatePrompt} onOpenChange={open => { if (!open) setDuplicatePrompt(false); }}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>复制这份报价？</DialogTitle>
-            <DialogDescription>
-              将基于报价 {quote?.quoteNo} 当前版本 v{revision?.revisionNo ?? 0} 复制一份新报价（状态为草稿），原报价保持不变；复制后会跳转到新报价。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setDuplicatePrompt(false)}>取消</Button>
-            <Button onClick={() => { setDuplicatePrompt(false); void duplicateQuote(); }}>复制为新报价</Button>
-          </DialogFooter>
-        </DialogContent>
+        <QuoteDialogContent className="max-w-md">
+          <QuoteDialogHeader
+            icon={Copy}
+            title="复制这份报价？"
+            description={`将基于报价 ${quote?.quoteNo} 当前版本 v${revision?.revisionNo ?? 0} 复制一份新报价（状态为草稿），原报价保持不变；复制后会跳转到新报价。`}
+          />
+          <QuoteDialogFooter>
+            <Button variant="outline" className="w-full sm:w-auto" onClick={() => setDuplicatePrompt(false)}>取消</Button>
+            <Button className="w-full sm:w-auto" onClick={() => { setDuplicatePrompt(false); void duplicateQuote(); }}>复制为新报价</Button>
+          </QuoteDialogFooter>
+        </QuoteDialogContent>
       </Dialog>
       <Dialog open={contractPrompt !== null} onOpenChange={open => { if (!open) setContractPrompt(null); }}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>生成合同初稿</DialogTitle>
-            <DialogDescription>
-              将基于报价 {quote?.quoteNo} 当前版本 v{revision?.revisionNo ?? 0} 生成一份新的合同初稿，并跳转到合同页；不会改动报价本身。
-            </DialogDescription>
-          </DialogHeader>
+        <QuoteDialogContent className="max-w-md">
+          <QuoteDialogHeader
+            icon={FileSignature}
+            title="生成服务销售合同"
+            description={`将基于报价 ${quote?.quoteNo} 当前版本 v${revision?.revisionNo ?? 0} 生成一份新的服务销售合同，并跳转到合同页；不会改动报价本身。`}
+          />
           {contractPrompt?.checking ? (
             <p className="text-xs text-zinc-500">正在检查这份报价是否已有合同…</p>
           ) : contractPrompt && contractPrompt.existing.length > 0 ? (
             <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-              <p>这份报价已有 {contractPrompt.existing.length} 份合同初稿：</p>
+              <p>这份报价已有 {contractPrompt.existing.length} 份服务销售合同：</p>
               <ul className="space-y-1">
                 {contractPrompt.existing.map(item => (
                   <li key={item.id}>
@@ -941,25 +1163,56 @@ export default function QuoteDetail() {
               <p>继续生成会再新建一份。</p>
             </div>
           ) : null}
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setContractPrompt(null)}>取消</Button>
+          <QuoteDialogFooter>
+            <Button variant="outline" className="w-full sm:w-auto" onClick={() => setContractPrompt(null)}>取消</Button>
             {contractPrompt && contractPrompt.existing.length > 0 && (
-              <Button variant="outline" onClick={() => { setContractPrompt(null); navigate(`/contracts/${contractPrompt.existing[0].id}`); }}>打开最新合同</Button>
+              <Button variant="outline" className="w-full sm:w-auto" onClick={() => { setContractPrompt(null); navigate(`/contracts/${contractPrompt.existing[0].id}`); }}>打开最新合同</Button>
             )}
-            <Button onClick={() => { setContractPrompt(null); void createContractDraft(); }}>继续生成</Button>
-          </DialogFooter>
-        </DialogContent>
+            <Button className="w-full sm:w-auto" onClick={() => { setContractPrompt(null); void createContractDraft(); }}>继续生成</Button>
+          </QuoteDialogFooter>
+        </QuoteDialogContent>
       </Dialog>
+
+      <QuoteConfirmDialog
+        open={reviseCloseConfirm}
+        onOpenChange={setReviseCloseConfirm}
+        tone="danger"
+        title="放弃本次修改？"
+        description="有未保存的修改，关闭后本次编辑将丢失。"
+        confirmLabel="确定关闭"
+        cancelLabel="继续编辑"
+        onConfirm={closeReviseNow}
+      />
+
+      {/* 报价参谋（详情页只读答疑）：识别到改单意图时关闭助手、打开修订弹窗并带上原话 */}
+      <BuilderCopilot
+        stage="detail"
+        open={assistantOpen}
+        onClose={() => setAssistantOpen(false)}
+        context={assistantContext}
+        priceBookVersion={activeBook?.version ?? null}
+        quoteId={id}
+        onEditHandoff={instruction => {
+          // 只对可修订、且修订弹窗内挂有报价助手（mixed 明细）的报价做联动；否则保留答疑内容等用户处理权限
+          if (!canRevise || !activeBook || !revision) return;
+          setAssistantOpen(false);
+          setAssistantHandoff(instruction);
+          setReviseCopilot(true);
+          openRevise();
+        }}
+      />
     </div>
   );
 }
 
 // —— 顶部操作按钮：主/次按钮样式统一（不再出现「复制」「基本信息」这种没边框的灰按钮，也不再换行掉行）——
-const PRIMARY_ACTION_CLASS = "inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#d00018] px-3 text-xs font-semibold leading-4 text-white transition-colors hover:bg-[#b00014] disabled:cursor-not-allowed disabled:opacity-50";
-const SECONDARY_ACTION_CLASS = "inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium leading-4 text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50";
+// 图标统一 16px + 细描边，按钮 32px 高：图标不再比文字小一圈，红/白按钮视觉重量一致。
+const ACTION_ICON_CLASS = "h-4 w-4 shrink-0";
+const PRIMARY_ACTION_CLASS = "inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#d00018] px-3.5 text-xs font-semibold leading-4 text-white shadow-[0_1px_2px_rgba(208,0,24,0.24),inset_0_1px_0_rgba(255,255,255,0.14)] outline-none transition-all duration-150 hover:bg-[#b00014] hover:shadow-[0_2px_6px_rgba(208,0,24,0.28),inset_0_1px_0_rgba(255,255,255,0.14)] focus-visible:ring-2 focus-visible:ring-red-500/35 focus-visible:ring-offset-1 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50";
+const SECONDARY_ACTION_CLASS = "inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-3.5 text-xs font-medium leading-4 text-zinc-700 shadow-[0_1px_2px_rgba(24,24,27,0.04)] outline-none transition-all duration-150 hover:border-zinc-300 hover:bg-zinc-50 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-zinc-400/35 focus-visible:ring-offset-1 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50";
 
-// —— 底部工作流卡片：顶部审批状态条（原「提交审批」状态条）——
-// 与下方折叠行同属一张卡片；点「更多」才展开审批/版本/过程/内部测算抽屉。
+// —— 底部资料导航：版本、历史过程与内部测算——
+// 与下方折叠行同属一张卡片；点「更多」展开版本/过程/内部测算资料。
 function WorkflowStatusRow({ chips, drawerOpen, onToggleDrawer }: { chips: ReactNode; drawerOpen: boolean; onToggleDrawer: () => void }) {
   return (
     <div className="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-xs text-zinc-600">

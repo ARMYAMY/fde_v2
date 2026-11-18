@@ -1,14 +1,12 @@
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, Loader2, Percent, Sparkles, Wallet } from "lucide-react";
+import { useQuoteInputDraft } from "@/hooks/useQuoteInputDraft";
+import { Loader2, Percent, Sparkles, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatCents } from "@/lib/quote";
-import { cn } from "@/lib/utils";
-import type { BuilderSummary, OptimizePlan } from "@contracts/builder";
+import type { OptimizePlan } from "@contracts/builder";
 
 type Props = {
-  summary: BuilderSummary;
-  floorPct: number;
   discountPct: number;
   disabled: boolean;
   /** AI 调价请求进行中 */
@@ -17,6 +15,8 @@ type Props = {
   canOptimize: boolean;
   /** 仅当方案与当前明细一致时才展示，避免展示过期方案 */
   plans: OptimizePlan[] | null;
+  /** AI 决策建议（中台 agent 或商汤生成；空串不展示） */
+  note: string;
   onDiscountChange: (pct: number) => void;
   /** 返回空串表示已按预算调整折扣；返回文案表示无法折到该预算。 */
   onReverseBudget: (budgetTotal: number) => string;
@@ -26,16 +26,14 @@ type Props = {
 
 /**
  * LANE-D：报价明细表正下方的单行横向控制条。
- * 把「整单折扣比例」「客户目标预算反推」「AI 保毛利方案」从第 4 个 Tab 里提出来，
- * 三项操作在同一行完成，右侧常驻当前毛利率与红线状态，避免用户在明细与 Tab 之间来回跳。
+ * 只保留三项调节动作：整单折扣、客户目标预算反推、AI 保毛利方案。
+ * 毛利率/红线/达标只在顶部吸顶指标条展示一次，这里不再重复。
  */
-export function QuoteMarginBar({ summary, floorPct, discountPct, disabled, busy, canOptimize, plans, onDiscountChange, onReverseBudget, onOptimize, onApplyPlan }: Props) {
-  const [budget, setBudget] = useState("");
+export function QuoteMarginBar({ discountPct, disabled, busy, canOptimize, plans, note, onDiscountChange, onReverseBudget, onOptimize, onApplyPlan }: Props) {
+  const [budget, setBudget] = useQuoteInputDraft("optimize-budget", "");
   const [budgetError, setBudgetError] = useState("");
   const parsedBudget = budget.trim() ? Number(budget) : null;
   const budgetValid = parsedBudget !== null && Number.isFinite(parsedBudget) && parsedBudget >= 0;
-  const missingCost = summary.missingCostRates;
-  const belowFloor = !missingCost && summary.belowFloor;
 
   function reverseFromBudget() {
     if (!budgetValid || parsedBudget === null) { setBudgetError("请输入不小于 0 的客户预算。"); return; }
@@ -85,24 +83,9 @@ export function QuoteMarginBar({ summary, floorPct, discountPct, disabled, busy,
 
         <span aria-hidden className="hidden h-6 w-px shrink-0 bg-zinc-200 lg:block" />
 
-        <Button size="sm" variant="outline" className="h-8 shrink-0 px-2.5 text-xs" disabled={disabled || busy || !canOptimize} onClick={() => onOptimize(budgetValid ? parsedBudget : null)}>
+        <Button size="sm" variant="outline" className="ml-auto h-8 shrink-0 px-2.5 text-xs" disabled={disabled || busy || !canOptimize} onClick={() => onOptimize(budgetValid ? parsedBudget : null)}>
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-red-600" />}AI 保毛利方案
         </Button>
-
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px]">
-          <span className={cn("tabular-nums", missingCost ? "text-zinc-500" : "font-medium text-zinc-800")}>
-            毛利率 {missingCost ? "待补全" : `${summary.marginPct.toFixed(1)}%`}
-          </span>
-          <span className="text-zinc-400" aria-hidden>·</span>
-          <span className="tabular-nums text-zinc-500">红线 ≥ {floorPct}%</span>
-          {missingCost ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500"><AlertTriangle className="size-2.5" />成本未配置</span>
-          ) : belowFloor ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700"><AlertTriangle className="size-2.5" />低于红线</span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"><CheckCircle2 className="size-2.5" />达标</span>
-          )}
-        </div>
       </div>
 
       {budgetError && <p role="alert" className="mt-1.5 text-[11px] leading-4 text-red-600">{budgetError}</p>}
@@ -121,6 +104,13 @@ export function QuoteMarginBar({ summary, floorPct, discountPct, disabled, busy,
               <Button size="sm" variant="outline" className="h-7 shrink-0 px-2 text-[11px]" disabled={disabled} onClick={() => onApplyPlan(plan)}>采用</Button>
             </div>
           ))}
+        </div>
+      )}
+
+      {plans && note && (
+        <div aria-label="AI 决策建议" className="mt-2 flex items-start gap-2 rounded-xl border border-blue-100 bg-blue-50/50 px-3 py-2">
+          <Sparkles className="mt-0.5 size-3.5 shrink-0 text-blue-500" aria-hidden />
+          <p className="text-[11px] leading-5 text-zinc-700">{note}</p>
         </div>
       )}
     </section>

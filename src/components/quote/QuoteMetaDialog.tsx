@@ -1,16 +1,13 @@
 import { useEffect, useState } from "react";
-import { Loader2, Sparkles } from "lucide-react";
+import { useQuoteAiTask } from "@/hooks/useQuoteAiTask";
+import { useQuoteInputDraft } from "@/hooks/useQuoteInputDraft";
+import { QuoteAiTaskStatus } from "./QuoteAiTaskStatus";
+import { PencilLine, Loader2, Sparkles } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/components/quote/QuoteDialog";
 
 type Props = {
   quoteId: number;
@@ -25,15 +22,13 @@ type Props = {
 /** 报价基本信息在线编辑：只改名称与客户，金额和历史版本保持不变。 */
 export function QuoteMetaDialog({ quoteId, title, customerName, customerGroupId, quoteType, open, onOpenChange }: Props) {
   const utils = trpc.useUtils();
-  const [draftTitle, setDraftTitle] = useState(title);
-  const [draftCustomer, setDraftCustomer] = useState(customerName);
+  const [draftTitle, setDraftTitle] = useQuoteInputDraft(`meta-title:${quoteId}`, title);
+  const [draftCustomer, setDraftCustomer] = useQuoteInputDraft(`meta-customer:${quoteId}`, customerName);
   const [rewriteError, setRewriteError] = useState("");
   const [previousTitle, setPreviousTitle] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      setDraftTitle(title);
-      setDraftCustomer(customerName);
       setRewriteError("");
       setPreviousTitle(null);
     }
@@ -50,7 +45,9 @@ export function QuoteMetaDialog({ quoteId, title, customerName, customerGroupId,
     },
   });
 
-  const rewrite = trpc.quote.rewriteText.useMutation({
+  const rewrite = useQuoteAiTask("rewrite", {
+    scope: `meta:${quoteId}`, enabled: open,
+    accept: input => input.text === draftTitle && input.context?.customerName === draftCustomer,
     onSuccess: result => {
       setPreviousTitle(draftTitle);
       setDraftTitle(result.suggestion);
@@ -64,11 +61,13 @@ export function QuoteMetaDialog({ quoteId, title, customerName, customerGroupId,
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>编辑报价抬头</DialogTitle>
-          <DialogDescription>只修改名称和客户，金额、价目表版本与历史版本保持不变。</DialogDescription>
-        </DialogHeader>
+      <QuoteDialogContent className="sm:max-w-xl">
+        <QuoteAiTaskStatus task={rewrite} />
+        <QuoteDialogHeader
+          icon={PencilLine}
+          title="编辑报价抬头"
+          description="只修改名称和客户，金额、价目表版本与历史版本保持不变。"
+        />
         <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_236px]">
           <div className="space-y-4">
             <div>
@@ -81,7 +80,7 @@ export function QuoteMetaDialog({ quoteId, title, customerName, customerGroupId,
                   <button
                     type="button"
                     disabled={rewrite.isPending}
-                    onClick={() => rewrite.mutate({ kind: "title", text: draftTitle, context: { customerName: draftCustomer, quoteType } })}
+                    onClick={() => rewrite.mutate({ kind: "title", text: draftTitle, context: { customerName: draftCustomer, quoteType, quoteId } })}
                     className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-50"
                   >
                     {rewrite.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-red-600" />}
@@ -114,7 +113,7 @@ export function QuoteMetaDialog({ quoteId, title, customerName, customerGroupId,
             </div>
           </aside>
         </div>
-        <DialogFooter className="flex-col sm:flex-row">
+        <QuoteDialogFooter className="flex-col sm:flex-row">
           <Button className="w-full sm:w-auto" variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
           <Button
             className="w-full sm:w-auto"
@@ -132,8 +131,8 @@ export function QuoteMetaDialog({ quoteId, title, customerName, customerGroupId,
             {save.isPending && <Loader2 className="animate-spin" />}
             保存基本信息
           </Button>
-        </DialogFooter>
-      </DialogContent>
+        </QuoteDialogFooter>
+      </QuoteDialogContent>
     </Dialog>
   );
 }

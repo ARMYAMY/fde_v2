@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import { trpc } from '@/providers/trpc';
-import { ClipboardList, RefreshCw, X, Download } from 'lucide-react';
+import { AlertTriangle, ClipboardList, Download, Eye, PencilLine, RefreshCw, Target, Users, X } from 'lucide-react';
 
 type BriefJson = {
   snapshot?: string;
@@ -94,7 +94,7 @@ export default function VisitBriefDrawer({ customerGroupId, customerName }: { cu
           <div className="absolute inset-0 bg-black/30" onClick={() => setOpen(false)} />
           <div className="relative w-full max-w-lg bg-white h-full shadow-xl overflow-y-auto">
             <div className="sticky top-0 bg-white border-b border-[#e5e5e0] p-4 flex items-center justify-between">
-              <h2 className="text-base font-bold text-[#1a2332]">📋 拜访简报 · {customerName}</h2>
+              <h2 className="flex items-center gap-2 text-base font-bold text-[#1a2332]"><ClipboardList className="h-4 w-4" />拜访简报 · {customerName}</h2>
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleGenerate}
@@ -143,14 +143,14 @@ export default function VisitBriefDrawer({ customerGroupId, customerName }: { cu
 
                   {brief.snapshot && (
                     <section>
-                      <h3 className="text-xs font-semibold text-[#6b7280] mb-1.5">🧊 30秒看懂现状</h3>
+                      <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#6b7280]"><Eye className="h-3.5 w-3.5" />30秒看懂现状</h3>
                       <p className="text-sm text-[#374151] leading-relaxed">{brief.snapshot}</p>
                     </section>
                   )}
 
                   {(brief.keyPeople?.length ?? 0) > 0 && (
                     <section>
-                      <h3 className="text-xs font-semibold text-[#6b7280] mb-1.5">👥 关键人速览</h3>
+                      <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#6b7280]"><Users className="h-3.5 w-3.5" />关键人速览</h3>
                       <div className="space-y-1">
                         {brief.keyPeople!.map((p, i) => (
                           <p key={i} className="text-sm text-[#374151]">{p.name}（{p.role}）— {p.note}</p>
@@ -161,7 +161,7 @@ export default function VisitBriefDrawer({ customerGroupId, customerName }: { cu
 
                   {(brief.openItems?.length ?? 0) > 0 && (
                     <section>
-                      <h3 className="text-xs font-semibold text-[#6b7280] mb-1.5">📋 遗留事项</h3>
+                      <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#6b7280]"><ClipboardList className="h-3.5 w-3.5" />遗留事项</h3>
                       <div className="space-y-1">
                         {brief.openItems!.map((i) => (
                           <p key={i.id} className="text-sm text-[#374151]">
@@ -177,20 +177,20 @@ export default function VisitBriefDrawer({ customerGroupId, customerName }: { cu
 
                   {(brief.risks?.length ?? 0) > 0 && (
                     <section>
-                      <h3 className="text-xs font-semibold text-[#6b7280] mb-1.5">⚠️ 风险提示</h3>
+                      <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#6b7280]"><AlertTriangle className="h-3.5 w-3.5" />风险提示</h3>
                       {brief.risks!.map((r, i) => <p key={i} className="text-sm text-[#92400e]">· {r}</p>)}
                     </section>
                   )}
 
                   {(brief.suggestions?.length ?? 0) > 0 && (
                     <section>
-                      <h3 className="text-xs font-semibold text-[#6b7280] mb-1.5">🎯 本次拜访建议</h3>
+                      <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#6b7280]"><Target className="h-3.5 w-3.5" />本次拜访建议</h3>
                       {brief.suggestions!.map((s, i) => <p key={i} className="text-sm text-[#1e40af]">· {s}</p>)}
                     </section>
                   )}
 
                   <section>
-                    <h3 className="text-xs font-semibold text-[#6b7280] mb-1.5">✏️ 我的备注</h3>
+                    <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#6b7280]"><PencilLine className="h-3.5 w-3.5" />我的备注</h3>
                     <textarea
                       className="w-full text-sm border border-[#e5e5e0] rounded-lg p-2 min-h-[80px] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
                       value={notes ?? (latest?.found ? latest.notes ?? '' : '')}

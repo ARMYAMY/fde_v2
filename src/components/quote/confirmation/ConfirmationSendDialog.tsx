@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Loader2, MailCheck, Send, ShieldAlert, Wrench } from "lucide-react";
 import type { QuoteConfirmationDocument, SendConfirmationResult } from "@contracts/quoteConfirmation";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/components/quote/QuoteDialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/useAuth";
@@ -128,16 +129,12 @@ export function ConfirmationSendDialog({ open, onOpenChange, doc }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-1.5rem)] max-w-2xl overflow-y-auto sm:w-full">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-[17px]">
-            <Send className="h-4 w-4 text-red-700" />
-            发送客户确认单
-          </DialogTitle>
-          <DialogDescription className="text-[12px] leading-5">
-            以当前报价 v{doc.summary.revisionNo} 生成附件并直接发送给客户；发送记录会写入报价追溯。
-          </DialogDescription>
-        </DialogHeader>
+      <QuoteDialogContent className="max-h-[90vh] w-[calc(100vw-1.5rem)] max-w-2xl overflow-y-auto sm:w-full">
+        <QuoteDialogHeader
+          icon={Send}
+          title="发送客户确认单"
+          description={`以当前报价 v${doc.summary.revisionNo} 生成附件并直接发送给客户；发送记录会写入报价追溯。`}
+        />
 
         {status.data && !configured && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[12px] leading-5 text-amber-900">
@@ -270,7 +267,7 @@ export function ConfirmationSendDialog({ open, onOpenChange, doc }: Props) {
           </p>
         )}
 
-        <DialogFooter className="flex-col gap-2 sm:flex-row">
+        <QuoteDialogFooter className="flex-col gap-2 sm:flex-row">
           <Button variant="outline" className="w-full sm:w-auto" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
@@ -282,8 +279,8 @@ export function ConfirmationSendDialog({ open, onOpenChange, doc }: Props) {
             {pending ? <Loader2 className="animate-spin" /> : <Send />}
             {pending ? "正在发送" : "发送给客户"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
+        </QuoteDialogFooter>
+      </QuoteDialogContent>
     </Dialog>
   );
 }

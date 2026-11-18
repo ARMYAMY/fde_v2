@@ -9,6 +9,7 @@ import { aiRoutes } from "./routes/ai";
 import { mcpRoutes } from "./routes/mcp";
 import { quoteConfirmationRoutes } from "./routes/quoteConfirmation";
 import { quoteContractRoutes } from "./routes/quoteContract";
+import { quoteDocumentRoutes } from "./routes/quoteDocument";
 
 /** Same production HTTP routes, without binding a port or starting workers. */
 export function createApp() {
@@ -30,6 +31,7 @@ export function createApp() {
   app.route("/api/mcp", mcpRoutes);
   app.route("/api/quote-confirmation", quoteConfirmationRoutes);
   app.route("/api/quote-contract", quoteContractRoutes);
+  app.route("/api/quote-document", quoteDocumentRoutes);
   app.all("/api/*", c => c.json({ error: "Not Found" }, 404));
   return app;
 }

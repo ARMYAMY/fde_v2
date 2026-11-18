@@ -96,75 +96,8 @@ function AmountRow({ label, value, strong }: { label: string; value: string; str
 }
 
 /**
- * 签署区单栏：甲乙方完全对称——标题行 + 说明行，然后固定 3 行（授权代表 / 联系电话·邮箱 / 签署日期）。
- * 之前甲方只有 2 行、乙方 4 行，视觉上是上下错位的；现在两栏结构与行数一致。
- * 乙方区域右下叠加半透明矢量红色印章水印（.quote-seal 同时用于打印/PDF 快照）。
- */
-function SignatureBlock({
-  party,
-  note,
-  representative,
-  contact,
-  seal,
-}: {
-  party: string;
-  note: string;
-  representative?: string | null;
-  contact?: string | null;
-  seal?: boolean;
-}) {
-  const signatureLine = (label: string, value?: string | null) => (
-    <div className="flex items-baseline gap-2 text-[12px] text-zinc-700">
-      <span className="w-[84px] shrink-0 whitespace-nowrap text-zinc-500">{label}</span>
-      <span className={cn("min-w-0 flex-1 truncate border-b border-zinc-300 pb-1", value ? "font-medium text-zinc-900" : "text-zinc-300")}>
-        {value || "\u00a0"}
-      </span>
-    </div>
-  );
-  return (
-    <div className="relative flex flex-col">
-      <p className="border-b border-zinc-200 pb-2 text-[12.5px] font-semibold tracking-[0.04em] text-zinc-900">{party}</p>
-      <p className="mt-1.5 min-h-[2.5rem] text-[11px] leading-5 text-zinc-500">{note}</p>
-      <div className="mt-4 space-y-4">
-        {signatureLine("授权代表", representative)}
-        {signatureLine("联系电话/邮箱", contact)}
-        <div className="flex items-baseline gap-2 text-[12px] text-zinc-700">
-          <span className="w-[84px] shrink-0 whitespace-nowrap text-zinc-500">签署日期</span>
-          <span className="min-w-0 flex-1 border-b border-zinc-300 pb-1 text-center text-[11px] text-zinc-400">
-            年&nbsp;&nbsp;&nbsp;月&nbsp;&nbsp;&nbsp;日
-          </span>
-        </div>
-      </div>
-      {seal && <QuoteSealWatermark />}
-    </div>
-  );
-}
-
-/** 乙方电子印章水印：纯矢量 SVG，不依赖图片资源，打印与 PDF 快照颜色由 .quote-seal 保留。 */
-function QuoteSealWatermark() {
-  return (
-    <svg
-      className="quote-seal pointer-events-none absolute -bottom-2 right-0 h-24 w-24 -rotate-6 select-none text-[#c8102e] opacity-80"
-      viewBox="0 0 120 120"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle cx="60" cy="60" r="56" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="60" cy="60" r="45" fill="none" stroke="currentColor" strokeWidth="0.8" opacity="0.65" />
-      <path
-        d="M60 31 L63.39 39.18 L72.79 39.86 L64.95 45.61 L70 50.87 L60 49.2 L51.89 56.05 L55.05 45.61 L47.21 39.86 L56.61 39.18 Z"
-        fill="currentColor"
-        opacity="0.9"
-      />
-      <text x="60" y="79" textAnchor="middle" fontSize="11" fontWeight="600" fill="currentColor" letterSpacing="1.4">神州鲲泰</text>
-      <text x="60" y="93" textAnchor="middle" fontSize="9" fill="currentColor" letterSpacing="0.8">报价专用章</text>
-    </svg>
-  );
-}
-
-/**
- * 正式报价单版式 v2：品牌抬头、编号元信息、紧凑明细表、灰底红条合计、条款、对称签署区。
- * 红色仅用于抬头分隔线、价税合计数字与印章；对比克制。
+ * 正式报价单版式 v2：品牌抬头、编号元信息、紧凑明细表、灰底红条合计、商务条款。
+ * 报价单不设签署区（签署在报价确认单/合同完成）；红色仅用于抬头分隔线与价税合计数字，对比克制。
  * 详情页、预览弹窗与打印共用同一份组件，保证所见即所得。
  */
 export function QuoteSheetDocument({
@@ -387,24 +320,7 @@ export function QuoteSheetDocument({
         </section>
       )}
 
-      {/* 双方签署：左右结构对称——同样 3 行（授权代表 / 联系电话·邮箱 / 签署日期），乙方叠加印章水印 */}
-      <section className="quote-doc-keep mt-6 grid gap-x-10 gap-y-8 border-t-[1.5px] border-zinc-300 pt-5 sm:grid-cols-2">
-        <SignatureBlock
-          party="客户方确认（甲方）"
-          note="签署即表示接受本报价单所列范围、金额与条款。"
-          representative={presentation?.contactName}
-          contact={[presentation?.contactPhone, presentation?.contactEmail].filter(Boolean).join(" · ") || null}
-        />
-        <SignatureBlock
-          party="服务提供方（乙方）"
-          note={company.fullName}
-          representative={owner === "-" ? undefined : owner}
-          contact={[presentation?.ownerPhone || company.defaultOwnerPhone, presentation?.ownerEmail || company.defaultOwnerEmail].filter(Boolean).join(" · ") || null}
-          seal
-        />
-      </section>
-
-      {/* 页脚：公司全称 + 官网 + 机器溯源信息，与签署区用 1px 细线分层 */}
+      {/* 页脚：公司全称 + 官网 + 机器溯源信息，与上方条款用 1px 细线分层 */}
       <footer className="quote-doc-keep mt-6 space-y-1.5 border-t border-zinc-200 pt-3 text-[10.5px] leading-4 text-zinc-500">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <p className="truncate">{company.fullName}</p>

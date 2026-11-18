@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { GitCompareArrows, X } from "lucide-react";
 import type { QuoteBreakdown } from "@contracts/quote";
 import { QUOTE_DIFF_STATUS_LABELS, diffQuoteBreakdowns, summarizeQuoteDiff, type QuoteDiffStatus } from "@contracts/quoteDiff";
 import { formatCents } from "@/lib/quote";
@@ -71,12 +72,19 @@ export function QuoteDiffModal({ revisions, open, onOpenChange }: Props) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4 backdrop-blur-xs print:hidden" role="dialog" aria-modal="true">
       <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl">
-        <header className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-5 py-4">
-          <div>
-            <h3 className="text-base font-semibold text-zinc-900">报价版本并排 Diff 对比</h3>
-            <p className="mt-1 text-xs text-zinc-500">对比两个历史修订版本的条目增减、金额与毛利变化</p>
+        <header className="flex items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span aria-hidden className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+              <GitCompareArrows className="size-3.5" strokeWidth={1.75} />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-[16px] font-semibold leading-6 tracking-[-0.01em] text-zinc-900">报价版本并排 Diff 对比</h3>
+              <p className="mt-0.5 text-[12px] leading-5 text-zinc-500">对比两个历史修订版本的条目增减、金额与毛利变化</p>
+            </div>
           </div>
-          <button type="button" onClick={() => onOpenChange(false)} className="rounded-lg p-1 text-lg leading-none text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900" aria-label="关闭对比">×</button>
+          <button type="button" onClick={() => onOpenChange(false)} className="shrink-0 rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700" aria-label="关闭对比">
+            <X className="size-4" aria-hidden />
+          </button>
         </header>
 
         <div className="space-y-4 border-b border-zinc-200 bg-white p-5">

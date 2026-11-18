@@ -98,6 +98,21 @@ export function revokeAgentToken(userId: number, id: number): boolean {
   })();
 }
 
+/** 清空已撤销的历史令牌：只删 revoked_at 非空的记录，绝不触碰生效中的令牌。 */
+export function clearRevokedAgentTokens(userId: number): number {
+  ensureSchema();
+  const db = getSqliteClient();
+  return db.transaction(() => {
+    // 只删 revoked_at 非空的记录；生效中（revoked_at IS NULL）的令牌永远不会被这条语句命中。
+    const removed = db.prepare("DELETE FROM quote_agent_tokens WHERE user_id = ? AND revoked_at IS NOT NULL RETURNING id")
+      .all(userId) as { id: number }[];
+    if (removed.length === 0) return 0;
+    const audit = db.prepare("INSERT INTO audit_logs (actor_user_id, entity_type, entity_id, action, after_json, source, created_at) VALUES (?, 'quote_agent_token', ?, 'quote_agent_token.revoked_cleared', ?, 'human', unixepoch())");
+    for (const row of removed) audit.run(userId, row.id, JSON.stringify({ deleted: true }));
+    return removed.length;
+  }).immediate();
+}
+
 /** Password resets/changes, disable-enable and role changes all advance users.token_version. */
 export function resolveAgentToken(token: string): SessionUser | null {
   if (!/^fde_pat_[A-Za-z0-9_-]{43}$/.test(token)) return null;

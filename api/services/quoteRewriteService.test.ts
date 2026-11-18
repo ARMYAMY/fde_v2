@@ -1,13 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../lib/llm", () => ({ chatJson: vi.fn() }));
+const callOpenJiuwenAgent = vi.hoisted(() => vi.fn());
+const auditOpenJiuwenFallback = vi.hoisted(() => vi.fn());
+vi.mock("../integrations/openjiuwen", () => ({
+  callOpenJiuwenAgent,
+  auditOpenJiuwenFallback,
+  OpenJiuwenError: class OpenJiuwenError extends Error { kind: string; constructor(message: string, kind: string) { super(message); this.kind = kind; } },
+}));
+const resolveOpenJiuwenConfig = vi.hoisted(() => vi.fn());
+vi.mock("./openjiuwenConfig", () => ({ resolveOpenJiuwenConfig }));
 import { chatJson } from "../lib/llm";
+import { env } from "../lib/env";
 import { QuoteRewriteValidationError, rewriteQuoteText } from "./quoteRewriteService";
 
 const chat = vi.mocked(chatJson);
 const reply = (suggestion: string, cautions: string[] = []) => chat.mockResolvedValueOnce({ suggestion, cautions });
 const paymentDraft = "签约后付款50%，验收后付款50%，验收后30天内付清";
-beforeEach(() => chat.mockReset());
+beforeEach(() => {
+  chat.mockReset();
+  callOpenJiuwenAgent.mockReset();
+  auditOpenJiuwenFallback.mockReset();
+  resolveOpenJiuwenConfig.mockReset();
+  (env as { featureOpenjiuwenAgent: boolean }).featureOpenjiuwenAgent = false;
+});
 
 describe("quote rewrite service", () => {
   it("returns compatible wording and cautions while retaining business boundaries", async () => {
@@ -95,7 +111,7 @@ describe("quote rewrite service", () => {
 
   it("accepts a conservative nonnumeric empty-draft suggestion", async () => {
     reply("报价详情请双方核对", ["请补充付款条件"]);
-    await expect(rewriteQuoteText({ kind: "notes", text: "" })).resolves.toEqual({ suggestion: "报价详情请双方核对", cautions: ["请补充付款条件"] });
+    await expect(rewriteQuoteText({ kind: "notes", text: "" })).resolves.toMatchObject({ suggestion: "报价详情请双方核对", cautions: ["请补充付款条件"] });
   });
 
   it("accepts unchanged protected clauses with harmless punctuation and spacing", async () => {
@@ -117,7 +133,8 @@ describe("quote rewrite service", () => {
     const controller = new AbortController();
     reply(paymentDraft);
     await rewriteQuoteText({ kind: "paymentTerms", text: paymentDraft }, { signal: controller.signal, operationTimeoutMs: 1234 });
-    expect(chat).toHaveBeenLastCalledWith(expect.any(Array), expect.anything(), expect.objectContaining({ signal: controller.signal, operationTimeoutMs: 1234 }));
+    expect(chat).toHaveBeenLastCalledWith(expect.any(Array), expect.anything(), expect.objectContaining({ signal: controller.signal, operationTimeoutMs: expect.any(Number) }));
+    expect(chat.mock.lastCall?.[2]?.operationTimeoutMs).toBeLessThanOrEqual(1234);
   });
 
   it("rejects a late cancelled suggestion and preserves the original", async () => {
@@ -125,5 +142,46 @@ describe("quote rewrite service", () => {
     chat.mockImplementationOnce(async () => { controller.abort(); return { suggestion: paymentDraft, cautions: [] }; });
     await expect(rewriteQuoteText({ kind: "paymentTerms", text: paymentDraft }, { signal: controller.signal }))
       .rejects.toMatchObject({ name: "AbortError", resourceCode: "cancelled", message: expect.stringContaining("已保留原文") });
+  });
+});
+
+describe("quote rewrite 中台 agent 通道", () => {
+  it("开关开启且 agent 返回合规 JSON 时标注 ai-agent，且不调商汤", async () => {
+    (env as { featureOpenjiuwenAgent: boolean }).featureOpenjiuwenAgent = true;
+    resolveOpenJiuwenConfig.mockReturnValue({ ok: true });
+    callOpenJiuwenAgent.mockResolvedValue({ text: '{"suggestion":"报价包含税费，不包含差旅费用","cautions":["草稿未包含交付时间"]}', toolCalls: [], latencyMs: 1200, requestId: "t" });
+    const result = await rewriteQuoteText({ kind: "notes", text: "价格含税，不含差旅" });
+    expect(result.source).toBe("ai-agent");
+    expect(result.suggestion).toContain("不包含差旅");
+    expect(chat).not.toHaveBeenCalled();
+    expect(callOpenJiuwenAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("agent 改写改变数字时静默回落商汤（不展示违约结果）", async () => {
+    (env as { featureOpenjiuwenAgent: boolean }).featureOpenjiuwenAgent = true;
+    resolveOpenJiuwenConfig.mockReturnValue({ ok: true });
+    callOpenJiuwenAgent.mockResolvedValue({ text: '{"suggestion":"签约后付款100%，验收后付款0%，验收后90天内付清","cautions":[]}', toolCalls: [], latencyMs: 900, requestId: "t" });
+    chat.mockResolvedValue({ suggestion: "合同签订后支付50%，在验收后支付50%，在验收后30日内结清", cautions: [] });
+    const result = await rewriteQuoteText({ kind: "paymentTerms", text: "签约后付款50%，验收后付款50%，验收后30天内付清" });
+    expect(result.source).toBe("ai");
+    expect(result.suggestion).toContain("支付50%");
+    expect(auditOpenJiuwenFallback).toHaveBeenCalledTimes(1);
+  });
+
+  it("agent 返回非 JSON 时回落商汤", async () => {
+    (env as { featureOpenjiuwenAgent: boolean }).featureOpenjiuwenAgent = true;
+    resolveOpenJiuwenConfig.mockReturnValue({ ok: true });
+    callOpenJiuwenAgent.mockResolvedValue({ text: "抱歉我无法…", toolCalls: [], latencyMs: 500, requestId: "t" });
+    chat.mockResolvedValue({ suggestion: "报价包含税费，不包含差旅费用", cautions: [] });
+    const result = await rewriteQuoteText({ kind: "notes", text: "价格含税，不含差旅" });
+    expect(result.source).toBe("ai");
+  });
+
+  it("开关关闭时不调中台", async () => {
+    callOpenJiuwenAgent.mockResolvedValue({ text: '{"suggestion":"x"}', toolCalls: [], latencyMs: 1, requestId: "t" });
+    chat.mockResolvedValue({ suggestion: "报价包含税费，不包含差旅费用", cautions: [] });
+    const result = await rewriteQuoteText({ kind: "notes", text: "价格含税，不含差旅" });
+    expect(result.source).toBe("ai");
+    expect(callOpenJiuwenAgent).not.toHaveBeenCalled();
   });
 });

@@ -311,8 +311,13 @@ export default function QuoteDetail() {
         await printQuoteDocument(await quoteDocumentSnapshot());
         setExportNotice("已记录本次导出，并打开打印窗口。");
       } else {
-        const wb = buildQuoteWorkbook(quote, revision.breakdownJson, presentation, presentationMode);
-        const buffer = quoteWorkbookToArrayBuffer(wb);
+        const wb = buildQuoteWorkbook(
+          { ...quote, revisionNo: revision.revisionNo },
+          revision.breakdownJson,
+          presentation,
+          presentationMode
+        );
+        const buffer = await quoteWorkbookToArrayBuffer(wb);
         downloadBlob(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `${quote.quoteNo}-报价单.xlsx`);
         setExportNotice("Excel 报价单已生成并开始下载，本次导出已留痕。");
       }
@@ -641,6 +646,7 @@ export default function QuoteDetail() {
                     reviseConfig.mixedItems ? (
                       <BuilderPanel
                         key={`revision-${reviseBasis?.sourceRevisionNo}`}
+                        draftScope={`revision-${id}-${reviseBasis?.sourceRevisionNo}`}
                         roles={reviseRoles}
                         priceBookId={activeBook?.id}
                         priceBookVersion={activeBook?.version}

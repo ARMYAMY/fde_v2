@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import { QuotePresentationSchema } from "@contracts/quote";
+import { useQuoteAiTask } from "@/hooks/useQuoteAiTask";
+import { useQuoteInputDraft } from "@/hooks/useQuoteInputDraft";
+import { QuoteAiTaskStatus } from "./QuoteAiTaskStatus";
 import { Check, ChevronDown, Loader2, RotateCcw, Sparkles, Wand2 } from "lucide-react";
 import type { QuotePresentation } from "@contracts/quote";
 import { trpc } from "@/providers/trpc";
@@ -30,16 +34,15 @@ const EMPTY: QuotePresentation = {
 
 export function QuotePresentationPanel({ quoteId, customerName, quoteType, totalCents, value, canEdit }: Props) {
   const utils = trpc.useUtils();
-  const [draft, setDraft] = useState<QuotePresentation>({ ...EMPTY, ...(value ?? {}) });
+  const [draft, setDraft] = useQuoteInputDraft<QuotePresentation>(`presentation:${quoteId}`, { ...EMPTY, ...(value ?? {}) }, candidate => QuotePresentationSchema.safeParse(candidate).success);
   const [undo, setUndo] = useState<Partial<Record<RewriteField, string>>>({});
   const [saved, setSaved] = useState(false);
   const [rewriting, setRewriting] = useState<RewriteField | null>(null);
   const [rewriteError, setRewriteError] = useState("");
 
   useEffect(() => {
-    setDraft({ ...EMPTY, ...(value ?? {}) });
-    // 服务器数据到达时同步草稿，由 value 变化驱动，非级联渲染。
-  }, [value]);
+    if (value) setDraft(current => JSON.stringify(current) === JSON.stringify(EMPTY) ? { ...EMPTY, ...value } : current);
+  }, [value, setDraft]);
 
   const save = trpc.quote.updatePresentation.useMutation({
     onSuccess: async () => {
@@ -49,12 +52,14 @@ export function QuotePresentationPanel({ quoteId, customerName, quoteType, total
     },
   });
 
-  const rewrite = trpc.quote.rewriteText.useMutation({
-    onSuccess: result => {
-      if (!rewriting) return;
-      const field = rewriting;
+  const rewrite = useQuoteAiTask("rewrite", {
+    scope: `presentation:${quoteId}`,
+    accept: input => input.kind !== "title" && input.text === String(draft[input.kind] ?? "") && input.context?.customerName === customerName && input.context?.totalCents === totalCents,
+    onSuccess: (result, input) => {
+      if (input.kind === "title") return;
+      const field = input.kind;
       setUndo(current => ({ ...current, [field]: String(draft[field] ?? "") }));
-      setDraft(current => ({ ...current, [rewriting]: result.suggestion }));
+      setDraft(current => ({ ...current, [field]: result.suggestion }));
       setRewriteError("");
       setRewriting(null);
     },
@@ -70,7 +75,7 @@ export function QuotePresentationPanel({ quoteId, customerName, quoteType, total
     rewrite.mutate({
       kind,
       text: String(draft[kind as keyof QuotePresentation] ?? ""),
-      context: { customerName, quoteType, totalCents },
+      context: { customerName, quoteType, totalCents, quoteId },
     });
   }
 
@@ -87,6 +92,7 @@ export function QuotePresentationPanel({ quoteId, customerName, quoteType, total
 
   return (
     <section className="rounded-2xl border border-zinc-200/80 bg-white print:hidden">
+      <QuoteAiTaskStatus task={rewrite} />
       <details>
         <summary className="cursor-pointer list-none px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -201,8 +207,15 @@ export function QuotePresentationPanel({ quoteId, customerName, quoteType, total
               </div>
             ))}
             {rewriteError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">AI 改写未完成：{rewriteError}</p>}
-            {rewrite.data?.cautions.length ? (
-              <p className="rounded-lg bg-zinc-50 px-3 py-2 text-xs leading-5 text-zinc-500">改写提示：{rewrite.data.cautions.join("；")}</p>
+            {rewrite.data ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {rewrite.data.source === "ai-agent" && (
+                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] text-blue-600 ring-1 ring-blue-100">中台智能体</span>
+                )}
+                {rewrite.data.cautions.length > 0 && (
+                  <p className="rounded-lg bg-zinc-50 px-3 py-2 text-xs leading-5 text-zinc-500">改写提示：{rewrite.data.cautions.join("；")}</p>
+                )}
+              </div>
             ) : null}
           </div>
         </div>

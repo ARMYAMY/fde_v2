@@ -1242,7 +1242,7 @@ function CustomerQuotes({ customerGroupId, customerName }: { customerGroupId: nu
             <h3 className="font-semibold text-[#1a2332]">{customerName} · 报价记录</h3>
             <p className="text-xs text-[#6b7280] mt-1">共 {items.length} 份报价 · 合计 {totalCents > 0 ? `¥${(totalCents / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}` : '¥0'}（含各状态）</p>
           </div>
-          <button onClick={() => navigate('/quotes/builder')} className="text-xs text-[#3b82f6] hover:underline">去新建报价 →</button>
+          <button onClick={() => navigate(`/quotes/builder?customerGroupId=${customerGroupId}&customerName=${encodeURIComponent(customerName)}`)} className="text-xs text-[#3b82f6] hover:underline">去新建报价 →</button>
         </div>
         {items.length === 0 ? (
           <div className="text-center py-8 text-sm text-[#9ca3af]">

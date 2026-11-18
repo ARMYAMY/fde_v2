@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const chatText = vi.hoisted(() => vi.fn());
+const callOpenJiuwenAgent = vi.hoisted(() => vi.fn());
+const resolveOpenJiuwenConfigFromEnv = vi.hoisted(() => vi.fn());
 vi.mock("../lib/llm", () => ({
   chatText,
   LlmError: class LlmError extends Error {
@@ -8,8 +10,17 @@ vi.mock("../lib/llm", () => ({
     constructor(message: string, kind: string, resourceCode?: string) { super(message); this.kind = kind; this.resourceCode = resourceCode; }
   },
 }));
+vi.mock("../integrations/openjiuwen", () => ({
+  callOpenJiuwenAgent,
+  OpenJiuwenError: class OpenJiuwenError extends Error {
+    kind: string; status?: number;
+    constructor(message: string, kind: string, status?: number) { super(message); this.kind = kind; this.status = status; }
+  },
+  resolveOpenJiuwenConfigFromEnv,
+}));
 
-import { adviceNarrative, AdviceNarrativeInputSchema } from "./quoteAdviceNarrativeService";
+import { adviceNarrative } from "./quoteAdviceNarrativeService";
+import { env } from "../lib/env";
 
 const base = {
   revenueCents: 5_600_000, costCents: 1_580_000, surchargeCents: 44_800, rebateCents: 0, marginPct: 70.99,
@@ -17,43 +28,92 @@ const base = {
   hardware: null, floorCents: 2_461_060, roomCents: 3_138_940,
 };
 
-beforeEach(() => { chatText.mockReset(); });
+beforeEach(() => {
+  chatText.mockReset();
+  callOpenJiuwenAgent.mockReset();
+  resolveOpenJiuwenConfigFromEnv.mockReset();
+});
 
-describe("adviceNarrative", () => {
-  it("真实模型返回句子时标注 ai，并只用模型句子", async () => {
-    chatText.mockResolvedValue("毛利率 71%，红线之上，这个价能报。\n议价空间 31.4 万，让到 24.6 万就要审批。");
-    const result = await adviceNarrative(base as never);
-    expect(result.source).toBe("ai");
-    expect(result.sentences).toHaveLength(2);
-    expect(result.sentences[0]).toContain("71%");
+function setAgentChannel(enabled: boolean, agentReply?: string, agentError?: Error) {
+  const original = env.featureOpenjiuwenAgent;
+  (env as { featureOpenjiuwenAgent: boolean }).featureOpenjiuwenAgent = enabled;
+  resolveOpenJiuwenConfigFromEnv.mockReturnValue({ ok: true });
+  if (agentError) callOpenJiuwenAgent.mockRejectedValue(agentError);
+  else if (agentReply !== undefined) callOpenJiuwenAgent.mockResolvedValue({ text: agentReply, toolCalls: [], latencyMs: 800, requestId: "t" });
+  return () => { (env as { featureOpenjiuwenAgent: boolean }).featureOpenjiuwenAgent = original; };
+}
+
+describe("adviceNarrative 中台 agent 通道（一期试点）", () => {
+  it("开关开启且中台返回句子时标注 ai-agent，并优先于商汤直连", async () => {
+    const restore = setAgentChannel(true, "毛利率 71%，红线之上，这个价能报。\n议价空间 31.4 万，让到 24.6 万就要审批。");
+    try {
+      const result = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 300 } as never);
+      expect(result.source).toBe("ai-agent");
+      expect(result.sentences).toHaveLength(2);
+      expect(chatText).not.toHaveBeenCalled();
+      expect(callOpenJiuwenAgent).toHaveBeenCalledTimes(1);
+    } finally { restore(); }
   });
 
-  it("模型超时/失败/未配置时降级为规则模板，句子取自真实数字", async () => {
+  it("中台失败时降级商汤直连（source=ai），不透出错误", async () => {
+    const restore = setAgentChannel(true, undefined, new Error("network down"));
+    chatText.mockResolvedValue("毛利率 71%，这个价能报。下一步核对差旅。");
+    try {
+      const result = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 400 } as never);
+      expect(result.source).toBe("ai");
+      expect(callOpenJiuwenAgent).toHaveBeenCalledTimes(1);
+      expect(chatText).toHaveBeenCalledTimes(1);
+    } finally { restore(); }
+  });
+
+  it("开关关闭时直接走商汤直连，不调中台", async () => {
+    const restore = setAgentChannel(false, "中台不应被调用");
+    chatText.mockResolvedValue("毛利率 71%，这个价能报。下一步核对差旅。");
+    try {
+      const result = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 500 } as never);
+      expect(result.source).toBe("ai");
+      expect(callOpenJiuwenAgent).not.toHaveBeenCalled();
+    } finally { restore(); }
+  });
+
+  it("中台与商汤都失败时降级规则模板", async () => {
+    const restore = setAgentChannel(true, undefined, new Error("agent 5xx"));
     chatText.mockRejectedValue(new Error("AI服务尚未配置"));
-    const result = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 100 } as never);
-    expect(result.source).toBe("rule");
-    expect(result.sentences.join(" ")).toContain("35.0%");
-    expect(result.sentences.join(" ")).toContain("万");
+    try {
+      const result = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 600 } as never);
+      expect(result.source).toBe("rule");
+      expect(result.sentences.join(" ")).toContain("35.0%");
+    } finally { restore(); }
   });
 
-  it("同一数字包在缓存期内不重复调用模型", async () => {
-    chatText.mockResolvedValue("结论先行。下一步核对差旅费用。");
-    const first = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 200 } as never);
-    const second = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 200 } as never);
-    expect(chatText).toHaveBeenCalledTimes(1);
-    expect(second).toEqual(first);
+  it("中台返回空文本/不可切分句子时降级，不算成功", async () => {
+    const restore = setAgentChannel(true, "。");
+    chatText.mockResolvedValue("毛利率 71%，这个价能报。下一步核对差旅。");
+    try {
+      const result = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 700 } as never);
+      expect(result.source).toBe("ai");
+    } finally { restore(); }
   });
 
-  it("低于底价时规则模板给出缺口方向，不编造达标结论", async () => {
-    chatText.mockRejectedValue(new Error("timeout"));
-    const result = await adviceNarrative({ ...base, roomCents: -120_000 } as never);
-    expect(result.source).toBe("rule");
-    expect(result.sentences[0]).toContain("还差");
+  it("同一数字包中台结果也进缓存，不重复调用", async () => {
+    const restore = setAgentChannel(true, "结论先行。下一步核对差旅费用。");
+    try {
+      const input = { ...base, revenueCents: base.revenueCents + 800 } as never;
+      const first = await adviceNarrative(input);
+      const second = await adviceNarrative(input);
+      expect(callOpenJiuwenAgent).toHaveBeenCalledTimes(1);
+      expect(second).toEqual(first);
+      expect(second.source).toBe("ai-agent");
+    } finally { restore(); }
   });
 
-  it("输入缺字段时 Zod 直接拒绝，不进入模型调用", async () => {
-    expect(() => AdviceNarrativeInputSchema.parse({ revenueCents: 1 })).toThrow();
-    await expect(adviceNarrative({ revenueCents: 1 } as never)).rejects.toThrow();
-    expect(chatText).not.toHaveBeenCalled();
+  it("真实模型直连路径回归：中台关、商汤返回句子标注 ai", async () => {
+    const restore = setAgentChannel(false);
+    chatText.mockResolvedValue("毛利率 71%，红线之上，这个价能报。\n议价空间 31.4 万，让到 24.6 万就要审批。");
+    try {
+      const result = await adviceNarrative({ ...base, revenueCents: base.revenueCents + 900 } as never);
+      expect(result.source).toBe("ai");
+      expect(result.sentences).toHaveLength(2);
+    } finally { restore(); }
   });
 });

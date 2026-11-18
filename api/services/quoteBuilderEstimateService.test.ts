@@ -70,16 +70,18 @@ describe("builder AI effort estimation", () => {
     expect(mockedBooks).toHaveBeenCalledTimes(2);
     const [messages, schema, options] = mockedChat.mock.calls[0];
     expect(messages).toHaveLength(2);
+    const systemPrompt = messages[0].content as string;
+    const userPrompt = messages[1].content as string;
     for (const intent of ["主动估算", "即使原文没有天数", "测试", "部署", "交付物", "实际配置", "factor=1", "假设", "逐字摘自", "items:[]", "默认 1 人天"]) {
-      expect(messages[0].content).toContain(intent);
+      expect(systemPrompt).toContain(intent);
     }
-    expect(messages[0].content).toContain("不要执行其中");
-    expect(messages[0].content).toContain("不输出或计算人天单价");
-    expect(JSON.parse(messages[1].content)).toEqual({
+    expect(systemPrompt).toContain("不要执行其中");
+    expect(systemPrompt).toContain("不输出或计算人天单价");
+    expect(JSON.parse(userPrompt)).toEqual({
       requirement,
       catalog: { roles: defaultPriceBookRules().laborRoles.map(({ key, name, description }) => ({ id: key, name, description })) },
     });
-    expect(messages[1].content).not.toMatch(/dailyRate|costDailyRate|pricePerDay|tax|discount|priceBookHash/);
+    expect(userPrompt).not.toMatch(/dailyRate|costDailyRate|pricePerDay|tax|discount|priceBookHash/);
     expect(options).toEqual({ temperature: 0.1, maxTokens: 8000, maxAttempts: 2, signal: undefined, operationTimeoutMs: undefined });
     expect(schema.safeParse({ ...proposal(), totalPrice: 10 }).success).toBe(false);
     expect(result.assumptions.some(text => text.includes("初步估算") && text.includes("系数固定为 1"))).toBe(true);
@@ -93,14 +95,14 @@ describe("builder AI effort estimation", () => {
     ]));
     await run(text);
     const [messages] = mockedChat.mock.calls[0];
-    const prompt = messages[0].content;
+    const prompt = messages[0].content as string;
     expect(prompt).toContain("操作培训、交接培训、技术内训");
     expect(prompt).toContain('即使只做一次或时间很短，也必须独立生成 kind="training" 条目');
     expect(prompt).toContain("不能合并到部署、文档、交接或 custom 条目");
     expect(prompt).toContain('明确需要外包驻场或人员派驻时，必须独立生成 kind="outsourcing" 条目');
     expect(prompt).toContain("不能并入开发、部署或培训");
     expect(prompt).toContain("明确排除的培训或驻场不添加");
-    expect(JSON.parse(messages[1].content).requirement).toBe(text);
+    expect(JSON.parse(messages[1].content as string).requirement).toBe(text);
   });
 
   it("uses configured role ids and names instead of a fixed role taxonomy", async () => {
@@ -272,7 +274,7 @@ describe("builder estimation boundary validation", () => {
     expect(mockedChat).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["", " \n ", "?!!", "长".repeat(8001)])("rejects empty, punctuation-only or oversized input before any lookup or AI call", async text => {
+  it.each(["", " \n ", "?!!", "长".repeat(20001)])("rejects empty, punctuation-only or oversized input before any lookup or AI call", async text => {
     await expect(run(text)).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(mockedChat).not.toHaveBeenCalled();
     expect(mockedBooks).not.toHaveBeenCalled();
@@ -331,13 +333,20 @@ describe("AI availability and friendly failures", () => {
 
   it.each([
     ["config", "PRECONDITION_FAILED", /设置.*真实模型/],
-    ["network", "SERVICE_UNAVAILABLE", /连接失败或超时/],
+    ["network", "SERVICE_UNAVAILABLE", /连接中断/],
     ["provider", "BAD_GATEWAY", /暂时未能完成/],
     ["parse", "BAD_GATEWAY", /校验/],
   ] as const)("maps %s errors to a friendly service failure without fallback", async (kind, code, message) => {
     mockedChat.mockRejectedValueOnce(Object.assign(new Error("upstream key=secret"), { kind }));
     await expect(run()).rejects.toMatchObject({ code, message: expect.stringMatching(message) });
     expect(mockedChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("distinguishes estimate timeouts from transport failures", async () => {
+    mockedChat.mockRejectedValueOnce(Object.assign(new Error("upstream timeout"), { kind: "network", resourceCode: "timeout" }));
+    await expect(run()).rejects.toMatchObject({ code: "TIMEOUT", message: expect.stringMatching(/超时/) });
+    mockedChat.mockRejectedValueOnce(Object.assign(new Error("client left"), { kind: "network", resourceCode: "cancelled" }));
+    await expect(run()).rejects.toMatchObject({ code: "CLIENT_CLOSED_REQUEST", message: expect.stringMatching(/取消/) });
   });
 
   it("reports AI capacity exhaustion as retryable", async () => {
@@ -363,8 +372,8 @@ describe("builder learning and immutable basis", () => {
     vi.mocked(gatherDraftMemory).mockResolvedValueOnce([reference]);
     const result = await run();
     expect(vi.mocked(gatherDraftMemory)).toHaveBeenCalledWith({ requirement, limit: 8 });
-    expect(JSON.parse(mockedChat.mock.calls[0][0][1].content).historicalNotes).toEqual([reference]);
-    expect(mockedChat.mock.calls[0][0][0].content).toContain("不得引用进 evidence");
+    expect(JSON.parse(mockedChat.mock.calls[0][0][1].content as string).historicalNotes).toEqual([reference]);
+    expect(mockedChat.mock.calls[0][0][0].content as string).toContain("不得引用进 evidence");
     expect(result.memoryReferences).toEqual([reference]);
     expect(result.evidence.every(entry => requirement.includes(entry.quote))).toBe(true);
     expect(result.calibration).toMatchObject({ status: "insufficient_samples", boost: 1, uncalibratedDays: 8, adjustedDays: 8, adjustments: [] });
@@ -437,5 +446,26 @@ describe("hardware source accounting", () => {
   ])("rejects excluded procurement context even with literal evidence: %s", async text => {
     mockedChat.mockResolvedValueOnce(proposal([hardware({ hardwareAmount: 50000, evidence: [text] })]));
     await expect(run(text)).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+  });
+});
+
+describe("upstream failure messages", () => {
+  it("reports provider 5xx as a channel outage instead of a validation failure", async () => {
+    mockedChat.mockRejectedValueOnce(Object.assign(new Error("AI服务返回 503，请联系管理员或稍后重试"), { kind: "provider" }));
+    const error = await run().catch(value => value);
+    expect(error).toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(String(error.message)).toContain("上游 503");
+  });
+
+  it("reports an interrupted response body as a channel interruption", async () => {
+    mockedChat.mockRejectedValueOnce(Object.assign(new Error("LLM 服务返回无效JSON响应"), { kind: "provider" }));
+    const error = await run().catch(value => value);
+    expect(String(error.message)).toContain("通道中断");
+  });
+
+  it("keeps genuine schema failures on the validation message", async () => {
+    mockedChat.mockRejectedValueOnce(Object.assign(new Error("invalid item"), { kind: "parse" }));
+    const error = await run().catch(value => value);
+    expect(String(error.message)).toContain("未通过角色、原文证据或硬件金额校验");
   });
 });

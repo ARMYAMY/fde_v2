@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router';
-import { Search } from 'lucide-react';
+import { AlertTriangle, Search } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { Input } from '@/components/ui/input';
 import EditableList from '@/components/common/EditableList';
@@ -250,8 +250,9 @@ export default function TalkTracks() {
             </div>
             {item.intent && <p className="text-xs text-[#6b7280]">意图: {item.intent}</p>}
             {item.risk && (
-              <p className="text-xs text-orange-600 flex items-center gap-1">
-                <span className="font-medium">⚠ 注意:</span> {item.risk}
+              <p className="flex items-start gap-1 text-xs text-orange-600">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span><span className="font-medium">注意：</span>{item.risk}</span>
               </p>
             )}
           </div>

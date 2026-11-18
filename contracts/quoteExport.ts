@@ -1,6 +1,6 @@
 import type { QuoteBreakdown, QuoteLine } from "./quote";
-import { BUILDER_UNIT_LABEL, itemKindLabel, type BuilderItem } from "./builder";
-import { formatCentsDecimal, sumCents } from "./money";
+import { BUILDER_UNIT_LABEL, itemKindLabel, taxCategoryRate, type BuilderItem, type BuilderTaxConfig, type TaxCategory } from "./builder";
+import { formatCentsDecimal, sumCents, percentOfCents } from "./money";
 
 export type PresentationMode = "value_pack" | "man_day";
 export type ClientQuoteLine = QuoteLine & { workload: string };
@@ -141,4 +141,139 @@ export function buildQuoteSummary(title: string, customerName: string, quoteNo: 
       .map(line => `· ${line.label}（${line.workload}）：${formatCentsDecimal(line.amountCents)} 元`),
     "", `含税总价：${formatCentsDecimal(breakdown.totals.totalCents)} 元（价目表 v${breakdown.priceBookVersion}）`,
   ].join("\n");
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * 采购订单口径（服务销售合同附件一）：与报价单同一份 breakdown，只换展示口径。
+ * 分组规则（自动，不新增录入字段）：
+ * - hardware / supply（按量计费）→ 年度订阅类；名称或交付说明含「运维/维保」→ 产品运维，「增值/加值」→ 增值服务；
+ * - custom / training / outsourcing（按人天）→ 定制化服务；
+ * - 税率逐行回查价目表条目的税目（mixedItems → taxCategory → taxCategoryRate），不硬编码。
+ * ------------------------------------------------------------------------------------------- */
+
+export type PurchaseOrderGroup = "annual" | "custom";
+
+export type PurchaseOrderLineData = {
+  key: string;
+  group: PurchaseOrderGroup;
+  /** 硬件产品 / 云与 Token / 软件与差旅 / 产品运维 / 增值服务 / 定制化服务。 */
+  productType: string;
+  label: string;
+  /** 数量（按量行的台/套/年包数量，或人天）。 */
+  quantity: number;
+  unitText: string;
+  /** 折后未税单价（分），= 行金额 / 数量。 */
+  unitPriceCents: number;
+  /** 折后未税总价（分）。 */
+  amountCents: number;
+  /** 行税额（分）：amountCents × 税目税率。 */
+  taxCents: number;
+  ratePct: number;
+  rateLabel: string;
+  remark: string;
+};
+
+const PO_TAX_RATE_LABEL: Record<TaxCategory, string> = {
+  service_6: "6%",
+  hardware_13: "13%",
+  software_license_13: "13%",
+  tech_dev_0: "免税 0%",
+};
+
+const PO_PRODUCT_TYPE_ORDER = ["硬件产品", "云与 Token", "软件与差旅", "产品与服务", "产品运维", "增值服务", "定制化服务"];
+
+function poMixedItems(breakdown: QuoteBreakdown): BuilderItem[] {
+  return breakdown.config.mode === "project" ? breakdown.config.mixedItems ?? [] : [];
+}
+
+function poTaxConfig(breakdown: QuoteBreakdown): BuilderTaxConfig | undefined {
+  return breakdown.config.mode === "project" ? breakdown.config.mixedConfig : undefined;
+}
+
+function poSourceItem(breakdown: QuoteBreakdown, line: QuoteLine): BuilderItem | undefined {
+  const items = poMixedItems(breakdown);
+  return items.find(item => item.id === line.sourceItemId)
+    ?? items.find(item => `mixed-${item.id}` === line.key);
+}
+
+function poSpecialServiceType(item: BuilderItem): string | null {
+  const text = `${item.name} ${item.note}`;
+  if (/运维|维保/.test(text)) return "产品运维";
+  // 「增值税」不是增值服务：只认「增值（服务/包/功能）」或「加值」。
+  if (/增值(?!税)|加值/.test(text)) return "增值服务";
+  return null;
+}
+
+function poProductType(line: QuoteLine, item: BuilderItem | undefined): { group: PurchaseOrderGroup; productType: string } {
+  if (!item) {
+    return line.category === "labor"
+      ? { group: "custom", productType: "定制化服务" }
+      : { group: "annual", productType: "产品与服务" };
+  }
+  if (item.kind === "hardware") return { group: "annual", productType: "硬件产品" };
+  if (item.kind === "supply") {
+    const special = poSpecialServiceType(item);
+    if (special) return { group: "annual", productType: special };
+    if (item.catalogCategory === "cloud") return { group: "annual", productType: "云与 Token" };
+    if (item.catalogCategory === "software_expense") return { group: "annual", productType: "软件与差旅" };
+    return { group: "annual", productType: "产品与服务" };
+  }
+  return { group: "custom", productType: "定制化服务" };
+}
+
+function poLineTax(breakdown: QuoteBreakdown, item: BuilderItem | undefined): { pct: number; label: string } {
+  const config = poTaxConfig(breakdown);
+  if (!item || !config) {
+    const pct = config?.serviceTaxPct ?? 6;
+    return { pct, label: pct === 0 ? "免税 0%" : `${pct}%` };
+  }
+  return { pct: taxCategoryRate(item.taxCategory, config), label: PO_TAX_RATE_LABEL[item.taxCategory] };
+}
+
+/** 采购订单明细行：年度订阅类（含运维/增值）在前、定制化人天在后，各段内保持报价顺序。 */
+export function purchaseOrderLines(breakdown: QuoteBreakdown): PurchaseOrderLineData[] {
+  const rows = breakdown.lines
+    .filter(line => line.category !== "tax" && !line.informational && line.amountCents !== 0)
+    .map(line => {
+      const item = poSourceItem(breakdown, line);
+      const { group, productType } = poProductType(line, item);
+      const tax = poLineTax(breakdown, item);
+      const quantity = line.quantity > 0 ? line.quantity : 1;
+      return {
+        key: line.key,
+        group,
+        productType,
+        label: line.label,
+        quantity,
+        unitText: item?.unit ? BUILDER_UNIT_LABEL[item.unit].short : line.category === "labor" ? "人天" : "项",
+        unitPriceCents: Math.round(line.amountCents / quantity),
+        amountCents: line.amountCents,
+        taxCents: percentOfCents(line.amountCents, tax.pct),
+        ratePct: tax.pct,
+        rateLabel: tax.label,
+        remark: (item?.note ?? "").slice(0, 400),
+      };
+    });
+  const annual = rows.filter(row => row.group === "annual")
+    .sort((a, b) => PO_PRODUCT_TYPE_ORDER.indexOf(a.productType) - PO_PRODUCT_TYPE_ORDER.indexOf(b.productType));
+  return [...annual, ...rows.filter(row => row.group === "custom")];
+}
+
+export type PurchaseOrderTotalsData = {
+  taxRateText: string;
+  excludingTaxCents: number;
+  taxCents: number;
+  includingTaxCents: number;
+};
+
+export function purchaseOrderTotals(rows: PurchaseOrderLineData[]): PurchaseOrderTotalsData {
+  const excludingTaxCents = sumCents(rows.map(row => row.amountCents));
+  const taxCents = sumCents(rows.map(row => row.taxCents));
+  const labels = Array.from(new Set(rows.map(row => row.rateLabel)));
+  return {
+    taxRateText: labels.length ? labels.join(" / ") : "以采购订单约定为准",
+    excludingTaxCents,
+    taxCents,
+    includingTaxCents: excludingTaxCents + taxCents,
+  };
 }

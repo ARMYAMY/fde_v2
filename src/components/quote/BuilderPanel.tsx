@@ -3,7 +3,7 @@ import { createBusinessId } from "@/lib/businessId";
 import { QuoteDetailTabs } from "@/components/quote/QuoteDetailTabs";
 import { useTabPanel } from "@/components/quote/useTabPanel";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Sparkles, Undo2 } from "lucide-react";
+import { ArrowRight, ChevronDown, Undo2 } from "lucide-react";
 import {
   BUNDLES,
   BUILDER_CATALOG_CATEGORY_LABEL,
@@ -24,31 +24,38 @@ import {
   type BuilderRole,
   type BuilderTaxConfig,
   type CopilotAction,
+  type FdeAssistantContext,
   type OptimizePlan,
   type ProjectQuoteConfigLike,
 } from "@contracts/builder";
 import { computeQuote, QuoteConfigSchema, stableStringify, type PriceBookCatalogEntry, type PriceBookRules } from "@contracts/quote";
 import { buildBuilderSchedule } from "@contracts/builderSchedule";
 import type { BuilderEstimateResult } from "@contracts/quoteBuilderEstimate";
-import { trpc } from "@/providers/trpc";
 import { useQuoteBuilder } from "@/hooks/useQuoteBuilder";
+import { useQuoteAiTask } from "@/hooks/useQuoteAiTask";
+import { useQuoteInputDraft } from "@/hooks/useQuoteInputDraft";
+import { BuilderDraftSchema } from "@/lib/quoteDraft";
+import { QuoteAiTaskStatus } from "@/components/quote/QuoteAiTaskStatus";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { QuoteAssistantLauncher } from "@/components/quote/QuoteAssistantLauncher";
 import { BuilderCopilot } from "@/components/quote/BuilderCopilot";
 import { QuoteKpiStrip } from "@/components/quote/QuoteKpiStrip";
 import { QuoteAdviceSection } from "@/components/quote/QuoteAdviceSection";
+import { BuilderSchedule } from "@/components/quote/BuilderSchedule";
 import { BuilderItemsEditor } from "@/components/quote/BuilderItemsEditor";
 import { QuoteMarginBar } from "@/components/quote/QuoteMarginBar";
 import { QuoteRequirementInput } from "@/components/quote/QuoteRequirementInput";
 import { EstimateQuestionsPanel } from "@/components/quote/EstimateQuestionsPanel";
 import { WorkBlockLibrary } from "@/components/quote/WorkBlockLibrary";
 import { AddIconButton, AssembleButton, GhostAddButton } from "@/components/quote/AddButtons";
+import { BundleGlyph, QuickStackGlyph } from "@/components/quote/QuickBundleArtwork";
 import { formatCents } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { QuoteContextFooter } from "@/components/quote/QuoteContextCard";
 import type { BuilderDraft, RequirementDraft } from "@/lib/quoteDraft";
 
 type Props = {
+  draftScope?: string;
   roles: BuilderRole[];
   /** 四大类全口径价目表：报价页可直接点选插入 */
   catalog?: PriceBookCatalogEntry[];
@@ -68,6 +75,21 @@ type Props = {
   disabled?: boolean;
   /** LANE-A：价目基线一行（原先单独的灰色参数长条）由页面传入，并入需求卡底部。 */
   baseline?: { bookName: string; version: number; roleCount: number; catalogCount: number; taxSummary: string; floorSummary: string; onOpenPriceBook?: () => void };
+  /** 从「FDE 助手」直达时，进入面板即打开报价助手对话。 */
+  initialCopilotOpen?: boolean;
+  copilotOpen?: boolean;
+  onCopilotOpenChange?: (open: boolean) => void;
+  /** 报价参谋场景：新建工作台传 builder；修改报价弹窗传 revise。 */
+  assistantStage?: "builder" | "revise";
+  /** 详情页带来的 grounded 上下文（修订弹窗里透传给助手）。 */
+  assistantContext?: FdeAssistantContext;
+  /** 详情页助手识别到改单意图后带过来的指令（一次性自动执行）。 */
+  copilotHandoff?: string | null;
+  onCopilotHandoffConsumed?: () => void;
+  /** KPI 四卡是否吸顶；弹窗内滚动场景（修改报价）传 false，避免遮挡明细。 */
+  kpiSticky?: boolean;
+  /** 来源报价（修订/详情场景）：用于审计上下文与引用。 */
+  quoteId?: number;
 };
 
 function newItem(roleId: string): BuilderItem {
@@ -89,19 +111,24 @@ const CATALOG_TAB_LABEL: Record<BuilderCatalogCategory, string> = {
 };
 
 /** 需求输入与报价共用同一份明细，AI 生成后即可编辑和保存。 */
-export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHash, priceBookRules, catalog = [], taxConfig = DEFAULT_TAX_CONFIG, onSendToQuote, onAiTitle, onStageChange, initialItems = [], initialDiscount = 100, initialDraft, onDraftChange, onConfigChange, disabled = false, baseline }: Props) {
+export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHash, priceBookRules, catalog = [], taxConfig = DEFAULT_TAX_CONFIG, onSendToQuote, onAiTitle, onStageChange, initialItems = [], initialDiscount = 100, initialDraft, onDraftChange, onConfigChange, disabled = false, baseline, kpiSticky = true, draftScope = "new", initialCopilotOpen = false, copilotOpen: controlledCopilotOpen, onCopilotOpenChange, assistantStage = "builder", assistantContext, copilotHandoff = null, onCopilotHandoffConsumed, quoteId }: Props) {
+  const [localDraft, setLocalDraft] = useQuoteInputDraft<BuilderDraft>(`builder:${draftScope}:${priceBookHash ?? priceBookId}`, initialDraft ?? { items: initialItems, discountPct: initialDiscount, generatedItemIds: [], estimate: null, requirement: { text: "", materials: [], completed: false } }, value => BuilderDraftSchema.safeParse(value).success);
+  const effectiveDraft = initialDraft ?? localDraft;
   const defaultRoleId = roles[0]?.id ?? "";
-  const builder = useQuoteBuilder(initialDraft?.items ?? initialItems, initialDraft?.discountPct ?? initialDiscount);
+  const builder = useQuoteBuilder(effectiveDraft?.items ?? initialItems, effectiveDraft?.discountPct ?? initialDiscount);
   const { items, discountPct } = builder;
-  const [latestEstimate, setEstimateResult] = useState<BuilderEstimateResult | null>(initialDraft?.estimate ?? null);
-  const [requirementDraft, setRequirementDraft] = useState<RequirementDraft>(initialDraft?.requirement ?? { text: "", materials: [], completed: false });
+  const [latestEstimate, setEstimateResult] = useState<BuilderEstimateResult | null>(effectiveDraft?.estimate ?? null);
+  const [requirementDraft, setRequirementDraft] = useState<RequirementDraft>(effectiveDraft?.requirement ?? { text: "", materials: [], completed: false });
   const [aiBusy, setAiBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const detailTab = useTabPanel("schedule", "quote-detail-tabs");
-  const [parallel, setParallel] = useState(2);
+  const [scheduleStaffing, setScheduleStaffing] = useState<Record<string, number>>({});
   const [aiStatus, setAiStatus] = useState("");
-  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [localCopilotOpen, setLocalCopilotOpen] = useState(Boolean(initialCopilotOpen));
+  const copilotOpen = controlledCopilotOpen ?? localCopilotOpen;
+  const setCopilotOpen = onCopilotOpenChange ?? setLocalCopilotOpen;
   const [plans, setPlans] = useState<OptimizePlan[] | null>(null);
+  const [plansNote, setPlansNote] = useState("");
   const [plansFor, setPlansFor] = useState("");
   const [selectedCatalogKeys, setSelectedCatalogKeys] = useState<Set<string>>(() => new Set());
   /** LANE-B：标准价目表抽屉当前分类（默认人力与专家）。 */
@@ -109,12 +136,17 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
   const basis = stableStringify({ items, discountPct, roles, taxConfig });
   const currentBasis = useRef(basis);
   const detailsHeading = useRef<HTMLDivElement>(null);
-  const [generatedItemIds, setGeneratedItemIds] = useState<Set<string>>(() => new Set(initialDraft?.generatedItemIds));
+  const [generatedItemIds, setGeneratedItemIds] = useState<Set<string>>(() => new Set(effectiveDraft?.generatedItemIds));
   useEffect(() => { currentBasis.current = basis; }, [basis]);
   useEffect(() => {
-    onDraftChange?.({ items, discountPct, generatedItemIds: items.filter(item => generatedItemIds.has(item.id)).map(item => item.id), estimate: latestEstimate, requirement: requirementDraft });
-  }, [items, discountPct, generatedItemIds, latestEstimate, requirementDraft, onDraftChange]);
-  const optimize = trpc.quote.optimizeWithAi.useMutation();
+    const snapshot = { items, discountPct, generatedItemIds: items.filter(item => generatedItemIds.has(item.id)).map(item => item.id), estimate: latestEstimate, requirement: requirementDraft };
+    if (onDraftChange) onDraftChange(snapshot); else setLocalDraft(snapshot);
+  }, [items, discountPct, generatedItemIds, latestEstimate, requirementDraft, onDraftChange, setLocalDraft]);
+  const optimize = useQuoteAiTask("optimize", {
+    accept: input => stableStringify({ items: input.items, discountPct: input.discountPct, roles: input.roles, taxConfig: input.taxConfig }) === currentBasis.current,
+    onPartial: result => { setPlans(result.plans); setPlansFor(currentBasis.current); setPlansNote(""); },
+    onSuccess: (result, _input, restored) => { if (restored) { setPlans(result.plans); setPlansFor(currentBasis.current); setPlansNote(result.note ?? ""); } },
+  });
   const estimateId = latestEstimate && items.some(item => latestEstimate.items.some(estimated => estimated.id === item.id)) ? latestEstimate.estimateId : undefined;
 
   const prepared = useMemo(() => {
@@ -141,7 +173,7 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
     catch (error) { return { summary: computeBuilderQuote([], roles, discountPct, taxConfig), error: error instanceof Error ? error.message : "金额无法计算" }; }
   }, [items, roles, discountPct, taxConfig]);
   const { summary } = pricing;
-  const schedule = useMemo(() => buildBuilderSchedule(items, roles, taxConfig, parallel), [items, roles, taxConfig, parallel]);
+  const schedule = useMemo(() => buildBuilderSchedule(items, roles, taxConfig, 1, scheduleStaffing), [items, roles, taxConfig, scheduleStaffing]);
   useEffect(() => { onConfigChange?.(pricing.error ? null : prepared.config); }, [onConfigChange, prepared.config, pricing.error]);
   const effortDays = Math.round(summary.lines.reduce((total, line) => total + line.effortDays, 0) * 100) / 100;
   const hasItems = items.length > 0;
@@ -150,6 +182,21 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
   const editingDisabled = disabled || aiBusy;
 
   const priceAdvice = pricingAdvice(summary, taxConfig.marginFloorPct);
+  /** 助手问答的实时口径：把当前明细确定性算出的价/成本/毛利/红线一并带上，避免模型只能说「成本待补全」。 */
+  const copilotContext = useMemo<FdeAssistantContext>(() => ({
+    ...assistantContext,
+    totalCents: summary.totals.totalCents,
+    subtotalCents: summary.totals.revenueCents,
+    taxCents: summary.totals.taxCents,
+    discountCents: summary.totals.discountCents,
+    marginCents: summary.totals.grossProfitCents,
+    marginPercent: summary.marginPct,
+    costUnknown: summary.missingCostRates,
+    belowRedline: summary.belowFloor,
+    redlineBreaches: summary.redlineBreaches.map(breach => breach.bucket),
+    softwareFloorPct: summary.serviceFloorPct,
+    hardwareFloorPct: summary.hardwareFloorPct,
+  }), [summary, assistantContext]);
 
   function receiveEstimate(result: BuilderEstimateResult) {
     if (disabled) throw new Error("当前报价正在保存，请稍后重试。");
@@ -180,12 +227,12 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
 
   async function requestOptimize(budgetTotal: number | null) {
     const requestedBasis = basis;
-    setPlans(null); setAiStatus("");
+    setPlans(null); setPlansNote(""); setAiStatus("");
     const budget = budgetTotal !== null && Number.isFinite(budgetTotal) && budgetTotal >= 0 ? budgetTotal : null;
     try {
-      const result = await optimize.mutateAsync({ items, roles, discountPct, taxConfig, budgetTotal: budget });
+      const result = await optimize.mutateAsync({ items, roles, discountPct, taxConfig, budgetTotal: budget, ...(quoteId ? { quoteId } : {}) });
       if (requestedBasis !== currentBasis.current) { setAiStatus("明细刚刚有变化，请重新调价。"); return; }
-      setPlans(result.plans); setPlansFor(requestedBasis);
+      setPlans(result.plans); setPlansFor(requestedBasis); setPlansNote(result.note ?? "");
     } catch (error) { setAiStatus(error instanceof Error ? error.message : "暂时无法生成调价方案。"); }
   }
 
@@ -235,31 +282,20 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
 
   return (
     <div className="min-w-0 space-y-4">
+      <QuoteAiTaskStatus task={optimize} />
       {/* LANE-A:shell start —— 顶部：需求卡（含计价基线/估算结论合并行）+ KPI 四卡吸顶 */}
       {priceBookId != null && (
-        <QuoteRequirementInput priceBookId={priceBookId} priceBookVersion={priceBookVersion} priceBookHash={priceBookHash} hasItems={hasItems} replacesEstimate={items.some(item => generatedItemIds.has(item.id))} initialDraft={initialDraft?.requirement} onDraftChange={setRequirementDraft} disabled={disabled} onEstimated={receiveEstimate} onBusyChange={setAiBusy}
+        <QuoteRequirementInput priceBookId={priceBookId} priceBookHash={priceBookHash} hasItems={hasItems} replacesEstimate={items.some(item => generatedItemIds.has(item.id))} initialDraft={effectiveDraft?.requirement} onDraftChange={setRequirementDraft} disabled={disabled} onEstimated={receiveEstimate} onBusyChange={setAiBusy}
           footer={
             <QuoteContextFooter
               baseline={baseline}
-              estimate={estimateResult ? { title: estimateResult.title, summary: estimateResult.summary, questionCount: estimateResult.questions.length, headingRef: detailsHeading, onOpenQuestions: () => detailTab.select("confirm") } : null}
-              questionsPanel={estimateResult && estimateResult.questions.length > 0 ? (
-                <div className="border-t border-zinc-100 px-2.5 py-2">
-                  <EstimateQuestionsPanel
-                    questions={estimateResult.questions}
-                    quoteLabel={{ quoteNo: "", title: estimateResult.title, issuedOn: new Date().toLocaleDateString("zh-CN") }}
-                    disabled={editingDisabled}
-                    onBackfillRequirement={appendix => {
-                      setRequirementDraft(current => ({ ...current, text: [current.text, appendix].filter(Boolean).join("\n\n").slice(0, 8000) }));
-                      setManualOpen(false);
-                    }}
-                  />
-                </div>
-              ) : undefined}
+              headingRef={detailsHeading}
+              estimate={estimateResult ? { title: estimateResult.title, summary: estimateResult.summary, questionCount: estimateResult.questions.length, onOpenQuestions: () => detailTab.select("confirm") } : null}
             />
           }
         />
       )}
-      {hasItems && <QuoteKpiStrip summary={summary} discountPct={discountPct} effortDays={effortDays} itemCount={items.length} floorPct={taxConfig.marginFloorPct} hardwareFloorPct={taxConfig.hardwareMarginFloorPct} />}
+      {hasItems && <QuoteKpiStrip summary={summary} discountPct={discountPct} effortDays={effortDays} itemCount={items.length} floorPct={taxConfig.marginFloorPct} hardwareFloorPct={taxConfig.hardwareMarginFloorPct} sticky={kpiSticky} />}
       {/* LANE-A:shell end */}
 
       {/* LANE-B:catalog start —— 标准价目表抽屉：默认收起只占一行，Tab 横切四类，每类 3 列等高网格 */}
@@ -268,7 +304,6 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-zinc-900">从标准价目表添加<span className="ml-1.5 text-xs font-normal text-zinc-500">共 {catalog.length} 条</span></h2>
-              <p className="mt-0.5 text-xs leading-5 text-zinc-500">人力与专家、算力硬件、云与 Token、软件与差旅一键插入；成本、对外单价、计价单位与税目自动带出，插入后仍可改数量与单价。</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {selectedCatalogKeys.size > 0 && <AssembleButton count={selectedCatalogKeys.size} onClick={insertSelectedCatalogEntries} label="把勾选的价目加入报价单" />}
@@ -316,12 +351,28 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
                   );
                 })}
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-3">
-                <span className="shrink-0 text-[11px] text-zinc-500">常用服务</span>
-                {Object.values(BUNDLES).map(bundle => (
-                  <AddIconButton key={bundle.key} label={bundle.label} hint={`${bundle.items.length} 项交付明细`} onClick={() => addBundle(bundle.key)} />
-                ))}
-                <GhostAddButton label="手动添加一项" onClick={() => builder.addItem(newItem(defaultRoleId))} disabled={items.length >= MAX_BUILDER_ITEMS} />
+              {/* 常用服务快捷模板：语义 SVG + 悬浮微动效；与「手动添加」同尺寸同栅格 */}
+              <div className="mt-3 border-t border-zinc-100 pt-3" data-quick-services>
+                <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-zinc-600">
+                    <QuickStackGlyph className="size-4 text-red-600" />
+                    常用服务
+                  </span>
+                  <span className="text-[10px] leading-4 text-zinc-400">一键插入整套交付明细，插入后仍可改数量与人天</span>
+                  <span aria-hidden className="ml-1 hidden h-px flex-1 bg-gradient-to-r from-zinc-200/80 via-zinc-200/50 to-transparent sm:block" />
+                </div>
+                <div className="quote-quick-stagger grid gap-2 sm:grid-cols-2 xl:grid-cols-[repeat(3,minmax(0,1fr))_minmax(11rem,0.72fr)]">
+                  {Object.values(BUNDLES).map(bundle => (
+                    <AddIconButton
+                      key={bundle.key}
+                      label={bundle.label}
+                      hint={`${bundle.items.length} 项交付明细`}
+                      icon={<BundleGlyph variant={bundle.key} className="size-6" />}
+                      onClick={() => addBundle(bundle.key)}
+                    />
+                  ))}
+                  <GhostAddButton label="手动添加一项" hint="从空白条目开始逐项填写" onClick={() => builder.addItem(newItem(defaultRoleId))} disabled={items.length >= MAX_BUILDER_ITEMS} />
+                </div>
               </div>
               <div className="mt-2">
                 <WorkBlockLibrary onAssemble={assembleWorkBlocks} defaultRoleId={defaultRoleId} />
@@ -350,13 +401,12 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
 
             {/* LANE-D:bar start */}
             <QuoteMarginBar
-              summary={summary}
-              floorPct={taxConfig.marginFloorPct}
               discountPct={discountPct}
               disabled={editingDisabled}
               busy={optimize.isPending}
               canOptimize={!pricing.error}
               plans={plans && plansFor === basis ? plans : null}
+              note={plans && plansFor === basis ? plansNote : ""}
               onDiscountChange={pct => builder.setDiscount(pct, `整单应付比例 ${pct}%`)}
               onReverseBudget={reverseBudgetToDiscount}
               onOptimize={budgetTotal => void requestOptimize(budgetTotal)}
@@ -369,27 +419,22 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
 
             <QuoteDetailTabs tab={detailTab} questions={estimateResult?.questions ?? []} assumptions={estimateResult?.assumptions ?? []} evidence={estimateResult ? estimateResult.evidence : []}>
               {(active: string) => active === "schedule" ? (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <label className="space-y-1.5 text-xs text-zinc-500"><span className="block">同时投入人数</span><Input aria-label="同时投入人数" type="number" min={1} max={20} step={1} value={parallel} onChange={event => setParallel(Math.max(1, Math.min(20, Math.trunc(Number(event.target.value)) || 1)))} className="h-9 w-24 rounded-lg" /></label>
-                  <p className="text-xs leading-5 text-zinc-500">按当前明细顺序和各自工作量估算，合计 <strong className="font-medium text-zinc-800">{schedule.spanDays} 个工作日</strong>；仅作排期参考，不影响报价。</p>
-                </div>
-                <div className="space-y-2">
-                  {schedule.bars.map(bar => (
-                    <div key={bar.id} className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs text-zinc-700">{bar.name}<span className="ml-2 text-zinc-500">{bar.roleName}</span></p>
-                        <div className="relative mt-1 h-2 overflow-hidden rounded-full bg-zinc-100">
-                          <div className="absolute h-full rounded-full bg-red-500" style={{ left: `${bar.leftPct}%`, width: `${Math.max(bar.widthPct, 2)}%` }} />
-                        </div>
-                      </div>
-                      <p className="text-right text-[11px] tabular-nums text-zinc-500">{bar.effortDays} 人天 · {bar.stageDays} 天</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <BuilderSchedule plan={schedule} disabled={editingDisabled} hasStaffingChanges={Object.keys(scheduleStaffing).length > 0}
+                onStaffingChange={(itemId, people) => setScheduleStaffing(current => ({ ...current, [itemId]: people }))}
+                onReset={() => setScheduleStaffing({})} />
               ) : active === "confirm" && estimateResult ? (
               <div className="space-y-4">
+                {estimateResult.questions.length > 0 && (
+                  <EstimateQuestionsPanel
+                    questions={estimateResult.questions}
+                    quoteLabel={{ quoteNo: "", title: estimateResult.title, issuedOn: new Date().toLocaleDateString("zh-CN") }}
+                    disabled={editingDisabled}
+                    onBackfillRequirement={appendix => {
+                      setRequirementDraft(current => ({ ...current, text: [current.text, appendix].filter(Boolean).join("\n\n").slice(0, 8000) }));
+                      setManualOpen(false);
+                    }}
+                  />
+                )}
                 {estimateResult.calibration && (
                   <div aria-label="本次估算参考" className="rounded-xl border border-zinc-200/80 bg-white/80 px-3 py-2.5 text-xs leading-6 text-zinc-600">
                     <p>{estimateResult.calibration.status === "applied" ? `参考 ${estimateResult.calibration.independentQuotes} 个同类项目：工作量由 ${estimateResult.calibration.uncalibratedDays} 人天调整为 ${estimateResult.calibration.adjustedDays} 人天。` : "同类项目经验尚未用于调整本次人天。"}</p>
@@ -398,14 +443,34 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
                   </div>
                 )}
                 {(estimateResult.assumptions.length > 0 || estimateResult.evidence.length > 0) && (
-                  <div className="grid gap-4 text-xs leading-6 text-zinc-600 lg:grid-cols-2">
-                    {estimateResult.assumptions.length > 0 && <div><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">本次估算的假设</p><ul className="space-y-1.5">{estimateResult.assumptions.map((assumption, index) => <li key={index} className="flex gap-2"><span aria-hidden className="mt-2 size-1 shrink-0 rounded-full bg-zinc-400" /><span>{assumption}</span></li>)}</ul></div>}
-                    {estimateResult.evidence.length > 0 && <div className="lg:col-span-2"><p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">客户原文依据</p><ul className="space-y-2">{estimateResult.evidence.map((evidence, index) => <li key={index} className="rounded-lg bg-zinc-50 px-3 py-2"><span className="text-zinc-500">{estimateResult.items.find(item => item.id === evidence.itemId)?.name}：</span>{evidence.quote}</li>)}</ul></div>}
+                  <div className="space-y-3 text-xs leading-6 text-zinc-600">
+                    {estimateResult.assumptions.length > 0 && (
+                      <section aria-label="本次估算的假设" className="overflow-hidden rounded-xl border border-zinc-200/80 bg-white">
+                        <div className="flex items-center justify-between gap-2 border-b border-zinc-100 px-4 py-2.5">
+                          <p className="text-xs font-medium text-zinc-700">本次估算的假设</p>
+                          <span className="text-[11px] tabular-nums text-zinc-400">{estimateResult.assumptions.length} 条</span>
+                        </div>
+                        <ol className="divide-y divide-zinc-100">
+                          {estimateResult.assumptions.map((assumption, index) => (
+                            <li key={index} className="flex items-start gap-2.5 px-4 py-2.5">
+                              <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-[10px] font-semibold tabular-nums text-zinc-700">{index + 1}</span>
+                              <span className="min-w-0 flex-1 text-[12px] leading-5 text-zinc-600">{assumption}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </section>
+                    )}
+                    {estimateResult.evidence.length > 0 && (
+                      <div>
+                        <p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-500">客户原文依据</p>
+                        <ul className="space-y-2">{estimateResult.evidence.map((evidence, index) => <li key={index} className="rounded-lg bg-zinc-50 px-3 py-2"><span className="text-zinc-500">{estimateResult.items.find(item => item.id === evidence.itemId)?.name}：</span>{evidence.quote}</li>)}</ul>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
               ) : active === "advice" ? (
-              <QuoteAdviceSection summary={summary} taxConfig={taxConfig} advice={priceAdvice} />
+              <QuoteAdviceSection summary={summary} taxConfig={taxConfig} advice={priceAdvice} quoteId={quoteId} />
               ) : null}
             </QuoteDetailTabs>
           </>
@@ -420,17 +485,17 @@ export function BuilderPanel({ roles, priceBookId, priceBookVersion, priceBookHa
           </div>
         )}
 
-        {hasItems && (
-          /* LANE-D:footer start */
-          <div className="z-20 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-zinc-200 bg-white/95 px-4 py-2.5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.22)] backdrop-blur sm:px-5 lg:sticky lg:bottom-3">
-            <Button variant="ghost" size="sm" onClick={builder.undo} disabled={!builder.canUndo} title={builder.undoLabel ? `撤销上一步：${builder.undoLabel}` : "暂无可撤销操作"}><Undo2 className="size-4" />撤销上一步{builder.undoCount > 1 ? `（${builder.undoCount}）` : ""}</Button>
-            <Button variant="outline" size="sm" onClick={() => setCopilotOpen(true)}><Sparkles className="size-3.5" />AI 对话改单</Button>
-            {onSendToQuote && <Button className="h-10 rounded-lg bg-red-600 px-5 text-white hover:bg-red-700" onClick={() => estimateId ? onSendToQuote(items, discountPct, estimateId) : onSendToQuote(items, discountPct)} disabled={!prepared.config || !!pricing.error}>保存并预览报价单<ArrowRight className="size-4" /></Button>}
-          </div>
-          /* LANE-D:footer end */
-        )}
       </fieldset>
-      <BuilderCopilot open={copilotOpen} onClose={() => setCopilotOpen(false)} items={items} roles={roles} discountPct={discountPct} taxConfig={taxConfig} disabled={editingDisabled} onApply={actions => applyCopilot(actions, basis)} />
+      {hasItems && (
+        /* LANE-D:footer start */
+        <div className={cn("flex flex-wrap items-center justify-end gap-2", assistantStage === "revise" ? "px-1 py-1" : "sticky bottom-3 z-20 rounded-2xl border border-zinc-200 bg-white/95 px-4 py-2.5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.22)] backdrop-blur sm:px-5")}>
+          {assistantStage === "builder" && <QuoteAssistantLauncher onClick={() => setCopilotOpen(true)} disabled={editingDisabled} className="mr-auto" />}
+          <Button variant="ghost" size="sm" onClick={builder.undo} disabled={editingDisabled || !builder.canUndo} title={builder.undoLabel ? `撤销上一步：${builder.undoLabel}` : "暂无可撤销操作"}><Undo2 className="size-4" />撤销上一步{builder.undoCount > 1 ? `（${builder.undoCount}）` : ""}</Button>
+          {onSendToQuote && <Button className="h-10 w-full rounded-lg bg-red-600 px-5 text-white hover:bg-red-700 sm:w-auto" onClick={() => estimateId ? onSendToQuote(items, discountPct, estimateId) : onSendToQuote(items, discountPct)} disabled={editingDisabled || !prepared.config || !!pricing.error}>保存并预览报价单<ArrowRight className="size-4" /></Button>}
+        </div>
+        /* LANE-D:footer end */
+      )}
+      <BuilderCopilot open={copilotOpen} onClose={() => setCopilotOpen(false)} stage={assistantStage} context={copilotContext} handoffInstruction={copilotHandoff} onHandoffConsumed={onCopilotHandoffConsumed} items={items} roles={roles} discountPct={discountPct} taxConfig={taxConfig} priceBookVersion={priceBookVersion} quoteId={quoteId} disabled={editingDisabled} onApply={actions => applyCopilot(actions, basis)} onUndo={() => { if (!builder.canUndo) return false; builder.undo(); return true; }} />
     </div>
   );
 }

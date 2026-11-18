@@ -11,6 +11,7 @@ import {
   ClipboardList,
   Clock3,
   FileArchive,
+  FilePlus2,
   Gavel,
   ListTree,
   Loader2,
@@ -362,12 +363,23 @@ export default function ProjectOverview() {
             </span>
           </div>
         </div>
-        {abilities.canEdit && (
-          <Button variant="outline" onClick={openSettings}>
-            <Pencil />
-            编辑项目
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() =>
+              navigate(`/quotes/builder?projectId=${project.id}`)
+            }
+          >
+            <FilePlus2 />
+            新建报价
           </Button>
-        )}
+          {abilities.canEdit && (
+            <Button variant="outline" onClick={openSettings}>
+              <Pencil />
+              编辑项目
+            </Button>
+          )}
+        </div>
       </div>
 
       {message && (

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { chatText, type LlmOperationOptions, LlmError } from "../lib/llm";
 import { env } from "../lib/env";
 import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { quoteReference } from "./auditContext";
 import {
   auditOpenJiuwenFallback,
   callOpenJiuwenAgent,
@@ -18,6 +19,8 @@ export const AdviceNarrativeInputSchema = z.object({
   hardware: z.object({ revenueCents: z.number().int(), costCents: z.number().int(), floorPct: z.number() }).nullable(),
   floorCents: z.number().int(),
   roomCents: z.number().int(),
+  /** 来源报价：仅用于审计上下文，不参与计算。 */
+  quoteId: z.number().int().positive().optional(),
 });
 export type AdviceNarrativeInput = z.infer<typeof AdviceNarrativeInputSchema>;
 
@@ -96,7 +99,7 @@ function cacheKey(input: AdviceNarrativeInput): string {
  * 取 summary_response 短句。数字以 fde_v2 计算为准，agent 只做解释与建议。
  * 配置/网络/鉴权任一失败返回 null（调用方降级商汤直连，再降规则模板）。
  */
-async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: AbortSignal): Promise<AdviceNarrativeResult | null> {
+async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: AbortSignal, operationTimeoutMs?: number, actor?: { id: number; username: string }): Promise<AdviceNarrativeResult | null> {
   if (!env.featureOpenjiuwenAgent) return null;
   try {
     const config = resolveOpenJiuwenConfig();
@@ -108,8 +111,14 @@ async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: Abort
       `当前毛利率 ${parsed.marginPct.toFixed(1)}%；软件红线 ${parsed.software.floorPct}%` +
       (parsed.hardware ? `；硬件红线 ${parsed.hardware.floorPct}%` : "") +
       `；未税底价 ${wan(parsed.floorCents)} 元；议价空间 ${wan(parsed.roomCents)} 元。` +
+      `数字已由系统核算，本任务仅解释给定数据，无需检索历史报价或调用核算工具，不输出思考过程。` +
       `请输出 3-5 句中文短句（每句不超过 60 字、每行一句、不要编号或标题）：这单为什么能报这个价、风险点在哪、下一步做什么。`;
-    const reply = await callOpenJiuwenAgent(config, query, { signal, channel: "advice_narrative" });
+    const reply = await callOpenJiuwenAgent(config, query, {
+      signal, operationTimeoutMs,
+      channel: "advice_narrative",
+      context: { userId: actor?.id ?? null, username: actor?.username ?? null, originLabel: "报价建议 · 这单怎么报更稳妥", ...quoteReference(parsed.quoteId) },
+      query,
+    });
     const sentences = splitSentences(reply.text);
     return sentences.length
       ? AdviceNarrativeResultSchema.parse({
@@ -122,7 +131,13 @@ async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: Abort
     if (signal?.aborted || (error instanceof OpenJiuwenError && error.kind === "agent" && signal?.aborted)) throw error;
     if (signal?.aborted) throw error;
     // 配置缺失/鉴权失败/网络错误/超时：静默降级，不透出给用户（审计落库）
-    auditOpenJiuwenFallback(error, "advice_narrative", { shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "" });
+    auditOpenJiuwenFallback(error, "advice_narrative", {
+      shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "",
+      userId: actor?.id ?? null,
+      username: actor?.username ?? null,
+      originLabel: "报价建议 · 这单怎么报更稳妥",
+      ...quoteReference(parsed.quoteId),
+    });
     console.warn(JSON.stringify({
       event: "oj_agent_fallback",
       kind: error instanceof OpenJiuwenError ? error.kind : "unknown",
@@ -139,10 +154,12 @@ export async function adviceNarrative(input: AdviceNarrativeInput, opts: LlmOper
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.result;
 
   const rule: AdviceNarrativeResult = { sentences: ruleNarrative(parsed), source: "rule", agentTools: [], agentLatencyMs: null };
+  const deadline = Date.now() + (opts.operationTimeoutMs ?? 30_000);
+  const remaining = () => Math.max(0, deadline - Date.now());
 
   // 一级：中台 agent（openJiuwen FDE报价专家）——开关开启且配置齐全时优先
   try {
-    const agentResult = await adviceFromOpenJiuwen(parsed, opts.signal);
+    const agentResult = await adviceFromOpenJiuwen(parsed, opts.signal, remaining() * 0.7, opts.actor);
     if (agentResult) {
       if (cache.size >= MAX_CACHE) cache.clear();
       cache.set(key, { at: Date.now(), result: agentResult });
@@ -169,7 +186,7 @@ export async function adviceNarrative(input: AdviceNarrativeInput, opts: LlmOper
           未税底价: `${wan(parsed.floorCents)} 元`, 议价空间: `${wan(parsed.roomCents)} 元`,
         }),
       },
-    ], { temperature: 0.4, maxTokens: 400, ...opts, operationTimeoutMs: opts.operationTimeoutMs ?? 15_000 });
+    ], { temperature: 0.4, maxTokens: 400, ...opts, operationTimeoutMs: remaining() });
     const sentences = splitSentences(raw);
     const result: AdviceNarrativeResult = sentences.length
       ? AdviceNarrativeResultSchema.parse({ sentences, source: "ai", agentTools: [], agentLatencyMs: null })

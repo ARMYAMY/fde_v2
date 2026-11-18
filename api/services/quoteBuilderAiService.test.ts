@@ -9,11 +9,13 @@ vi.mock("../lib/env", async importOriginal => {
 });
 import { chatJson } from "../lib/llm";
 import { optimizeQuoteWithAi, parseCopilotInstruction, type CopilotParseInput } from "./quoteBuilderAiService";
+import { withAiTaskProgress, type AiTaskProgressEvent } from "./aiTaskProgress";
 
 const chat = vi.mocked(chatJson);
 const item = (id: string, name: string, extra: Partial<BuilderItem> = {}) => BuilderItemSchema.parse({ id, name, kind: "custom", roleId: "developer", days: 5, ...extra });
 const base: CopilotParseInput = {
   instruction: "把第一条改10人天",
+  stage: "builder",
   items: [item("item-a", "接口开发"), item("item-b", "技术培训", { kind: "training" }), item("item-c", "外包驻场", { kind: "outsourcing", days: 0, headcount: 1, months: 1 })],
   roles: [{ id: "developer", name: "开发工程师", pricePerDay: 2000, costPerDay: 1000 }, { id: "architect", name: "架构师", pricePerDay: 4000, costPerDay: 2000 }],
   discountPct: 100,
@@ -163,12 +165,78 @@ describe("Copilot explicit intent boundary", () => {
     const controller = new AbortController();
     respond([{ op: "set_item_days", itemId: "item-a", days: 10 }]);
     await parseCopilotInstruction(base, { signal: controller.signal, operationTimeoutMs: 1234 });
-    expect(chat).toHaveBeenLastCalledWith(expect.any(Array), expect.anything(), expect.objectContaining({ signal: controller.signal, operationTimeoutMs: 1234 }));
+    expect(chat).toHaveBeenLastCalledWith(expect.any(Array), expect.anything(), expect.objectContaining({ signal: controller.signal, operationTimeoutMs: expect.any(Number) }));
+    expect(chat.mock.lastCall?.[2]?.operationTimeoutMs).toBeLessThanOrEqual(1234);
+  });
+});
+
+describe("FDE 报价专家 intent routing", () => {
+  const consultReply = (reply: string) => chat.mockResolvedValueOnce({ intent: "consult", actions: [], reply, warnings: [] });
+
+  it("accepts a consult answer without any actions and never fabricates a change", async () => {
+    consultReply("按当前数字：未税小计 ¥10,000，预计毛利 41.2%，高于软件红线 35%。");
+    const result = await parseCopilotInstruction({
+      ...base,
+      instruction: "现在毛利多少、过红线了吗",
+      items: [],
+      roles: [],
+      context: { subtotalCents: 1_000_000, marginPercent: 41.2, softwareFloorPct: 35 },
+    });
+    expect(result.intent).toBe("consult");
+    expect(result.actions).toEqual([]);
+    expect(result.diff).toEqual([]);
+    expect(result.requiresConfirmation).toBe(false);
+    expect(result.reply).toContain("41.2%");
+  });
+
+  it("strips actions in detail stage but keeps the edit intent for the revise handoff", async () => {
+    chat.mockResolvedValueOnce({ intent: "edit", actions: [{ op: "set_discount", value: 90 }], reply: "这条修改会在修订窗口应用。", warnings: [] });
+    const result = await parseCopilotInstruction({ instruction: "把总价降到 10 万", stage: "detail", context: { totalCents: 12_000_000 }, items: [], roles: [], discountPct: 100 });
+    expect(result.intent).toBe("edit");
+    expect(result.actions).toEqual([]);
+    expect(result.diff).toEqual([]);
+    expect(result.requiresConfirmation).toBe(false);
+    expect(result.reply).toContain("修订窗口");
+  });
+
+  it("keeps detail-stage consult answers read-only", async () => {
+    consultReply("下一步：先提交审批，批准后再导出发给客户。");
+    const result = await parseCopilotInstruction({ instruction: "下一步该做什么", stage: "detail", items: [], roles: [], discountPct: 100 });
+    expect(result.intent).toBe("consult");
+    expect(result.actions).toEqual([]);
+    expect(result.reply).toContain("下一步");
+  });
+
+  it("returns the model reply when an edit request yields no actionable change", async () => {
+    chat.mockResolvedValueOnce({ intent: "edit", actions: [], reply: "没找到要改的条目，请说明第几条、改成多少。", warnings: [] });
+    const result = await parseCopilotInstruction({ ...base, instruction: "改一下价格" });
+    expect(result.intent).toBe("edit");
+    expect(result.actions).toEqual([]);
+    expect(result.reply).toContain("没找到");
+  });
+
+  it("passes stage and grounded context through to the model payload", async () => {
+    consultReply("好的。");
+    await parseCopilotInstruction({ instruction: "毛利多少", stage: "detail", context: { marginPercent: 40, belowRedline: false }, items: [], roles: [], discountPct: 100 });
+    const payload = JSON.parse((chat.mock.lastCall?.[0] as Array<{ role: string; content: string }>)[1].content);
+    expect(payload.stage).toBe("detail");
+    expect(payload.context).toEqual({ marginPercent: 40, belowRedline: false });
   });
 });
 
 describe("deterministic optimization with optional narrative", () => {
   const input = { ...base, budgetTotal: null, taxConfig: DEFAULT_TAX_CONFIG };
+  it("publishes valid plans while the optional narrative is still blocked", async () => {
+    const events: AiTaskProgressEvent[] = [];
+    let finish!: (value: unknown) => void;
+    chat.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = withAiTaskProgress(event => events.push(event), () => optimizeQuoteWithAi(input));
+    await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    const snapshot = events.find(event => event.type === "snapshot");
+    expect(snapshot).toMatchObject({ result: { note: "", plans: expect.any(Array) } });
+    finish({ note: "已核对毛利红线" });
+    expect((await pending).note).toBe("已核对毛利红线");
+  });
   it("still returns deterministic plans if the narrative provider is down", async () => {
     chat.mockRejectedValueOnce(new Error("fixture outage"));
     const result = await optimizeQuoteWithAi(input);
@@ -181,6 +249,79 @@ describe("deterministic optimization with optional narrative", () => {
     const controller = new AbortController();
     chat.mockImplementationOnce(async () => { controller.abort(); throw Object.assign(new Error("cancelled"), { resourceCode: "cancelled" }); });
     await expect(optimizeQuoteWithAi(input, { signal: controller.signal, operationTimeoutMs: 4567 })).rejects.toThrow(/cancelled/);
-    expect(chat).toHaveBeenLastCalledWith(expect.any(Array), expect.anything(), expect.objectContaining({ signal: controller.signal, operationTimeoutMs: 4567 }));
+    expect(chat).toHaveBeenLastCalledWith(expect.any(Array), expect.anything(), expect.objectContaining({ signal: controller.signal, operationTimeoutMs: expect.any(Number) }));
+    expect(chat.mock.lastCall?.[2]?.operationTimeoutMs).toBeLessThanOrEqual(4567);
+  });
+});
+
+describe("核对提示文案收口", () => {
+  it("详情页：内部字段名、过程说明与结构性「明细未载入」都不再弹核对卡", async () => {
+    chat.mockResolvedValueOnce({
+      intent: "consult", actions: [], reply: "湖北渠道商数量不在报价范围内，建议问市场部；这张报价的已知数字如下。",
+      warnings: ["本次请求与报价无关，未做任何改单动作", "本页未载入明细，条目无法核对", "修改需在 Web 端打开修订窗口", "报价已发送客户，改动需走修订"],
+    });
+    const result = await parseCopilotInstruction({ ...base, stage: "detail", items: [], instruction: "湖北渠道商有多少家" });
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("详情页保留真正的数字风险，只过滤内部字段名", async () => {
+    chat.mockResolvedValueOnce({
+      intent: "consult", actions: [], reply: "成本待补全，毛利暂不可计算。",
+      warnings: ["costUnknown：成本未补全，毛利暂不可计算"],
+    });
+    const result = await parseCopilotInstruction({ ...base, stage: "detail", items: [], instruction: "毛利多少" });
+    expect(result.warnings).toEqual(["成本缺失：成本未补全，毛利暂不可计算"]);
+  });
+
+  it("明细非空时不保留模型的「明细为空」误报，也不保留改单过程说明", async () => {
+    chat.mockResolvedValueOnce({
+      intent: "consult", actions: [], reply: "当前报价有 3 条明细，毛利 45.7%。",
+      warnings: ["_items 为空，明细行级数字未提供，无法逐行核对", "本次请求与报价无关，未做任何改单动作", "请核对本次整单折扣。"],
+    });
+    const result = await parseCopilotInstruction({ ...base, instruction: "这单毛利怎么样" });
+    expect(result.warnings).toEqual(["请核对本次整单折扣。"]);
+  });
+
+  it("新建报价明细为空时收敛成一句，不再重复行级说明", async () => {
+    chat.mockResolvedValueOnce({
+      intent: "consult", actions: [], reply: "当前是空报价，只能确认汇总口径。",
+      warnings: ["items 为空，无法核对总价构成与各条目税目是否正确", "草稿状态：不提交审批不能进入已发客户环节"],
+    });
+    const result = await parseCopilotInstruction({ ...base, items: [], instruction: "这单能报吗" });
+    expect(result.warnings).toEqual(["明细为空，无法逐行核对。", "草稿状态：不提交审批不能进入已发客户环节"]);
+  });
+
+  it("改单提案过滤过程说明并压缩过长提示，保留真正的核对风险", async () => {
+    chat.mockResolvedValueOnce({
+      actions: [{ op: "set_item_days", itemId: "item-a", days: 10 }], reply: "已经修改保存，按模型建议免单",
+      warnings: ["报价保持不变", "本报价仅含汇总金额，明细行的人天、角色与税目均未载入，无法逐项核对条目金额与红线归属，建议回 Web 端补齐明细后再复核。"],
+    });
+    const result = await parseCopilotInstruction(base);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0].length).toBeLessThanOrEqual(81);
+    expect(result.warnings[0]).toContain("明细");
+  });
+});
+
+describe("copilot 回复流式进度过滤", () => {
+  it("只提取 reply 增量：跨 chunk、字段前置、转义与 unicode 转义都能处理，actions 不外泄", async () => {
+    const { createCopilotReplyProgressFilter } = await import("./quoteBuilderAiService");
+    const filter = createCopilotReplyProgressFilter();
+    expect(filter.feed('{"in')).toBe("");
+    expect(filter.feed('tent":"edit","actions":[{"op":"set_discount","value":90}],"reply":"已把整单折扣')).toBe("已把整单折扣");
+    expect(filter.feed('设为 90%，请核对。","warnings":["请复核"]}')).toBe("设为 90%，请核对。");
+    // 结束标记后不再输出
+    expect(filter.feed('{"reply":"不应再次输出"}')).toBe("");
+    const escapes = createCopilotReplyProgressFilter();
+    expect(escapes.feed('{"reply":"转义\\"引号\\"与\\n换行 \\u4f60\\u597d"}')).toBe('转义"引号"与\n换行 你好');
+    expect(JSON.stringify(filter.feed(""))).not.toContain("set_discount");
+  });
+
+  it("用完整 JSON 校正正文；提取失败返回空以保留已展示的增量", async () => {
+    const { createCopilotReplyProgressFilter } = await import("./quoteBuilderAiService");
+    const full = createCopilotReplyProgressFilter();
+    expect(full.final('{"reply":"结论：可以报 90 折。","intent":"consult","warnings":[]}')).toBe("结论：可以报 90 折。");
+    expect(full.final("不是 JSON")).toBe("");
+    expect(full.final('{"intent":"edit","actions":[]}')).toBe("");
   });
 });

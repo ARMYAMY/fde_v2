@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export type QuoteTabKey = "schedule" | "confirm" | "advice" | "pricing";
 export const QUOTE_TAB_LABELS: Record<QuoteTabKey, string> = {
-  schedule: "交付排期",
+  schedule: "工期测算",
   confirm: "待确认",
   advice: "报价建议",
   pricing: "价格核算",

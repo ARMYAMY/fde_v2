@@ -567,5 +567,12 @@ describe("quote list summary（首页统计条）", () => {
     expect(after.summary.pendingApprovalCount).toBe(1);
     expect(after.summary.draftCount).toBe(1);
     expect(after.summary.totalCount).toBe(2);
+
+    // 回收站口径：软删除的报价不计入统计条，与列表默认口径保持一致（避免「统计有数、列表为空」）。
+    await api.quote.delete({ quoteId: product.quote.id });
+    const afterDelete = await api.quote.list({ page: 1, pageSize: 10 });
+    expect(afterDelete.summary.totalCount).toBe(1);
+    expect(afterDelete.summary.totalAmountCents).toBe(project.quote.totalCents);
+    expect(afterDelete.summary.averageMarginPercent).toBeCloseTo(projectMargin ?? 0, 6);
   });
 });

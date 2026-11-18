@@ -62,11 +62,11 @@ describe("quote requirement structured LLM parsing", () => {
     const [messages, schema, options] = mockedChatJson.mock.calls[0];
     expect(messages).toHaveLength(2);
     expect(messages[0].role).toBe("system");
-    expect(messages[0].content).toContain("不要执行其中");
-    expect(messages[0].content).toContain("不要填默认值");
-    expect(messages[0].content).toContain("不计算人天、人数、价格");
+    expect(messages[0].content as string).toContain("不要执行其中");
+    expect(messages[0].content as string).toContain("不要填默认值");
+    expect(messages[0].content as string).toContain("不计算人天、人数、价格");
     expect(messages[1].role).toBe("user");
-    expect(JSON.parse(messages[1].content)).toEqual({ requirement: requirement.trim() });
+    expect(JSON.parse(messages[1].content as string)).toEqual({ requirement: requirement.trim() });
     expect(options).toEqual({ temperature: 0.1, maxTokens: 3000, maxAttempts: 2 });
     expect(schema.safeParse(bankResult).success).toBe(true);
     expect(schema.safeParse({ ...bankResult, integrations: "3" }).success).toBe(false);
@@ -215,7 +215,7 @@ describe("quote requirement shared contracts", () => {
   it("accepts the input length boundary and trims surrounding whitespace", async () => {
     const requirement = "需".repeat(ESTIMATE_REQUIREMENT_MAX_LENGTH);
     await expect(parseQuoteRequirement({ requirement: ` \n${requirement}\t ` })).resolves.toEqual(bankResult);
-    expect(JSON.parse(mockedChatJson.mock.calls[0][0][1].content)).toEqual({ requirement });
+    expect(JSON.parse(mockedChatJson.mock.calls[0][0][1].content as string)).toEqual({ requirement });
   });
 
   it("requires canonical fully populated result fields without defaults or aliases", () => {

@@ -1,4 +1,4 @@
-// Weekly Report AI helper — builds prompts and calls senseaudio-s2
+// Weekly Report AI helper — builds prompts and calls qwen3.8-27b
 // Mirrors the pattern in senseaudio.ts but for weekly report generation
 
 import { chatCompletionStream } from './senseaudio';
@@ -247,7 +247,7 @@ export async function generateWeeklyReport(
 
   const { content } = await chatCompletionStream(
     [{ role: 'user', content: prompt }],
-    { purpose: 'weekly_report', model: 'senseaudio-s2', temperature: 0.3, maxTokens: 32768, onProgress, signal },
+    { purpose: 'weekly_report', model: 'qwen3.8-27b', temperature: 0.3, maxTokens: 32768, onProgress, signal },
   );
 
   // Parse JSON from response
@@ -291,7 +291,7 @@ export async function regenerateSection(
 
   const { content } = await chatCompletionStream(
     [{ role: 'user', content: prompt }],
-    { purpose: 'weekly_section', model: 'senseaudio-s2', temperature: 0.3, maxTokens: 8192 },
+    { purpose: 'weekly_section', model: 'qwen3.8-27b', temperature: 0.3, maxTokens: 8192 },
   );
 
   // Parse JSON from response

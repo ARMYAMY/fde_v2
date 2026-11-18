@@ -29,7 +29,7 @@ describe("builder estimate input contract", () => {
     for (const input of [
       {}, { requirement: "需求" }, { requirement: "需求", priceBookId: null },
       ...[0, -1, 1.5, "41", Number.NaN, Number.POSITIVE_INFINITY].map(priceBookId => ({ requirement: "需求", priceBookId })),
-      ...["", " \n\t ", "功".repeat(8001), 42].map(requirement => ({ requirement, priceBookId: 41 })),
+      ...["", " \n\t ", "功".repeat(BUILDER_ESTIMATE_MAX_REQUIREMENT_LENGTH + 1), 42].map(requirement => ({ requirement, priceBookId: 41 })),
       { requirement: "需求", priceBookId: 41, dailyRate: 1 },
     ]) expect(BuilderEstimateInputSchema.safeParse(input).success).toBe(false);
   });

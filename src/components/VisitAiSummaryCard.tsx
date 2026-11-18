@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent } from '@/components/ui/card';
-import { Sparkles, RefreshCw, Check, AlertTriangle, XCircle, FileText } from 'lucide-react';
+import { AlertTriangle, BarChart3, Check, CheckCircle2, ClipboardList, FileText, RefreshCw, Sparkles, Target, XCircle } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 
 type Evidence = { quote: string };
@@ -224,7 +224,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
         {/* 环比 */}
         {delta && !isRunning && (
           <div className="border-t border-[#f0f0ec] pt-4 space-y-3">
-            <p className="text-xs font-medium text-[#6b7280]">📊 与上次拜访相比</p>
+            <p className="flex items-center gap-1.5 text-xs font-medium text-[#6b7280]"><BarChart3 className="h-3.5 w-3.5" />与上次拜访相比</p>
             {delta.dimensions && (
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                 {Object.entries(delta.dimensions).map(([k, v]) => (
@@ -237,21 +237,21 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
             {(delta.progress?.length ?? 0) > 0 && (
               <div className="space-y-1">
                 {delta.progress!.map((p, i) => (
-                  <p key={i} className="text-sm text-[#166534]">✅ {p.content}</p>
+                  <p key={i} className="flex items-start gap-1.5 text-sm text-[#166534]"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />{p.content}</p>
                 ))}
               </div>
             )}
             {(delta.stalled?.length ?? 0) > 0 && (
               <div className="space-y-1">
                 {delta.stalled!.map((s, i) => (
-                  <p key={i} className="text-sm text-[#92400e]">⚠️ {s.content}</p>
+                  <p key={i} className="flex items-start gap-1.5 text-sm text-[#92400e]"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{s.content}</p>
                 ))}
               </div>
             )}
             {(delta.nextFocus?.length ?? 0) > 0 && (
               <div className="space-y-1">
                 {delta.nextFocus!.map((f, i) => (
-                  <p key={i} className="text-sm text-[#1e40af]">🎯 {f}</p>
+                  <p key={i} className="flex items-start gap-1.5 text-sm text-[#1e40af]"><Target className="mt-0.5 h-4 w-4 shrink-0" />{f}</p>
                 ))}
               </div>
             )}
@@ -339,7 +339,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
         {/* 承诺跟踪 */}
         {items && items.length > 0 && !isRunning && (
           <div className="border-t border-[#f0f0ec] pt-4 space-y-2">
-            <p className="text-xs font-medium text-[#6b7280]">📋 本次拜访提取的承诺</p>
+            <p className="flex items-center gap-1.5 text-xs font-medium text-[#6b7280]"><ClipboardList className="h-3.5 w-3.5" />本次拜访提取的承诺</p>
             {isAdmin && customerGroupId && (
               <div className="rounded-lg bg-slate-50 p-3 space-y-2">
                 <p className="text-xs font-medium text-slate-600">客户角色负责人（管理员设置）</p>

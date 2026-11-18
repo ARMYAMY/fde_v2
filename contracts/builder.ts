@@ -627,9 +627,47 @@ export const CopilotActionSchema = z.discriminatedUnion("op", [
 ]);
 export type CopilotAction = z.infer<typeof CopilotActionSchema>;
 
+/** FDE 报价助手的使用场景：工作台（新建）、修订弹窗、报价详情（只读答疑）。 */
+export const FdeAssistantStageSchema = z.enum(["builder", "revise", "detail"]);
+export type FdeAssistantStage = z.infer<typeof FdeAssistantStageSchema>;
+
+/**
+ * FDE 报价助手的 grounded 上下文：详情页等只读场景把既有查询里的数字带过去，
+ * 助手只能引用这里的数字作答（金额一律整数分；毛利缺失时明确「待补全」，不估计）。
+ */
+export const FdeAssistantContextSchema = z.object({
+  quoteNo: z.string().max(100).optional(),
+  title: z.string().max(300).optional(),
+  customerName: z.string().max(300).optional(),
+  status: z.string().max(40).optional(),
+  statusLabel: z.string().max(100).optional(),
+  totalCents: z.number().int().optional(),
+  subtotalCents: z.number().int().optional(),
+  taxCents: z.number().int().optional(),
+  discountCents: z.number().int().optional(),
+  manualDiscountCents: z.number().int().optional(),
+  marginCents: z.number().int().nullable().optional(),
+  marginPercent: z.number().nullable().optional(),
+  costUnknown: z.boolean().optional(),
+  belowRedline: z.boolean().optional(),
+  redlineBreaches: z.array(z.string().max(20)).max(10).optional(),
+  softwareFloorPct: z.number().optional(),
+  hardwareFloorPct: z.number().optional(),
+  currentRevisionNo: z.number().int().optional(),
+  latestRevisionNo: z.number().int().optional(),
+  revisionCount: z.number().int().optional(),
+  changeNote: z.string().max(2000).optional(),
+  approvalRequired: z.boolean().optional(),
+  approvalReasons: z.array(z.string().max(60)).max(10).optional(),
+  exportBlockReason: z.string().max(2000).optional(),
+});
+export type FdeAssistantContext = z.infer<typeof FdeAssistantContextSchema>;
+
 export const CopilotParseResultSchema = z.object({
+  /** edit=改单提案（actions 非空）；consult=纯答疑（actions 必须为空）。 */
+  intent: z.enum(["edit", "consult"]).default("edit"),
   actions: z.array(CopilotActionSchema).max(20),
-  reply: z.string().trim().max(600),
+  reply: z.string().trim().max(1200),
   warnings: z.array(z.string().trim().max(200)).max(10).default([]),
 });
 export type CopilotParseResult = z.infer<typeof CopilotParseResultSchema>;

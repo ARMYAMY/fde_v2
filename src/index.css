@@ -301,8 +301,9 @@
   .quote-flow { display: none !important; }
 }
 
-/* —— 合同模块动效（2026-11-17 颜值增补）——
-   原则与报价 v4 一致：轻量、一次性、reduced-motion 与打印全关。 */
+/* —— 页面进入动效（合同模块 2026-11-17 新增，现已为合同/报价两模块共用的进入节奏）——
+   原则与报价 v4 一致：轻量、一次性、reduced-motion 与打印全关。
+   contract-stagger 用于整页/列表逐块错峰上浮（合同列表、合同详情、报价列表、报价详情）。 */
 @keyframes contract-rise {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
@@ -329,10 +330,14 @@
   .contract-dash { animation: contract-dash 900ms ease-out both; }
   .contract-glow { animation: contract-glow 2.4s ease-in-out infinite; }
   .contract-dot-breathe { animation: contract-dot-breathe 2s ease-in-out infinite; }
+  /* 行悬浮：与报价列表 quote-row-hover 同族的柔和浮起 */
+  .contract-row { transition: background-color 150ms ease-out, box-shadow 150ms ease-out; }
+  .contract-row:hover { box-shadow: 0 2px 10px rgba(24, 24, 27, 0.05); }
 }
 @media print {
-  .contract-rise, .contract-stagger > *, .contract-dash, .contract-glow, .contract-dot-breathe {
+  .contract-rise, .contract-stagger > *, .contract-dash, .contract-glow, .contract-dot-breathe, .contract-row {
     animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -366,4 +371,26 @@
 }
 @media print {
   .quote-sheet-enter, .quote-row-hover { animation: none !important; transition: none !important; }
+}
+
+/* —— 常用服务快捷模板与已选计数动效（2026-11-17 颜值增补）——
+   模板卡进入按序上浮、已选数量轻弹跳；只作用于展示层，reduced-motion 与打印全关。 */
+@keyframes quote-quick-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes quote-count-pop {
+  0% { transform: scale(0.92); }
+  55% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .quote-quick-stagger > * { animation: quote-quick-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .quote-quick-stagger > *:nth-child(2) { animation-delay: 45ms; }
+  .quote-quick-stagger > *:nth-child(3) { animation-delay: 90ms; }
+  .quote-quick-stagger > *:nth-child(4) { animation-delay: 135ms; }
+  .quote-count-pop { animation: quote-count-pop 220ms ease-out both; }
+}
+@media print {
+  .quote-quick-stagger > *, .quote-count-pop { animation: none !important; }
 }

@@ -2,6 +2,7 @@ import { useDeferredValue, useState } from "react";
 import { Link } from "react-router";
 import { Brain, Loader2, Search, Trash2 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
+import { QuoteSpotArtwork } from "@/components/quote/QuoteSpotArtwork";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -158,9 +159,12 @@ export function QuoteMemoryPanel({ quoteId, revisionNo, viewerId, isAdmin = fals
                 />
               ))}
               {(notes.data?.length ?? 0) === 0 && (
-                <p className="rounded-lg border border-dashed border-zinc-200 px-3 py-5 text-center text-sm text-zinc-500">
-                  {kindFilter === "all" ? "暂无反馈或结果记录。" : `暂无${KIND_LABELS[kindFilter]}记录。`}
-                </p>
+                <div className="rounded-lg border border-dashed border-zinc-200 px-3 py-4 text-center">
+                  <QuoteSpotArtwork variant="memory" className="mx-auto mb-1.5 w-32 select-none" />
+                  <p className="text-sm text-zinc-500">
+                    {kindFilter === "all" ? "暂无反馈或结果记录。" : `暂无${KIND_LABELS[kindFilter]}记录。`}
+                  </p>
+                </div>
               )}
             </div>
           )}

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { open } from "node:fs/promises";
 import { createRequire as makeRequire } from "node:module";
+import { inflateRawSync } from "node:zlib";
 import mammoth from "mammoth";
 import * as XLSX from "xlsx";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
@@ -99,6 +100,155 @@ async function parseDocx(bytes: Buffer): Promise<ParsedDocument> {
     parserType: "docx",
     confidence: null,
     pageCount: null,
+    sheetNames: null,
+    locators,
+    requiresReview: false,
+  };
+}
+
+const PPTX_MEMBER_RE = /^ppt\/(?:presentation\.xml|_rels\/presentation\.xml\.rels|slides\/slide[0-9]+\.xml)$/i;
+const PPTX_SLIDE_RE = /^ppt\/slides\/slide([0-9]+)\.xml$/i;
+const MAX_PPTX_SLIDES = 300;
+const MAX_PPTX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
+
+/**
+ * 只按需解压中央目录中匹配的条目：上传文件不可信，必须限制 ZIP 解压总量，
+ * 避免图片占满的 PPT 或 zip bomb 拖垮解析进程。
+ */
+function readPptxMembers(bytes: Buffer): Map<string, Buffer> {
+  const endOffset = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (endOffset < 0 || endOffset + 22 > bytes.length)
+    throw new Error("DOCUMENT_FILE_TYPE_MISMATCH");
+  const count = bytes.readUInt16LE(endOffset + 10);
+  let cursor = bytes.readUInt32LE(endOffset + 16);
+  const members = new Map<string, Buffer>();
+  let total = 0;
+  for (let index = 0; index < count; index += 1) {
+    if (cursor + 46 > bytes.length || bytes.readUInt32LE(cursor) !== 0x02014b50)
+      throw new Error("DOCUMENT_PPTX_INVALID");
+    const method = bytes.readUInt16LE(cursor + 10);
+    const compressedSize = bytes.readUInt32LE(cursor + 20);
+    const uncompressedSize = bytes.readUInt32LE(cursor + 24);
+    const nameLength = bytes.readUInt16LE(cursor + 28);
+    const extraLength = bytes.readUInt16LE(cursor + 30);
+    const commentLength = bytes.readUInt16LE(cursor + 32);
+    const localOffset = bytes.readUInt32LE(cursor + 42);
+    const name = bytes
+      .subarray(cursor + 46, cursor + 46 + nameLength)
+      .toString("utf8");
+    cursor += 46 + nameLength + extraLength + commentLength;
+    if (!PPTX_MEMBER_RE.test(name)) continue;
+    total += uncompressedSize;
+    if (total > MAX_PPTX_UNCOMPRESSED_BYTES)
+      throw new Error("DOCUMENT_PPTX_TOO_LARGE");
+    if (
+      localOffset + 30 > bytes.length ||
+      bytes.readUInt32LE(localOffset) !== 0x04034b50
+    )
+      throw new Error("DOCUMENT_PPTX_INVALID");
+    const localNameLength = bytes.readUInt16LE(localOffset + 26);
+    const localExtraLength = bytes.readUInt16LE(localOffset + 28);
+    const start = localOffset + 30 + localNameLength + localExtraLength;
+    if (start + compressedSize > bytes.length)
+      throw new Error("DOCUMENT_PPTX_INVALID");
+    const payload = bytes.subarray(start, start + compressedSize);
+    if (method === 0) members.set(name, Buffer.from(payload));
+    else if (method === 8)
+      members.set(name, inflateRawSync(payload, {
+        // 声明大小不可信：以中央目录为准再加余量，超出即解压失败。
+        maxOutputLength: Math.max(uncompressedSize, 1) + 4096,
+      }));
+  }
+  return members;
+}
+
+const XML_ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
+};
+
+function decodeXmlEntities(text: string) {
+  return text.replace(
+    /&(?:#([0-9]+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));/g,
+    (match, decimal: string | undefined, hex: string | undefined, name: string | undefined) => {
+      if (decimal) return String.fromCodePoint(Number(decimal));
+      if (hex) return String.fromCodePoint(parseInt(hex, 16));
+      return (name && XML_ENTITIES[name]) ?? match;
+    }
+  );
+}
+
+/** 按 DrawingML 段落取文本 run：a:t 是文字，a:br 是段内换行。 */
+function slideParagraphs(xml: string) {
+  return xml
+    .split(/<\/a:p>/)
+    .map(chunk => {
+      const runs = chunk.match(/<a:t(?:\s[^>]*)?>[\s\S]*?<\/a:t>|<a:br[^>]*\/>/g) ?? [];
+      let text = "";
+      for (const run of runs) {
+        if (/^<a:br/.test(run)) {
+          text += "\n";
+          continue;
+        }
+        text += decodeXmlEntities(
+          run.replace(/<a:t(?:\s[^>]*)?>/, "").replace(/<\/a:t>$/, "")
+        );
+      }
+      // PowerPoint 用纵向制表符表示段内换行（用字符串替换避免正则里的控制字符，语义等价）。
+      return text.replaceAll("\u000b", "\n");
+    })
+    .map(text => text.trim())
+    .filter(Boolean);
+}
+
+/** 以 presentation.xml + rels 的 rId 顺序为准；缺失时退回 slideN 数字排序。 */
+function pptxSlideOrder(members: Map<string, Buffer>) {
+  const presentation = members.get("ppt/presentation.xml")?.toString("utf8") ?? "";
+  const rels = members.get("ppt/_rels/presentation.xml.rels")?.toString("utf8") ?? "";
+  const targets = new Map<string, string>();
+  for (const tag of rels.match(/<Relationship\b[^>]*>/g) ?? []) {
+    const id = /\bId="([^"]+)"/.exec(tag)?.[1];
+    const target = /\bTarget="([^"]+)"/.exec(tag)?.[1];
+    if (id && target) targets.set(id, target.replace(/^\/+/, ""));
+  }
+  const ordered = (presentation.match(/<p:sldId\b[^>]*>/g) ?? [])
+    .map(tag => /\br:id="([^"]+)"/.exec(tag)?.[1])
+    .filter((id): id is string => Boolean(id))
+    .map(id => targets.get(id))
+    .filter((target): target is string => Boolean(target))
+    .map(target => (target.startsWith("ppt/") ? target : `ppt/${target}`))
+    .filter(name => members.has(name));
+  if (ordered.length > 0) return ordered;
+  return [...members.keys()]
+    .filter(name => PPTX_SLIDE_RE.test(name))
+    .sort((left, right) => {
+      const leftIndex = Number(PPTX_SLIDE_RE.exec(left)?.[1] ?? 0);
+      const rightIndex = Number(PPTX_SLIDE_RE.exec(right)?.[1] ?? 0);
+      return leftIndex - rightIndex;
+    });
+}
+
+async function parsePptx(bytes: Buffer): Promise<ParsedDocument> {
+  const members = readPptxMembers(bytes);
+  const slides = pptxSlideOrder(members);
+  if (slides.length === 0) throw new Error("DOCUMENT_FILE_TYPE_MISMATCH");
+  if (slides.length > MAX_PPTX_SLIDES)
+    throw new Error("DOCUMENT_PPTX_TOO_LARGE");
+  let offset = 0;
+  const blocks: string[] = [];
+  const locators: Array<Record<string, unknown>> = [];
+  slides.forEach((name, index) => {
+    const lines = slideParagraphs(members.get(name)?.toString("utf8") ?? "");
+    const text = lines.join("\n");
+    if (!text) return;
+    blocks.push(text);
+    locators.push({ kind: "pptx", slide: index + 1, start: offset, end: offset + text.length });
+    offset += text.length + 2;
+  });
+  return {
+    text: bounded(blocks.join("\n\n")),
+    parserType: "pptx",
+    confidence: null,
+    pageCount: slides.length,
     sheetNames: null,
     locators,
     requiresReview: false,
@@ -307,6 +457,7 @@ function hasFileSignature(extension: string, bytes: Buffer) {
       return starts(0x25, 0x50, 0x44, 0x46);
     case ".docx":
     case ".xlsx":
+    case ".pptx":
       return starts(0x50, 0x4b, 0x03, 0x04);
     case ".xls":
       return starts(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1);
@@ -333,6 +484,7 @@ export async function parseDocumentFile(
     ![
       ".pdf",
       ".docx",
+      ".pptx",
       ".xls",
       ".xlsx",
       ".png",
@@ -351,6 +503,7 @@ export async function parseDocumentFile(
       spreadsheet ? "SPREADSHEET_INVALID" : "DOCUMENT_FILE_TYPE_MISMATCH"
     );
   if (extension === ".docx") return parseDocx(bytes);
+  if (extension === ".pptx") return parsePptx(bytes);
   if (extension === ".pdf") return parsePdf(bytes);
   if (spreadsheet) return parseSpreadsheet(bytes);
   return parseImage(bytes);

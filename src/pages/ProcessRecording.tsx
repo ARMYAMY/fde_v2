@@ -229,7 +229,7 @@ export default function ProcessRecording() {
 
     try {
       const result = await transcribeAudio(state.file, {
-        model: 'senseaudio-asr-pro-1.5-260319',
+        model: 'seed-asr-2.0',
         language: 'zh',
         responseFormat: 'verbose_json',
       });
@@ -871,7 +871,7 @@ export default function ProcessRecording() {
             </div>
             <p className="text-lg font-medium text-[#1a2332]">AI 正在处理内容...</p>
             <p className="text-sm text-[#6b7280] max-w-md mx-auto">
-              使用 senseaudio-s2 模型分析{state.mode === 'audio' ? '对话' : '文字'}内容，提取客户画像、痛点、AI机会点、话术、FAQ 等信息
+              使用 qwen3.8-27b 模型分析{state.mode === 'audio' ? '对话' : '文字'}内容，提取客户画像、痛点、AI机会点、话术、FAQ 等信息
             </p>
             <div className="flex flex-wrap justify-center gap-2 mt-4">
               {['客户画像', '业务痛点', 'AI场景', '拜访策略', '话术库', 'FAQ', '风险红线'].map(tag => (

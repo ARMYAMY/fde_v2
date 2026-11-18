@@ -1,10 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { LlmError } from "../lib/llm";
+import { createZip } from "../lib/minizip";
 import { recognizeRequirement } from "./quoteRecognizeService";
 import * as parser from "./documentParserProcess";
 import { buildParserWorker } from "../../tests/support/excelWorkbook";
+
+const vision = vi.hoisted(() => ({ transcribeImageWithVision: vi.fn() }));
+vi.mock("./quoteImageVisionService", () => ({ transcribeImageWithVision: vision.transcribeImageWithVision }));
 
 const testRoot = path.resolve(import.meta.dirname, "../../.local/test-runs");
 fs.mkdirSync(testRoot, { recursive: true });
@@ -12,6 +17,7 @@ const directory = fs.mkdtempSync(path.join(testRoot, "quote-recognize-"));
 beforeAll(async () => {
   vi.stubEnv("PROJECT_DOCUMENT_PARSER_PATH", await buildParserWorker(directory));
 }, 30_000);
+beforeEach(() => { vision.transcribeImageWithVision.mockReset(); });
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => {
   vi.unstubAllEnvs();
@@ -35,6 +41,31 @@ describe("quote document recognition", () => {
     await expect(recognizeRequirement({ fileName: "空.txt", dataBase64: Buffer.from("   ").toString("base64") })).rejects.toThrow(/内容为空/);
   });
 });
+
+/** 最小 PPTX：presentation.xml + rels 决定放映顺序，文本在 slideN.xml 的 a:t 中。 */
+function minimalPptx(slides: string[]): Buffer {
+  const slideXml = (text: string) =>
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+    `<p:cSld><p:spTree><p:sp><p:txBody>` +
+    text.split("\n").map(line => `<a:p><a:r><a:t>${line.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</a:t></a:r></a:p>`).join("") +
+    `</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`;
+  const presentation =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<p:sldIdLst>${slides.map((_, index) => `<p:sldId id="${256 + index}" r:id="rId${index + 1}"/>`).join("")}</p:sldIdLst>` +
+    `</p:presentation>`;
+  const rels =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    slides.map((_, index) => `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${index + 1}.xml"/>`).join("") +
+    `</Relationships>`;
+  return createZip([
+    { name: "ppt/presentation.xml", data: presentation },
+    { name: "ppt/_rels/presentation.xml.rels", data: rels },
+    ...slides.map((text, index) => ({ name: `ppt/slides/slide${index + 1}.xml`, data: slideXml(text) })),
+  ]);
+}
 
 /** 生成最小可用 PDF（Helvetica 文本），用于验证解析器接线。 */
 function minimalPdf(text: string): Buffer {
@@ -72,20 +103,61 @@ describe("quote isolated document recognition", () => {
     expect(result.text).toContain("30 seats");
   }, 20_000);
 
-  it("extracts a normal image using offline OCR in the child", async () => {
-    const canvas = createCanvas(1800, 220);
+  it("extracts PPTX slide text in presentation order", async () => {
+    const result = await recognizeRequirement({
+      fileName: "客户需求.pptx",
+      dataBase64: minimalPptx([
+        "封面：知识库问答系统",
+        "一期交付：导入现有文档 & 权限控制\n二期：企业微信接入",
+        "交付要求：部署在客户服务器，含一次培训",
+      ]).toString("base64"),
+    });
+    expect(result.parserType).toBe("pptx");
+    expect(result.text).toContain("一期交付：导入现有文档 & 权限控制");
+    expect(result.text).toContain("二期：企业微信接入");
+    expect(result.text).toContain("交付要求：部署在客户服务器");
+    expect(result.text.indexOf("封面")).toBeLessThan(result.text.indexOf("一期交付"));
+    expect(result.text.indexOf("一期交付")).toBeLessThan(result.text.indexOf("交付要求"));
+  }, 20_000);
+
+  it("rejects a ZIP that is not a PowerPoint deck", async () => {
+    await expect(recognizeRequirement({
+      fileName: "伪装.pptx",
+      dataBase64: createZip([{ name: "word/document.xml", data: "<w:document/>" }]).toString("base64"),
+    })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/扩展名|PPT/) });
+  });
+
+  it("extracts a normal image with the vision model instead of local OCR", async () => {
+    const canvas = createCanvas(300, 120);
     const context = canvas.getContext("2d");
     context.fillStyle = "white";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.fillStyle = "black";
-    context.font = "64px sans-serif";
-    context.fillText("QUOTE REQUIREMENT 30 SEATS", 40, 130);
+    context.font = "36px sans-serif";
+    context.fillText("QUOTE REQUIREMENT 30 SEATS", 20, 70);
+    vision.transcribeImageWithVision.mockResolvedValueOnce({ text: "QUOTE REQUIREMENT 30 SEATS", requiresReview: false });
+    const parse = vi.spyOn(parser, "parseInChildProcess");
     const result = await recognizeRequirement({ fileName: "requirement.png", dataBase64: canvas.toBuffer("image/png").toString("base64") });
-    expect(result.parserType).toBe("image_ocr");
+    expect(result.parserType).toBe("image_vision");
     expect(result.text).toContain("QUOTE REQUIREMENT 30");
+    expect(parse).not.toHaveBeenCalled();
+    expect(vision.transcribeImageWithVision).toHaveBeenCalledWith(expect.objectContaining({
+      mime: "image/png",
+      dataBase64: expect.any(String),
+    }));
   }, 30_000);
 
-  it.each(["xlsx", "xls", "pdf", "docx", "png", "jpg", "webp"])("rejects text disguised as %s", async extension => {
+  it("maps vision timeouts to a retryable image error", async () => {
+    vision.transcribeImageWithVision.mockRejectedValueOnce(new LlmError("upstream timeout", "network", "timeout"));
+    const canvas = createCanvas(80, 80);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "white";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    await expect(recognizeRequirement({ fileName: "requirement.jpg", dataBase64: canvas.toBuffer("image/jpeg").toString("base64") }))
+      .rejects.toMatchObject({ code: "TIMEOUT", message: expect.stringContaining("超时") });
+  });
+
+  it.each(["xlsx", "xls", "pdf", "docx", "pptx", "png", "jpg", "webp"])("rejects text disguised as %s", async extension => {
     await expect(recognizeRequirement({ fileName: `disguised.${extension}`, dataBase64: Buffer.from("Seats,Months\n30,24").toString("base64") }))
       .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/Excel|扩展名/) });
   });

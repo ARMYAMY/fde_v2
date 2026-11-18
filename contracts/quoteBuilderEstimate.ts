@@ -46,12 +46,12 @@ export const BuilderCalibrationSchema = z.object({
 });
 export type BuilderCalibration = z.infer<typeof BuilderCalibrationSchema>;
 
-export const BUILDER_ESTIMATE_MAX_REQUIREMENT_LENGTH = 8000;
+export const BUILDER_ESTIMATE_MAX_REQUIREMENT_LENGTH = 20_000;
 
 export const BuilderEstimateInputSchema = z.object({
   requirement: z.string().trim()
     .min(1, "请填写需要估算的功能与交付范围")
-    .max(BUILDER_ESTIMATE_MAX_REQUIREMENT_LENGTH, "需求请控制在 8000 字以内"),
+    .max(BUILDER_ESTIMATE_MAX_REQUIREMENT_LENGTH, "需求请控制在 20000 字以内"),
   priceBookId: z.number().int().positive(),
 }).strict();
 export type BuilderEstimateInput = z.infer<typeof BuilderEstimateInputSchema>;

@@ -15,7 +15,8 @@ import {
 import type { ConfirmationItem } from "@contracts/quoteConfirmation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/components/quote/QuoteDialog";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmationItemsEditor } from "@/components/quote/confirmation/ConfirmationItemsEditor";
 import { ConfirmationSendDialog } from "@/components/quote/confirmation/ConfirmationSendDialog";
@@ -389,13 +390,12 @@ export default function QuoteConfirmation() {
       <ConfirmationSendDialog open={sendOpen} onOpenChange={setSendOpen} doc={doc} />
 
       <Dialog open={manualCopy.open} onOpenChange={open => setManualCopy({ ...manualCopy, open })}>
-        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-xl">
-          <DialogHeader>
-            <DialogTitle className="text-[16px]">手动复制{manualCopy.kind}</DialogTitle>
-            <DialogDescription className="text-[12px] leading-5">
-              当前环境不允许自动写入剪贴板，请点击文本后按 Ctrl/⌘ + C 复制。
-            </DialogDescription>
-          </DialogHeader>
+        <QuoteDialogContent className="w-[calc(100vw-1.5rem)] max-w-xl">
+          <QuoteDialogHeader
+            icon={ClipboardCopy}
+            title={`手动复制 ${manualCopy.kind}`}
+            description="当前环境不允许自动写入剪贴板，请点击文本后按 Ctrl/⌘ + C 复制。"
+          />
           <Textarea
             value={manualCopy.text}
             readOnly
@@ -404,7 +404,10 @@ export default function QuoteConfirmation() {
             onFocus={event => event.currentTarget.select()}
             onClick={event => event.currentTarget.select()}
           />
-        </DialogContent>
+          <QuoteDialogFooter>
+            <Button variant="outline" className="w-full sm:w-auto" onClick={() => setManualCopy({ ...manualCopy, open: false })}>关闭</Button>
+          </QuoteDialogFooter>
+        </QuoteDialogContent>
       </Dialog>
     </div>
   );

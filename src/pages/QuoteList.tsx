@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { BookOpen, Bot, ChevronLeft, ChevronRight, GraduationCap, Loader2, Plus, RotateCcw, Search, Server, Settings2, Trash2, X, type LucideIcon } from "lucide-react";
 import { canDeleteQuoteStatus, QUOTE_DELETED_FILTER, QUOTE_STATUS_LABELS, priceBookCatalogEntries, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 import { QuoteEmptyArtwork } from "@/components/quote/QuoteEmptyArtwork";
+import { QuoteKpiGlyph } from "@/components/quote/QuoteKpiGlyphs";
 import { QuoteSpotArtwork } from "@/components/quote/QuoteSpotArtwork";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
 import { QuoteSheetDocument } from "@/components/quote/QuoteSheetDocument";
@@ -35,6 +36,15 @@ const TEMPLATE_ICONS: Record<QuoteTemplate["id"], LucideIcon> = {
   "ai-compute": Server,
   "training-onsite": GraduationCap,
 };
+
+/**
+ * 时间戳只在用户动作（套用模板）发生时读取，这里收成一个模块级函数：
+ * 组件作用域内直接写 Date.now() 会被 react-hooks/purity 判成渲染期调用不纯函数，
+ * 而模块函数不在渲染作用域分析范围内，语义仍然是「调用时刻」的当前时间。
+ */
+function nowTimestamp(): number {
+  return Date.now();
+}
 
 /** 统计条金额统一两位小数（空数据时即 ¥0.00），不复用列表里省略尾零的格式。 */
 function formatMoneyStat(cents: number): string {
@@ -111,11 +121,10 @@ export default function QuoteList() {
   const companyQuery = trpc.quote.companyProfile.get.useQuery(undefined, { retry: false });
   const activeBook = catalogs.data?.find(book => book.status === "active");
   const rules = activeBook?.rulesJson as PriceBookRules | undefined;
-  const roles: BuilderRole[] = useMemo(
-    () => (rules?.laborRoles ?? []).map(role => ({ id: role.key, name: role.name, costPerDay: role.costDailyRate, pricePerDay: role.dailyRate })),
-    [rules]
-  );
-  const catalog = useMemo(() => { try { return rules ? priceBookCatalogEntries(rules) : []; } catch { return []; } }, [rules]);
+  // 这两项都是价目表的纯派生值：改成每次渲染直接算（不再手动 useMemo），让编译器的
+  // 自动缓存接手，既避免 preserve-manual-memoization 报错，也不改变取值结果。
+  const roles: BuilderRole[] = (rules?.laborRoles ?? []).map(role => ({ id: role.key, name: role.name, costPerDay: role.costDailyRate, pricePerDay: role.dailyRate }));
+  const catalog = (() => { try { return rules ? priceBookCatalogEntries(rules) : []; } catch { return []; } })();
   const list = trpc.quote.list.useQuery(
     {
       page: requestedPage,
@@ -241,7 +250,7 @@ export default function QuoteList() {
     }
     const ok = writeQuoteDraft(sessionStorage, draftKey, {
       version: 1,
-      savedAt: Date.now(),
+      savedAt: nowTimestamp(),
       priceBookHash: activeBook.contentHash ?? "",
       title: built.title,
       customerName: "",
@@ -273,12 +282,11 @@ export default function QuoteList() {
           <QuotePageHeader
             eyebrow="FDE · QUOTATION"
             title="报价"
-            description="新建报价从客户需求开始；这里用于查找、预览和继续处理已经保存的报价单。"
+            description="新建从客户需求开始；这里查找、预览和继续处理已保存的报价单。"
             actions={<>
               {/* 手机上「新建报价」提到最前，避免换行掉到第二行；桌面保持原顺序（次级在左、主按钮在右）。 */}
               <Button className="order-first sm:order-none" onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建报价</Button>
               <button type="button" onClick={() => setGuideOpen(true)} className={`${SECONDARY_ACTION_CLASS} order-last sm:order-none`}><BookOpen className="size-4" />使用指引</button>
-              <button type="button" onClick={() => navigate("/quotes/agent")} className={`${SECONDARY_ACTION_CLASS} order-last sm:order-none`}><Bot className="size-4" />Agent 接入</button>
               <button type="button" onClick={() => navigate("/quotes/price-book")} className={`${SECONDARY_ACTION_CLASS} order-last sm:order-none`}>
                 <Settings2 className="size-4" />价目表
                 <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-normal tabular-nums text-zinc-500">
@@ -294,22 +302,26 @@ export default function QuoteList() {
         )}
 
         <section aria-label="报价总览" className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+          <div className="relative overflow-hidden rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+            <QuoteKpiGlyph variant="total" className="pointer-events-none absolute right-3 top-1/2 hidden w-16 -translate-y-1/2 select-none xl:block" />
             <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">全部报价单</p>
             <p className="mt-1.5 text-lg font-semibold tabular-nums text-zinc-900">{summary ? summary.totalCount : "—"}</p>
             <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">全部报价，不受筛选影响</p>
           </div>
-          <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+          <div className="relative overflow-hidden rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+            <QuoteKpiGlyph variant="draft" className="pointer-events-none absolute right-3 top-1/2 hidden w-16 -translate-y-1/2 select-none xl:block" />
             <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">草稿 / 测算中</p>
             <p className="mt-1.5 text-lg font-semibold tabular-nums text-zinc-900">{summary ? summary.draftCount : "—"}</p>
             <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">尚未提交审批的报价</p>
           </div>
-          <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+          <div className="relative overflow-hidden rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+            <QuoteKpiGlyph variant="redline" className="pointer-events-none absolute right-3 top-1/2 hidden w-16 -translate-y-1/2 select-none xl:block" />
             <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">触发红线待审批</p>
             <p className={`mt-1.5 text-lg font-semibold tabular-nums ${summary && summary.pendingApprovalCount > 0 ? "text-red-600" : "text-zinc-900"}`}>{summary ? summary.pendingApprovalCount : "—"}</p>
             <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">{summary ? `当前版本低于毛利红线 ${summary.redlineCount} 单` : "毛利红线与审批联动"}</p>
           </div>
-          <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+          <div className="relative overflow-hidden rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+            <QuoteKpiGlyph variant="margin" percent={averageMargin} className="pointer-events-none absolute right-3 top-1/2 hidden w-16 -translate-y-1/2 select-none xl:block" />
             <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">累计报价总额（含税）</p>
             <p className="mt-1.5 text-lg font-semibold tabular-nums text-zinc-900">{summary ? formatMoneyStat(summary.totalAmountCents) : "¥0.00"}</p>
             <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">平均毛利率 {averageMargin == null ? "—" : `${averageMargin.toFixed(1)}%`}</p>
@@ -318,8 +330,8 @@ export default function QuoteList() {
 
         <section className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 bg-zinc-50/50 px-5 py-3.5">
-            <div className="grid min-w-[280px] flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem]">
-              <div className="relative">
+            <div className="grid min-w-[280px] flex-1 grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem]">
+              <div className="relative col-span-2 sm:col-span-1">
                 <Search className="absolute left-3 top-2.5 size-4 text-zinc-500" />
                 <Input value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索报价编号、客户或标题" placeholder="搜索报价编号、客户或标题" className="h-9 rounded-lg border-zinc-200 bg-white pl-9 pr-8 text-sm" />
                 {search && (
@@ -359,12 +371,17 @@ export default function QuoteList() {
               <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>清除筛选</Button>
             </div>
           ) : (list.data?.items.length ?? 0) === 0 ? (
-            <div className="px-1 pb-14 pt-4 text-center">
-              <QuoteEmptyArtwork className="quote-art-float mx-auto -mt-2 w-full max-w-3xl select-none" />
-              <p className="-mt-2 text-sm font-medium text-zinc-800">还没有报价</p>
-              <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-zinc-500">上传客户需求，AI 会帮你拆出工作量和报价，再逐项核对；也可以直接从下面的模板开始。</p>
-              <Button className="mt-5" onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建第一份报价</Button>
-              <div className="mx-auto mt-6 grid max-w-2xl grid-cols-1 gap-3 text-left md:grid-cols-3">
+            <div className="px-1 pb-8 pt-1">
+              {/* 空状态改为「文案在左、插画在右」的一行式布局：主操作与模板卡都留在首屏，插画不再单独占一张 300px 高的横幅。 */}
+              <div className="flex flex-col-reverse items-center gap-4 md:flex-row md:items-center md:justify-between md:gap-8">
+                <div className="max-w-sm text-center md:text-left">
+                  <p className="text-lg font-semibold text-zinc-900">还没有报价</p>
+                  <p className="mt-1.5 text-sm leading-6 text-zinc-500">上传客户需求，AI 会帮你拆出工作量和报价，再逐项核对；也可以直接从下面的模板开始。</p>
+                  <Button className="mt-4" onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建第一份报价</Button>
+                </div>
+                <QuoteEmptyArtwork className="quote-art-float w-full max-w-[320px] select-none md:w-auto md:min-w-0 md:max-w-[560px] md:flex-1" />
+              </div>
+              <div className="mt-5 grid grid-cols-1 gap-3 text-left md:grid-cols-3">
                 {QUOTE_TEMPLATES.map(template => {
                   const TemplateIcon = TEMPLATE_ICONS[template.id];
                   return (
@@ -373,15 +390,15 @@ export default function QuoteList() {
                       type="button"
                       onClick={() => applyTemplate(template)}
                       disabled={!templatesReady}
-                      className="cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50/40 p-3.5 text-left transition-all hover:border-red-200 hover:bg-red-50/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50/40 p-3 text-left transition-all hover:border-red-200 hover:bg-red-50/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><TemplateIcon className="size-4" /></span>
+                        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><TemplateIcon className="size-4" /></span>
                         <span className="text-[11px] font-medium text-red-600">套用 →</span>
                       </div>
-                      <p className="mt-2.5 text-sm font-medium leading-5 text-zinc-900">{template.title}</p>
-                      <p className="mt-1.5 text-[11px] leading-5 text-zinc-500">{template.description}</p>
-                      <p className="mt-2 text-[11px] leading-4 text-zinc-400">{template.footnote}</p>
+                      <p className="mt-2 text-sm font-medium leading-5 text-zinc-900">{template.title}</p>
+                      <p className="mt-1 text-[11px] leading-5 text-zinc-500">{template.description}</p>
+                      <p className="mt-1.5 text-[11px] leading-4 text-zinc-400">{template.footnote}</p>
                     </button>
                   );
                 })}
@@ -390,7 +407,7 @@ export default function QuoteList() {
             </div>
           ) : (
             <>
-              <div className="space-y-3 md:hidden">
+              <div className="contract-stagger space-y-3 md:hidden">
                 {list.data?.items.map((row: QuoteRow) => (
                   <article key={row.id} className="rounded-xl border border-zinc-200 bg-white">
                     {deletedView ? (
@@ -436,7 +453,7 @@ export default function QuoteList() {
                   <TableHeader className="[&_th]:h-10 [&_th]:bg-zinc-50/60 [&_th]:text-[11px] [&_th]:font-medium [&_th]:uppercase [&_th]:tracking-[0.08em] [&_th]:text-zinc-500">
                     <TableRow><TableHead>报价编号</TableHead><TableHead>客户 / 标题</TableHead><TableHead>版本</TableHead><TableHead className="text-right">金额</TableHead><TableHead className="pl-5">状态</TableHead><TableHead>负责人</TableHead><TableHead>最近更新</TableHead><TableHead className="text-right">操作</TableHead></TableRow>
                   </TableHeader>
-                  <TableBody>
+                  <TableBody className="contract-stagger">
                     {list.data?.items.map((row: QuoteRow) => (
                       <TableRow key={row.id} className={deletedView ? "" : "cursor-pointer"} onClick={deletedView ? undefined : () => navigate(`/quotes/${row.id}`)}>
                         <TableCell className="font-mono text-xs text-zinc-500">{row.quoteNo}</TableCell>

@@ -1,9 +1,11 @@
 import { useId, useMemo, useState } from "react";
+import { useQuoteAiTask } from "@/hooks/useQuoteAiTask";
+import { useQuoteInputDraft } from "@/hooks/useQuoteInputDraft";
+import { QuoteAiTaskStatus } from "./QuoteAiTaskStatus";
 import { estimate, ganttBar, toProjectPhases, type EstimateEnv, type EstimateHw, type EstimateScenario } from "@contracts/estimate";
 import { ESTIMATE_REQUIREMENT_MAX_LENGTH } from "@contracts/estimateRequirement";
 import { scanEstimateRisks } from "@contracts/estimateRisks";
 import { cn } from "@/lib/utils";
-import { trpc } from "@/providers/trpc";
 
 type PhaseDraft = {
   key: string;
@@ -61,17 +63,19 @@ const REQUIREMENT_EXAMPLES = [
 
 export function EstimatorPanel({ onApplyPhases, calibratedBoost = 1.0, availableRoles, disabled = false }: Props) {
   const requirementId = useId();
-  const [requirement, setRequirement] = useState("");
-  const [scenario, setScenario] = useState<EstimateScenario>("llm_deploy");
-  const [env, setEnv] = useState<EstimateEnv>("public_cloud");
-  const [hw, setHw] = useState<EstimateHw>("nvidia");
-  const [integrations, setIntegrations] = useState(2);
-  const [targetWeeks, setTargetWeeks] = useState(4);
-  const [includeData, setIncludeData] = useState(true);
-  const [includeHa, setIncludeHa] = useState(false);
-  const [includeTraining, setIncludeTraining] = useState(true);
-  const parseRequirement = trpc.quote.parseRequirement.useMutation({
-    onSuccess: parsed => {
+  const [requirement, setRequirement] = useQuoteInputDraft("legacy-requirement", "");
+  const [scenario, setScenario] = useQuoteInputDraft<EstimateScenario>("legacy-scenario", "llm_deploy");
+  const [env, setEnv] = useQuoteInputDraft<EstimateEnv>("legacy-env", "public_cloud");
+  const [hw, setHw] = useQuoteInputDraft<EstimateHw>("legacy-hw", "nvidia");
+  const [integrations, setIntegrations] = useQuoteInputDraft("legacy-integrations", 2);
+  const [targetWeeks, setTargetWeeks] = useQuoteInputDraft("legacy-targetWeeks", 4);
+  const [includeData, setIncludeData] = useQuoteInputDraft("legacy-includeData", true);
+  const [includeHa, setIncludeHa] = useQuoteInputDraft("legacy-includeHa", false);
+  const [includeTraining, setIncludeTraining] = useQuoteInputDraft("legacy-includeTraining", true);
+  const parseRequirement = useQuoteAiTask("parseRequirement", {
+    accept: input => input.requirement === requirement,
+    onSuccess: (parsed, _input, restored) => {
+      if (restored) return;
       setScenario(parsed.scenario);
       setEnv(parsed.env);
       setHw(parsed.hw);
@@ -161,7 +165,6 @@ export function EstimatorPanel({ onApplyPhases, calibratedBoost = 1.0, available
             className="min-h-28 w-full resize-y rounded-md border border-zinc-200 bg-white p-2.5 text-sm text-zinc-900 placeholder:text-zinc-500 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100 disabled:opacity-60"
             onChange={event => {
               setRequirement(event.target.value);
-              parseRequirement.reset();
             }}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -175,7 +178,8 @@ export function EstimatorPanel({ onApplyPhases, calibratedBoost = 1.0, available
               {parseRequirement.isPending ? "正在解析需求…" : "AI 解析并填充估期"}
             </button>
           </div>
-          {parseRequirement.isPending && <p role="status" className="text-xs text-zinc-500">正在理解需求并识别交付风险，请稍候。</p>}
+          <QuoteAiTaskStatus task={parseRequirement} />
+          {parsed && parametersChanged && <button type="button" disabled={busy} className="text-xs text-red-600 underline" onClick={() => { setScenario(parsed.scenario); setEnv(parsed.env); setHw(parsed.hw); setIntegrations(parsed.integrations); setTargetWeeks(parsed.targetWeeks); setIncludeData(parsed.includeData); setIncludeHa(parsed.includeHa); setIncludeTraining(parsed.includeTraining); }}>应用上次 AI 解析的参数</button>}
           {parseRequirement.error && <p role="alert" className="text-xs leading-5 text-red-600">需求解析失败：{parseRequirement.error.message}</p>}
           {parsed && <p role="status" className="text-xs leading-5 text-zinc-600">{parametersChanged ? "估期参数已手动调整，下方保留上次需求解析的风险与待确认项。" : "已填充全部估期参数，请核对下方风险与待确认项后生成阶段。"}</p>}
         </div>
