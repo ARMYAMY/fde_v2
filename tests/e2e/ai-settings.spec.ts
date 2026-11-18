@@ -21,6 +21,9 @@ test("member has no settings entry and generates/saves on the unchanged knowledg
   await expect(
     page.getByRole("button", { name: "API设置", exact: true })
   ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "AI 中台", exact: true })
+  ).toHaveCount(0);
   await page.goto("/#/settings");
   await expect(page).toHaveURL(/#\/dashboard$/);
   await page.goto("/#/process-recording");
@@ -61,27 +64,34 @@ test("member has no settings entry and generates/saves on the unchanged knowledg
     await page.evaluate(() => localStorage.getItem("senseaudio_api_key"))
   ).toBeNull();
 });
-test("admin keeps the original settings page, tests and saves centrally, then sees persistence after reload", async ({
+test("admin configures the SenseTime fallback in AI 中台 settings, tests and saves centrally, then sees persistence after reload", async ({
   page,
 }) => {
   await login(page, "fixture-admin");
+  // 旧 /settings 入口应重定向到 AI 中台「设置」Tab，不再有独立 API 设置页。
   await page.goto("/#/settings");
+  await expect(page).toHaveURL(/#\/ai-middle\?tab=settings$/);
   await expect(
-    page.getByRole("heading", { name: "API 设置", exact: true })
+    page.getByRole("heading", { name: "AI 中台", exact: true })
   ).toBeVisible();
-  const input = page.getByLabel("SenseAudio API Key", { exact: true });
+  await expect(
+    page.getByText("商汤 API（知识包直连 · 中台兜底）", { exact: true })
+  ).toBeVisible();
+  const input = page.getByLabel("API Key", { exact: true });
   await expect(input).toHaveValue("");
   await input.fill("test-only-browser-replacement-key");
   await page.getByRole("button", { name: "检测连接", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText("检测完成，尚未保存。");
+  await expect(page.getByRole("status")).toHaveText(
+    "检测完成：当前填写值可用，尚未保存。"
+  );
   await page.getByRole("button", { name: "检测并保存", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText(
-    "团队配置已保存，新的请求将使用此配置。"
+    "团队配置已保存，新的请求立即使用此配置。"
   );
   await page.reload();
   await expect(input).toHaveValue("");
   await expect(
-    page.getByText("团队 API Key 已配置", { exact: true })
+    page.getByText("已配置 · 团队共用 Key", { exact: true })
   ).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     "test-only-browser-replacement-key"

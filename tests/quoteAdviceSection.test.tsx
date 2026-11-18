@@ -6,11 +6,12 @@ import { computeBuilderQuote, DEFAULT_TAX_CONFIG, type BuilderItem, type Builder
 import { pricingAdvice } from "../contracts/pricingAdvice";
 
 const api = vi.hoisted(() => ({ narrative: vi.fn() }));
-vi.mock("../src/providers/trpc", () => ({
-  trpc: {
-    quote: { adviceNarrative: { useMutation: () => ({ mutateAsync: api.narrative }) } },
-  },
-}));
+vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1 } }) }));
+vi.mock("../src/providers/trpc", async () => {
+  const { quoteAiTaskMock } = await import("./helpers/quoteAiTaskMock");
+  const aiTasks = quoteAiTaskMock({ advice: api.narrative });
+  return { trpc: { useUtils: () => ({ client: { quote: { aiTasks } } }) } };
+});
 
 import { QuoteAdviceSection } from "../src/components/quote/QuoteAdviceSection";
 
@@ -38,13 +39,14 @@ const text = () => host.textContent ?? "";
 
 async function render(node: React.ReactNode) { await act(async () => { root.render(node); }); }
 async function settle(assertion: () => void | Promise<void>) {
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < 140; i += 1) {
     try { await assertion(); return; } catch { await new Promise(resolve => setTimeout(resolve, 25)); }
   }
   await assertion();
 }
 
 beforeEach(() => {
+  sessionStorage.clear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   api.narrative.mockClear();
   api.narrative.mockResolvedValue({ sentences: ["AI 句子一。", "AI 句子二。"], source: "ai" });

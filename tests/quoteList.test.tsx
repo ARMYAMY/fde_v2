@@ -122,8 +122,8 @@ describe("报价列表分页：默认每页 20 条，可切换、上一页/下�
     api.listItems = []; api.listTotal = 0; api.listTotalPages = 1;
     api.query = new URLSearchParams();
     await render();
-    expect(Array.from(document.querySelectorAll("nav[aria-label='报价分页'] button[aria-label='上一页']")).every((el: HTMLButtonElement) => el.disabled)).toBe(true);
-    expect(Array.from(document.querySelectorAll("nav[aria-label='报价分页'] button[aria-label='下一页']")).every((el: HTMLButtonElement) => el.disabled)).toBe(true);
+    expect(Array.from(document.querySelectorAll<HTMLButtonElement>("nav[aria-label='报价分页'] button[aria-label='上一页']")).every(el => el.disabled)).toBe(true);
+    expect(Array.from(document.querySelectorAll<HTMLButtonElement>("nav[aria-label='报价分页'] button[aria-label='下一页']")).every(el => el.disabled)).toBe(true);
   });
 
   it("切换每页条数会写入 pageSize 并重置到第 1 页", async () => {
@@ -158,15 +158,17 @@ describe("报价列表只负责查找，不再保留旧的产品/项目向导", 
 });
 
 describe("报价列表首页 UI 规范（工具栏/搜索栏/统计条/模板卡）", () => {
-  it("三个次级入口共用同一次级按钮样式，价目表按钮内带大类徽标且旧价目表胶囊已移除", async () => {
+  it("两个次级入口共用同一次级按钮样式，价目表按钮内带大类徽标且旧价目表胶囊已移除", async () => {
     await render();
-    const secondary = ["使用指引", "Agent 接入", "价目表"].map(text => button(text));
+    const secondary = ["使用指引", "价目表"].map(text => button(text));
     const classes = secondary.map(node => node.className);
     expect(new Set(classes).size).toBe(1);
     expect(classes[0]).toContain("h-9");
     expect(classes[0]).toContain("rounded-lg");
     expect(classes[0]).toContain("border-zinc-200");
-    expect(secondary[2].textContent).toContain("大类");
+    expect(secondary[1].textContent).toContain("大类");
+    // Agent 接入已迁入 AI 中台「设置」Tab，报价页不再保留入口。
+    expect(host.textContent).not.toContain("Agent 接入");
     // 搜索栏右侧旧胶囊已删除。
     expect(host.textContent).not.toContain("FDE 标准价目表 · v");
   });

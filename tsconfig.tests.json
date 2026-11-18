@@ -2,7 +2,9 @@
   "extends": "./tsconfig.server.json",
   "compilerOptions": {
     "incremental": false,
-    "tsBuildInfoFile": "./.local/test-cache/tests.tsbuildinfo"
+    "tsBuildInfoFile": "./.local/test-cache/tests.tsbuildinfo",
+    // 测试文件含大量 .tsx，需与 tsconfig.app.json 对齐，否则 TS17004/TS6142 成片报错。
+    "jsx": "react-jsx"
   },
   "include": ["tests", "vitest.foundation.config.ts", "vitest.ci.config.ts", "playwright.config.ts", "api", "contracts", "db"]
 }

@@ -16,6 +16,13 @@ function draft(): QuoteLocalDraft {
 beforeEach(() => sessionStorage.clear());
 
 describe("报价草稿恢复的数据边界", () => {
+  it("恢复超过8000字的长需求和后台任务引用", () => {
+    const value = draft();
+    value.builder.requirement.text = "知识库需求".repeat(3000);
+    value.builder.requirement.estimateJob = { requestId: "job-1", content: value.builder.requirement.text, priceBookId: 1 };
+    writeQuoteDraft(sessionStorage, quoteDraftKey(7), value);
+    expect(readQuoteDraft(sessionStorage, quoteDraftKey(7), now)).toEqual(value);
+  });
   it("恢复当前账号的需求原文、材料、人工修改和折扣", () => {
     const value = draft();
     expect(writeQuoteDraft(sessionStorage, quoteDraftKey(7), value)).toBe(true);

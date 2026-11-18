@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { builderItemsToProjectConfig, computeBuilderQuote, DEFAULT_TAX_CONFIG, type BuilderItem } from "../contracts/builder";
@@ -9,12 +9,20 @@ import type { BuilderEstimateResult } from "../contracts/quoteBuilderEstimate";
 const api = vi.hoisted(() => ({
   estimate: vi.fn(), recognize: vi.fn(), optimize: vi.fn(), create: vi.fn(),
   navigate: vi.fn(), invalidate: vi.fn(), catalogs: { data: [] as unknown[], isLoading: false, error: null as Error | null },
+  searchParams: new URLSearchParams(), projectDetail: null as { project: { customerGroupId: number | null }; customerName: string } | null,
 }));
-vi.mock("react-router", () => ({ useNavigate: () => api.navigate }));
+vi.mock("react-router", () => ({ useNavigate: () => api.navigate, useSearchParams: () => [api.searchParams, vi.fn()] }));
 vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, username: "tester", displayName: "测试", role: "admin" } }) }));
-vi.mock("../src/components/quote/BuilderCopilot", () => ({ BuilderCopilot: () => null }));
+vi.mock("../src/components/quote/BuilderCopilot", () => ({
+  BuilderCopilot: ({ open, onClose }: { open: boolean; onClose: () => void }) => open ? (
+    <div role="dialog" aria-label="报价参谋测试"><button type="button" onClick={onClose}>关闭参谋测试</button></div>
+  ) : null,
+}));
 vi.mock("../src/components/quote/WorkBlockLibrary", () => ({ WorkBlockLibrary: () => null }));
-vi.mock("../src/providers/trpc", () => ({
+vi.mock("../src/providers/trpc", async () => {
+  const { quoteAiTaskMock } = await import("./helpers/quoteAiTaskMock");
+  const aiTasks = quoteAiTaskMock({ optimize: api.optimize, recognize: api.recognize, advice: async () => ({ sentences: [], source: "rule" }) });
+  return ({
   trpc: {
     quoteConfirmation: {
       feishuStatus: { useQuery: () => ({ data: null, isPending: false, error: null, refetch: vi.fn() }) },
@@ -25,11 +33,22 @@ vi.mock("../src/providers/trpc", () => ({
       client: {
         quote: {
           estimateBuilderWithAi: { mutate: api.estimate },
+          estimateJobs: {
+            start: { mutate: async (input: unknown, options: unknown) => {
+              try { return { status: "succeeded", attempt: 1, result: await api.estimate(input, options), error: null }; }
+              catch (error) { return { status: "failed", attempt: 1, result: null, error: (error as Error).message }; }
+            } },
+            get: { query: vi.fn() }, cancel: { mutate: vi.fn(async () => ({ status: "cancelled" })) },
+          },
+          aiTasks,
           recognizeRequirement: { mutate: api.recognize },
           copilotParse: { mutate: vi.fn() },
         },
       },
     }),
+    project: {
+      get: { useQuery: () => ({ data: api.projectDetail, isPending: false, error: null }) },
+    },
     quote: {
       catalogs: { list: { useQuery: () => ({ ...api.catalogs, refetch: vi.fn() }) } },
       customerOptions: { useQuery: () => ({ data: [], isPending: false, error: null }) },
@@ -43,7 +62,7 @@ vi.mock("../src/providers/trpc", () => ({
       }) },
     },
   },
-}));
+}); });
 
 
 import QuoteBuilder from "../src/pages/QuoteBuilder";
@@ -56,6 +75,8 @@ rules.laborRoles = [
 ];
 const roles = rules.laborRoles.map(role => ({ id: role.key, name: role.name, pricePerDay: role.dailyRate, costPerDay: role.costDailyRate }));
 const item = (id: string, patch: Partial<BuilderItem> = {}): BuilderItem => ({ id, kind: "custom", name: "方案设计", note: "交付系统设计方案", roleId: "solution_architect", taxCategory: "service_6", days: 5, factor: 1, headcount: 0, months: 0, extraCost: 0, discountPct: null, ...patch });
+/** 估算结果明细：除通用 BuilderItem 字段外，factor 在契约里固定为字面量 1。 */
+const estimateItem = (id: string, patch: Partial<BuilderItem> = {}): BuilderEstimateResult["items"][number] => ({ ...item(id), ...patch, factor: 1, discountPct: null, priceOverride: null });
 const estimateResult = (): BuilderEstimateResult => ({
   estimateId: "estimate-fixture-run-1",
   memoryReferences: [],
@@ -65,7 +86,8 @@ const estimateResult = (): BuilderEstimateResult => ({
   },
   priceBookId: 7, priceBookVersion: 3, priceBookHash: "book-hash-7",
   title: "企业知识库建设项目报价", summary: "包含方案设计、知识库开发与系统交付。",
-  items: [item("ai-1"), item("ai-2", { name: "知识库开发", roleId: "developer", days: 8 })],
+  // 估算结果的明细契约把 factor 定为字面量 1（z.literal(1)），夹具用同一默认值再按补丁覆盖。
+  items: [estimateItem("ai-1"), estimateItem("ai-2", { name: "知识库开发", roleId: "developer", days: 8 })],
   assumptions: ["按单一知识库、标准企业微信接口估算。"],
   questions: ["请确认现有文档数量。"], evidence: [{ itemId: "ai-1", quote: "客户需要一个企业知识库" }, { itemId: "ai-2", quote: "客户需要一个企业知识库" }],
 });
@@ -111,7 +133,7 @@ async function upload(file: File) {
 async function startText() {
   await fill(host.querySelector("textarea")!, "客户需要一个企业知识库，并接入企业微信，部署在客户服务器上。");
   await click(button("估算工作量与报价"));
-  await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+  await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
 }
 
 beforeEach(() => {
@@ -123,6 +145,8 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   api.catalogs.data = [{ id: 7, version: 3, status: "active", contentHash: "book-hash-7", rulesJson: rules }];
   api.catalogs.isLoading = false; api.catalogs.error = null;
+  api.searchParams = new URLSearchParams();
+  api.projectDetail = null;
   api.estimate.mockImplementation(async () => estimateResult());
   api.recognize.mockResolvedValue({ text: "客户需要一个企业知识库，并接入企业微信。", parserType: "image_ocr", requiresReview: false, truncated: false });
   api.invalidate.mockResolvedValue(undefined);
@@ -131,10 +155,66 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 describe("需求到可编辑报价的完整交互", () => {
+  it("逐项人力配置即时计算工期，切换面板后保留，恢复默认后回到一人", async () => {
+    await render(<QuoteBuilder />); await startText();
+    const total = getLabel("预估含税总价").textContent;
+    await click(tabButton("工期测算"));
+    expect(getLabel("测算总工期").textContent).toBe("13");
+    expect(getLabel("排期总工作量").textContent).toBe("13");
+    await fill(getLabel("第 1 项排期人数"), "2");
+    expect(getLabel("测算总工期").textContent).toBe("11");
+    expect(getLabel("第 1 项测算工作日").textContent).toBe("3");
+    expect(getLabel("第 2 项测算工作日").textContent).toBe("8");
+    expect(getLabel("预估含税总价").textContent).toBe(total);
+    await click(tabButton("报价建议"));
+    await click(tabButton("工期测算"));
+    expect((getLabel("第 1 项排期人数") as HTMLInputElement).value).toBe("2");
+    await click(button("恢复默认"));
+    expect((getLabel("第 1 项排期人数") as HTMLInputElement).value).toBe("1");
+    expect(getLabel("测算总工期").textContent).toBe("13");
+  });
+
+  it("驻场显示约定人数和固定周期", async () => {
+    await render(<BuilderPanel roles={roles} priceBookId={7} initialItems={[item("outsourcing", { kind: "outsourcing", headcount: 2, months: 2, days: 0 })]} />);
+    await click(tabButton("工期测算"));
+    expect(getLabel("排期总工作量").textContent).toBe("80");
+    expect(getLabel("测算总工期").textContent).toBe("40");
+    expect(host.querySelector('[aria-label="第 1 项排期人数"]')).toBeNull();
+    expect(host.textContent).toContain("驻场约定");
+  });
+
+  it("参谋入口独立于明细编辑操作，按需打开并可关闭", async () => {
+    await render(<BuilderPanel roles={roles} priceBookId={7} initialItems={[item("manual")]} onSendToQuote={vi.fn()} />);
+    expect(host.querySelector('[aria-label="可编辑报价明细"] [aria-label="打开报价参谋"]')).toBeNull();
+    expect(host.querySelector('[aria-label="报价参谋测试"]')).toBeNull();
+    await click(getLabel("打开报价参谋"));
+    expect(host.querySelector('[aria-label="报价参谋测试"]')).not.toBeNull();
+    await click(button("关闭参谋测试"));
+    expect(host.querySelector('[aria-label="报价参谋测试"]')).toBeNull();
+  });
+
+  it("修订参谋受外层操作栏控制，进入编辑时保持关闭，关闭后可重开", async () => {
+    function ControlledRevision() {
+      const [open, setOpen] = useState(false);
+      return <>
+        <button type="button" onClick={() => setOpen(true)}>打开修订参谋</button>
+        <BuilderPanel roles={roles} priceBookId={7} initialItems={[item("revision")]} assistantStage="revise" copilotOpen={open} onCopilotOpenChange={setOpen} />
+      </>;
+    }
+    await render(<ControlledRevision />);
+    expect(host.querySelector('[aria-label="报价参谋测试"]')).toBeNull();
+    expect(host.querySelector('[aria-label="打开报价参谋"]')).toBeNull();
+    await click(button("打开修订参谋"));
+    expect(host.querySelector('[aria-label="报价参谋测试"]')).not.toBeNull();
+    await click(button("关闭参谋测试"));
+    await click(button("打开修订参谋"));
+    expect(host.querySelector('[aria-label="报价参谋测试"]')).not.toBeNull();
+  });
+
   it("报价建议用文字区分核算状态，金额与当前明细同步", async () => {
     await render(<QuoteBuilder />);
     await startText();
-    // 报价建议在明细下方 Tab（交付排期/待确认/报价建议），断言前先切到该 Tab；价格核算已改成明细表正下方的控制条。
+    // 报价建议在明细下方 Tab（工期测算/待确认/报价建议），断言前先切到该 Tab；价格核算已改成明细表正下方的控制条。
     await click(tabButton("报价建议"));
     const adviceText = () => getLabel<HTMLElement>("报价建议").textContent ?? "";
     expect(adviceText()).toContain("当前未税报价");
@@ -155,7 +235,9 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(host.textContent).toContain("把客户需求交给 AI");
     await upload(new File(["客户需要一个企业知识库，并接入企业微信。"], "requirement.txt", { type: "text/plain" }));
     await settle(() => expect(host.textContent).toContain("requirement.txt"));
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.textContent).toContain("材料已读取"));
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
     expect(host.querySelector('[aria-label="可编辑报价明细"]')).not.toBeNull();
   });
 
@@ -186,10 +268,10 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(getLabel<HTMLSelectElement>("第 1 项负责角色").selectedOptions[0].textContent).toBe("解决方案架构师");
     expect(host.textContent).not.toContain("solution_architect");
     expect(getLabel("预估含税总价").textContent).toContain("20,776");
-    // 交付排期区块已改为明细下方 Tab 的首个面板（不再有折叠 summary）。
-    await click(tabButton("交付排期"));
-    expect((getLabel("同时投入人数") as HTMLInputElement).value).toBe("2");
-    expect(host.textContent).toContain("7 个工作日");
+    // 工期测算区块已改为明细下方 Tab 的首个面板（不再有折叠 summary）。
+    await click(tabButton("工期测算"));
+    expect((getLabel("第 1 项排期人数") as HTMLInputElement).value).toBe("1");
+    expect(getLabel("测算总工期").textContent).toBe("13");
     await fill(getLabel("第 1 项人天"), "10");
     await settle(() => expect(getLabel("预估含税总价").textContent).toContain("31,376"));
     await click(button("保存并预览报价单"));
@@ -206,20 +288,40 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(api.navigate).toHaveBeenCalledWith("/quotes/99");
   });
 
-  it("上传图片会连续读取和估算，原文只在展开材料时出现", async () => {
+  it("从项目详情进入时自动带出项目客户并落项目关联", async () => {
+    api.searchParams = new URLSearchParams("projectId=5");
+    api.projectDetail = { project: { customerGroupId: 12 }, customerName: "联想中国" };
+    await render(<QuoteBuilder />); await startText();
+    await click(button("保存并预览报价单"));
+    const labels = Array.from(document.querySelectorAll("label"));
+    const customer = labels.find(label => label.textContent === "客户名称")!.querySelector("input")!;
+    expect(customer.value).toBe("联想中国");
+    await click(button("确认保存"));
+    const saved = api.create.mock.calls[0][0];
+    expect(saved.customerName).toBe("联想中国");
+    expect(saved.customerGroupId).toBe(12);
+    expect(saved.projectId).toBe(5);
+  });
+
+  it("上传图片只读取材料，点估算后才生成明细，原文只在展开材料时出现", async () => {
     await render(<QuoteBuilder />);
     await upload(new File(["synthetic-image"], "聊天截图.png", { type: "image/png" }));
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.textContent).toContain("材料已读取"));
     expect(api.recognize).toHaveBeenCalledWith({ fileName: "聊天截图.png", dataBase64: expect.any(String) }, expect.objectContaining({ signal: expect.anything() }));
+    expect(api.estimate).not.toHaveBeenCalled();
+    const originalBefore = getLabel<HTMLTextAreaElement>("需求材料原文");
+    expect(originalBefore.closest("details")?.open).toBe(false);
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
     expect(api.estimate).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[aria-label="需求材料原文"]')).toBeNull();
     await click(button("补充需求"));
     const original = getLabel<HTMLTextAreaElement>("需求材料原文");
     expect(original.closest("details")?.open).toBe(false);
-    expect(host.textContent).not.toMatch(/image_ocr|识别置信度|已识别.*字/);
+    expect(host.textContent).not.toMatch(/image_ocr|image_vision|识别置信度|已识别.*字/);
   });
 
-  it("直接粘贴截图进入相同流程，并能防止处理期间重复提交", async () => {
+  it("直接粘贴截图只读取材料，估算期间仍可编辑且不会重复提交", async () => {
     let finish!: (result: BuilderEstimateResult) => void;
     api.estimate.mockImplementation(() => new Promise<BuilderEstimateResult>(resolve => { finish = resolve; }));
     await render(<QuoteBuilder />);
@@ -227,12 +329,36 @@ describe("需求到可编辑报价的完整交互", () => {
     const paste = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(paste, "clipboardData", { value: { files: [new File(["paste"], "", { type: "image/png" })] } });
     await act(async () => { textarea.dispatchEvent(paste); });
-    await settle(() => expect(api.estimate).toHaveBeenCalledTimes(1));
+    await settle(() => expect(api.recognize).toHaveBeenCalledTimes(1));
     expect(api.recognize.mock.calls[0][0].fileName).toBe("聊天截图.png");
-    expect(host.querySelector("textarea")!.disabled).toBe(true);
+    expect(api.estimate).not.toHaveBeenCalled();
+    await settle(() => expect(host.textContent).toContain("材料已读取"));
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(api.estimate).toHaveBeenCalledTimes(1));
+    expect(host.querySelector("textarea")!.disabled).toBe(false);
     expect(button("正在估算工作量").disabled).toBe(true);
+    await act(async () => {
+      host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    });
+    expect(api.estimate).toHaveBeenCalledTimes(1);
     await act(async () => finish(estimateResult()));
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
+  });
+
+  it("估算期间可以继续补充需求，完成后提示用最新内容重新估算", async () => {
+    let finish!: (result: BuilderEstimateResult) => void;
+    api.estimate.mockImplementationOnce(() => new Promise<BuilderEstimateResult>(resolve => { finish = resolve; }));
+    await render(<QuoteBuilder />);
+    const textarea = host.querySelector("textarea")!;
+    await fill(textarea, "客户需要一个企业知识库。");
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(api.estimate).toHaveBeenCalledTimes(1));
+    expect(textarea.disabled).toBe(false);
+    await fill(textarea, "客户需要一个企业知识库，并补充权限控制和操作培训。");
+    expect(api.estimate).toHaveBeenCalledTimes(1);
+    await act(async () => finish(estimateResult()));
+    await settle(() => expect(host.textContent).toContain("估算期间需求有更新"));
+    expect(api.estimate.mock.calls[0][0].requirement).toBe("客户需要一个企业知识库。");
   });
 
   it("Chrome 粘贴截图只有 items 没有 files，或在页面任意位置粘贴都能加入材料", async () => {
@@ -246,18 +372,22 @@ describe("需求到可编辑报价的完整交互", () => {
     await act(async () => { document.body.dispatchEvent(paste); });
     await settle(() => expect(api.recognize).toHaveBeenCalledTimes(1));
     expect(api.recognize.mock.calls[0][0].fileName).toBe("image.png");
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.textContent).toContain("材料已读取"));
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
   });
 
   it("AI 失败保留附件，重试成功且不向用户暴露 JSON 异常", async () => {
     api.estimate.mockRejectedValueOnce(new Error("Failed to execute 'json' on 'Response': Unexpected end of JSON input"));
     await render(<QuoteBuilder />);
     await upload(new File(["客户需要一个企业知识库"], "需求.md", { type: "text/markdown" }));
+    await settle(() => expect(host.textContent).toContain("需求.md"));
+    await click(button("估算工作量与报价"));
     await settle(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("连接中断"));
     expect(host.textContent).toContain("需求.md");
     expect(host.textContent).not.toContain("Unexpected end");
     await click(button("估算工作量与报价"));
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
     expect(api.recognize).toHaveBeenCalledTimes(1);
     expect(api.estimate).toHaveBeenCalledTimes(2);
   });
@@ -271,7 +401,7 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(api.estimate).not.toHaveBeenCalled();
     expect(button("重新读取并估算").disabled).toBe(false);
     await click(button("重新读取并估算"));
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
     expect(api.recognize).toHaveBeenCalledTimes(2);
     expect(api.recognize.mock.calls[1][0]).toEqual(api.recognize.mock.calls[0][0]);
   });
@@ -281,7 +411,9 @@ describe("需求到可编辑报价的完整交互", () => {
     api.recognize.mockResolvedValueOnce(recognized("旧材料：企业知识库建设。"));
     await render(<QuoteBuilder />);
     await upload(new File(["old"], "旧需求.md", { type: "text/markdown" }));
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.textContent).toContain("材料已读取"));
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
     await click(button("补充需求"));
     api.recognize.mockRejectedValueOnce(new Error("Failed to fetch"));
     await upload(new File(["new"], "新需求.md", { type: "text/markdown" }));
@@ -294,31 +426,37 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(api.estimate.mock.calls[1][0].requirement).toContain("新材料：需要为团队做技术培训。");
   });
 
-  it("多份图片材料累积，每次估算都读取全部材料", async () => {
-    const recognized = (text: string) => ({ text, parserType: "image_ocr", requiresReview: false, truncated: false });
+  it("多份图片材料累积，点估算时一次性读取全部材料", async () => {
+    const recognized = (text: string) => ({ text, parserType: "image_vision", requiresReview: false, truncated: false });
     api.recognize.mockResolvedValueOnce(recognized("第一份：知识库问答需求。"));
     await render(<QuoteBuilder />);
     await upload(new File(["one"], "需求一.png", { type: "image/png" }));
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.textContent).toContain("材料已读取"));
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
     expect(api.estimate.mock.calls[0][0].requirement).toContain("第一份：知识库问答需求。");
     await click(button("补充需求"));
     api.recognize.mockResolvedValueOnce(recognized("第二份：追加培训需求。"));
     await upload(new File(["two"], "需求二.png", { type: "image/png" }));
+    await settle(() => expect(host.textContent).toContain("材料已更新"));
+    await click(button("重新估算并更新明细"));
     await settle(() => expect(api.estimate).toHaveBeenCalledTimes(2));
     expect(api.estimate.mock.calls[1][0].requirement).toContain("第一份：知识库问答需求。");
     expect(api.estimate.mock.calls[1][0].requirement).toContain("第二份：追加培训需求。");
     expect(host.textContent).toContain("需求一.png 等 2 份材料");
   });
 
-  it("估算进行中追加的材料会排队，本轮结束后自动并入并完整评估", async () => {
+  it("估算进行中追加的材料会排队，本轮结束后自动读取，再手动重新评估", async () => {
     let finish!: (result: BuilderEstimateResult) => void;
     api.estimate.mockImplementationOnce(() => new Promise<BuilderEstimateResult>(resolve => { finish = resolve; }));
     api.recognize.mockImplementation(async ({ fileName }: { fileName: string }) => ({
       text: fileName.includes("一") ? "第一份：知识库需求。" : "第二份：追加审批对接。",
-      parserType: "image_ocr", requiresReview: false, truncated: false,
+      parserType: "image_vision", requiresReview: false, truncated: false,
     }));
     await render(<QuoteBuilder />);
     await upload(new File(["one"], "需求一.png", { type: "image/png" }));
+    await settle(() => expect(host.textContent).toContain("材料已读取"));
+    await click(button("估算工作量与报价"));
     await settle(() => expect(api.estimate).toHaveBeenCalledTimes(1));
     const textarea = host.querySelector("textarea")!;
     const paste = new Event("paste", { bubbles: true, cancelable: true });
@@ -326,6 +464,10 @@ describe("需求到可编辑报价的完整交互", () => {
     await act(async () => { textarea.dispatchEvent(paste); });
     await settle(() => expect(host.textContent).toContain("已收到 1 份新材料"));
     await act(async () => finish(estimateResult()));
+    await settle(() => expect(host.textContent).toContain("材料已更新"));
+    expect(api.recognize).toHaveBeenCalledTimes(2);
+    expect(api.estimate).toHaveBeenCalledTimes(1);
+    await click(button("重新估算并更新明细"));
     await settle(() => expect(api.estimate).toHaveBeenCalledTimes(2));
     expect(api.estimate.mock.calls[1][0].requirement).toContain("第一份：知识库需求。");
     expect(api.estimate.mock.calls[1][0].requirement).toContain("第二份：追加审批对接。");
@@ -401,7 +543,9 @@ describe("需求到可编辑报价的完整交互", () => {
   it("刷新恢复材料和人工修改，保存成功后清除当前标签页草稿", async () => {
     await render(<QuoteBuilder />);
     await upload(new File(["synthetic"], "需求截图.png", { type: "image/png" }));
-    await settle(() => expect(host.textContent).toContain("已生成报价草稿"));
+    await settle(() => expect(host.textContent).toContain("材料已读取"));
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
     await fill(getLabel("第 1 项工作内容"), "人工核对的权限范围");
     await fill(getLabel("第 1 项人天"), "9.5");
     await act(async () => root.unmount());
@@ -439,7 +583,7 @@ describe("需求到可编辑报价的完整交互", () => {
     await act(async () => finish(estimateResult()));
     expect(getLabel<HTMLInputElement>("第 1 项工作内容").value).toBe("取消后手动添加");
     expect(host.querySelectorAll('[aria-label^="报价项 "]')).toHaveLength(1);
-    expect(host.textContent).not.toContain("已生成报价草稿");
+    expect(host.querySelector('[data-testid="quote-estimate-summary"]')).toBeNull();
   });
 
   it("一次超过二十份材料时明确拒绝且不启动解析", async () => {

@@ -59,7 +59,7 @@ describe("报价单正文（详情页与 A4 预览共用）", () => {
     expect(breakdown.lines.some(line => line.category === "tax")).toBe(true);
 
     const table = host.querySelector("article.quote-doc table")!;
-    const rows = [...table.querySelectorAll("tbody tr")];
+    const rows = Array.from(table.querySelectorAll("tbody tr"));
     expect(rows).toHaveLength(items.length);
     expect(table.textContent).not.toContain("增值税");
     expect(table.textContent).not.toContain("人力");
@@ -72,7 +72,7 @@ describe("报价单正文（详情页与 A4 预览共用）", () => {
 
   it("第二行小字是交付物说明，未填写时整行隐藏", async () => {
     await render(<QuoteSheetDocument quote={quote} revision={{ revisionNo: 1, priceBookVersion: 1, breakdownJson: breakdown }} />);
-    const rows = [...host.querySelectorAll("article.quote-doc table tbody tr")];
+    const rows = Array.from(host.querySelectorAll("article.quote-doc table tbody tr"));
     const secondLine = (row: Element) => row.querySelectorAll("td:nth-child(2) p")[1] ?? null;
 
     expect(secondLine(rows[0])?.textContent).toBe("明确验证目标、数据与算力边界");
@@ -90,22 +90,16 @@ describe("报价单正文（详情页与 A4 预览共用）", () => {
     expect(text).toContain("¥0.00");
   });
 
-  it("甲乙方签章区同为 3 行，只有乙方带印章水印", async () => {
+  it("报价单不含签署区与印章：签署在报价确认单/合同完成", async () => {
     await render(<QuoteSheetDocument quote={quote} revision={{ revisionNo: 1, priceBookVersion: 1, breakdownJson: breakdown }} />);
-    const section = [...host.querySelectorAll("article.quote-doc section")].find(node => node.textContent?.includes("客户方确认（甲方）"))!;
-    const columns = [...section.querySelectorAll(":scope > div")];
-    expect(columns).toHaveLength(2);
-
-    for (const column of columns) {
-      const labels = [...column.querySelectorAll(".mt-4 > div > span:first-child")].map(span => span.textContent);
-      expect(labels).toEqual(["授权代表", "联系电话/邮箱", "签署日期"]);
-    }
-
-    expect(columns[0].querySelector("svg.quote-seal")).toBeNull();
-    const seal = columns[1].querySelector("svg.quote-seal")!;
-    expect(seal).not.toBeNull();
-    expect(seal.getAttribute("class")).toContain("opacity-80");
-    expect(seal.textContent).toContain("神州鲲泰");
-    expect(seal.textContent).toContain("报价专用章");
+    const article = host.querySelector("article.quote-doc")!;
+    const text = article.textContent ?? "";
+    expect(text).not.toContain("客户方确认（甲方）");
+    expect(text).not.toContain("服务提供方（乙方）");
+    expect(text).not.toContain("签署即表示接受");
+    expect(article.querySelector("svg.quote-seal")).toBeNull();
+    // 页脚溯源信息仍在，且紧接合计/条款之后
+    expect(text).toContain(quote.quoteNo);
+    expect(text).toContain("本报价单由报价系统按价目表自动计算生成");
   });
 });
