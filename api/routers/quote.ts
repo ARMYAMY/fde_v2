@@ -1,5 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { StartQuoteAiTaskSchema } from "@contracts/quoteAiTask";
+import { startQuoteAiTask, getQuoteAiTask, latestQuoteAiTask, cancelQuoteAiTask } from "../services/quoteEstimateJobs";
+import { startQuoteEstimate, getQuoteEstimate, cancelQuoteEstimate } from "../services/quoteEstimateJobs";
 import { PriceBookRulesSchema, QuoteConfigSchema, QuoteListStatusFilterSchema, QuotePresentationSchema, QuotePricingError, QuoteStatusSchema } from "@contracts/quote";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { LLM_CONFIG } from "../lib/llm";
@@ -8,7 +11,7 @@ import { draftQuote, QuoteDraftInputSchema } from "../services/quoteDraftService
 import { QuoteRewriteInputSchema, rewriteQuoteText } from "../services/quoteRewriteService";
 import { QuoteRecognizeInputSchema, recognizeRequirement } from "../services/quoteRecognizeService";
 import { gatherDraftMemory } from "../services/quoteMemoryService";
-import { issueAgentToken, listAgentTokens, revokeAgentToken } from "../services/quoteAgentService";
+import { issueAgentToken, listAgentTokens, revokeAgentToken, clearRevokedAgentTokens } from "../services/quoteAgentService";
 import { QuoteRequirementInputSchema, EstimateRequirementResultSchema } from "@contracts/estimateRequirement";
 import { parseQuoteRequirement } from "../services/quoteRequirementService";
 import { BuilderOptimizeInputSchema, CopilotParseInputSchema, optimizeQuoteWithAi, parseCopilotInstruction } from "../services/quoteBuilderAiService";
@@ -51,6 +54,20 @@ function pricing<T>(run: () => T): T {
 }
 
 export const quoteRouter = createRouter({
+  aiTasks: createRouter({
+    start: protectedQuery.input(StartQuoteAiTaskSchema).mutation(({ input, ctx }) => startQuoteAiTask(ctx.user.id, input.requestId, input.kind, input.scope, input.input)),
+    get: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).query(({ input, ctx }) => getQuoteAiTask(ctx.user.id, input.requestId)),
+    latest: protectedQuery.input(z.object({ scope: z.string().min(1).max(240) })).query(({ input, ctx }) => latestQuoteAiTask(ctx.user.id, input.scope)),
+    cancel: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).mutation(({ input, ctx }) => cancelQuoteAiTask(ctx.user.id, input.requestId)),
+  }),
+  estimateJobs: createRouter({
+    start: protectedQuery.input(BuilderEstimateInputSchema.extend({ requestId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/) })).mutation(async ({ input, ctx }) => {
+      await ensureDefaultPriceBook(ctx.user.id);
+      return startQuoteEstimate(ctx.user.id, input.requestId, { requirement: input.requirement, priceBookId: input.priceBookId });
+    }),
+    get: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).query(({ input, ctx }) => getQuoteEstimate(ctx.user.id, input.requestId)),
+    cancel: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).mutation(({ input, ctx }) => cancelQuoteEstimate(ctx.user.id, input.requestId)),
+  }),
   catalogs: createRouter({
     list: protectedQuery.query(async ({ ctx }) => { await ensureDefaultPriceBook(ctx.user.id); return listPriceBooks(); }),
     active: protectedQuery.query(({ ctx }) => ensureDefaultPriceBook(ctx.user.id)),
@@ -75,6 +92,8 @@ export const quoteRouter = createRouter({
     list: protectedQuery.query(({ ctx }) => listAgentTokens(ctx.user.id)),
     create: protectedQuery.input(z.object({ name: z.string().trim().min(1, "请填写令牌用途").max(60) })).mutation(({ ctx, input }) => issueAgentToken(ctx.user.id, input.name)),
     revoke: protectedQuery.input(z.object({ id: z.number().int().positive() })).mutation(({ ctx, input }) => ({ revoked: revokeAgentToken(ctx.user.id, input.id) })),
+    /** 只清理当前账号下 status=已撤销（revoked_at 非空）的记录，生效中令牌不受影响。 */
+    clearRevoked: protectedQuery.mutation(({ ctx }) => ({ deleted: clearRevokedAgentTokens(ctx.user.id) })),
   }),
 
   customerOptions: protectedQuery.query(() => listQuoteCustomerOptions()),
@@ -98,7 +117,8 @@ export const quoteRouter = createRouter({
   recognizeRequirement: protectedQuery.input(QuoteRecognizeInputSchema).mutation(({ input, ctx }) => recognizeRequirement(input, { signal: ctx.req.signal })),
   estimateBuilderWithAi: protectedQuery.input(BuilderEstimateInputSchema).output(BuilderEstimateResultSchema).mutation(async ({ input, ctx }) => {
     await ensureDefaultPriceBook(ctx.user.id);
-    return estimateBuilderWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 75_000 });
+    // 输出已限制 ≤4000 token（实测约 40s 生成）；120s 预算留足首帧与网络余量，分片静默 60s 仍快速失败。
+    return estimateBuilderWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 120_000 });
   }),
 
   updateMeta: protectedQuery.input(z.object({
@@ -149,8 +169,8 @@ export const quoteRouter = createRouter({
   // 「已删除」筛选的数量徽标（与列表同一口径，只数软删除记录）。
   deletedCount: protectedQuery.query(() => countDeletedQuotes()),
   get: protectedQuery.input(QuoteIdSchema).query(({ input }) => getQuoteDetail(input.quoteId)),
-  optimizeWithAi: protectedQuery.input(BuilderOptimizeInputSchema).mutation(({ input, ctx }) => optimizeQuoteWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 75_000 })),
-  copilotParse: protectedQuery.input(CopilotParseInputSchema).mutation(({ input, ctx }) => parseCopilotInstruction(input, { signal: ctx.req.signal, operationTimeoutMs: 45_000 })),
+  optimizeWithAi: protectedQuery.input(BuilderOptimizeInputSchema).mutation(({ input, ctx }) => optimizeQuoteWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 75_000, actor: { id: ctx.user.id, username: ctx.user.username } })),
+  copilotParse: protectedQuery.input(CopilotParseInputSchema).mutation(({ input, ctx }) => parseCopilotInstruction(input, { signal: ctx.req.signal, operationTimeoutMs: 45_000, actor: { id: ctx.user.id, username: ctx.user.username } })),
   // 「这单怎么报价更稳妥」AI 解释：真实数字驱动，超时/失败降级规则模板（后端内存缓存 5 分钟）。
-  adviceNarrative: protectedQuery.input(AdviceNarrativeInputSchema).mutation(({ input, ctx }) => adviceNarrative(input, { signal: ctx.req.signal, operationTimeoutMs: 15_000 })),
+  adviceNarrative: protectedQuery.input(AdviceNarrativeInputSchema).mutation(({ input, ctx }) => adviceNarrative(input, { signal: ctx.req.signal, operationTimeoutMs: 15_000, actor: { id: ctx.user.id, username: ctx.user.username } })),
 });

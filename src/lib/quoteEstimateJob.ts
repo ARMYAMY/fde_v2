@@ -1,0 +1,62 @@
+import type { BuilderEstimateResult } from "@contracts/quoteBuilderEstimate";
+
+export type EstimateJobRef = { requestId: string; content: string; priceBookId: number };
+export function readEstimateJobRef(key: string): EstimateJobRef | undefined {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || "null") as EstimateJobRef | null;
+    if (saved && /^[A-Za-z0-9_-]{1,128}$/.test(saved.requestId) && typeof saved.content === "string" && saved.content.length <= 20_000 && Number.isSafeInteger(saved.priceBookId) && saved.priceBookId > 0) return saved;
+  } catch { /* Full draft remains an independent recovery path. */ }
+}
+export function writeEstimateJobRef(key: string, job?: EstimateJobRef) {
+  try { if (job) sessionStorage.setItem(key, JSON.stringify(job)); else sessionStorage.removeItem(key); } catch { /* Main draft shows storage availability. */ }
+}
+type JobView = { status: string; attempt: number; result: BuilderEstimateResult | null; error: string | null };
+export type EstimateJobClient = {
+  start: { mutate: (input: { requirement: string; priceBookId: number; requestId: string }, opts?: { signal?: AbortSignal }) => Promise<JobView> };
+  get: { query: (input: { requestId: string }, opts?: { signal?: AbortSignal }) => Promise<JobView> };
+};
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); reject(new DOMException("Detached", "AbortError")); };
+    const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, ms);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
+}
+/** Retrying start is safe: the server binds requestId to an immutable input, not another model run. */
+export async function waitForQuoteEstimate(client: EstimateJobClient, job: EstimateJobRef, signal: AbortSignal, onStatus: (message: string) => void, resume = false): Promise<BuilderEstimateResult> {
+  let submitted = false;
+  let failures = 0;
+  while (!signal.aborted) {
+    let state: JobView;
+    try {
+      state = (submitted || resume)
+        ? await client.get.query({ requestId: job.requestId }, { signal })
+        : await client.start.mutate({ requestId: job.requestId, priceBookId: job.priceBookId, requirement: job.content }, { signal });
+      submitted = true;
+      failures = 0;
+    } catch (error) {
+      signal.throwIfAborted();
+      const code = (error as { data?: { code?: string } } | null | undefined)?.data?.code;
+      // A missing ID could be an expired estimate. Only an explicit user action starts a new job.
+      if (code && !["INTERNAL_SERVER_ERROR", "TIMEOUT", "SERVICE_UNAVAILABLE"].includes(code)) {
+        Object.assign(error as object, { terminalJob: true });
+        throw error;
+      }
+      if (++failures > 8) throw new Error("暂时无法连接后台。任务记录已保留，返回页面可继续查看，请勿重复提交。");
+      onStatus("连接暂时中断，正在恢复任务状态；后台估算不会因此取消。");
+      await pause(Math.min(failures * 1000, 10_000), signal);
+      continue;
+    }
+    if (state.status === "succeeded" && state.result) return state.result;
+    if (state.status !== "queued" && state.status !== "running") {
+      const error = new Error(state.error || "估算未完成，需求已保留，可重新估算。");
+      Object.assign(error, { terminalJob: true });
+      throw error;
+    }
+    onStatus(state.attempt > 1 ? "上次响应中断，后台正在自动重试。可以离开页面，返回后继续查看。" : "正在后台拆解需求、估算角色与人天。可以离开或刷新页面，回来后继续查看。");
+    await pause(2000, signal);
+  }
+  signal.throwIfAborted();
+  throw new Error("已停止查看任务");
+}

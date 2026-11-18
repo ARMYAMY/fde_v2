@@ -12,9 +12,10 @@ const MaterialDraftSchema = z.object({
   error: z.string().max(500).optional(),
 });
 export const RequirementDraftSchema = z.object({
-  text: z.string().max(8000),
+  text: z.string().max(20_000),
   materials: z.array(MaterialDraftSchema).max(20),
   completed: z.boolean(),
+  estimateJob: z.object({ requestId: z.string().max(128), content: z.string().max(20_000), priceBookId: z.number().int().positive() }).optional(),
 });
 export type RequirementDraft = z.infer<typeof RequirementDraftSchema>;
 
