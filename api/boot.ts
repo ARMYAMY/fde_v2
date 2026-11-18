@@ -63,6 +63,10 @@ if (env.isProduction) {
     console.log("[WorkspaceWorker] disabled by feature flag");
   }
 
+  // openJiuwen 知识库同步：进程内定时轮询（默认开发开、生产需 FEATURE_OPENJIUWEN_KB_SYNC=true）。
+  const { startOpenjiuwenKbWorker } = await import("./workers/openjiuwenKbWorker");
+  startOpenjiuwenKbWorker();
+
   // 里程碑提醒独立于 AI 服务：启动后与每 30 分钟执行一次，幂等生成任务。
   const { checkDueMilestones } = await import("./services/milestoneService");
   const checkMilestones = () =>

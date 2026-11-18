@@ -95,6 +95,16 @@ export const env = {
     process.env.FEATURE_LEGACY_ASSIGNMENT,
     process.env.NODE_ENV === "production"
   ),
+  /** 自建知识库（形态 A）：读取召回 + 主动问答入口。默认开发开、生产关（需显式开启）。 */
+  featureOpenjiuwenKb: resolveFeatureFlag(
+    process.env.FEATURE_OPENJIUWEN_KB,
+    process.env.NODE_ENV === "production"
+  ),
+  /** 写入沉淀 worker（会消耗商汤向量额度）：生产需显式开启。 */
+  featureOpenjiuwenKbSync: resolveFeatureFlag(
+    process.env.FEATURE_OPENJIUWEN_KB_SYNC,
+    process.env.NODE_ENV === "production"
+  ),
   projectFileRoot: envVar("PROJECT_FILE_ROOT"),
 };
 

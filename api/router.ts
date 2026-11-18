@@ -41,6 +41,7 @@ import { quoteMemoryRouter } from "./routers/quoteMemory";
 import { quoteConfirmationRouter } from "./routers/quoteConfirmation";
 import { quoteContractRouter } from "./routers/quoteContract";
 import { openjiuwenRouter } from "./routers/openjiuwen";
+import { openjiuwenKbRouter } from "./routers/openjiuwenKb";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -85,6 +86,7 @@ export const appRouter = createRouter({
   quoteConfirmation: quoteConfirmationRouter,
   quoteContract: quoteContractRouter,
   openjiuwen: openjiuwenRouter,
+  openjiuwenKb: openjiuwenKbRouter,
 });
 
 export type AppRouter = typeof appRouter;

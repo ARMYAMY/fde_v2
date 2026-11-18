@@ -1,0 +1,23 @@
+# vite dev（端口 3100，本 worktree 专属）模块转换检查
+# 说明：/src/pages/ApiSettings.tsx 转换 500 是基线缺文件问题（src/components/ui/select 未随分支提交），与本次改动无关；该页为懒加载，不影响报价页。
+
+/                                                        200
+src/main.tsx                                             200
+src/App.tsx                                              200
+src/pages/QuoteDetail.tsx                                200
+src/pages/QuoteBuilder.tsx                               200
+src/pages/ApiSettings.tsx                                500
+src/lib/aiBusyRetry.ts                                   200
+src/hooks/useRetryingAiMutation.ts                       200
+src/components/quote/AiBusyRetryHint.tsx                 200
+src/components/quote/OpenjiuwenKbActionsPanel.tsx        200
+src/components/quote/OpenjiuwenKbDraftSection.tsx        200
+src/components/quote/OpenjiuwenKbPanel.tsx               200
+
+# 编辑保存后再次请求（HMR/重新转换）
+edit-then-fetch 200
+reverted-fetch 200
+
+# vite 日志中的错误行（应只有基线 ApiSettings 缺文件）
+[2m15:23:36[22m [31m[1m[vite][22m[39m [31mInternal server error: Failed to resolve import "@/components/ui/select" from "src/pages/ApiSettings.tsx". Does the file exist?[39m
+[2m15:33:22[22m [31m[1m[vite][22m[39m [31mInternal server error: Failed to resolve import "@/components/ui/select" from "src/pages/ApiSettings.tsx". Does the file exist?[39m

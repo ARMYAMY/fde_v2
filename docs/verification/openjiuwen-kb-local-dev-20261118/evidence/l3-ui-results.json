@@ -1,0 +1,15 @@
+[
+  "login ok",
+  "actions panel visible",
+  "review clicked",
+  "review: 规则结论=true | 参考历史=true | 阻断警告=true | AI归纳降级=true | 规则+AI=false",
+  "tabs: 审查 | 起草参考 | 试算说明",
+  "estimate run button clicked",
+  "estimate: 含税总价=true | 金额档=true | 税率=true | 确定性=true | ¥402,588=true | 30–60万=true",
+  "draft section visible=true",
+  "draft button clicked",
+  "draft: 建议条目=true | 参考了哪几单=true | 待确认问题=true | 空库提示=false",
+  "kbCalls: 200 openjiuwenKb.recall,openjiuwenKb.status,quoteMemory.search, 200 openjiuwenKb.review, 200 openjiuwenKb.estimate, 200 openjiuwenKb.draft",
+  "consoleErrors=0 ",
+  "networkFailures=0 "
+]

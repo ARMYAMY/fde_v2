@@ -35,6 +35,7 @@ import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/comp
 import { Textarea } from "@/components/ui/textarea";
 import { ContractHeaderArt } from "@/components/contract/ContractArtwork";
 import { annotationAnchor, AnnotationCard, AnnotatedClauseBody, ClauseAnnotationRail, type AppliedAnnotation } from "@/components/contract/ContractReviewAnnotations";
+import { OpenjiuwenKbPanel } from "@/components/quote/OpenjiuwenKbPanel";
 import { getToken, useAuth } from "@/hooks/useAuth";
 import { formatDateTime } from "@/lib/quote";
 import { trpc } from "@/providers/trpc";
@@ -885,6 +886,9 @@ export default function QuoteContract() {
           <p className="mt-1 text-[11px] text-zinc-400 lg:hidden">左右滑动查看全部操作</p>
         </div>
       </header>
+
+      {/* 历史报价参考（openJiuwen 自建知识库召回）：打开合同页即自动展示该客户历史与相近配置 */}
+      <OpenjiuwenKbPanel quoteId={doc.quoteId} contractId={doc.id} />
 
       {message && (
         <p role={message.tone === "ok" ? "status" : "alert"} className={cn(

@@ -1,0 +1,9 @@
+
+ RUN  v4.1.11 D:/agent/fde_v2/worktrees/openjiuwen-kb
+
+
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  15:32:22
+   Duration  805ms (transform 104ms, setup 0ms, import 225ms, tests 58ms, environment 335ms)
+

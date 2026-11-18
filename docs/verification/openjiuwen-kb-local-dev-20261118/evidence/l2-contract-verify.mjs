@@ -1,0 +1,32 @@
+import { chromium } from "@playwright/test";
+const BASE = "http://localhost:3100";
+const OUT = "D:/agent/fde_v2/openjiuwen-kb-planA-20261118/evidence/local-dev-verify";
+const browser = await chromium.launch();
+const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: "zh-CN" })).newPage();
+const errors = [], netFail = [], kb = [];
+page.on("console", m => { if (m.type() === "error") errors.push(m.text().slice(0, 130)); });
+page.on("pageerror", e => errors.push("pageerror: " + e.message.slice(0, 130)));
+page.on("response", r => {
+  const u = r.url();
+  if (r.status() >= 400 && u.includes("/api/")) netFail.push(`${r.status()} ${u.split("?")[0].slice(-60)}`);
+  if (u.includes("openjiuwenKb")) kb.push(`${r.status()} ${u.split("?")[0].split("/").pop()}`);
+});
+await page.goto(`${BASE}/#/login`, { waitUntil: "domcontentloaded" });
+await page.getByPlaceholder("输入用户名").fill("devlocal");
+await page.getByPlaceholder("输入密码").fill("SmokeTest-Pass-2026");
+await page.locator("button[type=submit]").click();
+await page.waitForFunction(() => !!localStorage.getItem("ai_fde_token"), undefined, { timeout: 20_000 });
+await page.goto(`${BASE}/#/contracts/10`, { waitUntil: "domcontentloaded" });
+const panel = page.getByText("历史报价参考").first();
+let visible = false;
+try { await panel.waitFor({ timeout: 60_000 }); visible = true; } catch {}
+await page.waitForTimeout(5000);
+const t = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+console.log("[c] panel visible:", visible);
+console.log("[c] recall content:", t.slice(t.indexOf("历史报价参考"), t.indexOf("历史报价参考") + 400));
+await panel.scrollIntoViewIfNeeded().catch(() => {});
+await page.screenshot({ path: `${OUT}/l2-04-contract10-recall.png` });
+console.log("[c] kbCalls:", kb.join(", "));
+console.log("[c] consoleErrors:", errors.length, errors.slice(0, 2).join(" | "));
+console.log("[c] netFail:", netFail.length, netFail.slice(0, 3).join(" | "));
+await browser.close();

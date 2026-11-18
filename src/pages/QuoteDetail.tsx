@@ -35,6 +35,8 @@ import { BuilderCopilot } from "@/components/quote/BuilderCopilot";
 import { QuoteRetroPanel } from "@/components/quote/QuoteRetroPanel";
 import { clientQuoteLines, type PresentationMode } from "@contracts/quoteExport";
 import { QuoteMemoryPanel } from "@/components/quote/QuoteMemoryPanel";
+import { OpenjiuwenKbPanel } from "@/components/quote/OpenjiuwenKbPanel";
+import { OpenjiuwenKbActionsPanel } from "@/components/quote/OpenjiuwenKbActionsPanel";
 import { QuotePresentationPanel } from "@/components/quote/QuotePresentationPanel";
 import { QuoteMetaDialog } from "@/components/quote/QuoteMetaDialog";
 import { QuoteSheetDocument } from "@/components/quote/QuoteSheetDocument";
@@ -741,7 +743,12 @@ export default function QuoteDetail() {
         </CardContent>
       </Card>
 
-      {/* —— 底部资料卡片：版本/过程/内部测算抽屉 + 经验记忆与结项复盘，统一收进同一张卡片 —— */}
+      {/* 历史报价参考（openJiuwen 自建知识库召回）：打开报价页即自动展示该客户历史与相近配置 */}
+      <OpenjiuwenKbPanel quoteId={id} />
+
+      <OpenjiuwenKbActionsPanel quoteId={id} />
+
+      {/* —— 底部工作流卡片：审批状态条 + 版本/过程/内部测算抽屉 + 经验记忆与结项复盘，统一收进同一张卡片 —— */}
       <section aria-label="报价流程与复盘" className="quote-flow overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] print:hidden">
       <WorkflowStatusRow
         drawerOpen={drawerOpen}

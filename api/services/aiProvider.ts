@@ -19,7 +19,9 @@ export function providerCall(
   purpose: string,
   signal?: AbortSignal,
   timeoutMs = 3 * 60_000,
-  userId = aiActor()
+  userId = aiActor(),
+  /** 审计口径：本次调用实际使用的模型（向量/重排模型与对话模型不同）。 */
+  modelLabel?: string
 ) {
   // A disconnected caller must not acquire a slot or start another request.
   if (signal?.aborted) throw new AiServiceError("network", "AI请求已取消");
@@ -55,7 +57,9 @@ export function providerCall(
         userId: userId ?? null,
         purpose,
         configVersion: config.version,
-        model: purpose.includes("audio") ? config.audioModel : config.model,
+        model:
+          modelLabel ??
+          (purpose.includes("audio") ? config.audioModel : config.model),
         started,
         elapsedMs: Date.now() - started,
         status,
@@ -78,7 +82,11 @@ export function providerCall(
       endpoint:
         | "/v1/chat/completions"
         | "/v1/audio/transcriptions"
-        | "/v1/models",
+        | "/v1/models"
+        | "/v1/embeddings"
+        | "/v1/rerank",
+      // body 保持可选：/v1/models 是 GET 且 aiServiceConfig 以 undefined 调用；
+      // embeddings/rerank 由调用方传 JSON body。
       body?: string | FormData
     ) {
       const headerTimer = setTimeout(
