@@ -28,6 +28,7 @@ for (const name of ["prebuild", "build", "postbuild", "build:document-parser"]) 
 }
 const banner = "import{createRequire}from'module';const require=createRequire(import.meta.url);import{fileURLToPath}from'url';import{dirname}from'path';const __filename=fileURLToPath(import.meta.url);const __dirname=dirname(__filename);";
 for (const [filename, { entry, external }] of targets) {
+  console.log(`Bundling ${filename}`);
   await buildServer({
     entryPoints: [entry], bundle: true, platform: "node", target: "node20", format: "esm",
     outfile: path.join(output, filename), banner: { js: banner },
@@ -52,12 +53,14 @@ const previous = "/rollback-src";
 const boot = fs.readFileSync(path.join(previous, "api/boot.ts"), "utf8");
 const listen = "serve({ fetch: app.fetch, port },";
 if (boot.split(listen).length !== 2) throw new Error("Unexpected rollback bootstrap");
+console.log("Bundling the pinned recovery backend");
 await buildServer({
   stdin: { contents: boot.replace(listen, 'serve({ fetch: app.fetch, port, hostname: "127.0.0.1" },'),
     resolveDir: path.join(previous, "api"), loader: "ts" },
   alias: { "@db": path.join(previous, "db"), "@contracts": path.join(previous, "contracts"),
     "@": path.join(previous, "src") },
   nodePaths: [path.resolve("node_modules")], bundle: true, platform: "node", target: "node20",
+  external: ["@napi-rs/canvas", "@napi-rs/canvas-*"],
   format: "esm", banner: { js: banner }, outfile: path.join(gatewayDir, "recovery-8621c85/boot.js"),
 });
 const sha = data => createHash("sha256").update(data).digest("hex");
@@ -83,9 +86,10 @@ const archiveSha256 = sha(fs.readFileSync(path.join("/release-output", name)));
 fs.writeFileSync(path.join("/release-output", "release-checksums.json"), JSON.stringify({ archive: name, archiveSha256, ...manifest }, null, 2), { flag: "wx" });
 // A separate guarded diagnostic, not part of the deployed application archive.
 // It can replay the existing SIGKILL tests against an isolated restored copy.
+console.log("Bundling the isolated concurrency diagnostic");
 await buildServer({
   entryPoints: ["tests/support/concurrentActor.ts"], bundle: true, platform: "node",
   target: "node20", format: "esm", outfile: "/release-output/concurrent-actor.mjs",
-  banner: { js: banner }, external: ["better-sqlite3"],
+  banner: { js: banner }, external: ["better-sqlite3", ...targets.get("boot.js").external],
 });
 console.log(JSON.stringify({ commit, archive: name, archiveSha256, entries: targets.size }));

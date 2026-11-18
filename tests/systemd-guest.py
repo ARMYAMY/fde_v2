@@ -48,6 +48,7 @@ def install():
     native = release / "build/Release"
     native.mkdir(parents=True)
     shutil.copyfile(src / "better_sqlite3.node", native / "better_sqlite3.node")
+    shutil.copytree(src / "node_modules", ROOT / "node_modules")
     (release / "package.json").write_text('{"type":"module"}')
     shutil.copyfile(src / "fixture.db", ROOT / "fixture.db")
     node = Path("/usr/local/node20/bin/node")

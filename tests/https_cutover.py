@@ -55,6 +55,16 @@ native, = Path("node_modules/better-sqlite3/build/Release").glob("better_sqlite3
 (app / "build/Release").mkdir(parents=True)
 (app / "build/Release/better_sqlite3.node").symlink_to(native.resolve())
 (app / "package.json").write_text('{"type":"module"}')
+# The pinned backend imports Canvas at startup and resolves its OCR data with
+# createRequire. Keep these runtime packages outside the release, as on the server.
+canvas = Path("node_modules/@napi-rs/canvas").resolve(strict=True)
+runtime_packages = {
+    "@napi-rs/canvas": canvas,
+    "@napi-rs/canvas-linux-x64-gnu": (canvas.parent / "canvas-linux-x64-gnu").resolve(strict=True),
+    "@tesseract.js-data/chi_sim": Path("node_modules/@tesseract.js-data/chi_sim").resolve(strict=True),
+}
+for name, source in runtime_packages.items():
+    shutil.copytree(source, root / "node_modules" / name)
 os.umask(0o077)
 admin = root / "admin.sock"
 ca = root / "data/caddy/pki/authorities/local/root.crt"
@@ -219,5 +229,6 @@ print("PASS neighboring port responses remained available throughout switch and 
 fixture = Path("/vm-fixture")
 shutil.copyfile(archive, fixture / "release.tgz")
 shutil.copyfile(native, fixture / "better_sqlite3.node")
+shutil.copytree(root / "node_modules", fixture / "node_modules")
 with sqlite3.connect(db) as src, sqlite3.connect(fixture / "fixture.db") as dst:
     src.backup(dst)
