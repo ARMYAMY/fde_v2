@@ -88,6 +88,8 @@ export const AgentRoutesResultSchema = z.object({
   ok: z.boolean(),
   error: z.string().nullable(),
   version: z.number().int(),
+  /** 默认智能体（全局兜底）：目录中的 agentId 与名称。 */
+  defaultAgentId: z.string().nullable(),
   defaultAgentName: z.string().nullable(),
   routes: z.array(AgentRouteRowSchema),
 });

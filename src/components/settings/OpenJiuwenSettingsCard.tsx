@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, FileSignature, Loader2, PlugZap, RefreshCw, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
+import { Bot, Loader2, PlugZap, RefreshCw, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
 import type { OpenJiuwenAgent, OpenJiuwenChecks, OpenJiuwenStatus } from "@contracts/openjiuwen";
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
@@ -41,22 +41,12 @@ function ChecksStrip({ checks }: { checks: OpenJiuwenChecks }) {
 }
 
 /**
- * 一行 Agent 目录：名称/状态/渠道短码来自平台；已绑定的入口显示徽标，未绑定的入口提供快捷绑定。
+ * 一行 Agent 目录：名称/状态/渠道短码来自平台；只读展示，绑定统一在「业务入口 × 智能体」表中完成。
  */
-function AgentRow({
-  agent,
-  canBind,
-  onBind,
-}: {
-  agent: OpenJiuwenAgent;
-  canBind: boolean;
-  onBind: (role: "default" | "contract") => void;
-}) {
+function AgentRow({ agent }: { agent: OpenJiuwenAgent }) {
   const published = agent.status?.toLowerCase() === "published";
   const tone: SettingsBadgeTone = published ? "ok" : agent.status ? "warning" : "neutral";
   const statusText = published ? "已发布" : agent.status ? `状态：${agent.status}` : "状态未知";
-  const smallButton =
-    "inline-flex items-center rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 shadow-xs transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50";
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
       <div className="min-w-0 flex-1">
@@ -78,20 +68,6 @@ function AgentRow({
           {agent.creator ? ` · 创建人 ${agent.creator}` : ""}
         </p>
       </div>
-      {agent.shortCode && (
-        <div className="flex shrink-0 flex-wrap gap-2">
-          {!agent.roles.includes("default") && (
-            <button type="button" onClick={() => onBind("default")} disabled={!canBind} className={smallButton}>
-              设为报价默认
-            </button>
-          )}
-          {!agent.roles.includes("contract") && (
-            <button type="button" onClick={() => onBind("contract")} disabled={!canBind} className={smallButton}>
-              设为合同审查
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -384,12 +360,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
         ) : (
           <div className="mt-4 divide-y divide-zinc-100 rounded-xl border border-zinc-200">
             {agents.map(agent => (
-              <AgentRow
-                key={agent.agentId}
-                agent={agent}
-                canBind={canBind}
-                onBind={role => bindAgent.mutate({ role, agentId: agent.agentId, expectedVersion: effectiveVersion })}
-              />
+              <AgentRow key={agent.agentId} agent={agent} />
             ))}
           </div>
         )}
@@ -398,84 +369,8 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
           <p className="mt-2 text-[11px] leading-4 text-zinc-400">保存接入参数并启用后，可直接在列表中把 Agent 设为报价默认或合同审查。</p>
         )}
 
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label htmlFor="oj-agent" className="flex items-center gap-1.5 text-sm font-medium text-zinc-700">
-              <Sparkles className="size-3.5 text-zinc-400" aria-hidden />
-              默认智能体（报价）
-            </label>
-            {channelAgents.length > 0 ? (
-              <select
-                id="oj-agent"
-                value={agentShortCode}
-                onChange={event => setAgentShortCode(event.target.value)}
-                disabled={busy}
-                className={inputClass}
-              >
-                <option value="">请选择 Agent</option>
-                {channelAgents.map(agent => (
-                  <option key={agent.agentId} value={agent.shortCode!}>
-                    {agent.name} · {agent.shortCode}
-                  </option>
-                ))}
-                {agentShortCode && !channelAgents.some(agent => agent.shortCode === agentShortCode) && (
-                  <option value={agentShortCode}>{agentShortCode}（目录中未找到对应 Agent）</option>
-                )}
-              </select>
-            ) : (
-              <input
-                id="oj-agent"
-                type="text"
-                value={agentShortCode}
-                onChange={event => setAgentShortCode(event.target.value.trim())}
-                disabled={busy}
-                placeholder="Xq2J3QLR"
-                className={inputClass}
-              />
-            )}
-            <p className="text-[11px] leading-4 text-zinc-500">报价建议、AI 改价助手与保毛利 note 走这个 Agent，必填；保存配置时生效。</p>
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="oj-contract" className="flex items-center gap-1.5 text-sm font-medium text-zinc-700">
-              <FileSignature className="size-3.5 text-zinc-400" aria-hidden />
-              合同审查智能体
-            </label>
-            {channelAgents.length > 0 ? (
-              <select
-                id="oj-contract"
-                value={contractShortCode}
-                onChange={event => setContractShortCode(event.target.value)}
-                disabled={busy}
-                className={inputClass}
-              >
-                <option value="">跟随默认智能体</option>
-                {channelAgents.map(agent => (
-                  <option key={agent.agentId} value={agent.shortCode!}>
-                    {agent.name} · {agent.shortCode}
-                  </option>
-                ))}
-                {contractShortCode && !channelAgents.some(agent => agent.shortCode === contractShortCode) && (
-                  <option value={contractShortCode}>{contractShortCode}（目录中未找到对应 Agent）</option>
-                )}
-              </select>
-            ) : (
-              <input
-                id="oj-contract"
-                type="text"
-                value={contractShortCode}
-                onChange={event => setContractShortCode(event.target.value.trim())}
-                disabled={busy}
-                placeholder="留空 = 跟随默认"
-                className={inputClass}
-              />
-            )}
-            <p className="text-[11px] leading-4 text-zinc-500">留空时合同审查跟随默认 Agent；选择器名称与短码来自 Agent 中台。</p>
-          </div>
-        </div>
         <p className="mt-3 text-[11px] leading-4 text-zinc-400">
-          {agents.length > 1
-            ? `当前工作空间共 ${agents.length} 个 Agent；新增入口时在这里按名称选择，不再手抄渠道短码。`
-            : "后续新增 Agent（知识库、灰度、记忆等）时，发布网页渠道后同步即可在这里按名称选择。"}
+          绑定统一在下方「业务入口 × 智能体」表中完成，目录这里只读。
         </p>
       </section>
 
@@ -493,6 +388,34 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
         )}
         {routesQuery.data ? (
           <div className="mt-4 space-y-2">
+            {/* 默认智能体：全局兜底（原独立下拉并入本表） */}
+            <div className="flex flex-col gap-2 rounded-xl border border-red-100 bg-red-50/30 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-zinc-800">默认智能体（全局兜底）</p>
+                <p className="text-[11px] leading-4 text-zinc-500">未单独绑定的业务入口都走它</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium ring-1", routesQuery.data.defaultAgentId ? "bg-emerald-50 text-emerald-700 ring-emerald-100" : "bg-zinc-100 text-zinc-600 ring-zinc-200")}>
+                  {routesQuery.data.defaultAgentId ? "已发布" : "未选择"}
+                </span>
+                <select
+                  value={routesQuery.data.defaultAgentId ?? ""}
+                  onChange={event => {
+                    if (event.target.value) bindAgent.mutate({ role: "default", agentId: event.target.value, expectedVersion: effectiveVersion });
+                  }}
+                  disabled={busy || bindAgent.isPending || !routesQuery.data.ok}
+                  aria-label="默认智能体"
+                  className="h-8 min-w-[180px] rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+                >
+                  <option value="" disabled>未选择</option>
+                  <optgroup label="智能体">
+                    {channelAgents.map(agent => (
+                      <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+            </div>
             {routesQuery.data.routes.map(route => {
               const current = route.targets[0]?.id ?? "";
               const followedDefault = route.targets.length === 0;
@@ -535,14 +458,17 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                       className="h-8 min-w-[180px] rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
                     >
                       <option value="">跟随默认智能体</option>
-                      {channelAgents.map(agent => (
-                        <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
-                      ))}
+                      <optgroup label="智能体">
+                        {channelAgents.map(agent => (
+                          <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
+                        ))}
+                      </optgroup>
                     </select>
                   </div>
                 </div>
               );
             })}
+            <p className="pt-1 text-[11px] leading-4 text-zinc-500">工作流目录接入后，「工作流」会作为下拉里的另一个分组出现，用法相同，不新增区块。</p>
           </div>
         ) : (
           <p className="mt-3 text-xs text-zinc-500">正在读取业务路由…</p>

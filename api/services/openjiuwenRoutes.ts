@@ -85,7 +85,7 @@ export function listOpenJiuwenRoutes(): AgentRoutesResult {
     config = null;
   }
   const agents = readCachedAgentRows();
-  const defaultAgentName = agents.find(row => row.short_code === config?.shortCode)?.name ?? null;
+  const defaultAgent = agents.find(row => row.short_code === config?.shortCode) ?? null;
 
   const rows: AgentRouteRow[] = (Object.keys(AGENT_MODULES) as Array<keyof typeof AGENT_MODULES>).map(moduleKey => {
     const module = AGENT_MODULES[moduleKey];
@@ -104,7 +104,8 @@ export function listOpenJiuwenRoutes(): AgentRoutesResult {
     ok: !config ? false : true,
     error: config ? null : "AI 中台尚未配置，先保存接入参数后再绑定路由。",
     version: state.version,
-    defaultAgentName,
+    defaultAgentId: defaultAgent?.agent_id ?? null,
+    defaultAgentName: defaultAgent?.name ?? null,
     routes: rows,
   };
 }
