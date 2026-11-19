@@ -25,6 +25,7 @@
 | 了解产品目标与整体设计 | [项目文档导航](项目文档/00-文档导航.md) |
 | 体验模拟原型 | [原型说明](src/prototype/README.md)，本地启动后访问 `/prototype.html` |
 | 认领问题、提交PR | [共创指南](https://github.com/ARMYAMY/fde_v2/blob/main/CONTRIBUTING.md) |
+| 查找功能对应的代码 | [代码地图](docs/代码地图.md) |
 | 了解本地开发方式 | [本地开发说明](https://github.com/ARMYAMY/fde_v2/blob/main/docs/local-dev-loop.md) |
 | 了解质量与协作要求 | [项目协作与质量规则](https://github.com/ARMYAMY/fde_v2/blob/main/docs/项目协作与质量规则.md) |
 | 了解测试与检查 | [测试说明](tests/README.md) |
