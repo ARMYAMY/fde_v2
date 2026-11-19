@@ -254,6 +254,8 @@ export const QuoteContractDocumentSchema = z.object({
   content: ContractContentSchema,
   /** 是否可以编辑正文（负责人或管理员、且未签署未作废）。 */
   editable: z.boolean(),
+  /** 当前账号可执行的合同状态动作（服务端计算，前端仅用于隐藏按钮）。 */
+  abilities: z.object({ canFinalize: z.boolean(), canSign: z.boolean(), canManage: z.boolean().optional() }).optional(),
   editToken: z.string().default(""),
   updatedAt: z.string().min(1),
 });

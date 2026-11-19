@@ -72,11 +72,17 @@ describe("quote memory deletion", () => {
 });
 
 describe("quote memory sharing", () => {
-  it("shares notes across members and lets any member contribute", async () => {
-    const { api, quote } = await createQuote("shared-owner", "共享记忆报价", "共享客户");
+  it("keeps notes private to readable accounts; granted approvers can read and contribute", async () => {
+    const { owner, api, quote } = await createQuote("shared-owner", "共享记忆报价", "共享客户");
     await api.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "客户更关注交付周期" });
     const sales = createUser("user", "shared-sales");
     const salesApi = callerFor(sales);
+    // 未授权成员既看不到也别想写入别人的报价经验。
+    expect(await salesApi.quoteMemory.search({ quoteId: quote.id })).toHaveLength(0);
+    await expect(salesApi.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "销售补充：客户已确认预算" }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    // 授予报价审批权后，授权人拥有域内全局读权，可读可写。
+    db.insert(schema.userPermissions).values({ userId: sales.id, permission: "quote:approve", grantedBy: owner.id }).run();
     const seen = await salesApi.quoteMemory.search({ quoteId: quote.id });
     expect(seen.map(item => item.content)).toEqual(["客户更关注交付周期"]);
     await salesApi.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "销售补充：客户已确认预算" });
@@ -101,21 +107,19 @@ describe("quote memory", () => {
     expect(result[1]).toMatchObject({ revisionNo: revision.revisionNo, kind: "outcome", createdBy: expect.any(Number) });
   });
 
-  it("shares notes with every member while keeping write attribution", async () => {
+  it("keeps notes scoped to readable accounts while keeping write attribution", async () => {
     const { owner, quote } = await createQuote("memory-secret", "共享报价", "共享客户");
     await callerFor(owner).quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "内部成本备注" });
 
     const sales = createUser("user", "memory-sales");
     const salesApi = callerFor(sales);
-    expect(await salesApi.quoteMemory.search({})).toHaveLength(1);
-    const salesNote = await salesApi.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "销售补充的客户反馈" });
-    const shared = await salesApi.quoteMemory.search({ quoteId: quote.id });
-    expect(shared.map(item => item.id)).toEqual([salesNote.id, expect.any(Number)]);
-    expect(shared[0]).toMatchObject({ creatorName: "memory-sales", kind: "feedback" });
+    expect(await salesApi.quoteMemory.search({})).toHaveLength(0);
+    await expect(salesApi.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "销售补充的客户反馈" }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
 
     const admin = createUser("admin", "memory-admin");
     const adminNote = await callerFor(admin).quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "管理员跟进" });
-    expect((await callerFor(admin).quoteMemory.search({ quoteId: quote.id })).map(item => item.id)).toEqual([adminNote.id, salesNote.id, expect.any(Number)]);
+    expect((await callerFor(admin).quoteMemory.search({ quoteId: quote.id })).map(item => item.id)).toEqual([adminNote.id, expect.any(Number)]);
   });
 
   it("escapes LIKE wildcards and applies bounded limits and cursor pagination", async () => {

@@ -31,10 +31,14 @@ import {
 } from "@contracts/quoteContract";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { getQuoteDetail } from "./quoteService";
+import { contractReadScopeFor, loadQuoteAccess } from "./quoteAccess";
+import { canReadQuote } from "./quoteAccessPolicy";
 import { moneyText, docDate } from "./quoteConfirmationService";
 import { containsInternalTerm } from "./quoteConfirmationRules";
 import { contractClausesFromLegacy, loadCompanyProfile, loadContractTemplate } from "./quoteContractTemplate";
 import { migrateQuoteContractSchema, migrateSignedContractSnapshots, migrateFinalizedContractSnapshots, quoteContracts } from "./quoteContractSchema";
+import { loadPermissionGrants } from "./permissionGrants";
+import { PERMISSIONS, buildContractAbility } from "./quoteAccessPolicy";
 
 export type ContractActor = { id: number; role: string; username?: string | null; displayName?: string | null };
 
@@ -364,20 +368,34 @@ export async function createContractFromQuote(
 export async function getQuoteContract(actor: ContractActor, contractId: number, requireApproval = false): Promise<QuoteContractDocument> {
   contractSchema();
   const row = getRow(contractId);
+  // 合同继承报价的读权限：不可读统一 404，避免通过合同号探测报价是否存在。
+  const access = await loadQuoteAccess(actor, row.quoteId);
+  if (!canReadQuote(actor, access.quote, access.projectContext, access.grants)) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在或无权访问" });
+  }
+  const ability = buildContractAbility(actor, access.quote, access.projectContext, access.grants);
+  const abilities = {
+    canFinalize: ability.can("finalize", "Contract"),
+    canSign: ability.can("sign", "Contract"),
+    canManage: ability.can("update", "Contract"),
+  };
   if (requireApproval && row.status === "void") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "已作废合同不能正式导出" });
   if (row.status === "signed" || row.status === "finalized") {
     const snapshot = readContractSnapshot(row);
-    if (snapshot) return snapshot;
+    if (snapshot) return { ...snapshot, abilities };
     if (requireApproval && row.status === "finalized") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "旧合同缺少定稿快照，请退回草稿重新定稿" });
   }
   const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, revisionNo: row.status === "signed" ? row.revisionNo : undefined, allowDeleted: !requireApproval || row.status === "signed" });
-  return loadContractDocument(row, actor, detail, requireApproval);
+  const doc = loadContractDocument(row, actor, detail, requireApproval);
+  return { ...doc, abilities };
 }
 
-/** 列表：金额/负责人从 quotes/users 关联派生，主表分页。 */
-export async function listContracts(input: ListContractsInput): Promise<ListContractsResult> {
+/** 列表：金额/负责人从 quotes/users 关联派生，主表分页；只返回当前账号可读的报价对应合同。 */
+export async function listContracts(actor: ContractActor, input: ListContractsInput): Promise<ListContractsResult> {
   contractSchema();
   const conditions = [];
+  const scope = await contractReadScopeFor(actor);
+  if (scope) conditions.push(scope);
   if (input.status) conditions.push(eq(quoteContracts.status, input.status));
   if (input.search) {
     const needle = `%${input.search.replace(/[%_]/g, "")}%`;
@@ -480,8 +498,11 @@ export async function changeContractStatus(
   const row = getRow(input.contractId);
   const advancing = input.status === "finalized" || input.status === "signed";
   const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, allowDeleted: !advancing });
-  if (actor.role !== "admin" && detail.quote.ownerUserId !== actor.id) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以变更合同状态" });
+  const grants = await loadPermissionGrants(actor.id);
+  // 定稿/签署可授予“指定审批人”；退回草稿、作废仍只属于报价负责人/管理员。
+  const grantedAdvance = advancing && grants.has(PERMISSIONS.contractFinalize);
+  if (actor.role !== "admin" && detail.quote.ownerUserId !== actor.id && !grantedAdvance) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人、管理员或指定审批人可以变更合同状态" });
   }
   assertEditToken(row.status === "draft" ? draftEditToken(row, detail.quote) : editTokenOf(row), input.editToken);
   const allowed = CONTRACT_STATUS_TRANSITIONS[row.status as ContractStatus] ?? [];
@@ -502,9 +523,11 @@ export async function changeContractStatus(
   return getDb().transaction(tx => {
     const current = tx.select({ owner: quotes.ownerUserId, deleted: quotes.deletedAt, revision: quotes.currentRevisionNo, presentation: quotes.presentationJson })
       .from(quotes).where(eq(quotes.id, row.quoteId)).get();
-    if (!current || (actor.role !== "admin" && current.owner !== actor.id) || (advancing && current.deleted)
+    if (!current) throw new TRPCError({ code: "CONFLICT", message: "关联报价已变化，请刷新后重试" });
+    const canWrite = actor.role === "admin" || current.owner === actor.id || (advancing && grants.has(PERMISSIONS.contractFinalize));
+    if (!canWrite || (advancing && current.deleted)
       || (finalized && (current.revision !== detail.quote.currentRevisionNo || JSON.stringify(current.presentation) !== JSON.stringify(detail.quote.presentationJson)))) {
-      throw new TRPCError({ code: "CONFLICT", message: "关联报价已变化，请刷新后重试" });
+      throw new TRPCError({ code: "CONFLICT", message: "关联报价已变化或有新的并发修改，请刷新后重试" });
     }
     const snapshot = finalized ?? signed;
     const changedAt = new Date();

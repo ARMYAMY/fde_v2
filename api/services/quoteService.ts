@@ -18,6 +18,9 @@ import {
 } from "@db/schema";
 import { getDb, getSqliteClient, type AppTransaction } from "../queries/connection";
 import { resolveCustomerGroupId } from "./customerLink";
+import { assertQuoteReadable, quoteReadScopeFor } from "./quoteAccess";
+import { loadPermissionGrants } from "./permissionGrants";
+import { canApproveQuote } from "./quoteAccessPolicy";
 import {
   bindQuoteConfigToPriceBook,
   builderTaxConfigFromRules,
@@ -746,10 +749,13 @@ export async function changeQuoteStatus(
 ) {
   ensureWriteSchema();
   const db = getDb();
+  const grants = await loadPermissionGrants(actor.id);
   return db.transaction(tx => {
     const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
     if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
-    assertCanEdit(actor, quote);
+    // 审批步骤允许“指定审批人”对非本人负责的报价放行；其余状态流转仍要求负责人/管理员。
+    const approvalStep = quote.status === "pending_approval" && input.status === "sent";
+    if (!(approvalStep && canApproveQuote(actor, grants))) assertCanEdit(actor, quote);
     assertNotDeleted(quote);
     assertExpectedRevision(quote, input.expectedRevisionNo);
     const from = quote.status as QuoteStatus;
@@ -766,8 +772,8 @@ export async function changeQuoteStatus(
     const approved = input.status === "sent" && from === "pending_approval";
     if (input.status === "sent") {
       if (gate.costUnknown) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "内部成本未配置完整，无法确认毛利；请补全价目表成本后创建新修订" });
-      if (gate.requiresApproval && !approved) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该修订需先提交待审批，再由管理员批准发送" });
-      if (approved && actor.role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "只有管理员可以批准待审批报价" });
+      if (gate.requiresApproval && !approved) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该修订需先提交待审批，再由管理员或指定审批人批准发送" });
+      if (approved && !canApproveQuote(actor, grants)) throw new TRPCError({ code: "FORBIDDEN", message: "只有管理员或指定审批人可以批准待审批报价" });
     }
     const update = tx.update(quotes)
       .set({ status: input.status, updatedAt: new Date() })
@@ -784,7 +790,7 @@ export async function changeQuoteStatus(
       quoteId: quote.id,
       revisionNo: quote.currentRevisionNo,
       eventType: "status_changed",
-      summary: `状态：${QUOTE_STATUS_LABELS[from]} → ${QUOTE_STATUS_LABELS[input.status]}${approved ? "（管理员审批通过）" : ""}`,
+      summary: `状态：${QUOTE_STATUS_LABELS[from]} → ${QUOTE_STATUS_LABELS[input.status]}${approved ? "（审批通过）" : ""}`,
       metadata: {
         from, to: input.status, note: input.note ?? null,
         requiresApproval: gate.requiresApproval, approvalReasons: gate.reasons,
@@ -895,13 +901,15 @@ export async function restoreQuote(
   }, { behavior: "immediate" });
 }
 
-/** 「已删除」筛选的数量徽标：与列表同一口径（只数软删除记录）。 */
-export async function countDeletedQuotes(): Promise<number> {
+/** 「已删除」筛选的数量徽标：与列表同一口径（只数当前账号可见的软删除记录）。 */
+export async function countDeletedQuotes(actor: QuoteActor): Promise<number> {
   ensureWriteSchema();
+  const scope = await quoteReadScopeFor(actor);
+  const where = and(isNotNull(quotes.deletedAt), ...(scope ? [scope] : []));
   const [{ count }] = await getDb()
     .select({ count: sql<number>`count(*)` })
     .from(quotes)
-    .where(isNotNull(quotes.deletedAt));
+    .where(where);
   return Number(count ?? 0);
 }
 
@@ -1078,9 +1086,10 @@ function normalizePage(input: { page?: number; pageSize?: number }) {
   return { page, pageSize };
 }
 
-export async function listQuotes(input: QuoteListInput) {
+export async function listQuotes(actor: QuoteActor, input: QuoteListInput) {
   ensureWriteSchema();
   const db = getDb();
+  const scope = await quoteReadScopeFor(actor);
   const sort = input.sort ?? "updated";
   const { page: requestedPage, pageSize } = normalizePage(input);
   // 分页方式：LIMIT/OFFSET + 一次 COUNT 查询；排序值与 id 共同保证页内顺序稳定；updatedAt 需 coalesce 成数值列参与比较。
@@ -1088,6 +1097,7 @@ export async function listQuotes(input: QuoteListInput) {
   const updatedValue: SQL<number> = sql`coalesce(${quotes.updatedAt}, 0)`;
   const sortValue: SQL<number> = sort === "amount" ? amountValue : updatedValue;
   const filters: SQL[] = [];
+  if (scope) filters.push(scope);
   // 默认口径：删除 = 归档到回收站，所有列表与计数查询都不再返回它；
   // 只有显式筛选「已删除」时才反转这个条件（回收站视图）。
   const deletedView = input.status === QUOTE_DELETED_FILTER;
@@ -1140,7 +1150,7 @@ export async function listQuotes(input: QuoteListInput) {
     })
     .from(quotes)
     .leftJoin(quoteRevisions, and(eq(quoteRevisions.quoteId, quotes.id), eq(quoteRevisions.revisionNo, quotes.currentRevisionNo)))
-    .where(isNull(quotes.deletedAt));
+    .where(and(isNull(quotes.deletedAt), ...(scope ? [scope] : [])));
   const summary = {
     totalCount: summaryRow?.totalCount ?? 0,
     draftCount: summaryRow?.draftCount ?? 0,
@@ -1315,6 +1325,8 @@ export async function duplicateQuote(
   actor: QuoteActor,
   input: { quoteId: number; title?: string; requestId?: string }
 ): Promise<QuoteWriteResult> {
+  // 复制会带走完整配置与成本拆分，先按读权限校验（不可读统一 404，不泄露存在性）。
+  await assertQuoteReadable(actor, input.quoteId);
   return withQuoteWrite(actor, "duplicate", input, tx => {
     const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
     if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });

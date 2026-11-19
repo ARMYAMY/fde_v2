@@ -5,6 +5,7 @@ import {
   text,
   index,
   uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
@@ -39,6 +40,26 @@ export const users = sqliteTable("users", {
     () => new Date()
   ),
 });
+
+// ── 用户权限授权（报价审批 / 合同定稿） ──────────────────
+
+export const userPermissions = sqliteTable(
+  "user_permissions",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    permission: text("permission").notNull(),
+    grantedBy: integer("granted_by").references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    primaryKey({ columns: [table.userId, table.permission] }),
+    index("idx_user_permissions_permission").on(table.permission, table.userId),
+  ]
+);
 
 // ── Login Logs ──────────────────────────────────────────
 

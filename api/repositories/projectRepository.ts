@@ -15,6 +15,7 @@ import {
 } from "@db/schema";
 import { getDb } from "../queries/connection";
 import type { ProjectActor } from "../services/projectPolicy";
+import { projectScope } from "./accessScope";
 
 export type ProjectListInput = {
   cursor?: number;
@@ -25,24 +26,6 @@ export type ProjectListInput = {
   ownerUserId?: number;
   search?: string;
 };
-
-function projectScope(actor: ProjectActor): SQL | undefined {
-  if (actor.role === "admin") return undefined;
-  return sql`(
-    ${projects.accessLevel} = 'internal'
-    OR EXISTS (
-      SELECT 1 FROM project_members pm
-      WHERE pm.project_id = ${projects.id}
-        AND pm.user_id = ${actor.id}
-        AND pm.left_at IS NULL
-        AND (
-          ${projects.accessLevel} <> 'confidential'
-          OR pm.role = 'owner'
-          OR pm.can_view_confidential = 1
-        )
-    )
-  )`;
-}
 
 export async function listProjects(
   actor: ProjectActor,

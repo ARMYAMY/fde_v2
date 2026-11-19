@@ -1,7 +1,7 @@
 /**
  * 合同初稿文件下载（Word / PDF）。
  * 二进制走独立 HTTP 路由而不是 tRPC：tRPC 只传 JSON，大文件用流式响应更合适。
- * 鉴权与 tRPC 一致：Bearer token；只读接口，任何已登录账号都可下载。
+ * 鉴权与 tRPC 一致：Bearer token；只读接口，但必须对合同所属报价有读权限。
  */
 import { Hono } from "hono";
 import { documentError, parseDocumentId, withQuoteDownload } from "../services/quoteDownload";

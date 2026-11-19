@@ -9,6 +9,8 @@ import {
   resetAccountPassword,
   transitionAccountStatus,
 } from "../services/accountLifecycle";
+import { grantPermission, listPermissionGrants, revokePermission } from "../services/permissionGrants";
+import { PERMISSIONS } from "../services/quoteAccessPolicy";
 
 export const userAdminRouter = createRouter({
   // ── 待审批用户 ──
@@ -85,6 +87,21 @@ export const userAdminRouter = createRouter({
     .input(z.object({ id: z.number(), role: z.enum(["admin", "user"]) }))
     .mutation(async ({ input, ctx }) => {
       return changeAccountRole(ctx.user, input.id, input.role);
+    }),
+
+  // ── 业务授权：报价审批 / 合同定稿（管理员之外可指定审批人）──
+  grants: adminQuery.query(async () => listPermissionGrants()),
+
+  grantPermission: adminQuery
+    .input(z.object({ userId: z.number().int().positive(), permission: z.enum([PERMISSIONS.quoteApprove, PERMISSIONS.contractFinalize]) }))
+    .mutation(async ({ input, ctx }) => {
+      return grantPermission(ctx.user.id, input.userId, input.permission);
+    }),
+
+  revokePermission: adminQuery
+    .input(z.object({ userId: z.number().int().positive(), permission: z.enum([PERMISSIONS.quoteApprove, PERMISSIONS.contractFinalize]) }))
+    .mutation(async ({ input }) => {
+      return revokePermission(input.userId, input.permission);
     }),
 
   // ── 重置密码（重置后旧 token 全部失效）──

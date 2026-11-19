@@ -1,7 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { BuilderMemoryReference } from "@contracts/quoteBuilderEstimate";
+import { sql } from "drizzle-orm";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getSqliteClient } from "../queries/connection";
+import { quoteScope } from "../repositories/accessScope";
+import { loadPermissionGrants } from "./permissionGrants";
+import { hasDomainReadAll } from "./quoteAccessPolicy";
 
 export const QuoteMemoryAddInputSchema = z.object({
   quoteId: z.number().int().positive(),
@@ -57,6 +62,8 @@ export async function gatherDraftMemory(input: {
   requirement?: string;
   customerName?: string;
   limit?: number;
+  /** 传入当前账号时只检索其可读报价；内部无身份调用保持团队口径。 */
+  actor?: { id: number; role: string };
 }): Promise<BuilderMemoryReference[]> {
   const db = getSqliteClient();
   const limit = Math.min(Math.max(Math.trunc(input.limit ?? 8), 1), 8);
@@ -72,6 +79,19 @@ export async function gatherDraftMemory(input: {
   if (terms.length) {
     conditions.push(`(${terms.map(() => "(n.content LIKE ? ESCAPE '\\' OR q.title LIKE ? ESCAPE '\\')").join(" OR ")})`);
     for (const term of terms) params.push(`%${escapeLike(term)}%`, `%${escapeLike(term)}%`);
+  }
+  if (input.actor) {
+    const grants = await loadPermissionGrants(input.actor.id);
+    const scope = quoteScope(
+      input.actor,
+      { readAll: hasDomainReadAll(grants) },
+      { ownerUserId: sql`q.owner_user_id`, projectId: sql`q.project_id` },
+    );
+    if (scope) {
+      const query = new SQLiteSyncDialect().sqlToQuery(scope);
+      conditions.push(query.sql);
+      params.push(...query.params as Array<string | number>);
+    }
   }
   const rows = db.prepare(`SELECT n.id, n.quote_id AS quoteId, n.revision_no AS revisionNo, n.kind, n.content,
     q.quote_no AS quoteNo, q.customer_name AS customerName, q.title

@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   BuilderItemsSchema,
@@ -11,7 +12,12 @@ import { builderTaxConfigFromRules, PriceBookRulesSchema, QuotePricingError, typ
 import { diffQuoteBreakdowns, QUOTE_DIFF_STATUS_LABELS, summarizeQuoteDiff } from "@contracts/quoteDiff";
 import { WORK_BLOCKS, pertExpected } from "@contracts/workBlocks";
 import type { SessionUser } from "../context";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getSqliteClient } from "../queries/connection";
+import { quoteScope } from "../repositories/accessScope";
+import { assertQuoteReadable } from "./quoteAccess";
+import { loadPermissionGrants } from "./permissionGrants";
+import { hasDomainReadAll } from "./quoteAccessPolicy";
 import { getCalibratedBoost } from "./quoteRetroService";
 import { addQuoteMemoryNote } from "./quoteMemoryService";
 import { AgentRateLimitError, consumeAgentSimulationBudget } from "./quoteAgentService";
@@ -162,7 +168,8 @@ export async function createQuoteDraft(actor: SessionUser, input: {
   };
 }
 
-export async function getQuoteDiff(_actor: SessionUser, input: { quoteId: number; baseVer: number; targetVer: number }) {
+export async function getQuoteDiff(actor: SessionUser, input: { quoteId: number; baseVer: number; targetVer: number }) {
+  await assertQuoteReadable(actor, input.quoteId);
   const detail = await getQuoteDetail(input.quoteId);
   const revisions = detail.revisions;
   const base = revisions.find(revision => revision.revisionNo === input.baseVer);
@@ -204,11 +211,25 @@ type MemoryRow = {
   quoteTitle: string;
 };
 
-/** 团队共享记忆检索：销售与 FDE 的反馈/成交经验对所有成员可见。 */
-export function searchQuoteMemory(input: { query?: string; customer?: string; quoteId?: number; kind?: "feedback" | "outcome"; limit?: number }) {
+/** 团队共享记忆检索：只返回当前 token 对应账号可读的报价经验。 */
+export async function searchQuoteMemory(
+  actor: SessionUser,
+  input: { query?: string; customer?: string; quoteId?: number; kind?: "feedback" | "outcome"; limit?: number },
+) {
   const db = getSqliteClient();
   const conditions: string[] = [];
   const params: (string | number)[] = [];
+  const grants = await loadPermissionGrants(actor.id);
+  const scope = quoteScope(
+    actor,
+    { readAll: hasDomainReadAll(grants) },
+    { ownerUserId: sql`q.owner_user_id`, projectId: sql`q.project_id` },
+  );
+  if (scope) {
+    const query = new SQLiteSyncDialect().sqlToQuery(scope);
+    conditions.push(query.sql);
+    params.push(...query.params as Array<string | number>);
+  }
   if (input.quoteId !== undefined) { conditions.push("n.quote_id = ?"); params.push(input.quoteId); }
   if (input.kind) { conditions.push("n.kind = ?"); params.push(input.kind); }
   if (input.query) {
@@ -247,6 +268,7 @@ export function searchQuoteMemory(input: { query?: string; customer?: string; qu
 export async function addQuoteMemory(actor: SessionUser, input: { quoteId: number; kind: "feedback" | "outcome"; content: string }) {
   const content = input.content.trim();
   if (!content || content.length > 4000) throw new AgentInputError("记忆内容需在 1–4000 字之间");
+  await assertQuoteReadable(actor, input.quoteId);
   const result = await addQuoteMemoryNote(actor.id, { ...input, content });
   return { ...result, quote_id: input.quoteId, kind: input.kind, content };
 }

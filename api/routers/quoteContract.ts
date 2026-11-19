@@ -57,7 +57,7 @@ export const quoteContractRouter = createRouter({
   list: protectedQuery
     .input(ListContractsInputSchema)
     .output(ListContractsResultSchema)
-    .query(({ input }) => listContracts(input)),
+    .query(({ input, ctx }) => listContracts(ctx.user, input)),
 
   saveDraft: protectedQuery
     .input(UpdateContractDraftInputSchema)
@@ -80,8 +80,8 @@ export const quoteContractRouter = createRouter({
       return { text: buildContractPlainText(doc) };
     }),
 
-  /** 当前生效的条款模板与公司抬头（登录可见，便于报价负责人预览）。 */
-  template: protectedQuery.query(() => ({
+  /** 当前生效的条款模板与公司抬头（含收款账户，仅管理员）。 */
+  template: adminQuery.query(() => ({
     template: loadContractTemplate(),
     company: loadCompanyProfile(),
   })),

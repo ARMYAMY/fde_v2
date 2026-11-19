@@ -67,7 +67,7 @@ export async function executeQuoteAiTask(kind: QuoteAiTaskKind, input: unknown, 
     case "draft": {
       const parsed = QuoteDraftInputSchema.parse(input);
       const book = await ensureDefaultPriceBook(userId);
-      const memory = await gatherDraftMemory({ customerName: parsed.customerName });
+      const memory = await gatherDraftMemory({ customerName: parsed.customerName, actor: { id: user.id, role: user.role } });
       return { ...await draftQuote(parsed.requirement, book, parsed.mode, memory, opts), usedMemory: memory.length };
     }
   }
