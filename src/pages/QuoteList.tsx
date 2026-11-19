@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { BookOpen, Bot, ChevronLeft, ChevronRight, GraduationCap, Loader2, Plus, RotateCcw, Search, Server, Settings2, Trash2, X, type LucideIcon } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Loader2, Plus, RotateCcw, Search, Settings2, Trash2, X } from "lucide-react";
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 import { canDeleteQuoteStatus, QUOTE_DELETED_FILTER, QUOTE_STATUS_LABELS, priceBookCatalogEntries, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
 import type { BuilderRole } from "@contracts/builder";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -32,11 +34,11 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_PAGE_SIZE = 20;
 const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort"] as const;
 
-/** 模板卡左侧图标：与模板语义一一对应，统一用线性图标，不用 emoji。 */
-const TEMPLATE_ICONS: Record<QuoteTemplate["id"], LucideIcon> = {
-  "agent-software": Bot,
-  "ai-compute": Server,
-  "training-onsite": GraduationCap,
+/** 模板卡左侧图标：与模板语义一一对应，取自 game-icons 预设，不用 emoji。 */
+const TEMPLATE_ICONS: Record<QuoteTemplate["id"], string> = {
+  "agent-software": presetIconSvg.templateAgent,
+  "ai-compute": presetIconSvg.templateCompute,
+  "training-onsite": presetIconSvg.templateTraining,
 };
 
 /**
@@ -387,7 +389,6 @@ export default function QuoteList() {
               </div>
               <div className="mt-5 grid grid-cols-1 gap-3 text-left md:grid-cols-3">
                 {QUOTE_TEMPLATES.map(template => {
-                  const TemplateIcon = TEMPLATE_ICONS[template.id];
                   return (
                     <button
                       key={template.id}
@@ -397,7 +398,7 @@ export default function QuoteList() {
                       className="cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50/40 p-3 text-left transition-all hover:border-red-200 hover:bg-red-50/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><TemplateIcon className="size-4" /></span>
+                        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><GameIcon svg={TEMPLATE_ICONS[template.id]} size={16} /></span>
                         <span className="text-[11px] font-medium text-red-600">套用 →</span>
                       </div>
                       <p className="mt-2 text-sm font-medium leading-5 text-zinc-900">{template.title}</p>

@@ -2,9 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import {
   Users,
-  Lightbulb,
   AlertTriangle,
-  HelpCircle,
   ArrowRight,
   TrendingUp,
   Search,
@@ -14,6 +12,8 @@ import {
   Clock,
   ListChecks,
 } from 'lucide-react';
+import { GameIcon } from '@/components/icons/GameIcon';
+import { presetIconSvg } from '@/components/icons/presetIcons';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -196,7 +196,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-[#ed1c24]/10 rounded-lg flex items-center justify-center">
-                <Users className="w-5 h-5 text-[#ed1c24]" />
+                <GameIcon svg={presetIconSvg.customers} size={20} className="text-[#ed1c24]" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{customerCount}</p>
@@ -209,7 +209,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-green-50 rounded-lg flex items-center justify-center">
-                <Lightbulb className="w-5 h-5 text-green-600" />
+                <GameIcon svg={presetIconSvg.scenarios} size={20} className="text-green-600" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{scenarioCount}</p>
@@ -222,7 +222,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-red-50 rounded-lg flex items-center justify-center">
-                <AlertTriangle className="w-5 h-5 text-red-600" />
+                <GameIcon svg={presetIconSvg.highRisk} size={20} className="text-red-600" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{highRiskCount}</p>
@@ -235,7 +235,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-purple-50 rounded-lg flex items-center justify-center">
-                <HelpCircle className="w-5 h-5 text-purple-600" />
+                <GameIcon svg={presetIconSvg.faq} size={20} className="text-purple-600" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{faqCount}</p>
