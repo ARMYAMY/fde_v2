@@ -20,6 +20,7 @@
     "check:server": "tsc -p tsconfig.server.json",
     "format": "prettier --write .",
     "test": "vitest run",
+    "test:real": "vitest run --config vitest.real.config.ts",
     "test:foundation": "vitest run --config vitest.foundation.config.ts",
     "test:ci": "vitest run --config vitest.ci.config.ts --coverage",
     "test:e2e": "playwright test --config playwright.config.ts",

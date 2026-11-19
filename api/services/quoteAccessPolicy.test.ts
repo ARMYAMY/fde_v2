@@ -50,8 +50,10 @@ describe("quote access policy", () => {
     expect(ability.can("approve", "Quote")).toBe(false);
   });
 
-  it("keeps project-less quotes private to the owner and admins", () => {
-    expect(canReadQuote(STRANGER, QUOTE, null, NO_GRANTS)).toBe(false);
+  it("lets any signed-in user read project-less quotes but keeps editing to the owner", () => {
+    expect(canReadQuote(STRANGER, QUOTE, null, NO_GRANTS)).toBe(true);
+    expect(buildQuoteAbility(STRANGER, QUOTE, null, NO_GRANTS).can("update", "Quote")).toBe(false);
+    expect(buildQuoteAbility(STRANGER, QUOTE, null, NO_GRANTS).can("delete", "Quote")).toBe(false);
     expect(canReadQuote(OWNER, QUOTE, null, NO_GRANTS)).toBe(true);
   });
 

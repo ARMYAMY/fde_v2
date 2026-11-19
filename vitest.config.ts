@@ -18,7 +18,7 @@ export default defineConfig({
     environment: "node",
     include: ["api/**/*.test.ts", "api/**/*.spec.ts", "contracts/**/*.test.ts", "tests/quotePresentation.test.mjs", "tests/quote*.test.tsx"],
     // 真实中台联调用例依赖内网 172.16.1.17 与 .env 凭据，和 CI 口径保持一致不进默认门禁；
-    // 需要时显式运行：npx vitest run <file>.real.test.ts
+    // 需要时用 `pnpm test:real`（配置见 vitest.real.config.ts）显式运行。
     exclude: [...configDefaults.exclude, "**/*.real.test.ts"],
   },
 });

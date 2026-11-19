@@ -22,7 +22,7 @@
 
 - 合同模板与公司抬头（含收款账户）、报价复盘样本与校准：仅管理员可读。
 - 项目规则：`internal` 全员可读；`restricted` 需有效成员；`confidential` 需项目 owner 或 `canViewConfidential=1`。
-- 未挂项目的报价：仅负责人 + 管理员（+ 授权审批人）可读。
+- 未挂项目的报价：视同 `internal`，登录用户可读；修改 / 删除 / 导出仍仅限负责人与管理员。
 - 读不可用统一返回 `NOT_FOUND`（防探测）；可读但不可操作返回 `FORBIDDEN`。
 - 任一审批授权（`quote:approve` / `contract:finalize`）都附带域内全局读权，否则审批人无法读取待审单据。
 

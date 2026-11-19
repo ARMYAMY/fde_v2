@@ -340,7 +340,9 @@ describe("生成与派生", () => {
     const quoteId = insertQuote();
     const { contractId } = await createContractFromQuote(OWNER, { quoteId });
     const doc = await getQuoteContract(OWNER, contractId);
-    await expect(getQuoteContract(OTHER, contractId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // 未挂项目的合同继承报价：登录用户可读，但改稿仍只属于负责人/管理员。
+    const otherView = await getQuoteContract(OTHER, contractId);
+    expect(otherView.content).toBeTruthy();
     await expect(
       saveContractDraft(OTHER, { contractId, content: doc.content }),
     ).rejects.toThrow(/只有报价负责人或管理员/);

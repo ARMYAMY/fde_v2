@@ -10,7 +10,7 @@ import { quoteContracts } from "../services/quoteContractSchema";
  * - internal 项目：全员可读
  * - restricted 项目：有效成员可读
  * - confidential 项目：项目负责人或 canViewConfidential=1 的成员可读
- * - 未关联项目的报价：仅报价负责人可读
+ * - 未关联项目的报价：登录用户可读（只读；改/删/导出仍限负责人与管理员）
  * 管理员与授权审批人（readAll）不加范围条件。
  */
 export type AccessActor = { id: number; role: string };
@@ -61,7 +61,7 @@ export function projectScope(actor: AccessActor): SQL | undefined {
   )`;
 }
 
-/** 报价列表/详情：负责人或项目可读者。columns 允许传入带表别名的列（如记忆检索里的 q.*）。 */
+/** 报价列表/详情：负责人、未挂项目（视同 internal）或项目可读者。columns 允许传入带表别名的列（如记忆检索里的 q.*）。 */
 export function quoteScope(
   actor: AccessActor,
   options: { readAll?: boolean } = {},
@@ -72,10 +72,10 @@ export function quoteScope(
 ): SQL | undefined {
   if (actor.role === "admin" || options.readAll) return undefined;
   const projectPredicate = projectReadScope(actor, columns.projectId) ?? sql`1 = 1`;
-  return sql`(${columns.ownerUserId} = ${actor.id} OR ${projectPredicate})`;
+  return sql`(${columns.ownerUserId} = ${actor.id} OR ${columns.projectId} IS NULL OR ${projectPredicate})`;
 }
 
-/** 合同列表：合同所属报价负责人或项目可读者。 */
+/** 合同列表：合同所属报价负责人、未挂项目（视同 internal）或项目可读者。 */
 export function contractScope(actor: AccessActor, options: { readAll?: boolean } = {}): SQL | undefined {
   if (actor.role === "admin" || options.readAll) return undefined;
   const projectPredicate = projectReadScope(actor, sql`q_scope.project_id`) ?? sql`1 = 1`;
@@ -83,6 +83,6 @@ export function contractScope(actor: AccessActor, options: { readAll?: boolean }
     SELECT 1
     FROM quotes q_scope
     WHERE q_scope.id = ${quoteContracts.quoteId}
-      AND (q_scope.owner_user_id = ${actor.id} OR ${projectPredicate})
+      AND (q_scope.owner_user_id = ${actor.id} OR q_scope.project_id IS NULL OR ${projectPredicate})
   )`;
 }

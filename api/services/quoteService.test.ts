@@ -411,9 +411,9 @@ describe("quote lifecycle persistence", () => {
         config: config({ seats: 21 }),
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    // 读权限同样收口：未授权成员无法通过详情接口读取别人的报价。
-    await expect(callerFor(stranger).quote.get({ quoteId: created.quote.id }))
-      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    // 未挂项目的报价视同 internal：可以读，但改价仍只属于负责人。
+    const strangerDetail = await callerFor(stranger).quote.get({ quoteId: created.quote.id });
+    expect(strangerDetail.quote.title).toBe("权限测试");
   });
 
   it("requires pending approval before a discounted quote can be sent, and an admin approves it", async () => {
@@ -542,16 +542,18 @@ describe("quote lifecycle persistence", () => {
 });
 
 describe("quote read scope and approval grants", () => {
-  it("limits list/detail to owner, admin and readable project members", async () => {
+  it("lets signed-in users read project-less quotes but scopes reads once a restricted project is attached", async () => {
     const owner = createUser("user", "scope-owner");
     const member = createUser("user", "scope-member");
     const stranger = createUser("user", "scope-stranger");
     const created = await callerFor(owner).quote.create({ title: "范围测试", customerName: "范围客户", config: config() });
 
-    const strangerList = await callerFor(stranger).quote.list({ pageSize: 10 });
-    expect(strangerList.items.map(item => item.id)).not.toContain(created.quote.id);
-    await expect(callerFor(stranger).quote.get({ quoteId: created.quote.id }))
-      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    // 未挂项目：视同 internal，普通用户可读；写操作仍受拒。
+    expect((await callerFor(stranger).quote.list({ pageSize: 10 })).items.map(item => item.id)).toContain(created.quote.id);
+    const strangerDetail = await callerFor(stranger).quote.get({ quoteId: created.quote.id });
+    expect(strangerDetail.quote.title).toBe("范围测试");
+    await expect(callerFor(stranger).quote.revise({ quoteId: created.quote.id, expectedRevisionNo: 0, config: config({ seats: 21 }) }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const group = db.insert(schema.customerGroups).values({ name: "范围客户组", normalizedName: "范围客户组" }).returning().get();
     const project = db.insert(schema.projects).values({
@@ -560,6 +562,10 @@ describe("quote read scope and approval grants", () => {
     db.insert(schema.projectMembers).values({ projectId: project.id, userId: member.id, role: "fde", createdBy: owner.id }).run();
     db.update(schema.quotes).set({ projectId: project.id }).where(eq(schema.quotes.id, created.quote.id)).run();
 
+    // 挂到 restricted 项目后：非成员重新不可读，项目成员可读但不可改。
+    expect((await callerFor(stranger).quote.list({ pageSize: 10 })).items.map(item => item.id)).not.toContain(created.quote.id);
+    await expect(callerFor(stranger).quote.get({ quoteId: created.quote.id }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
     expect((await callerFor(member).quote.list({ pageSize: 10 })).items.map(item => item.id)).toContain(created.quote.id);
     const detail = await callerFor(member).quote.get({ quoteId: created.quote.id });
     expect(detail.revisions).toHaveLength(1);

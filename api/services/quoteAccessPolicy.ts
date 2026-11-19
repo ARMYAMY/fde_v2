@@ -62,7 +62,8 @@ export function buildQuoteAbility(
   if (quote.ownerUserId === actor.id) {
     can(["read", "update", "delete", "export"], "Quote");
   }
-  if (quote.projectId !== null && projectAllowsRead(actor, projectContext)) {
+  if (quote.projectId === null || projectAllowsRead(actor, projectContext)) {
+    // 未挂项目的报价视同 internal：登录用户可读，但不因此获得改/删/导出权。
     can("read", "Quote");
   }
   if (grants.has(PERMISSIONS.quoteApprove) || grants.has(PERMISSIONS.contractFinalize)) {
@@ -90,7 +91,8 @@ export function buildContractAbility(
   if (quote.ownerUserId === actor.id) {
     can(["read", "update", "finalize", "sign"], "Contract");
   }
-  if (quote.projectId !== null && projectAllowsRead(actor, projectContext)) {
+  if (quote.projectId === null || projectAllowsRead(actor, projectContext)) {
+    // 合同继承报价：未挂项目视同 internal，只开放读。
     can("read", "Contract");
   }
   if (grants.has(PERMISSIONS.contractFinalize) || grants.has(PERMISSIONS.quoteApprove)) {
