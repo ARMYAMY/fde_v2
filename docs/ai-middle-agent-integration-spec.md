@@ -140,6 +140,7 @@ resolveTargets(moduleKey):
 ## 7. 接口规范（tRPC，AI 中台设置页）
 
 现有：
+- 设置页呈现为**单表**：首行「默认智能体（全局兜底）」，其余为注册表业务入口；工作流作为下拉的另一个分组出现，**不新增区块**。
 - `aiSettings.openjiuwenStatus` — 状态 + 非密文字段 + 最近检测
 - `aiSettings.openjiuwenTest` — 用当前表单值试连（secret 可留空，回退已存密文）
 - `aiSettings.openjiuwenSave` — 测试通过后保存（含乐观锁 `expectedVersion`）
