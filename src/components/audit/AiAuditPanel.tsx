@@ -164,7 +164,7 @@ function AuditDetail({ row }: { row: CallRow }) {
         {row.errorBrief && (
           <div className="flex gap-2 sm:col-span-2">
             <dt className="w-[5.5rem] shrink-0 text-zinc-400">失败原因</dt>
-            <dd className="min-w-0 break-all text-orange-700">{FALLBACK_LABEL[row.fallbackKind ?? "unknown"] ?? "未知原因"}{row.errorBrief ? `（${row.errorBrief}）` : ""}</dd>
+            <dd className="min-w-0 break-all text-red-700">{FALLBACK_LABEL[row.fallbackKind ?? "unknown"] ?? "未知原因"}{row.errorBrief ? `（${row.errorBrief}）` : ""}</dd>
           </div>
         )}
         <div className="flex gap-2">
@@ -276,7 +276,7 @@ export function AiAuditPanel() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">{card.label}</p>
-                  <p className={cn("mt-1.5 text-lg font-semibold tabular-nums", card.key === "rate" && summary.fallbackRate > 20 ? "text-orange-600" : "text-zinc-900")}>{card.value}</p>
+                  <p className={cn("mt-1.5 text-lg font-semibold tabular-nums", card.key === "rate" && summary.fallbackRate > 20 ? "text-red-600" : "text-zinc-900")}>{card.value}</p>
                   <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">{card.caption}</p>
                 </div>
                 <AuditStatGlyph kind={card.key as "calls" | "fallback" | "rate" | "latency"} className="mt-1 hidden size-7 shrink-0 sm:block" />
@@ -324,7 +324,7 @@ export function AiAuditPanel() {
           </div>
 
           {source !== "runtime" && (
-            <div className="border-b border-amber-100 bg-amber-50/70 px-5 py-2 text-[11px] leading-5 text-amber-800">
+            <div className="border-b border-red-100 bg-red-50/60 px-5 py-2 text-[11px] leading-5 text-red-800">
               {source === "test"
                 ? "当前只显示单测 / 联调写入（source=test），仅用于排障，不代表真实业务调用。"
                 : "当前包含单测 / 联调写入（source=test）；统计卡与列表都按此范围计算，真实业务口径请切回「真实调用」。"}
@@ -367,15 +367,15 @@ export function AiAuditPanel() {
                         <p className="truncate text-[13px] font-medium text-zinc-900">{originText(row)}</p>
                         <p className="mt-0.5 truncate text-[10px] text-zinc-400">
                           {CHANNEL_ACTION[row.channel] ?? row.channel}
-                          {row.source === "test" && <span className="ml-1.5 rounded bg-sky-50 px-1 py-0.5 text-sky-700 ring-1 ring-sky-200">测试</span>}
+                          {row.source === "test" && <span className="ml-1.5 rounded bg-zinc-100 px-1 py-0.5 text-zinc-600 ring-1 ring-zinc-200">测试</span>}
                         </p>
                       </div>
                       {row.status === "success" ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
-                          <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />成功
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-zinc-50 px-2 py-0.5 text-[10px] font-medium text-zinc-600 ring-1 ring-zinc-200">
+                          <span aria-hidden className="size-1.5 rounded-full bg-zinc-400" />成功
                         </span>
                       ) : (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-medium text-orange-700 ring-1 ring-orange-200" title={row.errorBrief ?? undefined}>
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-700 ring-1 ring-red-200" title={row.errorBrief ?? undefined}>
                           <ShieldAlert className="size-2.5" aria-hidden />降级 · {FALLBACK_LABEL[row.fallbackKind ?? "unknown"] ?? row.fallbackKind}
                         </span>
                       )}
@@ -385,7 +385,7 @@ export function AiAuditPanel() {
                       <span aria-hidden className="text-zinc-300">·</span>
                       <span className={cn("font-mono text-[10px]", row.contractNo || row.quoteNo ? "text-zinc-500" : "text-zinc-400")} title={row.contractNo || row.quoteNo ? undefined : "旧版调用未携带单号；新调用会从当前报价/合同带入"}>{row.contractNo ?? row.quoteNo ?? "未关联单据"}</span>
                     </div>
-                    <p className={cn("mt-1.5 text-[11px] leading-5", row.status === "fallback" ? "text-orange-700" : "text-zinc-500")}>
+                    <p className={cn("mt-1.5 text-[11px] leading-5", row.status === "fallback" ? "text-red-700" : "text-zinc-500")}>
                       {resultCaption(row)}
                     </p>
                     <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
@@ -426,7 +426,7 @@ export function AiAuditPanel() {
                           <td className="whitespace-nowrap px-4 py-2.5 tabular-nums text-zinc-500" title={formatFullTime(row.createdAtMs)}>{formatTime(row.createdAtMs)}</td>
                           <td className="px-4 py-2.5">
                             <span className="font-medium text-zinc-900">{originText(row)}</span>
-                            {row.source === "test" && <span className="ml-1.5 rounded bg-sky-50 px-1 py-0.5 text-[9px] text-sky-700 ring-1 ring-sky-200">测试</span>}
+                            {row.source === "test" && <span className="ml-1.5 rounded bg-zinc-100 px-1 py-0.5 text-[9px] text-zinc-600 ring-1 ring-zinc-200">测试</span>}
                             <span className="ml-1.5 text-[10px] text-zinc-400">{CHANNEL_ACTION[row.channel] ?? row.channel}</span>
                           </td>
                           <td className={cn("whitespace-nowrap px-4 py-2.5", row.username ? "text-zinc-700" : "text-zinc-400")} title={row.username ? undefined : "旧版调用未携带触发人；新调用会自动记录"}>{row.username ?? "未记录"}</td>
@@ -434,17 +434,17 @@ export function AiAuditPanel() {
                             {row.contractNo ?? row.quoteNo ?? "未关联单据"}
                           </td>
                           <td className="px-4 py-2.5">
-                            <span className={cn("block max-w-[220px] truncate text-[11px]", row.status === "fallback" ? "text-orange-700" : "text-zinc-500")} title={resultCaption(row)}>
+                            <span className={cn("block max-w-[220px] truncate text-[11px]", row.status === "fallback" ? "text-red-700" : "text-zinc-500")} title={resultCaption(row)}>
                               {resultCaption(row)}
                             </span>
                           </td>
                           <td className="px-4 py-2.5" title={row.errorBrief ?? undefined}>
                             {row.status === "success" ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
-                                <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />成功
+                              <span className="inline-flex items-center gap-1 rounded-full bg-zinc-50 px-2 py-0.5 text-[10px] font-medium text-zinc-600 ring-1 ring-zinc-200">
+                                <span aria-hidden className="size-1.5 rounded-full bg-zinc-400" />成功
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-medium text-orange-700 ring-1 ring-orange-200">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-700 ring-1 ring-red-200">
                                 <ShieldAlert className="size-2.5" aria-hidden />
                                 降级 · {FALLBACK_LABEL[row.fallbackKind ?? "unknown"] ?? row.fallbackKind}
                               </span>

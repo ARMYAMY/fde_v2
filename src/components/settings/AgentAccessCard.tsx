@@ -175,10 +175,10 @@ export function AgentAccessCard() {
             {createToken.error && <p role="alert" className="border-b border-zinc-100 px-5 py-3 text-sm text-red-600">{createToken.error.message}</p>}
 
             {issued && (
-              <div className="border-b border-zinc-100 bg-amber-50/70 px-5 py-4">
-                <p className="text-xs font-medium text-amber-900">令牌只显示这一次，已自动填入下方配置。请立即复制并妥善保存。</p>
+              <div className="border-b border-zinc-100 bg-red-50/60 px-5 py-4">
+                <p className="text-xs font-medium text-red-800">令牌只显示这一次，已自动填入下方配置。请立即复制并妥善保存。</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <code className="min-w-0 flex-1 break-all rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800">{issued}</code>
+                  <code className="min-w-0 flex-1 break-all rounded-lg border border-red-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800">{issued}</code>
                   <Button size="sm" variant="outline" onClick={() => copy(issued, "token")}>{copied === "token" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}复制</Button>
                 </div>
               </div>
@@ -272,7 +272,7 @@ export function AgentAccessCard() {
               <table className="w-full border-collapse text-left text-xs">
                 <thead><tr className="border-b border-zinc-200 text-zinc-500"><th className="py-2 pr-3 font-medium">方法</th><th className="py-2 px-3 font-medium">路径</th><th className="py-2 pl-3 font-medium">用途</th></tr></thead>
                 <tbody className="divide-y divide-zinc-100">
-                  {restRows.map(row => <tr key={`${row.method}-${row.path}`}><td className="py-2 pr-3"><span className={row.method === "GET" ? "rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700" : "rounded bg-red-50 px-1.5 py-0.5 font-mono text-[10px] text-red-700"}>{row.method}</span></td><td className="py-2 px-3 font-mono text-[11px] text-zinc-700">{row.path}</td><td className="py-2 pl-3 text-zinc-500">{row.description}</td></tr>)}
+                  {restRows.map(row => <tr key={`${row.method}-${row.path}`}><td className="py-2 pr-3"><span className={row.method === "GET" ? "rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700" : "rounded bg-red-50 px-1.5 py-0.5 font-mono text-[10px] text-red-700"}>{row.method}</span></td><td className="py-2 px-3 font-mono text-[11px] text-zinc-700">{row.path}</td><td className="py-2 pl-3 text-zinc-500">{row.description}</td></tr>)}
                 </tbody>
               </table>
             </div>

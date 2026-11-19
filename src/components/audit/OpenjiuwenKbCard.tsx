@@ -42,7 +42,7 @@ export function OpenjiuwenKbCard() {
       <CardContent className="space-y-4 p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-9 items-center justify-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
               <Database className="size-4.5" aria-hidden />
             </span>
             <div>
@@ -52,7 +52,7 @@ export function OpenjiuwenKbCard() {
           </div>
           <span className={cn(
             "rounded-full border px-3 py-1 text-xs font-medium",
-            data?.syncEnabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-zinc-200 bg-zinc-50 text-zinc-600",
+            data?.syncEnabled ? "border-zinc-200 bg-zinc-100 text-zinc-700" : "border-zinc-200 bg-zinc-50 text-zinc-600",
           )}>
             {data?.syncEnabled ? "定时同步已开启" : "定时同步未开启（可手动同步）"}
           </span>

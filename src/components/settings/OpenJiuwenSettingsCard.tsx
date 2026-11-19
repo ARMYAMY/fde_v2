@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, ClipboardPaste, Copy, Loader2, PlugZap, RefreshCw, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
+import { ClipboardPaste, Copy, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 import type { OpenJiuwenAgent, OpenJiuwenChecks, OpenJiuwenStatus } from "@contracts/openjiuwen";
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
+import { checkIconSvg } from "@/components/icons/simpleIcons";
 import {
   settingsDangerButton as buttonDanger,
   settingsInputClass as inputClass,
@@ -29,8 +32,8 @@ function ChecksStrip({ checks }: { checks: OpenJiuwenChecks }) {
         {items.map(item => (
           <span key={item.label} className={cn("inline-flex items-center gap-1 tabular-nums", item.ok ? "text-zinc-700" : "text-red-700")}>
             {item.ok
-              ? <ShieldCheck className="size-3.5 text-emerald-600" aria-hidden />
-              : <Sparkles className="size-3.5 text-red-500" aria-hidden />}
+              ? <span className="text-zinc-500"><GameIcon svg={checkIconSvg} size={14} /></span>
+              : <span className="text-red-600"><GameIcon svg={presetIconSvg.highRisk} size={14} /></span>}
             {item.label} {item.ok ? item.okText : `失败${item.err ? `：${item.err}` : ""}`}
           </span>
         ))}
@@ -38,6 +41,13 @@ function ChecksStrip({ checks }: { checks: OpenJiuwenChecks }) {
       {checks.checkedNote && !checks.agentOk && <p className="text-[11px] leading-4 text-zinc-500">{checks.checkedNote}</p>}
     </div>
   );
+}
+
+/** 把 game-icons 预设/自绘 SVG 包成 SectionTitle 可用的图标组件（红白灰，currentColor）。 */
+function iconGlyph(svg: string) {
+  return function Glyph({ className }: { className?: string }) {
+    return <GameIcon svg={svg} size={16} className={className} />;
+  };
 }
 
 /**
@@ -307,7 +317,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="flex size-9 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
-              <Bot className="size-4.5" aria-hidden />
+              <GameIcon svg={presetIconSvg.aiMiddle} size={18} />
             </span>
             <div>
               <h3 className="text-sm font-semibold text-zinc-900">openJiuwen 智能体平台</h3>
@@ -343,7 +353,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
 
       {/* 接入参数：openJiuwen 平台侧一次性信息 */}
       <section aria-label="接入参数" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
-        <SectionTitle icon={PlugZap} title="接入参数" note="对接 openJiuwen 平台的信息，全部保存在本系统数据库；改这里会同时影响下面所有智能体入口" />
+        <SectionTitle icon={iconGlyph(presetIconSvg.connection)} title="接入参数" note="对接 openJiuwen 平台的信息，全部保存在本系统数据库；改这里会同时影响下面所有智能体入口" />
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void handleCopyConfig()} disabled={busy} className={buttonOutline}>
             <Copy className="size-3.5" aria-hidden />复制配置
@@ -420,7 +430,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       <section aria-label="Agent 中台智能体" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <SectionTitle
-            icon={Waypoints}
+            icon={iconGlyph(presetIconSvg.templateAgent)}
             title="Agent 中台智能体"
             note="名称、发布状态与渠道短码实时取自 openJiuwen Agent 中台；本地不改名。新增 Agent 发布网页渠道后点「同步」即可选择"
           />
@@ -498,7 +508,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       {/* 业务入口 × 智能体：规范 docs/ai-middle-agent-integration-spec.md */}
       <section aria-label="业务入口与智能体路由" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
         <SectionTitle
-          icon={Waypoints}
+          icon={iconGlyph(presetIconSvg.aiMiddle)}
           title="业务入口 × 智能体"
           note="按平台稳定 ID 绑定，名称与发布状态以 Agent 中台为准；不选 = 跟随默认智能体"
         />
@@ -516,7 +526,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                 <p className="text-[11px] leading-4 text-zinc-500">未单独绑定的业务入口都走它</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium ring-1", routesQuery.data.defaultAgentId ? "bg-emerald-50 text-emerald-700 ring-emerald-100" : "bg-zinc-100 text-zinc-600 ring-zinc-200")}>
+                <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium ring-1", routesQuery.data.defaultAgentId ? "bg-zinc-100 text-zinc-700 ring-zinc-200" : "bg-zinc-50 text-zinc-500 ring-zinc-200")}>
                   {routesQuery.data.defaultAgentId ? "已发布" : "未选择"}
                 </span>
                 <select
@@ -550,13 +560,12 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                   : unpublished
                     ? "渠道缺失"
                     : "已发布";
+              // 红白灰体系：正常=中性灰，缺失/异常=品牌红，不再用绿/橙。
               const statusClass = followedDefault
                 ? "bg-zinc-100 text-zinc-600 ring-zinc-200"
-                : missing
+                : missing || unpublished
                   ? "bg-red-50 text-red-700 ring-red-100"
-                  : unpublished
-                    ? "bg-amber-50 text-amber-700 ring-amber-100"
-                    : "bg-emerald-50 text-emerald-700 ring-emerald-100";
+                  : "bg-zinc-100 text-zinc-700 ring-zinc-200";
               return (
                 <div key={route.moduleKey} className="flex flex-col gap-2 rounded-xl border border-zinc-200 bg-zinc-50/40 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
@@ -613,7 +622,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
 
       {/* 连通性检测：只验证、不落库 */}
       <section aria-label="连通性检测" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
-        <SectionTitle icon={ShieldCheck} title="连通性检测" note="点上方「测试并保存」会先真实调一次 token + agent ping，通过后才写入配置" />
+        <SectionTitle icon={iconGlyph(checkIconSvg)} title="连通性检测" note="点上方「测试并保存」会先真实调一次 token + agent ping，通过后才写入配置" />
         {shownChecks && (
           <div className="mt-3 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2.5">
             <ChecksStrip checks={shownChecks} />

@@ -1,4 +1,5 @@
-import { AlertTriangle, CheckCircle2, type LucideIcon } from "lucide-react";
+import type { ComponentType } from "react";
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import type { AiChecks } from "@contracts/aiService";
 import { cn } from "@/lib/utils";
 
@@ -15,9 +16,10 @@ export const settingsDangerButton =
 export type SettingsBadgeTone = "ok" | "warning" | "error" | "neutral";
 
 const BADGE_TONE: Record<SettingsBadgeTone, string> = {
-  ok: "bg-emerald-50 border-emerald-200 text-emerald-700",
-  warning: "bg-orange-50 border-orange-200 text-orange-700",
-  error: "bg-red-50 border-red-200 text-red-700",
+  // 红白灰体系：正常用中性灰，问题一律品牌红，不再引入绿/橙。
+  ok: "bg-zinc-50 border-zinc-200 text-zinc-700",
+  warning: "bg-red-50 border-red-200 text-red-700",
+  error: "bg-red-50 border-red-300 text-red-700",
   neutral: "bg-zinc-50 border-zinc-200 text-zinc-600",
 };
 
@@ -39,10 +41,10 @@ export function AiChecksStrip({ checks }: { checks: AiChecks }) {
       {items.map(({ label, check }) => {
         const passed = check.state === "passed";
         return (
-          <p key={label} className={cn("flex items-start gap-1.5 text-xs leading-5", passed ? "text-zinc-700" : "text-amber-700")}>
+          <p key={label} className={cn("flex items-start gap-1.5 text-xs leading-5", passed ? "text-zinc-700" : "text-red-700")}>
             {passed
-              ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600" aria-hidden />
-              : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-500" aria-hidden />}
+              ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-zinc-500" aria-hidden />
+              : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-red-500" aria-hidden />}
             <span>{label}：{check.message}</span>
           </p>
         );
@@ -52,11 +54,11 @@ export function AiChecksStrip({ checks }: { checks: AiChecks }) {
 }
 
 /** 分区标题：图标位统一品牌红浅底（ui_design_style）。 */
-export function SettingsSectionTitle({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) {
+export function SettingsSectionTitle({ icon: Icon, title, note }: { icon: ComponentType<{ className?: string }>; title: string; note: string }) {
   return (
     <div className="flex items-center gap-2.5">
       <span className="flex size-8 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
-        <Icon className="size-4" aria-hidden />
+        <Icon className="size-4" />
       </span>
       <div>
         <h3 className="text-[13px] font-semibold text-zinc-900">{title}</h3>
