@@ -472,7 +472,7 @@ export default function QuoteDetail() {
               quoteId={id}
               status={quote.status as QuoteStatus}
               approvalGate={detail.data?.currentRevision?.approvalGate ?? null}
-              isAdmin={isAdmin}
+              canApprove={detail.data?.abilities?.canApprove ?? isAdmin}
               canEdit={canEdit && !savingRevision && !exportBusy}
               isPending={changeStatus.isPending}
               error={changeStatus.error ? isConflictError(changeStatus.error) ? "报价已更新，未改变状态。请刷新后重新核对当前修订再操作。" : changeStatus.error.message : undefined}

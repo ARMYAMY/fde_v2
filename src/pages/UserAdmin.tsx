@@ -28,11 +28,13 @@ export default function UserAdmin() {
 
   const pendingQuery = trpc.userAdmin.pendingList.useQuery(undefined, { retry: false });
   const allQuery = trpc.userAdmin.list.useQuery(undefined, { retry: false });
+  const grantsQuery = trpc.userAdmin.grants.useQuery(undefined, { retry: false });
 
   const invalidate = () => {
     utils.userAdmin.pendingList.invalidate();
     utils.userAdmin.pendingCount.invalidate();
     utils.userAdmin.list.invalidate();
+    utils.userAdmin.grants.invalidate();
   };
 
   const onError = (msg: string) => setMessage(msg);
@@ -62,11 +64,19 @@ export default function UserAdmin() {
     onSuccess: () => { invalidate(); setResetTarget(null); setNewPassword(''); ok('密码已重置，该用户需重新登录'); },
     onError: (e) => onError(e.message),
   });
+  const grantMut = trpc.userAdmin.grantPermission.useMutation({
+    onSuccess: () => { invalidate(); ok('业务授权已更新'); },
+    onError: (e) => onError(e.message),
+  });
+  const revokeMut = trpc.userAdmin.revokePermission.useMutation({
+    onSuccess: () => { invalidate(); ok('业务授权已更新'); },
+    onError: (e) => onError(e.message),
+  });
 
   const pending = (pendingQuery.data || []) as UserRow[];
   const all = (allQuery.data || []) as UserRow[];
   const busy = approveMut.isPending || rejectMut.isPending || disableMut.isPending ||
-    enableMut.isPending || setRoleMut.isPending || resetPwMut.isPending;
+    enableMut.isPending || setRoleMut.isPending || resetPwMut.isPending || grantMut.isPending || revokeMut.isPending;
 
   const statusBadge = (status?: string) => {
     const map: Record<string, { text: string; cls: string }> = {
@@ -169,6 +179,7 @@ export default function UserAdmin() {
                 <div className="pb-2 flex items-center gap-4 text-xs text-[#9ca3af] font-medium">
                   <span className="flex-1">用户</span>
                   <span className="w-16 text-center">角色</span>
+                  <span className="w-36 text-center">业务授权</span>
                   <span className="w-16 text-center">状态</span>
                   <span className="w-56 text-right">操作</span>
                 </div>
@@ -185,6 +196,24 @@ export default function UserAdmin() {
                       <span className={`px-2 py-0.5 rounded-full text-xs ${u.role === 'admin' ? 'bg-purple-50 text-purple-600' : 'bg-gray-100 text-gray-500'}`}>
                         {u.role === 'admin' ? '管理员' : '成员'}
                       </span>
+                    </span>
+                    <span className="w-36 flex items-center justify-center gap-1">
+                      {([['quote:approve', '批报价'], ['contract:finalize', '定稿合同']] as const).map(([permission, label]) => {
+                        const granted = grantsQuery.data?.some(grant => grant.userId === u.id && grant.permission === permission) ?? false;
+                        return (
+                          <button
+                            key={permission}
+                            onClick={() => granted
+                              ? revokeMut.mutate({ userId: u.id, permission })
+                              : grantMut.mutate({ userId: u.id, permission })}
+                            disabled={busy || u.role === 'admin' || u.status !== 'approved'}
+                            className={`px-1.5 py-1 text-[11px] rounded border disabled:opacity-40 ${granted ? 'border-blue-200 bg-blue-50 text-blue-600' : 'border-[#e5e5e0] text-[#9ca3af] hover:text-[#1a2332]'}`}
+                            title={granted ? `撤销${label}授权` : `授予${label}权限`}
+                          >
+                            {granted ? '✓' : '+'} {label}
+                          </button>
+                        );
+                      })}
                     </span>
                     <span className="w-16 text-center">{statusBadge(u.status)}</span>
                     <span className="w-56 flex items-center justify-end gap-1.5 flex-wrap">

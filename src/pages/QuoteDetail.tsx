@@ -640,7 +640,7 @@ export default function QuoteDetail() {
         }}
         status={quote.status as QuoteStatus}
         approvalGate={detail.data?.currentRevision?.approvalGate ?? null}
-        isAdmin={isAdmin}
+        canApprove={detail.data?.abilities?.canApprove ?? isAdmin}
         canEdit={canEdit && !savingRevision && !exportBusy}
         isPending={changeStatus.isPending}
         onPrepareChange={() => changeStatus.reset()}

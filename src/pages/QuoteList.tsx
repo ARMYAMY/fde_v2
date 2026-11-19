@@ -75,6 +75,8 @@ function pageWindow(current: number, totalPages: number): Array<number | "..."> 
 export default function QuoteList() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const canManageRow = (row: QuoteRow) => isAdmin || row.ownerUserId === user?.id;
   const draftKey = quoteDraftKey(user?.id);
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get("search") ?? "";
@@ -440,11 +442,11 @@ export default function QuoteList() {
                     )}
                     <div className="flex justify-end gap-1 border-t border-zinc-100 px-4 py-2">
                       {deletedView ? (
-                        <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={() => void restore(row)}><RotateCcw className="size-3.5" />恢复</Button>
+                        canManageRow(row) && <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={() => void restore(row)}><RotateCcw className="size-3.5" />恢复</Button>
                       ) : (
                         <>
                           <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setPreviewId(row.id)}>快速预览</Button>
-                          {canDeleteQuoteStatus(row.status) && (
+                          {canManageRow(row) && canDeleteQuoteStatus(row.status) && (
                             <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={() => void requestDelete(row)}><Trash2 className="size-3.5" />删除</Button>
                           )}
                         </>
@@ -480,11 +482,11 @@ export default function QuoteList() {
                         <TableCell className="text-xs text-zinc-500">{formatDateTime(row.updatedAt)}</TableCell>
                         <TableCell className="whitespace-nowrap text-right">
                           {deletedView ? (
-                            <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={event => { event.stopPropagation(); void restore(row); }}><RotateCcw className="size-3.5" />恢复</Button>
+                            canManageRow(row) && <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={event => { event.stopPropagation(); void restore(row); }}><RotateCcw className="size-3.5" />恢复</Button>
                           ) : (
                             <>
                               <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={event => { event.stopPropagation(); setPreviewId(row.id); }}>快速预览</Button>
-                              {canDeleteQuoteStatus(row.status) && (
+                              {canManageRow(row) && canDeleteQuoteStatus(row.status) && (
                                 <Button variant="ghost" size="sm" className="ml-1 h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={event => { event.stopPropagation(); void requestDelete(row); }}><Trash2 className="size-3.5" />删除</Button>
                               )}
                             </>

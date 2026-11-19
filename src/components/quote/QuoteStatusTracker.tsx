@@ -27,7 +27,7 @@ type Props = {
   currentRevisionNo?: number;
   status: QuoteStatus;
   approvalGate: QuoteApprovalGate | null;
-  isAdmin: boolean;
+  canApprove: boolean;
   canEdit: boolean;
   isPending: boolean;
   error?: string;
@@ -78,7 +78,7 @@ function staleness(status: QuoteStatus, last: string | Date | null): { days: num
 }
 
 /** 主行动只展示当前可做的一步，审批只进入有风险报价的主线。 */
-export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approvalGate, isAdmin, canEdit, isPending, error, updatedAt, lastEventAt, events, ruleFindings, onViewChecks, onPrepareChange, onChange }: Props) {
+export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approvalGate, canApprove, canEdit, isPending, error, updatedAt, lastEventAt, events, ruleFindings, onViewChecks, onPrepareChange, onChange }: Props) {
   const [note, setNote] = useState("");
   const [acknowledgedFindings, setAcknowledgedFindings] = useState<string | null>(null);
   const [action, setAction] = useState<{ target: QuoteStatus; revisionNo?: number } | null>(null);
@@ -92,7 +92,7 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
     if (next === "pending_approval") return needsApproval;
     if (next === "sent") {
       if (!approvalGate) return false;
-      return status === "pending_approval" ? isAdmin : !needsApproval;
+      return status === "pending_approval" ? canApprove : !needsApproval;
     }
     return true;
   });
@@ -137,7 +137,7 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
     : !approvalGate
       ? "审批信息暂不可用，请刷新后核对，再发送或导出。"
       : status === "pending_approval"
-        ? `${riskReasons ? `${riskReasons}。` : ""}${isAdmin && canEdit ? "请管理员核对后批准当前修订。" : "等待管理员审批，负责人暂不能批准或对外导出。"}`
+        ? `${riskReasons ? `${riskReasons}。` : ""}${canApprove ? "请核对后批准当前修订。" : "等待管理员或指定审批人批准，负责人暂不能批准或对外导出。"}`
         : needsApproval
           ? `${riskReasons || "当前修订需要审批"}，请先提交审批，再由管理员批准发送；批准前不能对外导出。`
           : approvalGate.approved
@@ -213,39 +213,45 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
           </Dialog>
         </div>
 
-        {canEdit && (primary || alternatives.length > 0) && (
-          <div className="flex flex-wrap items-center gap-2">
-            {primary && (
-              <Button data-status-target={primary} size="sm" className="h-8 text-xs" disabled={isPending} onClick={event => prepare(primary, event.currentTarget)}>
-                <ArrowRight className="size-3.5" aria-hidden />{primaryLabel}
-              </Button>
-            )}
-            {alternatives.length > 0 && (
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button ref={menuTrigger} variant="outline" size="sm" className="h-8 text-xs" disabled={isPending}>
-                    其他状态<ChevronDown className="size-3.5" aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-32" onCloseAutoFocus={event => {
-                  if (openingFromMenu.current) {
-                    event.preventDefault();
-                    openingFromMenu.current = false;
-                  }
-                }}>
-                  {alternatives.map(next => (
-                    <DropdownMenuItem key={next} data-status-target={next} onSelect={() => {
-                      openingFromMenu.current = true;
-                      prepare(next, menuTrigger.current);
-                    }}>
-                      {ACTION_LABEL[next]}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        )}
+        {(() => {
+          // 指定审批人不是报价负责人（canEdit=false），但必须能执行 pending_approval → sent 的批准动作。
+          const canRunPrimary = canEdit || (status === "pending_approval" && primary === "sent" && canApprove);
+          const canRunAlternatives = canEdit && alternatives.length > 0;
+          if (!canRunPrimary && !canRunAlternatives) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-2">
+              {primary && canRunPrimary && (
+                <Button data-status-target={primary} size="sm" className="h-8 text-xs" disabled={isPending} onClick={event => prepare(primary, event.currentTarget)}>
+                  <ArrowRight className="size-3.5" aria-hidden />{primaryLabel}
+                </Button>
+              )}
+              {canRunAlternatives && (
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <Button ref={menuTrigger} variant="outline" size="sm" className="h-8 text-xs" disabled={isPending}>
+                      其他状态<ChevronDown className="size-3.5" aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-32" onCloseAutoFocus={event => {
+                    if (openingFromMenu.current) {
+                      event.preventDefault();
+                      openingFromMenu.current = false;
+                    }
+                  }}>
+                    {alternatives.map(next => (
+                      <DropdownMenuItem key={next} data-status-target={next} onSelect={() => {
+                        openingFromMenu.current = true;
+                        prepare(next, menuTrigger.current);
+                      }}>
+                        {ACTION_LABEL[next]}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {(stale || gateHint) && (

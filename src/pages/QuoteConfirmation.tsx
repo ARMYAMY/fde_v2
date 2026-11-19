@@ -111,6 +111,7 @@ export default function QuoteConfirmation() {
   const [manualCopy, setManualCopy] = useState<{ open: boolean; text: string; kind: string }>({ open: false, text: "", kind: "" });
 
   const doc = detail.data;
+  const canEdit = doc?.abilities?.canEdit ?? false;
 
   const copy = useCallback(
     async (kind: "im" | "email") => {
@@ -289,11 +290,17 @@ export default function QuoteConfirmation() {
           {busy === "pdf" ? <Loader2 className="animate-spin" /> : <Download />}
           下载 PDF
         </Button>
-        <Button className="col-span-2 w-full sm:col-span-1 sm:w-auto" disabled={!canSend} title={canSend ? "通过邮件把确认单正文发给客户" : "邮件直发未启用（SMTP 未配置）"} onClick={() => setSendOpen(true)}>
+        <Button className="col-span-2 w-full sm:col-span-1 sm:w-auto" disabled={!canSend || !canEdit} title={!canEdit ? "只有报价负责人或管理员可以发送确认单" : canSend ? "通过邮件把确认单正文发给客户" : "邮件直发未启用（SMTP 未配置）"} onClick={() => setSendOpen(true)}>
           <Send />
           发送给客户{!canSend && <span className="font-normal opacity-80">（SMTP 未配置）</span>}
         </Button>
       </div>
+
+      {!canEdit && (
+        <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-[12px] leading-5 text-zinc-600">
+          只读查看：只有报价负责人或管理员可以修改事项、恢复自动生成或发送给客户。
+        </p>
+      )}
 
       {!canSend && (
         <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-[12px] leading-5 text-zinc-600">
@@ -313,11 +320,13 @@ export default function QuoteConfirmation() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="ghost" size="sm" className="text-zinc-500 hover:text-zinc-900" disabled={busy === "regenerate"} onClick={reset}>
-              {busy === "regenerate" ? <Loader2 className="animate-spin" /> : <RotateCcw />}
-              恢复自动生成
-            </Button>
-            <Button size="sm" disabled={!dirty || saveItems.isPending} onClick={save}>
+            {canEdit && (
+              <Button variant="ghost" size="sm" className="text-zinc-500 hover:text-zinc-900" disabled={busy === "regenerate"} onClick={reset}>
+                {busy === "regenerate" ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+                恢复自动生成
+              </Button>
+            )}
+            <Button size="sm" disabled={!canEdit || !dirty || saveItems.isPending} onClick={save}>
               {saveItems.isPending ? <Loader2 className="animate-spin" /> : <Save />}
               {dirty ? "保存修改" : "已保存"}
             </Button>
@@ -329,9 +338,9 @@ export default function QuoteConfirmation() {
         </p>
 
         <div className="mt-3">
-          <ConfirmationItemsEditor
-            items={items}
-            disabled={saveItems.isPending}
+            <ConfirmationItemsEditor
+              items={items}
+              disabled={!canEdit || saveItems.isPending}
             onChange={next => {
               setDraftItems(next);
               setDirty(true);
