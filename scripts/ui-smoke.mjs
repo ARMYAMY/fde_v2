@@ -20,8 +20,12 @@ const args = process.argv.slice(2);
 const opts = new Map();
 for (const arg of args) {
   if (!arg.startsWith("--")) continue;
-  const [key, value] = arg.slice(2).split("=");
-  opts.set(key, value ?? true);
+  const body = arg.slice(2);
+  // 只按第一个 = 切分，保留 route 里的 query（如 /ai-middle?tab=settings）。
+  const eq = body.indexOf("=");
+  const key = eq === -1 ? body : body.slice(0, eq);
+  const value = eq === -1 ? true : body.slice(eq + 1);
+  opts.set(key, value);
 }
 
 const base = String(opts.get("base") ?? "http://127.0.0.1:3000").replace(/\/$/, "");
@@ -74,7 +78,7 @@ for (const route of routes) {
       await page.goto(`${base}/#${route}`, { waitUntil: "networkidle", timeout: 60000 });
       await page.waitForTimeout(1200);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      const shot = `${route.replace(/\//g, "_") || "root"}-${viewport.name}.png`;
+      const shot = `${route.replace(/[/?=&]/g, "_") || "root"}-${viewport.name}.png`;
       await page.screenshot({ path: path.join(outDir, shot), fullPage: true });
       results.push({ route, viewport: viewport.name, overflow, consoleErrors, pageErrors, ms: Date.now() - started, shot });
       const bad = overflow > 0 || consoleErrors.length > 0 || pageErrors.length > 0;
