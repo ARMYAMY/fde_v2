@@ -18,9 +18,10 @@ import {
 } from "@db/schema";
 import { getDb, getSqliteClient, type AppTransaction } from "../queries/connection";
 import { resolveCustomerGroupId } from "./customerLink";
-import { assertQuoteReadable, quoteReadScopeFor } from "./quoteAccess";
+import { loadQuoteAccess, quoteReadScopeFor } from "./quoteAccess";
+import { projectScope } from "../repositories/accessScope";
 import { loadPermissionGrants } from "./permissionGrants";
-import { canApproveQuote } from "./quoteAccessPolicy";
+import { buildQuoteAbility, canApproveQuote, canReadQuote } from "./quoteAccessPolicy";
 import {
   bindQuoteConfigToPriceBook,
   builderTaxConfigFromRules,
@@ -547,11 +548,12 @@ function createQuoteRows(actor: QuoteActor, input: QuoteCreateInput): QuoteWrite
     const project = db
       .select({ id: projects.id })
       .from(projects)
-      .where(eq(projects.id, input.projectId))
+      .where(and(eq(projects.id, input.projectId), projectScope(actor) ?? sql`1 = 1`))
       .limit(1)
       .get();
+    // 不区分“不存在”和“无权限”，避免成为项目存在性探针。
     if (!project) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "项目不存在，请重新选择" });
+      throw new TRPCError({ code: "BAD_REQUEST", message: "项目不存在或无权访问，请重新选择" });
     }
   }
   const { config, breakdown, contentHash, rules } = priceAgainstBook(input.config, book);
@@ -619,7 +621,7 @@ function createQuoteRows(actor: QuoteActor, input: QuoteCreateInput): QuoteWrite
       },
     });
     return { quote, revision: { ...revision, approvalGate: approvalGate(breakdown, rules) } };
-  });
+  }, { behavior: "immediate" });
   return result;
 }
 
@@ -1325,8 +1327,15 @@ export async function duplicateQuote(
   actor: QuoteActor,
   input: { quoteId: number; title?: string; requestId?: string }
 ): Promise<QuoteWriteResult> {
-  // 复制会带走完整配置与成本拆分，先按读权限校验（不可读统一 404，不泄露存在性）。
-  await assertQuoteReadable(actor, input.quoteId);
+  // 复制会带走完整配置与成本拆分：只“可读”不够，必须能改原报价（负责人/管理员），
+  // 否则项目读者可用副本绕过“仅负责人可导出”的限制。
+  const access = await loadQuoteAccess(actor, input.quoteId);
+  if (!canReadQuote(actor, access.quote, access.projectContext, access.grants)) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在或无权访问" });
+  }
+  if (!buildQuoteAbility(actor, access.quote, access.projectContext, access.grants).can("update", "Quote")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以复制报价" });
+  }
   return withQuoteWrite(actor, "duplicate", input, tx => {
     const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
     if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });

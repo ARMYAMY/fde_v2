@@ -24,6 +24,7 @@ import { listQuotesByCustomerGroup } from "../services/customerLink";
 import { assertQuoteReadable } from "../services/quoteAccess";
 import { loadPermissionGrants } from "../services/permissionGrants";
 import { canApproveQuote } from "../services/quoteAccessPolicy";
+import { resolveContractQuoteInvocation } from "../services/openjiuwenRoutes";
 import { getCompanyProfile, writeCompanyProfilePatch } from "../services/companyProfile";
 import { reviewQuoteRules } from "../services/openjiuwenKbActions";
 import { buildQuoteReviewSnapshot } from "../services/quoteReviewSnapshot";
@@ -123,7 +124,7 @@ export const quoteRouter = createRouter({
   estimateBuilderWithAi: protectedQuery.input(BuilderEstimateInputSchema).output(BuilderEstimateResultSchema).mutation(async ({ input, ctx }) => {
     await ensureDefaultPriceBook(ctx.user.id);
     // 输出已限制 ≤4000 token（实测约 40s 生成）；120s 预算留足首帧与网络余量，分片静默 60s 仍快速失败。
-    return estimateBuilderWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 120_000 });
+    return estimateBuilderWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 120_000, userId: ctx.user.id, actor: ctx.user });
   }),
 
   updateMeta: protectedQuery.input(z.object({
@@ -132,14 +133,15 @@ export const quoteRouter = createRouter({
   })).mutation(({ input, ctx }) => updateQuoteMeta(ctx.user, input)),
   updatePresentation: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), presentation: QuotePresentationSchema })).mutation(({ input, ctx }) => updateQuotePresentation(ctx.user, input)),
   rewriteText: protectedQuery.input(QuoteRewriteInputSchema).mutation(async ({ input, ctx }) => {
-    if (!LLM_CONFIG.mock) {
+    // 只有中台不可用时才强制要求默认模型；中台已接通时不应被 LLM 配置挡住。
+    if (!LLM_CONFIG.mock && !resolveContractQuoteInvocation("quotePolish")) {
       try { resolveAiConfig(); }
       catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "AI服务尚未配置或暂不可用，请管理员在设置中启用模型" }); }
     }
     return rewriteQuoteText(input, { signal: ctx.req.signal, operationTimeoutMs: 45_000 });
   }),
   draftWithAi: protectedQuery.input(QuoteDraftInputSchema).mutation(async ({ input, ctx }) => {
-    if (!LLM_CONFIG.mock) {
+    if (!LLM_CONFIG.mock && !resolveContractQuoteInvocation("quoteDraft")) {
       try { resolveAiConfig(); }
       catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "AI服务尚未配置或暂不可用，请管理员在设置中启用模型，或改用手动报价" }); }
     }

@@ -70,14 +70,16 @@ export async function gatherDraftMemory(input: {
   const customer = input.customerName?.trim();
   const terms = searchTerms(input.requirement ?? "");
   if (input.requirement?.trim() && !customer && !terms.length) return [];
-  const conditions: string[] = [];
+  // 客户/关键词之间可以 OR，但必须与“可读范围”做 AND；软删除报价不参与召回。
+  const filters: string[] = [];
+  const scopeClauses: string[] = [];
   const params: (string | number)[] = [];
   if (customer) {
-    conditions.push("q.customer_name = ?");
+    filters.push("q.customer_name = ?");
     params.push(customer);
   }
   if (terms.length) {
-    conditions.push(`(${terms.map(() => "(n.content LIKE ? ESCAPE '\\' OR q.title LIKE ? ESCAPE '\\')").join(" OR ")})`);
+    filters.push(`(${terms.map(() => "(n.content LIKE ? ESCAPE '\\' OR q.title LIKE ? ESCAPE '\\')").join(" OR ")})`);
     for (const term of terms) params.push(`%${escapeLike(term)}%`, `%${escapeLike(term)}%`);
   }
   if (input.actor) {
@@ -89,14 +91,19 @@ export async function gatherDraftMemory(input: {
     );
     if (scope) {
       const query = new SQLiteSyncDialect().sqlToQuery(scope);
-      conditions.push(query.sql);
+      scopeClauses.push(`(${query.sql})`);
       params.push(...query.params as Array<string | number>);
     }
   }
+  const where = [
+    "q.deleted_at IS NULL",
+    filters.length ? `(${filters.join(" OR ")})` : null,
+    ...scopeClauses,
+  ].filter(Boolean).join(" AND ");
   const rows = db.prepare(`SELECT n.id, n.quote_id AS quoteId, n.revision_no AS revisionNo, n.kind, n.content,
     q.quote_no AS quoteNo, q.customer_name AS customerName, q.title
     FROM quote_memory_notes n JOIN quotes q ON q.id = n.quote_id
-    WHERE ${conditions.length ? conditions.join(" OR ") : "1 = 1"} ORDER BY n.id DESC LIMIT 256`).all(...params) as MemoryCandidate[];
+    WHERE ${where} ORDER BY n.id DESC LIMIT 256`).all(...params) as MemoryCandidate[];
   const scored = rows.map(row => {
     const haystack = `${row.title} ${row.content}`.normalize("NFKC").toLocaleLowerCase();
     const score = (customer && row.customerName === customer ? 20 : 0) + terms.reduce((sum, term) => sum + (haystack.includes(term) ? TOPICS.includes(term) ? 3 : 1 : 0), 0);

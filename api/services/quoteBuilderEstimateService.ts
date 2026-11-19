@@ -17,6 +17,7 @@ import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
 import { resolveOpenJiuwenTargets } from "./openjiuwenRoutes";
 import { getBuilderCalibration, recordBuilderEstimate } from "./quoteRetroService";
 import { gatherDraftMemory } from "./quoteMemoryService";
+import { loadAccessActor } from "./quoteAccess";
 import { listPriceBooks } from "./quoteService";
 
 const ProposalItemSchema = z.object({
@@ -257,7 +258,7 @@ async function proposalFromOpenJiuwen(
 
 export async function estimateBuilderWithAi(
   input: BuilderEstimateInput,
-  opts: { signal?: AbortSignal; operationTimeoutMs?: number; userId?: number } = {}
+  opts: { signal?: AbortSignal; operationTimeoutMs?: number; userId?: number; actor?: { id: number; role: string } } = {}
 ): Promise<BuilderEstimateResult> {
   const parsed = BuilderEstimateInputSchema.safeParse(input);
   if (!parsed.success) throw new TRPCError({ code: "BAD_REQUEST", message: "请提供 1-20000 字的功能与交付需求，并选择当前启用的价目表" });
@@ -271,7 +272,6 @@ export async function estimateBuilderWithAi(
   if (!rules.success) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "当前价目表配置不完整，请管理员检查并重新启用" });
   if (rules.data.laborRoles.length === 0) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "当前价目表尚未配置人力角色，请管理员先保存并启用人天单价" });
 
-  const memoryReferences = await gatherDraftMemory({ requirement, limit: 8 });
   const source = sourceFor(requirement);
   const proposalSchema = proposalSchemaForCatalog(rules.data, source);
   const payload = { requirement, catalog: { roles: rules.data.laborRoles.map(({ key, name, description }) => ({ id: key, name, description })) } };
@@ -283,7 +283,14 @@ export async function estimateBuilderWithAi(
     throw new TRPCError({ code: "BAD_REQUEST", message: `请补齐影响报价的信息后重新估算：${questions.join("；")}` });
   }
   let proposal: z.infer<typeof ProposalSchema>;
+  let memoryReferences: BuilderEstimateResult["memoryReferences"] = [];
   try {
+    if (!routedProposal) {
+      // 只有默认模型读取 FDE 历史经验；按当前账号的数据范围检索。
+      const memoryActor = opts.actor ?? (opts.userId ? await loadAccessActor(opts.userId) : null);
+      if (memoryActor) memoryReferences = await gatherDraftMemory({ requirement, limit: 8, actor: memoryActor });
+    }
+    opts.signal?.throwIfAborted();
     // 再校验一次，保证替代 provider 也不能绕开目录/证据与字段白名单。
     proposal = routedProposal ?? proposalSchema.parse(await chatJson([
       { role: "system", content: SYSTEM_PROMPT },
@@ -292,8 +299,8 @@ export async function estimateBuilderWithAi(
         historicalNotes: memoryReferences.length ? memoryReferences : undefined,
       }) },
     // 提示词已限制输出 ≤4000 token；8000 上限留一倍余量，避免模型啰嗦时把等待拖到 2 分钟。
-    ], proposalSchema, { temperature: 0.1, maxTokens: 8000, maxAttempts: 2, signal: opts.signal, operationTimeoutMs: routedProposal === null && opts.operationTimeoutMs !== undefined
-      ? Math.max(1, opts.operationTimeoutMs - (Date.now() - started)) : opts.operationTimeoutMs }));
+    ], proposalSchema, { temperature: 0.1, maxTokens: 8000, maxAttempts: 2, signal: opts.signal, operationTimeoutMs: opts.operationTimeoutMs === undefined
+      ? undefined : Math.max(0, opts.operationTimeoutMs - (Date.now() - started)) }));
   } catch (error) {
     if (!opts.signal?.aborted) auditOpenJiuwenFallbackOutcome(fallbackRequestId, "model_failed");
     throw aiFailure(error);

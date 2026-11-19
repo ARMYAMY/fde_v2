@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { quotes } from "@db/schema";
+import { quotes, users } from "@db/schema";
 import { getDb } from "../queries/connection";
 import { getActiveMembership, getProjectRow } from "../repositories/projectRepository";
 import { contractScope, quoteScope } from "../repositories/accessScope";
@@ -16,6 +16,16 @@ import {
 } from "./quoteAccessPolicy";
 
 /** 报价读权限的 DB 装配层：策略规则在 quoteAccessPolicy，SQL 范围在 accessScope。 */
+
+/** 后台任务只带 userId 时，用它还原访问主体（角色变化立即生效）。 */
+export async function loadAccessActor(userId: number): Promise<AccessActor | null> {
+  const rows = await getDb()
+    .select({ id: users.id, role: users.role })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return rows[0] ?? null;
+}
 
 export async function loadQuoteProjectContext(
   actor: AccessActor,

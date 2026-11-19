@@ -29,8 +29,13 @@ Node 24 下直接可用；切换 Node 大版本后若加载失败，执行 `pnpm
 ## 2. 本地数据库（仅本地）
 
 ```bash
-pnpm exec drizzle-kit push --force     # 按 db/schema.ts 建全量表，产出 ./fde_training.db
+# ⚠️ 只对“全新空库”执行一次；已有库不要执行。
+# drizzle-kit 按 db/schema.ts 对比数据库，会把运行时迁移建的 openjiuwen_* / schema_migrations
+# 等表当成“多余表”删除（--force 会跳过确认），导致 AI 中台配置与审计不可恢复。
+pnpm exec drizzle-kit push --force     # 空库首次建基础表，产出 ./fde_training.db
 ```
+
+- 已有库升级直接启动应用即可：`openjiuwen_*` 等业务表由运行时幂等迁移补齐，不依赖 push。
 
 - 数据库文件是 `./fde_training.db`（已被 `.gitignore` 忽略），**不要**指向生产库。
 - 首次使用需要一个可登录账号：页面 `/#/login` 可自助注册，注册后账号为 `pending`，

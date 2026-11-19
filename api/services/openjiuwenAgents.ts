@@ -158,6 +158,11 @@ function writeWorkflowRows(workspaceId: string, workflows: OpenJiuwenPlatformWor
   const db = getSqliteClient();
   tableReady();
   db.transaction(() => {
+    // 同 Agent：渠道接口失败时保留旧短码，不让整条工作流绑定失效。
+    const previous = db
+      .prepare("SELECT workflow_id, short_code FROM openjiuwen_workflows WHERE workspace_id = ?")
+      .all(workspaceId) as Array<{ workflow_id: string; short_code: string | null }>;
+    const previousShortCodes = new Map(previous.map(row => [row.workflow_id, row.short_code]));
     db.prepare("DELETE FROM openjiuwen_workflows WHERE workspace_id <> ?").run(workspaceId);
     db.prepare("DELETE FROM openjiuwen_workflows WHERE workspace_id = ?").run(workspaceId);
     const insert = db.prepare(
@@ -175,7 +180,7 @@ function writeWorkflowRows(workspaceId: string, workflows: OpenJiuwenPlatformWor
         workflow.status,
         workflow.creator,
         workflow.updateTimeMs,
-        workflow.shortCode,
+        workflow.shortCode ?? previousShortCodes.get(workflow.workflowId) ?? null,
         workflow.channelStatus,
         workflow.channelType,
         syncedAtMs,
@@ -207,6 +212,11 @@ function writeRows(workspaceId: string, agents: OpenJiuwenPlatformAgent[], synce
   const db = getSqliteClient();
   tableReady();
   db.transaction(() => {
+    // 渠道接口失败时新行只有 null 短码：保留旧短码，避免一次同步把可用绑定打哑。
+    const previous = db
+      .prepare("SELECT agent_id, short_code FROM openjiuwen_agents WHERE workspace_id = ?")
+      .all(workspaceId) as Array<{ agent_id: string; short_code: string | null }>;
+    const previousShortCodes = new Map(previous.map(row => [row.agent_id, row.short_code]));
     // 只保留当前工作空间目录；平台已删除的 Agent 同步后自然消失。
     db.prepare("DELETE FROM openjiuwen_agents WHERE workspace_id <> ?").run(workspaceId);
     db.prepare("DELETE FROM openjiuwen_agents WHERE workspace_id = ?").run(workspaceId);
@@ -225,7 +235,7 @@ function writeRows(workspaceId: string, agents: OpenJiuwenPlatformAgent[], synce
         agent.status,
         agent.creator,
         agent.updateTimeMs,
-        agent.shortCode,
+        agent.shortCode ?? previousShortCodes.get(agent.agentId) ?? null,
         agent.channelStatus,
         agent.channelType,
         syncedAtMs,
@@ -278,12 +288,15 @@ export async function listOpenJiuwenAgents(
 
   try {
     const agents = await listOpenJiuwenPlatformAgents(config, { fetchImpl: options.fetchImpl });
+    // 网关 200 但响应结构不认识时会被解析成空数组：此时不能清空已有目录。
+    if (!agents.length && rows.length > 0) throw new Error("目录同步返回空列表，已保留上次缓存");
     const syncedAtMs = Date.now();
     writeRows(config.workspaceId, agents, syncedAtMs);
     rows = readRows(config.workspaceId);
     // 工作流目录单独取：失败不影响 Agent 目录（保留上次缓存）。
     try {
       const workflows = await listOpenJiuwenPlatformWorkflows(config, { fetchImpl: options.fetchImpl });
+      if (!workflows.length && workflowRows.length > 0) throw new Error("工作流目录同步返回空列表，已保留上次缓存");
       writeWorkflowRows(config.workspaceId, workflows, syncedAtMs);
       workflowRows = readWorkflowRows(config.workspaceId);
     } catch (workflowError) {

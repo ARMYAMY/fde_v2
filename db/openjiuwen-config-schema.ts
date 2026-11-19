@@ -51,39 +51,57 @@ export function migrateOpenJiuwenRoutes(db: Database.Database): void {
   })();
 }
 
+function ensureSchemaMigrations(db: Database.Database): void {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL DEFAULT (unixepoch()))"
+  );
+}
+
+/** 表已存在时补齐后续版本新增的列；旧库升级与“先建表后加列”都能自愈。 */
+function ensureConfigColumns(db: Database.Database): void {
+  const columns = db.pragma("table_info(openjiuwen_configs)") as Array<{ name: string }>;
+  const names = columns.map(column => column.name);
+  const ensure = (name: string, ddl: string) => {
+    if (!names.includes(name)) db.exec(`ALTER TABLE openjiuwen_configs ADD COLUMN ${ddl}`);
+  };
+  ensure("contract_shortcode", "contract_shortcode TEXT");
+  ensure("routes_json", "routes_json TEXT");
+  ensure("checks_json", "checks_json TEXT");
+  ensure("checked_at", "checked_at INTEGER");
+  ensure("updated_by", "updated_by INTEGER");
+  ensure("version", "version INTEGER NOT NULL DEFAULT 1");
+  db.exec("CREATE INDEX IF NOT EXISTS oj_config_version_idx ON openjiuwen_configs(version)");
+}
+
 export function migrateOpenJiuwenConfig(db: Database.Database): void {
-  if (db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(MIGRATION_ID)) return;
-  db.transaction(() => {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS openjiuwen_configs (
-        id INTEGER PRIMARY KEY CHECK(id=1),
-        enabled INTEGER NOT NULL CHECK(enabled IN (0,1)) DEFAULT 0,
-        encrypted_key TEXT,
-        nonce TEXT,
-        auth_tag TEXT,
-        auth_base TEXT,
-        realm TEXT,
-        client_id TEXT,
-        gateway TEXT,
-        workspace_id TEXT,
-        agent_shortcode TEXT,
-        contract_shortcode TEXT,
-        checks_json TEXT,
-        checked_at INTEGER,
-        updated_by INTEGER,
-        updated_at INTEGER NOT NULL,
-        version INTEGER NOT NULL DEFAULT 1
-      );
-      INSERT OR IGNORE INTO schema_migrations(id) VALUES ('${MIGRATION_ID}');
-    `);
-    // 逐列补齐（若表先于本迁移被建过）
-    const columns = db.pragma("table_info(openjiuwen_configs)") as Array<{ name: string }>;
-    const names = columns.map(column => column.name);
-    const ensure = (name: string, ddl: string) => { if (!names.includes(name)) db.exec(`ALTER TABLE openjiuwen_configs ADD COLUMN ${ddl}`); };
-    ensure("contract_shortcode", "contract_shortcode TEXT");
-    ensure("checks_json", "checks_json TEXT");
-    ensure("checked_at", "checked_at INTEGER");
-    ensure("updated_by", "updated_by INTEGER");
-    ensure("version", "version INTEGER NOT NULL DEFAULT 1");
-  })();
+  ensureSchemaMigrations(db);
+  if (!db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(MIGRATION_ID)) {
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS openjiuwen_configs (
+          id INTEGER PRIMARY KEY CHECK(id=1),
+          enabled INTEGER NOT NULL CHECK(enabled IN (0,1)) DEFAULT 0,
+          encrypted_key TEXT,
+          nonce TEXT,
+          auth_tag TEXT,
+          auth_base TEXT,
+          realm TEXT,
+          client_id TEXT,
+          gateway TEXT,
+          workspace_id TEXT,
+          agent_shortcode TEXT,
+          contract_shortcode TEXT,
+          routes_json TEXT,
+          checks_json TEXT,
+          checked_at INTEGER,
+          updated_by INTEGER,
+          updated_at INTEGER NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT OR IGNORE INTO schema_migrations(id) VALUES ('${MIGRATION_ID}');
+      `);
+    })();
+  }
+  // 不能只在首次建表时补列：旧库已记账但缺 routes_json 时，配置读取会直接 no such column。
+  ensureConfigColumns(db);
 }

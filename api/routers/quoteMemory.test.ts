@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
 import { migrateQuoteMemory } from "@db/quote-memory-schema";
+import { gatherDraftMemory } from "../services/quoteMemoryService";
 
 vi.mock("../queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../queries/connection")>();
@@ -90,6 +92,25 @@ describe("quote memory sharing", () => {
     const after = await api.quoteMemory.search({ quoteId: quote.id });
     expect(after).toHaveLength(2);
     expect(after.some(item => item.creatorName === "shared-sales")).toBe(true);
+  });
+
+  it("does not recall memories of a restricted-project quote for non-members", async () => {
+    const { api, quote, owner } = await createQuote("scope-owner", "受限记忆报价", "受限客户");
+    await api.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "受限项目的成交经验" });
+    const outsider = createUser("user", "memory-outsider");
+    const actor = { id: outsider.id, role: outsider.role };
+
+    // 未挂项目：视同 internal，可读。
+    expect((await gatherDraftMemory({ customerName: "受限客户", actor })).map(item => item.quoteId)).toContain(quote.id);
+
+    const group = db.insert(schema.customerGroups).values({ name: "受限客户组", normalizedName: "受限客户组" }).returning().get();
+    const project = db.insert(schema.projects).values({
+      code: "P-MEMORY-SCOPE", customerGroupId: group.id, name: "受限记忆项目", accessLevel: "restricted", ownerUserId: owner.id,
+    }).returning().get();
+    db.update(schema.quotes).set({ projectId: project.id }).where(eq(schema.quotes.id, quote.id)).run();
+
+    // 客户名命中也不能绕过硬权限：受限项目记忆对非成员必须为空。
+    expect((await gatherDraftMemory({ customerName: "受限客户", actor })).map(item => item.quoteId)).not.toContain(quote.id);
   });
 });
 
