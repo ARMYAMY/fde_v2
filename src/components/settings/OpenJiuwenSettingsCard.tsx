@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
 import { checkIconSvg } from "@/components/icons/simpleIcons";
+import { iconGlyph } from "./glyph";
 import {
   settingsDangerButton as buttonDanger,
   settingsInputClass as inputClass,
@@ -43,13 +44,6 @@ function ChecksStrip({ checks }: { checks: OpenJiuwenChecks }) {
   );
 }
 
-/** 把 game-icons 预设/自绘 SVG 包成 SectionTitle 可用的图标组件（红白灰，currentColor）。 */
-function iconGlyph(svg: string) {
-  return function Glyph({ className }: { className?: string }) {
-    return <GameIcon svg={svg} size={16} className={className} />;
-  };
-}
-
 /**
  * 一行 Agent 目录：名称/状态/渠道短码来自平台；只读展示，绑定统一在「业务入口 × 智能体」表中完成。
  */
@@ -58,7 +52,7 @@ function AgentRow({ agent }: { agent: OpenJiuwenAgent }) {
   const tone: SettingsBadgeTone = published ? "ok" : agent.status ? "warning" : "neutral";
   const statusText = published ? "已发布" : agent.status ? `状态：${agent.status}` : "状态未知";
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+    <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-2">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm font-semibold text-zinc-900">{agent.name}</p>
@@ -70,7 +64,7 @@ function AgentRow({ agent }: { agent: OpenJiuwenAgent }) {
             <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10px] font-medium text-zinc-600">合同审查</span>
           )}
         </div>
-        {agent.description && <p className="mt-1 line-clamp-2 text-xs leading-5 text-zinc-500">{agent.description}</p>}
+        {agent.description && <p className="mt-0.5 line-clamp-1 text-[11px] leading-5 text-zinc-500">{agent.description}</p>}
         <p className="mt-1 text-[11px] leading-4 text-zinc-400">
           {agent.shortCode
             ? <>渠道 <span className="font-mono text-zinc-600">{agent.shortCode}</span>{agent.channelStatus ? ` · ${agent.channelStatus}` : ""}</>
@@ -353,7 +347,13 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
 
       {/* 接入参数：openJiuwen 平台侧一次性信息 */}
       <section aria-label="接入参数" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
-        <SectionTitle icon={iconGlyph(presetIconSvg.connection)} title="接入参数" note="对接 openJiuwen 平台的信息，全部保存在本系统数据库；改这里会同时影响下面所有智能体入口" />
+        <SectionTitle icon={iconGlyph(presetIconSvg.connection)} title="接入参数" note="平台连接信息；改这里会同时影响下面所有智能体入口" />
+        <details className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50/40 px-4 py-3">
+          <summary className="cursor-pointer select-none text-xs leading-5 text-zinc-600">
+            当前：<span className="text-zinc-800">{data?.authBase || "未配置"}</span>
+            <span className="text-zinc-400"> · {data?.realm || "—"} · Secret {data?.hasSecret ? "已保存" : "未保存"}</span>
+            <span className="ml-1 text-zinc-400">（点击展开修改）</span>
+          </summary>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void handleCopyConfig()} disabled={busy} className={buttonOutline}>
             <Copy className="size-3.5" aria-hidden />复制配置
@@ -424,6 +424,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
             </div>
           </div>
         </details>
+        </details>
       </section>
 
       {/* 智能体目录与路由：名称/状态/渠道短码来自 Agent 中台；后续新增 Agent 点同步即出现 */}
@@ -454,6 +455,10 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
           </p>
         )}
 
+        <details className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50/40 px-4 py-3">
+          <summary className="cursor-pointer select-none text-xs leading-5 text-zinc-600">
+            目录：{agents.length} 个智能体 · {workflows.length} 个工作流（点开查看，只读）
+          </summary>
         {agentsLoading && agents.length === 0 ? (
           <div role="status" className="mt-4 flex items-center gap-2 text-xs text-zinc-500">
             <Loader2 className="size-4 animate-spin" aria-hidden />正在从 Agent 中台读取智能体…
@@ -475,7 +480,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
             <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-400">工作流</p>
             <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200">
               {workflows.map(workflow => (
-                <div key={workflow.workflowId} className="px-4 py-3">
+                <div key={workflow.workflowId} className="px-4 py-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-semibold text-zinc-900">{workflow.name}</p>
                     <SettingsStatusBadge
@@ -483,7 +488,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                       text={workflow.status === "1" ? "已启用" : workflow.status ? `状态：${workflow.status}` : "状态未知"}
                     />
                   </div>
-                  {workflow.description && <p className="mt-1 line-clamp-2 text-xs leading-5 text-zinc-500">{workflow.description}</p>}
+                  {workflow.description && <p className="mt-0.5 line-clamp-1 text-[11px] leading-5 text-zinc-500">{workflow.description}</p>}
                   <p className="mt-1 text-[11px] leading-4 text-zinc-400">
                     {workflow.shortCode
                       ? <>渠道 <span className="font-mono text-zinc-600">{workflow.shortCode}</span>{workflow.channelStatus ? ` · ${workflow.channelStatus}` : ""}</>
@@ -503,6 +508,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
         <p className="mt-3 text-[11px] leading-4 text-zinc-400">
           绑定统一在下方「业务入口 × 智能体」表中完成，目录这里只读。
         </p>
+        </details>
       </section>
 
       {/* 业务入口 × 智能体：规范 docs/ai-middle-agent-integration-spec.md */}
@@ -518,15 +524,16 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
           </p>
         )}
         {routesQuery.data ? (
-          <div className="mt-4 space-y-2">
+          <>
+          <div className="mt-4 divide-y divide-zinc-100 rounded-xl border border-zinc-200">
             {/* 默认智能体：全局兜底（原独立下拉并入本表） */}
-            <div className="flex flex-col gap-2 rounded-xl border border-red-100 bg-red-50/30 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-800">默认智能体（全局兜底）</p>
-                <p className="text-[11px] leading-4 text-zinc-500">未单独绑定的业务入口都走它</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium ring-1", routesQuery.data.defaultAgentId ? "bg-zinc-100 text-zinc-700 ring-zinc-200" : "bg-zinc-50 text-zinc-500 ring-zinc-200")}>
+            <div className="flex items-center justify-between gap-3 bg-red-50/30 px-3 py-2">
+              <p className="min-w-0 text-xs font-medium text-zinc-800">
+                默认智能体
+                <span className="ml-2 text-[10px] font-normal text-zinc-400">全局兜底</span>
+              </p>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1", routesQuery.data.defaultAgentId ? "bg-zinc-100 text-zinc-700 ring-zinc-200" : "bg-zinc-50 text-zinc-500 ring-zinc-200")}>
                   {routesQuery.data.defaultAgentId ? "已发布" : "未选择"}
                 </span>
                 <select
@@ -554,11 +561,11 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
               const missing = route.targets.some(target => target.missing);
               const unpublished = route.targets.some(target => !target.missing && !target.published);
               const status = followedDefault
-                ? `跟随默认${routesQuery.data.defaultAgentName ? `（${routesQuery.data.defaultAgentName}）` : ""}`
+                ? "跟随默认"
                 : missing
-                  ? "目录中不存在"
+                  ? "目录缺失"
                   : unpublished
-                    ? "渠道缺失"
+                    ? "缺渠道"
                     : "已发布";
               // 红白灰体系：正常=中性灰，缺失/异常=品牌红，不再用绿/橙。
               const statusClass = followedDefault
@@ -567,13 +574,13 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                   ? "bg-red-50 text-red-700 ring-red-100"
                   : "bg-zinc-100 text-zinc-700 ring-zinc-200";
               return (
-                <div key={route.moduleKey} className="flex flex-col gap-2 rounded-xl border border-zinc-200 bg-zinc-50/40 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-zinc-800">{route.label}</p>
-                    <p className="text-[11px] leading-4 text-zinc-500">{route.description}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium ring-1", statusClass)}>{status}</span>
+                <div key={route.moduleKey} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <p className="min-w-0 text-xs font-medium text-zinc-800">
+                    {route.label}
+                    <span className="ml-2 hidden text-[10px] font-normal text-zinc-400 sm:inline">{route.description}</span>
+                  </p>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1", statusClass)}>{status}</span>
                     <select
                       value={current}
                       onChange={event => {
@@ -591,7 +598,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                       }}
                       disabled={busy || bindRoute.isPending || !routesQuery.data.ok}
                       aria-label={`${route.label} 使用智能体`}
-                      className="h-8 min-w-[180px] rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+                      className="h-8 min-w-[170px] rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
                     >
                       <option value="">跟随默认智能体</option>
                       <optgroup label="智能体">
@@ -611,8 +618,11 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                 </div>
               );
             })}
-            <p className="pt-1 text-[11px] leading-4 text-zinc-500">工作流需在平台发布网页渠道后才会出现在下拉的「工作流」分组里，用法与智能体相同，不新增区块。</p>
           </div>
+          <p className="mt-2 text-[11px] leading-4 text-zinc-500">
+            一句话规则：没单独选 = 跟随默认；只有已发布网页渠道的智能体 / 工作流才能选。工作流在平台发布渠道后会出现在「工作流」分组。
+          </p>
+          </>
         ) : (
           <p className="mt-3 text-xs text-zinc-500">正在读取业务路由…</p>
         )}

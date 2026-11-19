@@ -1,8 +1,11 @@
 import { useState } from "react";
-import { Cloud, Loader2, RefreshCw, ShieldCheck, Sparkles, KeyRound } from "lucide-react";
+import { Cloud, Loader2, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import type { AiChecks } from "@contracts/aiService";
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
+import { presetIconSvg } from "@/components/icons/presetIcons";
+import { checkIconSvg } from "@/components/icons/simpleIcons";
+import { iconGlyph } from "./glyph";
 import {
   AiChecksStrip,
   settingsDangerButton,
@@ -168,8 +171,13 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
 
       {/* 接入参数：团队共用一份，成员无感 */}
       <section aria-label="商汤接入参数" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
-        <SettingsSectionTitle icon={KeyRound} title="接入参数" note="服务地址、Key 与文本模型保存在本系统数据库；留空沿用当前值，填写即覆盖" />
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <SettingsSectionTitle icon={iconGlyph(presetIconSvg.settings)} title="接入参数" note="服务地址、Key 与文本模型保存在本系统数据库；留空沿用当前值" />
+        <details className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50/40 px-4 py-3">
+          <summary className="cursor-pointer select-none text-xs leading-5 text-zinc-600">
+            当前：<span className="text-zinc-800">{effectiveBaseUrl || "未配置"}</span>
+            <span className="text-zinc-400"> · {effectiveModel || "默认模型"} · Key {hasKey ? "已保存" : "未设置"}（点击展开修改）</span>
+          </summary>
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor="st-base-url" className="block text-sm font-medium text-zinc-700">服务地址（Base URL）</label>
             <input id="st-base-url" type="text" value={baseUrl} onChange={e => { setBaseUrl(e.target.value); setModels([]); setMessage(""); }}
@@ -205,11 +213,12 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
             <p className="text-[11px] leading-4 text-zinc-500">留空沿用当前模型{effectiveModel ? `（${effectiveModel}）` : ""}；拉取失败可直接输入模型名。</p>
           </div>
         </div>
+        </details>
       </section>
 
       {/* 连通性检测：按当前填写值真实调用，只验证不落库 */}
       <section aria-label="商汤连通性检测" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
-        <SettingsSectionTitle icon={ShieldCheck} title="连通性检测" note="按上方当前填写值真实调用文本与录音接口；只验证，不保存" />
+        <SettingsSectionTitle icon={iconGlyph(checkIconSvg)} title="连通性检测" note="按上方当前填写值真实调用文本与录音接口；只验证，不保存" />
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <button type="button" onClick={handleTest} disabled={busy || !data} className={settingsOutlineButton}>
             {test.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
