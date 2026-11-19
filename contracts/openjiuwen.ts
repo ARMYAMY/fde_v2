@@ -70,8 +70,8 @@ export const OpenJiuwenTestInputSchema = z.object({
   authBase: z.string().min(1, "认证地址未填写"),
   realm: z.string().min(1, "Realm 未填写"),
   clientId: z.string().min(1, "Client ID 未填写"),
-  /** 测试连接时必须提供明文（不落库）。 */
-  clientSecret: z.string().min(1, "Client Secret 未填写"),
+  /** 明文只用于本次测试（不落库）；留空=沿用已保存密文或 env，仅首次配置必须提供。 */
+  clientSecret: z.string().optional(),
   gateway: z.string().min(1, "网关地址未填写"),
   workspaceId: z.string().min(1, "工作空间 ID 未填写"),
   agentShortCode: z.string().min(1, "智能体渠道未填写"),

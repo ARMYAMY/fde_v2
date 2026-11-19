@@ -200,7 +200,8 @@ export async function testOpenJiuwenConfig(input: {
   authBase: string;
   realm: string;
   clientId: string;
-  clientSecret: string;
+  /** 留空=沿用已保存密文或 env（与保存路径一致），仅首次配置必须显式提供。 */
+  clientSecret?: string;
   gateway: string;
   workspaceId: string;
   agentShortCode: string;
@@ -213,14 +214,16 @@ export async function testOpenJiuwenConfig(input: {
   for (const [label, value] of required) {
     if (!value.trim()) throw new OpenJiuwenConfigError(`${label} 未填写`);
   }
+  const record = row();
+  const savedSecret = record?.encryptedKey ? decrypt(record) : (process.env.OPENJIUWEN_CLIENT_SECRET ?? "").trim();
   const candidate: OpenJiuwenConfig = {
     authBase: input.authBase.trim(), realm: input.realm.trim(), clientId: input.clientId.trim(),
-    clientSecret: input.clientSecret.trim(), gateway: input.gateway.trim(),
+    clientSecret: (input.clientSecret ?? "").trim() || savedSecret.trim(), gateway: input.gateway.trim(),
     shortCode: input.agentShortCode.trim(), workspaceId: input.workspaceId.trim(),
   };
   if (!/^https?:\/\//.test(candidate.authBase) || !/^https?:\/\//.test(candidate.gateway))
     throw new OpenJiuwenConfigError("认证地址与网关地址必须以 http(s):// 开头");
-  if (!candidate.clientSecret) throw new OpenJiuwenConfigError("Client Secret 未填写（首次测试必须提供）");
+  if (!candidate.clientSecret) throw new OpenJiuwenConfigError("Client Secret 未填写：首次配置请在页面填写，或先在 .env 提供 OPENJIUWEN_CLIENT_SECRET");
 
   let token: string;
   const tokenStarted = Date.now();

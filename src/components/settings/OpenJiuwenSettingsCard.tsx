@@ -119,7 +119,20 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const [messageTone, setMessageTone] = useState<"ok" | "error">("ok");
 
   const notify = (tone: "ok" | "error", text: string) => { setMessageTone(tone); setMessage(text); };
-  const onError = (error: { message: string }) => notify("error", error.message);
+  const onError = (error: { message: string }) => {
+    // 输入校验错误是 Zod 的 JSON 数组，直接展示不可读；提取每条 message 后合并。
+    let text = error.message;
+    try {
+      const issues = JSON.parse(error.message);
+      if (Array.isArray(issues)) {
+        const messages = issues.map(item => (item as { message?: string }).message).filter(Boolean) as string[];
+        if (messages.length) text = messages.join("；");
+      }
+    } catch {
+      /* 非 JSON 错误保持原文 */
+    }
+    notify("error", text);
+  };
 
   const test = trpc.aiSettings.openjiuwenTest.useMutation({
     onError,
