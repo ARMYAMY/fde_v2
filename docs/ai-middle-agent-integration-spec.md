@@ -50,7 +50,12 @@ GET {gateway}/v1/0/agent-manager/agents?workspace_id={workspaceId}
 GET {gateway}/v1/0/agent-manager/agents/{agentId}/channels?workspace_id={workspaceId}
 ```
 - 返回名称、发布状态、渠道状态/短码；缓存 10 分钟，失败回退上次成功目录并标注 stale。
-- **工作流目录接口：待验证。** 若平台不提供，工作流 target 暂不可绑定，规范中的 `kind` 字段保留，后续只补同步源。
+- 工作流目录（已核实，2026-11-19）：
+```
+GET {gateway}/v1/0/agent-manager/workflows?workspace_id={workspaceId}
+GET {gateway}/v1/0/agent-manager/workflows/{workflowId}/channels?workspace_id={workspaceId}
+```
+- 与 Agent 同构：同样需要发布**网页渠道**（WEB_PAGE）后才可绑定；status 为数字（1=启用），缓存同样转字符串。
 
 ### 3.3 调用
 ```
@@ -150,7 +155,7 @@ resolveTargets(moduleKey):
 新增（Phase 1）：
 - `aiSettings.agentRoutes`（query）：返回 `[{ moduleKey, label, description, kinds, targets(含解析出的名称/状态), effective: "route"|"default" }]`
 - `aiSettings.agentRouteBind`（mutation）：入参 `{ moduleKey, targets: AgentTarget[], expectedVersion }`
-  - 校验：moduleKey ∈ 注册表；targets[].kind ∈ 注册表 kinds；targets[].id ∈ 目录（工作流待目录支持）
+  - 校验：moduleKey ∈ 注册表；targets[].kind ∈ 注册表 kinds；targets[].id ∈ 目录且该目标已发布网页渠道
   - 返回最新 `agentRoutes`；乐观锁冲突返回 409 提示刷新
 - 展示名解析：`name` 一律从目录按 id 查询后返回，**不得回传或存储名称**。
 
@@ -184,7 +189,7 @@ resolveTargets(moduleKey):
 - 智能体在平台改名：**不动本地数据**；同步目录后界面自动显示新名称。
 - 智能体被删除：路由行显示「目录中不存在」，提示重选；不静默回退到错误目标。
 - 业务模块改名：只改注册表 `label`；`moduleKey` 不动。
-- 新增工作流：验证平台目录接口后开启 `kind: "workflow"` 绑定；数据模型无需变更。
+- 新增工作流：平台创建并发布网页渠道后，同步即进入目录；在支持 `workflow` 的模块行中选择即可，数据模型无需变更。
 
 ---
 

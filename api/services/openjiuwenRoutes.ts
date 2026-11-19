@@ -9,7 +9,7 @@ import { AGENT_MODULES, isModuleKey } from "@contracts/agentModules";
 import { getSqliteClient } from "../queries/connection";
 import { migrateOpenJiuwenRoutes } from "../../db/openjiuwen-config-schema";
 import { OpenJiuwenConfigError, resolveOpenJiuwenConfig } from "./openjiuwenConfig";
-import { readCachedAgentRows, type AgentRow } from "./openjiuwenAgents";
+import { readCachedAgentRows, readCachedWorkflowRows, type AgentRow, type WorkflowRow } from "./openjiuwenAgents";
 
 type StoredRoutes = Record<string, { targets?: AgentTarget[] }>;
 
@@ -57,11 +57,19 @@ function parseRoutes(raw: string | null): StoredRoutes {
 
 function resolveTargetRow(
   target: AgentTarget,
-  agents: AgentRow[]
+  agents: AgentRow[],
+  workflows: WorkflowRow[]
 ): AgentRouteRow["targets"][number] {
-  if (target.kind !== "agent") {
-    // 工作流目录尚未接入（规范中标注待验证）：先显示为缺失，避免误导为可用。
-    return { kind: "workflow", id: target.id, name: null, published: false, missing: true };
+  if (target.kind === "workflow") {
+    const workflow = workflows.find(row => row.workflow_id === target.id);
+    if (!workflow) return { kind: "workflow", id: target.id, name: null, published: false, missing: true };
+    return {
+      kind: "workflow",
+      id: target.id,
+      name: workflow.name,
+      published: !!workflow.short_code,
+      missing: false,
+    };
   }
   const agent = agents.find(row => row.agent_id === target.id);
   if (!agent) return { kind: "agent", id: target.id, name: null, published: false, missing: true };
@@ -85,6 +93,7 @@ export function listOpenJiuwenRoutes(): AgentRoutesResult {
     config = null;
   }
   const agents = readCachedAgentRows();
+  const workflows = readCachedWorkflowRows();
   const defaultAgent = agents.find(row => row.short_code === config?.shortCode) ?? null;
 
   const rows: AgentRouteRow[] = (Object.keys(AGENT_MODULES) as Array<keyof typeof AGENT_MODULES>).map(moduleKey => {
@@ -95,7 +104,7 @@ export function listOpenJiuwenRoutes(): AgentRoutesResult {
       label: module.label,
       description: module.description,
       kinds: [...module.kinds],
-      targets: stored.map(target => resolveTargetRow(target, agents)),
+      targets: stored.map(target => resolveTargetRow(target, agents, workflows)),
       effective: stored.length > 0 ? "route" : "default",
     };
   });
@@ -128,7 +137,12 @@ export function bindOpenJiuwenRoute(
   for (const target of targets) {
     if (!allowedKinds.includes(target.kind))
       throw new OpenJiuwenConfigError(`「${module.label}」不支持绑定${target.kind === "workflow" ? "工作流" : "智能体"}。`);
-    if (target.kind === "workflow") throw new OpenJiuwenConfigError("工作流目录尚未接入，暂不能绑定工作流。");
+    if (target.kind === "workflow") {
+      const workflow = readCachedWorkflowRows().find(row => row.workflow_id === target.id);
+      if (!workflow) throw new OpenJiuwenConfigError("只允许绑定已同步的工作流，请先点「同步 Agent 目录」。");
+      if (!workflow.short_code) throw new OpenJiuwenConfigError(`「${workflow.name}」还没有已发布的网页渠道。`);
+      continue;
+    }
     const agent = readCachedAgentRows().find(row => row.agent_id === target.id);
     if (!agent) throw new OpenJiuwenConfigError("只允许绑定已同步的 Agent，请先点「同步 Agent 目录」。");
     if (!agent.short_code) throw new OpenJiuwenConfigError(`「${agent.name}」还没有已发布的网页渠道。`);
@@ -162,13 +176,21 @@ export function resolveOpenJiuwenTargets(moduleKey: keyof typeof AGENT_MODULES):
   name: string | null;
   shortCode: string;
 }> {
+  type ResolvedTarget = { kind: AgentTarget["kind"]; id: string; name: string | null; shortCode: string };
   const routes = parseRoutes(readState().routesJson);
   const agents = readCachedAgentRows();
-  const resolved = (routes[moduleKey]?.targets ?? []).flatMap(target => {
-    if (target.kind !== "agent") return [];
+  const workflows = readCachedWorkflowRows();
+  const resolved: ResolvedTarget[] = [];
+  for (const target of routes[moduleKey]?.targets ?? []) {
+    if (target.kind === "workflow") {
+      const workflow = workflows.find(row => row.workflow_id === target.id);
+      if (workflow?.short_code)
+        resolved.push({ kind: "workflow", id: workflow.workflow_id, name: workflow.name, shortCode: workflow.short_code });
+      continue;
+    }
     const agent = agents.find(row => row.agent_id === target.id);
-    return agent?.short_code ? [{ kind: "agent" as const, id: agent.agent_id, name: agent.name, shortCode: agent.short_code }] : [];
-  });
+    if (agent?.short_code) resolved.push({ kind: "agent", id: agent.agent_id, name: agent.name, shortCode: agent.short_code });
+  }
   if (resolved.length > 0) return resolved;
   let config: ReturnType<typeof resolveOpenJiuwenConfig> = null;
   try {

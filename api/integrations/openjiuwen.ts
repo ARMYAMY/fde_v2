@@ -580,3 +580,103 @@ export async function listOpenJiuwenPlatformAgents(
     return published(a) - published(b) || a.name.localeCompare(b.name, "zh-CN");
   });
 }
+
+export type OpenJiuwenPlatformWorkflow = {
+  workflowId: string;
+  name: string;
+  description: string;
+  status: string | null;
+  creator: string | null;
+  updateTimeMs: number | null;
+  shortCode: string | null;
+  channelStatus: string | null;
+  channelType: string | null;
+};
+
+/** 工作流目录：接口与 Agent 同构（/v1/0/agent-manager/workflows），渠道同样按 WEB_PAGE 优先。 */
+export async function listOpenJiuwenPlatformWorkflows(
+  config: OpenJiuwenConfig,
+  opts: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {}
+): Promise<OpenJiuwenPlatformWorkflow[]> {
+  const required: Array<[string, string]> = [
+    ["认证地址", config.authBase],
+    ["Realm", config.realm],
+    ["Client ID", config.clientId],
+    ["Client Secret", config.clientSecret],
+    ["网关地址", config.gateway],
+    ["工作空间 ID", config.workspaceId],
+  ];
+  for (const [label, value] of required) {
+    if (!value) throw new OpenJiuwenError(`openJiuwen ${label} 未配置`, "config");
+  }
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const token = await fetchOpenJiuwenToken(config, opts.signal, fetchImpl);
+  const workspace = encodeURIComponent(config.workspaceId);
+  const payload = await getPlatformJson(
+    `${config.gateway}/v1/0/agent-manager/workflows?workspace_id=${workspace}`,
+    token,
+    fetchImpl,
+    opts.signal
+  );
+  const record = payload as Record<string, unknown> | unknown[] | null;
+  const rows = Array.isArray(record)
+    ? record
+    : Array.isArray((record as Record<string, unknown> | null)?.workflow_list)
+      ? ((record as Record<string, unknown>).workflow_list as unknown[])
+      : Array.isArray((record as Record<string, unknown> | null)?.workflowList)
+        ? ((record as Record<string, unknown>).workflowList as unknown[])
+        : [];
+
+  const workflows: OpenJiuwenPlatformWorkflow[] = rows.flatMap(row => {
+    if (!row || typeof row !== "object") return [];
+    const item = row as Record<string, unknown>;
+    const workflowId = textOf(item.workflow_id) || textOf(item.workflowId) || textOf(item.id);
+    const name = textOf(item.name);
+    if (!workflowId || !name) return [];
+    return [{
+      workflowId,
+      name,
+      description: textOf(item.description),
+      // 工作流 status 是数字（1=启用），Agent 是字符串；统一转字符串缓存。
+      status: textOf(item.status) || (typeof item.status === "number" ? String(item.status) : "") || null,
+      creator: textOf(item.creator) || null,
+      updateTimeMs: numberOrNull(item.updated_on) ?? numberOrNull(item.update_time),
+      shortCode: null,
+      channelStatus: null,
+      channelType: null,
+    }];
+  });
+
+  const withChannels = await Promise.all(workflows.map(async workflow => {
+    try {
+      const channelPayload = await getPlatformJson(
+        `${config.gateway}/v1/0/agent-manager/workflows/${encodeURIComponent(workflow.workflowId)}/channels?workspace_id=${workspace}`,
+        token,
+        fetchImpl,
+        opts.signal
+      );
+      const channelRecord = channelPayload as Record<string, unknown> | null;
+      const channels = Array.isArray(channelRecord?.channel_list)
+        ? (channelRecord.channel_list as Array<Record<string, unknown>>)
+        : Array.isArray(channelRecord?.channelList)
+          ? (channelRecord.channelList as Array<Record<string, unknown>>)
+          : [];
+      const isReleased = (channel: Record<string, unknown>) => textOf(channel.status).toLowerCase() === "released";
+      const isWeb = (channel: Record<string, unknown>) => textOf(channel.channel_type).toUpperCase() === "WEB_PAGE";
+      const preferred = channels.find(channel => isWeb(channel) && isReleased(channel))
+        ?? channels.find(isReleased)
+        ?? channels[0];
+      if (!preferred) return workflow;
+      return {
+        ...workflow,
+        shortCode: textOf(preferred.short_code) || textOf(preferred.shortCode) || null,
+        channelStatus: textOf(preferred.status) || null,
+        channelType: textOf(preferred.channel_type) || null,
+      };
+    } catch {
+      return workflow;
+    }
+  }));
+
+  return withChannels.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+}

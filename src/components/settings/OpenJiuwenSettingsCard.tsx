@@ -186,6 +186,8 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const agentData = agentsQuery.data;
   const agents = agentData?.agents ?? [];
   const channelAgents = agents.filter(agent => !!agent.shortCode);
+  const workflows = agentData?.workflows ?? [];
+  const channelWorkflows = workflows.filter(workflow => !!workflow.shortCode);
   const agentError = agentsQuery.error?.message ?? agentData?.error ?? "";
   const agentsLoading = agentsQuery.isLoading || syncAgents.isPending;
   const canBind = state === "enabled" && effectiveVersion > 0 && !bindAgent.isPending;
@@ -365,8 +367,34 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
           </div>
         )}
 
+        {workflows.length > 0 && (
+          <div className="mt-3">
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-400">工作流</p>
+            <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200">
+              {workflows.map(workflow => (
+                <div key={workflow.workflowId} className="px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-zinc-900">{workflow.name}</p>
+                    <SettingsStatusBadge
+                      tone={workflow.status === "1" ? "ok" : workflow.status ? "warning" : "neutral"}
+                      text={workflow.status === "1" ? "已启用" : workflow.status ? `状态：${workflow.status}` : "状态未知"}
+                    />
+                  </div>
+                  {workflow.description && <p className="mt-1 line-clamp-2 text-xs leading-5 text-zinc-500">{workflow.description}</p>}
+                  <p className="mt-1 text-[11px] leading-4 text-zinc-400">
+                    {workflow.shortCode
+                      ? <>渠道 <span className="font-mono text-zinc-600">{workflow.shortCode}</span>{workflow.channelStatus ? ` · ${workflow.channelStatus}` : ""}</>
+                      : "未发布网页渠道，暂时不能绑定"}
+                    {workflow.creator ? ` · 创建人 ${workflow.creator}` : ""}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {!canBind && agents.length > 0 && (
-          <p className="mt-2 text-[11px] leading-4 text-zinc-400">保存接入参数并启用后，可直接在列表中把 Agent 设为报价默认或合同审查。</p>
+          <p className="mt-2 text-[11px] leading-4 text-zinc-400">保存接入参数并启用后，可直接在表中把 Agent 设为默认或业务入口。</p>
         )}
 
         <p className="mt-3 text-[11px] leading-4 text-zinc-400">
@@ -417,7 +445,8 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
               </div>
             </div>
             {routesQuery.data.routes.map(route => {
-              const current = route.targets[0]?.id ?? "";
+              const first = route.targets[0];
+              const current = first ? (first.kind === "workflow" ? `wf:${first.id}` : first.id) : "";
               const followedDefault = route.targets.length === 0;
               const missing = route.targets.some(target => target.missing);
               const unpublished = route.targets.some(target => !target.missing && !target.published);
@@ -447,9 +476,14 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                       value={current}
                       onChange={event => {
                         if (!routesQuery.data) return;
+                        const value = event.target.value;
                         bindRoute.mutate({
                           moduleKey: route.moduleKey,
-                          targets: event.target.value ? [{ kind: "agent", id: event.target.value }] : [],
+                          targets: value
+                            ? [value.startsWith("wf:")
+                              ? { kind: "workflow", id: value.slice(3) }
+                              : { kind: "agent", id: value }]
+                            : [],
                           expectedVersion: routesQuery.data.version,
                         });
                       }}
@@ -463,12 +497,19 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                           <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
                         ))}
                       </optgroup>
+                      {route.kinds.includes("workflow") && (
+                        <optgroup label="工作流">
+                          {channelWorkflows.map(workflow => (
+                            <option key={workflow.workflowId} value={`wf:${workflow.workflowId}`}>{workflow.name}</option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   </div>
                 </div>
               );
             })}
-            <p className="pt-1 text-[11px] leading-4 text-zinc-500">工作流目录接入后，「工作流」会作为下拉里的另一个分组出现，用法相同，不新增区块。</p>
+            <p className="pt-1 text-[11px] leading-4 text-zinc-500">工作流需在平台发布网页渠道后才会出现在下拉的「工作流」分组里，用法与智能体相同，不新增区块。</p>
           </div>
         ) : (
           <p className="mt-3 text-xs text-zinc-500">正在读取业务路由…</p>

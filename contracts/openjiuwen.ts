@@ -95,6 +95,19 @@ export const AgentRoutesResultSchema = z.object({
 });
 export type AgentRoutesResult = z.infer<typeof AgentRoutesResultSchema>;
 
+/** openJiuwen 工作流目录项：接口与 Agent 同构，名称与发布状态以平台为准。 */
+export const OpenJiuwenWorkflowSchema = z.object({
+  workflowId: z.string(),
+  name: z.string(),
+  description: z.string(),
+  status: z.string().nullable(),
+  creator: z.string().nullable(),
+  shortCode: z.string().nullable(),
+  channelStatus: z.string().nullable(),
+  channelType: z.string().nullable(),
+});
+export type OpenJiuwenWorkflow = z.infer<typeof OpenJiuwenWorkflowSchema>;
+
 export const OpenJiuwenAgentsResultSchema = z.object({
   ok: z.boolean(),
   /** 同步失败时的可读原因；有缓存时仍返回上次同步的目录。 */
@@ -104,6 +117,8 @@ export const OpenJiuwenAgentsResultSchema = z.object({
   workspaceId: z.string().nullable(),
   syncedAt: z.string().nullable(),
   agents: z.array(OpenJiuwenAgentSchema),
+  /** 工作流目录：与 Agent 同一同步节奏与缓存。 */
+  workflows: z.array(OpenJiuwenWorkflowSchema),
 });
 export type OpenJiuwenAgentsResult = z.infer<typeof OpenJiuwenAgentsResultSchema>;
 

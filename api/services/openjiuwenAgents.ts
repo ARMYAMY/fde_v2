@@ -7,9 +7,10 @@
  * - 缓存 10 分钟，同步失败时回退上次成功目录（页面标注 stale）；
  * - 绑定只更新 openjiuwen_configs 的渠道短码，不重测连接、不碰 secret。
  */
-import type { OpenJiuwenAgent, OpenJiuwenAgentsResult } from "@contracts/openjiuwen";
+import type { OpenJiuwenAgent, OpenJiuwenAgentsResult, OpenJiuwenWorkflow } from "@contracts/openjiuwen";
 import { getSqliteClient } from "../queries/connection";
 import { migrateOpenJiuwenAgents } from "../../db/openjiuwen-agents-schema";
+import { migrateOpenJiuwenWorkflows } from "../../db/openjiuwen-workflows-schema";
 import {
   bindOpenJiuwenChannel,
   OpenJiuwenConfigError,
@@ -19,8 +20,10 @@ import {
 } from "./openjiuwenConfig";
 import {
   listOpenJiuwenPlatformAgents,
+  listOpenJiuwenPlatformWorkflows,
   OpenJiuwenError,
   type OpenJiuwenPlatformAgent,
+  type OpenJiuwenPlatformWorkflow,
 } from "../integrations/openjiuwen";
 
 const CACHE_TTL_MS = 10 * 60_000;
@@ -38,8 +41,22 @@ export type AgentRow = {
   synced_at_ms: number;
 };
 
+export type WorkflowRow = {
+  workspace_id: string;
+  workflow_id: string;
+  name: string;
+  description: string | null;
+  status: string | null;
+  creator: string | null;
+  short_code: string | null;
+  channel_status: string | null;
+  channel_type: string | null;
+  synced_at_ms: number;
+};
+
 function tableReady() {
   migrateOpenJiuwenAgents(getSqliteClient());
+  migrateOpenJiuwenWorkflows(getSqliteClient());
 }
 
 /** 路由/绑定等只需要缓存目录的场景使用：不触发回源，未配置时返回空。 */
@@ -95,13 +112,86 @@ function toAgents(rows: AgentRow[], defaultShortCode: string, contractShortCode:
   });
 }
 
+function readWorkflowRows(workspaceId: string): WorkflowRow[] {
+  tableReady();
+  return getSqliteClient()
+    .prepare(
+      `SELECT workspace_id, workflow_id, name, description, status, creator,
+              short_code, channel_status, channel_type, synced_at_ms
+         FROM openjiuwen_workflows
+        WHERE workspace_id = ?
+        ORDER BY name COLLATE NOCASE ASC`
+    )
+    .all(workspaceId) as WorkflowRow[];
+}
+
+/** 路由/绑定读取工作流缓存：不触发回源，未配置时返回空。 */
+export function readCachedWorkflowRows(): WorkflowRow[] {
+  let config: ReturnType<typeof resolveOpenJiuwenConfig>;
+  try {
+    config = resolveOpenJiuwenConfig();
+  } catch {
+    return [];
+  }
+  if (!config) return [];
+  try {
+    return readWorkflowRows(config.workspaceId);
+  } catch {
+    return [];
+  }
+}
+
+function toWorkflows(rows: WorkflowRow[]): OpenJiuwenWorkflow[] {
+  return rows.map(row => ({
+    workflowId: row.workflow_id,
+    name: row.name,
+    description: row.description ?? "",
+    status: row.status,
+    creator: row.creator,
+    shortCode: row.short_code,
+    channelStatus: row.channel_status,
+    channelType: row.channel_type,
+  }));
+}
+
+function writeWorkflowRows(workspaceId: string, workflows: OpenJiuwenPlatformWorkflow[], syncedAtMs: number): void {
+  const db = getSqliteClient();
+  tableReady();
+  db.transaction(() => {
+    db.prepare("DELETE FROM openjiuwen_workflows WHERE workspace_id <> ?").run(workspaceId);
+    db.prepare("DELETE FROM openjiuwen_workflows WHERE workspace_id = ?").run(workspaceId);
+    const insert = db.prepare(
+      `INSERT INTO openjiuwen_workflows
+         (workspace_id, workflow_id, name, description, status, creator, update_time_ms,
+          short_code, channel_status, channel_type, synced_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const workflow of workflows) {
+      insert.run(
+        workspaceId,
+        workflow.workflowId,
+        workflow.name,
+        workflow.description || null,
+        workflow.status,
+        workflow.creator,
+        workflow.updateTimeMs,
+        workflow.shortCode,
+        workflow.channelStatus,
+        workflow.channelType,
+        syncedAtMs,
+      );
+    }
+  })();
+}
+
 function buildResult(
   rows: AgentRow[],
+  workflowRows: WorkflowRow[],
   config: { shortCode: string; workspaceId: string },
   options: { ok: boolean; error: string | null; stale: boolean }
 ): OpenJiuwenAgentsResult {
   const contractShortCode = resolveContractShortCode();
-  const syncedAtMs = rows.reduce((max, row) => Math.max(max, row.synced_at_ms), 0);
+  const syncedAtMs = [...rows, ...workflowRows].reduce((max, row) => Math.max(max, row.synced_at_ms), 0);
   return {
     ok: options.ok,
     error: options.error,
@@ -109,6 +199,7 @@ function buildResult(
     workspaceId: config.workspaceId,
     syncedAt: syncedAtMs ? new Date(syncedAtMs).toISOString() : null,
     agents: toAgents(rows, config.shortCode, contractShortCode),
+    workflows: toWorkflows(workflowRows),
   };
 }
 
@@ -164,18 +255,25 @@ export async function listOpenJiuwenAgents(
       workspaceId: null,
       syncedAt: null,
       agents: [],
+      workflows: [],
     };
   }
 
   let rows: AgentRow[] = [];
+  let workflowRows: WorkflowRow[] = [];
   try {
     rows = readRows(config.workspaceId);
   } catch {
     rows = [];
   }
-  const latestSync = rows.reduce((max, row) => Math.max(max, row.synced_at_ms), 0);
-  if (!options.refresh && rows.length > 0 && Date.now() - latestSync < CACHE_TTL_MS) {
-    return buildResult(rows, config, { ok: true, error: null, stale: false });
+  try {
+    workflowRows = readWorkflowRows(config.workspaceId);
+  } catch {
+    workflowRows = [];
+  }
+  const latestSync = [...rows, ...workflowRows].reduce((max, row) => Math.max(max, row.synced_at_ms), 0);
+  if (!options.refresh && (rows.length > 0 || workflowRows.length > 0) && Date.now() - latestSync < CACHE_TTL_MS) {
+    return buildResult(rows, workflowRows, config, { ok: true, error: null, stale: false });
   }
 
   try {
@@ -183,12 +281,20 @@ export async function listOpenJiuwenAgents(
     const syncedAtMs = Date.now();
     writeRows(config.workspaceId, agents, syncedAtMs);
     rows = readRows(config.workspaceId);
-    return buildResult(rows, config, { ok: true, error: null, stale: false });
-  } catch (error) {
-    if (rows.length > 0) {
-      return buildResult(rows, config, { ok: false, error: errorMessage(error), stale: true });
+    // 工作流目录单独取：失败不影响 Agent 目录（保留上次缓存）。
+    try {
+      const workflows = await listOpenJiuwenPlatformWorkflows(config, { fetchImpl: options.fetchImpl });
+      writeWorkflowRows(config.workspaceId, workflows, syncedAtMs);
+      workflowRows = readWorkflowRows(config.workspaceId);
+    } catch (workflowError) {
+      return buildResult(rows, workflowRows, config, { ok: false, error: `工作流目录同步失败：${errorMessage(workflowError)}`, stale: workflowRows.length > 0 });
     }
-    return buildResult([], config, { ok: false, error: errorMessage(error), stale: false });
+    return buildResult(rows, workflowRows, config, { ok: true, error: null, stale: false });
+  } catch (error) {
+    if (rows.length > 0 || workflowRows.length > 0) {
+      return buildResult(rows, workflowRows, config, { ok: false, error: errorMessage(error), stale: true });
+    }
+    return buildResult([], [], config, { ok: false, error: errorMessage(error), stale: false });
   }
 }
 
