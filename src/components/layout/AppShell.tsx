@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   FileSignature,
   Activity,
+  Shapes,
   User,
   UserCircle,
   Users,
@@ -42,6 +43,7 @@ const navItems: Array<WorkspaceFrameNavItem & { projectFeature?: boolean }> = [
   { path: '/faq', label: 'FAQ中心', icon: HelpCircle },
   { path: '/search', label: '全局搜索', icon: Search },
   { path: '/process-recording', label: '知识包生成', icon: Mic },
+  { path: '/icons', label: '图标库', icon: Shapes },
 ];
 
 export default function AppShell() {
