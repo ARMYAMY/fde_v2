@@ -114,7 +114,6 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const [workspaceId, setWorkspaceId] = useState("");
   const [agentShortCode, setAgentShortCode] = useState("");
   const [contractShortCode, setContractShortCode] = useState("");
-  const [checks, setChecks] = useState<OpenJiuwenChecks | null>(null);
   const [message, setMessage] = useState("");
   const [messageTone, setMessageTone] = useState<"ok" | "error">("ok");
 
@@ -134,10 +133,6 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
     notify("error", text);
   };
 
-  const test = trpc.aiSettings.openjiuwenTest.useMutation({
-    onError,
-    onSuccess(data) { setChecks(data); notify("ok", "连通性检测完成：结果只用于确认，尚未写入配置。"); },
-  });
   const save = trpc.aiSettings.openjiuwenSave.useMutation({
     onError,
     onSuccess(data) {
@@ -145,7 +140,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       setAgentShortCode(data.agentShortCode ?? "");
       setContractShortCode(data.contractShortCode ?? "");
       setClientSecret("");
-      notify("ok", "配置已保存，三个入口立即改用新配置。");
+      notify("ok", "已测试并保存，三个入口立即改用新配置。");
     },
   });
   const disable = trpc.aiSettings.openjiuwenDisable.useMutation({
@@ -195,11 +190,11 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   if (!isAdmin) return null;
 
   const data: OpenJiuwenStatus | undefined = status.data;
-  const busy = test.isPending || save.isPending || disable.isPending;
+  const busy = save.isPending || disable.isPending;
   const state = data?.state ?? "unconfigured";
   const source = data?.source ?? "none";
   const effectiveVersion = data?.version ?? 0;
-  const shownChecks = checks ?? data?.checks ?? null;
+  const shownChecks = data?.checks ?? null;
 
   const agentData = agentsQuery.data;
   const agents = agentData?.agents ?? [];
@@ -223,18 +218,6 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
     workspaceId: workspaceId.trim(), agentShortCode: agentShortCode.trim(),
   };
   const baseFilled = [authBase, realm, clientId, gateway, workspaceId, agentShortCode].every(value => value.trim().length > 0);
-  const testReady = baseFilled && (clientSecret.trim().length > 0 || !!data?.hasSecret);
-
-  const handleTest = () => {
-    if (!testReady) {
-      notify("error", data?.hasSecret
-        ? "认证地址、Realm、Client ID、网关、工作空间、默认渠道都填好即可测试（Secret 留空则用已保存的那份）。"
-        : "测试前需要填齐接入参数，并填写 Client Secret（首次配置没有已保存的密文可用）。");
-      return;
-    }
-    setChecks(null); setMessage("");
-    test.mutate(draft);
-  };
 
   const handleSave = () => {
     if (!baseFilled) { notify("error", "接入参数与默认渠道还有必填项为空。"); return; }
@@ -275,13 +258,19 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
             <div>
               <h3 className="text-sm font-semibold text-zinc-900">openJiuwen 智能体平台</h3>
               <p className="text-xs text-zinc-500">配置存数据库、环境变量兜底；调用失败自动降级商汤/规则</p>
+              {data?.checkedAt && (
+                <p className="mt-1 text-[11px] tabular-nums text-zinc-500">
+                  上次检测 {new Date(data.checkedAt).toLocaleString()}
+                  {data.checks ? ` · token ${data.checks.tokenOk ? "✓" : "✗"} · agent ${data.checks.agentOk ? "✓" : "✗"}` : ""}
+                </p>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <SettingsStatusBadge tone={stateBadge.tone} text={stateBadge.text} />
             <button type="button" onClick={handleSave} disabled={busy} className={buttonPrimary}>
               {save.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ShieldCheck className="size-4" aria-hidden />}
-              保存配置
+              测试并保存
             </button>
             {state === "enabled" && (
               <button type="button" onClick={handleDisable} disabled={busy} className={buttonDanger}>
@@ -308,11 +297,6 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
               placeholder="http://172.16.1.17:18083" className={inputClass} />
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="oj-gateway" className="block text-sm font-medium text-zinc-700">网关地址</label>
-            <input id="oj-gateway" type="text" value={gateway} onChange={e => setGateway(e.target.value.trim())} disabled={busy}
-              placeholder="http://172.16.1.17:18080" className={inputClass} />
-          </div>
-          <div className="space-y-1.5">
             <label htmlFor="oj-realm" className="block text-sm font-medium text-zinc-700">Realm</label>
             <input id="oj-realm" type="text" value={realm} onChange={e => setRealm(e.target.value.trim())} disabled={busy}
               placeholder="jiuwen-test" className={inputClass} />
@@ -332,12 +316,22 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
               className={inputClass} />
             <p className="text-[11px] leading-4 text-zinc-500">加密存储；页面与接口不回显明文。首次保存必填，之后只有换新 Secret 才需要再填。</p>
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor="oj-workspace" className="block text-sm font-medium text-zinc-700">工作空间 ID</label>
-            <input id="oj-workspace" type="text" value={workspaceId} onChange={e => setWorkspaceId(e.target.value.trim())} disabled={busy}
-              placeholder="7cc1b890588049ef8bd48fbb9ef7ac51" className={inputClass} />
-          </div>
         </div>
+        <details className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50/40 px-4 py-3">
+          <summary className="cursor-pointer select-none text-xs font-medium text-zinc-600">高级设置 · 网关与工作空间（通常保持已保存的值即可）</summary>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label htmlFor="oj-gateway" className="block text-sm font-medium text-zinc-700">网关地址</label>
+              <input id="oj-gateway" type="text" value={gateway} onChange={e => setGateway(e.target.value.trim())} disabled={busy}
+                placeholder="http://172.16.1.17:18080" className={inputClass} />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="oj-workspace" className="block text-sm font-medium text-zinc-700">工作空间 ID</label>
+              <input id="oj-workspace" type="text" value={workspaceId} onChange={e => setWorkspaceId(e.target.value.trim())} disabled={busy}
+                placeholder="7cc1b890588049ef8bd48fbb9ef7ac51" className={inputClass} />
+            </div>
+          </div>
+        </details>
       </section>
 
       {/* 智能体目录与路由：名称/状态/渠道短码来自 Agent 中台；后续新增 Agent 点同步即出现 */}
@@ -478,17 +472,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
 
       {/* 连通性检测：只验证、不落库 */}
       <section aria-label="连通性检测" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
-        <SectionTitle icon={ShieldCheck} title="连通性检测" note="按上方当前填写值真实调一次 token + agent ping；只验证，不保存" />
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={handleTest} disabled={busy || !testReady} className={buttonOutline}>
-            {test.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <PlugZap className="size-4" aria-hidden />}
-            测试连接
-          </button>
-          {data?.checkedAt && <span className="text-[11px] text-zinc-400">上次检测：{new Date(data.checkedAt).toLocaleString()}</span>}
-        </div>
-        {testReady || data?.hasSecret ? null : (
-          <p className="mt-2 text-[11px] leading-4 text-zinc-500">填齐接入参数与 Secret 后可测试。</p>
-        )}
+        <SectionTitle icon={ShieldCheck} title="连通性检测" note="点上方「测试并保存」会先真实调一次 token + agent ping，通过后才写入配置" />
         {shownChecks && (
           <div className="mt-3 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2.5">
             <ChecksStrip checks={shownChecks} />
