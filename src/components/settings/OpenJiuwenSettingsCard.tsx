@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Loader2, PlugZap, RefreshCw, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
+import { Bot, ClipboardPaste, Copy, Loader2, PlugZap, RefreshCw, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
 import type { OpenJiuwenAgent, OpenJiuwenChecks, OpenJiuwenStatus } from "@contracts/openjiuwen";
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
@@ -92,6 +92,8 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const [contractShortCode, setContractShortCode] = useState("");
   const [message, setMessage] = useState("");
   const [messageTone, setMessageTone] = useState<"ok" | "error">("ok");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
 
   const notify = (tone: "ok" | "error", text: string) => { setMessageTone(tone); setMessage(text); };
   const onError = (error: { message: string }) => {
@@ -223,6 +225,69 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
     });
   };
 
+  /** 配置导出：只含非密钥字段（Secret 永不出库），用于一键复制到其他环境。 */
+  const buildConfigExport = () => {
+    const routeEntries = (routesQuery.data?.routes ?? [])
+      .filter(route => route.targets.length > 0)
+      .map(route => [
+        route.moduleKey,
+        route.targets.map(target => ({ kind: target.kind, id: target.id })),
+      ] as const);
+    return {
+      kind: "fde.openjiuwen.config",
+      version: 1,
+      authBase: authBase.trim(),
+      realm: realm.trim(),
+      clientId: clientId.trim(),
+      gateway: gateway.trim(),
+      workspaceId: workspaceId.trim(),
+      agentShortCode: agentShortCode.trim(),
+      contractShortCode: contractShortCode.trim(),
+      routes: Object.fromEntries(routeEntries),
+    };
+  };
+
+  const handleCopyConfig = async () => {
+    const text = JSON.stringify(buildConfigExport(), null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      notify("ok", "配置已复制到剪贴板（不含 Client Secret）。");
+    } catch {
+      notify("error", "浏览器未授予剪贴板权限，请手动复制。");
+    }
+  };
+
+  const handleImportConfig = () => {
+    try {
+      const raw = JSON.parse(importText) as Record<string, unknown>;
+      const pick = (key: string) => (typeof raw[key] === "string" ? (raw[key] as string) : "");
+      const base = {
+        authBase: pick("authBase"),
+        realm: pick("realm"),
+        clientId: pick("clientId"),
+        gateway: pick("gateway"),
+        workspaceId: pick("workspaceId"),
+      };
+      if (!Object.values(base).some(Boolean)) throw new Error("没有可识别的接入参数");
+      setAuthBase(base.authBase);
+      setRealm(base.realm);
+      setClientId(base.clientId);
+      setGateway(base.gateway);
+      setWorkspaceId(base.workspaceId);
+      if (pick("agentShortCode")) setAgentShortCode(pick("agentShortCode"));
+      if (typeof raw.contractShortCode === "string") setContractShortCode(raw.contractShortCode);
+      const routeCount = raw.routes && typeof raw.routes === "object" ? Object.keys(raw.routes as object).length : 0;
+      notify(
+        "ok",
+        `已填入接入参数${routeCount ? `；路由绑定（${routeCount} 项）需在本环境同步目录后重新选择` : ""}。填写 Secret 后点「测试并保存」。`,
+      );
+      setImportOpen(false);
+      setImportText("");
+    } catch (error) {
+      notify("error", `导入失败：${(error as Error).message}`);
+    }
+  };
+
   const handleDisable = async () => {
     const confirmed = await confirmDialog({
       title: "停用 openJiuwen 中台？",
@@ -279,6 +344,34 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       {/* 接入参数：openJiuwen 平台侧一次性信息 */}
       <section aria-label="接入参数" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
         <SectionTitle icon={PlugZap} title="接入参数" note="对接 openJiuwen 平台的信息，全部保存在本系统数据库；改这里会同时影响下面所有智能体入口" />
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => void handleCopyConfig()} disabled={busy} className={buttonOutline}>
+            <Copy className="size-3.5" aria-hidden />复制配置
+          </button>
+          <button type="button" onClick={() => setImportOpen(value => !value)} disabled={busy} className={buttonOutline}>
+            <ClipboardPaste className="size-3.5" aria-hidden />粘贴导入
+          </button>
+          <span className="text-[11px] text-zinc-400">不含 Client Secret；换环境时 Secret 填一次即可</span>
+        </div>
+        {importOpen && (
+          <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50/40 p-3">
+            <textarea
+              value={importText}
+              onChange={event => setImportText(event.target.value)}
+              rows={6}
+              placeholder="粘贴另一环境复制的配置 JSON（Secret 不会包含在内）…"
+              className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 font-mono text-xs leading-5 text-zinc-700 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+            />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" onClick={handleImportConfig} disabled={!importText.trim()} className={buttonPrimary}>
+                应用到表单
+              </button>
+              <button type="button" onClick={() => { setImportOpen(false); setImportText(""); }} className={buttonOutline}>
+                取消
+              </button>
+            </div>
+          </div>
+        )}
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor="oj-auth-base" className="block text-sm font-medium text-zinc-700">认证地址（Keycloak）</label>

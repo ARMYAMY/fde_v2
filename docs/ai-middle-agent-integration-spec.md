@@ -146,6 +146,7 @@ resolveTargets(moduleKey):
 
 现有：
 - 设置页呈现为**单表**：首行「默认智能体（全局兜底）」，其余为注册表业务入口；工作流作为下拉的另一个分组出现，**不新增区块**。
+- 配置搬运：设置页支持「复制配置」与「粘贴导入」一键迁移非密钥字段（authBase/realm/clientId/gateway/workspaceId/默认渠道/路由）；**Client Secret 永不出库**，目标环境填写一次即可。
 - `aiSettings.openjiuwenStatus` — 状态 + 非密文字段 + 最近检测
 - `aiSettings.openjiuwenTest` — 用当前表单值试连（secret 可留空，回退已存密文）
 - `aiSettings.openjiuwenSave` — 测试通过后保存（含乐观锁 `expectedVersion`）
