@@ -1,0 +1,182 @@
+/**
+ * 业务入口 × 智能体 路由服务（规范：docs/ai-middle-agent-integration-spec.md）。
+ * - 只存平台稳定 ID（agentId / workflowId），名称每次按目录实时解析。
+ * - 解析顺序：模块路由 → 默认智能体 → .env 兜底；失效目标跳过并保留降级空间。
+ * - 写入带乐观锁（version），不触碰 secret 与接入参数。
+ */
+import type { AgentRoutesResult, AgentRouteRow, AgentTarget } from "@contracts/openjiuwen";
+import { AGENT_MODULES, isModuleKey } from "@contracts/agentModules";
+import { getSqliteClient } from "../queries/connection";
+import { migrateOpenJiuwenRoutes } from "../../db/openjiuwen-config-schema";
+import { OpenJiuwenConfigError, resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { readCachedAgentRows, type AgentRow } from "./openjiuwenAgents";
+
+type StoredRoutes = Record<string, { targets?: AgentTarget[] }>;
+
+type ConfigState = { version: number; routesJson: string | null };
+
+function client() {
+  const sqlite = getSqliteClient();
+  migrateOpenJiuwenRoutes(sqlite);
+  return sqlite;
+}
+
+function readState(): ConfigState {
+  const row = client()
+    .prepare("SELECT version, routes_json FROM openjiuwen_configs WHERE id = 1")
+    .get() as { version: number; routes_json: string | null } | undefined;
+  return { version: row?.version ?? 0, routesJson: row?.routes_json ?? null };
+}
+
+/** 解析路由 JSON；损坏或未知 moduleKey 一律忽略（不阻塞设置页）。 */
+function parseRoutes(raw: string | null): StoredRoutes {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: StoredRoutes = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!isModuleKey(key)) continue;
+      const targets = (value as { targets?: unknown })?.targets;
+      if (!Array.isArray(targets)) continue;
+      result[key] = {
+        targets: targets.flatMap(target => {
+          if (!target || typeof target !== "object") return [];
+          const kind = (target as { kind?: unknown }).kind;
+          const id = (target as { id?: unknown }).id;
+          if ((kind !== "agent" && kind !== "workflow") || typeof id !== "string" || !id.trim()) return [];
+          return [{ kind, id: id.trim() }];
+        }),
+      };
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function resolveTargetRow(
+  target: AgentTarget,
+  agents: AgentRow[]
+): AgentRouteRow["targets"][number] {
+  if (target.kind !== "agent") {
+    // 工作流目录尚未接入（规范中标注待验证）：先显示为缺失，避免误导为可用。
+    return { kind: "workflow", id: target.id, name: null, published: false, missing: true };
+  }
+  const agent = agents.find(row => row.agent_id === target.id);
+  if (!agent) return { kind: "agent", id: target.id, name: null, published: false, missing: true };
+  return {
+    kind: "agent",
+    id: target.id,
+    name: agent.name,
+    published: !!agent.short_code,
+    missing: false,
+  };
+}
+
+/** 设置页读取：注册表全部模块 + 路由解析结果。 */
+export function listOpenJiuwenRoutes(): AgentRoutesResult {
+  const state = readState();
+  const routes = parseRoutes(state.routesJson);
+  let config: ReturnType<typeof resolveOpenJiuwenConfig> = null;
+  try {
+    config = resolveOpenJiuwenConfig();
+  } catch {
+    config = null;
+  }
+  const agents = readCachedAgentRows();
+  const defaultAgentName = agents.find(row => row.short_code === config?.shortCode)?.name ?? null;
+
+  const rows: AgentRouteRow[] = (Object.keys(AGENT_MODULES) as Array<keyof typeof AGENT_MODULES>).map(moduleKey => {
+    const module = AGENT_MODULES[moduleKey];
+    const stored = routes[moduleKey]?.targets ?? [];
+    return {
+      moduleKey,
+      label: module.label,
+      description: module.description,
+      kinds: [...module.kinds],
+      targets: stored.map(target => resolveTargetRow(target, agents)),
+      effective: stored.length > 0 ? "route" : "default",
+    };
+  });
+
+  return {
+    ok: !config ? false : true,
+    error: config ? null : "AI 中台尚未配置，先保存接入参数后再绑定路由。",
+    version: state.version,
+    defaultAgentName,
+    routes: rows,
+  };
+}
+
+/** 绑定/清空某个模块的路由；targets=[] 表示恢复跟随默认智能体。 */
+export function bindOpenJiuwenRoute(
+  input: { moduleKey: string; targets: AgentTarget[]; expectedVersion: number },
+  actor: { id: number; username: string }
+): AgentRoutesResult {
+  if (!isModuleKey(input.moduleKey)) throw new OpenJiuwenConfigError("未知业务入口，先在注册表登记。");
+  const module = AGENT_MODULES[input.moduleKey];
+  const allowedKinds: ReadonlyArray<AgentTarget["kind"]> = module.kinds;
+  const seen = new Set<string>();
+  const targets = input.targets.filter(target => {
+    const key = `${target.kind}:${target.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  for (const target of targets) {
+    if (!allowedKinds.includes(target.kind))
+      throw new OpenJiuwenConfigError(`「${module.label}」不支持绑定${target.kind === "workflow" ? "工作流" : "智能体"}。`);
+    if (target.kind === "workflow") throw new OpenJiuwenConfigError("工作流目录尚未接入，暂不能绑定工作流。");
+    const agent = readCachedAgentRows().find(row => row.agent_id === target.id);
+    if (!agent) throw new OpenJiuwenConfigError("只允许绑定已同步的 Agent，请先点「同步 Agent 目录」。");
+    if (!agent.short_code) throw new OpenJiuwenConfigError(`「${agent.name}」还没有已发布的网页渠道。`);
+  }
+
+  const state = readState();
+  if (state.version !== input.expectedVersion)
+    throw new OpenJiuwenConfigError("配置已变更，原提交未覆盖，请刷新后重试", 409);
+
+  const routes = parseRoutes(state.routesJson);
+  if (targets.length > 0) routes[input.moduleKey] = { targets };
+  else delete routes[input.moduleKey];
+
+  const changed = client()
+    .prepare(
+      "UPDATE openjiuwen_configs SET routes_json = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE id = 1 AND version = ?"
+    )
+    .run(JSON.stringify(routes), actor.id, Date.now(), input.expectedVersion).changes;
+  if (changed === 0) throw new OpenJiuwenConfigError("配置已变更，原提交未覆盖，请刷新后重试", 409);
+
+  return listOpenJiuwenRoutes();
+}
+
+/**
+ * 业务调用方解析入口（Phase 2 起使用）：
+ * 先取模块路由中已发布、未缺失的目标；为空则回退默认智能体；再空由调用方走 .env 兜底。
+ */
+export function resolveOpenJiuwenTargets(moduleKey: keyof typeof AGENT_MODULES): Array<{
+  kind: AgentTarget["kind"];
+  id: string;
+  name: string | null;
+  shortCode: string;
+}> {
+  const routes = parseRoutes(readState().routesJson);
+  const agents = readCachedAgentRows();
+  const resolved = (routes[moduleKey]?.targets ?? []).flatMap(target => {
+    if (target.kind !== "agent") return [];
+    const agent = agents.find(row => row.agent_id === target.id);
+    return agent?.short_code ? [{ kind: "agent" as const, id: agent.agent_id, name: agent.name, shortCode: agent.short_code }] : [];
+  });
+  if (resolved.length > 0) return resolved;
+  let config: ReturnType<typeof resolveOpenJiuwenConfig> = null;
+  try {
+    config = resolveOpenJiuwenConfig();
+  } catch {
+    config = null;
+  }
+  const fallback = agents.find(row => row.short_code === config?.shortCode);
+  return fallback?.short_code
+    ? [{ kind: "agent", id: fallback.agent_id, name: fallback.name, shortCode: fallback.short_code }]
+    : [];
+}

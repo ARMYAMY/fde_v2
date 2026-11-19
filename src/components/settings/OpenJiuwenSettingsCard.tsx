@@ -168,7 +168,18 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       setAgentShortCode(data.agentShortCode ?? "");
       setContractShortCode(data.contractShortCode ?? "");
       void utils.aiSettings.openjiuwenAgents.invalidate();
+      void utils.aiSettings.agentRoutes.invalidate();
       notify("ok", "智能体路由已更新，下一个请求立即生效。");
+    },
+  });
+
+  // 业务入口 × 智能体：只存平台稳定 ID，名称由目录实时解析。
+  const routesQuery = trpc.aiSettings.agentRoutes.useQuery(undefined, { enabled: isAdmin, retry: false });
+  const bindRoute = trpc.aiSettings.agentRouteBind.useMutation({
+    onError,
+    onSuccess(data) {
+      utils.aiSettings.agentRoutes.setData(undefined, data);
+      notify("ok", "业务路由已更新，下一个请求立即生效。");
     },
   });
 
@@ -466,6 +477,76 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
             ? `当前工作空间共 ${agents.length} 个 Agent；新增入口时在这里按名称选择，不再手抄渠道短码。`
             : "后续新增 Agent（知识库、灰度、记忆等）时，发布网页渠道后同步即可在这里按名称选择。"}
         </p>
+      </section>
+
+      {/* 业务入口 × 智能体：规范 docs/ai-middle-agent-integration-spec.md */}
+      <section aria-label="业务入口与智能体路由" className="quote-v3-rise rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs">
+        <SectionTitle
+          icon={Waypoints}
+          title="业务入口 × 智能体"
+          note="按平台稳定 ID 绑定，名称与发布状态以 Agent 中台为准；不选 = 跟随默认智能体"
+        />
+        {routesQuery.error && (
+          <p role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50/60 px-3 py-2 text-xs leading-5 text-red-700">
+            {routesQuery.error.message}
+          </p>
+        )}
+        {routesQuery.data ? (
+          <div className="mt-4 space-y-2">
+            {routesQuery.data.routes.map(route => {
+              const current = route.targets[0]?.id ?? "";
+              const followedDefault = route.targets.length === 0;
+              const missing = route.targets.some(target => target.missing);
+              const unpublished = route.targets.some(target => !target.missing && !target.published);
+              const status = followedDefault
+                ? `跟随默认${routesQuery.data.defaultAgentName ? `（${routesQuery.data.defaultAgentName}）` : ""}`
+                : missing
+                  ? "目录中不存在"
+                  : unpublished
+                    ? "渠道缺失"
+                    : "已发布";
+              const statusClass = followedDefault
+                ? "bg-zinc-100 text-zinc-600 ring-zinc-200"
+                : missing
+                  ? "bg-red-50 text-red-700 ring-red-100"
+                  : unpublished
+                    ? "bg-amber-50 text-amber-700 ring-amber-100"
+                    : "bg-emerald-50 text-emerald-700 ring-emerald-100";
+              return (
+                <div key={route.moduleKey} className="flex flex-col gap-2 rounded-xl border border-zinc-200 bg-zinc-50/40 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-800">{route.label}</p>
+                    <p className="text-[11px] leading-4 text-zinc-500">{route.description}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium ring-1", statusClass)}>{status}</span>
+                    <select
+                      value={current}
+                      onChange={event => {
+                        if (!routesQuery.data) return;
+                        bindRoute.mutate({
+                          moduleKey: route.moduleKey,
+                          targets: event.target.value ? [{ kind: "agent", id: event.target.value }] : [],
+                          expectedVersion: routesQuery.data.version,
+                        });
+                      }}
+                      disabled={busy || bindRoute.isPending || !routesQuery.data.ok}
+                      aria-label={`${route.label} 使用智能体`}
+                      className="h-8 min-w-[180px] rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+                    >
+                      <option value="">跟随默认智能体</option>
+                      {channelAgents.map(agent => (
+                        <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="mt-3 text-xs text-zinc-500">正在读取业务路由…</p>
+        )}
       </section>
 
       {/* Agent 卡片列表的快捷绑定在目录区内；这里只保留连通性检测 */}

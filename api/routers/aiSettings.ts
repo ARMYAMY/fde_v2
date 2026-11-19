@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { configInputSchema, listModelsInputSchema } from "@contracts/aiService";
 import {
+  AgentRouteBindInputSchema,
   OpenJiuwenBindAgentInputSchema,
   OpenJiuwenDisableInputSchema,
   OpenJiuwenSaveInputSchema,
@@ -25,6 +26,7 @@ import {
   OpenJiuwenConfigError,
 } from "../services/openjiuwenConfig";
 import { bindOpenJiuwenAgent, listOpenJiuwenAgents } from "../services/openjiuwenAgents";
+import { bindOpenJiuwenRoute, listOpenJiuwenRoutes } from "../services/openjiuwenRoutes";
 import { AiServiceError } from "../services/aiResources";
 
 async function safe<T>(fn: () => T | Promise<T>) {
@@ -98,4 +100,9 @@ export const aiSettingsRouter = createRouter({
   openjiuwenBindAgent: adminQuery
     .input(OpenJiuwenBindAgentInputSchema)
     .mutation(({ input, ctx }) => safe(() => bindOpenJiuwenAgent(input, ctx.user))),
+  /** 业务入口 × 智能体 路由：只存平台稳定 ID；空 targets = 跟随默认智能体。 */
+  agentRoutes: adminQuery.query(() => safe(() => listOpenJiuwenRoutes())),
+  agentRouteBind: adminQuery
+    .input(AgentRouteBindInputSchema)
+    .mutation(({ input, ctx }) => safe(() => bindOpenJiuwenRoute(input, ctx.user))),
 });

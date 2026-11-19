@@ -46,6 +46,53 @@ export const OpenJiuwenAgentSchema = z.object({
 });
 export type OpenJiuwenAgent = z.infer<typeof OpenJiuwenAgentSchema>;
 
+/** 模块路由目标：只存平台稳定 ID（agentId / workflowId），名称由目录实时解析。 */
+export const AgentTargetSchema = z.object({
+  kind: z.enum(["agent", "workflow"]),
+  id: z.string().min(1),
+});
+export type AgentTarget = z.infer<typeof AgentTargetSchema>;
+
+/** 绑定路由：moduleKey 必须在注册表内；targets 为空 = 跟随默认智能体。 */
+export const AgentRouteBindInputSchema = z.object({
+  moduleKey: z.string().min(1),
+  targets: z.array(AgentTargetSchema).max(8),
+  expectedVersion: z.number().int().nonnegative(),
+});
+export type AgentRouteBindInput = z.infer<typeof AgentRouteBindInputSchema>;
+
+/** 设置页路由行：绑定目标 + 目录解析出的展示名/状态。 */
+export const AgentRouteRowSchema = z.object({
+  moduleKey: z.string(),
+  label: z.string(),
+  description: z.string(),
+  kinds: z.array(z.enum(["agent", "workflow"])),
+  targets: z.array(
+    z.object({
+      kind: z.enum(["agent", "workflow"]),
+      id: z.string(),
+      /** 目录解析出的名称；缺失时为 null（界面显示「目录中不存在」）。 */
+      name: z.string().nullable(),
+      /** 是否已发布网页渠道。 */
+      published: z.boolean(),
+      /** 目录中已不存在（平台删除或尚未同步）。 */
+      missing: z.boolean(),
+    })
+  ),
+  /** route = 使用本行绑定；default = 跟随默认智能体。 */
+  effective: z.enum(["route", "default"]),
+});
+export type AgentRouteRow = z.infer<typeof AgentRouteRowSchema>;
+
+export const AgentRoutesResultSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  version: z.number().int(),
+  defaultAgentName: z.string().nullable(),
+  routes: z.array(AgentRouteRowSchema),
+});
+export type AgentRoutesResult = z.infer<typeof AgentRoutesResultSchema>;
+
 export const OpenJiuwenAgentsResultSchema = z.object({
   ok: z.boolean(),
   /** 同步失败时的可读原因；有缓存时仍返回上次同步的目录。 */

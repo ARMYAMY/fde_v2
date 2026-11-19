@@ -24,6 +24,8 @@ export const openJiuwenConfigs = sqliteTable(
     agentShortCode: text("agent_shortcode"),
     /** 合同审查独立渠道；空 = 复用默认 agentShortCode。 */
     contractShortCode: text("contract_shortcode"),
+    /** 业务入口路由（JSON）：{ moduleKey: { targets: [{kind, id}] } }；只存平台稳定 ID。 */
+    routesJson: text("routes_json"),
     checksJson: text("checks_json"),
     checkedAt: integer("checked_at", { mode: "timestamp" }),
     updatedBy: integer("updated_by"),
@@ -33,6 +35,21 @@ export const openJiuwenConfigs = sqliteTable(
   },
   table => [index("oj_config_version_idx").on(table.version)],
 );
+
+export const ROUTES_MIGRATION_ID = "20261119_openjiuwen_routes_v1";
+
+/** 路由列迁移：独立记账 id，幂等；在 v1 之后执行，不影响既有列。 */
+export function migrateOpenJiuwenRoutes(db: Database.Database): void {
+  migrateOpenJiuwenConfig(db);
+  if (db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(ROUTES_MIGRATION_ID)) return;
+  db.transaction(() => {
+    const columns = db.pragma("table_info(openjiuwen_configs)") as Array<{ name: string }>;
+    if (!columns.some(column => column.name === "routes_json")) {
+      db.exec("ALTER TABLE openjiuwen_configs ADD COLUMN routes_json TEXT");
+    }
+    db.exec(`INSERT OR IGNORE INTO schema_migrations(id) VALUES ('${ROUTES_MIGRATION_ID}')`);
+  })();
+}
 
 export function migrateOpenJiuwenConfig(db: Database.Database): void {
   if (db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(MIGRATION_ID)) return;

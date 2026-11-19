@@ -25,7 +25,7 @@ import {
 
 const CACHE_TTL_MS = 10 * 60_000;
 
-type AgentRow = {
+export type AgentRow = {
   workspace_id: string;
   agent_id: string;
   name: string;
@@ -40,6 +40,22 @@ type AgentRow = {
 
 function tableReady() {
   migrateOpenJiuwenAgents(getSqliteClient());
+}
+
+/** 路由/绑定等只需要缓存目录的场景使用：不触发回源，未配置时返回空。 */
+export function readCachedAgentRows(): AgentRow[] {
+  let config: ReturnType<typeof resolveOpenJiuwenConfig>;
+  try {
+    config = resolveOpenJiuwenConfig();
+  } catch {
+    return [];
+  }
+  if (!config) return [];
+  try {
+    return readRows(config.workspaceId);
+  } catch {
+    return [];
+  }
 }
 
 function readRows(workspaceId: string): AgentRow[] {
