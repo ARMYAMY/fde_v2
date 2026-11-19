@@ -73,20 +73,9 @@ export default function AiMiddle() {
           {tab === "audit" && <AiAuditPanel />}
           {tab === "settings" && (
             <div className="space-y-5">
-              <div className="flex items-center gap-3 px-1">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">主链路 · openJiuwen</span>
-                <span className="h-px flex-1 bg-zinc-200" />
-              </div>
+              {/* 三张卡自带「主链路 / 兜底链路 / 外部接入」的卡头，不再用弱分隔线分组 */}
               <OpenJiuwenSettingsCard isAdmin={isAdmin} />
-              <div className="flex items-center gap-3 px-1 pt-1">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">兜底链路 · 商汤 API</span>
-                <span className="h-px flex-1 bg-zinc-200" />
-              </div>
               <SenseTimeSettingsCard isAdmin={isAdmin} />
-              <div className="flex items-center gap-3 px-1 pt-2">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">外部客户端 · Agent 接入</span>
-                <span className="h-px flex-1 bg-zinc-200" />
-              </div>
               <AgentAccessCard />
             </div>
           )}

@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import type { AiChecks } from "@contracts/aiService";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,16 @@ export const settingsOutlineButton =
   "inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 shadow-xs hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none";
 export const settingsDangerButton =
   "inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none";
+
+/** 设置页主卡：一条链路/一组配置一张卡；卡内分区不再套卡。 */
+export const settingsCardClass =
+  "quote-v3-rise overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs";
+/** 卡头右侧「更多」：低频操作统一收进下拉菜单。 */
+export const settingsMoreButtonClass =
+  "inline-flex size-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 shadow-xs transition-colors hover:bg-zinc-50 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50";
+/** 卡内分区右侧的轻量文字操作（复制 / 导入 / 编辑 / 取消编辑）。 */
+export const settingsTextActionClass =
+  "text-[11px] font-medium text-zinc-500 transition-colors hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200";
 
 export type SettingsBadgeTone = "ok" | "warning" | "error" | "neutral";
 
@@ -49,6 +59,19 @@ export function AiChecksStrip({ checks }: { checks: AiChecks }) {
           </p>
         );
       })}
+    </div>
+  );
+}
+
+/** 卡内分区标题：一张卡只保留一个图标位，卡内分区不再重复红图标块；右侧可放低频文字操作。 */
+export function SettingsSectionHeading({ title, note, action }: { title: string; note?: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+      <div className="min-w-0">
+        <h3 className="text-[13px] font-semibold text-zinc-900">{title}</h3>
+        {note && <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{note}</p>}
+      </div>
+      {action && <div className="shrink-0">{action}</div>}
     </div>
   );
 }
