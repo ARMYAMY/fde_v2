@@ -1,3 +1,4 @@
+import { requireAgentFallbackChoice, AgentFallbackChoiceRequired } from "./agentFallbackChoice";
 import { z } from "zod";
 import { chatText, type LlmOperationOptions, LlmError } from "../lib/llm";
 import { env } from "../lib/env";
@@ -139,6 +140,7 @@ async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: Abort
       originLabel: "报价建议 · 这单怎么报更稳妥",
       ...quoteReference(parsed.quoteId),
     });
+    requireAgentFallbackChoice(error);
     console.warn(JSON.stringify({
       event: "oj_agent_fallback",
       kind: error instanceof OpenJiuwenError ? error.kind : "unknown",
@@ -167,7 +169,7 @@ export async function adviceNarrative(input: AdviceNarrativeInput, opts: LlmOper
       return agentResult;
     }
   } catch (error) {
-    if (opts.signal?.aborted) throw error;
+    if (opts.signal?.aborted || error instanceof AgentFallbackChoiceRequired) throw error;
   }
 
   try {

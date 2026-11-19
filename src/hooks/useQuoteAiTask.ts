@@ -7,6 +7,7 @@ import { stableStringify } from "@contracts/quote";
 import { createBusinessId } from "@/lib/businessId";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "./useAuth";
+import { useAgentFallbackChoice } from "./useAgentFallbackChoice";
 
 type Inputs = inferRouterInputs<AppRouter>;
 type Outputs = inferRouterOutputs<AppRouter>;
@@ -34,9 +35,10 @@ function wait(signal: AbortSignal, ms: number) {
 export function useQuoteAiTask<K extends QuoteAiTaskKind>(kind: K, options: Options<K> = {}) {
   const { user } = useAuth();
   const utils = trpc.useUtils();
+  const chooseFallback = useAgentFallbackChoice();
   const scope = `${window.location.hash.split("?")[0]}:${kind}:${options.scope ?? "main"}`.slice(0, 240);
-  const latest = useRef({ options, client: utils.client.quote.aiTasks });
-  useLayoutEffect(() => { latest.current = { options, client: utils.client.quote.aiTasks }; });
+  const latest = useRef({ options, client: utils.client.quote.aiTasks, chooseFallback });
+  useLayoutEffect(() => { latest.current = { options, client: utils.client.quote.aiTasks, chooseFallback }; });
   const observer = useRef<AbortController | null>(null);
   const taskRef = useRef<Task | null>(null);
   const generation = useRef(0);
@@ -49,6 +51,7 @@ export function useQuoteAiTask<K extends QuoteAiTaskKind>(kind: K, options: Opti
   async function observe(task: Task, restored: boolean, signal: AbortSignal, version: number): Promise<ResultMap[K]> {
     let failures = 0;
     let previousPartial = "";
+    let offeredUntil: number | null = null;
     let delay = 300;
     while (!signal.aborted) {
       taskRef.current = task;
@@ -74,6 +77,10 @@ export function useQuoteAiTask<K extends QuoteAiTaskKind>(kind: K, options: Opti
         throw failure;
       }
       setState(current => ({ ...current, isPending: true, isSubmitting: false, error: null, startedAt: current.startedAt ?? task.createdAt, status: !accepted ? "输入已变化，后台任务仍保留，请基于当前内容重新生成" : task.status === "queued" ? "已排队，可以离开或刷新，回来继续查看" : task.stage || "后台生成中，可以离开或刷新，回来继续查看" }));
+      if (accepted && task.status === "awaiting_fallback" && task.fallbackUntil != null && task.fallbackUntil !== offeredUntil) {
+        offeredUntil = task.fallbackUntil;
+        await latest.current.chooseFallback(task.requestId, offeredUntil, signal);
+      }
       // 自适应轮询：无进度时退避 300→600→1200，快任务少空等、长任务少打库；有进度文本维持 400ms 紧跟正文。
       delay = Math.min(delay * 2, 1200);
       await wait(signal, task.status === "queued" ? 1500 : task.progressText ? 400 : delay);
@@ -108,7 +115,7 @@ export function useQuoteAiTask<K extends QuoteAiTaskKind>(kind: K, options: Opti
       let task: Task | null = null;
       const previous = await latest.current.client.latest.query({ scope }, { signal: controller.signal });
       if (kind !== "recognize" && previous && previous.kind === kind && stableStringify(previous.input) === stableStringify(input)
-        && (["queued", "running"].includes(previous.status) || (latest.current.options.reuseComplete && previous.status === "succeeded"))) task = previous;
+        && (["queued", "running", "awaiting_fallback"].includes(previous.status) || (latest.current.options.reuseComplete && previous.status === "succeeded"))) task = previous;
       for (let attempt = 0; !task; attempt++) {
         try { task = await latest.current.client.start.mutate({ requestId, kind, scope, input }, { signal: controller.signal }); }
         catch (error) {

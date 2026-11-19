@@ -1,3 +1,4 @@
+import { requireAgentFallbackChoice, useDefaultModelOnly } from "./agentFallbackChoice";
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -218,7 +219,7 @@ async function proposalFromOpenJiuwen(
   opts: { signal?: AbortSignal; operationTimeoutMs?: number; userId?: number },
   rememberFallback: (requestId: string | undefined) => void,
 ) {
-  if (!env.featureOpenjiuwenAgent) return undefined;
+  if (useDefaultModelOnly() || !env.featureOpenjiuwenAgent) return undefined;
   const channel = "quoteEstimate";
   const context = { userId: opts.userId, originLabel: "新建报价 · 核对范围与工作量" };
   let shortCode = "";
@@ -252,6 +253,7 @@ async function proposalFromOpenJiuwen(
     opts.signal?.throwIfAborted();
     if (error instanceof OpenJiuwenError) rememberFallback(error.requestId);
     auditOpenJiuwenFallback(error, channel, { ...context, shortCode });
+    requireAgentFallbackChoice(error);
     return null;
   }
 }

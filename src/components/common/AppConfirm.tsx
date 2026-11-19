@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -28,6 +29,8 @@ export type ConfirmOptions = {
   cancelLabel?: string;
   tone?: "brand" | "danger";
   icon?: LucideIcon;
+  deadline?: number;
+  signal?: AbortSignal;
 };
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
@@ -46,16 +49,18 @@ const ConfirmContext = createContext<ConfirmFn | null>(null);
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<PendingConfirm | null>(null);
   const requestRef = useRef<PendingConfirm | null>(null);
+  const [seconds, setSeconds] = useState<number | null>(null);
 
   const settle = useCallback((confirmed: boolean) => {
     const current = requestRef.current;
     requestRef.current = null;
     setRequest(null);
-    current?.resolve(confirmed);
+    current?.resolve(confirmed && !current.signal?.aborted && (current.deadline == null || current.deadline > Date.now()));
   }, []);
 
   const confirm = useCallback<ConfirmFn>(options => {
     return new Promise<boolean>(resolve => {
+      if (options.signal?.aborted || (options.deadline != null && options.deadline <= Date.now())) { resolve(false); return; }
       // 新的确认请求会先结束上一条，避免 Promise 悬挂。
       requestRef.current?.resolve(false);
       const next = { ...options, resolve };
@@ -63,6 +68,22 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       setRequest(next);
     });
   }, []);
+
+  useEffect(() => {
+    if (!request) return;
+    const cancel = () => { if (requestRef.current === request) settle(false); };
+    const tick = () => {
+      if (request.deadline == null) { setSeconds(null); return; }
+      const remaining = Math.max(0, Math.ceil((request.deadline - Date.now()) / 1000));
+      setSeconds(remaining);
+      if (remaining === 0) cancel();
+    };
+    request.signal?.addEventListener("abort", cancel, { once: true });
+    if (request.signal?.aborted) cancel();
+    tick();
+    const timer = request.deadline == null ? undefined : window.setInterval(tick, 250);
+    return () => { request.signal?.removeEventListener("abort", cancel); window.clearInterval(timer); };
+  }, [request, settle]);
 
   const content = useMemo(() => {
     if (!request) return null;
@@ -96,6 +117,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             )}
           </DialogHeader>
           {request.details}
+          {request.deadline != null && seconds != null && <p className="text-xs tabular-nums text-zinc-500">剩余 {seconds} 秒</p>}
           <DialogFooter className="mt-1 flex-col gap-2 border-t border-zinc-100 pt-4 sm:flex-row sm:justify-end">
             <Button
               autoFocus={danger}
@@ -106,7 +128,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               {request.cancelLabel ?? "取消"}
             </Button>
             <Button
-              autoFocus={!danger}
+              autoFocus={!danger && request.deadline == null}
               variant={danger ? "destructive" : "default"}
               className={cn("w-full sm:w-auto", danger && "bg-red-600 hover:bg-red-700")}
               onClick={() => settle(true)}
@@ -117,7 +139,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         </DialogContent>
       </Dialog>
     );
-  }, [request, settle]);
+  }, [request, seconds, settle]);
 
   return (
     <ConfirmContext.Provider value={confirm}>

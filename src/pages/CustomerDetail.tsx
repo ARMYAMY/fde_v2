@@ -1229,7 +1229,7 @@ function CustomerQuotes({ customerGroupId, customerName }: { customerGroupId: nu
   const items = query.data?.items ?? [];
   const totalCents = items.reduce((sum, row) => sum + (row.totalCents ?? 0), 0);
   const statusLabels: Record<string, string> = {
-    draft: '草稿', pending_approval: '待审批', sent: '已发出', accepted: '已成交', rejected: '落选', archived: '已归档',
+    draft: '草稿', pending_approval: '待审批', approved: '已批准待发送', sent: '已发出', accepted: '已成交', rejected: '落选', archived: '已归档',
   };
   const statusClass: Record<string, string> = {
     draft: 'bg-zinc-100 text-zinc-600', pending_approval: 'bg-amber-50 text-amber-700',

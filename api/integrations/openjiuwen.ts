@@ -28,6 +28,7 @@ export class OpenJiuwenError extends Error {
   /** 降级审计用：失败时也带上本次调用标识与已耗时。 */
   requestId?: string;
   latencyMs?: number;
+  timedOut = false;
   constructor(
     message: string,
     kind: OpenJiuwenError["kind"],
@@ -278,17 +279,18 @@ export function auditOpenJiuwenFallback(
   const requestId = context.requestId ?? error.requestId;
   const latencyMs = context.latencyMs ?? error.latencyMs ?? 0;
   if (!requestId) return;
+  const reason = error.timedOut || error.status === 408 || error.status === 504 ? "timeout" : error.kind;
   auditAgentCall({
     requestId,
     shortCode: context.shortCode,
     status: "fallback",
     channel,
-    fallbackKind: error.kind,
+    fallbackKind: reason,
     toolCount: 0,
     textLength: 0,
     latencyMs,
     context,
-    errorBrief: `${error.kind}${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ""}`,
+    errorBrief: `${reason}${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ""}`,
   });
 }
 
@@ -308,8 +310,8 @@ export function auditOpenJiuwenValidatedResult(reply: OpenJiuwenAgentReply, chan
     toolCount: reply.toolCalls.length, textLength: reply.text.length, latencyMs: reply.latencyMs, context, errorBrief: outcome });
 }
 
-export function auditOpenJiuwenFallbackOutcome(requestId: string | undefined, outcome: "model_ready" | "model_failed" | "rules_ready") {
-  if (!requestId) return;
+export function auditOpenJiuwenFallbackOutcome(requestId: string | undefined, outcome: "model_ready" | "model_failed" | "rules_ready" | "user_confirmed" | "user_declined" | "choice_expired") {
+  if (!requestId || (process.env.NODE_ENV === "test" && process.env.OPENJIUWEN_AUDIT_TEST !== "1")) return;
   try {
     getSqliteClient().prepare("UPDATE openjiuwen_agent_calls SET error_brief = COALESCE(error_brief, '') || '|' || ? WHERE request_id = ? AND status = 'fallback'")
       .run(outcome, requestId);
@@ -317,6 +319,7 @@ export function auditOpenJiuwenFallbackOutcome(requestId: string | undefined, ou
     console.warn("oj_agent_call fallback outcome update failed");
   }
 }
+
 export async function callOpenJiuwenAgent(config: OpenJiuwenConfig, query: string, opts: AgentCallOptions = {}): Promise<OpenJiuwenAgentReply> {
   if (opts.signal?.aborted) throw new OpenJiuwenError("openJiuwen 请求已取消", "network");
   validateOpenJiuwenConfig(config);
@@ -333,6 +336,7 @@ export async function callOpenJiuwenAgent(config: OpenJiuwenConfig, query: strin
   const aborted = new Promise<never>((_resolve, reject) => {
     abortListener = () => {
       const error = new OpenJiuwenError(opts.signal?.aborted ? "openJiuwen 请求已取消" : "openJiuwen 请求超时", "network");
+      error.timedOut = !opts.signal?.aborted;
       error.requestId = requestId; error.latencyMs = Date.now() - started; reject(error);
     };
     controller.signal.addEventListener("abort", abortListener, { once: true });

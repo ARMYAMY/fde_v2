@@ -16,7 +16,7 @@ export type QuoteApprovalGate = {
   requiresApproval: boolean;
   costUnknown: boolean;
   belowMarginFloor: boolean;
-  reasons: Array<"discount" | "low_margin" | "below_redline" | "cost_unknown">;
+  reasons: Array<"amount" | "discount" | "low_margin" | "below_redline" | "cost_unknown">;
   approved: boolean;
   approvedBy: number | null;
   canExport: boolean;
@@ -28,6 +28,7 @@ type Props = {
   status: QuoteStatus;
   approvalGate: QuoteApprovalGate | null;
   canApprove: boolean;
+  approvalAssigneeName?: string | null;
   canEdit: boolean;
   isPending: boolean;
   error?: string;
@@ -37,7 +38,7 @@ type Props = {
   ruleFindings?: KbReviewFinding[];
   onViewChecks?: () => void;
   onPrepareChange?: () => void;
-  onChange: (input: { status: QuoteStatus; note?: string }) => void;
+  onChange: (input: { status: QuoteStatus; note?: string; returnApproval?: true }) => void;
 };
 
 const MAIN_FLOW: QuoteStatus[] = ["draft", "sent", "accepted", "archived"];
@@ -45,15 +46,17 @@ const STAGE_LABEL = QUOTE_STATUS_LABELS;
 const ACTION_LABEL: Record<QuoteStatus, string> = {
   draft: "退回草稿",
   pending_approval: "提交审批",
+  approved: "批准报价",
   sent: "标记已发送",
   accepted: "标记已成交",
   rejected: "标记已拒绝",
   expired: "标记已过期",
   archived: "归档报价",
 };
-const STAGE_ICON: Record<QuoteStatus, typeof Mail> = { draft: Clock, sent: Mail, accepted: PartyPopper, archived: Check, rejected: TrendingDown, expired: CalendarClock, pending_approval: Clock };
+const STAGE_ICON: Record<QuoteStatus, typeof Mail> = { draft: Clock, sent: Mail, accepted: PartyPopper, archived: Check, rejected: TrendingDown, expired: CalendarClock, pending_approval: Clock, approved: Check };
 const NEXT_HINT: Partial<Record<QuoteStatus, string>> = {
-  pending_approval: "提交后由管理员核对本修订，批准后才能发送或导出",
+  pending_approval: "提交后会生成审批待办，批准后由销售发送。",
+  approved: "批准当前修订后，由销售发送给客户。",
   sent: "请确认报价已发给客户。确认后，系统会记录发送状态。",
   accepted: "请确认客户已接受这份报价。确认后，报价将锁定修订。",
   rejected: "记录本次报价被拒绝，可补充原因。",
@@ -78,7 +81,7 @@ function staleness(status: QuoteStatus, last: string | Date | null): { days: num
 }
 
 /** 主行动只展示当前可做的一步，审批只进入有风险报价的主线。 */
-export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approvalGate, canApprove, canEdit, isPending, error, updatedAt, lastEventAt, events, ruleFindings, onViewChecks, onPrepareChange, onChange }: Props) {
+export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approvalGate, canApprove, approvalAssigneeName, canEdit, isPending, error, updatedAt, lastEventAt, events, ruleFindings, onViewChecks, onPrepareChange, onChange }: Props) {
   const [note, setNote] = useState("");
   const [acknowledgedFindings, setAcknowledgedFindings] = useState<string | null>(null);
   const [action, setAction] = useState<{ target: QuoteStatus; revisionNo?: number } | null>(null);
@@ -89,19 +92,20 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
   const costUnknown = approvalGate?.costUnknown === true;
   const nexts = (QUOTE_STATUS_TRANSITIONS[status] ?? []).filter(next => {
     if (costUnknown) return next === "draft" || next === "pending_approval";
+    if (next === "approved") return canApprove;
     if (next === "pending_approval") return needsApproval;
     if (next === "sent") {
       if (!approvalGate) return false;
-      return status === "pending_approval" ? canApprove : !needsApproval;
+      return !needsApproval;
     }
     return true;
   });
   const primary = status === "pending_approval"
-    ? nexts.find(next => next === "sent")
+    ? nexts.find(next => next === "approved")
     : nexts[0];
   const alternatives = nexts.filter(next => next !== primary);
-  const approvalFlow = approvalGate?.requiresApproval || status === "pending_approval";
-  const stages: QuoteStatus[] = approvalFlow ? ["draft", "pending_approval", "sent", "accepted", "archived"] : [...MAIN_FLOW];
+  const approvalFlow = approvalGate?.requiresApproval || approvalGate?.approved || status === "pending_approval" || status === "approved";
+  const stages: QuoteStatus[] = approvalFlow ? ["draft", "pending_approval", "approved", "sent", "accepted", "archived"] : [...MAIN_FLOW];
   if (status === "rejected" || status === "expired") {
     const previous = events[0]?.from ?? "sent";
     const branchAt = Math.max(0, stages.indexOf(previous));
@@ -115,19 +119,16 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
   });
   const stale = staleness(status, lastEventAt ?? updatedAt);
   const Icon = STAGE_ICON[status];
-  const approving = status === "pending_approval" && action?.target === "sent";
-  const primaryLabel = status === "pending_approval" && primary === "sent"
-    ? "批准并标记已发送"
-    : primary && ACTION_LABEL[primary];
-  const actionLabel = approving ? "批准并标记已发送" : action && ACTION_LABEL[action.target];
-  const actionHint = approving
-    ? "请确认当前版本已核对且报价已发给客户。批准只对当前修订有效。"
-    : action && NEXT_HINT[action.target];
-  const noteLabel = approving ? "审批说明（可选）"
+  const returning = status === "pending_approval" && canApprove && action?.target === "draft";
+  const withdrawing = status === "pending_approval" && !canApprove && action?.target === "draft";
+  const actionLabel = returning ? "退回修改" : withdrawing ? "撤回审批" : action && ACTION_LABEL[action.target];
+  const actionHint = returning ? "退回后，销售可修改报价并重新提交审批。" : action && NEXT_HINT[action.target];
+  const noteLabel = returning ? "退回原因（必填）" : action?.target === "approved" ? "审批说明（可选）"
     : action?.target === "sent" ? "发送渠道或备注（可选）"
     : action?.target === "rejected" ? "拒绝原因（可选）"
     : "备注（可选）";
   const riskReasons = [
+    approvalGate?.reasons.includes("amount") ? "含税总额达到审批门槛" : "",
     approvalGate?.reasons.includes("below_redline") ? "真实毛利已跌破红线（红线一票否决）" : "",
     approvalGate?.reasons.includes("discount") ? "折扣超过审批阈值" : "",
     approvalGate?.belowMarginFloor || approvalGate?.reasons.includes("low_margin") ? "预计毛利低于红线" : "",
@@ -137,9 +138,9 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
     : !approvalGate
       ? "审批信息暂不可用，请刷新后核对，再发送或导出。"
       : status === "pending_approval"
-        ? `${riskReasons ? `${riskReasons}。` : ""}${canApprove ? "请核对后批准当前修订。" : "等待管理员或指定审批人批准，负责人暂不能批准或对外导出。"}`
+        ? `${riskReasons ? `${riskReasons}。` : ""}${approvalAssigneeName ? `已指派给 ${approvalAssigneeName}。` : "待有权限的审批人领取。"}${canApprove ? "请核对当前修订。" : ""}`
         : needsApproval
-          ? `${riskReasons || "当前修订需要审批"}，请先提交审批，再由管理员批准发送；批准前不能对外导出。`
+          ? `${riskReasons || "当前修订需要审批"}，请先提交审批。批准前不能对外导出。`
           : approvalGate.approved
             ? "当前修订已获批准，可以发送或导出；重新修订后审批失效。"
             : null;
@@ -149,7 +150,8 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
   const checkingBeforeSend = action?.target === "sent" && pendingFindings.length > 0;
   const checkVersion = JSON.stringify(pendingFindings);
   const acknowledged = acknowledgedFindings === checkVersion;
-  const canSubmit = action !== null && !versionChanged && canEdit && !isPending &&
+  const canAct = action?.target === "approved" || returning ? canApprove : canEdit;
+  const canSubmit = action !== null && !versionChanged && canAct && !isPending &&
     nexts.includes(action.target) && (!checkingBeforeSend || acknowledged);
 
   function prepare(target: QuoteStatus, trigger: HTMLElement | null) {
@@ -214,16 +216,19 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
         </div>
 
         {(() => {
-          // 指定审批人不是报价负责人（canEdit=false），但必须能执行 pending_approval → sent 的批准动作。
-          const canRunPrimary = canEdit || (status === "pending_approval" && primary === "sent" && canApprove);
-          const canRunAlternatives = canEdit && alternatives.length > 0;
-          if (!canRunPrimary && !canRunAlternatives) return null;
+          const canRunPrimary = canEdit || (primary === "approved" && canApprove);
+          const canReturn = status === "pending_approval" && canApprove;
+          const canRunAlternatives = canEdit && !canReturn && alternatives.length > 0;
+          if (!canRunPrimary && !canRunAlternatives && !canReturn) return null;
           return (
             <div className="flex flex-wrap items-center gap-2">
               {primary && canRunPrimary && (
                 <Button data-status-target={primary} size="sm" className="h-8 text-xs" disabled={isPending} onClick={event => prepare(primary, event.currentTarget)}>
-                  <ArrowRight className="size-3.5" aria-hidden />{primaryLabel}
+                  <ArrowRight className="size-3.5" aria-hidden />{ACTION_LABEL[primary]}
                 </Button>
+              )}
+              {canReturn && (
+                <Button variant="outline" size="sm" className="h-8 text-xs" disabled={isPending} onClick={event => prepare("draft", event.currentTarget)}>退回修改</Button>
               )}
               {canRunAlternatives && (
                 <DropdownMenu modal={false}>
@@ -243,7 +248,7 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
                         openingFromMenu.current = true;
                         prepare(next, menuTrigger.current);
                       }}>
-                        {ACTION_LABEL[next]}
+                        {status === "pending_approval" && next === "draft" ? "撤回审批" : ACTION_LABEL[next]}
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuContent>
@@ -296,8 +301,8 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
             </div>
             <QuoteDialogFooter>
               <Button variant="outline" disabled={isPending} onClick={() => setAction(null)}>取消</Button>
-              <Button disabled={!canSubmit} onClick={() => {
-                if (canSubmit) onChange({ status: action.target, note: note.trim() || undefined });
+              <Button disabled={!canSubmit || (returning && !note.trim())} onClick={() => {
+                if (canSubmit && (!returning || note.trim())) onChange({ status: action.target, note: note.trim() || undefined, ...(returning ? { returnApproval: true } : {}) });
               }}>
                 {isPending && <Loader2 className="size-4 animate-spin" aria-hidden />}
                 确认更新

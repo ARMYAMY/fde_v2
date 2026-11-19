@@ -109,6 +109,7 @@ describe("报价软删除：草稿可删 + 审计落库", () => {
 describe("报价软删除：状态强校验", () => {
   it("待审批报价拒绝删除，返回明确中文错误且不改任何字段", async () => {
     const owner = createUser("user", "pending-owner");
+    createUser("admin", "pending-approver");
     const api = callerFor(owner);
     const created = await api.quote.create({ title: "待审批报价", customerName: "审批客户", config: config() });
     await api.quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "pending_approval" });

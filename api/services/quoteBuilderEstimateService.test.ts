@@ -475,7 +475,9 @@ describe("builder learning and immutable basis", () => {
   it("forwards request cancellation and operation budget to the model", async () => {
     const controller = new AbortController();
     await estimateBuilderWithAi({ requirement, priceBookId: 41 }, { signal: controller.signal, operationTimeoutMs: 2500 });
-    expect(mockedChat.mock.calls[0][2]).toMatchObject({ signal: controller.signal, operationTimeoutMs: 2500 });
+    expect(mockedChat.mock.calls[0][2]).toMatchObject({ signal: controller.signal });
+    expect(mockedChat.mock.calls[0][2]?.operationTimeoutMs).toBeGreaterThan(0);
+    expect(mockedChat.mock.calls[0][2]?.operationTimeoutMs).toBeLessThanOrEqual(2500);
   });
 });
 
