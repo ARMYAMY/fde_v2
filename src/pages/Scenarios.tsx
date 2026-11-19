@@ -8,6 +8,8 @@ import PriorityBadge from '@/components/common/PriorityBadge';
 import EditableList from '@/components/common/EditableList';
 import { OppEditForm } from '@/components/customer/EditForms';
 import type { AiOpportunity } from '@/types/customer';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 export default function Scenarios() {
   const utils = trpc.useUtils();
@@ -151,7 +153,7 @@ export default function Scenarios() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#1a2332]">场景机会库</h1>
+        <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.scenarios} size={20} /></span>场景机会库</h1>
         <p className="text-sm text-[#6b7280] mt-1">横向沉淀所有客户的AI场景，共 {stats.total} 个</p>
       </div>
 

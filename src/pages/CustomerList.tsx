@@ -4,6 +4,8 @@ import { Users, Search, ArrowRight, Building2, Loader2 } from 'lucide-react';
 import { useApiCustomers } from '@/hooks/useApiCustomers';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 interface CustomerGroup {
   name: string;
@@ -85,7 +87,7 @@ export default function CustomerList() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#1a2332]">客户总览</h1>
+        <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.customers} size={20} /></span>客户总览</h1>
         <p className="text-sm text-[#6b7280] mt-1">团队共享客户知识库，{groups.length} 个客户（共 {customers.length} 次拜访）</p>
       </div>
 

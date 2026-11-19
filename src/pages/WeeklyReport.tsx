@@ -36,6 +36,8 @@ import {
   StringListSection,
   ProjectDetailSection,
 } from '@/components/weekly-report/ReportSection';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 // ── Helpers ──────────────────────────────────────────────
 
@@ -389,7 +391,7 @@ export default function WeeklyReport() {
       {/* Header */}
       <div className="flex items-center justify-between mb-6 no-print">
         <div>
-          <h1 className="text-2xl font-bold text-[#1a2332]">团队周报</h1>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.weeklyReport} size={20} /></span>团队周报</h1>
           <p className="text-sm text-[#6b7280] mt-1">
             第{weekNum}周（{weekLabel}）
             {isThisWeek && (

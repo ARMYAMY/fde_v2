@@ -1,5 +1,6 @@
 import { Navigate, useSearchParams } from "react-router";
-import { Activity, Bot, Settings2 } from "lucide-react";
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 import { useAuth } from "@/hooks/useAuth";
 import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
 import { OpenJiuwenSettingsCard } from "@/components/settings/OpenJiuwenSettingsCard";
@@ -11,10 +12,10 @@ import { cn } from "@/lib/utils";
 
 type TabKey = "overview" | "audit" | "settings";
 
-const TABS: Array<{ key: TabKey; label: string; icon: typeof Bot }> = [
-  { key: "overview", label: "对接", icon: Bot },
-  { key: "audit", label: "审计日志", icon: Activity },
-  { key: "settings", label: "设置", icon: Settings2 },
+const TABS: Array<{ key: TabKey; label: string; svg: string }> = [
+  { key: "overview", label: "对接", svg: presetIconSvg.connection },
+  { key: "audit", label: "审计日志", svg: presetIconSvg.auditLog },
+  { key: "settings", label: "设置", svg: presetIconSvg.settings },
 ];
 
 function parseTab(value: string | null): TabKey {
@@ -60,7 +61,7 @@ export default function AiMiddle() {
                   active ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80",
                 )}
               >
-                <item.icon className="size-3.5" aria-hidden />
+                <GameIcon svg={item.svg} size={14} />
                 {item.label}
               </button>
             );

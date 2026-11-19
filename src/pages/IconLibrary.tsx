@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useNotify } from "@/components/common/AppNotifications";
 import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 import { loadGameIconCatalog, normalizeIconSvg, type GameIconItem } from "@/components/icons/gameIconData";
 
 const PAGE_SIZE = 120;
@@ -107,7 +108,10 @@ export default function IconLibrary() {
         <div className="min-w-0">
           <span aria-hidden className="mb-3 block h-[2px] w-8 rounded-full bg-red-600" />
           <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-zinc-500">FDE · ICON LIBRARY</p>
-          <h1 className="mt-2 text-[26px] font-semibold leading-[1.15] tracking-[-0.025em] text-zinc-900 sm:text-[30px]">图标库</h1>
+          <h1 className="mt-2 flex items-center gap-2.5 text-[26px] font-semibold leading-[1.15] tracking-[-0.025em] text-zinc-900 sm:text-[30px]">
+            <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.iconLibrary} size={20} /></span>
+            图标库
+          </h1>
           <p className="mt-2.5 max-w-[62ch] text-sm leading-6 text-zinc-500">
             game-icons.net 全量单色图标（{catalog ? catalog.length : "…"} 个）。颜色由 currentColor 继承，可直接复制 SVG 或下载 PNG 用于界面、文档与原型。
           </p>

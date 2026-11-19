@@ -8,6 +8,8 @@ import { FaqEditForm } from '@/components/customer/EditForms';
 import CopyButton from '@/components/common/CopyButton';
 import RiskBadge from '@/components/common/RiskBadge';
 import type { FaqItem } from '@/types/customer';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 export default function FaqCenter() {
   const utils = trpc.useUtils();
@@ -126,12 +128,12 @@ export default function FaqCenter() {
       {/* Header */}
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-[#1a2332]">FAQ中心</h1>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.faq} size={20} /></span>FAQ中心</h1>
           <p className="text-sm text-[#6b7280] mt-1">帮助FDE快速回答客户问题，支持编辑和新增</p>
         </div>
         {highRiskCount > 0 && (
           <div className="flex items-center gap-2 px-3 py-2 bg-red-50 rounded-lg border border-red-100">
-            <AlertTriangle className="w-4 h-4 text-red-500" />
+            <span className="text-red-600"><GameIcon svg={presetIconSvg.highRisk} size={16} /></span>
             <span className="text-xs text-red-700">{highRiskCount}个高风险FAQ需特别注意</span>
           </div>
         )}

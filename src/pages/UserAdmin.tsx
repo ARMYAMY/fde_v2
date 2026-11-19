@@ -5,6 +5,8 @@ import { trpc } from '@/providers/trpc';
 import { useAuth } from '@/hooks/useAuth';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { Card, CardContent } from '@/components/ui/card';
+import { GameIcon } from '@/components/icons/GameIcon';
+import { presetIconSvg } from '@/components/icons/presetIcons';
 
 interface UserRow {
   id: number;
@@ -80,8 +82,8 @@ export default function UserAdmin() {
   return (
     <div className="space-y-5 max-w-4xl mx-auto">
       <div>
-        <h1 className="text-2xl font-bold text-[#1a2332] flex items-center gap-2">
-          <ShieldCheck className="w-6 h-6 text-[#3b82f6]" />
+        <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]">
+          <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.userAdmin} size={20} /></span>
           用户管理
         </h1>
         <p className="text-sm text-[#6b7280] mt-1">审批新注册账号、管理成员权限与状态</p>
