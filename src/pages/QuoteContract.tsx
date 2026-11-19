@@ -946,6 +946,7 @@ export default function QuoteContract() {
             {review?.source === "ai-agent" && (
               <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-600 ring-1 ring-zinc-200">中台智能体{review.agentLatencyMs ? ` · ${(review.agentLatencyMs / 1000).toFixed(1)}s` : ""}</span>
             )}
+            {review?.source === "ai-model" && <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-600 ring-1 ring-zinc-200">默认模型审查</span>}
             {review?.source === "rule" && <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-zinc-500 ring-1 ring-zinc-200">规则检查</span>}
             <div className="ml-auto flex items-center gap-1.5">
               {review && (

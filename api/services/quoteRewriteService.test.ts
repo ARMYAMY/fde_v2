@@ -10,6 +10,12 @@ vi.mock("../integrations/openjiuwen", () => ({
 }));
 const resolveOpenJiuwenConfig = vi.hoisted(() => vi.fn());
 vi.mock("./openjiuwenConfig", () => ({ resolveOpenJiuwenConfig }));
+vi.mock("./openjiuwenRoutes", () => ({
+  resolveContractQuoteInvocation: () => {
+    const config = resolveOpenJiuwenConfig();
+    return config ? { config, target: { kind: "agent" } } : null;
+  },
+}));
 import { chatJson } from "../lib/llm";
 import { env } from "../lib/env";
 import { QuoteRewriteValidationError, rewriteQuoteText } from "./quoteRewriteService";

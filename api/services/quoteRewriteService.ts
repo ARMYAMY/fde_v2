@@ -2,7 +2,7 @@ import { z } from "zod";
 import { chatJson, type LlmOperationOptions } from "../lib/llm";
 import { env } from "../lib/env";
 import { auditOpenJiuwenFallback, callOpenJiuwenAgent, OpenJiuwenError } from "../integrations/openjiuwen";
-import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { resolveContractQuoteInvocation } from "./openjiuwenRoutes";
 import { quoteReference } from "./auditContext";
 
 export const QuoteRewriteKindSchema = z.enum(["title", "notes", "paymentTerms", "deliveryScope"]);
@@ -124,7 +124,8 @@ async function rewriteViaAgent(
   actor?: { id: number; username: string }
 ): Promise<z.infer<typeof RewriteResultSchema> | null> {
   if (!env.featureOpenjiuwenAgent) return null;
-  const config = resolveOpenJiuwenConfig();
+  const invocation = resolveContractQuoteInvocation("quotePolish");
+  const config = invocation?.config;
   if (!config) return null;
   const reply = await callOpenJiuwenAgent(
     config,
@@ -141,7 +142,7 @@ ${JSON.stringify({
       extra: parsed.context?.extra ?? null,
       instruction: KIND_PROMPTS[parsed.kind],
     })}`,
-    { signal, operationTimeoutMs, channel: "rewrite_text", context: {
+    { signal, operationTimeoutMs, targetKind: invocation?.target.kind, channel: "rewrite_text", context: {
       userId: actor?.id ?? null,
       username: actor?.username ?? null,
       originLabel: `报价文案润色 · ${KIND_LABELS[parsed.kind]}`,
@@ -186,7 +187,7 @@ export async function rewriteQuoteText(
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     auditOpenJiuwenFallback(error, "rewrite_text", {
-      shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "",
+      shortCode: resolveContractQuoteInvocation("quotePolish")?.config.shortCode ?? "",
       userId: opts.actor?.id ?? null,
       username: opts.actor?.username ?? null,
       originLabel: `报价文案润色 · ${KIND_LABELS[parsed.kind]}`,

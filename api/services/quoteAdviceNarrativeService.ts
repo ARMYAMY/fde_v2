@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { chatText, type LlmOperationOptions, LlmError } from "../lib/llm";
 import { env } from "../lib/env";
-import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { resolveContractQuoteInvocation } from "./openjiuwenRoutes";
 import { quoteReference } from "./auditContext";
 import {
   auditOpenJiuwenFallback,
@@ -102,7 +102,8 @@ function cacheKey(input: AdviceNarrativeInput): string {
 async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: AbortSignal, operationTimeoutMs?: number, actor?: { id: number; username: string }): Promise<AdviceNarrativeResult | null> {
   if (!env.featureOpenjiuwenAgent) return null;
   try {
-    const config = resolveOpenJiuwenConfig();
+    const invocation = resolveContractQuoteInvocation("quoteAdvice");
+    const config = invocation?.config;
     if (!config) return null;
     const query =
       `这是一张报价单的核算数字（金额为唯一事实，禁止改动或编造）：` +
@@ -114,7 +115,7 @@ async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: Abort
       `数字已由系统核算，本任务仅解释给定数据，无需检索历史报价或调用核算工具，不输出思考过程。` +
       `请输出 3-5 句中文短句（每句不超过 60 字、每行一句、不要编号或标题）：这单为什么能报这个价、风险点在哪、下一步做什么。`;
     const reply = await callOpenJiuwenAgent(config, query, {
-      signal, operationTimeoutMs,
+      signal, operationTimeoutMs, targetKind: invocation?.target.kind,
       channel: "advice_narrative",
       context: { userId: actor?.id ?? null, username: actor?.username ?? null, originLabel: "报价建议 · 这单怎么报更稳妥", ...quoteReference(parsed.quoteId) },
       query,
@@ -132,7 +133,7 @@ async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: Abort
     if (signal?.aborted) throw error;
     // 配置缺失/鉴权失败/网络错误/超时：静默降级，不透出给用户（审计落库）
     auditOpenJiuwenFallback(error, "advice_narrative", {
-      shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "",
+      shortCode: resolveContractQuoteInvocation("quoteAdvice")?.config.shortCode ?? "",
       userId: actor?.id ?? null,
       username: actor?.username ?? null,
       originLabel: "报价建议 · 这单怎么报更稳妥",

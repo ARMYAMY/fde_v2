@@ -5,14 +5,34 @@
  * - 新增模块 = 这里加一项 + 调用处用 resolveOpenJiuwenTargets(moduleKey)，设置页自动出现该行。
  */
 export const AGENT_MODULES = {
+  contractQuoteDefault: {
+    label: "模块默认智能体",
+    description: "合同报价中未单独绑定的入口使用此智能体",
+    kinds: ["agent"],
+  },
   quoteAdvice: {
     label: "报价建议",
     description: "报价详情 AI 归纳与建议",
-    kinds: ["agent"],
+    kinds: ["agent", "workflow"],
   },
   quoteDraft: {
     label: "AI 起草报价",
     description: "客户需求转报价草稿",
+    kinds: ["agent", "workflow"],
+  },
+  quoteEstimate: {
+    label: "需求核对与工作量估算",
+    description: "新建报价时核对交付范围、待确认问题和工作量",
+    kinds: ["agent", "workflow"],
+  },
+  quoteOptimize: {
+    label: "保毛利方案",
+    description: "解释 FDE 生成的保毛利方案",
+    kinds: ["agent", "workflow"],
+  },
+  quotePolish: {
+    label: "报价文案润色",
+    description: "报价标题、范围与商务文案",
     kinds: ["agent", "workflow"],
   },
   quoteRewrite: {
@@ -23,7 +43,7 @@ export const AGENT_MODULES = {
   contractReview: {
     label: "合同条款审查",
     description: "合同条款风险审查与批注",
-    kinds: ["agent"],
+    kinds: ["agent", "workflow"],
   },
 } as const satisfies Record<string, { label: string; description: string; kinds: ReadonlyArray<AgentTargetKind> }>;
 

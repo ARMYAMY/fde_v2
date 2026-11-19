@@ -11,6 +11,10 @@ import {
 } from "@contracts/quoteBuilderEstimate";
 import { PriceBookRulesSchema, type PriceBookRules } from "@contracts/quote";
 import { chatJson } from "../lib/llm";
+import { env } from "../lib/env";
+import { auditOpenJiuwenEstimateResult, auditOpenJiuwenFallback, auditOpenJiuwenFallbackOutcome, callOpenJiuwenAgent, OpenJiuwenError } from "../integrations/openjiuwen";
+import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { resolveOpenJiuwenTargets } from "./openjiuwenRoutes";
 import { getBuilderCalibration, recordBuilderEstimate } from "./quoteRetroService";
 import { gatherDraftMemory } from "./quoteMemoryService";
 import { listPriceBooks } from "./quoteService";
@@ -207,6 +211,50 @@ function aiFailure(error: unknown): TRPCError {
   return new TRPCError({ code: "BAD_GATEWAY", message: "AI 暂时未能完成工作量估算，请稍后重试" });
 }
 
+async function proposalFromOpenJiuwen(
+  payload: { requirement: string; catalog: unknown },
+  schema: ReturnType<typeof proposalSchemaForCatalog>,
+  opts: { signal?: AbortSignal; operationTimeoutMs?: number; userId?: number },
+  rememberFallback: (requestId: string | undefined) => void,
+) {
+  if (!env.featureOpenjiuwenAgent) return undefined;
+  const channel = "quoteEstimate";
+  const context = { userId: opts.userId, originLabel: "新建报价 · 核对范围与工作量" };
+  let shortCode = "";
+  try {
+    const target = resolveOpenJiuwenTargets(channel, { allowLegacy: false })[0];
+    if (!target) return undefined;
+    shortCode = target.shortCode;
+    if (target.name) context.originLabel = `${context.originLabel} · ${target.name}`;
+    const config = resolveOpenJiuwenConfig();
+    if (!config) return undefined;
+    const auditContext = { ...context, shortCode };
+    const reply = await callOpenJiuwenAgent({ ...config, shortCode }, JSON.stringify(payload), {
+      context: auditContext, channel, targetKind: target.kind, deferAudit: true, signal: opts.signal,
+      operationTimeoutMs: Math.min(60_000, (opts.operationTimeoutMs ?? 170_000) * 0.4),
+      progressFilter: { feed: () => "", final: () => "" },
+    });
+    try {
+      const raw = reply.text.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/iu, "$1");
+      const proposal = schema.parse(JSON.parse(raw));
+      if (!proposal.items.length && !proposal.questions.length) throw new Error("empty proposal");
+      auditOpenJiuwenEstimateResult(reply, auditContext, proposal.items.length ? "estimate_ready" : "needs_clarification");
+      return proposal;
+    } catch {
+      rememberFallback(reply.requestId);
+      auditOpenJiuwenFallback(new OpenJiuwenError("报价工作量输出未通过本地校验", "protocol"), channel, {
+        ...auditContext, requestId: reply.requestId, latencyMs: reply.latencyMs,
+      });
+      return null;
+    }
+  } catch (error) {
+    opts.signal?.throwIfAborted();
+    if (error instanceof OpenJiuwenError) rememberFallback(error.requestId);
+    auditOpenJiuwenFallback(error, channel, { ...context, shortCode });
+    return null;
+  }
+}
+
 export async function estimateBuilderWithAi(
   input: BuilderEstimateInput,
   opts: { signal?: AbortSignal; operationTimeoutMs?: number; userId?: number } = {}
@@ -226,23 +274,35 @@ export async function estimateBuilderWithAi(
   const memoryReferences = await gatherDraftMemory({ requirement, limit: 8 });
   const source = sourceFor(requirement);
   const proposalSchema = proposalSchemaForCatalog(rules.data, source);
+  const payload = { requirement, catalog: { roles: rules.data.laborRoles.map(({ key, name, description }) => ({ id: key, name, description })) } };
+  const started = Date.now();
+  let fallbackRequestId: string | undefined;
+  const routedProposal = await proposalFromOpenJiuwen(payload, proposalSchema, opts, requestId => { fallbackRequestId = requestId; });
+  if (routedProposal && !routedProposal.items.length) {
+    const questions = routedProposal.questions.slice(0, 5).map(question => question.slice(0, 120));
+    throw new TRPCError({ code: "BAD_REQUEST", message: `请补齐影响报价的信息后重新估算：${questions.join("；")}` });
+  }
   let proposal: z.infer<typeof ProposalSchema>;
   try {
     // 再校验一次，保证替代 provider 也不能绕开目录/证据与字段白名单。
-    proposal = proposalSchema.parse(await chatJson([
+    proposal = routedProposal ?? proposalSchema.parse(await chatJson([
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: JSON.stringify({
-        requirement,
-        catalog: { roles: rules.data.laborRoles.map(({ key, name, description }) => ({ id: key, name, description })) },
+        ...payload,
         historicalNotes: memoryReferences.length ? memoryReferences : undefined,
       }) },
     // 提示词已限制输出 ≤4000 token；8000 上限留一倍余量，避免模型啰嗦时把等待拖到 2 分钟。
-    ], proposalSchema, { temperature: 0.1, maxTokens: 8000, maxAttempts: 2, signal: opts.signal, operationTimeoutMs: opts.operationTimeoutMs }));
+    ], proposalSchema, { temperature: 0.1, maxTokens: 8000, maxAttempts: 2, signal: opts.signal, operationTimeoutMs: routedProposal === null && opts.operationTimeoutMs !== undefined
+      ? Math.max(1, opts.operationTimeoutMs - (Date.now() - started)) : opts.operationTimeoutMs }));
   } catch (error) {
+    if (!opts.signal?.aborted) auditOpenJiuwenFallbackOutcome(fallbackRequestId, "model_failed");
     throw aiFailure(error);
   }
 
-  if (proposal.items.length === 0) throw new TRPCError({ code: "BAD_REQUEST", message: "未能识别可估算的实质交付范围，请补充具体功能、培训主题或驻场工作后重试" });
+  if (proposal.items.length === 0) {
+    auditOpenJiuwenFallbackOutcome(fallbackRequestId, "model_failed");
+    throw new TRPCError({ code: "BAD_REQUEST", message: "未能识别可估算的实质交付范围，请补充具体功能、培训主题或驻场工作后重试" });
+  }
 
   // AI 调用期间管理员可能切换价目表；不返回基于旧目录的可应用结果。
   const current = await activePriceBook();
@@ -321,5 +381,6 @@ export async function estimateBuilderWithAi(
   });
   opts.signal?.throwIfAborted();
   await recordBuilderEstimate({ requirement, baselineItems, result, userId: opts.userId });
+  auditOpenJiuwenFallbackOutcome(fallbackRequestId, "model_ready");
   return result;
 }

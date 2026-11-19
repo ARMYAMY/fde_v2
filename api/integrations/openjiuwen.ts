@@ -186,6 +186,26 @@ export function parseOpenJiuwenSse(raw: string): { text: string; toolCalls: Open
   return { text, toolCalls };
 }
 
+function parseOpenJiuwenWorkflowSse(lines: string[]): OpenJiuwenAgentReply["text"] {
+  let endMessage: unknown;
+  for (const line of lines) {
+    const event = JSON.parse(line.slice(5).trim()) as Record<string, unknown>;
+    const data = event.data as { node_type?: string; origin?: unknown; summary?: unknown; status?: { code?: number }; outputs?: { responseContent?: unknown }; should_interrupt?: boolean; answer?: unknown; origin_answer?: unknown } | undefined;
+    if (event.event === "error" || event.event === "exception") throw new OpenJiuwenError("openJiuwen 工作流执行失败", "agent");
+    if (event.event === "message" && data?.node_type === "End") endMessage = data.origin ?? data.summary ?? endMessage;
+    if (event.event !== "workflow_finished") continue;
+    if (data?.should_interrupt || (data?.status != null && data.status.code !== 0)) {
+      throw new OpenJiuwenError("openJiuwen 工作流未成功结束", "agent");
+    }
+    // 历史发布端只发送 answer/origin_answer，无 status；要求已收到结束节点输出，排除中断和中间节点。
+    const value = data?.status ? data.outputs?.responseContent ?? endMessage
+      : endMessage == null ? null : data?.origin_answer ?? data?.answer ?? endMessage;
+    if (typeof value === "string" && value.trim()) return value;
+    if (value && typeof value === "object" && !Array.isArray(value)) return JSON.stringify(value);
+  }
+  throw new OpenJiuwenError("openJiuwen 工作流未返回最终输出", "protocol");
+}
+
 /** 审计落库（fire-and-forget）：失败只 warn 不影响主链路；不落 query/回答内容。 */
 /** 一次调用的上下文快照：谁、从哪、为哪张单；只存编号与摘要，不存正文金额。 */
 export type AgentCallContext = {
@@ -276,7 +296,27 @@ export function auditOpenJiuwenFallback(
 export type AgentProgressFilter = { feed: (chunk: string) => string; final: (text: string) => string };
 
 /** 调用发布态 agent（SSE，取 summary_response）。失败抛 OpenJiuwenError。 */
-type AgentCallOptions = { signal?: AbortSignal; fetchImpl?: typeof fetch; token?: string; channel?: string; operationTimeoutMs?: number; context?: AgentCallContext; query?: string; progressFilter?: AgentProgressFilter };
+type AgentCallOptions = { signal?: AbortSignal; fetchImpl?: typeof fetch; token?: string; channel?: string; operationTimeoutMs?: number; context?: AgentCallContext; query?: string; progressFilter?: AgentProgressFilter; targetKind?: "agent" | "workflow"; deferAudit?: boolean };
+
+/** 由业务校验后记录终态，避免同一次请求先成功、后降级。 */
+export function auditOpenJiuwenEstimateResult(reply: OpenJiuwenAgentReply, context: AgentCallContext & { shortCode: string }, outcome: "estimate_ready" | "needs_clarification") {
+  auditOpenJiuwenValidatedResult(reply, "quoteEstimate", context, outcome);
+}
+
+export function auditOpenJiuwenValidatedResult(reply: OpenJiuwenAgentReply, channel: string, context: AgentCallContext & { shortCode: string }, outcome?: "estimate_ready" | "needs_clarification") {
+  auditAgentCall({ requestId: reply.requestId, shortCode: context.shortCode, status: "success", channel,
+    toolCount: reply.toolCalls.length, textLength: reply.text.length, latencyMs: reply.latencyMs, context, errorBrief: outcome });
+}
+
+export function auditOpenJiuwenFallbackOutcome(requestId: string | undefined, outcome: "model_ready" | "model_failed" | "rules_ready") {
+  if (!requestId) return;
+  try {
+    getSqliteClient().prepare("UPDATE openjiuwen_agent_calls SET error_brief = COALESCE(error_brief, '') || '|' || ? WHERE request_id = ? AND status = 'fallback'")
+      .run(outcome, requestId);
+  } catch {
+    console.warn("oj_agent_call fallback outcome update failed");
+  }
+}
 export async function callOpenJiuwenAgent(config: OpenJiuwenConfig, query: string, opts: AgentCallOptions = {}): Promise<OpenJiuwenAgentReply> {
   if (opts.signal?.aborted) throw new OpenJiuwenError("openJiuwen 请求已取消", "network");
   validateOpenJiuwenConfig(config);
@@ -307,7 +347,7 @@ export async function callOpenJiuwenAgent(config: OpenJiuwenConfig, query: strin
   }
 }
 
-async function readAgentStream(response: Response, signal?: AbortSignal, progress?: AgentProgressFilter) {
+async function readAgentStream(response: Response, signal?: AbortSignal, progress?: AgentProgressFilter, workflow = false) {
   if (!response.body) throw new OpenJiuwenError("openJiuwen 响应为空", "protocol");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -320,6 +360,13 @@ async function readAgentStream(response: Response, signal?: AbortSignal, progres
     if (!text.startsWith("data:")) return;
     let event: Record<string, unknown>;
     try { event = JSON.parse(text.slice(5).trim()) as Record<string, unknown>; } catch { return; }
+    if (!event || typeof event !== "object") return;
+    if (workflow) {
+      const data = event.data as { node_type?: string } | undefined;
+      if (["workflow_finished", "error", "exception"].includes(String(event.event)) ||
+          (event.event === "message" && data?.node_type === "End")) finalLines.push(text);
+      return;
+    }
     if (event.event === "message" && typeof event.content === "string" && event.content) {
       if (first) { reportAiFirstToken(); first = false; }
       // 有过滤器时只把安全可展示的增量写进进度；原始 JSON/工具轨迹不落库。
@@ -341,7 +388,7 @@ async function readAgentStream(response: Response, signal?: AbortSignal, progres
       while ((end = buffer.indexOf("\n")) >= 0) { consume(buffer.slice(0, end)); buffer = buffer.slice(end + 1); }
     }
     buffer += decoder.decode(); if (buffer.trim()) consume(buffer);
-    const parsed = parseOpenJiuwenSse(finalLines.join("\n"));
+    const parsed = workflow ? { text: parseOpenJiuwenWorkflowSse(finalLines), toolCalls: [] } : parseOpenJiuwenSse(finalLines.join("\n"));
     if (first) reportAiFirstToken();
     // 过滤器：用完整回答校正进度正文；提取失败（空）时保留已展示的增量，避免正文突然清空。
     if (progress) {
@@ -355,7 +402,7 @@ async function readAgentStream(response: Response, signal?: AbortSignal, progres
 async function callAgentInner(
   config: OpenJiuwenConfig,
   query: string,
-  opts: { signal?: AbortSignal; fetchImpl?: typeof fetch; token?: string; channel?: string; requestId?: string; context?: AgentCallContext; query?: string; progressFilter?: AgentProgressFilter } = {}
+  opts: AgentCallOptions & { requestId?: string } = {}
 ): Promise<OpenJiuwenAgentReply> {
   validateOpenJiuwenConfig(config);
   const requestId = opts.requestId ?? randomUUID();
@@ -368,9 +415,10 @@ async function callAgentInner(
     return error;
   };
   const token = opts.token ?? await fetchOpenJiuwenToken(config, opts.signal, opts.fetchImpl).catch(error => { throw tagError(error); });
-  const url =
-    `${config.gateway}/v1/0/agent-manager/agents/chat/${encodeURIComponent(config.shortCode)}` +
-    `?workspace_id=${encodeURIComponent(config.workspaceId)}`;
+  const workflow = opts.targetKind === "workflow";
+  const code = encodeURIComponent(config.shortCode);
+  const route = workflow ? `workflows/chat/${code}/conversations/${encodeURIComponent(requestId)}` : `agents/chat/${code}`;
+  const url = `${config.gateway}/v1/0/agent-manager/${route}?workspace_id=${encodeURIComponent(config.workspaceId)}`;
   let response: Response;
   try {
     response = await withMs(
@@ -384,7 +432,7 @@ async function callAgentInner(
           stream: "true",
           Accept: "text/event-stream, application/json",
         },
-        body: JSON.stringify({ query, files: [] }),
+        body: JSON.stringify(workflow ? { inputs: { query } } : { query, files: [] }),
         redirect: "error",
         signal: opts.signal,
       }),
@@ -403,8 +451,9 @@ async function callAgentInner(
     ));
   }
   // 响应头到达后正文仍可能长时间流式输出，读正文也要受总超时约束
-  const parsed = await readAgentStream(response, opts.signal, opts.progressFilter).catch(error => { throw tagError(error); });
+  const parsed = await readAgentStream(response, opts.signal, opts.progressFilter, workflow).catch(error => { throw tagError(error); });
   const latencyMs = Date.now() - started;
+  if (opts.deferAudit) return { text: parsed.text, toolCalls: parsed.toolCalls, latencyMs, requestId };
   // 有界元数据审计：不记 query 内容与回答，只记规模与延迟（console + 落库双通道）
   console.info(
     JSON.stringify({

@@ -7,12 +7,22 @@ vi.mock("../lib/llm", () => ({ chatJson: vi.fn() }));
 vi.mock("./quoteService", () => ({ listPriceBooks: vi.fn() }));
 vi.mock("./quoteRetroService", () => ({ getBuilderCalibration: vi.fn(), recordBuilderEstimate: vi.fn() }));
 vi.mock("./quoteMemoryService", () => ({ gatherDraftMemory: vi.fn() }));
+vi.mock("./openjiuwenRoutes", () => ({ resolveOpenJiuwenTargets: vi.fn() }));
+vi.mock("./openjiuwenConfig", () => ({ resolveOpenJiuwenConfig: vi.fn() }));
+vi.mock("../integrations/openjiuwen", async importOriginal => ({
+  ...await importOriginal<typeof import("../integrations/openjiuwen")>(),
+  callOpenJiuwenAgent: vi.fn(), auditOpenJiuwenFallback: vi.fn(), auditOpenJiuwenEstimateResult: vi.fn(), auditOpenJiuwenFallbackOutcome: vi.fn(),
+}));
 
 import { chatJson } from "../lib/llm";
 import { listPriceBooks } from "./quoteService";
 import { estimateBuilderWithAi } from "./quoteBuilderEstimateService";
 import { getBuilderCalibration, recordBuilderEstimate } from "./quoteRetroService";
 import { gatherDraftMemory } from "./quoteMemoryService";
+import { env } from "../lib/env";
+import { auditOpenJiuwenEstimateResult, auditOpenJiuwenFallback, callOpenJiuwenAgent } from "../integrations/openjiuwen";
+import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { resolveOpenJiuwenTargets } from "./openjiuwenRoutes";
 
 const requirement = "构建企业知识库，支持文档上传和权限检索。";
 const mockedChat = vi.mocked(chatJson);
@@ -43,6 +53,10 @@ const run = (text = requirement, priceBookId = 41) => estimateBuilderWithAi({ re
 
 beforeEach(() => {
   vi.stubEnv("LLM_MOCK", "0");
+  vi.mocked(resolveOpenJiuwenTargets).mockReset().mockReturnValue([]);
+  vi.mocked(callOpenJiuwenAgent).mockReset();
+  vi.mocked(auditOpenJiuwenFallback).mockClear();
+  vi.mocked(auditOpenJiuwenEstimateResult).mockClear();
   mockedBooks.mockReset().mockResolvedValue([book()]);
   mockedChat.mockReset().mockImplementation(async (_messages, schema) => schema.parse(proposal()));
   vi.mocked(gatherDraftMemory).mockReset().mockResolvedValue([]);
@@ -53,6 +67,46 @@ beforeEach(() => {
   }));
 });
 afterEach(() => vi.unstubAllEnvs());
+
+describe("explicit openJiuwen estimate route", () => {
+  function bind(reply: unknown) {
+    vi.spyOn(env, "featureOpenjiuwenAgent", "get").mockReturnValue(true);
+    vi.mocked(resolveOpenJiuwenTargets).mockReturnValue([{ kind: "workflow", id: "workflow-1", shortCode: "test-route", name: "单模型版" }]);
+    vi.mocked(resolveOpenJiuwenConfig).mockReturnValue({ shortCode: "default" } as NonNullable<ReturnType<typeof resolveOpenJiuwenConfig>>);
+    vi.mocked(callOpenJiuwenAgent).mockResolvedValue({ text: JSON.stringify(reply), toolCalls: [], latencyMs: 200, requestId: "estimate-test" });
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reuses FDE validation and avoids a second estimation call", async () => {
+    bind(proposal());
+    const result = await run();
+    expect(result.items[0].days).toBe(8);
+    expect(mockedChat).not.toHaveBeenCalled();
+    expect(resolveOpenJiuwenTargets).toHaveBeenCalledWith("quoteEstimate", { allowLegacy: false });
+    const [config, input, options] = vi.mocked(callOpenJiuwenAgent).mock.calls[0];
+    expect(config.shortCode).toBe("test-route");
+    expect(options).toMatchObject({ targetKind: "workflow", deferAudit: true });
+    expect(auditOpenJiuwenEstimateResult).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ originLabel: expect.stringContaining("单模型版") }), "estimate_ready");
+    expect(input).not.toMatch(/dailyRate|costDailyRate|pricePerDay/);
+  });
+
+  it("returns blocking questions without materializing estimate lines", async () => {
+    bind(proposal([]));
+    await expect(run()).rejects.toThrow("请确认文档规模与验收口径");
+    expect(mockedChat).not.toHaveBeenCalled();
+    expect(recordBuilderEstimate).not.toHaveBeenCalled();
+    expect(auditOpenJiuwenEstimateResult).toHaveBeenCalledWith(expect.anything(), expect.anything(), "needs_clarification");
+  });
+
+  it("falls back and audits when the workflow invents a role", async () => {
+    bind(proposal([work({ roleId: "missing-role" })]));
+    await run();
+    expect(auditOpenJiuwenFallback).toHaveBeenCalledTimes(1);
+    expect(auditOpenJiuwenEstimateResult).not.toHaveBeenCalled();
+    expect(mockedChat).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("builder AI effort estimation", () => {
   it("estimates functional scope with no stated days, gives real catalog roles and never sends rates", async () => {

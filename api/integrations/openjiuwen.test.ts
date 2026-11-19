@@ -192,6 +192,32 @@ describe("callOpenJiuwenAgent", () => {
       callOpenJiuwenAgent(config, "q", { token: "bad", fetchImpl: fetchImpl as unknown as typeof fetch })
     ).rejects.toThrow(OpenJiuwenError);
   });
+
+  it("按网页工作流协议发送输入，只取成功终态的输出", async () => {
+    const payload = { items: [], questions: ["请确认范围"] };
+    const finished = { event: "workflow_finished", data: { status: { code: 0 }, outputs: { responseContent: JSON.stringify(payload) } } };
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(`data: ${JSON.stringify(finished)}\n\n`));
+    const result = await callOpenJiuwenAgent(config, "fixture", { token: "tok", fetchImpl, targetKind: "workflow", deferAudit: true });
+    expect(JSON.parse(result.text)).toEqual(payload);
+    const [url, request] = fetchImpl.mock.calls[0];
+    expect(url).toContain(`/v1/0/agent-manager/workflows/chat/${config.shortCode}/conversations/${result.requestId}?workspace_id=`);
+    expect(JSON.parse(String(request?.body))).toEqual({ inputs: { query: "fixture" } });
+  });
+
+  it("不会把失败的工作流终态当作成功输出", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('data: {"event":"workflow_finished","data":{"status":{"code":2},"outputs":{"responseContent":"看似有结果"}}}\n\n'));
+    await expect(callOpenJiuwenAgent(config, "fixture", { token: "tok", fetchImpl, targetKind: "workflow" })).rejects.toMatchObject({ kind: "agent" });
+  });
+
+  it("兼容已发布网关的无 status 终态，但要求正常到达结束节点", async () => {
+    const payload = JSON.stringify({ items: [], questions: ["核对验收"] });
+    const end = { event: "message", data: { node_type: "End", origin: payload, is_finished: true } };
+    const finished = { event: "workflow_finished", data: { answer: payload, should_interrupt: false } };
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response([end, finished].map(e => `data: ${JSON.stringify(e)}\n\n`).join("")));
+    await expect(callOpenJiuwenAgent(config, "fixture", { token: "tok", fetchImpl, targetKind: "workflow" })).resolves.toMatchObject({ text: payload });
+    fetchImpl.mockResolvedValue(new Response(`data: ${JSON.stringify(finished)}\n\n`));
+    await expect(callOpenJiuwenAgent(config, "fixture", { token: "tok", fetchImpl, targetKind: "workflow" })).rejects.toMatchObject({ kind: "protocol" });
+  });
 });
 
 describe("listOpenJiuwenPlatformAgents", () => {

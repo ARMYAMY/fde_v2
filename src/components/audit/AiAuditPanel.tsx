@@ -16,6 +16,8 @@ const CHANNEL_ACTION: Record<string, string> = {
 };
 
 const CHANNEL_LABEL: Record<string, string> = {
+  quoteEstimate: "新建报价 · 需求核对与工作量",
+  quoteDraft: "AI 起草报价",
   advice_narrative: "报价建议区",
   optimize_note: "保毛利方案",
   copilot_edit: "报价参谋",
@@ -111,9 +113,13 @@ function toolText(row: CallRow): string {
 function resultCaption(row: CallRow): string {
   if (row.status === "fallback") {
     const kind = row.fallbackKind ?? "unknown";
-    const http = row.errorBrief?.match(/HTTPs+(d+)/)?.[1];
-    return `${FALLBACK_LABEL[kind] ?? kind}${http ? ` · HTTP ${http}` : ""}`;
+    const http = row.errorBrief?.match(/HTTP\s+(\d+)/)?.[1];
+    const outcome = row.errorBrief?.split("|").at(-1);
+    const result = outcome === "model_ready" ? "默认模型已完成" : outcome === "model_failed" ? "默认模型未完成" : outcome === "rules_ready" ? "已返回规则检查" : null;
+    return [FALLBACK_LABEL[kind] ?? kind, http && `HTTP ${http}`, result].filter(Boolean).join(" · ");
   }
+  if (row.channel === "quoteEstimate" && row.errorBrief === "needs_clarification") return "待补报价信息";
+  if (row.channel === "quoteEstimate" && row.errorBrief === "estimate_ready") return "报价明细校验通过";
   if (row.channel === "config_test") return `连通性测试通过 · ${toolText(row)}`;
   const size = row.textLength > 0 ? `返回 ${row.textLength} 字` : "返回空正文";
   return `${size} · ${toolText(row)}`;
@@ -161,7 +167,7 @@ function AuditDetail({ row }: { row: CallRow }) {
           <dt className="w-[5.5rem] shrink-0 text-zinc-400">内容留存</dt>
           <dd className="min-w-0 text-zinc-500">按隐私口径不保存提问与回答正文，只记录入口、单据、触发人、结果与规模。</dd>
         </div>
-        {row.errorBrief && (
+        {row.status === "fallback" && row.errorBrief && (
           <div className="flex gap-2 sm:col-span-2">
             <dt className="w-[5.5rem] shrink-0 text-zinc-400">失败原因</dt>
             <dd className="min-w-0 break-all text-red-700">{FALLBACK_LABEL[row.fallbackKind ?? "unknown"] ?? "未知原因"}{row.errorBrief ? `（${row.errorBrief}）` : ""}</dd>

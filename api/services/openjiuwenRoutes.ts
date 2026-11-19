@@ -1,14 +1,14 @@
 /**
  * 业务入口 × 智能体 路由服务（规范：docs/ai-middle-agent-integration-spec.md）。
  * - 只存平台稳定 ID（agentId / workflowId），名称每次按目录实时解析。
- * - 解析顺序：模块路由 → 默认智能体 → .env 兜底；失效目标跳过并保留降级空间。
+ * - 解析顺序：入口绑定 → 合同报价默认智能体 → 旧接入配置。失效的显式绑定交由业务走默认模型。
  * - 写入带乐观锁（version），不触碰 secret 与接入参数。
  */
 import type { AgentRoutesResult, AgentRouteRow, AgentTarget } from "@contracts/openjiuwen";
 import { AGENT_MODULES, isModuleKey } from "@contracts/agentModules";
 import { getSqliteClient } from "../queries/connection";
 import { migrateOpenJiuwenRoutes } from "../../db/openjiuwen-config-schema";
-import { OpenJiuwenConfigError, resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { OpenJiuwenConfigError, resolveContractShortCode, resolveOpenJiuwenConfig } from "./openjiuwenConfig";
 import { readCachedAgentRows, readCachedWorkflowRows, type AgentRow, type WorkflowRow } from "./openjiuwenAgents";
 
 type StoredRoutes = Record<string, { targets?: AgentTarget[] }>;
@@ -167,10 +167,9 @@ export function bindOpenJiuwenRoute(
 }
 
 /**
- * 业务调用方解析入口（Phase 2 起使用）：
- * 先取模块路由中已发布、未缺失的目标；为空则回退默认智能体；再空由调用方走 .env 兜底。
+ * 显式绑定优先，其次读取合同报价模块默认。绑定已失效时由调用方走默认模型。
  */
-export function resolveOpenJiuwenTargets(moduleKey: keyof typeof AGENT_MODULES): Array<{
+export function resolveOpenJiuwenTargets(moduleKey: keyof typeof AGENT_MODULES, opts: { allowDefault?: boolean; allowLegacy?: boolean } = {}): Array<{
   kind: AgentTarget["kind"];
   id: string;
   name: string | null;
@@ -181,7 +180,10 @@ export function resolveOpenJiuwenTargets(moduleKey: keyof typeof AGENT_MODULES):
   const agents = readCachedAgentRows();
   const workflows = readCachedWorkflowRows();
   const resolved: ResolvedTarget[] = [];
-  for (const target of routes[moduleKey]?.targets ?? []) {
+  const own = routes[moduleKey]?.targets ?? [];
+  const inherited = opts.allowDefault === false || moduleKey === "contractQuoteDefault" ? [] : routes.contractQuoteDefault?.targets ?? [];
+  const configured = own.length ? own : inherited;
+  for (const target of configured) {
     if (target.kind === "workflow") {
       const workflow = workflows.find(row => row.workflow_id === target.id);
       if (workflow?.short_code)
@@ -191,15 +193,27 @@ export function resolveOpenJiuwenTargets(moduleKey: keyof typeof AGENT_MODULES):
     const agent = agents.find(row => row.agent_id === target.id);
     if (agent?.short_code) resolved.push({ kind: "agent", id: agent.agent_id, name: agent.name, shortCode: agent.short_code });
   }
-  if (resolved.length > 0) return resolved;
+  if (configured.length || opts.allowDefault === false || opts.allowLegacy === false) return resolved;
   let config: ReturnType<typeof resolveOpenJiuwenConfig> = null;
   try {
     config = resolveOpenJiuwenConfig();
   } catch {
     config = null;
   }
-  const fallback = agents.find(row => row.short_code === config?.shortCode);
-  return fallback?.short_code
-    ? [{ kind: "agent", id: fallback.agent_id, name: fallback.name, shortCode: fallback.short_code }]
+  const shortCode = moduleKey === "contractReview" && config ? resolveContractShortCode() : config?.shortCode;
+  const fallback = agents.find(row => row.short_code === shortCode);
+  return shortCode
+    ? [{ kind: "agent", id: fallback?.agent_id ?? "", name: fallback?.name ?? null, shortCode }]
     : [];
+}
+
+export function resolveContractQuoteInvocation(moduleKey: Exclude<keyof typeof AGENT_MODULES, "contractQuoteDefault">) {
+  try {
+    const config = resolveOpenJiuwenConfig();
+    if (!config) return null;
+    const [target] = resolveOpenJiuwenTargets(moduleKey);
+    return target ? { config: { ...config, shortCode: target.shortCode }, target } : null;
+  } catch {
+    return null;
+  }
 }

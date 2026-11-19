@@ -8,7 +8,7 @@ import {
   OpenJiuwenError,
   type AgentProgressFilter,
 } from "../integrations/openjiuwen";
-import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { resolveContractQuoteInvocation } from "./openjiuwenRoutes";
 import { sanitizeCopilotWarnings } from "./copilotWarnings";
 import { quoteReference } from "./auditContext";
 import { reportAiSnapshot, reportAiText } from "./aiTaskProgress";
@@ -58,7 +58,8 @@ async function optimizeNoteFromOpenJiuwen(
 ): Promise<string | null> {
   if (!env.featureOpenjiuwenAgent) return null;
   try {
-    const config = resolveOpenJiuwenConfig();
+    const invocation = resolveContractQuoteInvocation("quoteOptimize");
+    const config = invocation?.config;
     if (!config) return null;
     const planLines = plans
       .map(plan => `${plan.key} ${plan.title}：含税总价 ${plan.grandTotal.toFixed(2)} 元、毛利率 ${plan.marginPct.toFixed(1)}%${plan.meetsFloor ? "" : "（低于红线底线）"}`)
@@ -70,7 +71,7 @@ async function optimizeNoteFromOpenJiuwen(
       `数字已由系统核算，本任务仅解释这些方案，无需检索历史报价或调用核算工具，不输出思考过程。` +
       `请给不超过 200 字的中文决策建议：如何在守住毛利红线（软件 35%／硬件 8%）的前提下回应客户预算，推荐哪个方案、让价空间怎么用、什么情况必须走审批。直接输出建议正文，不要标题或 JSON。`;
     const reply = await callOpenJiuwenAgent(config, query, {
-      signal, operationTimeoutMs,
+      signal, operationTimeoutMs, targetKind: invocation?.target.kind,
       channel: "optimize_note",
       context: { userId: actor?.id ?? null, username: actor?.username ?? null, originLabel: "报价工作台 · AI 保毛利方案", ...quoteReference(parsed.quoteId) },
       query,
@@ -80,7 +81,7 @@ async function optimizeNoteFromOpenJiuwen(
   } catch (error) {
     if (signal?.aborted) throw error;
     auditOpenJiuwenFallback(error, "optimize_note", {
-      shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "",
+      shortCode: resolveContractQuoteInvocation("quoteOptimize")?.config.shortCode ?? "",
       userId: actor?.id ?? null,
       username: actor?.username ?? null,
       originLabel: "报价工作台 · AI 保毛利方案",
@@ -491,7 +492,8 @@ export function createCopilotReplyProgressFilter(): AgentProgressFilter {
 /** 中台 agent 通道：把同一套规则与报价上下文发给 openJiuwen，要求只回 JSON；解析失败返回 null 走商汤兜底。 */
 async function parseCopilotViaAgent(parsed: CopilotParseInput, signal?: AbortSignal, operationTimeoutMs?: number, actor?: { id: number; username: string }): Promise<z.infer<typeof CopilotReplySchema> | null> {
   if (!env.featureOpenjiuwenAgent) return null;
-  const config = resolveOpenJiuwenConfig();
+  const invocation = resolveContractQuoteInvocation("quoteRewrite");
+  const config = invocation?.config;
   if (!config) return null;
   const reply = await callOpenJiuwenAgent(
     config,
@@ -502,7 +504,7 @@ ${JSON.stringify(copilotUserPayload(parsed))}
 
 请只输出一个 JSON 对象（不要 Markdown 代码围栏、不要解释文字），并先输出 reply 字段。`,
     {
-      signal, operationTimeoutMs,
+      signal, operationTimeoutMs, targetKind: invocation?.target.kind,
       channel: "copilot_edit",
       // 边生成边把 reply 写进持久进度：浏览器轮询显示增量，关闭/刷新后仍从数据库恢复。
       progressFilter: createCopilotReplyProgressFilter(),
@@ -537,7 +539,7 @@ export async function parseCopilotInstruction(input: CopilotParseInput, opts: Ll
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     auditOpenJiuwenFallback(error, "copilot_edit", {
-      shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "",
+      shortCode: resolveContractQuoteInvocation("quoteRewrite")?.config.shortCode ?? "",
       userId: opts.actor?.id ?? null,
       username: opts.actor?.username ?? null,
       originLabel: "报价参谋",
