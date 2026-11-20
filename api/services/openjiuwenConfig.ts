@@ -75,7 +75,7 @@ function decrypt(record: ConfigRow): string {
   }
 }
 
-/** 解析生效配置：库(enabled) > .env；完全未配置返回 null（接入点走降级链）。 */
+/** 显式停用优先；启用时优先读库，尚未保存配置时可从环境变量接入。 */
 export function resolveOpenJiuwenConfig(): OpenJiuwenConfig | null {
   let record: ConfigRow | undefined;
   try {
@@ -83,6 +83,7 @@ export function resolveOpenJiuwenConfig(): OpenJiuwenConfig | null {
   } catch {
     record = undefined;
   }
+  if (record && !record.enabled) return null;
   if (record?.enabled) {
     try {
       const secret = decrypt(record);
@@ -114,6 +115,7 @@ export function resolveOpenJiuwenConfig(): OpenJiuwenConfig | null {
 /** 合同审查专用 shortCode：库 contract_shortcode 优先，空则回退默认渠道。 */
 export function resolveContractShortCode(): string | null {
   const record = row();
+  if (record && !record.enabled) return null;
   if (record?.enabled) {
     const contract = (record.contractShortCode ?? "").trim();
     if (contract) return contract;
@@ -149,24 +151,17 @@ export function openJiuwenStatus(): OpenJiuwenStatus {
     if (!record) {
       const envConfig = (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
       return envConfig
-        ? { state: "disabled", source: "env", version: 0, hasSecret: !!envConfig.clientSecret, ...configFacts(envConfig), contractShortCode: resolveContractShortCode(), checkedAt: null, checks: null }
+        ? { state: "enabled", source: "env", version: 0, hasSecret: !!envConfig.clientSecret, ...configFacts(envConfig), contractShortCode: resolveContractShortCode(), checkedAt: null, checks: null }
         : { state: "unconfigured", source: "none", version: 0, hasSecret: false, authBase: null, gateway: null, realm: null, clientId: null, workspaceId: null, agentShortCode: null, contractShortCode: null, checkedAt: null, checks: null };
     }
     const parsedChecks = record.checksJson ? safeParseChecks(record.checksJson) : null;
-    let state: OpenJiuwenStatus["state"] = "enabled";
-    let source: OpenJiuwenStatus["source"] = "database";
-    if (!record.enabled) {
-      state = "disabled";
-      const envConfig = (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
-      source = envConfig ? "env" : "none";
-    }
-    const effective = record.enabled ? resolveOpenJiuwenConfig() : (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
+    const effective = record.enabled ? resolveOpenJiuwenConfig() : null;
     return {
-      state,
-      source,
+      state: record.enabled ? effective ? "enabled" : "error" : "disabled",
+      source: "database",
       version: record.version,
       hasSecret: !!(record.encryptedKey ?? process.env.OPENJIUWEN_CLIENT_SECRET?.trim()),
-      ...configFacts(effective),
+      ...configFacts(effective ?? { authBase: record.authBase, gateway: record.gateway, realm: record.realm, clientId: record.clientId, workspaceId: record.workspaceId, shortCode: record.agentShortCode }),
       contractShortCode: (record.contractShortCode ?? "").trim() || null,
       checkedAt: record.checkedAt ? new Date(record.checkedAt).toISOString() : null,
       checks: parsedChecks,
@@ -176,7 +171,7 @@ export function openJiuwenStatus(): OpenJiuwenStatus {
   }
 }
 
-function configFacts(config: OpenJiuwenConfig | null) {
+function configFacts(config: { [K in Exclude<keyof OpenJiuwenConfig, "clientSecret">]: OpenJiuwenConfig[K] | null } | null) {
   return {
     authBase: config?.authBase ?? null,
     gateway: config?.gateway ?? null,
@@ -215,7 +210,17 @@ export async function testOpenJiuwenConfig(input: {
     if (!value.trim()) throw new OpenJiuwenConfigError(`${label} 未填写`);
   }
   const record = row();
-  const savedSecret = record?.encryptedKey ? decrypt(record) : (process.env.OPENJIUWEN_CLIENT_SECRET ?? "").trim();
+  const currentSavedAuthBase = (record?.authBase ?? process.env.OPENJIUWEN_AUTH_BASE ?? "").trim();
+  const currentSavedClientId = (record?.clientId ?? process.env.OPENJIUWEN_CLIENT_ID ?? "").trim();
+  const authBaseChanged = currentSavedAuthBase !== "" && input.authBase.trim() !== currentSavedAuthBase;
+  const clientIdChanged = currentSavedClientId !== "" && input.clientId.trim() !== currentSavedClientId;
+
+  if ((authBaseChanged || clientIdChanged) && !input.clientSecret?.trim()) {
+    throw new OpenJiuwenConfigError("变更认证地址或 Client ID 时，必须显式提供新的 Client Secret，禁止复用已有凭据");
+  }
+  const savedSecret = (!authBaseChanged && !clientIdChanged && record?.encryptedKey)
+    ? decrypt(record)
+    : (!authBaseChanged && !clientIdChanged ? (process.env.OPENJIUWEN_CLIENT_SECRET ?? "").trim() : "");
   const candidate: OpenJiuwenConfig = {
     authBase: input.authBase.trim(), realm: input.realm.trim(), clientId: input.clientId.trim(),
     clientSecret: (input.clientSecret ?? "").trim() || savedSecret.trim(), gateway: input.gateway.trim(),
@@ -297,7 +302,14 @@ export async function saveOpenJiuwenConfig(
     throw new OpenJiuwenConfigError("配置已变更，原提交未覆盖，请刷新后重试", 409);
 
   // secret：输入明文=覆盖；空串=清除（回退 env）；undefined=保持现状（用现有密文或 env 测试）
-  const existingSecret = record?.encryptedKey ? decrypt(record) : (process.env.OPENJIUWEN_CLIENT_SECRET ?? "").trim();
+  const currentSavedAuthBase = (record?.authBase ?? process.env.OPENJIUWEN_AUTH_BASE ?? "").trim();
+  const currentSavedClientId = (record?.clientId ?? process.env.OPENJIUWEN_CLIENT_ID ?? "").trim();
+  const authBaseChanged = currentSavedAuthBase !== "" && input.authBase.trim() !== currentSavedAuthBase;
+  const clientIdChanged = currentSavedClientId !== "" && input.clientId.trim() !== currentSavedClientId;
+  if ((authBaseChanged || clientIdChanged) && (input.clientSecret === undefined || !input.clientSecret.trim())) {
+    throw new OpenJiuwenConfigError("变更认证地址或 Client ID 时，必须显式提供新的 Client Secret，禁止复用已有凭据");
+  }
+  const existingSecret = (!authBaseChanged && !clientIdChanged && record?.encryptedKey) ? decrypt(record) : (!authBaseChanged && !clientIdChanged ? (process.env.OPENJIUWEN_CLIENT_SECRET ?? "").trim() : "");
   const secretForTest = input.clientSecret === undefined ? existingSecret : input.clientSecret.trim();
   if (!secretForTest) throw new OpenJiuwenConfigError("Client Secret 未配置：首次保存请填写，或先在 .env 提供 OPENJIUWEN_CLIENT_SECRET");
 

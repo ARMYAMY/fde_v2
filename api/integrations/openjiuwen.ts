@@ -60,9 +60,13 @@ export type OpenJiuwenAgentReply = {
 
 const REQUEST_TIMEOUT_MS = 60_000;
 
-function withMs<T>(p: Promise<T>, ms: number): Promise<T> {
+function withMs<T>(p: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new OpenJiuwenError(`openJiuwen 请求超时(${ms}ms)`, "network")), ms);
+    const timer = setTimeout(() => {
+      // 超时清理回调失败不应阻断超时拒绝
+      try { onTimeout?.(); } catch { /* 忽略清理异常 */ }
+      reject(new OpenJiuwenError(`openJiuwen 请求超时(${ms}ms)`, "network"));
+    }, ms);
     p.then(
       value => { clearTimeout(timer); resolve(value); },
       error => { clearTimeout(timer); reject(error); }
@@ -100,7 +104,18 @@ export function validateOpenJiuwenConfig(config: OpenJiuwenConfig): void {
 
 type TokenEntry = { token: string; expiresAt: number; configKey?: string };
 let cachedToken: TokenEntry | null = null;
+const pendingTokens = new Map<string, Promise<string>>();
 const TOKEN_REFRESH_MARGIN_MS = 30_000;
+
+function waitForToken(pending: Promise<string>, signal?: AbortSignal): Promise<string> {
+  if (!signal) return pending;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new OpenJiuwenError("openJiuwen 认证已取消", "network"));
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    void pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
 
 /** 服务账号 token：缓存 + 到期前刷新（300s 有效）。测试可通过注入 reset。 */
 export async function fetchOpenJiuwenToken(
@@ -108,47 +123,70 @@ export async function fetchOpenJiuwenToken(
   signal?: AbortSignal,
   fetchImpl: typeof fetch = fetch
 ): Promise<string> {
+  if (signal?.aborted) throw new OpenJiuwenError("openJiuwen 认证已取消", "network");
   const configKey = createHash("sha256").update(JSON.stringify([config.authBase, config.realm, config.clientId, config.clientSecret, config.gateway])).digest("hex");
   if (cachedToken && (cachedToken.configKey === configKey || cachedToken.configKey === undefined) && cachedToken.expiresAt - TOKEN_REFRESH_MARGIN_MS > Date.now()) return cachedToken.token;
-  const body = new URLSearchParams({
-    grant_type: "client_credentials",
-    client_id: config.clientId,
-    client_secret: config.clientSecret,
-    scope: "openid profile email",
+  const existing = pendingTokens.get(configKey);
+  if (existing) return waitForToken(existing, signal);
+  const pending = Promise.resolve().then(async () => {
+    try {
+      const body = new URLSearchParams({
+        grant_type: "client_credentials",
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        scope: "openid profile email",
+      });
+      const response = await withMs(
+        fetchImpl(`${config.authBase}/realms/${encodeURIComponent(config.realm)}/protocol/openid-connect/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: body.toString(),
+          redirect: "error",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        }),
+        REQUEST_TIMEOUT_MS
+      ).catch(() => { throw new OpenJiuwenError("openJiuwen 认证服务连接失败或超时", "network"); });
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new OpenJiuwenError(`openJiuwen 认证失败 (HTTP ${response.status})`, "auth", response.status);
+      }
+      const payload = (await withMs(readJson(response), REQUEST_TIMEOUT_MS, () => void response.body?.cancel().catch(() => {}))) as { access_token?: unknown; expires_in?: unknown } | null;
+      if (!payload || typeof payload.access_token !== "string" || !payload.access_token) {
+        throw new OpenJiuwenError(
+          "openJiuwen 认证服务未返回有效令牌",
+          "protocol",
+          response.status
+        );
+      }
+      const entry = {
+        token: payload.access_token,
+        configKey,
+        expiresAt: Date.now() + (typeof payload.expires_in === "number" ? payload.expires_in * 1000 : 240_000),
+      };
+      if (pendingTokens.get(configKey) === pending) cachedToken = entry;
+      return entry.token;
+    } finally {
+      if (pendingTokens.get(configKey) === pending) pendingTokens.delete(configKey);
+    }
   });
-  const response = await withMs(
-    fetchImpl(`${config.authBase}/realms/${encodeURIComponent(config.realm)}/protocol/openid-connect/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: body.toString(),
-      redirect: "error",
-      signal: AbortSignal.any(signal ? [signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)] : [AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
-    }),
-    REQUEST_TIMEOUT_MS
-  ).catch(() => { throw new OpenJiuwenError("openJiuwen 认证服务连接失败或超时", "network"); });
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => {});
-    throw new OpenJiuwenError(`openJiuwen 认证失败 (HTTP ${response.status})`, "auth", response.status);
-  }
-  const payload = (await withMs(readJson(response), REQUEST_TIMEOUT_MS)) as { access_token?: unknown; expires_in?: unknown } | null;
-  if (!payload || typeof payload.access_token !== "string" || !payload.access_token) {
-    throw new OpenJiuwenError(
-      "openJiuwen 认证服务未返回有效令牌",
-      "protocol",
-      response.status
-    );
-  }
-  cachedToken = {
-    token: payload.access_token,
-    configKey,
-    expiresAt: Date.now() + (typeof payload.expires_in === "number" ? payload.expires_in * 1000 : 240_000),
-  };
-  return cachedToken.token;
+  pendingTokens.set(configKey, pending);
+  return waitForToken(pending, signal);
 }
 
 /** 注入/清空 token 缓存（测试用）。 */
 export function __setCachedToken(entry: TokenEntry | null): void {
   cachedToken = entry;
+  pendingTokens.clear();
+}
+
+/** 读取当前内存中的 token 缓存（测试与排障用）。 */
+export function __getCachedToken(): TokenEntry | null {
+  return cachedToken;
+}
+
+/** 主动失效内存中的 token 缓存（401/403 触发自愈，避免沿用失效 token）。 */
+export function invalidateCachedToken(token: string): void {
+  if (cachedToken?.token === token) cachedToken = null;
 }
 
 /** 解析 chat SSE：逐行取 data: JSON，聚合 summary_response 与 plugin_start。 */
@@ -296,7 +334,7 @@ export function auditOpenJiuwenFallback(
 export type AgentProgressFilter = { feed: (chunk: string) => string; final: (text: string) => string };
 
 /** 调用发布态 agent（SSE，取 summary_response）。失败抛 OpenJiuwenError。 */
-type AgentCallOptions = { signal?: AbortSignal; fetchImpl?: typeof fetch; token?: string; channel?: string; operationTimeoutMs?: number; context?: AgentCallContext; query?: string; progressFilter?: AgentProgressFilter; targetKind?: "agent" | "workflow"; deferAudit?: boolean };
+type AgentCallOptions = { signal?: AbortSignal; fetchImpl?: typeof fetch; token?: string; channel?: string; operationTimeoutMs?: number; context?: AgentCallContext; query?: string; progressFilter?: AgentProgressFilter; targetKind?: "agent" | "workflow"; deferAudit?: boolean; _isRetry?: boolean };
 
 /** 由业务校验后记录终态，避免同一次请求先成功、后降级。 */
 export function auditOpenJiuwenEstimateResult(reply: OpenJiuwenAgentReply, context: AgentCallContext & { shortCode: string }, outcome: "estimate_ready" | "needs_clarification") {
@@ -444,6 +482,16 @@ async function callAgentInner(
   }
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});
+    if ((response.status === 401 || response.status === 403) && !opts._isRetry) {
+      invalidateCachedToken(token);
+      const freshToken = await fetchOpenJiuwenToken(config, opts.signal, opts.fetchImpl).catch(() => null);
+      if (freshToken) {
+        return callAgentInner(config, query, { ...opts, token: freshToken, _isRetry: true });
+      }
+    }
+    if (response.status === 401 || response.status === 403) {
+      invalidateCachedToken(token);
+    }
     throw tagError(new OpenJiuwenError(
       `openJiuwen 智能体调用失败 (HTTP ${response.status})`,
       response.status === 401 || response.status === 403 ? "auth" : "agent",
@@ -503,6 +551,26 @@ export type OpenJiuwenPlatformAgent = {
 };
 
 const AGENT_LIST_TIMEOUT_MS = 15_000;
+export const CHANNELS_FETCH_CONCURRENCY = 6;
+
+/** 受控并发映射：按固定池容量并发执行异步任务，保持输入顺序，避免瞬时打垮上游网关。 */
+export async function pooledMap<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  if (items.length === 0) return results;
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      results[current] = await fn(items[current], current);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 function textOf(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -516,7 +584,8 @@ async function getPlatformJson(
   url: string,
   token: string,
   fetchImpl: typeof fetch,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  retryConfig?: OpenJiuwenConfig
 ): Promise<unknown> {
   const timeoutSignal = AbortSignal.timeout(AGENT_LIST_TIMEOUT_MS);
   const response = await withMs(
@@ -530,6 +599,16 @@ async function getPlatformJson(
   ).catch(() => { throw new OpenJiuwenError("openJiuwen Agent 列表连接失败或超时", "network"); });
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});
+    if ((response.status === 401 || response.status === 403) && retryConfig) {
+      invalidateCachedToken(token);
+      const freshToken = await fetchOpenJiuwenToken(retryConfig, signal, fetchImpl).catch(() => null);
+      if (freshToken) {
+        return getPlatformJson(url, freshToken, fetchImpl, signal);
+      }
+    }
+    if (response.status === 401 || response.status === 403) {
+      invalidateCachedToken(token);
+    }
     throw new OpenJiuwenError(
       `openJiuwen Agent 列表读取失败 (HTTP ${response.status})`,
       response.status === 401 || response.status === 403 ? "auth" : "agent",
@@ -562,7 +641,8 @@ export async function listOpenJiuwenPlatformAgents(
     `${config.gateway}/v1/0/agent-manager/agents?workspace_id=${workspace}`,
     token,
     fetchImpl,
-    opts.signal
+    opts.signal,
+    config
   );
   const record = payload as Record<string, unknown> | unknown[] | null;
   const rows = Array.isArray(record)
@@ -592,14 +672,15 @@ export async function listOpenJiuwenPlatformAgents(
     }];
   });
 
-  // 渠道单独取：某个 Agent 渠道接口失败不应拖垮整个目录。
-  const withChannels = await Promise.all(agents.map(async agent => {
+  // 渠道单独取：某个 Agent 渠道接口失败不应拖垮整个目录；受控并发避免瞬时打垮网关。
+  const withChannels = await pooledMap(agents, CHANNELS_FETCH_CONCURRENCY, async agent => {
     try {
       const channelPayload = await getPlatformJson(
         `${config.gateway}/v1/0/agent-manager/agents/${encodeURIComponent(agent.agentId)}/channels?workspace_id=${workspace}`,
         token,
         fetchImpl,
-        opts.signal
+        opts.signal,
+        config
       );
       const channelRecord = channelPayload as Record<string, unknown> | null;
       const channels = Array.isArray(channelRecord?.channel_list)
@@ -622,7 +703,7 @@ export async function listOpenJiuwenPlatformAgents(
     } catch {
       return agent;
     }
-  }));
+  });
 
   return withChannels.sort((a, b) => {
     const published = (agent: OpenJiuwenPlatformAgent) => (agent.status?.toLowerCase() === "published" ? 0 : 1);
@@ -665,7 +746,8 @@ export async function listOpenJiuwenPlatformWorkflows(
     `${config.gateway}/v1/0/agent-manager/workflows?workspace_id=${workspace}`,
     token,
     fetchImpl,
-    opts.signal
+    opts.signal,
+    config
   );
   const record = payload as Record<string, unknown> | unknown[] | null;
   const rows = Array.isArray(record)
@@ -696,13 +778,14 @@ export async function listOpenJiuwenPlatformWorkflows(
     }];
   });
 
-  const withChannels = await Promise.all(workflows.map(async workflow => {
+  const withChannels = await pooledMap(workflows, CHANNELS_FETCH_CONCURRENCY, async workflow => {
     try {
       const channelPayload = await getPlatformJson(
         `${config.gateway}/v1/0/agent-manager/workflows/${encodeURIComponent(workflow.workflowId)}/channels?workspace_id=${workspace}`,
         token,
         fetchImpl,
-        opts.signal
+        opts.signal,
+        config
       );
       const channelRecord = channelPayload as Record<string, unknown> | null;
       const channels = Array.isArray(channelRecord?.channel_list)
@@ -725,7 +808,7 @@ export async function listOpenJiuwenPlatformWorkflows(
     } catch {
       return workflow;
     }
-  }));
+  });
 
   return withChannels.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
 }

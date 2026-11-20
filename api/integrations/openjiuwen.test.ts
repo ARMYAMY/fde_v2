@@ -3,12 +3,14 @@ import { withAiTaskProgress, type AiTaskProgressEvent } from "../services/aiTask
 import { aiHasCapacity } from "../services/aiResources";
 
 import {
+  __getCachedToken,
   __setCachedToken,
   callOpenJiuwenAgent,
   fetchOpenJiuwenToken,
   listOpenJiuwenPlatformAgents,
   OpenJiuwenError,
   parseOpenJiuwenSse,
+  pooledMap,
   resolveOpenJiuwenConfigFromEnv,
   type OpenJiuwenConfig,
 } from "./openjiuwen";
@@ -107,10 +109,56 @@ describe("fetchOpenJiuwenToken", () => {
     __setCachedToken(null);
   });
 
+  it("shares refreshes only for matching credentials and keeps other waiters alive when one cancels", async () => {
+    __setCachedToken(null);
+    let finish!: (response: Response) => void;
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(jsonResponse(200, { access_token: "other", expires_in: 300 }));
+    const controller = new AbortController();
+    const cancelled = fetchOpenJiuwenToken(config, controller.signal, fetchImpl);
+    const shared = fetchOpenJiuwenToken(config, undefined, fetchImpl);
+    const other = fetchOpenJiuwenToken({ ...config, clientSecret: "different" }, undefined, fetchImpl);
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ kind: "network" });
+    await expect(other).resolves.toBe("other");
+    expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    finish(jsonResponse(200, { access_token: "shared", expires_in: 300 }));
+    await expect(shared).resolves.toBe("shared");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    __setCachedToken(null);
+  });
+
+  it("does not replay a generation when the gateway cannot confirm its outcome", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 502 }));
+    await expect(callOpenJiuwenAgent(config, "模拟需求", { token: "test-token", fetchImpl })).rejects.toMatchObject({ status: 502 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("token 端点失败抛 auth 错误", async () => {
     __setCachedToken(null);
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(401, { error: "unauthorized_client", error_description: "Invalid client credentials" }));
     await expect(fetchOpenJiuwenToken(config, undefined, fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({ kind: "auth", message: "openJiuwen 认证失败 (HTTP 401)" });
+    __setCachedToken(null);
+  });
+
+  it("coalesces concurrent in-flight token fetches to prevent thundering herd", async () => {
+    __setCachedToken(null);
+    let resolveFetch!: (res: Response) => void;
+    const fetchPromise = new Promise<Response>(resolve => { resolveFetch = resolve; });
+    const fetchImpl = vi.fn().mockImplementation(() => fetchPromise);
+
+    const call1 = fetchOpenJiuwenToken(config, undefined, fetchImpl as unknown as typeof fetch);
+    const call2 = fetchOpenJiuwenToken(config, undefined, fetchImpl as unknown as typeof fetch);
+    const call3 = fetchOpenJiuwenToken(config, undefined, fetchImpl as unknown as typeof fetch);
+
+    resolveFetch(jsonResponse(200, { access_token: "coalesced-tok", expires_in: 300 }));
+
+    const [t1, t2, t3] = await Promise.all([call1, call2, call3]);
+    expect(t1).toBe("coalesced-tok");
+    expect(t2).toBe("coalesced-tok");
+    expect(t3).toBe("coalesced-tok");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
     __setCachedToken(null);
   });
 });
@@ -186,11 +234,33 @@ describe("callOpenJiuwenAgent", () => {
     expect(JSON.parse(String(init.body)).query).toBe("这单怎么报？");
   });
 
-  it("401/403 抛 auth 错误", async () => {
+  it("401/403 抛 auth 错误并使 token 缓存失效以触发后续自愈", async () => {
+    __setCachedToken({ token: "cached-token-1", expiresAt: Date.now() + 100_000 });
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(401, { error_code: "x", error_msg: "认证失败" }));
     await expect(
-      callOpenJiuwenAgent(config, "q", { token: "bad", fetchImpl: fetchImpl as unknown as typeof fetch })
+      callOpenJiuwenAgent(config, "q", { token: "cached-token-1", fetchImpl: fetchImpl as unknown as typeof fetch })
     ).rejects.toThrow(OpenJiuwenError);
+    expect(__getCachedToken()).toBeNull();
+  });
+
+  it("遭遇 401 时自动重新获取 Token 并透明重试一次", async () => {
+    __setCachedToken({ token: "expired-token", expiresAt: Date.now() + 100_000 });
+    let agentCalls = 0;
+    const fetchImpl = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).includes("/protocol/openid-connect/token")) {
+        return jsonResponse(200, { access_token: "refreshed-token", expires_in: 300 });
+      }
+      agentCalls++;
+      if (agentCalls === 1) {
+        return jsonResponse(401, { error_code: "token_expired", error_msg: "Token 过期" });
+      }
+      return new Response(`data: ${JSON.stringify({ event: "summary_response", content: "重试成功" })}\n\n`);
+    });
+
+    const reply = await callOpenJiuwenAgent(config, "hi", { fetchImpl: fetchImpl as unknown as typeof fetch, deferAudit: true });
+    expect(reply.text).toBe("重试成功");
+    expect(__getCachedToken()?.token).toBe("refreshed-token");
+    __setCachedToken(null);
   });
 
   it("按网页工作流协议发送输入，只取成功终态的输出", async () => {
@@ -280,5 +350,24 @@ describe("listOpenJiuwenPlatformAgents", () => {
       listOpenJiuwenPlatformAgents(config, { fetchImpl: fetchImpl as unknown as typeof fetch })
     ).rejects.toMatchObject({ kind: "auth", status: 401 });
     __setCachedToken(null);
+  });
+});
+
+describe("pooledMap", () => {
+  it("按固定并发上限执行任务并保持结果顺序", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const items = [10, 20, 30, 40, 50, 60, 70];
+    const results = await pooledMap(items, 3, async (val, idx) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      active -= 1;
+      return `${idx}:${val * 2}`;
+    });
+    expect(maxActive).toBeLessThanOrEqual(3);
+    expect(results).toEqual([
+      "0:20", "1:40", "2:60", "3:80", "4:100", "5:120", "6:140"
+    ]);
   });
 });
