@@ -192,7 +192,7 @@ export async function draftQuote(
   },
   mode: "product" | "project" = "product",
   historicalNotes: Array<{ kind: string; content: string }> = [],
-  opts: { signal?: AbortSignal; operationTimeoutMs?: number } = {}
+  opts: LlmChatOptions = {}
 ) {
   const input = QuoteDraftInputSchema.parse({ requirement: requirementInput, mode });
   const rules = PriceBookRulesSchema.parse(book.rulesJson);
@@ -220,7 +220,7 @@ export async function draftQuote(
         },
       ],
       projectProposalSchemaForCatalog(rules, input.requirement),
-      { temperature: 0.1, maxTokens: 4000, signal: opts.signal, operationTimeoutMs: opts.operationTimeoutMs }
+      { ...opts, temperature: 0.1, maxTokens: 4000 }
     );
 
     const phases = proposal.phases.map((phase, index) => ({
@@ -263,7 +263,7 @@ export async function draftQuote(
       },
     ],
     productProposalSchemaForCatalog(rules, input.requirement),
-    { temperature: 0.1, maxTokens: 3000, signal: opts.signal, operationTimeoutMs: opts.operationTimeoutMs }
+    { ...opts, temperature: 0.1, maxTokens: 3000 }
   );
 
   return {

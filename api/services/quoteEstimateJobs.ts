@@ -171,22 +171,15 @@ async function run(userId: number, requestId: string, lane: Job["lane"], control
         }
       }
     };
-    // Retry one transient failure; never retry invalid business evidence, role or money validation.
-    const maxAttempts = task ? 1 : 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      db.prepare("UPDATE quote_estimate_jobs SET attempt=?, updated_at=? WHERE user_id=? AND request_id=? AND status='running'").run(attempt, Date.now(), userId, requestId);
-      try {
-        const result = await withAiActor(userId, () => withAiLane(lane, () => withAiTaskProgress(onProgress, async () => task
-          ? (await import("./quoteAiTaskHandlers")).executeQuoteAiTask(task.taskKind, task.payload, userId, controller.signal)
-          : estimateBuilderWithAi(input!, { userId, signal: controller.signal, operationTimeoutMs: 170_000 }))));
-        controller.signal.throwIfAborted();
-        db.prepare(`UPDATE quote_estimate_jobs SET status='succeeded', result_json=?, error=NULL, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`).run(JSON.stringify(result), Date.now(), Date.now(), userId, requestId);
-        return;
-      } catch (error) {
-        if (attempt < maxAttempts && !controller.signal.aborted && error instanceof TRPCError && ["SERVICE_UNAVAILABLE", "TIMEOUT"].includes(error.code)) continue;
-        throw error;
-      }
-    }
+    // The estimate service owns fallback and provider retries within its own budget.
+    db.prepare("UPDATE quote_estimate_jobs SET attempt=1, updated_at=? WHERE user_id=? AND request_id=? AND status='running'").run(Date.now(), userId, requestId);
+    const handlers = await import("./quoteAiTaskHandlers");
+    controller.signal.throwIfAborted();
+    const result = await withAiActor(userId, () => withAiLane(lane, () => withAiTaskProgress(onProgress, () => task
+      ? handlers.executeQuoteAiTask(task.taskKind, task.payload, userId, controller.signal)
+      : estimateBuilderWithAi(input!, { userId, actor: handlers.quoteAiTaskActor(userId), signal: controller.signal, operationTimeoutMs: 170_000 }))));
+    controller.signal.throwIfAborted();
+    db.prepare(`UPDATE quote_estimate_jobs SET status='succeeded', result_json=?, error=NULL, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`).run(JSON.stringify(result), Date.now(), Date.now(), userId, requestId);
   } catch (error) {
     const message = controller.signal.aborted ? "本次估算已停止，需求已保留，可重新估算" : error instanceof TRPCError ? error.message : "后台估算未完成，需求已保留，请重试";
     db.prepare(`UPDATE quote_estimate_jobs SET status='failed', error=?, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`).run(message.slice(0, 500), Date.now(), Date.now(), userId, requestId);
@@ -226,15 +219,23 @@ export async function startQuoteAiTask(userId: number, requestId: string, kind: 
   const payload = handlers.validateQuoteAiTask(kind, input);
   const fingerprint = createHash("sha256").update(JSON.stringify({ kind, scope, payload })).digest("hex");
   const exists = dbOf().prepare("SELECT 1 FROM quote_estimate_jobs WHERE user_id=? AND request_id=? AND (status IN ('queued','running') OR updated_at >= ?)").get(userId, requestId, Date.now() - retentionMs);
+  if (exists) await handlers.assertQuoteAiTaskReadable(kind, payload, userId);
   const initial = exists ? null : await handlers.prepareQuoteAiTaskSnapshot(kind, payload, userId);
   return taskView(startRaw(userId, requestId, { taskKind: kind, scope, payload, fingerprint } satisfies TaskEnvelope, initial));
 }
-export function getQuoteAiTask(userId: number, requestId: string) {
+async function assertJobReadable(job: Job) {
+  if (job.task_kind !== "contractReview") return;
+  const { assertQuoteAiTaskReadable } = await import("./quoteAiTaskHandlers");
+  await assertQuoteAiTaskReadable(job.task_kind, envelope(job.input_json)?.payload, job.user_id);
+}
+
+export async function getQuoteAiTask(userId: number, requestId: string) {
   const job = find(userId, requestId, true);
+  await assertJobReadable(job);
   if (job.status === "queued") scheduleDrain();
   return taskView(job);
 }
-export function latestQuoteAiTask(userId: number, scope: string) {
+export async function latestQuoteAiTask(userId: number, scope: string) {
   const row = dbOf().prepare(`SELECT request_id FROM quote_estimate_jobs WHERE user_id=? AND task_scope=?
     AND (status IN ('queued','running') OR updated_at >= ?) ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(userId, scope, Date.now() - retentionMs) as { request_id: string } | undefined;
   return row ? getQuoteAiTask(userId, row.request_id) : null;
@@ -250,7 +251,8 @@ function cancelJob(userId: number, requestId: string, expectTask: boolean, messa
   }
   return find(userId, requestId, expectTask);
 }
-export function cancelQuoteAiTask(userId: number, requestId: string) {
+export async function cancelQuoteAiTask(userId: number, requestId: string) {
+  await assertJobReadable(find(userId, requestId, true));
   return taskView(cancelJob(userId, requestId, true, "已取消，输入和已有内容已保留"));
 }
 export function getQuoteEstimate(userId: number, requestId: string) {

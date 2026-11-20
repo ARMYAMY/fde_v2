@@ -256,6 +256,25 @@ describe("生成与派生", () => {
     }
   });
 
+  it("采购订单行备注自动过滤内部敏感核算术语", async () => {
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    // 注入带有内部成本备注的明细
+    const rev = db.select().from(schema.quoteRevisions).where(eq(schema.quoteRevisions.quoteId, quoteId)).get()!;
+    const bd = rev.breakdownJson;
+    const modifiedLines = bd.lines.map(l => ({ ...l, note: "实施人天；内部成本率 35%，底价不向客户披露。" }));
+    db.update(schema.quoteRevisions).set({ breakdownJson: { ...bd, lines: modifiedLines } }).where(eq(schema.quoteRevisions.id, rev.id)).run();
+
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const contract = await getQuoteContract(OWNER, contractId);
+    const poRemarks = [...contract.purchaseOrder.annualLines, ...contract.purchaseOrder.customLines].map(l => l.remark);
+    for (const rem of poRemarks) {
+      expect(rem).not.toContain("成本");
+      expect(rem).not.toContain("底价");
+      expect(rem).not.toContain("毛利");
+    }
+  });
+
   it("并发签署后迟到的正文保存不能解锁或覆盖合同", async () => {
     insertUser(2, "user", "owner");
     const quoteId = insertQuote();

@@ -7,6 +7,7 @@ vi.mock("../queries/connection", async () => {
 });
 vi.mock("./quoteBuilderEstimateService", () => ({ estimateBuilderWithAi: vi.fn() }));
 vi.mock("./quoteAiTaskHandlers", () => ({
+  quoteAiTaskActor: (id: number) => ({ id, role: "user" }),
   validateQuoteAiTask: (_kind: string, input: unknown) => input,
   prepareQuoteAiTaskSnapshot: () => null,
   executeQuoteAiTask: () => new Promise(() => {}),
@@ -58,11 +59,12 @@ describe("durable quote estimate jobs", () => {
     expect(getQuoteEstimate(1, "request-2").status).toBe("cancelled");
     expect(getQuoteEstimate(1, "request-2").result).toBeNull();
   });
-  it("retries a transient disconnect once, but retains validation failures without silently pricing", async () => {
+  it("lets the estimate service own retries and preserves the failure without starting another operation", async () => {
     estimate.mockRejectedValueOnce(new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "通道中断" }));
     startQuoteEstimate(1, "retry", input);
-    await vi.waitFor(() => expect(getQuoteEstimate(1, "retry").status).toBe("succeeded"));
-    expect(getQuoteEstimate(1, "retry").attempt).toBe(2);
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "retry").status).toBe("failed"));
+    expect(getQuoteEstimate(1, "retry").attempt).toBe(1);
+    expect(estimate).toHaveBeenCalledTimes(1);
     estimate.mockRejectedValue(new TRPCError({ code: "BAD_GATEWAY", message: "原文证据未通过校验" }));
     startQuoteEstimate(1, "invalid", input);
     await vi.waitFor(() => expect(getQuoteEstimate(1, "invalid").status).toBe("failed"));
@@ -89,11 +91,11 @@ describe("durable quote estimate jobs", () => {
   it("isolates task families and removes attachment bytes when cancelling before execution", async () => {
     startQuoteEstimate(1, "estimate", input);
     await startQuoteAiTask(1, "recognize", "recognize", "scope", { fileName: "request.pdf", dataBase64: "test-file-bytes" });
-    expect(() => cancelQuoteAiTask(1, "estimate")).toThrow(/不存在/);
+    await expect(cancelQuoteAiTask(1, "estimate")).rejects.toThrow(/不存在/);
     expect(() => cancelQuoteEstimate(1, "recognize")).toThrow(/不存在/);
-    expect(() => getQuoteAiTask(2, "recognize")).toThrow(/不存在/);
-    expect(latestQuoteAiTask(1, "scope")).toMatchObject({ status: "queued", input: { fileName: "request.pdf" } });
-    expect(cancelQuoteAiTask(1, "recognize").status).toBe("cancelled");
+    await expect(getQuoteAiTask(2, "recognize")).rejects.toThrow(/不存在/);
+    expect(await latestQuoteAiTask(1, "scope")).toMatchObject({ status: "queued", input: { fileName: "request.pdf" } });
+    expect((await cancelQuoteAiTask(1, "recognize")).status).toBe("cancelled");
     expect((db.prepare("SELECT input_json FROM quote_estimate_jobs WHERE request_id='recognize'").get() as { input_json: string }).input_json).not.toContain("dataBase64");
     cancelQuoteEstimate(1, "estimate");
   });

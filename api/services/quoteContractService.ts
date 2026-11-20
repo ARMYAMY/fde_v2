@@ -34,7 +34,7 @@ import { getQuoteDetail } from "./quoteService";
 import { contractReadScopeFor, loadQuoteAccess } from "./quoteAccess";
 import { canReadQuote } from "./quoteAccessPolicy";
 import { moneyText, docDate } from "./quoteConfirmationService";
-import { containsInternalTerm } from "./quoteConfirmationRules";
+import { containsInternalTerm, sanitizeCustomerText } from "./quoteConfirmationRules";
 import { contractClausesFromLegacy, loadCompanyProfile, loadContractTemplate } from "./quoteContractTemplate";
 import { migrateQuoteContractSchema, migrateSignedContractSnapshots, migrateFinalizedContractSnapshots, quoteContracts } from "./quoteContractSchema";
 import { loadPermissionGrants } from "./permissionGrants";
@@ -106,9 +106,12 @@ function amountsOf(breakdown: QuoteBreakdown | null): QuoteContractDocument["amo
 }
 
 function backgroundOf(title: string, presentation: QuotePresentation, customerName: string): string {
+  const safeTitle = sanitizeCustomerText(title, title);
   const delivery = presentation.deliveryScope?.trim();
-  const base = `甲方（${customerName}）拟就「${title}」项目向乙方采购软硬件一体交付服务，双方经协商一致，以双方确认的报价单为计价依据签订本合同。`;
-  return delivery ? `${base}项目范围口径：${delivery}`.slice(0, 2000) : base.slice(0, 2000);
+  const safeDelivery = delivery ? sanitizeCustomerText(delivery, "") : "";
+  const base = `甲方（${customerName}）拟就「${safeTitle}」项目向乙方采购软硬件一体交付服务，双方经协商一致，以双方确认的报价单为计价依据签订本合同。`;
+  const full = safeDelivery ? `${base}项目范围口径：${safeDelivery}` : base;
+  return full.slice(0, 2000);
 }
 
 /** 合同业务信息默认值：服务期限留空（文档保留占位），税率按报价税目汇总，甲方联系人取报价联系人。 */
@@ -133,6 +136,11 @@ function quantityTextOf(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
 }
 
+function sanitizeRemark(text: string): string {
+  if (!text) return "";
+  return containsInternalTerm(text) ? sanitizeCustomerText(text, "") : text;
+}
+
 function poLineOf(row: PurchaseOrderLineData): PurchaseOrderLine {
   return {
     key: row.key,
@@ -144,7 +152,7 @@ function poLineOf(row: PurchaseOrderLineData): PurchaseOrderLine {
     unitPriceText: moneyText(row.unitPriceCents),
     totalText: moneyText(row.amountCents),
     taxRateText: row.rateLabel,
-    remark: row.remark,
+    remark: sanitizeRemark(row.remark),
   };
 }
 
@@ -303,7 +311,7 @@ function loadContractDocument(row: ContractRow, actor: ContractActor, detail: Aw
 
 function getRow(contractId: number): ContractRow {
   const row = getDb().select().from(quoteContracts).where(eq(quoteContracts.id, contractId)).limit(1).get();
-  if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "合同不存在" });
+  if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "合同不存在或无权访问" });
   return row;
 }
 
@@ -371,7 +379,7 @@ export async function getQuoteContract(actor: ContractActor, contractId: number,
   // 合同继承报价的读权限：不可读统一 404，避免通过合同号探测报价是否存在。
   const access = await loadQuoteAccess(actor, row.quoteId);
   if (!canReadQuote(actor, access.quote, access.projectContext, access.grants)) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在或无权访问" });
+    throw new TRPCError({ code: "NOT_FOUND", message: "合同不存在或无权访问" });
   }
   const ability = buildContractAbility(actor, access.quote, access.projectContext, access.grants);
   const abilities = {
@@ -542,7 +550,7 @@ export async function changeContractStatus(
     if (snapshot) {
       const document = { ...snapshot, status: input.status, statusLabel: CONTRACT_STATUS_LABELS[input.status], statusNote, editable: false, editToken: editTokenOf({ ...row, status: input.status, revisionNo, statusNote }), updatedAt: changedAt.toISOString() };
       const table = signed ? "quote_contract_signed_snapshots" : "quote_contract_finalized_snapshots";
-      sqlite.prepare(`INSERT INTO ${table} (contract_id, document_json) VALUES (?, ?)`).run(row.id, JSON.stringify(document));
+      sqlite.prepare(`INSERT OR REPLACE INTO ${table} (contract_id, document_json) VALUES (?, ?)`).run(row.id, JSON.stringify(document));
     }
     if (row.status === "finalized") sqlite.prepare("DELETE FROM quote_contract_finalized_snapshots WHERE contract_id=?").run(row.id);
     return { status: input.status, changedAt: changedAt.toISOString() };
