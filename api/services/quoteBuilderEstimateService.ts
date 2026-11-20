@@ -41,6 +41,17 @@ const ProposalSchema = z.object({
   questions: z.array(z.string().trim().min(1).max(500)).max(30),
 }).strict();
 
+/** 超过该长度的需求不再等中台工作流：实测长 RFI 会让工作流自身返回 INVALID_WORKFLOW_OUTPUT。 */
+const WORKFLOW_MAX_REQUIREMENT_CHARS = 4_000;
+
+/** 工作流异常时直接返回 {error:"INVALID_WORKFLOW_OUTPUT"}，不是提案结构。 */
+function workflowErrorCode(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(record, "items")) return null;
+  return typeof record.error === "string" ? record.error : null;
+}
+
 type Source = { text: string; offsets: number[]; original: string };
 const isWhitespace = (character: string) => /[\s\u200B\uFEFF]/u.test(character);
 const compact = (text: string) => text.replace(/[\s\u200B\uFEFF]/gu, "");
@@ -237,13 +248,21 @@ async function proposalFromOpenJiuwen(
     });
     try {
       const raw = reply.text.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/iu, "$1");
-      const proposal = schema.parse(JSON.parse(raw));
+      const parsedRaw = JSON.parse(raw) as unknown;
+      const workflowError = workflowErrorCode(parsedRaw);
+      if (workflowError) {
+        console.warn(JSON.stringify({ event: "oj_workflow_invalid_output", requestId: reply.requestId, code: workflowError }));
+        throw new OpenJiuwenError(`工作流返回 ${workflowError}`, "protocol");
+      }
+      const proposal = schema.parse(parsedRaw);
       if (!proposal.items.length && !proposal.questions.length) throw new Error("empty proposal");
       auditOpenJiuwenEstimateResult(reply, auditContext, proposal.items.length ? "estimate_ready" : "needs_clarification");
       return proposal;
-    } catch {
+    } catch (error) {
       rememberFallback(reply.requestId);
-      auditOpenJiuwenFallback(new OpenJiuwenError("报价工作量输出未通过本地校验", "protocol"), channel, {
+      // 保留具体原因（如 INVALID_WORKFLOW_OUTPUT），审计面板可区分“工作流自身报错”和一般校验失败。
+      const message = error instanceof OpenJiuwenError ? error.message : "报价工作量输出未通过本地校验";
+      auditOpenJiuwenFallback(new OpenJiuwenError(message, "protocol"), channel, {
         ...auditContext, requestId: reply.requestId, latencyMs: reply.latencyMs,
       });
       return null;
@@ -277,7 +296,11 @@ export async function estimateBuilderWithAi(
   const payload = { requirement, catalog: { roles: rules.data.laborRoles.map(({ key, name, description }) => ({ id: key, name, description })) } };
   const started = Date.now();
   let fallbackRequestId: string | undefined;
-  const routedProposal = await proposalFromOpenJiuwen(payload, proposalSchema, opts, requestId => { fallbackRequestId = requestId; });
+  const longRequirement = requirement.length > WORKFLOW_MAX_REQUIREMENT_CHARS;
+  // 长文档先验上工作流会稳定返回 INVALID_WORKFLOW_OUTPUT，直接走模型，省掉 30-40 秒空等。
+  const routedProposal = longRequirement
+    ? undefined
+    : await proposalFromOpenJiuwen(payload, proposalSchema, opts, requestId => { fallbackRequestId = requestId; });
   if (routedProposal && !routedProposal.items.length) {
     const questions = routedProposal.questions.slice(0, 5).map(question => question.slice(0, 120));
     throw new TRPCError({ code: "BAD_REQUEST", message: `请补齐影响报价的信息后重新估算：${questions.join("；")}` });
@@ -297,10 +320,17 @@ export async function estimateBuilderWithAi(
       { role: "user", content: JSON.stringify({
         ...payload,
         historicalNotes: memoryReferences.length ? memoryReferences : undefined,
+        // 长需求输出更容易被 maxTokens 截断：明确要求压缩篇幅，并给更大的输出预算。
+        ...(longRequirement ? { outputStyle: "需求较长：最多 8 个明细项，note 不超过 200 字，assumptions 不超过 6 条。" } : {}),
       }) },
-    // 提示词已限制输出 ≤4000 token；8000 上限留一倍余量，避免模型啰嗦时把等待拖到 2 分钟。
-    ], proposalSchema, { temperature: 0.1, maxTokens: 8000, maxAttempts: 2, signal: opts.signal, operationTimeoutMs: opts.operationTimeoutMs === undefined
-      ? undefined : Math.max(0, opts.operationTimeoutMs - (Date.now() - started)) }));
+    // 提示词已限制输出 ≤4000 token；短需求 8000 留一倍余量，长需求给到 12000 避免截断。
+    // 只有真正调用过工作流（routedProposal === null 表示调了但被拒）才扣减已耗预算；
+    // 跳过或未配置时保留完整模型预算。
+    ], proposalSchema, { temperature: 0.1, maxTokens: longRequirement ? 12_000 : 8000, maxAttempts: 2, signal: opts.signal, operationTimeoutMs: opts.operationTimeoutMs === undefined
+      ? undefined
+      : routedProposal === null
+        ? Math.max(0, opts.operationTimeoutMs - (Date.now() - started))
+        : opts.operationTimeoutMs }));
   } catch (error) {
     if (!opts.signal?.aborted) auditOpenJiuwenFallbackOutcome(fallbackRequestId, "model_failed");
     throw aiFailure(error);

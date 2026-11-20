@@ -150,13 +150,29 @@ describe("audit 落库", () => {
     expect(row.request_id).toBe("req-fallback-1");
     expect(row.channel).toBe("contract_review");
     expect(row.fallback_kind).toBe("network");
-    expect(row.error_brief).toBe("network");
+    expect(row.error_brief).toBe("network:connect");
     expect(row.latency_ms).toBe(420);
     expect(row.tool_count).toBe(0);
     auditOpenJiuwenFallbackOutcome(error.requestId, "rules_ready");
     expect(allRows().filter(call => call.request_id === error.requestId)).toMatchObject([
-      { status: "fallback", fallback_kind: "network", error_brief: "network|rules_ready" },
+      { status: "fallback", fallback_kind: "network", error_brief: "network:connect|rules_ready" },
     ]);
+  });
+
+  it("细分降级原因（连接/超时/工作流输出）写入 error_brief", () => {
+    ensure();
+    const cases: Array<[string, string, OpenJiuwenError["kind"], string]> = [
+      ["req-timeout", "openJiuwen 请求超时(33000ms)", "network", "network:timeout"],
+      ["req-connect", "openJiuwen 认证服务连接失败或超时", "network", "network:connect"],
+      ["req-workflow", "工作流返回 INVALID_WORKFLOW_OUTPUT", "protocol", "protocol:workflow_output"],
+    ];
+    for (const [requestId, message, kind, brief] of cases) {
+      const error = new OpenJiuwenError(message, kind);
+      error.requestId = requestId;
+      auditOpenJiuwenFallback(error, "quoteEstimate", { shortCode: "Xq2J3QLR" });
+      const row = allRows().find(call => call.request_id === requestId);
+      expect(row?.error_brief).toBe(brief);
+    }
   });
 
   it("callOpenJiuwenAgent 失败时错误携带 requestId/latency（供降级审计）", async () => {

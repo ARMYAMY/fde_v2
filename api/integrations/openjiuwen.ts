@@ -306,6 +306,19 @@ function auditAgentCall(entry: {
   }
 }
 
+/** 把错误细分到连接/超时/工作流输出，审计面板才能区分“网络错误”的具体原因。 */
+function describeOpenJiuwenError(error: OpenJiuwenError): string {
+  const message = error.message;
+  const detail = /连接失败|ECONN|ENOTFOUND|EAI_AGAIN|fetch failed/iu.test(message)
+    ? "connect"
+    : /超时|timed? ?out/iu.test(message)
+      ? "timeout"
+      : /INVALID_WORKFLOW_OUTPUT/iu.test(message)
+        ? "workflow_output"
+        : null;
+  return `${error.kind}${detail ? `:${detail}` : ""}${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ""}`;
+}
+
 /** 降级审计：由各接入点在 catch 里调用，把 fallback 记入 openjiuwen_agent_calls。 */
 export function auditOpenJiuwenFallback(
   error: unknown,
@@ -326,7 +339,7 @@ export function auditOpenJiuwenFallback(
     textLength: 0,
     latencyMs,
     context,
-    errorBrief: `${error.kind}${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ""}`,
+    errorBrief: describeOpenJiuwenError(error),
   });
 }
 

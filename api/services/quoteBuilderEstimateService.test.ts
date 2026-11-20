@@ -106,6 +106,29 @@ describe("explicit openJiuwen estimate route", () => {
     expect(auditOpenJiuwenEstimateResult).not.toHaveBeenCalled();
     expect(mockedChat).toHaveBeenCalledTimes(1);
   });
+
+  it("treats a workflow error payload as invalid output and falls back to the model", async () => {
+    bind({ error: "INVALID_WORKFLOW_OUTPUT" });
+    const result = await run();
+    expect(auditOpenJiuwenEstimateResult).not.toHaveBeenCalled();
+    expect(auditOpenJiuwenFallback).toHaveBeenCalledTimes(1);
+    const [error] = vi.mocked(auditOpenJiuwenFallback).mock.calls[0];
+    expect((error as Error).message).toContain("INVALID_WORKFLOW_OUTPUT");
+    expect(mockedChat).toHaveBeenCalledTimes(1);
+    expect(result.items.length).toBeGreaterThan(0);
+  });
+
+  it("skips the workflow for long requirements and raises the model output budget", async () => {
+    bind(proposal());
+    const longRequirement = `${requirement}${"甲".repeat(4500)}`;
+    const result = await run(longRequirement);
+    expect(callOpenJiuwenAgent).not.toHaveBeenCalled();
+    const [chatMessages, , chatOptions] = mockedChat.mock.calls.at(-1)!;
+    expect(chatOptions).toMatchObject({ maxTokens: 12_000 });
+    const userPayload = JSON.parse(chatMessages[1].content as string);
+    expect(userPayload.outputStyle).toContain("最多 8 个明细项");
+    expect(result.items.length).toBeGreaterThan(0);
+  });
 });
 
 describe("builder AI effort estimation", () => {
