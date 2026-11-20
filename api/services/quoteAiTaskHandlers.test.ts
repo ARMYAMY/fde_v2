@@ -18,7 +18,7 @@ describe("AI task input/version boundary", () => {
     vi.mocked(getQuoteContract).mockResolvedValue(doc);
     const signal = new AbortController().signal;
     await executeQuoteAiTask("contractReview", { contractId: 1, editToken: "token-v1", revisionNo: 3 }, 1, signal);
-    expect(reviewContractClauses).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), expect.objectContaining({ contractId: 1 }), expect.objectContaining({ signal, document: doc, operationTimeoutMs: 60_000 }));
+    expect(reviewContractClauses).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), expect.objectContaining({ contractId: 1 }), expect.objectContaining({ signal, document: doc, operationTimeoutMs: 90_000 }));
   });
   it("rejects either a changed contract token or a changed quote revision", async () => {
     vi.mocked(getQuoteContract).mockResolvedValue({ editToken: "new-token", revisionNo: 4 } as Awaited<ReturnType<typeof getQuoteContract>>);

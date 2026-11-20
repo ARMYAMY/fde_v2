@@ -58,7 +58,7 @@ export async function prepareQuoteAiTaskSnapshot(kind: QuoteAiTaskKind, input: u
 }
 export async function executeQuoteAiTask(kind: QuoteAiTaskKind, input: unknown, userId: number, signal: AbortSignal) {
   const user = quoteAiTaskActor(userId);
-  const budgets: Record<QuoteAiTaskKind, number> = { optimize: 35_000, copilot: 30_000, advice: 30_000, rewrite: 20_000, contractReview: 60_000, recognize: 90_000, parseRequirement: 45_000, draft: 90_000 };
+  const budgets: Record<QuoteAiTaskKind, number> = { optimize: 35_000, copilot: 30_000, advice: 30_000, rewrite: 20_000, contractReview: 90_000, recognize: 90_000, parseRequirement: 45_000, draft: 90_000 };
   const opts = { signal, operationTimeoutMs: budgets[kind], actor: { id: user.id, username: user.username } };
   switch (kind) {
     case "optimize": return optimizeQuoteWithAi(BuilderOptimizeInputSchema.parse(input), opts);

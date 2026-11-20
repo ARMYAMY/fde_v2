@@ -555,7 +555,8 @@ export async function parseCopilotInstruction(input: CopilotParseInput, opts: Ll
   // 一级：中台 agent（openJiuwen FDE 报价专家）——开关开启且配置齐全时优先；解析失败自动回落商汤直连
   let result: z.infer<typeof CopilotReplySchema> | null = null;
   try {
-    const agentReply = await parseCopilotViaAgent(parsed, opts.signal, remaining() * 0.65, opts.actor);
+    // 参谋正常 10-13s；0.65×30s=19.5s 遇到上游抖动就超时，给到 0.8（24s）。
+    const agentReply = await parseCopilotViaAgent(parsed, opts.signal, remaining() * 0.8, opts.actor);
     if (agentReply) {
       const model = agentReply.result;
       // consult 必须给出回复；edit 必须给出动作（详情页只读，允许只回「打开修订窗口」的说明）

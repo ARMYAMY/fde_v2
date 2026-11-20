@@ -634,10 +634,12 @@ export async function reviewContractClauses(actor: ContractActor, input: Contrac
   }
 
   reportAiSnapshot(preliminaryContractReview(doc), "规则检查已完成，正在进行 AI 条款审查");
-  const budget = opts.operationTimeoutMs ?? 60_000;
+  // 真实合同审查实测 32-40s：总预算 90s 给中台 0.75（67.5s），剩余 22.5s 留给默认模型兜底。
+  const budget = opts.operationTimeoutMs ?? 90_000;
   const deadline = Date.now() + budget;
   let fallbackRequestId: string | undefined;
-  const agentResult = await reviewWithAgent(doc, opts.signal, Math.max(1, Math.floor(budget * 0.55)), actorInfo, id => { fallbackRequestId = id; });
+  // 合同审查实测约 32-33s：0.55×60s=33s 正好卡线，给到 0.75（45s）留出抖动余量。
+  const agentResult = await reviewWithAgent(doc, opts.signal, Math.max(1, Math.floor(budget * 0.75)), actorInfo, id => { fallbackRequestId = id; });
   if (agentResult) return agentResult;
   opts.signal?.throwIfAborted();
   const remaining = deadline - Date.now();
