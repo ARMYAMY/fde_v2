@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { createRouter, adminQuery } from "../middleware";
-import { getDb } from "../queries/connection";
-import { users } from "@db/schema";
+import { getDb, getSqliteClient } from "../queries/connection";
+import { loginLogs, users } from "@db/schema";
 import { newPasswordSchema } from "../services/newPassword";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, max, sql } from "drizzle-orm";
 import {
   changeAccountRole,
   resetAccountPassword,
@@ -11,10 +11,14 @@ import {
 } from "../services/accountLifecycle";
 import { grantPermission, listPermissionGrants, revokePermission } from "../services/permissionGrants";
 import { PERMISSIONS } from "../services/quoteAccessPolicy";
+import { migrateUserAdminSchema } from "../services/userAdminSchema";
+
+const id = z.number().int().positive();
 
 export const userAdminRouter = createRouter({
   // ── 待审批用户 ──
   pendingList: adminQuery.query(async () => {
+    migrateUserAdminSchema(getSqliteClient());
     const db = getDb();
     return db
       .select({
@@ -30,18 +34,20 @@ export const userAdminRouter = createRouter({
 
   // ── 待审批数量（角标用，管理员轮询）──
   pendingCount: adminQuery.query(async () => {
+    migrateUserAdminSchema(getSqliteClient());
     const db = getDb();
     const rows = await db
-      .select({ id: users.id })
+      .select({ count: sql<number>`count(*)` })
       .from(users)
       .where(eq(users.status, "pending"));
-    return { count: rows.length };
+    return { count: Number(rows[0]?.count) || 0 };
   }),
 
   // ── 全部用户 ──
   list: adminQuery.query(async () => {
+    migrateUserAdminSchema(getSqliteClient());
     const db = getDb();
-    return db
+    const rows = await db
       .select({
         id: users.id,
         username: users.username,
@@ -52,39 +58,57 @@ export const userAdminRouter = createRouter({
       })
       .from(users)
       .orderBy(users.id);
+    // 最近一次成功登录：成员卡片展示用，不单独新增审计接口。
+    const lastLogins = await db
+      .select({ userId: loginLogs.userId, lastLoginAt: max(loginLogs.createdAt) })
+      .from(loginLogs)
+      .where(eq(loginLogs.success, 1))
+      .groupBy(loginLogs.userId);
+    const toDate = (val: unknown): Date | null => {
+      if (!val) return null;
+      if (val instanceof Date) return val;
+      const num = Number(val);
+      if (Number.isFinite(num)) {
+        return new Date(num < 1e11 ? num * 1000 : num);
+      }
+      const d = new Date(String(val));
+      return isNaN(d.getTime()) ? null : d;
+    };
+    const lastLoginByUser = new Map(lastLogins.map(item => [item.userId, toDate(item.lastLoginAt)]));
+    return rows.map(row => ({ ...row, lastLoginAt: lastLoginByUser.get(row.id) ?? null }));
   }),
 
   // ── 批准 ──
   approve: adminQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id }))
     .mutation(async ({ input, ctx }) => {
       return transitionAccountStatus(ctx.user, input.id, "approve");
     }),
 
   // ── 拒绝 ──
   reject: adminQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id }))
     .mutation(async ({ input, ctx }) => {
       return transitionAccountStatus(ctx.user, input.id, "reject");
     }),
 
   // ── 禁用（立即踢下线：tokenVersion +1）──
   disable: adminQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id }))
     .mutation(async ({ input, ctx }) => {
       return transitionAccountStatus(ctx.user, input.id, "disable");
     }),
 
   // ── 启用（恢复为 approved）──
   enable: adminQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id }))
     .mutation(async ({ input, ctx }) => {
       return transitionAccountStatus(ctx.user, input.id, "enable");
     }),
 
   // ── 设置角色 ──
   setRole: adminQuery
-    .input(z.object({ id: z.number(), role: z.enum(["admin", "user"]) }))
+    .input(z.object({ id, role: z.enum(["admin", "user"]) }))
     .mutation(async ({ input, ctx }) => {
       return changeAccountRole(ctx.user, input.id, input.role);
     }),
@@ -93,20 +117,20 @@ export const userAdminRouter = createRouter({
   grants: adminQuery.query(async () => listPermissionGrants()),
 
   grantPermission: adminQuery
-    .input(z.object({ userId: z.number().int().positive(), permission: z.enum([PERMISSIONS.quoteApprove, PERMISSIONS.contractFinalize]) }))
+    .input(z.object({ userId: id, permission: z.enum([PERMISSIONS.quoteApprove, PERMISSIONS.contractFinalize]) }))
     .mutation(async ({ input, ctx }) => {
       return grantPermission(ctx.user.id, input.userId, input.permission);
     }),
 
   revokePermission: adminQuery
-    .input(z.object({ userId: z.number().int().positive(), permission: z.enum([PERMISSIONS.quoteApprove, PERMISSIONS.contractFinalize]) }))
+    .input(z.object({ userId: id, permission: z.enum([PERMISSIONS.quoteApprove, PERMISSIONS.contractFinalize]) }))
     .mutation(async ({ input }) => {
       return revokePermission(input.userId, input.permission);
     }),
 
   // ── 重置密码（重置后旧 token 全部失效）──
   resetPassword: adminQuery
-    .input(z.object({ id: z.number(), newPassword: newPasswordSchema }))
+    .input(z.object({ id, newPassword: newPasswordSchema }))
     .mutation(async ({ input, ctx }) => {
       return resetAccountPassword(ctx.user, input.id, input.newPassword);
     }),

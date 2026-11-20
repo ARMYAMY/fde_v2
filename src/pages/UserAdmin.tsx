@@ -1,12 +1,47 @@
-import { PASSWORD_HINT, passwordProblem } from '@contracts/passwordPolicy';
-import { useState } from 'react';
-import { ShieldCheck, Check, X, Users, KeyRound, Ban, RotateCcw, Loader2 } from 'lucide-react';
-import { trpc } from '@/providers/trpc';
-import { useAuth } from '@/hooks/useAuth';
-import { useConfirm } from '@/components/common/AppConfirm';
-import { Card, CardContent } from '@/components/ui/card';
-import { GameIcon } from '@/components/icons/GameIcon';
-import { presetIconSvg } from '@/components/icons/presetIcons';
+import { PASSWORD_HINT, passwordProblem } from "@contracts/passwordPolicy";
+import { useState } from "react";
+import {
+  Ban,
+  CalendarDays,
+  Check,
+  ClipboardCheck,
+  Clock3,
+  Info,
+  KeyRound,
+  Loader2,
+  MoreHorizontal,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  UserRound,
+  UserRoundCheck,
+  Users,
+  X,
+} from "lucide-react";
+import { trpc } from "@/providers/trpc";
+import { useAuth } from "@/hooks/useAuth";
+import { useConfirm } from "@/components/common/AppConfirm";
+import { useNotify } from "@/components/common/AppNotifications";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
+import { cn } from "@/lib/utils";
 
 interface UserRow {
   id: number;
@@ -14,17 +49,229 @@ interface UserRow {
   displayName: string | null;
   role?: string;
   status?: string;
-  createdAt: Date | string;
+  createdAt: Date | string | number;
+  lastLoginAt?: Date | string | number | null;
+}
+
+type TabKey = "pending" | "all";
+
+/**
+ * 业务授权目录：页面上的权限展示、设置弹窗、保存逻辑都由这一份目录驱动。
+ * 后续新增权限项只需要在这里补一条；卡片自动显示摘要，弹窗自动出现选项，不用改布局。
+ */
+const PERMISSION_CATALOG = [
+  {
+    key: "quote:approve",
+    label: "报价审批",
+    module: "报价",
+    description: "审批触发毛利红线的报价单；同时可只读查看全部报价与合同。",
+  },
+  {
+    key: "contract:finalize",
+    label: "合同定稿",
+    module: "合同",
+    description: "定稿与签署合同；同时可只读查看全部报价与合同。",
+  },
+] as const;
+
+type PermissionKeyValue = (typeof PERMISSION_CATALOG)[number]["key"];
+
+const STATUS_META: Record<string, { label: string; badge: string; dot: string }> = {
+  approved: { label: "正常", badge: "border-zinc-200 bg-zinc-50 text-zinc-600", dot: "bg-zinc-400" },
+  pending: { label: "待审批", badge: "border-red-200 bg-red-50 text-red-700", dot: "bg-red-500" },
+  rejected: { label: "注册已拒绝", badge: "border-red-200 bg-white text-red-600", dot: "bg-red-400" },
+  disabled: { label: "已禁用", badge: "border-zinc-200 bg-zinc-100 text-zinc-500", dot: "bg-zinc-300" },
+};
+
+function userLabel(user: UserRow): string {
+  return user.displayName || user.username;
+}
+
+function safeParseDate(value: Date | string | number | null | undefined): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+  const num = typeof value === "number" ? value : Number(value);
+  if (Number.isFinite(num)) {
+    const d = new Date(num < 1e11 ? num * 1000 : num);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(String(value));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function formatDate(value: Date | string | number): string {
+  const d = safeParseDate(value);
+  if (!d) return "—";
+  return d.toLocaleDateString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+}
+
+function formatDateTime(value: Date | string | number): string {
+  const d = safeParseDate(value);
+  if (!d) return "—";
+  return d.toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatLoginTime(value: Date | string | number | null | undefined): string {
+  const d = safeParseDate(value);
+  if (!d) return "尚未登录";
+  return d.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** 头像占位：取姓名/用户名首字，管理员走品牌红浅底，普通成员走中性灰。 */
+function UserAvatar({ user }: { user: UserRow }) {
+  const initial = Array.from(userLabel(user).trim())[0]?.toUpperCase() || "?";
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex size-11 shrink-0 items-center justify-center rounded-full text-[15px] font-semibold ring-1",
+        user.role === "admin"
+          ? "bg-red-50 text-red-600 ring-red-100"
+          : "bg-zinc-100 text-zinc-500 ring-zinc-200/80",
+      )}
+    >
+      {initial}
+    </span>
+  );
+}
+
+function RoleBadge({ role }: { role?: string }) {
+  const admin = role === "admin";
+  const Icon = admin ? ShieldCheck : UserRound;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
+        admin ? "border-red-100 bg-red-50 text-red-700" : "border-zinc-200 bg-white text-zinc-600",
+      )}
+    >
+      <Icon className={cn("size-3", admin ? "text-red-500" : "text-zinc-400")} aria-hidden />
+      {admin ? "管理员" : "成员"}
+    </span>
+  );
+}
+
+function StatusBadge({ status }: { status?: string }) {
+  const meta = STATUS_META[status ?? ""] ?? { label: status || "-", badge: "border-zinc-200 bg-zinc-50 text-zinc-500", dot: "bg-zinc-300" };
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium", meta.badge)}>
+      <span aria-hidden className={cn("size-1.5 rounded-full", meta.dot)} />
+      {meta.label}
+    </span>
+  );
+}
+
+/** 统计卡：只用真实数据，不虚构趋势；数字与说明都是当前账号库的口径。 */
+function StatCard({ label, value, note, attention }: { label: string; value: number | null; note: string; attention?: boolean }) {
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-xs">
+      <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-500">{label}</p>
+      <p className={cn("mt-1.5 text-lg font-semibold tabular-nums", attention ? "text-red-600" : "text-zinc-900")}>
+        {value == null ? "—" : value}
+      </p>
+      <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">{note}</p>
+    </div>
+  );
+}
+
+type RowActionMenuProps = {
+  user: UserRow;
+  busy: boolean;
+  isSelf: boolean;
+  onSetRole: (user: UserRow, role: "admin" | "user") => unknown;
+  onDisable: (user: UserRow) => unknown;
+  onEnable: (user: UserRow) => unknown;
+  onApproveAgain: (user: UserRow) => unknown;
+};
+
+/** 低频操作用「更多」菜单承载：角色、禁用/启用/重新批准，避免卡片上铺一排按钮。 */
+function RowActionMenu({ user, busy, isSelf, onSetRole, onDisable, onEnable, onApproveAgain }: RowActionMenuProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`更多操作：${userLabel(user)}`}
+          disabled={busy}
+          className="inline-flex size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 shadow-xs transition-colors hover:bg-zinc-50 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <MoreHorizontal className="size-4" aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-48">
+        <DropdownMenuItem
+          disabled={busy || isSelf || user.status !== "approved"}
+          onSelect={() => { void onSetRole(user, user.role === "admin" ? "user" : "admin"); }}
+          className="gap-2 text-[13px]"
+        >
+          {user.role === "admin" ? <UserRound className="size-4 text-zinc-400" aria-hidden /> : <ShieldCheck className="size-4 text-zinc-400" aria-hidden />}
+          {user.role === "admin" ? "设为成员" : "设为管理员"}
+        </DropdownMenuItem>
+        <div aria-hidden className="my-1 h-px bg-zinc-100" />
+        {user.status === "approved" && (
+          <DropdownMenuItem
+            disabled={busy || isSelf}
+            onSelect={() => { void onDisable(user); }}
+            className="gap-2 text-[13px] text-red-700 focus:bg-red-50 focus:text-red-700"
+          >
+            <Ban className="size-4 text-red-500" aria-hidden />禁用账号
+          </DropdownMenuItem>
+        )}
+        {user.status === "disabled" && (
+          <DropdownMenuItem
+            disabled={busy}
+            onSelect={() => { void onEnable(user); }}
+            className="gap-2 text-[13px]"
+          >
+            <RotateCcw className="size-4 text-zinc-400" aria-hidden />启用账号
+          </DropdownMenuItem>
+        )}
+        {user.status === "rejected" && (
+          <DropdownMenuItem
+            disabled={busy}
+            onSelect={() => { void onApproveAgain(user); }}
+            className="gap-2 text-[13px]"
+          >
+            <Check className="size-4 text-zinc-400" aria-hidden />重新批准
+          </DropdownMenuItem>
+        )}
+        {user.status === "pending" && (
+          <DropdownMenuItem disabled className="gap-2 text-[13px]">
+            <ClipboardCheck className="size-4 text-zinc-400" aria-hidden />等待审批
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 export default function UserAdmin() {
   const { user: me } = useAuth();
   const utils = trpc.useUtils();
   const confirmDialog = useConfirm();
-  const [tab, setTab] = useState<'pending' | 'all'>('pending');
+  const notify = useNotify();
+  const [tab, setTab] = useState<TabKey>("all");
+  const [search, setSearch] = useState("");
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
-  const [newPassword, setNewPassword] = useState('');
-  const [message, setMessage] = useState('');
+  const [newPassword, setNewPassword] = useState("");
+  const [permissionTarget, setPermissionTarget] = useState<UserRow | null>(null);
+  const [permissionDraft, setPermissionDraft] = useState<Set<PermissionKeyValue>>(new Set());
+  const [permissionSaving, setPermissionSaving] = useState(false);
 
   const pendingQuery = trpc.userAdmin.pendingList.useQuery(undefined, { retry: false });
   const allQuery = trpc.userAdmin.list.useQuery(undefined, { retry: false });
@@ -37,324 +284,612 @@ export default function UserAdmin() {
     utils.userAdmin.grants.invalidate();
   };
 
-  const onError = (msg: string) => setMessage(msg);
-  const ok = (msg: string) => { setMessage(msg); setTimeout(() => setMessage(''), 3000); };
+  // tRPC 客户端错误不是 Error 子类，这里只取 message，避免类型过窄。
+  const fail = (e: { message: string }) => notify.error("操作失败", e.message);
 
   const approveMut = trpc.userAdmin.approve.useMutation({
-    onSuccess: () => { invalidate(); ok('已批准'); },
-    onError: (e) => onError(e.message),
+    onSuccess: () => { invalidate(); notify.success("已批准注册申请", "对方现在可以登录工作台。"); },
+    onError: fail,
   });
   const rejectMut = trpc.userAdmin.reject.useMutation({
-    onSuccess: () => { invalidate(); ok('已拒绝'); },
-    onError: (e) => onError(e.message),
+    onSuccess: () => { invalidate(); notify.success("已拒绝注册申请"); },
+    onError: fail,
   });
   const disableMut = trpc.userAdmin.disable.useMutation({
-    onSuccess: () => { invalidate(); ok('已禁用，该用户已强制下线'); },
-    onError: (e) => onError(e.message),
+    onSuccess: () => { invalidate(); notify.success("账号已禁用", "该用户的现有登录已立即失效。"); },
+    onError: fail,
   });
   const enableMut = trpc.userAdmin.enable.useMutation({
-    onSuccess: () => { invalidate(); ok('已启用'); },
-    onError: (e) => onError(e.message),
+    onSuccess: () => { invalidate(); notify.success("账号已启用", "对方重新登录后即可使用。"); },
+    onError: fail,
   });
   const setRoleMut = trpc.userAdmin.setRole.useMutation({
-    onSuccess: () => { invalidate(); ok('角色已更新'); },
-    onError: (e) => onError(e.message),
+    onSuccess: () => { invalidate(); notify.success("角色已更新", "对方需要重新登录后生效。"); },
+    onError: fail,
   });
   const resetPwMut = trpc.userAdmin.resetPassword.useMutation({
-    onSuccess: () => { invalidate(); setResetTarget(null); setNewPassword(''); ok('密码已重置，该用户需重新登录'); },
-    onError: (e) => onError(e.message),
+    onSuccess: () => {
+      invalidate();
+      setResetTarget(null);
+      setNewPassword("");
+      notify.success("密码已重置", "该用户下次登录时需要先修改密码。");
+    },
+    onError: fail,
   });
-  const grantMut = trpc.userAdmin.grantPermission.useMutation({
-    onSuccess: () => { invalidate(); ok('业务授权已更新'); },
-    onError: (e) => onError(e.message),
-  });
-  const revokeMut = trpc.userAdmin.revokePermission.useMutation({
-    onSuccess: () => { invalidate(); ok('业务授权已更新'); },
-    onError: (e) => onError(e.message),
-  });
+  // 权限保存按目录差异逐项提交，成功/失败统一在 savePermissions 里反馈一次。
+  const grantMut = trpc.userAdmin.grantPermission.useMutation();
+  const revokeMut = trpc.userAdmin.revokePermission.useMutation();
 
   const pending = (pendingQuery.data || []) as UserRow[];
   const all = (allQuery.data || []) as UserRow[];
   const busy = approveMut.isPending || rejectMut.isPending || disableMut.isPending ||
-    enableMut.isPending || setRoleMut.isPending || resetPwMut.isPending || grantMut.isPending || revokeMut.isPending;
+    enableMut.isPending || setRoleMut.isPending || resetPwMut.isPending || grantMut.isPending ||
+    revokeMut.isPending || permissionSaving;
 
-  const statusBadge = (status?: string) => {
-    const map: Record<string, { text: string; cls: string }> = {
-      approved: { text: '正常', cls: 'bg-green-50 text-green-600' },
-      pending: { text: '待审批', cls: 'bg-orange-50 text-orange-600' },
-      rejected: { text: '注册已拒绝', cls: 'bg-red-50 text-red-500' },
-      disabled: { text: '已禁用', cls: 'bg-gray-100 text-gray-600' },
-    };
-    const s = map[status || ''] || { text: status || '-', cls: 'bg-gray-100 text-gray-500' };
-    return <span className={`px-2 py-0.5 rounded-full text-xs ${s.cls}`}>{s.text}</span>;
+  const adminCount = all.filter(u => u.role === "admin").length;
+  const disabledCount = all.filter(u => u.status === "disabled").length;
+  const loading = allQuery.isLoading || pendingQuery.isLoading;
+  const refreshing = pendingQuery.isFetching || allQuery.isFetching || grantsQuery.isFetching;
+
+  const searchTerm = search.trim().toLowerCase();
+  const visibleUsers = searchTerm
+    ? all.filter(u => `${u.displayName ?? ""} ${u.username}`.toLowerCase().includes(searchTerm))
+    : all;
+
+  const refreshAll = () => {
+    void pendingQuery.refetch();
+    void allQuery.refetch();
+    void grantsQuery.refetch();
   };
 
+  // 授权数据未就绪时不允许打开设置弹窗，避免草稿从空权限起算造成误撤销。
+  const grantsReady = grantsQuery.isSuccess;
+  const hasGrant = (user: UserRow, permission: string) =>
+    grantsQuery.data?.some(grant => grant.userId === user.id && grant.permission === permission) ?? false;
+
+  const askSetRole = async (user: UserRow, role: "admin" | "user") => {
+    const confirmed = await confirmDialog({
+      title: role === "admin"
+        ? `将「${userLabel(user)}」设为管理员？`
+        : `取消「${userLabel(user)}」的管理员权限？`,
+      description: role === "admin"
+        ? "管理员默认拥有全部业务权限，该用户需要重新登录。"
+        : "取消后该用户回到普通成员，需要重新登录。",
+      confirmLabel: role === "admin" ? "设为管理员" : "设为成员",
+      tone: role === "admin" ? "brand" : "danger",
+    });
+    if (confirmed) setRoleMut.mutate({ id: user.id, role });
+  };
+
+  const askDisable = async (user: UserRow) => {
+    const confirmed = await confirmDialog({
+      title: `禁用「${userLabel(user)}」？`,
+      description: "该用户现有登录会立即失效，之后可随时重新启用。",
+      confirmLabel: "确认禁用",
+      tone: "danger",
+    });
+    if (confirmed) disableMut.mutate({ id: user.id });
+  };
+
+  const askEnable = async (user: UserRow) => {
+    const confirmed = await confirmDialog({
+      title: `重新启用「${userLabel(user)}」？`,
+      description: "启用后对方仍需重新登录。",
+      confirmLabel: "确认启用",
+    });
+    if (confirmed) enableMut.mutate({ id: user.id });
+  };
+
+  const askApproveAgain = async (user: UserRow) => {
+    const confirmed = await confirmDialog({
+      title: `重新批准「${userLabel(user)}」的注册申请？`,
+      description: "批准后该用户可以立即登录工作台。",
+      confirmLabel: "确认批准",
+    });
+    if (confirmed) approveMut.mutate({ id: user.id });
+  };
+
+  const openReset = (user: UserRow) => {
+    setResetTarget(user);
+    setNewPassword("");
+  };
+
+  const openPermissions = (user: UserRow) => {
+    if (!grantsReady) return;
+    setPermissionTarget(user);
+    setPermissionDraft(new Set(
+      PERMISSION_CATALOG
+        .filter(item => hasGrant(user, item.key))
+        .map(item => item.key),
+    ));
+  };
+
+  const closePermissions = () => {
+    setPermissionTarget(null);
+    setPermissionDraft(new Set());
+  };
+
+  const togglePermission = (key: PermissionKeyValue) => {
+    setPermissionDraft(previous => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const permissionDirty = permissionTarget
+    ? PERMISSION_CATALOG.some(item => permissionDraft.has(item.key) !== hasGrant(permissionTarget, item.key))
+    : false;
+
+  const savePermissions = async () => {
+    const target = permissionTarget;
+    if (!target) return;
+    const changes = PERMISSION_CATALOG.filter(item => permissionDraft.has(item.key) !== hasGrant(target, item.key));
+    if (changes.length === 0) {
+      closePermissions();
+      return;
+    }
+    setPermissionSaving(true);
+    try {
+      for (const item of changes) {
+        if (permissionDraft.has(item.key)) {
+          await grantMut.mutateAsync({ userId: target.id, permission: item.key });
+        } else {
+          await revokeMut.mutateAsync({ userId: target.id, permission: item.key });
+        }
+      }
+      invalidate();
+      notify.success("业务授权已更新", `「${userLabel(target)}」的授权已保存。`);
+      closePermissions();
+    } catch (e) {
+      invalidate();
+      notify.error("保存授权失败", (e as { message: string }).message);
+    } finally {
+      setPermissionSaving(false);
+    }
+  };
+
+  const resetProblem = newPassword ? passwordProblem(newPassword) : null;
+  const resetDisabled = busy || passwordProblem(newPassword) !== null;
+
   return (
-    <div className="space-y-5 max-w-4xl mx-auto">
-      <div>
-        <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]">
-          <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.userAdmin} size={20} /></span>
-          用户管理
-        </h1>
-        <p className="text-sm text-[#6b7280] mt-1">审批新注册账号、管理成员权限与状态</p>
-      </div>
-
-      {message && (
-        <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-700">
-          {message}
-        </div>
-      )}
-
-      {/* Tabs */}
-      <div className="flex rounded-lg bg-[#f5f5f0] p-1 w-fit">
-        <button
-          onClick={() => setTab('pending')}
-          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors flex items-center gap-2 ${
-            tab === 'pending' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'
-          }`}
-        >
-          待审批
-          {pending.length > 0 && (
-            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] flex items-center justify-center">
-              {pending.length}
-            </span>
+    <div className="quote-theme -mx-4 -my-4 bg-zinc-100/80 px-6 py-8 lg:-mx-6 lg:-my-6">
+      <div className="contract-stagger mx-auto w-full max-w-6xl space-y-5">
+        <QuotePageHeader
+          eyebrow="FDE · TEAM ACCESS"
+          title="用户管理"
+          description="管理团队账号的注册审批、角色与业务授权。管理员默认拥有全部权限，普通成员按业务授权参与报价审批与合同定稿。"
+          actions={(
+            <button
+              type="button"
+              onClick={refreshAll}
+              disabled={refreshing}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 text-sm font-medium text-zinc-700 shadow-xs transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {refreshing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />}
+              刷新
+            </button>
           )}
-        </button>
-        <button
-          onClick={() => setTab('all')}
-          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-            tab === 'all' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'
-          }`}
-        >
-          全部用户
-        </button>
-      </div>
+        />
 
-      {/* Pending Tab */}
-      {tab === 'pending' && (
-        <Card>
-          <CardContent className="p-5">
-            {pendingQuery.isLoading ? (
-              <div className="py-8 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto text-[#3b82f6]" /></div>
-            ) : pending.length === 0 ? (
-              <p className="py-8 text-center text-sm text-[#9ca3af]">暂无待审批的注册申请</p>
-            ) : (
-              <div className="divide-y divide-[#f0f0ec]">
-                {pending.map(u => (
-                  <div key={u.id} className="py-3.5 flex items-center gap-4">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-[#1a2332]">{u.displayName || u.username}</p>
-                      <p className="text-xs text-[#9ca3af]">@{u.username} · 注册于 {new Date(u.createdAt).toLocaleString('zh-CN')}</p>
-                    </div>
-                    <button
-                      onClick={() => approveMut.mutate({ id: u.id })}
-                      disabled={busy}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-green-500 text-white text-xs rounded-lg hover:bg-green-600 disabled:opacity-50"
-                    >
-                      <Check className="w-3.5 h-3.5" /> 批准
-                    </button>
-                    <button
-                      onClick={() => rejectMut.mutate({ id: u.id })}
-                      disabled={busy}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-red-200 text-red-500 text-xs rounded-lg hover:bg-red-50 disabled:opacity-50"
-                    >
-                      <X className="w-3.5 h-3.5" /> 拒绝
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+        <section aria-label="账号总览" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <StatCard label="账号总数" value={loading ? null : all.length} note="含待审批与已禁用" />
+          <StatCard label="待审批" value={loading ? null : pending.length} note="新注册需管理员批准" attention={pending.length > 0} />
+          <StatCard label="管理员" value={loading ? null : adminCount} note="默认拥有全部权限" />
+          <StatCard label="已禁用" value={loading ? null : disabledCount} note="登录会立即失效" />
+        </section>
 
-      {/* All Users Tab */}
-      {tab === 'all' && (
-        <Card>
-          <CardContent className="p-5">
-            {allQuery.isLoading ? (
-              <div className="py-8 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto text-[#3b82f6]" /></div>
-            ) : (
-              <div className="divide-y divide-[#f0f0ec]">
-                <div className="pb-2 flex items-center gap-4 text-xs text-[#9ca3af] font-medium">
-                  <span className="flex-1">用户</span>
-                  <span className="w-16 text-center">角色</span>
-                  <span className="w-36 text-center">业务授权</span>
-                  <span className="w-16 text-center">状态</span>
-                  <span className="w-56 text-right">操作</span>
-                </div>
-                {all.map(u => (
-                  <div key={u.id} className="py-3 flex items-center gap-4">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-[#1a2332]">
-                        {u.displayName || u.username}
-                        {u.id === me?.id && <span className="ml-1.5 text-xs text-[#3b82f6]">（我）</span>}
-                      </p>
-                      <p className="text-xs text-[#9ca3af]">@{u.username}</p>
-                    </div>
-                    <span className="w-16 text-center">
-                      <span className={`px-2 py-0.5 rounded-full text-xs ${u.role === 'admin' ? 'bg-purple-50 text-purple-600' : 'bg-gray-100 text-gray-500'}`}>
-                        {u.role === 'admin' ? '管理员' : '成员'}
-                      </span>
-                    </span>
-                    <span className="w-36 flex items-center justify-center gap-1">
-                      {([['quote:approve', '批报价'], ['contract:finalize', '定稿合同']] as const).map(([permission, label]) => {
-                        const granted = grantsQuery.data?.some(grant => grant.userId === u.id && grant.permission === permission) ?? false;
-                        return (
-                          <button
-                            key={permission}
-                            onClick={() => granted
-                              ? revokeMut.mutate({ userId: u.id, permission })
-                              : grantMut.mutate({ userId: u.id, permission })}
-                            disabled={busy || u.role === 'admin' || u.status !== 'approved'}
-                            className={`px-1.5 py-1 text-[11px] rounded border disabled:opacity-40 ${granted ? 'border-blue-200 bg-blue-50 text-blue-600' : 'border-[#e5e5e0] text-[#9ca3af] hover:text-[#1a2332]'}`}
-                            title={granted ? `撤销${label}授权` : `授予${label}权限`}
-                          >
-                            {granted ? '✓' : '+'} {label}
-                          </button>
-                        );
-                      })}
-                    </span>
-                    <span className="w-16 text-center">{statusBadge(u.status)}</span>
-                    <span className="w-56 flex items-center justify-end gap-1.5 flex-wrap">
-                      {u.role === 'admin' ? (
-                        <button
-                          onClick={async () => {
-                            const confirmed = await confirmDialog({
-                              title: `取消「${u.displayName || u.username}」的管理员权限？`,
-                              description: '该用户需要重新登录。',
-                              confirmLabel: '设为成员',
-                              tone: 'danger',
-                            });
-                            if (confirmed) setRoleMut.mutate({ id: u.id, role: 'user' });
-                          }}
-                          disabled={busy || u.id === me?.id || u.status !== 'approved'}
-                          className="px-2 py-1 text-xs text-[#6b7280] hover:text-[#1a2332] hover:bg-gray-100 rounded disabled:opacity-40"
-                          title="取消管理员"
-                        >
-                          <Users className="w-3.5 h-3.5 inline mr-0.5" />设为成员
-                        </button>
-                      ) : (
-                        <button
-                          onClick={async () => {
-                            const confirmed = await confirmDialog({
-                              title: `将「${u.displayName || u.username}」设为管理员？`,
-                              description: '该用户需要重新登录。',
-                              confirmLabel: '设为管理员',
-                            });
-                            if (confirmed) setRoleMut.mutate({ id: u.id, role: 'admin' });
-                          }}
-                          disabled={busy || u.status !== 'approved'}
-                          className="px-2 py-1 text-xs text-[#6b7280] hover:text-purple-600 hover:bg-purple-50 rounded disabled:opacity-40"
-                          title="设为管理员"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5 inline mr-0.5" />设为管理员
-                        </button>
-                      )}
-                      <button
-                        onClick={() => { setResetTarget(u); setNewPassword(''); }}
-                        disabled={busy}
-                        className="px-2 py-1 text-xs text-[#6b7280] hover:text-[#3b82f6] hover:bg-blue-50 rounded disabled:opacity-40"
-                        title="重置密码"
-                      >
-                        <KeyRound className="w-3.5 h-3.5 inline mr-0.5" />重置密码
-                      </button>
-                      {u.status === 'approved' ? (
-                        <button
-                          onClick={async () => {
-                            const confirmed = await confirmDialog({
-                              title: `禁用「${u.displayName || u.username}」？`,
-                              description: '其现有登录会立即失效。',
-                              confirmLabel: '确认禁用',
-                              tone: 'danger',
-                            });
-                            if (confirmed) disableMut.mutate({ id: u.id });
-                          }}
-                          disabled={busy || u.id === me?.id}
-                          className="px-2 py-1 text-xs text-[#6b7280] hover:text-red-500 hover:bg-red-50 rounded disabled:opacity-40"
-                          title="禁用并强制下线"
-                        >
-                          <Ban className="w-3.5 h-3.5 inline mr-0.5" />禁用
-                        </button>
-                      ) : u.status === 'disabled' ? (
-                        <button
-                          onClick={async () => {
-                            const confirmed = await confirmDialog({
-                              title: `重新启用「${u.displayName || u.username}」？`,
-                              description: '启用后仍需重新登录。',
-                              confirmLabel: '确认启用',
-                            });
-                            if (confirmed) enableMut.mutate({ id: u.id });
-                          }}
-                          disabled={busy}
-                          className="px-2 py-1 text-xs text-[#6b7280] hover:text-green-600 hover:bg-green-50 rounded disabled:opacity-40"
-                          title="恢复启用"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5 inline mr-0.5" />启用
-                        </button>
-                      ) : u.status === 'rejected' ? (
-                        <button
-                          onClick={async () => {
-                            const confirmed = await confirmDialog({
-                              title: `重新批准「${u.displayName || u.username}」的注册申请？`,
-                              description: '批准后该用户可立即登录。',
-                              confirmLabel: '确认批准',
-                            });
-                            if (confirmed) approveMut.mutate({ id: u.id });
-                          }}
-                          disabled={busy}
-                          className="px-2 py-1 text-xs text-[#6b7280] hover:text-green-600 hover:bg-green-50 rounded disabled:opacity-40"
-                          title="重新批准注册"
-                        >
-                          <Check className="w-3.5 h-3.5 inline mr-0.5" />重新批准
-                        </button>
-                      ) : (
-                        <span className="px-2 py-1 text-xs text-[#9ca3af]">等待审批</span>
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Reset Password Modal */}
-      {resetTarget && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={() => setResetTarget(null)}>
-          <div className="bg-white rounded-xl p-6 w-full max-w-sm shadow-xl" onClick={e => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold text-[#1a2332] mb-1">重置密码</h3>
-            <p className="text-xs text-[#6b7280] mb-4">
-              为「{resetTarget.displayName || resetTarget.username}」设置临时密码，对方下次登录时必须修改。{PASSWORD_HINT}
-            </p>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={e => setNewPassword(e.target.value)}
-              autoComplete="new-password"
-              placeholder="输入临时密码"
-              className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6] mb-4"
-            />
-            {newPassword && <p className="mb-2 text-xs text-red-600">{passwordProblem(newPassword)}</p>}
-            <div className="flex gap-2 justify-end">
+        <section aria-label="账号视图切换" className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white p-1.5 shadow-xs">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div role="tablist" aria-label="用户列表视图" className="flex w-full gap-1 sm:w-auto">
               <button
-                onClick={() => setResetTarget(null)}
-                className="px-4 py-2 text-xs text-[#6b7280] hover:bg-gray-100 rounded-lg"
+                type="button"
+                role="tab"
+                aria-selected={tab === "all"}
+                onClick={() => setTab("all")}
+                className={cn(
+                  "inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 sm:flex-none",
+                  tab === "all" ? "bg-red-50 text-red-700 ring-1 ring-red-100" : "text-zinc-600 hover:bg-zinc-50",
+                )}
               >
-                取消
+                <Users className={cn("size-4", tab === "all" ? "text-red-500" : "text-zinc-400")} aria-hidden />
+                全部成员
+                {!loading && <span className={cn("rounded-full px-1.5 text-[10px] font-semibold tabular-nums", tab === "all" ? "bg-white/80 text-red-600" : "bg-zinc-100 text-zinc-500")}>{all.length}</span>}
               </button>
               <button
-                onClick={() => resetPwMut.mutate({ id: resetTarget.id, newPassword })}
-                disabled={busy || !!passwordProblem(newPassword)}
-                className="px-4 py-2 text-xs bg-[#3b82f6] text-white rounded-lg hover:bg-[#2563eb] disabled:opacity-50"
+                type="button"
+                role="tab"
+                aria-selected={tab === "pending"}
+                onClick={() => setTab("pending")}
+                className={cn(
+                  "inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 sm:flex-none",
+                  tab === "pending" ? "bg-red-50 text-red-700 ring-1 ring-red-100" : "text-zinc-600 hover:bg-zinc-50",
+                )}
               >
-                确认重置
+                <UserRoundCheck className={cn("size-4", tab === "pending" ? "text-red-500" : "text-zinc-400")} aria-hidden />
+                待审批
+                {pending.length > 0 && <span className={cn("rounded-full px-1.5 text-[10px] font-semibold tabular-nums", tab === "pending" ? "bg-white/80 text-red-600" : "bg-red-100 text-red-700")}>{pending.length}</span>}
               </button>
             </div>
+            <p className="hidden px-3 text-[11px] text-zinc-400 sm:block">
+              共 {all.length} 个成员 · {pending.length} 个待审批
+            </p>
           </div>
+        </section>
+
+        {tab === "all" && (
+          <section aria-label="全部成员" className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
+            <header className="flex flex-col gap-3 border-b border-zinc-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+                  <Users className="size-4" aria-hidden />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-zinc-900">成员列表</h2>
+                  <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">角色决定账号权限范围；业务授权支持多选，按需授予。</p>
+                </div>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" aria-hidden />
+                <input
+                  value={search}
+                  onChange={event => setSearch(event.target.value)}
+                  aria-label="搜索账号"
+                  placeholder="搜索姓名或用户名"
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white pl-9 pr-8 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    onClick={() => setSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+                  >
+                    <X className="size-3.5" aria-hidden />
+                  </button>
+                )}
+              </div>
+            </header>
+
+            {grantsQuery.error && (
+              <p role="alert" className="border-b border-red-100 bg-red-50 px-5 py-2 text-[11px] text-red-700">业务授权加载失败：{grantsQuery.error.message}</p>
+            )}
+            {allQuery.error && (
+              <p role="alert" className="border-b border-red-100 bg-red-50 px-5 py-2 text-[11px] text-red-700">成员列表加载失败：{allQuery.error.message}</p>
+            )}
+
+            {loading ? (
+              <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+                {[0, 1, 2, 3].map(index => <div key={index} className="h-52 animate-pulse rounded-2xl border border-zinc-200/70 bg-zinc-50/80" />)}
+              </div>
+            ) : all.length === 0 ? (
+              <div className="flex flex-col items-center py-14 text-center">
+                <span className="flex size-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-400"><Users className="size-5" aria-hidden /></span>
+                <p className="mt-3 text-[13px] font-medium text-zinc-700">还没有成员</p>
+                <p className="mt-1 text-xs text-zinc-500">新成员注册后会出现在「待审批」里。</p>
+              </div>
+            ) : visibleUsers.length === 0 ? (
+              <div className="flex flex-col items-center py-14 text-center">
+                <span className="flex size-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-400"><Search className="size-5" aria-hidden /></span>
+                <p className="mt-3 text-[13px] font-medium text-zinc-700">没有匹配的成员</p>
+                <p className="mt-1 text-xs text-zinc-500">换个姓名或用户名试试。</p>
+                <button type="button" onClick={() => setSearch("")} className="mt-4 text-xs font-medium text-red-600 hover:text-red-700">清除搜索</button>
+              </div>
+            ) : (
+              <>
+                <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {visibleUsers.map(user => {
+                    const granted = PERMISSION_CATALOG.filter(item => hasGrant(user, item.key));
+                    const visibleGrants = granted.slice(0, 2);
+                    const extraGrants = granted.length - visibleGrants.length;
+                    const canGrant = user.role !== "admin";
+                    return (
+                      <article key={user.id} className="flex flex-col rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs transition-shadow hover:shadow-[0_10px_28px_-20px_rgba(24,24,27,0.28)]">
+                        <header className="flex items-start gap-3">
+                          <UserAvatar user={user} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="flex items-center gap-1.5 text-sm font-semibold text-zinc-900">
+                                  <span className="truncate">{userLabel(user)}</span>
+                                  {user.id === me?.id && (
+                                    <span className="shrink-0 rounded-full border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-600">我</span>
+                                  )}
+                                </p>
+                                <p className="mt-0.5 truncate text-[11px] text-zinc-400">@{user.username}</p>
+                              </div>
+                              <StatusBadge status={user.status} />
+                            </div>
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              <RoleBadge role={user.role} />
+                            </div>
+                          </div>
+                        </header>
+
+                        <dl className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-zinc-50/70 px-3 py-2.5">
+                          <div className="min-w-0">
+                            <dt className="flex items-center gap-1 text-[10px] font-medium text-zinc-400">
+                              <CalendarDays className="size-3" aria-hidden />加入时间
+                            </dt>
+                            <dd className="mt-0.5 truncate text-[11px] font-medium tabular-nums text-zinc-700">{formatDate(user.createdAt)}</dd>
+                          </div>
+                          <div className="min-w-0">
+                            <dt className="flex items-center gap-1 text-[10px] font-medium text-zinc-400">
+                              <Clock3 className="size-3" aria-hidden />最近登录
+                            </dt>
+                            <dd className="mt-0.5 truncate text-[11px] font-medium tabular-nums text-zinc-700">{formatLoginTime(user.lastLoginAt)}</dd>
+                          </div>
+                        </dl>
+
+                        <div className="mt-3 mb-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-zinc-400">业务授权</p>
+                            {canGrant && (
+                              <button
+                                type="button"
+                                onClick={() => openPermissions(user)}
+                                disabled={busy || !grantsReady || user.status !== "approved"}
+                                title={!grantsReady ? "业务授权加载中" : user.status === "approved" ? "设置业务授权" : "仅正常账号可以授权"}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 transition-colors hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <Settings2 className="size-3" aria-hidden />设置权限
+                              </button>
+                            )}
+                          </div>
+                          <div className="mt-1.5 flex min-h-[26px] flex-wrap items-center gap-1.5">
+                            {user.role === "admin" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-500">
+                                <ShieldCheck className="size-3 text-zinc-400" aria-hidden />全部权限
+                              </span>
+                            ) : granted.length === 0 ? (
+                              <span className="text-[11px] text-zinc-400">未授权业务权限</span>
+                            ) : (
+                              <>
+                                {visibleGrants.map(item => (
+                                  <span key={item.key} className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700">
+                                    <Check className="size-3" aria-hidden />{item.label}
+                                  </span>
+                                ))}
+                                {extraGrants > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openPermissions(user)}
+                                    disabled={busy || !grantsReady || user.status !== "approved"}
+                                    className="inline-flex items-center rounded-full border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:border-red-200 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                                    title={`还有 ${extraGrants} 项权限，点击查看`}
+                                  >
+                                    +{extraGrants}
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <footer className="mt-auto flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
+                          {user.role === "admin" && user.id !== me?.id ? (
+                            <span className="text-[11px] text-zinc-400">管理员自主管理</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openReset(user)}
+                              disabled={busy}
+                              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-600 shadow-xs transition-colors hover:border-red-200 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <KeyRound className="size-3.5" aria-hidden />重置密码
+                            </button>
+                          )}
+                          <RowActionMenu
+                            user={user}
+                            busy={busy}
+                            isSelf={user.id === me?.id}
+                            onSetRole={askSetRole}
+                            onDisable={askDisable}
+                            onEnable={askEnable}
+                            onApproveAgain={askApproveAgain}
+                          />
+                        </footer>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <footer className="border-t border-zinc-100 bg-zinc-50/50 px-5 py-2.5 text-[11px] text-zinc-400">
+                  显示 {visibleUsers.length} / {all.length} 个成员{searchTerm ? "（已搜索）" : ""}
+                </footer>
+              </>
+            )}
+          </section>
+        )}
+
+        {tab === "pending" && (
+          <section aria-label="注册审批" className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
+            <header className="flex items-center gap-2.5 border-b border-zinc-100 px-5 py-4">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+                <ClipboardCheck className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-zinc-900">注册审批</h2>
+                <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">新注册账号需管理员批准后才能登录工作台。</p>
+              </div>
+            </header>
+
+            {pendingQuery.error && (
+              <p role="alert" className="border-b border-red-100 bg-red-50 px-5 py-2 text-[11px] text-red-700">待审批列表加载失败：{pendingQuery.error.message}</p>
+            )}
+
+            {pendingQuery.isLoading ? (
+              <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+                {[0, 1, 2].map(index => <div key={index} className="h-32 animate-pulse rounded-2xl border border-zinc-200/70 bg-zinc-50/80" />)}
+              </div>
+            ) : pending.length === 0 ? (
+              <div className="flex flex-col items-center py-14 text-center">
+                <span className="flex size-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-400"><ClipboardCheck className="size-5" aria-hidden /></span>
+                <p className="mt-3 text-[13px] font-medium text-zinc-700">暂无待审批的注册申请</p>
+                <p className="mt-1 text-xs text-zinc-500">新成员注册后会出现在这里。</p>
+              </div>
+            ) : (
+              <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+                {pending.map(user => (
+                  <article key={user.id} className="flex flex-col rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs">
+                    <div className="flex items-start gap-3">
+                      <UserAvatar user={user} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-zinc-900">{userLabel(user)}</p>
+                        <p className="mt-0.5 truncate text-[11px] text-zinc-400">@{user.username}</p>
+                        <p className="mt-1 text-[11px] text-zinc-500">注册于 <span className="tabular-nums">{formatDateTime(user.createdAt)}</span></p>
+                      </div>
+                      <StatusBadge status="pending" />
+                    </div>
+                    <div className="mt-auto flex items-center justify-end gap-2 pt-4">
+                      <Button
+                        size="sm"
+                        onClick={() => approveMut.mutate({ id: user.id })}
+                        disabled={busy}
+                        className="h-8 rounded-lg px-3 text-xs"
+                      >
+                        {approveMut.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Check className="size-3.5" aria-hidden />}
+                        批准
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => rejectMut.mutate({ id: user.id })}
+                        disabled={busy}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <X className="size-3.5" aria-hidden />拒绝
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        <div className="flex items-start gap-2.5 rounded-xl border border-zinc-200/70 bg-zinc-100/70 px-4 py-3 text-[11px] leading-5 text-zinc-500">
+          <Info className="mt-0.5 size-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <p>管理员默认拥有报价审批与合同定稿权限；普通成员的业务授权支持多选，可在成员卡片上按需设置。禁用账号会立即让其退出登录。</p>
         </div>
-      )}
+      </div>
+
+      {/* 业务授权：目录驱动、支持多选；新增权限项只需补目录，不改页面结构 */}
+      <Dialog open={permissionTarget !== null} onOpenChange={(open: boolean) => { if (!open && !permissionSaving) closePermissions(); }}>
+        <DialogContent className="gap-5 rounded-2xl border-zinc-200 bg-white p-5 shadow-[0_24px_64px_-32px_rgba(24,24,27,0.45)] sm:max-w-lg sm:p-6">
+          <DialogHeader className="gap-2">
+            <DialogTitle className="flex flex-wrap items-center gap-2.5 text-[16px] font-semibold leading-6 tracking-[-0.01em] text-zinc-900">
+              <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+                <ShieldCheck className="size-3.5" strokeWidth={1.75} />
+              </span>
+              设置业务授权
+            </DialogTitle>
+            <DialogDescription className="text-[12px] leading-5 text-zinc-500 sm:pl-[38px]">
+              为「{permissionTarget ? userLabel(permissionTarget) : ""}」选择可执行的业务权限；支持多选，保存后立即生效。
+            </DialogDescription>
+          </DialogHeader>
+
+          {permissionTarget && permissionTarget.status !== "approved" && (
+            <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-[11px] leading-4 text-zinc-500">
+              该账号当前为「{STATUS_META[permissionTarget.status ?? ""]?.label ?? "待审批"}」，仅正常账号可以配置业务授权。
+            </p>
+          )}
+
+          <div className="max-h-[min(20rem,50vh)] space-y-2 overflow-y-auto pr-1">
+            {PERMISSION_CATALOG.map(item => {
+              const checked = permissionDraft.has(item.key);
+              const locked = permissionSaving || permissionTarget?.status !== "approved";
+              return (
+                <label
+                  key={item.key}
+                  className={cn(
+                    "flex items-start gap-3 rounded-xl border p-3 transition-colors",
+                    checked ? "border-red-200 bg-red-50/40" : "border-zinc-200 bg-white",
+                    locked ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:border-red-200/80",
+                  )}
+                >
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={() => togglePermission(item.key)}
+                    disabled={locked}
+                    className="mt-0.5 border-zinc-300 data-[state=checked]:border-red-600 data-[state=checked]:bg-red-600"
+                  />
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-medium text-zinc-900">{item.label}</span>
+                      <span className="rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] text-zinc-500">{item.module}</span>
+                    </span>
+                    <span className="mt-1 block text-[11px] leading-4 text-zinc-500">{item.description}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+
+          <p className="flex items-start gap-1.5 text-[11px] leading-4 text-zinc-400">
+            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            可同时勾选多项；未勾选的权限保存后会被收回。
+          </p>
+
+          <DialogFooter className="mt-1 flex-col gap-2 border-t border-zinc-100 pt-4 sm:flex-row sm:justify-end">
+            <Button variant="outline" className="w-full sm:w-auto" onClick={closePermissions} disabled={permissionSaving}>
+              取消
+            </Button>
+            <Button
+              className="w-full sm:w-auto"
+              onClick={() => { void savePermissions(); }}
+              disabled={!permissionDirty || permissionSaving || !permissionTarget}
+            >
+              {permissionSaving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+              保存授权
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 重置密码：走统一弹窗规范（白底圆角、红浅底图标位、统一底部按钮） */}
+      <Dialog open={resetTarget !== null} onOpenChange={(open: boolean) => { if (!open) { setResetTarget(null); setNewPassword(""); } }}>
+        <DialogContent className="gap-5 rounded-2xl border-zinc-200 bg-white p-5 shadow-[0_24px_64px_-32px_rgba(24,24,27,0.45)] sm:max-w-md sm:p-6">
+          <DialogHeader className="gap-2">
+            <DialogTitle className="flex flex-wrap items-center gap-2.5 text-[16px] font-semibold leading-6 tracking-[-0.01em] text-zinc-900">
+              <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+                <KeyRound className="size-3.5" strokeWidth={1.75} />
+              </span>
+              重置密码
+            </DialogTitle>
+            <DialogDescription className="text-[12px] leading-5 text-zinc-500 sm:pl-[38px]">
+              为「{resetTarget ? userLabel(resetTarget) : ""}」设置临时密码，对方下次登录时必须先修改。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label htmlFor="user-admin-new-password" className="text-[11px] font-medium text-zinc-500">临时密码</label>
+            <input
+              id="user-admin-new-password"
+              type="password"
+              value={newPassword}
+              onChange={event => setNewPassword(event.target.value)}
+              autoComplete="new-password"
+              placeholder="输入临时密码"
+              className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+            />
+            {resetProblem && <p className="text-[11px] leading-4 text-red-600">{resetProblem}</p>}
+            <p className="text-[11px] leading-4 text-zinc-400">{PASSWORD_HINT}</p>
+          </div>
+          <DialogFooter className="mt-1 flex-col gap-2 border-t border-zinc-100 pt-4 sm:flex-row sm:justify-end">
+            <Button variant="outline" className="w-full sm:w-auto" onClick={() => { setResetTarget(null); setNewPassword(""); }}>
+              取消
+            </Button>
+            <Button
+              className="w-full sm:w-auto"
+              onClick={() => { if (resetTarget) resetPwMut.mutate({ id: resetTarget.id, newPassword }); }}
+              disabled={resetDisabled || !resetTarget}
+            >
+              {resetPwMut.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+              确认重置
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
