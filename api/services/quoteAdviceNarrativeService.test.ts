@@ -12,6 +12,8 @@ vi.mock("../lib/llm", () => ({
 }));
 vi.mock("../integrations/openjiuwen", () => ({
   callOpenJiuwenAgent,
+  auditOpenJiuwenFallback: vi.fn(),
+  auditOpenJiuwenValidatedResult: vi.fn(),
   OpenJiuwenError: class OpenJiuwenError extends Error {
     kind: string; status?: number;
     constructor(message: string, kind: string, status?: number) { super(message); this.kind = kind; this.status = status; }

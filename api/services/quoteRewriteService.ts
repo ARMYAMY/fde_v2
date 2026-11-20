@@ -2,6 +2,7 @@ import { z } from "zod";
 import { chatJson, type LlmOperationOptions } from "../lib/llm";
 import { env } from "../lib/env";
 import { auditOpenJiuwenFallback, callOpenJiuwenAgent, OpenJiuwenError } from "../integrations/openjiuwen";
+import { auditAcceptedReply, auditRejectedReply } from "./openjiuwenAudit";
 import { resolveContractQuoteInvocation } from "./openjiuwenRoutes";
 import { quoteReference } from "./auditContext";
 
@@ -127,6 +128,14 @@ async function rewriteViaAgent(
   const invocation = resolveContractQuoteInvocation("quotePolish");
   const config = invocation?.config;
   if (!config) return null;
+  const auditContext = {
+    userId: actor?.id ?? null,
+    username: actor?.username ?? null,
+    originLabel: `报价文案润色 · ${KIND_LABELS[parsed.kind]}`,
+    queryBrief: parsed.text,
+    ...quoteReference(parsed.context?.quoteId),
+    shortCode: config.shortCode,
+  };
   const reply = await callOpenJiuwenAgent(
     config,
     `${REWRITE_SYSTEM_PROMPT}
@@ -142,33 +151,30 @@ ${JSON.stringify({
       extra: parsed.context?.extra ?? null,
       instruction: KIND_PROMPTS[parsed.kind],
     })}`,
-    { signal, operationTimeoutMs, targetKind: invocation?.target.kind, channel: "rewrite_text", context: {
-      userId: actor?.id ?? null,
-      username: actor?.username ?? null,
-      originLabel: `报价文案润色 · ${KIND_LABELS[parsed.kind]}`,
-      queryBrief: parsed.text,
-      ...quoteReference(parsed.context?.quoteId),
-    } },
+    { signal, operationTimeoutMs, targetKind: invocation?.target.kind, channel: "rewrite_text", context: auditContext, deferAudit: true },
   );
-  const obj = extractJsonObject(reply.text);
-  if (!obj) return null;
-  const parsedResult = RewriteResultSchema.parse({ ...obj, source: "ai-agent" });
+  let parsedResult: z.infer<typeof RewriteResultSchema>;
+  try {
+    const obj = extractJsonObject(reply.text);
+    if (!obj) throw new OpenJiuwenError("改写结果不是合法 JSON", "protocol");
+    parsedResult = RewriteResultSchema.parse({ ...obj, source: "ai-agent" });
+  } catch {
+    auditRejectedReply(reply, "rewrite_text", auditContext, "改写结果未通过本地校验");
+    return null;
+  }
   const limit = parsed.kind === "title" ? 200 : 600;
-  if (parsedResult.suggestion.length > limit) return null;
+  if (parsedResult.suggestion.length > limit) {
+    auditRejectedReply(reply, "rewrite_text", auditContext, "改写结果超出长度上限");
+    return null;
+  }
   // 数字与业务条款必须原样保留；agent 违约时不展示，静默回落商汤直连
   try {
     verifyRewrite(parsed.text, parsedResult.suggestion);
-  } catch (_error) {
-    auditOpenJiuwenFallback(new OpenJiuwenError("改写结果改变了数字或业务条款", "protocol"), "rewrite_text", {
-      shortCode: config.shortCode,
-      userId: actor?.id ?? null,
-      username: actor?.username ?? null,
-      originLabel: `报价文案润色 · ${KIND_LABELS[parsed.kind]}`,
-      queryBrief: parsed.text,
-      ...quoteReference(parsed.context?.quoteId),
-    });
+  } catch {
+    auditRejectedReply(reply, "rewrite_text", auditContext, "改写结果改变了数字或业务条款");
     return null;
   }
+  auditAcceptedReply(reply, "rewrite_text", auditContext);
   return parsedResult;
 }
 
