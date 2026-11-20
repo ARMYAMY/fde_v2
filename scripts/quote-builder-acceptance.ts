@@ -12,7 +12,7 @@ import Database from "better-sqlite3";
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import type { AppRouter } from "../api/router";
-import { hashPassword } from "../api/services/passwords";
+import { hashPasswordSync } from "../api/services/passwords";
 import { builderItemsToProjectConfig, computeBuilderQuote, DEFAULT_TAX_CONFIG } from "../contracts/builder";
 
 const reportPath = process.argv[2];
@@ -26,7 +26,7 @@ const fixture = new Database(isolatedDb);
 const username = `quote-flow-${randomBytes(8).toString("hex")}`;
 const password = randomBytes(24).toString("base64url");
 fixture.prepare("INSERT INTO users (username,password_hash,display_name,role,status,must_change_password) VALUES (?,?,?,'admin','approved',0)")
-  .run(username, hashPassword(password), "隔离流程验收");
+  .run(username, hashPasswordSync(password), "隔离流程验收");
 fixture.close();
 const portFinder = createServer();
 portFinder.listen(0, "127.0.0.1");

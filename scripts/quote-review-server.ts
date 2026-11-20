@@ -46,7 +46,7 @@ if (fs.lstatSync(manifest.databasePath).isSymbolicLink() || fs.lstatSync(manifes
   throw new Error("Refusing a linked fixture database");
 }
 
-const [{ getDb, getSqliteClient }, schema, { hashPassword }, kit, quoteContract] = await Promise.all([
+const [{ getDb, getSqliteClient }, schema, { hashPasswordSync }, kit, quoteContract] = await Promise.all([
   import("../api/queries/connection"), import("../db/schema"), import("../api/services/passwords"),
   import("drizzle-kit/api"), import("../contracts/quote"),
 ]);
@@ -61,7 +61,7 @@ if (seedOnly) {
   for (const account of manifest.accounts) {
     db.insert(schema.users).values({
       id: account.id, username: account.username, displayName: account.displayName,
-      role: account.role, status: "approved", mustChangePassword: false, passwordHash: hashPassword(account.password),
+      role: account.role, status: "approved", mustChangePassword: false, passwordHash: hashPasswordSync(account.password),
     }).run();
   }
   db.insert(schema.customerGroups).values({ id: 1, name: "虚构星河科技", normalizedName: `quote-review-${manifest.runId}` }).run();
