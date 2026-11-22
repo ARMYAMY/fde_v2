@@ -17,6 +17,7 @@ import {
 } from "@contracts/quoteConfirmation";
 import { getDb } from "../queries/connection";
 import { loadQuoteConfirmation, recordConfirmationSend } from "./quoteConfirmationService";
+import { assertConfirmationExportable } from "./quoteConfirmationGate";
 import { containsInternalTerm, sanitizeCustomerText } from "./quoteConfirmationRules";
 
 const SETTINGS_KEY = "feishu.webhook";
@@ -154,6 +155,7 @@ export async function sendQuoteConfirmationFeishu(
   if (actor.role !== "admin" && doc.ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以推送客户确认单" });
   }
+  assertConfirmationExportable(doc);
   assertRateLimit(actor.id);
   const markdown = sanitizeMarkdown(input.markdown);
   const started = Date.now();

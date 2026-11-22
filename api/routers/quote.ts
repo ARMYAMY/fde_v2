@@ -28,6 +28,7 @@ import { resolveContractQuoteInvocation } from "../services/openjiuwenRoutes";
 import { getCompanyProfile, writeCompanyProfilePatch } from "../services/companyProfile";
 import { reviewQuoteRules } from "../services/openjiuwenKbActions";
 import { buildQuoteReviewSnapshot } from "../services/quoteReviewSnapshot";
+import { redactInternalMetricsFor } from "../services/quoteInternalMetrics";
 
 const QuoteIdSchema = z.object({ quoteId: z.number().int().positive() });
 const CustomerRef = z.number().int().positive().nullable().optional();
@@ -184,12 +185,21 @@ export const quoteRouter = createRouter({
     // 先按读权限校验：不可读统一 404，避免通过详情/审查推断报价是否存在。
     await assertQuoteReadable(ctx.user, input.quoteId);
     const detail = await getQuoteDetail(input.quoteId);
-    await loadPermissionGrants(ctx.user.id);
+    const grants = await loadPermissionGrants(ctx.user.id);
+    // 内部成本/毛利/红线只对负责人、管理员与审批授权人可见；其余可读用户置空（不改变客户侧金额）。
+    const internalVisible = ctx.user.role === "admin" || detail.quote.ownerUserId === ctx.user.id || grants.has("quote:approve") || grants.has("contract:finalize");
+    const redacted = internalVisible
+      ? detail
+      : {
+          ...detail,
+          currentRevision: detail.currentRevision && redactInternalMetricsFor([detail.currentRevision], false)[0],
+          revisions: redactInternalMetricsFor(detail.revisions, false),
+        };
     const waiting = detail.quote.status === "pending_approval";
     const assignment = waiting ? readQuoteApprovalAssignment(input.quoteId, detail.quote.currentRevisionNo) : null;
     return {
-      ...detail,
-      ruleFindings: reviewQuoteRules(buildQuoteReviewSnapshot(detail)),
+      ...redacted,
+      ruleFindings: reviewQuoteRules(buildQuoteReviewSnapshot(redacted)),
       approvalAssigneeName: assignment?.name ?? null,
       abilities: { canApprove: waiting && mayDecideQuoteApproval(ctx.user.id, detail.quote.ownerUserId, assignment) },
     };

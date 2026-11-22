@@ -409,14 +409,15 @@ export async function listContracts(actor: ContractActor, input: ListContractsIn
   if (scope) conditions.push(scope);
   if (input.status) conditions.push(eq(quoteContracts.status, input.status));
   if (input.search) {
-    const needle = `%${input.search.replace(/[%_]/g, "")}%`;
+    // 与报价列表同口径：保留用户输入的 %/_ 字面量并转义，避免通配符吞字或反斜杠改变语义。
+    const needle = `%${input.search.replace(/[\\%_]/g, "\\$&")}%`;
     conditions.push(
       or(
-        like(quoteContracts.contractNo, needle),
-        like(quoteContracts.customerName, needle),
-        like(quoteContracts.quoteNo, needle),
-        like(quoteContracts.title, needle),
-      ),
+        sql`${quoteContracts.contractNo} LIKE ${needle} ESCAPE '\\'`,
+        sql`${quoteContracts.customerName} LIKE ${needle} ESCAPE '\\'`,
+        sql`${quoteContracts.quoteNo} LIKE ${needle} ESCAPE '\\'`,
+        sql`${quoteContracts.title} LIKE ${needle} ESCAPE '\\'`,
+      )!,
     );
   }
   const cursorId = typeof input.cursor === "number" ? input.cursor : null;

@@ -535,7 +535,7 @@ function assertEditable(quote: QuoteRow) {
   if (quote.status === "accepted" || quote.status === "archived") {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: `报价状态为「${QUOTE_STATUS_LABELS[quote.status as QuoteStatus] ?? quote.status}」，不能继续修订`,
+      message: `报价状态为「${QUOTE_STATUS_LABELS[quote.status as QuoteStatus] ?? quote.status}」，不能继续修改/修订`,
     });
   }
 }
@@ -1309,6 +1309,7 @@ export async function updateQuotePresentation(
   if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
   assertCanEdit(actor, quote);
   assertNotDeleted(quote);
+  assertEditable(quote);
   const presentation = QuotePresentationSchema.parse(input.presentation);
   db.transaction(tx => {
     tx.update(quotes)
@@ -1336,9 +1337,7 @@ export async function updateQuoteMeta(
   if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
   assertCanEdit(actor, quote);
   assertNotDeleted(quote);
-  if (quote.status === "archived") {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "已归档报价不能修改基本信息" });
-  }
+  assertEditable(quote);
   const title = input.title.trim();
   const customerName = input.customerName.trim();
   if (!title || title.length > 200) throw new TRPCError({ code: "BAD_REQUEST", message: "报价标题需为 1-200 个字符" });
