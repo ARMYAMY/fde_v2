@@ -1,7 +1,9 @@
+import { requireAgentFallbackChoice, AgentFallbackChoiceRequired } from "./agentFallbackChoice";
 import { z } from "zod";
 import { chatText, type LlmOperationOptions, LlmError } from "../lib/llm";
 import { env } from "../lib/env";
-import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { resolveContractQuoteInvocation } from "./openjiuwenRoutes";
+import { auditAcceptedReply, auditRejectedReply } from "./openjiuwenAudit";
 import { quoteReference } from "./auditContext";
 import {
   auditOpenJiuwenFallback,
@@ -102,7 +104,8 @@ function cacheKey(input: AdviceNarrativeInput): string {
 async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: AbortSignal, operationTimeoutMs?: number, actor?: { id: number; username: string }): Promise<AdviceNarrativeResult | null> {
   if (!env.featureOpenjiuwenAgent) return null;
   try {
-    const config = resolveOpenJiuwenConfig();
+    const invocation = resolveContractQuoteInvocation("quoteAdvice");
+    const config = invocation?.config;
     if (!config) return null;
     const query =
       `这是一张报价单的核算数字（金额为唯一事实，禁止改动或编造）：` +
@@ -113,31 +116,45 @@ async function adviceFromOpenJiuwen(parsed: AdviceNarrativeInput, signal?: Abort
       `；未税底价 ${wan(parsed.floorCents)} 元；议价空间 ${wan(parsed.roomCents)} 元。` +
       `数字已由系统核算，本任务仅解释给定数据，无需检索历史报价或调用核算工具，不输出思考过程。` +
       `请输出 3-5 句中文短句（每句不超过 60 字、每行一句、不要编号或标题）：这单为什么能报这个价、风险点在哪、下一步做什么。`;
+    const auditContext = {
+      userId: actor?.id ?? null, username: actor?.username ?? null,
+      originLabel: "报价建议 · 这单怎么报更稳妥", ...quoteReference(parsed.quoteId), shortCode: config.shortCode,
+    };
     const reply = await callOpenJiuwenAgent(config, query, {
-      signal, operationTimeoutMs,
+      signal, operationTimeoutMs, targetKind: invocation?.target.kind,
       channel: "advice_narrative",
-      context: { userId: actor?.id ?? null, username: actor?.username ?? null, originLabel: "报价建议 · 这单怎么报更稳妥", ...quoteReference(parsed.quoteId) },
+      context: auditContext,
       query,
+      deferAudit: true,
     });
     const sentences = splitSentences(reply.text);
-    return sentences.length
-      ? AdviceNarrativeResultSchema.parse({
-          sentences, source: "ai-agent",
-          agentTools: reply.toolCalls.map(call => ({ name: call.name, argumentsBrief: toolArgumentsBrief(call.arguments) })),
-          agentLatencyMs: reply.latencyMs,
-        })
-      : null;
+    if (!sentences.length) {
+      auditRejectedReply(reply, "advice_narrative", auditContext, "未返回可展示的建议句子");
+      return null;
+    }
+    const narrative = AdviceNarrativeResultSchema.safeParse({
+      sentences, source: "ai-agent",
+      agentTools: reply.toolCalls.map(call => ({ name: call.name, argumentsBrief: toolArgumentsBrief(call.arguments) })),
+      agentLatencyMs: reply.latencyMs,
+    });
+    if (!narrative.success) {
+      auditRejectedReply(reply, "advice_narrative", auditContext, "建议结果未通过结构校验");
+      return null;
+    }
+    auditAcceptedReply(reply, "advice_narrative", auditContext);
+    return narrative.data;
   } catch (error) {
     if (signal?.aborted || (error instanceof OpenJiuwenError && error.kind === "agent" && signal?.aborted)) throw error;
     if (signal?.aborted) throw error;
     // 配置缺失/鉴权失败/网络错误/超时：静默降级，不透出给用户（审计落库）
     auditOpenJiuwenFallback(error, "advice_narrative", {
-      shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "",
+      shortCode: resolveContractQuoteInvocation("quoteAdvice")?.config.shortCode ?? "",
       userId: actor?.id ?? null,
       username: actor?.username ?? null,
       originLabel: "报价建议 · 这单怎么报更稳妥",
       ...quoteReference(parsed.quoteId),
     });
+    requireAgentFallbackChoice(error);
     console.warn(JSON.stringify({
       event: "oj_agent_fallback",
       kind: error instanceof OpenJiuwenError ? error.kind : "unknown",
@@ -166,7 +183,7 @@ export async function adviceNarrative(input: AdviceNarrativeInput, opts: LlmOper
       return agentResult;
     }
   } catch (error) {
-    if (opts.signal?.aborted) throw error;
+    if (opts.signal?.aborted || error instanceof AgentFallbackChoiceRequired) throw error;
   }
 
   try {

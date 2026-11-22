@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { BookOpen, Bot, ChevronLeft, ChevronRight, GraduationCap, Loader2, Plus, RotateCcw, Search, Server, Settings2, Trash2, X, type LucideIcon } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Loader2, Plus, RotateCcw, Search, Settings2, Trash2, X } from "lucide-react";
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 import { canDeleteQuoteStatus, QUOTE_DELETED_FILTER, QUOTE_STATUS_LABELS, priceBookCatalogEntries, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
 import type { BuilderRole } from "@contracts/builder";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../api/router";
 import { trpc } from "@/providers/trpc";
+import { QuoteApprovalSettings } from "@/components/quote/QuoteApprovalSettings";
 import { useAuth } from "@/hooks/useAuth";
 import { useNotify } from "@/components/common/AppNotifications";
 import { useConfirm } from "@/components/common/AppConfirm";
@@ -30,13 +33,13 @@ type QuoteRow = RouterOutputs["quote"]["list"]["items"][number];
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_PAGE_SIZE = 20;
-const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort"] as const;
+const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort", "approval"] as const;
 
-/** 模板卡左侧图标：与模板语义一一对应，统一用线性图标，不用 emoji。 */
-const TEMPLATE_ICONS: Record<QuoteTemplate["id"], LucideIcon> = {
-  "agent-software": Bot,
-  "ai-compute": Server,
-  "training-onsite": GraduationCap,
+/** 模板卡左侧图标：与模板语义一一对应，取自 game-icons 预设，不用 emoji。 */
+const TEMPLATE_ICONS: Record<QuoteTemplate["id"], string> = {
+  "agent-software": presetIconSvg.templateAgent,
+  "ai-compute": presetIconSvg.templateCompute,
+  "training-onsite": presetIconSvg.templateTraining,
 };
 
 /**
@@ -73,11 +76,14 @@ function pageWindow(current: number, totalPages: number): Array<number | "..."> 
 export default function QuoteList() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const canManageRow = (row: QuoteRow) => isAdmin || row.ownerUserId === user?.id;
   const draftKey = quoteDraftKey(user?.id);
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get("search") ?? "";
   // "deleted" 是回收站筛选（不是业务状态）：列表默认口径永远不含已删除报价。
   const urlStatus = (searchParams.get("status") ?? "all") as QuoteStatus | "deleted" | "all";
+  const myApproval = searchParams.get("approval") === "mine";
   const urlSort = (searchParams.get("sort") ?? "updated") as "updated" | "amount";
   const urlPageSize = Number.parseInt(searchParams.get("pageSize") ?? "", 10);
   const pageSize = (PAGE_SIZE_OPTIONS as readonly number[]).includes(urlPageSize) ? urlPageSize : DEFAULT_PAGE_SIZE;
@@ -131,6 +137,7 @@ export default function QuoteList() {
       page: requestedPage,
       pageSize,
       status: urlStatus === "all" ? undefined : urlStatus,
+      myApproval: myApproval || undefined,
       sort: urlSort,
       search: appliedSearch || undefined,
     },
@@ -218,6 +225,7 @@ export default function QuoteList() {
       const next = new URLSearchParams(previous);
       if (value === "all") next.delete("status");
       else next.set("status", value);
+      next.delete("approval");
       next.delete("page");
       return next;
     });
@@ -303,6 +311,21 @@ export default function QuoteList() {
             </>}
           />
         </div>
+        <div className="mb-4 flex flex-wrap items-start gap-2">
+          <Button variant={myApproval ? "default" : "outline"} size="sm" aria-pressed={myApproval} onClick={() => setSearchParams(previous => {
+            const next = new URLSearchParams(previous);
+            if (myApproval) next.delete("approval");
+            else {
+              next.set("approval", "mine");
+              next.delete("status");
+            }
+            next.delete("page");
+            return next;
+          })}>
+            我的待审 <span className="tabular-nums">{summary?.myPendingApprovalCount ?? 0}</span>
+          </Button>
+          {isAdmin && <QuoteApprovalSettings />}
+        </div>
 
         {!guideDismissed && (list.data?.items.length ?? 0) > 0 && (
           <div className="mb-4"><QuoteGuideBanner onCreate={() => navigate("/quotes/builder")} onOpenGuide={() => setGuideOpen(true)} onDismiss={dismissGuide} /></div>
@@ -387,7 +410,6 @@ export default function QuoteList() {
               </div>
               <div className="mt-5 grid grid-cols-1 gap-3 text-left md:grid-cols-3">
                 {QUOTE_TEMPLATES.map(template => {
-                  const TemplateIcon = TEMPLATE_ICONS[template.id];
                   return (
                     <button
                       key={template.id}
@@ -397,7 +419,7 @@ export default function QuoteList() {
                       className="cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50/40 p-3 text-left transition-all hover:border-red-200 hover:bg-red-50/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><TemplateIcon className="size-4" /></span>
+                        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><GameIcon svg={TEMPLATE_ICONS[template.id]} size={16} /></span>
                         <span className="text-[11px] font-medium text-red-600">套用 →</span>
                       </div>
                       <p className="mt-2 text-sm font-medium leading-5 text-zinc-900">{template.title}</p>
@@ -439,11 +461,11 @@ export default function QuoteList() {
                     )}
                     <div className="flex justify-end gap-1 border-t border-zinc-100 px-4 py-2">
                       {deletedView ? (
-                        <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={() => void restore(row)}><RotateCcw className="size-3.5" />恢复</Button>
+                        canManageRow(row) && <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={() => void restore(row)}><RotateCcw className="size-3.5" />恢复</Button>
                       ) : (
                         <>
                           <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setPreviewId(row.id)}>快速预览</Button>
-                          {canDeleteQuoteStatus(row.status) && (
+                          {canManageRow(row) && canDeleteQuoteStatus(row.status) && (
                             <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={() => void requestDelete(row)}><Trash2 className="size-3.5" />删除</Button>
                           )}
                         </>
@@ -479,11 +501,11 @@ export default function QuoteList() {
                         <TableCell className="text-xs text-zinc-500">{formatDateTime(row.updatedAt)}</TableCell>
                         <TableCell className="whitespace-nowrap text-right">
                           {deletedView ? (
-                            <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={event => { event.stopPropagation(); void restore(row); }}><RotateCcw className="size-3.5" />恢复</Button>
+                            canManageRow(row) && <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={event => { event.stopPropagation(); void restore(row); }}><RotateCcw className="size-3.5" />恢复</Button>
                           ) : (
                             <>
                               <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={event => { event.stopPropagation(); setPreviewId(row.id); }}>快速预览</Button>
-                              {canDeleteQuoteStatus(row.status) && (
+                              {canManageRow(row) && canDeleteQuoteStatus(row.status) && (
                                 <Button variant="ghost" size="sm" className="ml-1 h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={event => { event.stopPropagation(); void requestDelete(row); }}><Trash2 className="size-3.5" />删除</Button>
                               )}
                             </>

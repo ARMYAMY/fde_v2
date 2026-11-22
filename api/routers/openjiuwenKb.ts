@@ -14,6 +14,7 @@ import { ensureKbSchema } from "../services/openjiuwenKbStore";
 import { aiServiceStatus } from "../services/aiServiceConfig";
 import { draftWithKb, estimateWithKb, reviewQuoteWithKb } from "../services/openjiuwenKbActions";
 import { getQuoteDetail } from "../services/quoteService";
+import { assertContractReadable, assertQuoteReadable } from "../services/quoteAccess";
 import { buildQuoteReviewSnapshot } from "../services/quoteReviewSnapshot";
 import { BuilderItemSchema } from "@contracts/builder";
 
@@ -23,6 +24,7 @@ function quoteReview(legacy: boolean) {
   return protectedQuery.input(z.object({ quoteId })).mutation(async ({ input, ctx }) => {
     const includeHistory = env.featureOpenjiuwenKb;
     if (legacy && !includeHistory) return { enabled: false as const, data: null };
+    await assertQuoteReadable(ctx.user, input.quoteId);
     const detail = await getQuoteDetail(input.quoteId);
     const data = await reviewQuoteWithKb({
       quoteId: input.quoteId,
@@ -67,6 +69,7 @@ export const openjiuwenKbRouter = createRouter({
     .input(z.object({ quoteId, fresh: z.boolean().optional() }))
     .query(async ({ input, ctx }) => {
       if (!env.featureOpenjiuwenKb) return { enabled: false, data: null };
+      await assertQuoteReadable(ctx.user, input.quoteId);
       const data = await recallForQuote({ quoteId: input.quoteId, userId: ctx.user.id, fresh: input.fresh });
       return { enabled: true, data };
     }),
@@ -82,6 +85,8 @@ export const openjiuwenKbRouter = createRouter({
     )
     .mutation(async ({ input, ctx }) => {
       if (!env.featureOpenjiuwenKb) return { enabled: false as const, data: null };
+      if (input.quoteId) await assertQuoteReadable(ctx.user, input.quoteId);
+      if (input.contractId) await assertContractReadable(ctx.user, input.contractId);
       const data = await askKnowledge({
         question: input.question,
         quoteId: input.quoteId ?? null,
@@ -161,6 +166,7 @@ export const openjiuwenKbRouter = createRouter({
     )
     .mutation(async ({ input, ctx }) => {
       if (!env.featureOpenjiuwenKb) return { enabled: false as const, data: null };
+      if (input.quoteId) await assertQuoteReadable(ctx.user, input.quoteId);
       const roles = laborRolesOf();
       const data = await estimateWithKb({
         items: input.items,

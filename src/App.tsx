@@ -28,6 +28,7 @@ const ContractList = lazyPage(() => import('@/pages/ContractList'));
 const QuoteBuilder = lazyPage(() => import('@/pages/QuoteBuilder'));
 const QuotePriceBook = lazyPage(() => import('@/pages/QuotePriceBook'));
 const AiMiddle = lazyPage(() => import('@/pages/AiMiddle'));
+const IconLibrary = lazyPage(() => import('@/pages/IconLibrary'));
 
 // A tab can outlive the release that supplied its chunk URLs. Only reload when
 // the server actually has a different entry, and preserve the requested hash.
@@ -93,6 +94,7 @@ function App() {
         <Route path="/settings" element={<Navigate to="/ai-middle?tab=settings" replace />} />
         <Route path="/user-admin" element={<UserAdmin />} />
         <Route path="/ai-middle" element={<AiMiddle />} />
+        <Route path="/icons" element={<IconLibrary />} />
         <Route path="/ai-audit" element={<Navigate to="/ai-middle?tab=audit" replace />} />
       </Route>
 

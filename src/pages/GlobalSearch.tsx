@@ -7,6 +7,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { KbAnswerCard } from '@/components/KbAnswerCard';
 import { useAuth } from '@/hooks/useAuth';
 import { trpc } from '@/providers/trpc';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 const TYPE_CONFIG: Record<string, { label: string; icon: typeof FileText; color: string }> = {
   customer: { label: '客户', icon: UserCircle, color: 'text-blue-600 bg-blue-50' },
@@ -95,7 +97,7 @@ export default function GlobalSearch() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1a2332]">全局搜索</h1>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.search} size={20} /></span>全局搜索</h1>
           <p className="text-sm text-[#6b7280] mt-1">关键词定位原始记录，或用自然语言提问并查看可追溯出处</p>
         </div>
         {mode === 'ai' && indexStatus.data && (

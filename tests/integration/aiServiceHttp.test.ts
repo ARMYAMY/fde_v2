@@ -27,7 +27,7 @@ import { fixtureFetch } from "../support/setup";
 import { createApp } from "../../api/app";
 import type { AppRouter } from "../../api/router";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
-import { hashPassword } from "../../api/services/passwords";
+import { hashPasswordSync } from "../../api/services/passwords";
 import { issueAccessToken } from "../../api/services/authToken";
 import {
   aiServiceStatus,
@@ -85,7 +85,7 @@ async function account(role = "user", status = "approved") {
       username: `fixture-ai-${id}`,
       status,
       role,
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordSync(password),
     })
     .run();
   return {

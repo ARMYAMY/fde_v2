@@ -8,23 +8,31 @@
 import type { QuoteBreakdown, QuotePresentation } from "@contracts/quote";
 import type { ConfirmationItem } from "@contracts/quoteConfirmation";
 
-export const INTERNAL_TERMS = ["成本", "毛利", "红线", "内部", "利润", "底价", "成本率", "审批阈值", "人天单价"];
+export const INTERNAL_TERMS = [
+  "成本", "毛利", "红线", "内部", "利润", "底价", "成本率", "审批阈值", "人天单价",
+  "底线", "返点", "提点", "成本价", "利润率",
+  "cost", "margin", "profit", "floor price",
+];
 
 const FALLBACK_TEXT = "具体口径以双方确认后的书面文件为准。";
 
-/** 去掉含内部核算语义的分句；整句都命中时返回安全兜底。 */
+/** 去掉含内部核算语义的分句；整句都命中时返回安全兜底。支持中英文不区分大小写。 */
 export function sanitizeCustomerText(text: string, fallback = FALLBACK_TEXT): string {
   const clauses = text
-    .split(/(?<=[，。；、])/)
+    .split(/(?<=[，。；、\n])/)
     .map(clause => clause.trim())
     .filter(Boolean);
-  const safe = clauses.filter(clause => !INTERNAL_TERMS.some(term => clause.includes(term)));
+  const safe = clauses.filter(clause => {
+    const clow = clause.toLowerCase();
+    return !INTERNAL_TERMS.some(term => clow.includes(term.toLowerCase()));
+  });
   const joined = safe.join("").trim();
   return joined || fallback;
 }
 
 export function containsInternalTerm(text: string): string | null {
-  return INTERNAL_TERMS.find(term => text.includes(term)) ?? null;
+  const lower = text.toLowerCase();
+  return INTERNAL_TERMS.find(term => lower.includes(term.toLowerCase())) ?? null;
 }
 
 export type GeneratorInput = {

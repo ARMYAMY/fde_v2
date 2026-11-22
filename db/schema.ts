@@ -5,6 +5,7 @@ import {
   text,
   index,
   uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
@@ -26,32 +27,65 @@ export const aiServiceConfigs = sqliteTable("ai_service_configs", {
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
 });
 
-export const users = sqliteTable("users", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  username: text("username").notNull().unique(),
-  passwordHash: text("password_hash").notNull(),
-  displayName: text("display_name"),
-  role: text("role").notNull().default("user"),
-  status: text("status").notNull().default("pending"), // pending / approved / rejected / disabled
-  mustChangePassword: integer("must_change_password", { mode: "boolean" }).notNull().default(false),
-  tokenVersion: integer("token_version").notNull().default(0),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
-    () => new Date()
-  ),
-});
+export const users = sqliteTable(
+  "users",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    username: text("username").notNull().unique(),
+    passwordHash: text("password_hash").notNull(),
+    displayName: text("display_name"),
+    role: text("role").notNull().default("user"),
+    status: text("status").notNull().default("pending"), // pending / approved / rejected / disabled
+    mustChangePassword: integer("must_change_password", { mode: "boolean" }).notNull().default(false),
+    tokenVersion: integer("token_version").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    uniqueIndex("users_username_unique").on(table.username),
+    index("idx_users_status_created").on(table.status, table.createdAt),
+  ]
+);
+
+// ── 用户权限授权（报价审批 / 合同定稿） ──────────────────
+
+export const userPermissions = sqliteTable(
+  "user_permissions",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    permission: text("permission").notNull(),
+    grantedBy: integer("granted_by").references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    primaryKey({ columns: [table.userId, table.permission] }),
+    index("idx_user_permissions_permission").on(table.permission, table.userId),
+  ]
+);
 
 // ── Login Logs ──────────────────────────────────────────
 
-export const loginLogs = sqliteTable("login_logs", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: integer("user_id"),
-  username: text("username").notNull(),
-  ip: text("ip"),
-  success: integer("success").notNull().default(1),
-  createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
-    () => new Date()
-  ),
-});
+export const loginLogs = sqliteTable(
+  "login_logs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id"),
+    username: text("username").notNull(),
+    ip: text("ip"),
+    success: integer("success").notNull().default(1),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  table => [
+    index("idx_login_logs_perf").on(table.success, table.userId, table.createdAt),
+  ]
+);
 
 // ── Customers ───────────────────────────────────────────
 

@@ -903,22 +903,26 @@ export default function QuoteContract() {
           {doc.statusNote && <span className="text-xs text-zinc-500">备注：{doc.statusNote}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {doc.status === "draft" && (
+          {doc.status === "draft" && (doc.abilities?.canFinalize ?? doc.editable) && (
             <Button size="sm" variant="outline" onClick={() => setStatus("finalized")} disabled={changeStatus.isPending}>
               <Send aria-hidden /> 定稿
             </Button>
           )}
           {doc.status === "finalized" && (
             <>
-              <Button size="sm" variant="outline" onClick={() => setStatus("signed")} disabled={changeStatus.isPending}>
-                <FileSignature aria-hidden /> 标记已签署
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setStatus("draft")} disabled={changeStatus.isPending} className="text-zinc-500">
-                退回草稿
-              </Button>
+              {(doc.abilities?.canSign ?? doc.abilities?.canFinalize ?? doc.editable) && (
+                <Button size="sm" variant="outline" onClick={() => setStatus("signed")} disabled={changeStatus.isPending}>
+                  <FileSignature aria-hidden /> 标记已签署
+                </Button>
+              )}
+              {(doc.abilities?.canManage ?? doc.editable) && (
+                <Button size="sm" variant="ghost" onClick={() => setStatus("draft")} disabled={changeStatus.isPending} className="text-zinc-500">
+                  退回草稿
+                </Button>
+              )}
             </>
           )}
-          {doc.status !== "void" && doc.status !== "signed" && (
+          {doc.status !== "void" && doc.status !== "signed" && (doc.abilities?.canManage ?? doc.editable) && (
             <Button
               size="sm"
               variant="ghost"
@@ -942,6 +946,7 @@ export default function QuoteContract() {
             {review?.source === "ai-agent" && (
               <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-600 ring-1 ring-zinc-200">中台智能体{review.agentLatencyMs ? ` · ${(review.agentLatencyMs / 1000).toFixed(1)}s` : ""}</span>
             )}
+            {review?.source === "ai-model" && <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-600 ring-1 ring-zinc-200">默认模型审查</span>}
             {review?.source === "rule" && <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-zinc-500 ring-1 ring-zinc-200">规则检查</span>}
             <div className="ml-auto flex items-center gap-1.5">
               {review && (
@@ -1465,7 +1470,7 @@ export default function QuoteContract() {
                 <SheetDescription className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-zinc-500">
                   <span className="tabular-nums">{doc.contractNo}</span>
                   <span aria-hidden className="size-1 rounded-full bg-zinc-300" />
-                  <span>{review?.source === "ai-agent" ? "中台智能体" : "规则检查"}</span>
+                  <span>{review?.source === "ai-agent" ? "中台审查" : review?.source === "ai-model" ? "默认模型审查" : "规则检查"}</span>
                   {review?.source === "ai-agent" && review.agentLatencyMs ? (
                     <>
                       <span aria-hidden className="size-1 rounded-full bg-zinc-300" />

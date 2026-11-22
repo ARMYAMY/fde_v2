@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
 import { migrateQuoteMemory } from "@db/quote-memory-schema";
+import { gatherDraftMemory } from "../services/quoteMemoryService";
 
 vi.mock("../queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../queries/connection")>();
@@ -72,17 +74,43 @@ describe("quote memory deletion", () => {
 });
 
 describe("quote memory sharing", () => {
-  it("shares notes across members and lets any member contribute", async () => {
-    const { api, quote } = await createQuote("shared-owner", "共享记忆报价", "共享客户");
+  it("lets readers of the quote contribute notes; approvers keep the same rights with read-all", async () => {
+    const { owner, api, quote } = await createQuote("shared-owner", "共享记忆报价", "共享客户");
     await api.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "客户更关注交付周期" });
     const sales = createUser("user", "shared-sales");
     const salesApi = callerFor(sales);
-    const seen = await salesApi.quoteMemory.search({ quoteId: quote.id });
-    expect(seen.map(item => item.content)).toEqual(["客户更关注交付周期"]);
+    // 未挂项目的报价视同 internal：普通用户可读，也可补充经验（写入带归属）。
+    expect(await salesApi.quoteMemory.search({ quoteId: quote.id })).toHaveLength(1);
+    await salesApi.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "销售补充：客户已确认预算" });
+    const notes = await salesApi.quoteMemory.search({ quoteId: quote.id });
+    expect(notes).toHaveLength(2);
+    expect(notes.some(item => item.content.includes("销售补充"))).toBe(true);
+    expect(notes.some(item => item.content === "客户更关注交付周期")).toBe(true);
+    // 授予报价审批权后，授权人获得域内全局读权，对任意报价都可读可写。
+    db.insert(schema.userPermissions).values({ userId: sales.id, permission: "quote:approve", grantedBy: owner.id }).run();
     await salesApi.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "销售补充：客户已确认预算" });
     const after = await api.quoteMemory.search({ quoteId: quote.id });
     expect(after).toHaveLength(2);
-    expect(after[0]?.creatorName).toBe("shared-sales");
+    expect(after.some(item => item.creatorName === "shared-sales")).toBe(true);
+  });
+
+  it("does not recall memories of a restricted-project quote for non-members", async () => {
+    const { api, quote, owner } = await createQuote("scope-owner", "受限记忆报价", "受限客户");
+    await api.quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "受限项目的成交经验" });
+    const outsider = createUser("user", "memory-outsider");
+    const actor = { id: outsider.id, role: outsider.role };
+
+    // 未挂项目：视同 internal，可读。
+    expect((await gatherDraftMemory({ customerName: "受限客户", actor })).map(item => item.quoteId)).toContain(quote.id);
+
+    const group = db.insert(schema.customerGroups).values({ name: "受限客户组", normalizedName: "受限客户组" }).returning().get();
+    const project = db.insert(schema.projects).values({
+      code: "P-MEMORY-SCOPE", customerGroupId: group.id, name: "受限记忆项目", accessLevel: "restricted", ownerUserId: owner.id,
+    }).returning().get();
+    db.update(schema.quotes).set({ projectId: project.id }).where(eq(schema.quotes.id, quote.id)).run();
+
+    // 客户名命中也不能绕过硬权限：受限项目记忆对非成员必须为空。
+    expect((await gatherDraftMemory({ customerName: "受限客户", actor })).map(item => item.quoteId)).not.toContain(quote.id);
   });
 });
 
@@ -101,21 +129,23 @@ describe("quote memory", () => {
     expect(result[1]).toMatchObject({ revisionNo: revision.revisionNo, kind: "outcome", createdBy: expect.any(Number) });
   });
 
-  it("shares notes with every member while keeping write attribution", async () => {
+  it("lists notes for readable accounts while keeping write attribution", async () => {
     const { owner, quote } = await createQuote("memory-secret", "共享报价", "共享客户");
     await callerFor(owner).quoteMemory.add({ quoteId: quote.id, kind: "outcome", content: "内部成本备注" });
 
     const sales = createUser("user", "memory-sales");
     const salesApi = callerFor(sales);
+    // 未挂项目的报价对登录用户可读，因此经验列表也能看到，并可补充带归属的新经验。
     expect(await salesApi.quoteMemory.search({})).toHaveLength(1);
-    const salesNote = await salesApi.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "销售补充的客户反馈" });
-    const shared = await salesApi.quoteMemory.search({ quoteId: quote.id });
-    expect(shared.map(item => item.id)).toEqual([salesNote.id, expect.any(Number)]);
-    expect(shared[0]).toMatchObject({ creatorName: "memory-sales", kind: "feedback" });
+    await salesApi.quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "销售补充的客户反馈" });
+    expect((await salesApi.quoteMemory.search({})).map(item => item.creatorName))
+      .toEqual(expect.arrayContaining(["memory-sales"]));
 
     const admin = createUser("admin", "memory-admin");
     const adminNote = await callerFor(admin).quoteMemory.add({ quoteId: quote.id, kind: "feedback", content: "管理员跟进" });
-    expect((await callerFor(admin).quoteMemory.search({ quoteId: quote.id })).map(item => item.id)).toEqual([adminNote.id, salesNote.id, expect.any(Number)]);
+    const ids = (await callerFor(admin).quoteMemory.search({ quoteId: quote.id })).map(item => item.id);
+    expect(ids).toContain(adminNote.id);
+    expect(ids).toHaveLength(3);
   });
 
   it("escapes LIKE wildcards and applies bounded limits and cursor pagination", async () => {

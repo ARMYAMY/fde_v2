@@ -7,13 +7,15 @@ vi.mock("../queries/connection", async () => {
 });
 vi.mock("./quoteBuilderEstimateService", () => ({ estimateBuilderWithAi: vi.fn() }));
 vi.mock("./quoteAiTaskHandlers", () => ({
+  quoteAiTaskActor: (id: number) => ({ id, role: "user" }),
   validateQuoteAiTask: (_kind: string, input: unknown) => input,
   prepareQuoteAiTaskSnapshot: () => null,
   executeQuoteAiTask: () => new Promise(() => {}),
 }));
 import { getSqliteClient } from "../queries/connection";
 import { estimateBuilderWithAi } from "./quoteBuilderEstimateService";
-import { cancelQuoteAiTask, cancelQuoteEstimate, getQuoteAiTask, getQuoteEstimate, latestQuoteAiTask, startQuoteAiTask, startQuoteEstimate } from "./quoteEstimateJobs";
+import { AgentFallbackChoiceRequired, useDefaultModelOnly } from "./agentFallbackChoice";
+import { cancelQuoteAiTask, cancelQuoteEstimate, decideQuoteAgentFallback, getQuoteAiTask, getQuoteEstimate, latestQuoteAiTask, startQuoteAiTask, startQuoteEstimate } from "./quoteEstimateJobs";
 const db = getSqliteClient();
 const input = { requirement: "券商知识库，3000份文档，部门权限，原文引用，企业微信和OA登录，200题评测，2台GPU部署，业务和运维各半天培训", priceBookId: 7 };
 const result = {
@@ -29,6 +31,36 @@ beforeEach(() => {
 });
 afterAll(async () => { await new Promise(resolve => setTimeout(resolve, 10)); db.close(); });
 describe("durable quote estimate jobs", () => {
+  it("releases the lane on a model timeout and resumes the same request with explicit consent only", async () => {
+    estimate.mockRejectedValueOnce(new AgentFallbackChoiceRequired("test-agent-request"))
+      .mockResolvedValueOnce(result as Awaited<ReturnType<typeof estimateBuilderWithAi>>)
+      .mockImplementationOnce(async () => {
+        expect(useDefaultModelOnly()).toBe(true);
+        return result as Awaited<ReturnType<typeof estimateBuilderWithAi>>;
+      });
+    startQuoteEstimate(1, "choose-fallback", input);
+    startQuoteEstimate(2, "different-user", input);
+    await vi.waitFor(() => expect(getQuoteEstimate(2, "different-user").status).toBe("succeeded"));
+    expect(getQuoteEstimate(1, "choose-fallback")).toMatchObject({ status: "awaiting_fallback", fallbackUntil: expect.any(Number) });
+    expect(estimate).toHaveBeenCalledTimes(2);
+    expect(() => decideQuoteAgentFallback(2, "choose-fallback", true)).toThrow();
+    expect(decideQuoteAgentFallback(1, "choose-fallback", true)).toEqual({ changed: true });
+    expect(decideQuoteAgentFallback(1, "choose-fallback", true)).toEqual({ changed: false });
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "choose-fallback").status).toBe("succeeded"));
+    expect(estimate).toHaveBeenCalledTimes(3);
+  });
+
+  it("preserves input and skips the default model on decline or expiration", async () => {
+    estimate.mockRejectedValue(new AgentFallbackChoiceRequired());
+    for (const id of ["decline-fallback", "expire-fallback"]) startQuoteEstimate(1, id, input);
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "expire-fallback").status).toBe("awaiting_fallback"));
+    expect(decideQuoteAgentFallback(1, "decline-fallback", false)).toEqual({ changed: true });
+    expect(getQuoteEstimate(1, "decline-fallback").status).toBe("cancelled");
+    db.prepare("UPDATE quote_estimate_jobs SET fallback_until=0 WHERE request_id='expire-fallback'").run();
+    expect(decideQuoteAgentFallback(1, "expire-fallback", true)).toEqual({ changed: false });
+    expect(getQuoteEstimate(1, "expire-fallback").error).toContain("未选择切换");
+    expect(estimate).toHaveBeenCalledTimes(2);
+  });
   it("returns immediately, deduplicates and durably retains a result independent of the caller", async () => {
     let finish!: (value: typeof result) => void;
     estimate.mockImplementation(() => new Promise(resolve => { finish = resolve as typeof finish; }));
@@ -89,11 +121,11 @@ describe("durable quote estimate jobs", () => {
   it("isolates task families and removes attachment bytes when cancelling before execution", async () => {
     startQuoteEstimate(1, "estimate", input);
     await startQuoteAiTask(1, "recognize", "recognize", "scope", { fileName: "request.pdf", dataBase64: "test-file-bytes" });
-    expect(() => cancelQuoteAiTask(1, "estimate")).toThrow(/不存在/);
+    await expect(cancelQuoteAiTask(1, "estimate")).rejects.toThrow(/不存在/);
     expect(() => cancelQuoteEstimate(1, "recognize")).toThrow(/不存在/);
-    expect(() => getQuoteAiTask(2, "recognize")).toThrow(/不存在/);
-    expect(latestQuoteAiTask(1, "scope")).toMatchObject({ status: "queued", input: { fileName: "request.pdf" } });
-    expect(cancelQuoteAiTask(1, "recognize").status).toBe("cancelled");
+    await expect(getQuoteAiTask(2, "recognize")).rejects.toThrow(/不存在/);
+    expect(await latestQuoteAiTask(1, "scope")).toMatchObject({ status: "queued", input: { fileName: "request.pdf" } });
+    expect((await cancelQuoteAiTask(1, "recognize")).status).toBe("cancelled");
     expect((db.prepare("SELECT input_json FROM quote_estimate_jobs WHERE request_id='recognize'").get() as { input_json: string }).input_json).not.toContain("dataBase64");
     cancelQuoteEstimate(1, "estimate");
   });

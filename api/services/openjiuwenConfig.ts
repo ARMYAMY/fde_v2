@@ -4,7 +4,8 @@
  * 加密复用 aiServiceConfig 的 masterKey 体系（导出共用，不复制实现）。
  */
 import { and, eq } from "drizzle-orm";
-import { createDecipheriv, createCipheriv, randomBytes } from "node:crypto";
+import { createDecipheriv, createCipheriv, randomBytes, scryptSync } from "node:crypto";
+import type { OpenJiuwenBundle, OpenJiuwenBundleImportInput, OpenJiuwenDataTarget } from "@contracts/openjiuwen";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { auditLogs } from "@db/schema";
 import { migrateOpenJiuwenConfig, openJiuwenConfigs } from "../../db/openjiuwen-config-schema";
@@ -60,14 +61,19 @@ function encrypt(secret: string): { encryptedKey: string; nonce: string; authTag
 }
 
 function decrypt(record: ConfigRow): string {
+  return decryptTriplet(record.encryptedKey, record.nonce, record.authTag);
+}
+
+/** 解密一组 AES-256-GCM 密文字段（client secret / bridge token 共用）。 */
+function decryptTriplet(encryptedKey: string | null, nonce: string | null, authTag: string | null): string {
   try {
-    if (!record.encryptedKey || !record.nonce || !record.authTag) throw new Error();
-    const nonce = Buffer.from(record.nonce, "base64");
-    const tag = Buffer.from(record.authTag, "base64");
-    if (nonce.length !== 12 || tag.length !== 16) throw new Error();
-    const decipher = createDecipheriv("aes-256-gcm", masterKey(), nonce, { authTagLength: 16 });
+    if (!encryptedKey || !nonce || !authTag) throw new Error();
+    const nonceBytes = Buffer.from(nonce, "base64");
+    const tag = Buffer.from(authTag, "base64");
+    if (nonceBytes.length !== 12 || tag.length !== 16) throw new Error();
+    const decipher = createDecipheriv("aes-256-gcm", masterKey(), nonceBytes, { authTagLength: 16 });
     decipher.setAuthTag(tag);
-    const secret = Buffer.concat([decipher.update(Buffer.from(record.encryptedKey, "base64")), decipher.final()]).toString("utf8");
+    const secret = Buffer.concat([decipher.update(Buffer.from(encryptedKey, "base64")), decipher.final()]).toString("utf8");
     if (!secret.trim()) throw new Error();
     return secret;
   } catch {
@@ -75,7 +81,7 @@ function decrypt(record: ConfigRow): string {
   }
 }
 
-/** 解析生效配置：库(enabled) > .env；完全未配置返回 null（接入点走降级链）。 */
+/** 显式停用优先；启用时优先读库，尚未保存配置时可从环境变量接入。 */
 export function resolveOpenJiuwenConfig(): OpenJiuwenConfig | null {
   let record: ConfigRow | undefined;
   try {
@@ -83,6 +89,7 @@ export function resolveOpenJiuwenConfig(): OpenJiuwenConfig | null {
   } catch {
     record = undefined;
   }
+  if (record && !record.enabled) return null;
   if (record?.enabled) {
     try {
       const secret = decrypt(record);
@@ -114,6 +121,7 @@ export function resolveOpenJiuwenConfig(): OpenJiuwenConfig | null {
 /** 合同审查专用 shortCode：库 contract_shortcode 优先，空则回退默认渠道。 */
 export function resolveContractShortCode(): string | null {
   const record = row();
+  if (record && !record.enabled) return null;
   if (record?.enabled) {
     const contract = (record.contractShortCode ?? "").trim();
     if (contract) return contract;
@@ -137,6 +145,13 @@ export type OpenJiuwenStatus = {
   workspaceId: string | null;
   agentShortCode: string | null;
   contractShortCode: string | null;
+  knowledgeId: string | null;
+  knowledgeBases: OpenJiuwenDataTarget[];
+  memoryRepositoryId: string | null;
+  memoryRepositories: OpenJiuwenDataTarget[];
+  memoryAgentShortCode: string | null;
+  memoryBridgeUrl: string | null;
+  hasMemoryBridgeToken: boolean;
   checkedAt: string | null;
   checks: OpenJiuwenChecks | null;
 };
@@ -149,34 +164,29 @@ export function openJiuwenStatus(): OpenJiuwenStatus {
     if (!record) {
       const envConfig = (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
       return envConfig
-        ? { state: "disabled", source: "env", version: 0, hasSecret: !!envConfig.clientSecret, ...configFacts(envConfig), contractShortCode: resolveContractShortCode(), checkedAt: null, checks: null }
-        : { state: "unconfigured", source: "none", version: 0, hasSecret: false, authBase: null, gateway: null, realm: null, clientId: null, workspaceId: null, agentShortCode: null, contractShortCode: null, checkedAt: null, checks: null };
+        ? { state: "enabled", source: "env", version: 0, hasSecret: !!envConfig.clientSecret, ...configFacts(envConfig), contractShortCode: resolveContractShortCode(), ...dataLinkFacts(null), ...bridgeFacts(null), checkedAt: null, checks: null }
+        : { state: "unconfigured", source: "none", version: 0, hasSecret: false, authBase: null, gateway: null, realm: null, clientId: null, workspaceId: null, agentShortCode: null, contractShortCode: null, ...dataLinkFacts(null), ...bridgeFacts(null), checkedAt: null, checks: null };
     }
     const parsedChecks = record.checksJson ? safeParseChecks(record.checksJson) : null;
-    let state: OpenJiuwenStatus["state"] = "enabled";
-    let source: OpenJiuwenStatus["source"] = "database";
-    if (!record.enabled) {
-      state = "disabled";
-      const envConfig = (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
-      source = envConfig ? "env" : "none";
-    }
-    const effective = record.enabled ? resolveOpenJiuwenConfig() : (() => { try { return resolveOpenJiuwenConfigFromEnv(process.env); } catch { return null; } })();
+    const effective = record.enabled ? resolveOpenJiuwenConfig() : null;
     return {
-      state,
-      source,
+      state: record.enabled ? effective ? "enabled" : "error" : "disabled",
+      source: "database",
       version: record.version,
       hasSecret: !!(record.encryptedKey ?? process.env.OPENJIUWEN_CLIENT_SECRET?.trim()),
-      ...configFacts(effective),
+      ...configFacts(effective ?? { authBase: record.authBase, gateway: record.gateway, realm: record.realm, clientId: record.clientId, workspaceId: record.workspaceId, shortCode: record.agentShortCode }),
       contractShortCode: (record.contractShortCode ?? "").trim() || null,
+      ...dataLinkFacts(record),
+      ...bridgeFacts(record),
       checkedAt: record.checkedAt ? new Date(record.checkedAt).toISOString() : null,
       checks: parsedChecks,
     };
   } catch {
-    return { state: "error", source: "none", version: 0, hasSecret: false, authBase: null, gateway: null, realm: null, clientId: null, workspaceId: null, agentShortCode: null, contractShortCode: null, checkedAt: null, checks: null };
+    return { state: "error", source: "none", version: 0, hasSecret: false, authBase: null, gateway: null, realm: null, clientId: null, workspaceId: null, agentShortCode: null, contractShortCode: null, ...dataLinkFacts(null), ...bridgeFacts(null), checkedAt: null, checks: null };
   }
 }
 
-function configFacts(config: OpenJiuwenConfig | null) {
+function configFacts(config: { [K in Exclude<keyof OpenJiuwenConfig, "clientSecret">]: OpenJiuwenConfig[K] | null } | null) {
   return {
     authBase: config?.authBase ?? null,
     gateway: config?.gateway ?? null,
@@ -185,6 +195,147 @@ function configFacts(config: OpenJiuwenConfig | null) {
     workspaceId: config?.workspaceId ?? null,
     agentShortCode: config?.shortCode ?? null,
   };
+}
+
+/** 数据目录连接的三个非密文 id：库优先、env 兜底。 */
+function parseTargets(raw: string | null | undefined, fallbackId: string | null, fallbackLabel: string): OpenJiuwenDataTarget[] {
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const targets: OpenJiuwenDataTarget[] = [];
+        const seen = new Set<string>();
+        for (const item of parsed) {
+          if (!item || typeof item !== "object") continue;
+          const id = typeof (item as { id?: unknown }).id === "string" ? (item as { id: string }).id.trim() : "";
+          if (!id || seen.has(id)) continue;
+          const label = typeof (item as { label?: unknown }).label === "string" ? (item as { label: string }).label.trim() : "";
+          seen.add(id);
+          targets.push({ id, label: label || id });
+        }
+        if (targets.length) return targets;
+      }
+    } catch {
+      // 损坏的 JSON 回退旧单值
+    }
+  }
+  return fallbackId ? [{ id: fallbackId, label: fallbackLabel }] : [];
+}
+
+/** 写入前去重（id 唯一），并丢弃空 id；数组顺序即 UI 展示顺序。 */
+function uniqueTargets(targets: OpenJiuwenDataTarget[] | undefined, legacyId: string | null, fallbackLabel: string): OpenJiuwenDataTarget[] {
+  const list: OpenJiuwenDataTarget[] = [];
+  const seen = new Set<string>();
+  for (const target of targets ?? []) {
+    const id = target.id.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    list.push({ id, label: target.label.trim() || id });
+  }
+  if (!list.length && legacyId) list.push({ id: legacyId, label: fallbackLabel });
+  return list;
+}
+
+/** 保存时合并来源：新客户端传数组、旧客户端传单 ID、两者都不传则保留现状。 */
+export function mergeTargetsForSave(
+  current: OpenJiuwenDataTarget[],
+  inputTargets: OpenJiuwenDataTarget[] | undefined,
+  inputLegacyId: string | undefined,
+  fallbackLabel: string
+): OpenJiuwenDataTarget[] {
+  if (inputTargets !== undefined) return uniqueTargets(inputTargets, null, fallbackLabel);
+  if (inputLegacyId !== undefined) return uniqueTargets([], inputLegacyId.trim() || null, fallbackLabel);
+  return current;
+}
+
+function dataLinkFacts(record: Pick<ConfigRow, "knowledgeId" | "knowledgeTargetsJson" | "memoryRepositoryId" | "memoryTargetsJson" | "memoryAgentShortCode"> | null) {  const env = {
+    knowledgeId: (process.env.OPENJIUWEN_KNOWLEDGE_ID ?? "").trim(),
+    memoryRepositoryId: (process.env.OPENJIUWEN_MEMORY_REPO_ID ?? "").trim(),
+    memoryAgentShortCode: (process.env.OPENJIUWEN_MEMORY_AGENT_SHORT_CODE ?? "").trim(),
+  };
+  const knowledgeId = (record?.knowledgeId ?? "").trim() || env.knowledgeId || null;
+  const memoryRepositoryId = (record?.memoryRepositoryId ?? "").trim() || env.memoryRepositoryId || null;
+  return {
+    knowledgeId,
+    knowledgeBases: parseTargets(record?.knowledgeTargetsJson, knowledgeId, "知识库 1"),
+    memoryRepositoryId,
+    memoryRepositories: parseTargets(record?.memoryTargetsJson, memoryRepositoryId, "记忆库 1"),
+    memoryAgentShortCode: (record?.memoryAgentShortCode ?? "").trim() || env.memoryAgentShortCode || null,
+  };
+}
+
+export type OpenJiuwenDataLink = {
+  knowledgeId: string | null;
+  knowledgeBases: OpenJiuwenDataTarget[];
+  memoryRepositoryId: string | null;
+  memoryRepositories: OpenJiuwenDataTarget[];
+  memoryAgentShortCode: string | null;
+};
+
+/** 解析数据目录连接；显式停用时全部为空，避免停用后仍访问中台。 */
+export function resolveOpenJiuwenDataLink(): OpenJiuwenDataLink {
+  let record: ConfigRow | undefined;
+  try {
+    record = row();
+  } catch {
+    record = undefined;
+  }
+  if (record && !record.enabled) return { knowledgeId: null, knowledgeBases: [], memoryRepositoryId: null, memoryRepositories: [], memoryAgentShortCode: null };
+  if (record?.enabled) return dataLinkFacts(record);
+  return dataLinkFacts(null);
+}
+
+/** 桥接地址只接受 http(s) 根地址；拒绝内嵌凭据、query、hash 和子路径，避免凭据被带到任意主机。 */
+function normalizeBridgeUrl(value: string | null | undefined): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new OpenJiuwenConfigError("记忆只读桥接地址必须是合法的 http(s) 地址");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw new OpenJiuwenConfigError("记忆只读桥接地址必须以 http(s):// 开头");
+  if (url.username || url.password || url.search || url.hash || (url.pathname && url.pathname !== "/"))
+    throw new OpenJiuwenConfigError("记忆只读桥接地址只能是根地址，不能包含路径、账号、query 或 hash");
+  return `${url.origin}`;
+}
+
+function bridgeFacts(record: Pick<ConfigRow, "memoryBridgeUrl" | "memoryBridgeTokenEncrypted"> | null) {
+  const envUrl = (process.env.OPENJIUWEN_MEMORY_BRIDGE_URL ?? "").trim();
+  const envToken = (process.env.OPENJIUWEN_MEMORY_BRIDGE_TOKEN ?? "").trim();
+  return {
+    memoryBridgeUrl: (record?.memoryBridgeUrl ?? "").trim() || envUrl || null,
+    hasMemoryBridgeToken: !!record?.memoryBridgeTokenEncrypted || !!envToken,
+  };
+}
+
+export type OpenJiuwenMemoryBridge = { url: string; token: string };
+
+/** 解析只读记忆桥接：库优先、env 兜底；显式停用或未配置时返回 null。 */
+export function resolveOpenJiuwenMemoryBridge(): OpenJiuwenMemoryBridge | null {
+  let record: ConfigRow | undefined;
+  try {
+    record = row();
+  } catch {
+    record = undefined;
+  }
+  if (record && !record.enabled) return null;
+  const envUrl = (process.env.OPENJIUWEN_MEMORY_BRIDGE_URL ?? "").trim();
+  const envToken = (process.env.OPENJIUWEN_MEMORY_BRIDGE_TOKEN ?? "").trim();
+  if (!record?.enabled) {
+    return envUrl && envToken ? { url: envUrl, token: envToken } : null;
+  }
+  const url = (record.memoryBridgeUrl ?? "").trim() || envUrl;
+  let token = "";
+  if (record.memoryBridgeTokenEncrypted && record.memoryBridgeTokenNonce && record.memoryBridgeTokenTag) {
+    token = decryptTriplet(record.memoryBridgeTokenEncrypted, record.memoryBridgeTokenNonce, record.memoryBridgeTokenTag);
+  } else if (!(record.memoryBridgeUrl ?? "").trim()) {
+    // 只有“库内没有 URL、回退 env URL”时才允许配对 env Token，避免把 env Token 发往库内新地址。
+    token = envToken;
+  }
+  return url && token ? { url, token } : null;
 }
 
 function safeParseChecks(raw: string): OpenJiuwenChecks | null {
@@ -200,7 +351,8 @@ export async function testOpenJiuwenConfig(input: {
   authBase: string;
   realm: string;
   clientId: string;
-  clientSecret: string;
+  /** 留空=沿用已保存密文或 env（与保存路径一致），仅首次配置必须显式提供。 */
+  clientSecret?: string;
   gateway: string;
   workspaceId: string;
   agentShortCode: string;
@@ -213,14 +365,26 @@ export async function testOpenJiuwenConfig(input: {
   for (const [label, value] of required) {
     if (!value.trim()) throw new OpenJiuwenConfigError(`${label} 未填写`);
   }
+  const record = row();
+  const currentSavedAuthBase = (record?.authBase ?? process.env.OPENJIUWEN_AUTH_BASE ?? "").trim();
+  const currentSavedClientId = (record?.clientId ?? process.env.OPENJIUWEN_CLIENT_ID ?? "").trim();
+  const authBaseChanged = currentSavedAuthBase !== "" && input.authBase.trim() !== currentSavedAuthBase;
+  const clientIdChanged = currentSavedClientId !== "" && input.clientId.trim() !== currentSavedClientId;
+
+  if ((authBaseChanged || clientIdChanged) && !input.clientSecret?.trim()) {
+    throw new OpenJiuwenConfigError("变更认证地址或 Client ID 时，必须显式提供新的 Client Secret，禁止复用已有凭据");
+  }
+  const savedSecret = (!authBaseChanged && !clientIdChanged && record?.encryptedKey)
+    ? decrypt(record)
+    : (!authBaseChanged && !clientIdChanged ? (process.env.OPENJIUWEN_CLIENT_SECRET ?? "").trim() : "");
   const candidate: OpenJiuwenConfig = {
     authBase: input.authBase.trim(), realm: input.realm.trim(), clientId: input.clientId.trim(),
-    clientSecret: input.clientSecret.trim(), gateway: input.gateway.trim(),
+    clientSecret: (input.clientSecret ?? "").trim() || savedSecret.trim(), gateway: input.gateway.trim(),
     shortCode: input.agentShortCode.trim(), workspaceId: input.workspaceId.trim(),
   };
   if (!/^https?:\/\//.test(candidate.authBase) || !/^https?:\/\//.test(candidate.gateway))
     throw new OpenJiuwenConfigError("认证地址与网关地址必须以 http(s):// 开头");
-  if (!candidate.clientSecret) throw new OpenJiuwenConfigError("Client Secret 未填写（首次测试必须提供）");
+  if (!candidate.clientSecret) throw new OpenJiuwenConfigError("Client Secret 未填写：首次配置请在页面填写，或先在 .env 提供 OPENJIUWEN_CLIENT_SECRET");
 
   let token: string;
   const tokenStarted = Date.now();
@@ -285,6 +449,13 @@ export async function saveOpenJiuwenConfig(
     workspaceId: string;
     agentShortCode: string;
     contractShortCode?: string;
+    knowledgeId?: string;
+    knowledgeBases?: OpenJiuwenDataTarget[];
+    memoryRepositoryId?: string;
+    memoryRepositories?: OpenJiuwenDataTarget[];
+    memoryAgentShortCode?: string;
+    memoryBridgeUrl?: string;
+    memoryBridgeToken?: string;
     expectedVersion: number;
   },
   actor: { id: number; username: string }
@@ -294,7 +465,14 @@ export async function saveOpenJiuwenConfig(
     throw new OpenJiuwenConfigError("配置已变更，原提交未覆盖，请刷新后重试", 409);
 
   // secret：输入明文=覆盖；空串=清除（回退 env）；undefined=保持现状（用现有密文或 env 测试）
-  const existingSecret = record?.encryptedKey ? decrypt(record) : (process.env.OPENJIUWEN_CLIENT_SECRET ?? "").trim();
+  const currentSavedAuthBase = (record?.authBase ?? process.env.OPENJIUWEN_AUTH_BASE ?? "").trim();
+  const currentSavedClientId = (record?.clientId ?? process.env.OPENJIUWEN_CLIENT_ID ?? "").trim();
+  const authBaseChanged = currentSavedAuthBase !== "" && input.authBase.trim() !== currentSavedAuthBase;
+  const clientIdChanged = currentSavedClientId !== "" && input.clientId.trim() !== currentSavedClientId;
+  if ((authBaseChanged || clientIdChanged) && (input.clientSecret === undefined || !input.clientSecret.trim())) {
+    throw new OpenJiuwenConfigError("变更认证地址或 Client ID 时，必须显式提供新的 Client Secret，禁止复用已有凭据");
+  }
+  const existingSecret = (!authBaseChanged && !clientIdChanged && record?.encryptedKey) ? decrypt(record) : (!authBaseChanged && !clientIdChanged ? (process.env.OPENJIUWEN_CLIENT_SECRET ?? "").trim() : "");
   const secretForTest = input.clientSecret === undefined ? existingSecret : input.clientSecret.trim();
   if (!secretForTest) throw new OpenJiuwenConfigError("Client Secret 未配置：首次保存请填写，或先在 .env 提供 OPENJIUWEN_CLIENT_SECRET");
 
@@ -309,7 +487,42 @@ export async function saveOpenJiuwenConfig(
     ? (record?.encryptedKey ? { encryptedKey: record.encryptedKey, nonce: record.nonce!, authTag: record.authTag! } : encrypt(secretForTest))
     : (input.clientSecret.trim() ? encrypt(input.clientSecret.trim()) : { encryptedKey: null, nonce: null, authTag: null });
 
-  const contractShortCode = (input.contractShortCode ?? "").trim() || null;
+  const contractShortCode = input.contractShortCode === undefined
+    ? ((record?.contractShortCode ?? "").trim() || null)
+    : input.contractShortCode.trim() || null;
+
+  // undefined = 旧客户端未提交该字段，保持现状；显式 []/"" = 清除。避免滚动发布时一次保存清空多来源挂载。
+  const currentKnowledgeBases = parseTargets(record?.knowledgeTargetsJson ?? null, (record?.knowledgeId ?? "").trim() || null, "知识库 1");
+  const knowledgeBases = mergeTargetsForSave(currentKnowledgeBases, input.knowledgeBases, input.knowledgeId, "知识库 1");
+  const currentMemoryRepositories = parseTargets(record?.memoryTargetsJson ?? null, (record?.memoryRepositoryId ?? "").trim() || null, "记忆库 1");
+  const memoryRepositories = mergeTargetsForSave(currentMemoryRepositories, input.memoryRepositories, input.memoryRepositoryId, "记忆库 1");
+  const memoryAgentShortCode = input.memoryAgentShortCode === undefined
+    ? ((record?.memoryAgentShortCode ?? "").trim() || null)
+    : input.memoryAgentShortCode.trim() || null;
+
+  const storedBridgeUrl = normalizeBridgeUrl(record?.memoryBridgeUrl ?? null);
+  const envBridgeUrl = normalizeBridgeUrl(process.env.OPENJIUWEN_MEMORY_BRIDGE_URL ?? null);
+  const currentBridgeUrl = storedBridgeUrl ?? envBridgeUrl;
+  const memoryBridgeUrl = input.memoryBridgeUrl === undefined
+    ? currentBridgeUrl
+    : normalizeBridgeUrl(input.memoryBridgeUrl);
+  const bridgeUrlChanged = input.memoryBridgeUrl !== undefined && memoryBridgeUrl !== currentBridgeUrl;
+  if (bridgeUrlChanged && memoryBridgeUrl && !input.memoryBridgeToken?.trim())
+    throw new OpenJiuwenConfigError("变更记忆桥接地址时必须同时提供新的桥接 Token，禁止复用已有 Token");
+  if (input.memoryBridgeToken?.trim() && !memoryBridgeUrl)
+    throw new OpenJiuwenConfigError("填写桥接 Token 前必须先填写记忆只读桥接地址");
+  // env-only 的 URL+Token 配对不要在“保存其他参数”时被拆成“库 URL + 无 Token”；首次显式保存 Token 后再落库。
+  const persistBridgeUrl = !storedBridgeUrl && !record?.memoryBridgeTokenEncrypted && input.memoryBridgeToken === undefined && memoryBridgeUrl === envBridgeUrl
+    ? null
+    : memoryBridgeUrl;
+  const storedBridgeToken = record?.memoryBridgeTokenEncrypted && record.memoryBridgeTokenNonce && record.memoryBridgeTokenTag
+    ? { memoryBridgeTokenEncrypted: record.memoryBridgeTokenEncrypted, memoryBridgeTokenNonce: record.memoryBridgeTokenNonce, memoryBridgeTokenTag: record.memoryBridgeTokenTag }
+    : { memoryBridgeTokenEncrypted: null, memoryBridgeTokenNonce: null, memoryBridgeTokenTag: null };
+  const bridgeTokenFields = input.memoryBridgeToken === undefined
+    ? (memoryBridgeUrl ? storedBridgeToken : { memoryBridgeTokenEncrypted: null, memoryBridgeTokenNonce: null, memoryBridgeTokenTag: null })
+    : input.memoryBridgeToken.trim()
+      ? (() => { const value = encrypt(input.memoryBridgeToken.trim()); return { memoryBridgeTokenEncrypted: value.encryptedKey, memoryBridgeTokenNonce: value.nonce, memoryBridgeTokenTag: value.authTag }; })()
+      : { memoryBridgeTokenEncrypted: null, memoryBridgeTokenNonce: null, memoryBridgeTokenTag: null };
   getDb().transaction(tx => {
     const values = {
       ...encrypted,
@@ -321,6 +534,13 @@ export async function saveOpenJiuwenConfig(
       workspaceId: input.workspaceId.trim(),
       agentShortCode: input.agentShortCode.trim(),
       contractShortCode,
+      knowledgeId: knowledgeBases[0]?.id ?? null,
+      knowledgeTargetsJson: knowledgeBases.length ? JSON.stringify(knowledgeBases) : null,
+      memoryRepositoryId: memoryRepositories[0]?.id ?? null,
+      memoryTargetsJson: memoryRepositories.length ? JSON.stringify(memoryRepositories) : null,
+      memoryAgentShortCode,
+      memoryBridgeUrl: persistBridgeUrl,
+      ...bridgeTokenFields,
       checksJson: JSON.stringify(checks),
       checkedAt: new Date(),
       updatedBy: actor.id,
@@ -333,7 +553,187 @@ export async function saveOpenJiuwenConfig(
     if (changed !== 1) throw new OpenJiuwenConfigError("配置已变更，原提交未覆盖，请刷新后重试", 409);
     tx.insert(auditLogs).values({
       actorUserId: actor.id, entityType: "openjiuwen_config", entityId: 1, action: "configure",
-      afterJson: { version: values.version, enabled: true, agentShortCode: values.agentShortCode, contractShortCode: values.contractShortCode, tokenOk: checks.tokenOk, agentOk: checks.agentOk },
+      afterJson: { version: values.version, enabled: true, agentShortCode: values.agentShortCode, contractShortCode: values.contractShortCode, knowledgeId: values.knowledgeId, memoryRepositoryId: values.memoryRepositoryId, memoryAgentShortCode: values.memoryAgentShortCode, memoryBridgeUrl: values.memoryBridgeUrl, hasMemoryBridgeToken: !!values.memoryBridgeTokenEncrypted, tokenOk: checks.tokenOk, agentOk: checks.agentOk },
+    }).run();
+  });
+  return openJiuwenStatus();
+}
+
+type BundleSecrets = { clientSecret: string; memoryBridgeToken: string | null };
+
+function deriveBundleKey(passphrase: string, saltB64: string): Buffer {
+  const salt = Buffer.from(saltB64, "base64");
+  if (salt.length < 8) throw new OpenJiuwenConfigError("配置包加密盐无效");
+  return scryptSync(passphrase, salt, 32, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+}
+
+function encryptBundleSecrets(secrets: BundleSecrets, passphrase: string) {
+  const salt = randomBytes(16);
+  const key = deriveBundleKey(passphrase, salt.toString("base64"));
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(secrets), "utf8"), cipher.final()]);
+  return {
+    algo: "aes-256-gcm" as const,
+    kdf: "scrypt" as const,
+    salt: salt.toString("base64"),
+    nonce: nonce.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    ciphertext: encrypted.toString("base64"),
+  };
+}
+
+function decryptBundleSecrets(encryptedSecrets: { salt: string; nonce: string; tag: string; ciphertext: string }, passphrase: string): BundleSecrets {
+  try {
+    const key = deriveBundleKey(passphrase, encryptedSecrets.salt);
+    const nonce = Buffer.from(encryptedSecrets.nonce, "base64");
+    const tag = Buffer.from(encryptedSecrets.tag, "base64");
+    if (nonce.length !== 12 || tag.length !== 16) throw new Error();
+    const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+    decipher.setAuthTag(tag);
+    const value = JSON.parse(Buffer.concat([decipher.update(Buffer.from(encryptedSecrets.ciphertext, "base64")), decipher.final()]).toString("utf8")) as BundleSecrets;
+    if (!value || typeof value.clientSecret !== "string" || !value.clientSecret.trim()) throw new Error();
+    return { clientSecret: value.clientSecret, memoryBridgeToken: typeof value.memoryBridgeToken === "string" ? value.memoryBridgeToken : null };
+  } catch {
+    throw new OpenJiuwenConfigError("配置包口令错误或文件损坏，无法解密");
+  }
+}
+
+function readRoutes(record: ConfigRow | undefined) {
+  const raw = record?.routesJson;
+  if (!raw) return {} as Record<string, { targets: Array<{ kind: "agent" | "workflow"; id: string }> }>;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, { targets?: Array<{ kind: "agent" | "workflow"; id: string }> }>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const routes: Record<string, { targets: Array<{ kind: "agent" | "workflow"; id: string }> }> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      const targets = Array.isArray(value?.targets)
+        ? value.targets.filter(target => target && (target.kind === "agent" || target.kind === "workflow") && typeof target.id === "string")
+        : [];
+      routes[key] = { targets: targets.map(target => ({ kind: target.kind, id: target.id })) };
+    }
+    return routes;
+  } catch {
+    return {};
+  }
+}
+
+/** 导出统一配置包：非密文参数 + 口令加密的 Client Secret / 桥接 Token。 */
+export function exportOpenJiuwenBundle(passphrase: string): OpenJiuwenBundle {
+  const record = row();
+  if (!record || !record.enabled) throw new OpenJiuwenConfigError("openJiuwen 尚未启用，无法导出配置包");
+  const config = resolveOpenJiuwenConfig();
+  if (!config) throw new OpenJiuwenConfigError("openJiuwen 配置不完整，无法导出配置包");
+  const bridge = resolveOpenJiuwenMemoryBridge();
+  const link = resolveOpenJiuwenDataLink();
+  return {
+    kind: "fde.openjiuwen.bundle",
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    nonSecret: {
+      authBase: config.authBase,
+      realm: config.realm,
+      clientId: config.clientId,
+      gateway: config.gateway,
+      workspaceId: config.workspaceId,
+      agentShortCode: config.shortCode,
+      contractShortCode: (record.contractShortCode ?? "").trim() || null,
+      knowledgeId: link.knowledgeId,
+      knowledgeBases: link.knowledgeBases,
+      memoryRepositoryId: link.memoryRepositoryId,
+      memoryRepositories: link.memoryRepositories,
+      memoryAgentShortCode: (record.memoryAgentShortCode ?? "").trim() || null,
+      memoryBridgeUrl: bridge?.url ?? null,
+      routes: readRoutes(record),
+    },
+    encryptedSecrets: encryptBundleSecrets({ clientSecret: config.clientSecret, memoryBridgeToken: bridge?.token ?? null }, passphrase),
+  };
+}
+
+/** 导入统一配置包：先测连通，再连同 secret/桥接/路由一次性写入；口令不落库。 */
+export async function importOpenJiuwenBundle(
+  input: OpenJiuwenBundleImportInput,
+  actor: { id: number; username: string }
+): Promise<OpenJiuwenStatus> {
+  const record = row();
+  if ((record?.version ?? 0) !== input.expectedVersion)
+    throw new OpenJiuwenConfigError("配置已变更，原导入未覆盖，请刷新后重试", 409);
+  const secrets = decryptBundleSecrets(input.bundle.encryptedSecrets, input.passphrase);
+  const non = input.bundle.nonSecret;
+  const checks = await testOpenJiuwenConfig({
+    authBase: non.authBase,
+    realm: non.realm,
+    clientId: non.clientId,
+    clientSecret: secrets.clientSecret,
+    gateway: non.gateway,
+    workspaceId: non.workspaceId,
+    agentShortCode: non.agentShortCode,
+  }, actor);
+  if (!checks.tokenOk)
+    throw new OpenJiuwenConfigError(`token 检测未通过，配置未导入：${checks.tokenError ?? "未知错误"}`);
+
+  const encrypted = encrypt(secrets.clientSecret);
+  const bridgeToken = (secrets.memoryBridgeToken ?? "").trim();
+  const incomingBridgeUrl = normalizeBridgeUrl(non.memoryBridgeUrl ?? null);
+  const currentBridgeUrl = normalizeBridgeUrl(record?.memoryBridgeUrl ?? null)
+    ?? normalizeBridgeUrl(process.env.OPENJIUWEN_MEMORY_BRIDGE_URL ?? null);
+  if (incomingBridgeUrl && incomingBridgeUrl !== currentBridgeUrl && !bridgeToken)
+    throw new OpenJiuwenConfigError("配置包变更了记忆桥接地址但未包含桥接 Token，已拒绝导入");
+  if (bridgeToken && !incomingBridgeUrl)
+    throw new OpenJiuwenConfigError("配置包含桥接 Token 但没有桥接地址，已拒绝导入");
+  const envBridgeUrl = normalizeBridgeUrl(process.env.OPENJIUWEN_MEMORY_BRIDGE_URL ?? null);
+  const persistBridgeUrl = !record?.memoryBridgeUrl && !record?.memoryBridgeTokenEncrypted && !bridgeToken && incomingBridgeUrl === envBridgeUrl
+    ? null
+    : incomingBridgeUrl;
+  const storedBridgeToken = record?.memoryBridgeTokenEncrypted && record.memoryBridgeTokenNonce && record.memoryBridgeTokenTag
+    ? { memoryBridgeTokenEncrypted: record.memoryBridgeTokenEncrypted, memoryBridgeTokenNonce: record.memoryBridgeTokenNonce, memoryBridgeTokenTag: record.memoryBridgeTokenTag }
+    : { memoryBridgeTokenEncrypted: null, memoryBridgeTokenNonce: null, memoryBridgeTokenTag: null };
+  const bridgeFields = bridgeToken
+    ? (() => { const value = encrypt(bridgeToken); return { memoryBridgeTokenEncrypted: value.encryptedKey, memoryBridgeTokenNonce: value.nonce, memoryBridgeTokenTag: value.authTag }; })()
+    : incomingBridgeUrl && incomingBridgeUrl === currentBridgeUrl
+      ? storedBridgeToken
+      : { memoryBridgeTokenEncrypted: null, memoryBridgeTokenNonce: null, memoryBridgeTokenTag: null };
+  const knowledgeBases = uniqueTargets(non.knowledgeBases, (non.knowledgeId ?? "").trim() || null, "知识库 1");
+  const memoryRepositories = uniqueTargets(non.memoryRepositories, (non.memoryRepositoryId ?? "").trim() || null, "记忆库 1");
+  const previousLinks = {
+    knowledgeBases: parseTargets(record?.knowledgeTargetsJson ?? null, (record?.knowledgeId ?? "").trim() || null, "知识库 1"),
+    memoryRepositories: parseTargets(record?.memoryTargetsJson ?? null, (record?.memoryRepositoryId ?? "").trim() || null, "记忆库 1"),
+    routes: readRoutes(record),
+    memoryBridgeUrl: (record?.memoryBridgeUrl ?? "").trim() || null,
+  };
+  const values = {
+    ...encrypted,
+    enabled: true,
+    authBase: non.authBase.trim(),
+    realm: non.realm.trim(),
+    clientId: non.clientId.trim(),
+    gateway: non.gateway.trim(),
+    workspaceId: non.workspaceId.trim(),
+    agentShortCode: non.agentShortCode.trim(),
+    contractShortCode: (non.contractShortCode ?? "").trim() || null,
+    knowledgeId: knowledgeBases[0]?.id ?? null,
+    knowledgeTargetsJson: knowledgeBases.length ? JSON.stringify(knowledgeBases) : null,
+    memoryRepositoryId: memoryRepositories[0]?.id ?? null,
+    memoryTargetsJson: memoryRepositories.length ? JSON.stringify(memoryRepositories) : null,
+    memoryAgentShortCode: (non.memoryAgentShortCode ?? "").trim() || null,
+    memoryBridgeUrl: persistBridgeUrl,
+    ...bridgeFields,
+    routesJson: JSON.stringify(input.bundle.nonSecret.routes),
+    checksJson: JSON.stringify(checks),
+    checkedAt: new Date(),
+    updatedBy: actor.id,
+    updatedAt: new Date(),
+    version: input.expectedVersion + 1,
+  };
+  getDb().transaction(tx => {
+    const changed = input.expectedVersion === 0
+      ? tx.insert(openJiuwenConfigs).values({ id: 1, ...values }).onConflictDoNothing().run().changes
+      : tx.update(openJiuwenConfigs).set(values).where(and(eq(openJiuwenConfigs.id, 1), eq(openJiuwenConfigs.version, input.expectedVersion))).run().changes;
+    if (changed !== 1) throw new OpenJiuwenConfigError("配置已变更，原导入未覆盖，请刷新后重试", 409);
+    tx.insert(auditLogs).values({
+      actorUserId: actor.id, entityType: "openjiuwen_config", entityId: 1, action: "import_bundle",
+      beforeJson: previousLinks,
+      afterJson: { version: values.version, enabled: true, agentShortCode: values.agentShortCode, hasMemoryBridgeToken: !!values.memoryBridgeTokenEncrypted, routeKeys: Object.keys(input.bundle.nonSecret.routes), tokenOk: checks.tokenOk },
     }).run();
   });
   return openJiuwenStatus();

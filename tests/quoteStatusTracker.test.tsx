@@ -15,7 +15,7 @@ let root: Root;
 async function render(props: Partial<Parameters<typeof QuoteStatusTracker>[0]> & { status: QuoteStatus }) {
   // events 显式标为可变数组：`as const` 会把空数组收紧成 readonly []，与组件 Props 的 StatusEvent[] 不兼容。
   const base = {
-    quoteId: 1, canEdit: true, isAdmin: false, approvalGate: normalGate, isPending: false,
+    quoteId: 1, canEdit: true, canApprove: false, approvalGate: normalGate, isPending: false,
     events: [] as Parameters<typeof QuoteStatusTracker>[0]["events"], updatedAt: new Date(), onChange,
   } as const;
   await act(async () => { root.render(<QuoteStatusTracker {...base} {...props} />); });
@@ -187,34 +187,48 @@ describe("报价进展跟进卡", () => {
   it("待批负责人只能等待管理员或展开其他状态，不能批准发送", async () => {
     await render({ status: "pending_approval", approvalGate: riskGate });
     expect(text()).toContain("报价进展待审批");
-    expect(text()).toContain("等待管理员审批");
+    expect(text()).toContain("待有权限的审批人领取");
     expect(Array.from(host.querySelectorAll("button")).some(node => /批准|已发送/.test(node.textContent ?? ""))).toBe(false);
     await openOtherStates();
-    await confirmAction("退回草稿");
+    await confirmAction("撤回审批");
     expect(onChange).toHaveBeenCalledWith({ status: "draft", note: undefined });
     expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ status: "sent" }));
   });
 
   it("管理员批准待批修订时保留审批说明", async () => {
-    await render({ status: "pending_approval", approvalGate: riskGate, isAdmin: true });
-    await confirmAction("批准并标记已发送", "已核对交付范围，同意本次折扣");
-    expect(onChange).toHaveBeenCalledWith({ status: "sent", note: "已核对交付范围，同意本次折扣" });
+    await render({ status: "pending_approval", approvalGate: riskGate, canApprove: true });
+    await confirmAction("批准报价", "已核对交付范围，同意本次折扣");
+    expect(onChange).toHaveBeenCalledWith({ status: "approved", note: "已核对交付范围，同意本次折扣" });
   });
 
-  it.each([false, true])("未知成本待批不可批准、拒绝或归档，管理员=%s", async isAdmin => {
-    await render({ status: "pending_approval", approvalGate: unknownGate, isAdmin });
+  it("指定审批人无编辑权也能批准，但看不到其他状态入口", async () => {
+    await render({ status: "pending_approval", approvalGate: riskGate, canApprove: true, canEdit: false });
+    expect(text()).toContain("请核对当前修订");
+    expect(Array.from(host.querySelectorAll("button")).some(node => node.textContent?.includes("批准报价"))).toBe(true);
+    expect(Array.from(host.querySelectorAll("button")).some(node => node.textContent?.includes("其他状态"))).toBe(false);
+    await confirmAction("批准报价");
+    expect(onChange).toHaveBeenCalledWith({ status: "approved", note: undefined });
+  });
+
+  it.each([false, true])("未知成本待批不可批准、拒绝或归档，可审批=%s", async canApprove => {
+    await render({ status: "pending_approval", approvalGate: unknownGate, canApprove });
     expect(text()).toContain("成本待补全");
     expect(text()).toContain("管理员也不能批准或导出");
     expect(text()).toContain("新价目表补全成本");
-    await openOtherStates();
+    if (!canApprove) await openOtherStates();
     const actions = Array.from(host.querySelectorAll("button")).map(node => node.textContent ?? "");
     expect(actions.some(label => /批准|已拒绝|已归档|已发送/.test(label))).toBe(false);
-    await confirmAction("退回草稿");
-    expect(onChange).toHaveBeenCalledWith({ status: "draft", note: undefined });
+    if (canApprove) {
+      await confirmAction("退回修改", "补齐成本");
+      expect(onChange).toHaveBeenCalledWith({ status: "draft", note: "补齐成本", returnApproval: true });
+    } else {
+      await confirmAction("撤回审批");
+      expect(onChange).toHaveBeenCalledWith({ status: "draft", note: undefined });
+    }
   });
 
   it("未知成本草稿可提交待审批但不能直接发送或归档", async () => {
-    await render({ status: "draft", approvalGate: unknownGate, isAdmin: true });
+    await render({ status: "draft", approvalGate: unknownGate, canApprove: true });
     expect(Array.from(host.querySelectorAll("button")).some(node => node.textContent?.includes("其他状态"))).toBe(false);
     await confirmAction("提交审批");
     expect(onChange).toHaveBeenCalledWith({ status: "pending_approval", note: undefined });
@@ -236,10 +250,10 @@ describe("报价进展跟进卡", () => {
   });
 
   it("状态保存期间不能改备注、清空或重复提交", async () => {
-    await render({ status: "pending_approval", approvalGate: riskGate, isAdmin: true });
-    await click(button("批准并标记已发送"));
+    await render({ status: "pending_approval", approvalGate: riskGate, canApprove: true });
+    await click(button("批准报价"));
     await fill(document.querySelector("textarea")!, "审批核对完成");
-    await render({ status: "pending_approval", approvalGate: riskGate, isAdmin: true, isPending: true });
+    await render({ status: "pending_approval", approvalGate: riskGate, canApprove: true, isPending: true });
     expect(document.querySelector("textarea")!.disabled).toBe(true);
     expect(button("确认更新").disabled).toBe(true);
     expect(button("取消").disabled).toBe(true);
@@ -270,8 +284,8 @@ describe("报价进展跟进卡", () => {
     expect(text()).toContain("按 95% 成交");
   });
 
-  it("不可编辑时只读展示，不出现操作按钮", async () => {
-    await render({ status: "pending_approval", approvalGate: riskGate, canEdit: false, isAdmin: true });
+  it("不可编辑且不可审批时只读展示，不出现操作按钮", async () => {
+    await render({ status: "pending_approval", approvalGate: riskGate, canEdit: false, canApprove: false });
     expect(text()).toContain("报价进展待审批");
     expect(host.querySelector("input")).toBeNull();
     expect(host.querySelectorAll("button")).toHaveLength(1);

@@ -34,11 +34,16 @@ import {
   saveQuoteConfirmationItems,
 } from "../services/quoteConfirmationService";
 import { feishuStatus, saveFeishuSettings, sendQuoteConfirmationFeishu } from "../services/quoteConfirmationFeishu";
+import { assertQuoteReadable } from "../services/quoteAccess";
 
 export const quoteConfirmationRouter = createRouter({
-  get: protectedQuery.input(QuoteConfirmationIdSchema).query(async ({ input }) => {
+  get: protectedQuery.input(QuoteConfirmationIdSchema).query(async ({ input, ctx }) => {
+    await assertQuoteReadable(ctx.user, input.quoteId);
     const loaded = await loadQuoteConfirmation(input.quoteId);
-    return publishedDocument(loaded);
+    return {
+      ...publishedDocument(loaded),
+      abilities: { canEdit: ctx.user.role === "admin" || loaded.ownerUserId === ctx.user.id },
+    };
   }),
 
   /** 恢复自动生成：删除人工覆盖后重新按报价内容生成。 */
@@ -55,12 +60,14 @@ export const quoteConfirmationRouter = createRouter({
 
   copyText: protectedQuery
     .input(z.object({ quoteId: z.number().int().positive(), kind: ConfirmationCopyKindSchema }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      await assertQuoteReadable(ctx.user, input.quoteId);
       const loaded = await loadQuoteConfirmation(input.quoteId);
       return { kind: input.kind, text: buildCopyText(publishedDocument(loaded), input.kind) };
     }),
 
-  mailDraft: protectedQuery.input(QuoteConfirmationIdSchema).query(async ({ input }) => {
+  mailDraft: protectedQuery.input(QuoteConfirmationIdSchema).query(async ({ input, ctx }) => {
+    await assertQuoteReadable(ctx.user, input.quoteId);
     const loaded = await loadQuoteConfirmation(input.quoteId);
     const doc = publishedDocument(loaded);
     return {
@@ -76,7 +83,10 @@ export const quoteConfirmationRouter = createRouter({
     .output(SendConfirmationResultSchema)
     .mutation(({ input, ctx }) => sendQuoteConfirmation(ctx.user, input)),
 
-  sends: protectedQuery.input(QuoteConfirmationIdSchema).query(({ input }) => listConfirmationSends(input.quoteId)),
+  sends: protectedQuery.input(QuoteConfirmationIdSchema).query(async ({ input, ctx }) => {
+    await assertQuoteReadable(ctx.user, input.quoteId);
+    return listConfirmationSends(input.quoteId);
+  }),
 
   mailStatus: protectedQuery.output(SmtpSettingsStatusSchema).query(() => smtpStatus()),
 

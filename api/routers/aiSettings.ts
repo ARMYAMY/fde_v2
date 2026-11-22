@@ -2,7 +2,10 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { configInputSchema, listModelsInputSchema } from "@contracts/aiService";
 import {
+  AgentRouteBindInputSchema,
   OpenJiuwenBindAgentInputSchema,
+  OpenJiuwenBundleExportInputSchema,
+  OpenJiuwenBundleImportInputSchema,
   OpenJiuwenDisableInputSchema,
   OpenJiuwenSaveInputSchema,
   OpenJiuwenTestInputSchema,
@@ -18,6 +21,8 @@ import {
 } from "../services/aiServiceConfig";
 import {
   disableOpenJiuwenConfig,
+  exportOpenJiuwenBundle,
+  importOpenJiuwenBundle,
   openJiuwenStatus,
   saveOpenJiuwenConfig,
   testOpenJiuwenConfig,
@@ -25,6 +30,7 @@ import {
   OpenJiuwenConfigError,
 } from "../services/openjiuwenConfig";
 import { bindOpenJiuwenAgent, listOpenJiuwenAgents } from "../services/openjiuwenAgents";
+import { bindOpenJiuwenRoute, listOpenJiuwenRoutes } from "../services/openjiuwenRoutes";
 import { AiServiceError } from "../services/aiResources";
 
 async function safe<T>(fn: () => T | Promise<T>) {
@@ -92,10 +98,23 @@ export const aiSettingsRouter = createRouter({
     .input(OpenJiuwenDisableInputSchema)
     .mutation(({ input, ctx }) => safe(() => disableOpenJiuwenConfig(input.expectedVersion, ctx.user.id))),
 
+  /** 配置迁移包：口令加密 Client Secret / 桥接 Token，文件由前端下载/上传。 */
+  openjiuwenExportBundle: adminQuery
+    .input(OpenJiuwenBundleExportInputSchema)
+    .mutation(({ input }) => safe(() => exportOpenJiuwenBundle(input.passphrase))),
+  openjiuwenImportBundle: adminQuery
+    .input(OpenJiuwenBundleImportInputSchema)
+    .mutation(({ input, ctx }) => safe(() => importOpenJiuwenBundle(input, ctx.user))),
+
   // —— Agent 中台智能体目录：名称来自平台，缓存用于展示与路由绑定 ——
   openjiuwenAgents: adminQuery.query(() => safe(() => listOpenJiuwenAgents())),
   openjiuwenAgentsSync: adminQuery.mutation(() => safe(() => listOpenJiuwenAgents({ refresh: true }))),
   openjiuwenBindAgent: adminQuery
     .input(OpenJiuwenBindAgentInputSchema)
     .mutation(({ input, ctx }) => safe(() => bindOpenJiuwenAgent(input, ctx.user))),
+  /** 业务入口 × 智能体 路由：只存平台稳定 ID；空 targets = 跟随默认智能体。 */
+  agentRoutes: adminQuery.query(() => safe(() => listOpenJiuwenRoutes())),
+  agentRouteBind: adminQuery
+    .input(AgentRouteBindInputSchema)
+    .mutation(({ input, ctx }) => safe(() => bindOpenJiuwenRoute(input, ctx.user))),
 });

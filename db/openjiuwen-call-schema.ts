@@ -46,11 +46,13 @@ export const openJiuwenAgentCalls = sqliteTable(
     index("oj_calls_created_idx").on(table.createdAtMs),
     index("oj_calls_status_idx").on(table.status),
     index("oj_calls_channel_idx").on(table.channel),
+    index("oj_calls_source_id_idx").on(table.source, table.id),
   ],
 );
 
 export const MIGRATION_ID_V2 = "20261118_openjiuwen_calls_v2";
 export const MIGRATION_ID_V3 = "20261118_openjiuwen_calls_v3";
+export const MIGRATION_ID_V4 = "20261120_openjiuwen_calls_source_idx_v4";
 const AUDIT_PRIVACY_MIGRATION = "20261118_openjiuwen_audit_metadata_v1";
 
 export function migrateOpenJiuwenCalls(db: Database.Database): void {
@@ -122,5 +124,11 @@ export function migrateOpenJiuwenCalls(db: Database.Database): void {
         WHERE query_brief IS NOT NULL OR error_brief IS NOT NULL`);
       db.prepare("INSERT INTO schema_migrations(id) VALUES (?)").run(AUDIT_PRIVACY_MIGRATION);
     }).immediate();
+  }
+  if (!db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(MIGRATION_ID_V4)) {
+    db.transaction(() => {
+      db.exec("CREATE INDEX IF NOT EXISTS oj_calls_source_id_idx ON openjiuwen_agent_calls(source, id DESC)");
+      db.prepare("INSERT OR IGNORE INTO schema_migrations(id) VALUES (?)").run(MIGRATION_ID_V4);
+    })();
   }
 }

@@ -1,19 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import {
-  Users,
-  Lightbulb,
-  AlertTriangle,
-  HelpCircle,
-  ArrowRight,
-  TrendingUp,
-  Search,
-  Loader2,
-  Briefcase,
-  ChevronRight,
-  Clock,
-  ListChecks,
-} from 'lucide-react';
+import { AlertTriangle, ArrowRight, TrendingUp, Loader2, ChevronRight, Clock } from 'lucide-react';
+import { GameIcon } from '@/components/icons/GameIcon';
+import { presetIconSvg } from '@/components/icons/presetIcons';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -156,14 +145,19 @@ export default function Dashboard() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-[#1a2332]">FDE 工作台</h1>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]">
+            <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]">
+              <GameIcon svg={presetIconSvg.dashboard} size={20} />
+            </span>
+            FDE 工作台
+          </h1>
           <p className="text-sm text-[#6b7280] mt-1">客户拜访作战台 — 快速理解客户、准备话术、推进POC</p>
         </div>
         <Link
           to="/search"
           className="inline-flex items-center gap-2 px-4 py-2 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d11420] transition-colors"
         >
-          <Search className="w-4 h-4" />
+          <GameIcon svg={presetIconSvg.search} size={16} />
           全局搜索
         </Link>
       </div>
@@ -171,7 +165,7 @@ export default function Dashboard() {
       <Card className="border-red-100 bg-gradient-to-r from-white to-red-50/40">
         <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-4">
           <div className="w-10 h-10 rounded-lg bg-[#ed1c24]/10 text-[#ed1c24] flex items-center justify-center">
-            <ListChecks className="w-5 h-5" />
+            <GameIcon svg={presetIconSvg.myTasks} size={20} />
           </div>
           <div className="flex-1">
             <p className="text-sm font-semibold text-slate-800">我的任务概览</p>
@@ -196,7 +190,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-[#ed1c24]/10 rounded-lg flex items-center justify-center">
-                <Users className="w-5 h-5 text-[#ed1c24]" />
+                <GameIcon svg={presetIconSvg.customers} size={20} className="text-[#ed1c24]" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{customerCount}</p>
@@ -209,7 +203,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-green-50 rounded-lg flex items-center justify-center">
-                <Lightbulb className="w-5 h-5 text-green-600" />
+                <GameIcon svg={presetIconSvg.scenarios} size={20} className="text-green-600" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{scenarioCount}</p>
@@ -222,7 +216,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-red-50 rounded-lg flex items-center justify-center">
-                <AlertTriangle className="w-5 h-5 text-red-600" />
+                <GameIcon svg={presetIconSvg.highRisk} size={20} className="text-red-600" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{highRiskCount}</p>
@@ -235,7 +229,7 @@ export default function Dashboard() {
           <CardContent className="p-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-purple-50 rounded-lg flex items-center justify-center">
-                <HelpCircle className="w-5 h-5 text-purple-600" />
+                <GameIcon svg={presetIconSvg.faq} size={20} className="text-purple-600" />
               </div>
               <div>
                 <p className="text-2xl font-bold text-[#1a2332]">{faqCount}</p>
@@ -251,7 +245,7 @@ export default function Dashboard() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <Briefcase className="w-4 h-4" />
+              <GameIcon svg={presetIconSvg.projects} size={16} />
               {boardMode === 'opportunity' ? '商机漏斗' : '项目交付'}
               {weekStart && (
                 <span className="text-xs text-[#9ca3af] ml-2">
@@ -383,7 +377,7 @@ export default function Dashboard() {
       <div className="grid lg:grid-cols-2 gap-6">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold">客户行业分布</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold"><GameIcon svg={presetIconSvg.customers} size={16} />客户行业分布</CardTitle>
           </CardHeader>
           <CardContent>
             {industryData.length === 0 ? (
@@ -428,7 +422,7 @@ export default function Dashboard() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold">场景优先级分布</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold"><GameIcon svg={presetIconSvg.scenarios} size={16} />场景优先级分布</CardTitle>
           </CardHeader>
           <CardContent>
             <ResponsiveContainer width="100%" height={250}>
@@ -449,7 +443,7 @@ export default function Dashboard() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <Users className="w-4 h-4" />
+              <GameIcon svg={presetIconSvg.customers} size={16} />
               客户速览
             </CardTitle>
             <Link to="/customers" className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
@@ -497,7 +491,7 @@ export default function Dashboard() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <TrendingUp className="w-4 h-4" />
+              <GameIcon svg={presetIconSvg.scenarios} size={16} />
               P0 优先机会
             </CardTitle>
             <Link to="/scenarios" className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
@@ -535,7 +529,7 @@ export default function Dashboard() {
         <Card className="border-red-200 bg-red-50/50">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-semibold text-red-700 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4" />
+              <GameIcon svg={presetIconSvg.highRisk} size={16} />
               高风险提醒
             </CardTitle>
           </CardHeader>

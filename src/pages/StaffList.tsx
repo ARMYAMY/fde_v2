@@ -4,6 +4,8 @@ import { Users, Plus, Search, Phone, Mail, Calendar } from 'lucide-react';
 import { useStaff } from '@/hooks/useStaff';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 const ROLE_OPTIONS = ['全部岗位', 'FDE主管', '资深FDE', '初级FDE', '实习FDE'];
 const STATUS_OPTIONS = ['全部状态', '在岗', '休假', '培训中', '离职'];
@@ -64,7 +66,7 @@ export default function StaffList() {
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-[#1a2332]">FDE 人员资源库</h1>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.staff} size={20} /></span>FDE 人员资源库</h1>
           <p className="text-sm text-[#6b7280] mt-1">共 {staffList.length} 人</p>
         </div>
         <button

@@ -1,0 +1,152 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
+import { eq } from "drizzle-orm";
+import * as schema from "@db/schema";
+import { migrateUserPermissions } from "../services/permissionGrants";
+
+vi.mock("../queries/connection", async importOriginal => {
+  const actual = await importOriginal<typeof import("../queries/connection")>();
+  const { default: Database } = await import("better-sqlite3");
+  const { drizzle } = await import("drizzle-orm/better-sqlite3");
+  const tables = await import("@db/schema");
+  const relations = await import("@db/relations");
+  const sqlite = new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  const db = drizzle(sqlite, { schema: { ...tables, ...relations } });
+  return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
+});
+
+import { appRouter } from "../router";
+import { getDb, getSqliteClient } from "../queries/connection";
+
+const db = getDb();
+const sqlite = getSqliteClient();
+
+beforeAll(async () => {
+  const empty = await generateSQLiteDrizzleJson({});
+  const current = await generateSQLiteDrizzleJson(schema);
+  for (const statement of await generateSQLiteMigration(empty, current)) sqlite.exec(statement);
+  migrateUserPermissions(sqlite);
+}, 30_000);
+
+beforeEach(() => sqlite.exec("SAVEPOINT user_admin_test"));
+afterEach(() => sqlite.exec("ROLLBACK TO user_admin_test; RELEASE user_admin_test"));
+afterAll(() => sqlite.close());
+
+function createUser(role: "user" | "admin", username: string, status: "pending" | "approved" | "rejected" | "disabled" = "approved") {
+  return db
+    .insert(schema.users)
+    .values({ username, passwordHash: "fixture_hash", displayName: username, role, status, tokenVersion: 0 })
+    .returning()
+    .get();
+}
+
+function callerFor(user: { id: number; role: string; username: string; displayName: string | null }) {
+  return appRouter.createCaller({ user, req: new Request("http://fixture.invalid"), resHeaders: new Headers() });
+}
+
+describe("userAdmin router", () => {
+  it("lists users and counts pending registrations", async () => {
+    const admin = createUser("admin", "admin-1");
+    const u1 = createUser("user", "member-1", "approved");
+    const pending = createUser("user", "applicant-1", "pending");
+
+    const caller = callerFor(admin);
+    const count = await caller.userAdmin.pendingCount();
+    expect(count.count).toBe(1);
+
+    const pendingList = await caller.userAdmin.pendingList();
+    expect(pendingList.map(item => item.id)).toContain(pending.id);
+
+    const all = await caller.userAdmin.list();
+    expect(all.length).toBeGreaterThanOrEqual(3);
+    expect(all.some(item => item.id === u1.id)).toBe(true);
+  });
+
+  it("handles status transitions: approve, reject, disable, enable", async () => {
+    const admin = createUser("admin", "admin-super");
+    const pending = createUser("user", "applicant-2", "pending");
+    const caller = callerFor(admin);
+
+    // approve: pending -> approved
+    const approvedRes = await caller.userAdmin.approve({ id: pending.id });
+    expect(approvedRes.status).toBe("approved");
+
+    // disable: approved -> disabled
+    const disabledRes = await caller.userAdmin.disable({ id: pending.id });
+    expect(disabledRes.status).toBe("disabled");
+
+    // enable: disabled -> approved
+    const enabledRes = await caller.userAdmin.enable({ id: pending.id });
+    expect(enabledRes.status).toBe("approved");
+  });
+
+  it("prevents admin from disabling or demoting self", async () => {
+    const admin = createUser("admin", "admin-self");
+    const caller = callerFor(admin);
+
+    await expect(caller.userAdmin.disable({ id: admin.id }))
+      .rejects.toThrow("不能禁用当前登录的管理员账号");
+
+    await expect(caller.userAdmin.setRole({ id: admin.id, role: "user" }))
+      .rejects.toThrow("不能取消自己的管理员权限");
+  });
+
+  it("enforces admin continuity: cannot demote the only approved admin", async () => {
+    const adminOnly = createUser("admin", "admin-only");
+    const otherAdmin = createUser("admin", "admin-other");
+    const caller = callerFor(adminOnly);
+
+    // With 2 approved admins, demoting one is allowed
+    const demoted = await caller.userAdmin.setRole({ id: otherAdmin.id, role: "user" });
+    expect(demoted.role).toBe("user");
+
+    // Now adminOnly is the last admin: cannot demote self or disable
+    await expect(caller.userAdmin.setRole({ id: adminOnly.id, role: "user" }))
+      .rejects.toThrow();
+  });
+
+  it("grants and revokes business permissions", async () => {
+    const admin = createUser("admin", "admin-perm");
+    const member = createUser("user", "member-perm");
+    const caller = callerFor(admin);
+
+    await caller.userAdmin.grantPermission({ userId: member.id, permission: "quote:approve" });
+    await caller.userAdmin.grantPermission({ userId: member.id, permission: "contract:finalize" });
+
+    const grants = await caller.userAdmin.grants();
+    const memberGrants = grants.filter(item => item.userId === member.id).map(item => item.permission);
+    expect(memberGrants).toContain("quote:approve");
+    expect(memberGrants).toContain("contract:finalize");
+
+    await caller.userAdmin.revokePermission({ userId: member.id, permission: "quote:approve" });
+    const grantsAfter = await caller.userAdmin.grants();
+    const memberGrantsAfter = grantsAfter.filter(item => item.userId === member.id).map(item => item.permission);
+    expect(memberGrantsAfter).not.toContain("quote:approve");
+    expect(memberGrantsAfter).toContain("contract:finalize");
+  });
+
+  it("resets password enforcing password policy and increments tokenVersion", async () => {
+    const admin = createUser("admin", "admin-pw");
+    const member = createUser("user", "member-pw");
+    const caller = callerFor(admin);
+
+    // Too short (must be >= 15 chars)
+    await expect(caller.userAdmin.resetPassword({ id: member.id, newPassword: "Short1!" }))
+      .rejects.toThrow();
+
+    // Valid 15+ char password
+    const validPassword = "SafePassword-2026-Release!";
+    const res = await caller.userAdmin.resetPassword({ id: member.id, newPassword: validPassword });
+    expect(res.success).toBe(true);
+
+    const updated = db.select().from(schema.users).where(eq(schema.users.id, member.id)).get();
+    expect(updated?.tokenVersion).toBeGreaterThan(0);
+    expect(updated?.mustChangePassword).toBe(true);
+
+    // Cannot reset another admin's password
+    const otherAdmin = createUser("admin", "admin-peer");
+    await expect(caller.userAdmin.resetPassword({ id: otherAdmin.id, newPassword: validPassword }))
+      .rejects.toThrow("不能重置其他管理员的密码");
+  });
+});

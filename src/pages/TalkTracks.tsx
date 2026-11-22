@@ -7,6 +7,8 @@ import EditableList from '@/components/common/EditableList';
 import { TalkEditForm } from '@/components/customer/EditForms';
 import CopyButton from '@/components/common/CopyButton';
 import type { TalkTrack } from '@/types/customer';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 const TYPE_LABELS: Record<string, string> = {
   value_guidance: '价值引导',
@@ -131,7 +133,7 @@ export default function TalkTracks() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#1a2332]">话术库</h1>
+        <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.talkTracks} size={20} /></span>话术库</h1>
         <p className="text-sm text-[#6b7280] mt-1">跨客户复用销售/FDE话术，支持按场景和类型筛选</p>
       </div>
 

@@ -32,7 +32,7 @@ export const authRouter = createRouter({
       }
       await db.insert(users).values({
         username: input.username,
-        passwordHash: hashPassword(input.password),
+        passwordHash: await hashPassword(input.password),
         displayName: input.displayName || input.username,
         role: "user",
         status: "pending",
@@ -68,7 +68,7 @@ export const authRouter = createRouter({
         await fail("用户名或密码错误");
       }
       const u = found[0];
-      const check = verifyPassword(input.password, u.passwordHash);
+      const check = await verifyPassword(input.password, u.passwordHash);
       if (!check.ok) {
         recordPasswordFailure(u.id, address);
         await fail("用户名或密码错误");
@@ -90,7 +90,7 @@ export const authRouter = createRouter({
       if (check.needUpgrade) {
         await db
           .update(users)
-          .set({ passwordHash: hashPassword(input.password) })
+          .set({ passwordHash: await hashPassword(input.password) })
           .where(and(eq(users.id, u.id), eq(users.passwordHash, u.passwordHash)));
       }
 

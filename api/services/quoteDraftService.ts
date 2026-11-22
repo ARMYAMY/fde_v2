@@ -1,6 +1,10 @@
+import { requireAgentFallbackChoice } from "./agentFallbackChoice";
 import { z } from "zod";
 import { PriceBookRulesSchema, type PriceBookRules } from "@contracts/quote";
-import { chatJson } from "../lib/llm";
+import { chatJson, type ChatMessage, type LlmChatOptions } from "../lib/llm";
+import { env } from "../lib/env";
+import { auditOpenJiuwenFallback, auditOpenJiuwenValidatedResult, callOpenJiuwenAgent, OpenJiuwenError } from "../integrations/openjiuwen";
+import { resolveContractQuoteInvocation } from "./openjiuwenRoutes";
 
 export const QuoteDraftInputSchema = z.object({
   requirement: z.string().trim().min(1).max(8000),
@@ -149,6 +153,37 @@ const projectCatalog = (rules: PriceBookRules) => ({
   projectSettings: rules.projectSettings,
 });
 
+async function routedDraft<T>(messages: ChatMessage[], schema: z.ZodType<T>, opts: LlmChatOptions): Promise<T> {
+  const invocation = env.featureOpenjiuwenAgent ? resolveContractQuoteInvocation("quoteDraft") : null;
+  if (!invocation) return chatJson(messages, schema, opts);
+  const budget = opts.operationTimeoutMs ?? 75_000;
+  const deadline = Date.now() + budget;
+  const channel = "quoteDraft";
+  const context = { userId: opts.actor?.id, username: opts.actor?.username, originLabel: "合同报价 · AI 起草报价" };
+  try {
+    const query = JSON.stringify({ instruction: `${messages[0].content} 只允许返回建议。不得调用建单、改价、审批或写入工具。`, input: messages[1].content });
+    const reply = await callOpenJiuwenAgent(invocation.config, query, {
+      signal: opts.signal, operationTimeoutMs: Math.max(1, Math.floor(budget * 0.5)), targetKind: invocation.target.kind, deferAudit: true, channel, context,
+      progressFilter: { feed: () => "", final: () => "" },
+    });
+    try {
+      const result = schema.parse(JSON.parse(reply.text.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/iu, "$1")));
+      auditOpenJiuwenValidatedResult(reply, channel, { ...context, shortCode: invocation.config.shortCode });
+      return result;
+    } catch {
+      auditOpenJiuwenFallback(new OpenJiuwenError("起草结果未通过 FDE 校验", "protocol"), channel, {
+        ...context, shortCode: invocation.config.shortCode, requestId: reply.requestId, latencyMs: reply.latencyMs,
+      });
+    }
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    auditOpenJiuwenFallback(error, channel, { ...context, shortCode: invocation.config.shortCode });
+    requireAgentFallbackChoice(error);
+  }
+  opts.signal?.throwIfAborted();
+  return chatJson(messages, schema, { ...opts, operationTimeoutMs: Math.max(1, deadline - Date.now()) });
+}
+
 export async function draftQuote(
   requirementInput: string,
   book: {
@@ -159,7 +194,7 @@ export async function draftQuote(
   },
   mode: "product" | "project" = "product",
   historicalNotes: Array<{ kind: string; content: string }> = [],
-  opts: { signal?: AbortSignal; operationTimeoutMs?: number } = {}
+  opts: LlmChatOptions = {}
 ) {
   const input = QuoteDraftInputSchema.parse({ requirement: requirementInput, mode });
   const rules = PriceBookRulesSchema.parse(book.rulesJson);
@@ -168,7 +203,7 @@ export async function draftQuote(
     if (rules.laborRoles.length === 0) {
       throw new Error("当前价目表尚未配置人力单价，请管理员先保存并启用人天单价");
     }
-    const proposal = await chatJson(
+    const proposal = await routedDraft(
       [
         {
           role: "system",
@@ -187,7 +222,7 @@ export async function draftQuote(
         },
       ],
       projectProposalSchemaForCatalog(rules, input.requirement),
-      { temperature: 0.1, maxTokens: 4000, signal: opts.signal, operationTimeoutMs: opts.operationTimeoutMs }
+      { ...opts, temperature: 0.1, maxTokens: 4000 }
     );
 
     const phases = proposal.phases.map((phase, index) => ({
@@ -212,7 +247,7 @@ export async function draftQuote(
     };
   }
 
-  const proposal = await chatJson(
+  const proposal = await routedDraft(
     [
       {
         role: "system",
@@ -230,7 +265,7 @@ export async function draftQuote(
       },
     ],
     productProposalSchemaForCatalog(rules, input.requirement),
-    { temperature: 0.1, maxTokens: 3000, signal: opts.signal, operationTimeoutMs: opts.operationTimeoutMs }
+    { ...opts, temperature: 0.1, maxTokens: 3000 }
   );
 
   return {

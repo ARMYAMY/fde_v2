@@ -7,6 +7,10 @@ const app = createApp();
 
 export default app;
 
+// 记忆沉淀 worker：开发与生产都启动（函数内按 FEATURE_OPENJIUWEN_MEMORY_AUTO 门控）。
+const { startOpenjiuwenMemoryWorker } = await import("./workers/openjiuwenMemoryWorker");
+startOpenjiuwenMemoryWorker();
+
 if (env.isProduction) {
   const { serve } = await import("@hono/node-server");
   const { serveStaticFiles } = await import("./lib/vite");

@@ -12,6 +12,7 @@ vi.mock("../services/quoteContractPdf", () => ({ buildContractPdf: mocks.pdf }))
 vi.mock("../services/quoteConfirmationDocx", () => ({ buildConfirmationDocx: mocks.docx }));
 vi.mock("../services/quoteConfirmationPdf", () => ({ buildConfirmationPdf: mocks.pdf }));
 vi.mock("../services/quoteConfirmationMail", () => ({ MAIL_ATTACHMENT_META: { pdf: { extension: "pdf", mime: "application/pdf" }, docx: { extension: "docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" } } }));
+vi.mock("../services/quoteAccess", () => ({ assertQuoteReadable: vi.fn(async () => undefined) }));
 import { quoteContractRoutes } from "./quoteContract";
 import { quoteConfirmationRoutes } from "./quoteConfirmation";
 let userId = 10000;

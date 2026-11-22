@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { ChevronLeft, ChevronRight, FileSignature, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 import type { ContractStatus } from "@contracts/quoteContract";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -136,7 +138,7 @@ export default function ContractList() {
           description="从报价单一键生成，定稿、签署与归档都收在同一处；打开任一合同可编辑条款并导出 Word / PDF。"
           actions={
             <Button variant="outline" className="gap-1.5" onClick={() => navigate("/quotes")}>
-              <FileSignature className="size-3.5" aria-hidden />
+              <GameIcon svg={presetIconSvg.contracts} size={14} />
               去报价单生成
             </Button>
           }

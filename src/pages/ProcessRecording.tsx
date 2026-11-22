@@ -30,6 +30,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useAiServiceStatus } from '@/hooks/useAiServiceStatus';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
  type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
  type Mode = 'audio' | 'text';
@@ -381,7 +383,7 @@ export default function ProcessRecording() {
           <ArrowLeft className="w-5 h-5" />
         </Link>
         <div>
-          <h1 className="text-xl font-bold text-[#1a2332]">录音处理</h1>
+          <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>录音处理</h1>
           <p className="text-sm text-[#6b7280]">上传音频自动转写，或直接上传已转写文字，AI 生成客户知识包</p>
         </div>
       </div>

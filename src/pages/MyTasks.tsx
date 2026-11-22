@@ -4,6 +4,8 @@ import { Link } from 'react-router';
 import { AlertCircle, CalendarDays, CheckCircle2, Clock3, FolderKanban, ListChecks } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent } from '@/components/ui/card';
+import { GameIcon } from '@/components/icons/GameIcon';
+import { presetIconSvg } from '@/components/icons/presetIcons';
 
 type TaskTab = 'open' | 'in_progress' | 'done' | 'assigned_by_me';
 
@@ -99,8 +101,8 @@ export default function MyTasks() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-          <ListChecks className="w-5 h-5 text-[#ed1c24]" />
+        <h1 className="flex items-center gap-2.5 text-xl font-bold text-slate-900">
+          <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.myTasks} size={18} /></span>
           我的任务
         </h1>
         <p className="text-sm text-slate-500 mt-1">查看分配给我的承诺、跟进事项和到期情况。</p>

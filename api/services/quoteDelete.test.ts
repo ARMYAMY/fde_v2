@@ -109,6 +109,7 @@ describe("报价软删除：草稿可删 + 审计落库", () => {
 describe("报价软删除：状态强校验", () => {
   it("待审批报价拒绝删除，返回明确中文错误且不改任何字段", async () => {
     const owner = createUser("user", "pending-owner");
+    createUser("admin", "pending-approver");
     const api = callerFor(owner);
     const created = await api.quote.create({ title: "待审批报价", customerName: "审批客户", config: config() });
     await api.quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "pending_approval" });
@@ -150,13 +151,13 @@ describe("报价软删除：列表/统计/客户维度口径", () => {
     expect(list.items.map(item => item.id)).toEqual([keep.quote.id]);
     expect(list.items[0].totalCents).toBe(keep.quote.totalCents);
 
-    const byCustomer = await listQuotesByCustomerGroup(group.id);
+    const byCustomer = await listQuotesByCustomerGroup(owner, group.id);
     expect(byCustomer.items.map(item => item.title)).toEqual(["保留草稿"]);
 
     // 金额合计口径：回收站里的报价不应再被统计（直接对列表数据求和验证）。
     const sumVisible = list.items.reduce((sum, item) => sum + item.totalCents, 0);
     expect(sumVisible).toBe(keep.quote.totalCents);
-    expect(await countDeletedQuotes()).toBe(1);
+    expect(await countDeletedQuotes(owner)).toBe(1);
     expect((await api.quote.list({ status: "deleted" })).items[0]?.totalCents).toBe(drop.quote.totalCents);
 
     // 报价经验检索同样不返回已删除报价的经验。

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { ConfirmProvider } from "../src/components/common/AppConfirm";
 import { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -84,7 +85,7 @@ let host: HTMLDivElement;
 let root: Root;
 let rootMounted: boolean;
 let scrollIntoView: Mock<Element["scrollIntoView"]>;
-async function render(node: ReactNode) { await act(async () => root.render(node)); }
+async function render(node: ReactNode) { await act(async () => root.render(<ConfirmProvider>{node}</ConfirmProvider>)); }
 function button(name: string): HTMLButtonElement {
   const found = Array.from(document.querySelectorAll("button")).find(candidate => (candidate.getAttribute("aria-label") || candidate.textContent?.trim()) === name);
   if (!found) throw new Error(`Missing button: ${name}`);

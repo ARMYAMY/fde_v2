@@ -472,14 +472,20 @@ export default function QuoteDetail() {
               quoteId={id}
               status={quote.status as QuoteStatus}
               approvalGate={detail.data?.currentRevision?.approvalGate ?? null}
-              isAdmin={isAdmin}
+              canApprove={detail.data?.abilities?.canApprove ?? isAdmin}
+              approvalAssigneeName={detail.data?.approvalAssigneeName}
               canEdit={canEdit && !savingRevision && !exportBusy}
               isPending={changeStatus.isPending}
               error={changeStatus.error ? isConflictError(changeStatus.error) ? "报价已更新，未改变状态。请刷新后重新核对当前修订再操作。" : changeStatus.error.message : undefined}
               updatedAt={quote.updatedAt}
               lastEventAt={detail.data?.events?.[0]?.createdAt ?? null}
               events={(detail.data?.events ?? []).filter(event => event.eventType === "status_changed").map(event => ({ id: event.id, createdAt: event.createdAt, actorName: event.actorName, actorUsername: event.actorUsername, note: (event.metadataJson as { note?: string } | null)?.note ?? null }))}
-              onChange={input => { if (!reviseInFlight.current && !exportInFlight.current && canEdit) changeStatus.mutate({ quoteId: id, expectedRevisionNo: latestRevisionNo, status: input.status, note: input.note }); }}
+              onChange={input => {
+                const deciding = input.status === "approved" || input.returnApproval;
+                if (!reviseInFlight.current && !exportInFlight.current && (deciding ? detail.data?.abilities?.canApprove : canEdit)) {
+                  changeStatus.mutate({ quoteId: id, expectedRevisionNo: latestRevisionNo, ...input });
+                }
+              }}
             />
           </div>
         </details>

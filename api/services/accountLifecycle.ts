@@ -92,7 +92,7 @@ export function transitionAccountStatus(
       })
       .run();
     return { success: true as const, status: nextStatus };
-  });
+  }, { behavior: "immediate" });
 }
 
 export function changeAccountRole(actor: AccountActor, targetId: number, role: "admin" | "user") {
@@ -126,18 +126,26 @@ export function changeAccountRole(actor: AccountActor, targetId: number, role: "
       })
       .run();
     return { success: true as const, role };
-  });
+  }, { behavior: "immediate" });
 }
 
-export function resetAccountPassword(actor: AccountActor, targetId: number, newPassword: string) {
+export async function resetAccountPassword(actor: AccountActor, targetId: number, newPassword: string) {
   const db = getDb();
+  const passwordHash = await hashPassword(newPassword);
   return db.transaction((tx) => {
+    const admin = getTargetOrThrow(tx, actor.id);
+    if (admin.role !== "admin" || admin.status !== "approved" || admin.mustChangePassword) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "当前账号已无权重置密码" });
+    }
     const target = getTargetOrThrow(tx, targetId);
+    if (target.role === "admin" && actor.id !== targetId) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "不能重置其他管理员的密码，请由该管理员自行修改" });
+    }
     const result = tx
       .update(users)
       .set({
         mustChangePassword: true,
-        passwordHash: hashPassword(newPassword),
+        passwordHash,
         tokenVersion: sql`${users.tokenVersion} + 1`,
       })
       .where(and(eq(users.id, targetId), eq(users.tokenVersion, target.tokenVersion)))
@@ -155,29 +163,31 @@ export function resetAccountPassword(actor: AccountActor, targetId: number, newP
       })
       .run();
     return { success: true as const };
-  });
+  }, { behavior: "immediate" });
 }
 
-export function changeOwnPassword(userId: number, oldPassword: string, newPassword: string, address = "") {
+export async function changeOwnPassword(userId: number, oldPassword: string, newPassword: string, address = "") {
   checkPasswordAttempts(userId, address);
   const db = getDb();
+  const target = db.select().from(users).where(eq(users.id, userId)).limit(1).get();
+  if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "用户不存在" });
+  const check = await verifyPassword(oldPassword, target.passwordHash);
+  if (!check.ok) {
+    recordPasswordFailure(userId, address);
+    throw new TRPCError({ code: "BAD_REQUEST", message: "原密码错误" });
+  }
+  clearAccountFailures(userId);
+  if (oldPassword === newPassword) throw new TRPCError({ code: "BAD_REQUEST", message: "新密码不能与原密码相同" });
+  const passwordHash = await hashPassword(newPassword);
   return db.transaction((tx) => {
-    const target = getTargetOrThrow(tx, userId);
-    const check = verifyPassword(oldPassword, target.passwordHash);
-    if (!check.ok) {
-      recordPasswordFailure(userId, address);
-      throw new TRPCError({ code: "BAD_REQUEST", message: "原密码错误" });
-    }
-    clearAccountFailures(userId);
-    if (oldPassword === newPassword) throw new TRPCError({ code: "BAD_REQUEST", message: "新密码不能与原密码相同" });
     const result = tx
       .update(users)
       .set({
         mustChangePassword: false,
-        passwordHash: hashPassword(newPassword),
+        passwordHash,
         tokenVersion: sql`${users.tokenVersion} + 1`,
       })
-      .where(and(eq(users.id, userId), eq(users.tokenVersion, target.tokenVersion)))
+      .where(and(eq(users.id, userId), eq(users.tokenVersion, target.tokenVersion), eq(users.passwordHash, target.passwordHash)))
       .run();
     if (result.changes !== 1) conflict("账号凭证已被其他操作修改，请重新登录后再试");
     tx.insert(auditLogs)
@@ -192,5 +202,5 @@ export function changeOwnPassword(userId: number, oldPassword: string, newPasswo
       })
       .run();
     return { success: true as const };
-  });
+  }, { behavior: "immediate" });
 }
