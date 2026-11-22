@@ -16,7 +16,7 @@ import {
 import { builderItemsToProjectConfig, type FdeAssistantContext, type ProjectQuoteConfigLike } from "@contracts/builder";
 import { trpc } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
-import { getToken, useAuth } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -428,8 +428,7 @@ export default function QuoteDetail() {
   async function downloadQuotePdf(revisionNo: number) {
     const query = new URLSearchParams({ revisionNo: String(revisionNo), mode: presentationMode });
     const response = await fetch(`/api/quote-document/${id}/pdf?${query.toString()}`, {
-      headers: { Authorization: `Bearer ${getToken()}` },
-    });
+      });
     if (!response.ok) {
       let message = `下载失败（HTTP ${response.status}）`;
       try {

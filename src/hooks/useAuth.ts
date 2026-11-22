@@ -10,12 +10,7 @@ interface User {
   passwordChangeOnly?: boolean;
 }
 
-const TOKEN_KEY = 'ai_fde_token';
 const USER_KEY = 'ai_fde_user';
-
-export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) || '';
-}
 
 function loadUser(): User | null {
   try {
@@ -26,30 +21,28 @@ function loadUser(): User | null {
   }
 }
 
-function saveSession(token: string, user: User | null) {
-  if (token && user) {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(user));
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-  }
+function saveUser(user: User | null) {
+  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
+  else localStorage.removeItem(USER_KEY);
 }
 
 export function clearSession() {
-  saveSession('', null);
+  saveUser(null);
+  // 兼容旧版本：清掉遗留的 token，避免它继续留在 localStorage。
+  localStorage.removeItem('ai_fde_token');
 }
 
 export function useAuth() {
   const queryClient = useQueryClient();
-  const [user, setUser] = useState<User | null>(() => (getToken() ? loadUser() : null));
+  const [user, setUser] = useState<User | null>(() => loadUser());
   const [error, setError] = useState('');
+  const logoutMutation = trpc.auth.logout.useMutation();
 
   const loginMutation = trpc.auth.login.useMutation({
     onSuccess: (data) => {
-      if (data.token && data.user) {
-        queryClient.removeQueries();
-        saveSession(data.token, data.user);
+      if (data.user) {
+        queryClient.clear();
+        saveUser(data.user);
         setUser(data.user);
         setError('');
       }
@@ -79,14 +72,17 @@ export function useAuth() {
   );
 
   const logout = useCallback(() => {
+    // 先通知服务端清 HttpOnly Cookie，再清本地用户快照。
+    void logoutMutation.mutateAsync().catch(() => {});
     setUser(null);
-    saveSession('', null);
+    clearSession();
+    queryClient.clear();
     window.location.hash = '#/login';
-  }, []);
+  }, [logoutMutation, queryClient]);
 
   return {
     user,
-    isLoggedIn: !!user && !!getToken(),
+    isLoggedIn: !!user,
     isAdmin: user?.role === 'admin',
     error,
     login,

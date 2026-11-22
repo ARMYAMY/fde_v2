@@ -24,6 +24,15 @@ export function createApp() {
       req: c.req.raw,
       router: appRouter,
       createContext: opts => createContext(opts, c.env?.incoming?.socket?.remoteAddress),
+      // 把 createContext 收集的响应头（Set-Cookie 登录/登出）带回浏览器。
+      // 必须复制一份：adapter 会边遍历 meta.headers 边 append 到同一个 resHeaders，直接复用会死循环。
+      responseMeta: ({ ctx }) => {
+        const source = (ctx as { resHeaders?: Headers } | undefined)?.resHeaders;
+        if (!source) return {};
+        const headers = new Headers();
+        source.forEach((value, key) => headers.append(key, value));
+        return { headers };
+      },
     });
   app.all("/api/trpc", trpcHandler);
   app.all("/api/trpc/*", trpcHandler);

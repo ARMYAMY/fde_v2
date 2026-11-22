@@ -37,7 +37,7 @@ import { ContractHeaderArt } from "@/components/contract/ContractArtwork";
 import { annotationAnchor, AnnotationCard, AnnotatedClauseBody, ClauseAnnotationRail, type AppliedAnnotation } from "@/components/contract/ContractReviewAnnotations";
 import { OpenjiuwenKbPanel } from "@/components/quote/OpenjiuwenKbPanel";
 import { useNotify } from "@/components/common/AppNotifications";
-import { getToken, useAuth } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/useAuth";
 import { formatDateTime } from "@/lib/quote";
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
@@ -182,7 +182,6 @@ async function copyText(text: string): Promise<boolean> {
 
 async function downloadFile(contractId: number, format: "docx" | "pdf") {
   const response = await fetch(`/api/quote-contract/${contractId}/${format}`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
   });
   if (!response.ok) {
     let message = `下载失败（${response.status}）`;
@@ -404,7 +403,7 @@ export default function QuoteContract() {
     } catch (error) {
       setReviewError((error as Error).message || "AI 审查失败，请稍后重试");
     }
-  }, [aiReview, id, doc, dirty]);
+  }, [aiReview, id, doc, dirty, setMessage]);
 
   const copy = async () => {
     setMessage(null);

@@ -20,7 +20,7 @@ import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/comp
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmationItemsEditor } from "@/components/quote/confirmation/ConfirmationItemsEditor";
 import { ConfirmationSendDialog } from "@/components/quote/confirmation/ConfirmationSendDialog";
-import { getToken } from "@/hooks/useAuth";
+
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
 
@@ -53,7 +53,6 @@ async function copyText(text: string): Promise<boolean> {
 
 async function downloadFile(quoteId: number, format: "docx" | "pdf") {
   const response = await fetch(`/api/quote-confirmation/${quoteId}/${format}`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
   });
   if (!response.ok) {
     let message = `下载失败（HTTP ${response.status}）`;

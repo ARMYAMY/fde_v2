@@ -3,9 +3,8 @@
 
 const API_BASE = '/api/ai';
 function sessionHeaders(): Record<string, string> {
-  const token = localStorage.getItem('ai_fde_token');
-  if (!token) throw new Error('请先登录');
-  return { Authorization: `Bearer ${token}` };
+  // 登录态由 HttpOnly Cookie 承担（同源请求自动携带）。
+  return {};
 }
 
 // ── Settings ──────────────────────────────────────────────

@@ -12,7 +12,7 @@ import { Check, ChevronDown, Copy, Download, FileText, Loader2, Send, CheckCircl
 import { trpc } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
-import { getToken } from "@/hooks/useAuth";
+
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -85,7 +85,6 @@ function buildFeishuMarkdown(questions: string[], label: Props["quoteLabel"]): s
 
 async function downloadFile(quoteId: number, format: "docx" | "pdf") {
   const response = await fetch(`/api/quote-confirmation/${quoteId}/${format}`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
   });
   if (!response.ok) {
     let message = `下载失败（HTTP ${response.status}）`;

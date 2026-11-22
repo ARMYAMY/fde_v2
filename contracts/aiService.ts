@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+/** 只接受 http(s) 地址；空串表示清除自定义地址。阻止把 Bearer Key 发往 file:/ftp: 等协议。 */
+const aiBaseUrlSchema = z
+  .string()
+  .trim()
+  .max(512)
+  .refine(value => value === "" || /^https?:\/\/[^\s]+$/i.test(value), "baseUrl 必须是 http(s) 地址");
+
 export const aiPurposeSchema = z.enum([
   "knowledge_package",
   "weekly_report",
@@ -31,7 +38,7 @@ export const chatRequestSchema = z
 export const configInputSchema = z
   .object({
     apiKey: z.string().trim().max(4096).optional(),
-    baseUrl: z.string().trim().max(512).optional(),
+    baseUrl: aiBaseUrlSchema.optional(),
     model: z.string().trim().max(200).optional(),
     expectedVersion: z.number().int().nonnegative(),
   })
@@ -39,7 +46,7 @@ export const configInputSchema = z
 export const listModelsInputSchema = z
   .object({
     apiKey: z.string().trim().max(4096).optional(),
-    baseUrl: z.string().trim().max(512).optional(),
+    baseUrl: aiBaseUrlSchema.optional(),
     expectedVersion: z.number().int().nonnegative(),
   })
   .strict();
