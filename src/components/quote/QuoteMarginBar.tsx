@@ -108,8 +108,8 @@ export function QuoteMarginBar({ discountPct, disabled, busy, canOptimize, plans
       )}
 
       {plans && note && (
-        <div aria-label="AI 决策建议" className="mt-2 flex items-start gap-2 rounded-xl border border-blue-100 bg-blue-50/50 px-3 py-2">
-          <Sparkles className="mt-0.5 size-3.5 shrink-0 text-blue-500" aria-hidden />
+        <div aria-label="AI 决策建议" className="mt-2 flex items-start gap-2 rounded-xl border border-red-100 bg-red-50/50 px-3 py-2">
+          <Sparkles className="mt-0.5 size-3.5 shrink-0 text-red-500" aria-hidden />
           <p className="text-[11px] leading-5 text-zinc-700">{note}</p>
         </div>
       )}

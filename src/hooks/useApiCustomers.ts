@@ -82,8 +82,8 @@ export function useApiCustomers() {
   // Loading: only show loading if API is still loading AND we haven't decided to use local
   const usingLocal = listQuery.isError;
   const isLoading = listQuery.isLoading && !usingLocal;
-  // Error: only show error if API failed AND we're not using local fallback
-  const isError = listQuery.isError && !usingLocal && !hasRemoteData;
+  // Error: 接口失败时明确暴露错误；数据仍回退本机快照，但调用方必须显示“数据可能过期”。
+  const isError = listQuery.isError && !hasRemoteData;
 
   const createMutation = trpc.customer.create.useMutation({
     onSuccess: () => utils.customer.list.invalidate(),
