@@ -78,7 +78,8 @@ describe("real HTTP identity and token lifecycle",()=>{
     const username = "林舟";
     const register = () => api().auth.register.mutate({ username, password });
     await expect(register()).resolves.toMatchObject({ success: true });
-    await expect(register()).rejects.toThrow("用户名已存在");
+    // 防枚举：重复注册同名账号返回与首次相同的成功文案，不再抛“用户名已存在”。
+    await expect(register()).resolves.toMatchObject({ success: true, message: expect.stringContaining("注册申请已提交") });
     await expect(login(username)).rejects.toThrow("待管理员审批");
 
     addUser("fixture-admin", "admin");
