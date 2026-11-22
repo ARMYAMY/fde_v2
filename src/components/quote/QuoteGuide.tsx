@@ -58,11 +58,11 @@ export function QuoteGuideBanner({
   onDismiss: () => void;
 }) {
   return (
-    <Card className="quote-v3-rise border-[#dc2626]/20 bg-gradient-to-br from-white to-[#fff5f5]">
+    <Card className="quote-v3-rise border-[#ed1c24]/20 bg-gradient-to-br from-white to-[#fff5f5]">
       <CardContent className="p-4 sm:p-5">
         <div className="flex items-start gap-3">
-          <span className="quote-icon-glow mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#dc2626]/10">
-            <Sparkles className="h-4 w-4 text-[#dc2626]" />
+          <span className="quote-icon-glow mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ed1c24]/10">
+            <Sparkles className="h-4 w-4 text-[#ed1c24]" />
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-zinc-900">第一次用？三步就能出一份报价</p>

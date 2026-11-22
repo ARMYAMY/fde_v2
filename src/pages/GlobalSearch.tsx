@@ -11,12 +11,12 @@ import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
 
 const TYPE_CONFIG: Record<string, { label: string; icon: typeof FileText; color: string }> = {
-  customer: { label: '客户', icon: UserCircle, color: 'text-blue-600 bg-blue-50' },
+  customer: { label: '客户', icon: UserCircle, color: 'text-red-600 bg-red-50' },
   scenario: { label: 'AI场景', icon: Lightbulb, color: 'text-green-600 bg-green-50' },
   faq: { label: 'FAQ', icon: HelpCircle, color: 'text-purple-600 bg-purple-50' },
   talk_track: { label: '话术', icon: MessageSquareQuote, color: 'text-orange-600 bg-orange-50' },
   risk: { label: '风险', icon: AlertTriangle, color: 'text-red-600 bg-red-50' },
-  evidence: { label: '证据', icon: Quote, color: 'text-gray-600 bg-gray-50' },
+  evidence: { label: '证据', icon: Quote, color: 'text-zinc-600 bg-zinc-50' },
   pain_point: { label: '痛点', icon: AlertTriangle, color: 'text-orange-600 bg-orange-50' },
 };
 
@@ -97,11 +97,11 @@ export default function GlobalSearch() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.search} size={20} /></span>全局搜索</h1>
-          <p className="text-sm text-[#6b7280] mt-1">关键词定位原始记录，或用自然语言提问并查看可追溯出处</p>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#18181b]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.search} size={20} /></span>全局搜索</h1>
+          <p className="text-sm text-[#71717a] mt-1">关键词定位原始记录，或用自然语言提问并查看可追溯出处</p>
         </div>
         {mode === 'ai' && indexStatus.data && (
-          <div className="flex items-center gap-2 text-xs text-[#6b7280]">
+          <div className="flex items-center gap-2 text-xs text-[#71717a]">
             <span>知识片段 {indexStatus.data.totalChunks}</span>
             {indexStatus.data.pendingSync > 0 && <span className="text-amber-700">待同步</span>}
             {isAdmin && (
@@ -119,14 +119,14 @@ export default function GlobalSearch() {
         )}
       </div>
 
-      <div className="inline-flex rounded-lg border border-[#e5e7eb] bg-white p-1">
+      <div className="inline-flex rounded-lg border border-[#e4e4e7] bg-white p-1">
         <button
           onClick={() => setMode('keyword')}
-          className={`rounded-md px-4 py-2 text-sm ${mode === 'keyword' ? 'bg-[#1a2332] text-white' : 'text-[#6b7280]'}`}
+          className={`rounded-md px-4 py-2 text-sm ${mode === 'keyword' ? 'bg-[#18181b] text-white' : 'text-[#71717a]'}`}
         >关键词搜索</button>
         <button
           onClick={() => setMode('ai')}
-          className={`rounded-md px-4 py-2 text-sm ${mode === 'ai' ? 'bg-[#1a2332] text-white' : 'text-[#6b7280]'}`}
+          className={`rounded-md px-4 py-2 text-sm ${mode === 'ai' ? 'bg-[#18181b] text-white' : 'text-[#71717a]'}`}
         >AI 问答</button>
       </div>
 
@@ -135,7 +135,7 @@ export default function GlobalSearch() {
         <div className="relative flex-1">
           {mode === 'ai'
             ? <Sparkles className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#8b5cf6]" />
-            : <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#9ca3af]" />}
+            : <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#a1a1aa]" />}
           <Input
             placeholder={mode === 'ai' ? '例如：哪些客户超过30天没推进？什么原因？' : '输入关键词开始搜索...'}
             value={query}
@@ -144,12 +144,12 @@ export default function GlobalSearch() {
             autoFocus
           />
           {(isSearching || askMutation.isPending) ? (
-            <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#3b82f6] animate-spin" />
+            <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#ed1c24] animate-spin" />
           ) : query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-[#9ca3af] hover:text-[#6b7280]"
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-[#a1a1aa] hover:text-[#71717a]"
             >
               <X className="w-5 h-5" />
             </button>
@@ -168,7 +168,7 @@ export default function GlobalSearch() {
           {askMutation.data ? (
             <KbAnswerCard {...askMutation.data} />
           ) : !askMutation.isPending && (
-            <div className="text-center py-12 text-[#9ca3af]">
+            <div className="text-center py-12 text-[#a1a1aa]">
               <Sparkles className="w-16 h-16 mx-auto mb-4" />
               <p className="text-lg">向客户知识库提问</p>
               <p className="text-sm mt-2">回答只使用系统中的客户资料，并附带可点击的来源证据</p>
@@ -189,13 +189,13 @@ export default function GlobalSearch() {
                   onClick={() => setActiveType(opt.key)}
                   className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
                     activeType === opt.key
-                      ? 'bg-[#1a2332] text-white'
-                      : 'bg-white text-[#6b7280] hover:bg-[#f0f0ec] border border-[#e5e5e0]'
+                      ? 'bg-[#18181b] text-white'
+                      : 'bg-white text-[#71717a] hover:bg-[#f4f4f5] border border-[#e4e4e7]'
                   }`}
                 >
                   {opt.label}
                   {count > 0 && (
-                    <span className={`ml-1.5 text-xs ${activeType === opt.key ? 'text-white/70' : 'text-[#9ca3af]'}`}>
+                    <span className={`ml-1.5 text-xs ${activeType === opt.key ? 'text-white/70' : 'text-[#a1a1aa]'}`}>
                       ({count})
                     </span>
                   )}
@@ -225,27 +225,27 @@ export default function GlobalSearch() {
                             {result.type !== 'customer' && result.customerName && (
                               <Link
                                 to={`/customers/${result.customerName}`}
-                                className="text-xs text-[#3b82f6] hover:underline"
+                                className="text-xs text-[#ed1c24] hover:underline"
                               >
                                 {result.customerName}
                               </Link>
                             )}
                             {result.extra && (
-                              <span className="text-[10px] text-[#9ca3af]">{result.extra}</span>
+                              <span className="text-[10px] text-[#a1a1aa]">{result.extra}</span>
                             )}
                           </div>
-                          <h3 className="text-sm font-medium text-[#1a2332] truncate">
+                          <h3 className="text-sm font-medium text-[#18181b] truncate">
                             {result.title}
                           </h3>
                           {result.content && (
-                            <p className="text-xs text-[#6b7280] line-clamp-2 mt-1">
+                            <p className="text-xs text-[#71717a] line-clamp-2 mt-1">
                               {result.content}
                             </p>
                           )}
                         </div>
                         <Link
                           to={`/customers/${result.customerName}`}
-                          className="text-xs text-[#3b82f6] hover:underline flex-shrink-0"
+                          className="text-xs text-[#ed1c24] hover:underline flex-shrink-0"
                         >
                           查看
                         </Link>
@@ -256,7 +256,7 @@ export default function GlobalSearch() {
               })}
             </div>
           ) : !isSearching && (
-            <div className="text-center py-12 text-[#9ca3af]">
+            <div className="text-center py-12 text-[#a1a1aa]">
               <Search className="w-12 h-12 mx-auto mb-3" />
               <p>没有找到匹配的结果</p>
               <p className="text-xs mt-1">试试其他关键词</p>
@@ -266,7 +266,7 @@ export default function GlobalSearch() {
       )}
 
       {mode === 'keyword' && !query.trim() && (
-        <div className="text-center py-12 text-[#9ca3af]">
+        <div className="text-center py-12 text-[#a1a1aa]">
           <Search className="w-16 h-16 mx-auto mb-4" />
           <p className="text-lg">输入关键词开始搜索</p>
           <p className="text-sm mt-2">支持搜索客户名称、AI场景、话术、FAQ、风险、证据等内容</p>

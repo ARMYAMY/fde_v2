@@ -51,7 +51,7 @@ export default function Login() {
               width: 40,
               height: 40,
               borderRadius: 12,
-              background: '#dc2626',
+              background: '#ed1c24',
             }}
           >
             <div
@@ -68,19 +68,19 @@ export default function Login() {
             />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-[#1a2332]">AI FDE Intelligence</h1>
-            <p className="text-xs text-[#6b7280]">客户培训作战台</p>
+            <h1 className="text-lg font-bold text-[#18181b]">AI FDE Intelligence</h1>
+            <p className="text-xs text-[#71717a]">客户培训作战台</p>
           </div>
         </div>
 
         <Card>
           <CardContent className="p-6">
             {/* Mode Toggle */}
-            <div className="flex rounded-lg bg-[#f5f5f0] p-1 mb-5">
+            <div className="flex rounded-lg bg-[#fafafa] p-1 mb-5">
               <button
                 onClick={() => { setMode('login'); setValidation(''); }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-colors ${
-                  mode === 'login' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'
+                  mode === 'login' ? 'bg-white text-[#18181b] shadow-sm' : 'text-[#71717a]'
                 }`}
               >
                 <LogIn className="w-3.5 h-3.5" />
@@ -89,7 +89,7 @@ export default function Login() {
               <button
                 onClick={() => { setMode('register'); setValidation(''); }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-colors ${
-                  mode === 'register' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'
+                  mode === 'register' ? 'bg-white text-[#18181b] shadow-sm' : 'text-[#71717a]'
                 }`}
               >
                 <UserPlus className="w-3.5 h-3.5" />
@@ -151,8 +151,8 @@ export default function Login() {
 
               {registerDone && mode === 'register' && (
                 <div className="p-3 bg-green-50 rounded-lg border border-green-200">
-                  <p className="text-xs text-emerald-700 font-medium">注册成功！</p>
-                  <p className="text-xs text-green-600 mt-1">账号已提交，待管理员审批通过后即可登录。</p>
+                  <p className="text-xs text-emerald-700 font-medium">注册申请已提交</p>
+                  <p className="text-xs text-green-600 mt-1">若用户名可用，待管理员审批通过后即可登录。</p>
                 </div>
               )}
 
@@ -167,7 +167,7 @@ export default function Login() {
           </CardContent>
         </Card>
 
-        <p className="text-center text-[10px] text-[#9ca3af] mt-4">
+        <p className="text-center text-[10px] text-[#a1a1aa] mt-4">
           内部资料，请勿外传
         </p>
       </div>

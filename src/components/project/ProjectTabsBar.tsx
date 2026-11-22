@@ -12,7 +12,7 @@ export type ProjectTabItem = {
 export function ProjectTabsBar({ items }: { items: ProjectTabItem[] }) {
   return (
     <div className="w-full overflow-x-auto pb-1">
-      <TabsList className="h-auto w-max min-w-full flex-nowrap justify-start gap-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
+      <TabsList className="h-auto w-max min-w-full flex-nowrap justify-start gap-1 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-sm">
         {items.map(item => (
           <TabsTrigger
             key={item.value}

@@ -210,7 +210,7 @@ export function QuotePresentationPanel({ quoteId, customerName, quoteType, total
             {rewrite.data ? (
               <div className="flex flex-wrap items-center gap-2">
                 {rewrite.data.source === "ai-agent" && (
-                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] text-blue-600 ring-1 ring-blue-100">中台智能体</span>
+                  <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] text-red-600 ring-1 ring-red-100">中台智能体</span>
                 )}
                 {rewrite.data.cautions.length > 0 && (
                   <p className="rounded-lg bg-zinc-50 px-3 py-2 text-xs leading-5 text-zinc-500">改写提示：{rewrite.data.cautions.join("；")}</p>

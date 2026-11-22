@@ -30,7 +30,7 @@ export function StringListSection({
   onItemsChange,
   onRegenerate,
   regenerating,
-  accentColor = '#3b82f6',
+  accentColor = '#ed1c24',
 }: StringListSectionProps) {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -51,19 +51,19 @@ export function StringListSection({
   return (
     <div>
       {/* Flat sub-section header */}
-      <div className="flex items-center gap-2 pb-2 mb-3 border-b border-[#f0f0ec]">
+      <div className="flex items-center gap-2 pb-2 mb-3 border-b border-[#f4f4f5]">
         <div
           className="w-1.5 h-4 rounded-full flex-shrink-0"
           style={{ backgroundColor: accentColor }}
         />
-        <span className="text-sm font-semibold text-[#1a2332]">{title}</span>
-        <span className="text-xs text-[#9ca3af]">{items.length} 条</span>
+        <span className="text-sm font-semibold text-[#18181b]">{title}</span>
+        <span className="text-xs text-[#a1a1aa]">{items.length} 条</span>
         <div className="ml-auto flex items-center gap-1 no-print">
           {onRegenerate && !isEditing && (
             <button
               onClick={onRegenerate}
               disabled={regenerating}
-              className="p-1 rounded hover:bg-[#f5f5f0] text-[#6b7280] hover:text-[#3b82f6] transition-colors disabled:opacity-50"
+              className="p-1 rounded hover:bg-[#fafafa] text-[#71717a] hover:text-[#ed1c24] transition-colors disabled:opacity-50"
               title="AI 重新生成此部分"
             >
               {regenerating ? (
@@ -75,7 +75,7 @@ export function StringListSection({
           )}
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="p-1 rounded hover:bg-[#f5f5f0] text-[#9ca3af] transition-colors"
+            className="p-1 rounded hover:bg-[#fafafa] text-[#a1a1aa] transition-colors"
           >
             {collapsed ? (
               <ChevronRight className="w-3.5 h-3.5" />
@@ -89,14 +89,14 @@ export function StringListSection({
       {!collapsed && (
         <div className="space-y-2.5">
           {items.length === 0 && !isEditing && (
-            <p className="text-sm text-[#9ca3af] border border-dashed border-[#e5e5e0] rounded-lg py-3 text-center">
+            <p className="text-sm text-[#a1a1aa] border border-dashed border-[#e4e4e7] rounded-lg py-3 text-center">
               暂无内容
             </p>
           )}
           {items.map((item, idx) => (
             <div key={idx} className="flex items-start gap-2.5 group">
               {isEditing && (
-                <GripVertical className="w-4 h-4 text-[#d1d5db] mt-2 cursor-grab flex-shrink-0" />
+                <GripVertical className="w-4 h-4 text-[#d4d4d8] mt-2 cursor-grab flex-shrink-0" />
               )}
               <span
                 className="mt-[9px] w-1.5 h-1.5 rounded-full flex-shrink-0"
@@ -107,18 +107,18 @@ export function StringListSection({
                   <textarea
                     value={item}
                     onChange={(e) => updateItem(idx, e.target.value)}
-                    className="flex-1 px-3 py-2 text-sm text-[#374151] bg-[#fafafa] rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6] resize-none"
+                    className="flex-1 px-3 py-2 text-sm text-[#3f3f46] bg-[#fafafa] rounded-lg border border-[#e4e4e7] focus:outline-none focus:ring-2 focus:ring-[#ed1c24] resize-none"
                     rows={2}
                   />
                   <button
                     onClick={() => removeItem(idx)}
-                    className="p-1 rounded hover:bg-red-50 text-[#9ca3af] hover:text-red-500 transition-colors"
+                    className="p-1 rounded hover:bg-red-50 text-[#a1a1aa] hover:text-red-500 transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </>
               ) : (
-                <p className="flex-1 text-sm text-[#374151] leading-7">
+                <p className="flex-1 text-sm text-[#3f3f46] leading-7">
                   {item}
                 </p>
               )}
@@ -127,7 +127,7 @@ export function StringListSection({
           {isEditing && (
             <button
               onClick={addItem}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#3b82f6] hover:bg-blue-50 rounded-lg transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#ed1c24] hover:bg-red-50 rounded-lg transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               添加条目
@@ -197,18 +197,18 @@ export function ProjectDetailSection({
   return (
     <div>
       {/* Flat sub-section header */}
-      <div className="flex items-center gap-2 pb-2 mb-3 border-b border-[#f0f0ec]">
+      <div className="flex items-center gap-2 pb-2 mb-3 border-b border-[#f4f4f5]">
         <div className="w-1.5 h-4 rounded-full flex-shrink-0 bg-[#6366f1]" />
-        <span className="text-sm font-semibold text-[#1a2332]">
+        <span className="text-sm font-semibold text-[#18181b]">
           项目进度明细
         </span>
-        <span className="text-xs text-[#9ca3af]">{projects.length} 个项目</span>
+        <span className="text-xs text-[#a1a1aa]">{projects.length} 个项目</span>
         <div className="ml-auto flex items-center gap-1 no-print">
           {onRegenerate && !isEditing && (
             <button
               onClick={onRegenerate}
               disabled={regenerating}
-              className="p-1 rounded hover:bg-[#f5f5f0] text-[#6b7280] hover:text-[#3b82f6] transition-colors disabled:opacity-50"
+              className="p-1 rounded hover:bg-[#fafafa] text-[#71717a] hover:text-[#ed1c24] transition-colors disabled:opacity-50"
               title="AI 重新生成此部分"
             >
               {regenerating ? (
@@ -220,7 +220,7 @@ export function ProjectDetailSection({
           )}
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className="p-1 rounded hover:bg-[#f5f5f0] text-[#9ca3af] transition-colors"
+            className="p-1 rounded hover:bg-[#fafafa] text-[#a1a1aa] transition-colors"
           >
             {collapsed ? (
               <ChevronRight className="w-3.5 h-3.5" />
@@ -234,7 +234,7 @@ export function ProjectDetailSection({
       {!collapsed && (
         <div className="space-y-4">
           {projects.length === 0 && !isEditing && (
-            <p className="text-sm text-[#9ca3af] border border-dashed border-[#e5e5e0] rounded-lg py-3 text-center">
+            <p className="text-sm text-[#a1a1aa] border border-dashed border-[#e4e4e7] rounded-lg py-3 text-center">
               暂无项目明细
             </p>
           )}
@@ -246,7 +246,7 @@ export function ProjectDetailSection({
             return (
               <div
                 key={idx}
-                className="report-project-card relative bg-[#fafaf9] border border-[#e5e5e0] rounded-xl p-4 pl-5 space-y-3"
+                className="report-project-card relative bg-[#fafaf9] border border-[#e4e4e7] rounded-xl p-4 pl-5 space-y-3"
               >
                 {/* Left accent stripe */}
                 <div className="absolute left-0 top-0 bottom-0 w-1 rounded-l-xl bg-[#6366f1]" />
@@ -260,11 +260,11 @@ export function ProjectDetailSection({
                           updateProject(idx, 'customerName', e.target.value)
                         }
                         placeholder="客户名称"
-                        className="flex-1 px-3 py-1.5 text-sm font-medium text-[#1a2332] bg-white rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+                        className="flex-1 px-3 py-1.5 text-sm font-medium text-[#18181b] bg-white rounded-lg border border-[#e4e4e7] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
                       />
                       <button
                         onClick={() => removeProject(idx)}
-                        className="p-1 rounded hover:bg-red-50 text-[#9ca3af] hover:text-red-500 transition-colors"
+                        className="p-1 rounded hover:bg-red-50 text-[#a1a1aa] hover:text-red-500 transition-colors"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -277,7 +277,7 @@ export function ProjectDetailSection({
                       { key: 'resolution', label: '解决进展' },
                     ].map((field) => (
                       <div key={field.key}>
-                        <label className="text-xs text-[#6b7280] mb-1 block">
+                        <label className="text-xs text-[#71717a] mb-1 block">
                           {field.label}
                         </label>
                         <textarea
@@ -285,7 +285,7 @@ export function ProjectDetailSection({
                           onChange={(e) =>
                             updateProject(idx, field.key, e.target.value)
                           }
-                          className="w-full px-3 py-2 text-sm text-[#374151] bg-white rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6] resize-none"
+                          className="w-full px-3 py-2 text-sm text-[#3f3f46] bg-white rounded-lg border border-[#e4e4e7] focus:outline-none focus:ring-2 focus:ring-[#ed1c24] resize-none"
                           rows={2}
                         />
                       </div>
@@ -295,7 +295,7 @@ export function ProjectDetailSection({
                   <>
                     {/* Customer name + phase badge */}
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm font-bold text-[#1a2332]">
+                      <h4 className="text-sm font-bold text-[#18181b]">
                         {project.customerName}
                       </h4>
                       {project.currentPhase && (
@@ -307,18 +307,18 @@ export function ProjectDetailSection({
 
                     {/* Progress */}
                     {project.progress && (
-                      <p className="text-sm text-[#374151] leading-7">
+                      <p className="text-sm text-[#3f3f46] leading-7">
                         {project.progress}
                       </p>
                     )}
 
                     {/* Milestones */}
                     {project.milestones && (
-                      <div className="flex items-start gap-2 text-xs text-[#6b7280]">
-                        <span className="flex-shrink-0 px-1.5 py-0.5 rounded bg-white border border-[#e5e5e0]">
+                      <div className="flex items-start gap-2 text-xs text-[#71717a]">
+                        <span className="flex-shrink-0 px-1.5 py-0.5 rounded bg-white border border-[#e4e4e7]">
                           节点
                         </span>
-                        <span className="text-[#374151] leading-5">
+                        <span className="text-[#3f3f46] leading-5">
                           {project.milestones}
                         </span>
                       </div>
@@ -363,7 +363,7 @@ export function ProjectDetailSection({
           {isEditing && (
             <button
               onClick={addProject}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#3b82f6] hover:bg-blue-50 rounded-lg transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#ed1c24] hover:bg-red-50 rounded-lg transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               添加项目

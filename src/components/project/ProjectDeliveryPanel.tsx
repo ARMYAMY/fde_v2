@@ -53,7 +53,7 @@ const ENVIRONMENT_TYPE_LABELS: Record<string, string> = {
 const STATUS: Record<string, { label: string; className: string }> = {
   draft: {
     label: "草稿",
-    className: "border-slate-200 bg-slate-50 text-slate-700",
+    className: "border-zinc-200 bg-zinc-50 text-zinc-700",
   },
   testing: {
     label: "测试中",
@@ -61,7 +61,7 @@ const STATUS: Record<string, { label: string; className: string }> = {
   },
   released: {
     label: "已发布",
-    className: "border-blue-200 bg-blue-50 text-blue-700",
+    className: "border-red-200 bg-red-50 text-red-700",
   },
   accepted: {
     label: "客户已验收",
@@ -69,7 +69,7 @@ const STATUS: Record<string, { label: string; className: string }> = {
   },
   deprecated: {
     label: "已废弃",
-    className: "border-slate-200 bg-slate-100 text-slate-500",
+    className: "border-zinc-200 bg-zinc-100 text-zinc-500",
   },
 };
 
@@ -402,7 +402,7 @@ export function ProjectDeliveryPanel({
 
   if (versions.isLoading)
     return (
-      <div className="py-16 text-center text-sm text-slate-500">
+      <div className="py-16 text-center text-sm text-zinc-500">
         正在加载交付版本…
       </div>
     );
@@ -479,9 +479,9 @@ export function ProjectDeliveryPanel({
       {!versions.data?.length ? (
         <Card>
           <CardContent className="py-16 text-center">
-            <Rocket className="mx-auto h-10 w-10 text-slate-300" />
+            <Rocket className="mx-auto h-10 w-10 text-zinc-300" />
             <h3 className="mt-3 font-semibold">还没有交付版本</h3>
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="mt-1 text-sm text-zinc-500">
               创建第一版，明确这一版解决哪些需求、交付哪些内容。
             </p>
             {canEdit && (
@@ -499,14 +499,14 @@ export function ProjectDeliveryPanel({
               <button
                 key={item.id}
                 onClick={() => setSelectedId(item.id)}
-                className="group grid w-full gap-5 rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md lg:grid-cols-[1fr_170px_170px_44px]"
+                className="group grid w-full gap-5 rounded-2xl border border-zinc-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md lg:grid-cols-[1fr_170px_170px_44px]"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-lg font-black text-slate-900">
+                    <span className="text-lg font-black text-zinc-900">
                       {item.versionNo}
                     </span>
-                    <span className="font-semibold text-slate-800">
+                    <span className="font-semibold text-zinc-800">
                       {item.name}
                     </span>
                     <Badge
@@ -518,14 +518,14 @@ export function ProjectDeliveryPanel({
                       {(STATUS[item.status] ?? { label: item.status }).label}
                     </Badge>
                   </div>
-                  <p className="mt-2 line-clamp-2 text-sm leading-6 text-slate-500">
+                  <p className="mt-2 line-clamp-2 text-sm leading-6 text-zinc-500">
                     {item.scope}
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     {item.requirementLinks.slice(0, 4).map(link => (
                       <span
                         key={link.requirementId}
-                        className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] text-slate-600"
+                        className="rounded-lg bg-zinc-100 px-2 py-1 text-[11px] text-zinc-600"
                       >
                         REQ-{String(link.requirementId).padStart(3, "0")}
                       </span>
@@ -533,8 +533,8 @@ export function ProjectDeliveryPanel({
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-400">测试结果</p>
-                  <p className="mt-2 text-sm font-semibold text-slate-800">
+                  <p className="text-xs text-zinc-400">测试结果</p>
+                  <p className="mt-2 text-sm font-semibold text-zinc-800">
                     {item.tests.reduce(
                       (sum, test) => sum + test.passedCount,
                       0
@@ -543,7 +543,7 @@ export function ProjectDeliveryPanel({
                       : "暂无测试"}
                   </p>
                   <p
-                    className={`mt-1 text-xs ${item.tests.some(test => test.failedCount > 0) ? "text-red-600" : "text-slate-400"}`}
+                    className={`mt-1 text-xs ${item.tests.some(test => test.failedCount > 0) ? "text-red-600" : "text-zinc-400"}`}
                   >
                     {item.tests.some(test => test.failedCount > 0)
                       ? `${item.tests.reduce((sum, test) => sum + test.failedCount, 0)}项失败`
@@ -551,13 +551,13 @@ export function ProjectDeliveryPanel({
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-400">完整度检查</p>
+                  <p className="text-xs text-zinc-400">完整度检查</p>
                   {item.warnings.length ? (
                     <>
                       <p className="mt-2 text-sm font-medium text-amber-700">
                         {item.warnings.length}项待补充
                       </p>
-                      <p className="mt-1 line-clamp-1 text-xs text-slate-400">
+                      <p className="mt-1 line-clamp-1 text-xs text-zinc-400">
                         {item.warnings[0]}
                       </p>
                     </>
@@ -569,7 +569,7 @@ export function ProjectDeliveryPanel({
                   )}
                 </div>
                 <div className="flex items-center justify-end">
-                  <ChevronRight className="h-5 w-5 text-slate-300 transition group-hover:translate-x-1 group-hover:text-red-500" />
+                  <ChevronRight className="h-5 w-5 text-zinc-300 transition group-hover:translate-x-1 group-hover:text-red-500" />
                 </div>
               </button>
             ))}
@@ -577,21 +577,21 @@ export function ProjectDeliveryPanel({
           <div className={selectedId ? "space-y-4" : "hidden"}>
             <button
               onClick={() => setSelectedId(null)}
-              className="flex items-center gap-2 text-sm text-slate-500 hover:text-slate-900"
+              className="flex items-center gap-2 text-sm text-zinc-500 hover:text-zinc-900"
             >
               <ArrowLeft className="h-4 w-4" />
               返回交付版本
             </button>
             {detail.isLoading || !selected ? (
               <Card>
-                <CardContent className="py-20 text-center text-sm text-slate-400">
+                <CardContent className="py-20 text-center text-sm text-zinc-400">
                   正在加载版本详情…
                 </CardContent>
               </Card>
             ) : (
               <div className="space-y-4">
-                <Card className="overflow-hidden rounded-2xl border-slate-200 shadow-sm">
-                  <CardHeader className="bg-slate-950 px-6 py-6 text-white">
+                <Card className="overflow-hidden rounded-2xl border-zinc-200 shadow-sm">
+                  <CardHeader className="bg-zinc-950 px-6 py-6 text-white">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <div className="flex items-center gap-2">
@@ -614,7 +614,7 @@ export function ProjectDeliveryPanel({
                             }
                           </Badge>
                         </div>
-                        <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm leading-6 text-slate-300">
+                        <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm leading-6 text-zinc-300">
                           {selected.scope}
                         </p>
                       </div>
@@ -624,7 +624,7 @@ export function ProjectDeliveryPanel({
                         ) && (
                           <Button
                             variant="outline"
-                            className="border-slate-700 bg-slate-900 text-white hover:bg-slate-800 hover:text-white"
+                            className="border-zinc-700 bg-zinc-900 text-white hover:bg-zinc-800 hover:text-white"
                             onClick={openEdit}
                           >
                             编辑版本
@@ -633,7 +633,7 @@ export function ProjectDeliveryPanel({
                     </div>
                   </CardHeader>
                   <CardContent className="p-0">
-                    <div className="grid divide-y divide-slate-100 md:grid-cols-4 md:divide-x md:divide-y-0">
+                    <div className="grid divide-y divide-zinc-100 md:grid-cols-4 md:divide-x md:divide-y-0">
                       <DeliveryDetailMetric
                         label="负责人"
                         value={
@@ -662,7 +662,7 @@ export function ProjectDeliveryPanel({
                       />
                     </div>
                     {readiness.missing.length > 0 && (
-                      <div className="flex flex-wrap gap-2 border-t border-slate-100 p-4">
+                      <div className="flex flex-wrap gap-2 border-t border-zinc-100 p-4">
                         {readiness.missing.map(item => (
                           <Badge
                             key={item}
@@ -683,13 +683,13 @@ export function ProjectDeliveryPanel({
                       <GitPullRequest className="h-4 w-4" />
                       需求实现链路
                     </CardTitle>
-                    <p className="text-sm text-slate-500">
+                    <p className="text-sm text-zinc-500">
                       根据正式关联自动生成，不需要重复录入。
                     </p>
                   </CardHeader>
                   <CardContent>
                     {trace.isLoading ? (
-                      <p className="text-sm text-slate-400">
+                      <p className="text-sm text-zinc-400">
                         正在整理实现链路…
                       </p>
                     ) : (
@@ -759,7 +759,7 @@ export function ProjectDeliveryPanel({
                         {selected.requirements.map(item => (
                           <div
                             key={item.id}
-                            className="rounded-lg bg-slate-50 p-3 text-sm"
+                            className="rounded-lg bg-zinc-50 p-3 text-sm"
                           >
                             <strong>{item.code}</strong> {item.title}
                           </div>
@@ -804,13 +804,13 @@ export function ProjectDeliveryPanel({
                               </div>
                             </div>
                             {item.description && (
-                              <p className="mt-1 text-slate-500">
+                              <p className="mt-1 text-zinc-500">
                                 {item.description}
                               </p>
                             )}
                             {item.externalUrl && (
                               <a
-                                className="mt-1 block truncate text-blue-600 hover:underline"
+                                className="mt-1 block truncate text-red-600 hover:underline"
                                 href={item.externalUrl}
                                 target="_blank"
                                 rel="noreferrer"
@@ -867,7 +867,7 @@ export function ProjectDeliveryPanel({
                               </div>
                             </div>
                             {item.conclusion && (
-                              <p className="mt-1 text-slate-500">
+                              <p className="mt-1 text-zinc-500">
                                 {item.conclusion}
                               </p>
                             )}
@@ -904,13 +904,13 @@ export function ProjectDeliveryPanel({
                               </Badge>
                             </div>
                             {item.revision && (
-                              <p className="mt-1 text-slate-500">
+                              <p className="mt-1 text-zinc-500">
                                 版本：{item.revision}
                               </p>
                             )}
                             {item.deploymentUrl && (
                               <a
-                                className="mt-1 block truncate text-blue-600 hover:underline"
+                                className="mt-1 block truncate text-red-600 hover:underline"
                                 href={item.deploymentUrl}
                                 target="_blank"
                                 rel="noreferrer"
@@ -1547,11 +1547,11 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <Card className="rounded-2xl border-slate-200 shadow-sm">
+    <Card className="rounded-2xl border-zinc-200 shadow-sm">
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
-            <Icon className="h-5 w-5 text-slate-500" />
+            <Icon className="h-5 w-5 text-zinc-500" />
             {title}
           </CardTitle>
           {action && (
@@ -1575,8 +1575,8 @@ function DeliveryDetailMetric({
 }) {
   return (
     <div className="p-4">
-      <p className="text-xs text-slate-400">{label}</p>
-      <p className="mt-1 truncate text-sm font-semibold text-slate-800">
+      <p className="text-xs text-zinc-400">{label}</p>
+      <p className="mt-1 truncate text-sm font-semibold text-zinc-800">
         {value}
       </p>
     </div>
@@ -1584,14 +1584,14 @@ function DeliveryDetailMetric({
 }
 function Empty({ text }: { text: string }) {
   return (
-    <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-400">{text}</p>
+    <p className="rounded-lg bg-zinc-50 p-4 text-sm text-zinc-400">{text}</p>
   );
 }
 function Info({ label, value }: { label: string; value?: string | null }) {
   return (
     <div>
-      <p className="text-xs font-semibold text-slate-500">{label}</p>
-      <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+      <p className="text-xs font-semibold text-zinc-500">{label}</p>
+      <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-700">
         {value || "待补充"}
       </p>
     </div>
@@ -1626,11 +1626,11 @@ function TraceStep({
 }) {
   return (
     <div
-      className={`rounded-lg border p-3 ${warning ? "border-red-200 bg-red-50" : count ? "border-blue-100 bg-blue-50/50" : "border-dashed bg-slate-50"}`}
+      className={`rounded-lg border p-3 ${warning ? "border-red-200 bg-red-50" : count ? "border-red-100 bg-red-50/50" : "border-dashed bg-zinc-50"}`}
     >
-      <p className="text-xs font-semibold text-slate-500">{label}</p>
+      <p className="text-xs font-semibold text-zinc-500">{label}</p>
       <p
-        className={`mt-1 text-sm font-medium ${warning ? "text-red-700" : count ? "text-slate-900" : "text-slate-400"}`}
+        className={`mt-1 text-sm font-medium ${warning ? "text-red-700" : count ? "text-zinc-900" : "text-zinc-400"}`}
       >
         {count ? `${count}项${warning ? "，存在失败" : ""}` : missing}
       </p>

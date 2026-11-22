@@ -10,8 +10,8 @@ export default function PriorityBadge({ priority, className }: PriorityBadgeProp
 
   const config: Record<string, { bg: string; text: string }> = {
     P0: { bg: 'bg-red-100', text: 'text-red-700' },
-    P1: { bg: 'bg-blue-100', text: 'text-blue-700' },
-    P2: { bg: 'bg-gray-100', text: 'text-gray-600' },
+    P1: { bg: 'bg-red-100', text: 'text-red-700' },
+    P2: { bg: 'bg-zinc-100', text: 'text-zinc-600' },
   };
 
   const c = config[p] || config.P1;

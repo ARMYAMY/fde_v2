@@ -22,13 +22,13 @@ export function QuoteSpotArtwork({ variant, className }: { variant: SpotVariant;
       {variant === "search" ? (
         <g>
           <rect x="58" y="24" width="78" height="76" rx="10" fill="#FFFFFF" stroke="#E4E4E7" filter={`url(#quote-spot-shadow-${variant})`} />
-          <rect x="72" y="38" width="34" height="6" rx="3" fill="#DC2626" opacity="0.8" />
+          <rect x="72" y="38" width="34" height="6" rx="3" fill="#ed1c24" opacity="0.8" />
           <rect x="72" y="54" width="46" height="4" rx="2" fill="#E4E4E7" />
           <rect x="72" y="66" width="38" height="4" rx="2" fill="#F1F1F3" />
           <rect x="72" y="78" width="44" height="4" rx="2" fill="#F1F1F3" />
-          <circle cx="148" cy="78" r="20" fill="#FFFFFF" fillOpacity="0.7" stroke="#DC2626" strokeWidth="2.5" />
+          <circle cx="148" cy="78" r="20" fill="#FFFFFF" fillOpacity="0.7" stroke="#ed1c24" strokeWidth="2.5" />
           <circle cx="148" cy="78" r="12" stroke="#FCA5A5" strokeWidth="1.5" />
-          <path d="M162 92 L174 104" stroke="#DC2626" strokeWidth="3" strokeLinecap="round" />
+          <path d="M162 92 L174 104" stroke="#ed1c24" strokeWidth="3" strokeLinecap="round" />
           <path d="M118 28 L119.4 33 L124 34.4 L119.4 35.8 L118 41 L116.6 35.8 L112 34.4 L116.6 33 Z" fill="#FCA5A5" />
         </g>
       ) : (
@@ -41,7 +41,7 @@ export function QuoteSpotArtwork({ variant, className }: { variant: SpotVariant;
           <rect x="62" y="71" width="50" height="4" rx="2" fill="#F1F1F3" />
 
           <rect x="132" y="44" width="64" height="42" rx="12" fill="#FEF2F2" stroke="#FECACA" />
-          <circle cx="148" cy="62" r="3" fill="#DC2626" opacity="0.8" />
+          <circle cx="148" cy="62" r="3" fill="#ed1c24" opacity="0.8" />
           <rect x="156" y="59" width="28" height="5" rx="2.5" fill="#FCA5A5" />
           <rect x="146" y="72" width="38" height="4" rx="2" fill="#FECACA" />
 

@@ -29,7 +29,7 @@ const STATUS_STYLES: Record<string, string> = {
   signed: "bg-emerald-50 text-emerald-700",
   rejected: "bg-red-50 text-red-700",
   expired: "bg-zinc-100 text-zinc-600",
-  sent: "bg-blue-50 text-blue-700",
+  sent: "bg-red-50 text-red-700",
   finalized: "bg-amber-50 text-amber-700",
 };
 

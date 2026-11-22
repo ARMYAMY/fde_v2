@@ -79,10 +79,10 @@ export function SourceAiControls({
       )}
       {extraction?.contentText && (
         <details className="mt-2">
-          <summary className="cursor-pointer text-xs text-slate-600">
+          <summary className="cursor-pointer text-xs text-zinc-600">
             预览解析正文（{extraction.characterCount}字）
           </summary>
-          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded bg-white p-2 text-xs text-slate-600">
+          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded bg-white p-2 text-xs text-zinc-600">
             {extraction.contentText.slice(0, 3000)}
             {extraction.contentText.length > 3000 ? "…" : ""}
           </pre>

@@ -14,7 +14,7 @@ type Source = {
 };
 
 const ROUTE_META = {
-  sql: { label: '基于数据库实时统计', icon: Database, color: 'text-blue-700 bg-blue-50' },
+  sql: { label: '基于数据库实时统计', icon: Database, color: 'text-red-700 bg-red-50' },
   rag: { label: '基于知识库检索', icon: BookOpen, color: 'text-emerald-700 bg-emerald-50' },
   hybrid: { label: '数据库筛选 + 知识库分析', icon: Layers3, color: 'text-violet-700 bg-violet-50' },
 } as const;
@@ -51,7 +51,7 @@ export function KbAnswerCard({
       <Card className="border-[#dce6f2] shadow-sm">
         <CardContent className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold text-[#1a2332]">AI 回答</h2>
+            <h2 className="font-semibold text-[#18181b]">AI 回答</h2>
             <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${route.color}`}>
               <RouteIcon className="h-3.5 w-3.5" />{route.label}
             </span>
@@ -62,34 +62,34 @@ export function KbAnswerCard({
               AI 总结服务暂不可用，当前展示的是系统从数据库直接提取的证据，不包含模型推断。
             </div>
           )}
-          <div className="whitespace-pre-wrap text-sm leading-7 text-[#374151]">{answer}</div>
+          <div className="whitespace-pre-wrap text-sm leading-7 text-[#3f3f46]">{answer}</div>
         </CardContent>
       </Card>
       <Card>
         <CardContent className="p-5">
           <div className="mb-3 flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-[#3b82f6]" />
-            <h3 className="font-medium text-[#1a2332]">参考来源</h3>
-            <span className="text-xs text-[#9ca3af]">{sources.length} 条</span>
+            <BookOpen className="h-4 w-4 text-[#ed1c24]" />
+            <h3 className="font-medium text-[#18181b]">参考来源</h3>
+            <span className="text-xs text-[#a1a1aa]">{sources.length} 条</span>
           </div>
-          {sources.length === 0 ? <p className="text-sm text-[#9ca3af]">当前没有可引用的业务资料。</p> : (
+          {sources.length === 0 ? <p className="text-sm text-[#a1a1aa]">当前没有可引用的业务资料。</p> : (
             <div className="space-y-3">
               {sources.map((source, index) => {
                 const date = formatDate(source.sourceUpdatedAt);
                 const body = (
-                  <div className="rounded-lg border border-[#e5e7eb] p-3 transition-colors hover:bg-[#f8fafc]">
+                  <div className="rounded-lg border border-[#e4e4e7] p-3 transition-colors hover:bg-[#f8fafc]">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold text-[#3b82f6]">S{index + 1}</span>
-                          <span className="text-xs text-[#6b7280]">{SOURCE_LABELS[source.sourceType] || source.sourceType}</span>
-                          {source.customerName && <span className="text-xs text-[#9ca3af]">{source.customerName}</span>}
-                          {date && <span className="text-xs text-[#9ca3af]">{date}</span>}
+                          <span className="text-xs font-semibold text-[#ed1c24]">S{index + 1}</span>
+                          <span className="text-xs text-[#71717a]">{SOURCE_LABELS[source.sourceType] || source.sourceType}</span>
+                          {source.customerName && <span className="text-xs text-[#a1a1aa]">{source.customerName}</span>}
+                          {date && <span className="text-xs text-[#a1a1aa]">{date}</span>}
                         </div>
-                        <p className="mt-1 text-sm font-medium text-[#1a2332]">{source.title}</p>
-                        <p className="mt-1 line-clamp-3 text-xs leading-5 text-[#6b7280]">{source.excerpt}</p>
+                        <p className="mt-1 text-sm font-medium text-[#18181b]">{source.title}</p>
+                        <p className="mt-1 line-clamp-3 text-xs leading-5 text-[#71717a]">{source.excerpt}</p>
                       </div>
-                      {source.href && <ExternalLink className="h-4 w-4 shrink-0 text-[#9ca3af]" />}
+                      {source.href && <ExternalLink className="h-4 w-4 shrink-0 text-[#a1a1aa]" />}
                     </div>
                   </div>
                 );

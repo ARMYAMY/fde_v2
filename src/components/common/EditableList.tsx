@@ -58,11 +58,11 @@ export default function EditableList<T>({
     <div className={cn('space-y-3', className)}>
       {/* Header */}
       <div className="flex items-center justify-between">
-        {title && <span className="text-xs text-[#6b7280]">{title}</span>}
+        {title && <span className="text-xs text-[#71717a]">{title}</span>}
         {!isEditing && (
           <button
             onClick={() => { setIsAdding(true); setEditingIndex(null); setExpandedIndex(null); }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#3b82f6] text-white text-xs rounded-lg hover:bg-[#2563eb] transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#ed1c24] text-white text-xs rounded-lg hover:bg-[#d00018] transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             {addLabel}
@@ -72,21 +72,21 @@ export default function EditableList<T>({
 
       {/* Add Form */}
       {isAdding && (
-        <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-200">
+        <div className="p-4 bg-red-50/50 rounded-xl border border-red-200">
           <EditForm item={null} onSave={handleSave} onCancel={handleCancel} />
         </div>
       )}
 
       {/* Edit Form (inline) */}
       {editingIndex !== null && !isAdding && (
-        <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-200">
+        <div className="p-4 bg-red-50/50 rounded-xl border border-red-200">
           <EditForm item={items[editingIndex]} onSave={handleSave} onCancel={handleCancel} />
         </div>
       )}
 
       {/* Items */}
       {items.length === 0 && !isAdding ? (
-        <div className="text-center py-8 text-[#9ca3af] text-sm">{emptyText}</div>
+        <div className="text-center py-8 text-[#a1a1aa] text-sm">{emptyText}</div>
       ) : (
         <div className="space-y-2">
           {items.map((item, index) => {
@@ -99,7 +99,7 @@ export default function EditableList<T>({
             return (
               <div
                 key={index}
-                className="rounded-xl border border-[#e5e5e0] bg-white hover:border-[#3b82f6]/30 hover:shadow-sm transition-all"
+                className="rounded-xl border border-[#e4e4e7] bg-white hover:border-[#ed1c24]/30 hover:shadow-sm transition-all"
               >
                 <div className="p-4">
                   <div className="flex items-start justify-between gap-2">
@@ -110,7 +110,7 @@ export default function EditableList<T>({
                       {renderExpand && (
                         <button
                           onClick={() => setExpandedIndex(isExpanded ? null : index)}
-                          className="p-1.5 rounded-md hover:bg-black/5 text-[#9ca3af] transition-colors"
+                          className="p-1.5 rounded-md hover:bg-black/5 text-[#a1a1aa] transition-colors"
                           title={isExpanded ? '收起' : '展开'}
                         >
                           {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -118,7 +118,7 @@ export default function EditableList<T>({
                       )}
                       <button
                         onClick={() => { setEditingIndex(index); setIsAdding(false); setExpandedIndex(null); }}
-                        className="p-1.5 rounded-md hover:bg-black/5 text-[#3b82f6] transition-colors"
+                        className="p-1.5 rounded-md hover:bg-black/5 text-[#ed1c24] transition-colors"
                         title="编辑"
                       >
                         <Pencil className="w-3.5 h-3.5" />
@@ -145,7 +145,7 @@ export default function EditableList<T>({
 
                   {/* Expanded detail — only shows EXTRA fields, not the summary again */}
                   {isExpanded && renderExpand && (
-                    <div className="mt-3 pt-3 border-t border-[#f0f0ec]">
+                    <div className="mt-3 pt-3 border-t border-[#f4f4f5]">
                       {renderExpand(item, index)}
                     </div>
                   )}
@@ -170,7 +170,7 @@ interface FormFieldProps {
 export function FormField({ label, children, required }: FormFieldProps) {
   return (
     <div className="space-y-1">
-      <label className="block text-xs font-medium text-[#374151]">
+      <label className="block text-xs font-medium text-[#3f3f46]">
         {label}
         {required && <span className="text-red-500 ml-0.5">*</span>}
       </label>
@@ -196,7 +196,7 @@ export function FormInput({
       value={value}
       onChange={e => onChange(e.target.value)}
       placeholder={placeholder}
-      className="w-full px-3 py-2 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6] focus:border-transparent"
+      className="w-full px-3 py-2 text-sm rounded-lg border border-[#e4e4e7] bg-white focus:outline-none focus:ring-2 focus:ring-[#ed1c24] focus:border-transparent"
     />
   );
 }
@@ -218,7 +218,7 @@ export function FormTextarea({
       onChange={e => onChange(e.target.value)}
       placeholder={placeholder}
       rows={rows}
-      className="w-full px-3 py-2 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6] focus:border-transparent resize-vertical"
+      className="w-full px-3 py-2 text-sm rounded-lg border border-[#e4e4e7] bg-white focus:outline-none focus:ring-2 focus:ring-[#ed1c24] focus:border-transparent resize-vertical"
     />
   );
 }
@@ -236,7 +236,7 @@ export function FormSelect({
     <select
       value={value}
       onChange={e => onChange(e.target.value)}
-      className="w-full px-3 py-2 text-sm rounded-lg border border-[#e5e5e0] bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82f6] focus:border-transparent"
+      className="w-full px-3 py-2 text-sm rounded-lg border border-[#e4e4e7] bg-white focus:outline-none focus:ring-2 focus:ring-[#ed1c24] focus:border-transparent"
     >
       {options.map(opt => (
         <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -250,13 +250,13 @@ export function FormActions({ onSave, onCancel, saveLabel = '保存' }: { onSave
     <div className="flex gap-2 pt-2">
       <button
         onClick={onSave}
-        className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#3b82f6] text-white text-xs rounded-lg hover:bg-[#2563eb] transition-colors"
+        className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#ed1c24] text-white text-xs rounded-lg hover:bg-[#d00018] transition-colors"
       >
         {saveLabel}
       </button>
       <button
         onClick={onCancel}
-        className="inline-flex items-center gap-1.5 px-4 py-2 border border-[#e5e5e0] text-[#6b7280] text-xs rounded-lg hover:bg-[#f5f5f0] transition-colors"
+        className="inline-flex items-center gap-1.5 px-4 py-2 border border-[#e4e4e7] text-[#71717a] text-xs rounded-lg hover:bg-[#fafafa] transition-colors"
       >
         取消
       </button>

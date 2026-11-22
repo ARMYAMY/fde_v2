@@ -131,7 +131,7 @@ export function OpenjiuwenKbDraftSection({ requirement, customerName, disabled }
                   <ul className="space-y-1">
                     {data.proposal.items.map((item, index) => (
                       <li key={index} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-[11.5px] leading-5">
-                        <span className={cn("mt-1 shrink-0 rounded px-1.5 py-0.5 text-[10px]", item.kind === "hardware" ? "bg-blue-50 text-blue-700" : item.kind === "training" ? "bg-amber-50 text-amber-700" : item.kind === "outsourcing" ? "bg-violet-50 text-violet-700" : "bg-zinc-100 text-zinc-600")}>
+                        <span className={cn("mt-1 shrink-0 rounded px-1.5 py-0.5 text-[10px]", item.kind === "hardware" ? "bg-red-50 text-red-700" : item.kind === "training" ? "bg-amber-50 text-amber-700" : item.kind === "outsourcing" ? "bg-violet-50 text-violet-700" : "bg-zinc-100 text-zinc-600")}>
                           {KIND_LABELS[item.kind] ?? item.kind}
                         </span>
                         <div className="min-w-0">

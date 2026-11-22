@@ -7,7 +7,7 @@ import { trpc } from '@/providers/trpc';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
+const COLORS = ['#ed1c24', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
 
 // Relative time helper (e.g. "3天前")
 function relativeTime(iso: string | null | undefined): string | null {
@@ -61,7 +61,7 @@ export default function Dashboard() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Loader2 className="w-8 h-8 animate-spin text-[#3b82f6]" />
+        <Loader2 className="w-8 h-8 animate-spin text-[#ed1c24]" />
       </div>
     );
   }
@@ -145,13 +145,13 @@ export default function Dashboard() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#1a2332]">
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#18181b]">
             <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]">
               <GameIcon svg={presetIconSvg.dashboard} size={20} />
             </span>
             FDE 工作台
           </h1>
-          <p className="text-sm text-[#6b7280] mt-1">客户拜访作战台 — 快速理解客户、准备话术、推进POC</p>
+          <p className="text-sm text-[#71717a] mt-1">客户拜访作战台 — 快速理解客户、准备话术、推进POC</p>
         </div>
         <Link
           to="/search"
@@ -168,8 +168,8 @@ export default function Dashboard() {
             <GameIcon svg={presetIconSvg.myTasks} size={20} />
           </div>
           <div className="flex-1">
-            <p className="text-sm font-semibold text-slate-800">我的任务概览</p>
-            <div className="flex flex-wrap gap-x-5 gap-y-1 mt-1 text-xs text-slate-600">
+            <p className="text-sm font-semibold text-zinc-800">我的任务概览</p>
+            <div className="flex flex-wrap gap-x-5 gap-y-1 mt-1 text-xs text-zinc-600">
               <span>待处理 {taskStatsQuery.data?.totalOpen ?? 0}</span>
               <span className={(taskStatsQuery.data?.overdueCount ?? 0) > 0 ? 'text-red-600 font-medium' : ''}>
                 逾期 {taskStatsQuery.data?.overdueCount ?? 0}
@@ -193,8 +193,8 @@ export default function Dashboard() {
                 <GameIcon svg={presetIconSvg.customers} size={20} className="text-[#ed1c24]" />
               </div>
               <div>
-                <p className="text-2xl font-bold text-[#1a2332]">{customerCount}</p>
-                <p className="text-xs text-[#6b7280]">客户</p>
+                <p className="text-2xl font-bold text-[#18181b]">{customerCount}</p>
+                <p className="text-xs text-[#71717a]">客户</p>
               </div>
             </div>
           </CardContent>
@@ -206,8 +206,8 @@ export default function Dashboard() {
                 <GameIcon svg={presetIconSvg.scenarios} size={20} className="text-green-600" />
               </div>
               <div>
-                <p className="text-2xl font-bold text-[#1a2332]">{scenarioCount}</p>
-                <p className="text-xs text-[#6b7280]">POC场景</p>
+                <p className="text-2xl font-bold text-[#18181b]">{scenarioCount}</p>
+                <p className="text-xs text-[#71717a]">POC场景</p>
               </div>
             </div>
           </CardContent>
@@ -219,8 +219,8 @@ export default function Dashboard() {
                 <GameIcon svg={presetIconSvg.highRisk} size={20} className="text-red-600" />
               </div>
               <div>
-                <p className="text-2xl font-bold text-[#1a2332]">{highRiskCount}</p>
-                <p className="text-xs text-[#6b7280]">高风险项</p>
+                <p className="text-2xl font-bold text-[#18181b]">{highRiskCount}</p>
+                <p className="text-xs text-[#71717a]">高风险项</p>
               </div>
             </div>
           </CardContent>
@@ -232,8 +232,8 @@ export default function Dashboard() {
                 <GameIcon svg={presetIconSvg.faq} size={20} className="text-purple-600" />
               </div>
               <div>
-                <p className="text-2xl font-bold text-[#1a2332]">{faqCount}</p>
-                <p className="text-xs text-[#6b7280]">FAQ条目</p>
+                <p className="text-2xl font-bold text-[#18181b]">{faqCount}</p>
+                <p className="text-xs text-[#71717a]">FAQ条目</p>
               </div>
             </div>
           </CardContent>
@@ -248,25 +248,25 @@ export default function Dashboard() {
               <GameIcon svg={presetIconSvg.projects} size={16} />
               {boardMode === 'opportunity' ? '商机漏斗' : '项目交付'}
               {weekStart && (
-                <span className="text-xs text-[#9ca3af] ml-2">
+                <span className="text-xs text-[#a1a1aa] ml-2">
                   本周起始：{weekStart}
                 </span>
               )}
             </CardTitle>
             <div className="flex items-center gap-2">
-              <div className="inline-flex rounded-lg bg-[#f3f4f6] p-1">
+              <div className="inline-flex rounded-lg bg-[#f4f4f5] p-1">
                 <button
                   onClick={() => { setBoardMode('opportunity'); setStageFilter(null); }}
-                  className={`rounded px-3 py-1 text-xs ${boardMode === 'opportunity' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'}`}
+                  className={`rounded px-3 py-1 text-xs ${boardMode === 'opportunity' ? 'bg-white text-[#18181b] shadow-sm' : 'text-[#71717a]'}`}
                 >商机</button>
                 <button
                   onClick={() => { setBoardMode('project'); setStageFilter(null); }}
-                  className={`rounded px-3 py-1 text-xs ${boardMode === 'project' ? 'bg-white text-[#1a2332] shadow-sm' : 'text-[#6b7280]'}`}
+                  className={`rounded px-3 py-1 text-xs ${boardMode === 'project' ? 'bg-white text-[#18181b] shadow-sm' : 'text-[#71717a]'}`}
                 >项目</button>
               </div>
               <Link
                 to="/weekly-report"
-                className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"
+                className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1"
               >查看周报 <ArrowRight className="w-3 h-3" /></Link>
             </div>
           </div>
@@ -274,12 +274,12 @@ export default function Dashboard() {
         <CardContent>
           {projectProgressQuery.isLoading ? (
             <div className="flex items-center gap-2 py-8 justify-center">
-              <Loader2 className="w-5 h-5 text-[#3b82f6] animate-spin" />
-              <span className="text-sm text-[#6b7280]">加载项目进展...</span>
+              <Loader2 className="w-5 h-5 text-[#ed1c24] animate-spin" />
+              <span className="text-sm text-[#71717a]">加载项目进展...</span>
             </div>
           ) : projects.length === 0 ? (
             <div className="py-8 text-center">
-              <p className="text-sm text-[#6b7280]">暂无项目数据</p>
+              <p className="text-sm text-[#71717a]">暂无项目数据</p>
             </div>
           ) : (
             <>
@@ -299,7 +299,7 @@ export default function Dashboard() {
                           onClick={() => setStageFilter(active ? null : s.id)}
                           title={`${s.name}：${count} 个客户（点击${active ? '取消筛选' : '筛选'}）`}
                           className={`h-full flex items-center justify-center gap-1 text-[11px] font-medium text-white transition-all min-w-[52px] px-2 ${
-                            active ? 'ring-2 ring-offset-1 ring-[#1a2332] opacity-100' : 'opacity-80 hover:opacity-100'
+                            active ? 'ring-2 ring-offset-1 ring-[#18181b] opacity-100' : 'opacity-80 hover:opacity-100'
                           }`}
                           style={{
                             backgroundColor: s.color,
@@ -315,8 +315,8 @@ export default function Dashboard() {
                     <button
                       onClick={() => setStageFilter(stageFilter === 'none' ? null : 'none')}
                       title={`未设置阶段：${unstagedProjects.length} 个客户`}
-                      className={`h-full flex items-center justify-center gap-1 text-[11px] font-medium transition-all min-w-[52px] px-2 border border-dashed border-[#cbd5e1] text-[#64748b] ${
-                        stageFilter === 'none' ? 'ring-2 ring-offset-1 ring-[#1a2332] bg-[#e2e8f0]' : 'bg-[#f1f5f9] hover:bg-[#e2e8f0]'
+                      className={`h-full flex items-center justify-center gap-1 text-[11px] font-medium transition-all min-w-[52px] px-2 border border-dashed border-[#cbd5e1] text-[#71717a] ${
+                        stageFilter === 'none' ? 'ring-2 ring-offset-1 ring-[#18181b] bg-[#e2e8f0]' : 'bg-[#f1f5f9] hover:bg-[#e2e8f0]'
                       }`}
                       style={{ flexGrow: Math.max(unstagedProjects.length, 0.6) }}
                     >
@@ -325,11 +325,11 @@ export default function Dashboard() {
                     </button>
                   </div>
                   <div className="flex items-center justify-between mt-1.5">
-                    <p className="text-[10px] text-[#9ca3af]">
+                    <p className="text-[10px] text-[#a1a1aa]">
                       点击阶段可筛选下方看板 · 共 {projects.length} 个客户（{funnelTotal} 个已设置阶段）
                     </p>
                     {stageFilter !== null && (
-                      <button onClick={() => setStageFilter(null)} className="text-[10px] text-[#3b82f6] hover:underline">
+                      <button onClick={() => setStageFilter(null)} className="text-[10px] text-[#ed1c24] hover:underline">
                         清除筛选
                       </button>
                     )}
@@ -359,7 +359,7 @@ export default function Dashboard() {
                 {(stageFilter === null || stageFilter === 'none') && (
                   <KanbanColumn
                     title="未设置阶段"
-                    color="#94a3b8"
+                    color="#a1a1aa"
                     projects={unstagedProjects}
                     stages={stages}
                     onAssignStage={(groupId, stageId) => updateStage.mutate({ groupId, stageId })}
@@ -381,7 +381,7 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             {industryData.length === 0 ? (
-              <p className="text-sm text-[#6b7280] text-center py-8">暂无数据</p>
+              <p className="text-sm text-[#71717a] text-center py-8">暂无数据</p>
             ) : (
               <>
                 <ResponsiveContainer width="100%" height={200}>
@@ -410,8 +410,8 @@ export default function Dashboard() {
                         className="w-2.5 h-2.5 rounded-full"
                         style={{ backgroundColor: COLORS[i % COLORS.length] }}
                       />
-                      <span className="text-[#6b7280]">{item.name}</span>
-                      <span className="font-medium text-[#1a2332]">({item.value})</span>
+                      <span className="text-[#71717a]">{item.name}</span>
+                      <span className="font-medium text-[#18181b]">({item.value})</span>
                     </div>
                   ))}
                 </div>
@@ -427,11 +427,11 @@ export default function Dashboard() {
           <CardContent>
             <ResponsiveContainer width="100%" height={250}>
               <BarChart data={priorityData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e5e5e0" />
+                <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" />
                 <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                 <YAxis tick={{ fontSize: 12 }} />
                 <Tooltip />
-                <Bar dataKey="value" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="value" fill="#ed1c24" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
@@ -446,7 +446,7 @@ export default function Dashboard() {
               <GameIcon svg={presetIconSvg.customers} size={16} />
               客户速览
             </CardTitle>
-            <Link to="/customers" className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
+            <Link to="/customers" className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1">
               查看全部 <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
@@ -457,18 +457,18 @@ export default function Dashboard() {
               <Link
                 key={c.id}
                 to={`/customers/${c.name}`}
-                className="group p-4 rounded-lg border border-[#e5e5e0] hover:border-[#ed1c24] hover:shadow-md transition-all"
+                className="group p-4 rounded-lg border border-[#e4e4e7] hover:border-[#ed1c24] hover:shadow-md transition-all"
               >
                 <div className="flex items-start justify-between mb-2">
                   <div>
-                    <h3 className="font-semibold text-[#1a2332] group-hover:text-[#3b82f6] transition-colors">
+                    <h3 className="font-semibold text-[#18181b] group-hover:text-[#ed1c24] transition-colors">
                       {c.name}
                     </h3>
-                    <p className="text-xs text-[#6b7280] mt-0.5">{c.industry}</p>
+                    <p className="text-xs text-[#71717a] mt-0.5">{c.industry}</p>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[#d1d5db] group-hover:text-[#3b82f6] transition-colors" />
+                  <ArrowRight className="w-4 h-4 text-[#d4d4d8] group-hover:text-[#ed1c24] transition-colors" />
                 </div>
-                <p className="text-xs text-[#6b7280] line-clamp-2 mb-3">{c.summary}</p>
+                <p className="text-xs text-[#71717a] line-clamp-2 mb-3">{c.summary}</p>
                 <div className="flex flex-wrap gap-1">
                   {c.data && typeof c.data === 'object' && Array.isArray((c.data as Record<string, unknown>).priority_poc_scenarios)
                     ? ((c.data as Record<string, unknown>).priority_poc_scenarios as Array<Record<string, string>>)
@@ -494,7 +494,7 @@ export default function Dashboard() {
               <GameIcon svg={presetIconSvg.scenarios} size={16} />
               P0 优先机会
             </CardTitle>
-            <Link to="/scenarios" className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
+            <Link to="/scenarios" className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1">
               查看全部 <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
@@ -502,18 +502,18 @@ export default function Dashboard() {
         <CardContent>
           <div className="space-y-3">
             {p0Items.length === 0 ? (
-              <p className="text-sm text-[#6b7280]">暂无 P0 机会</p>
+              <p className="text-sm text-[#71717a]">暂无 P0 机会</p>
             ) : (
               p0Items.map((o, i) => (
                 <div key={i} className="flex items-center gap-3 p-3 rounded-lg bg-[#fafafa]">
                   <span className="px-2 py-0.5 bg-red-100 text-red-700 text-xs font-bold rounded">P0</span>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-[#1a2332] truncate">{o.scenario}</p>
-                    <p className="text-xs text-[#6b7280]">{o.customerName} · {o.industry}</p>
+                    <p className="text-sm font-medium text-[#18181b] truncate">{o.scenario}</p>
+                    <p className="text-xs text-[#71717a]">{o.customerName} · {o.industry}</p>
                   </div>
                   <Link
                     to={`/customers/${o.customerName}`}
-                    className="text-xs text-[#3b82f6] hover:underline whitespace-nowrap"
+                    className="text-xs text-[#ed1c24] hover:underline whitespace-nowrap"
                   >
                     详情
                   </Link>
@@ -539,8 +539,8 @@ export default function Dashboard() {
                 <div key={i} className="flex items-start gap-2 text-sm">
                   <span className="text-red-500 mt-0.5">•</span>
                   <div>
-                    <span className="font-medium text-[#1a2332]">{r.customerName}:</span>{' '}
-                    <span className="text-[#6b7280]">{r.risk}</span>
+                    <span className="font-medium text-[#18181b]">{r.customerName}:</span>{' '}
+                    <span className="text-[#71717a]">{r.risk}</span>
                   </div>
                 </div>
               ))}
@@ -594,18 +594,18 @@ function KanbanColumn({
 }) {
   return (
     <div
-      className={`flex-shrink-0 w-72 rounded-xl bg-[#fafafa] ${dashed ? 'border border-dashed border-[#cbd5e1]' : 'border border-[#f0f0ec]'}`}
+      className={`flex-shrink-0 w-72 rounded-xl bg-[#fafafa] ${dashed ? 'border border-dashed border-[#cbd5e1]' : 'border border-[#f4f4f5]'}`}
     >
       {/* Column header */}
-      <div className="flex items-center gap-2 px-3 py-2.5 border-b border-[#f0f0ec]">
+      <div className="flex items-center gap-2 px-3 py-2.5 border-b border-[#f4f4f5]">
         <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
-        <span className="text-sm font-semibold text-[#1a2332]">{title}</span>
-        <span className="text-xs text-[#9ca3af]">({projects.length})</span>
+        <span className="text-sm font-semibold text-[#18181b]">{title}</span>
+        <span className="text-xs text-[#a1a1aa]">({projects.length})</span>
       </div>
       {/* Cards */}
       <div className="p-2 space-y-2 max-h-[480px] overflow-y-auto">
         {projects.length === 0 ? (
-          <p className="text-xs text-[#9ca3af] text-center py-6">暂无客户</p>
+          <p className="text-xs text-[#a1a1aa] text-center py-6">暂无客户</p>
         ) : (
           projects.map(project => (
             <ProjectCard
@@ -641,12 +641,12 @@ function ProjectCard({
     : null;
 
   return (
-    <div className="group relative block p-3 rounded-lg border border-[#e5e5e0] bg-white hover:border-[#ed1c24] hover:shadow-md transition-all">
+    <div className="group relative block p-3 rounded-lg border border-[#e4e4e7] bg-white hover:border-[#ed1c24] hover:shadow-md transition-all">
       <Link to={`/customers/${project.customerName}`} className="block">
         {/* Header */}
         <div className="flex items-start justify-between mb-1.5">
           <div className="min-w-0 flex-1">
-            <h3 className="font-semibold text-sm text-[#1a2332] group-hover:text-[#3b82f6] transition-colors truncate">
+            <h3 className="font-semibold text-sm text-[#18181b] group-hover:text-[#ed1c24] transition-colors truncate">
               {project.customerName}
             </h3>
             <div className="flex items-center gap-1.5 mt-1 flex-wrap">
@@ -657,33 +657,33 @@ function ProjectCard({
                 />
               )}
               {project.staffCount > 0 && (
-                <span className="text-[10px] text-[#9ca3af]">{project.staffCount}人参与</span>
+                <span className="text-[10px] text-[#a1a1aa]">{project.staffCount}人参与</span>
               )}
               {lastActive && (
-                <span className="flex items-center gap-0.5 text-[10px] text-[#9ca3af]">
+                <span className="flex items-center gap-0.5 text-[10px] text-[#a1a1aa]">
                   <Clock className="w-2.5 h-2.5" />
                   {lastActive}
                 </span>
               )}
             </div>
           </div>
-          <ChevronRight className="w-4 h-4 text-[#d1d5db] group-hover:text-[#3b82f6] transition-colors flex-shrink-0" />
+          <ChevronRight className="w-4 h-4 text-[#d4d4d8] group-hover:text-[#ed1c24] transition-colors flex-shrink-0" />
         </div>
 
         {/* Weekly progress summary */}
         {summaryText ? (
-          <p className="text-xs text-[#374151] line-clamp-2 mb-1.5">{summaryText}</p>
+          <p className="text-xs text-[#3f3f46] line-clamp-2 mb-1.5">{summaryText}</p>
         ) : (
-          <p className="text-[10px] text-[#9ca3af] mb-1.5">本周暂无进展记录</p>
+          <p className="text-[10px] text-[#a1a1aa] mb-1.5">本周暂无进展记录</p>
         )}
 
         {/* Milestone & risk */}
         {(project.nextMilestone || project.topRisk) && (
-          <div className="pt-1.5 border-t border-[#f0f0ec] space-y-1">
+          <div className="pt-1.5 border-t border-[#f4f4f5] space-y-1">
             {project.nextMilestone && (
               <div className="flex items-center gap-1 text-[10px]">
-                <TrendingUp className="w-3 h-3 text-[#3b82f6] flex-shrink-0" />
-                <span className="text-[#374151] truncate">
+                <TrendingUp className="w-3 h-3 text-[#ed1c24] flex-shrink-0" />
+                <span className="text-[#3f3f46] truncate">
                   {project.nextMilestone.title} ({project.nextMilestone.date})
                 </span>
               </div>
@@ -709,7 +709,7 @@ function ProjectCard({
             if (project.customerGroupId != null) onAssignStage(project.customerGroupId, parseInt(val));
           }}
           disabled={project.customerGroupId == null}
-          className="w-full px-2 py-1 text-[11px] text-[#6b7280] bg-[#fafafa] border border-[#e5e5e0] rounded focus:outline-none focus:ring-1 focus:ring-[#ed1c24] cursor-pointer"
+          className="w-full px-2 py-1 text-[11px] text-[#71717a] bg-[#fafafa] border border-[#e4e4e7] rounded focus:outline-none focus:ring-1 focus:ring-[#ed1c24] cursor-pointer"
         >
           <option value="" disabled>
             {project.stageId ? '变更阶段...' : '设置阶段...'}
