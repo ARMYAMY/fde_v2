@@ -8,7 +8,7 @@ import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken, verifyAccessToken } from "../../api/services/authToken";
-import { hashPassword } from "../../api/services/passwords";
+import { hashPasswordSync } from "../../api/services/passwords";
 
 // No mocked context, account service, JWT, database, or business API.
 // Requests go through Hono + tRPC HTTP serialization + createContext.
@@ -23,7 +23,7 @@ function api(token?:string) {
   })]});
 }
 function addUser(username:string,role="user",status="approved") {
-  return db.insert(schema.users).values({username,role,status,passwordHash:hashPassword(password)}).returning().get();
+  return db.insert(schema.users).values({username,role,status,passwordHash:hashPasswordSync(password)}).returning().get();
 }
 async function login(username:string) { return (await api().auth.login.mutate({username,password})).token; }
 
@@ -44,7 +44,7 @@ describe("real HTTP identity and token lifecycle",()=>{
     const user = addUser("试用管理员", "admin");
     const other = addUser("另一成员");
     const otherToken = await login(other.username);
-    db.update(schema.users).set({ passwordHash: hashPassword("1234") }).where(eq(schema.users.id, user.id)).run();
+    db.update(schema.users).set({ passwordHash: hashPasswordSync("1234") }).where(eq(schema.users.id, user.id)).run();
     const old = await issueAccessToken(user.id, user.tokenVersion);
     const limited = await api().auth.login.mutate({ username: user.username, password: "1234" });
     expect(limited.user.passwordChangeOnly).toBe(true);
