@@ -4,13 +4,13 @@
 
 ## 发布准备
 
-本 PR 不合并或部署。后续发布前重新确认实际线上版本、TLS 入口、备份和磁盘容量，不把 main 其他未验收功能一起发布。
+该能力已合入 main（2026-11-22 复核）。发布前重新确认实际线上版本、TLS 入口、备份和磁盘容量，不把 main 其他未验收功能一起发布。
 
 1. 一致性备份数据库、附件和恢复配置，保留旧构建。
-2. 新构建包含 `dist/migrate-ai-service.js`。对实际数据库显式运行一次迁移，重复运行不会改变旧业务数据：
+2. 新构建包含 `dist/migrate-ai-service-config-fields.js`。对实际数据库显式运行一次迁移，重复运行不会改变旧业务数据：
 
    ```sh
-   DATABASE_PATH=/实际路径/fde_training.db node dist/migrate-ai-service.js
+   DATABASE_PATH=/实际路径/fde_training.db node dist/migrate-ai-service-config-fields.js
    ```
 
 3. 通过受限运行配置加载独立 `AI_CONFIG_ENCRYPTION_KEY`，其值为随机 32 字节的标准 Base64。可用 Node `crypto.randomBytes(32).toString('base64')` 生成；不要把实际值放进仓库、PR、Issue、截图或普通日志。它与登录签名密钥不同。

@@ -1,98 +1,78 @@
-# AI FDE 客户培训作战台
+# Dauto · AI FDE 客户培训作战台
 
-AI 驱动的 FDE 客户知识库与培训平台，支持团队共享客户数据。
+面向 FDE 团队的客户知识库、项目协作、报价与合同工作台。前端与后端同进程部署，数据落本地 SQLite。
 
 ## 项目文档
 
-团队试用反馈、问题认领、AI 辅助修改和 PR 提交流程见[共创指南](CONTRIBUTING.md)。
+- 文档导航：[`项目文档/00-文档导航.md`](项目文档/00-文档导航.md)
+- 本地开发闭环：[`docs/local-dev-workflow.md`](docs/local-dev-workflow.md)
+- 协作与质量规则（R1–R11）：[`docs/项目协作与质量规则.md`](docs/项目协作与质量规则.md)
+- AI 中台接入规范：[`docs/ai-middle-agent-integration-spec.md`](docs/ai-middle-agent-integration-spec.md)
+- 共创与 PR 流程：[`CONTRIBUTING.md`](CONTRIBUTING.md)
 
-面向产品、实施和验收的方案文档已统一整理到 [`项目文档`](项目文档/00-文档导航.md)。
-
-- 总体方案：产品说明、工程实施方案和项目模块建设方案
-- 安全与基线：安全修复基线和最低回滚要求
-- 实施记录：各阶段审计、开发和生产验收记录
-- 原型与使用说明：原型体验和测试手册
-- 上线与回滚：生产发布与恢复说明
-
-客户资料、发布包、验收截图和一次性工具统一保存在本地 `本地资料` 目录，该目录不会提交到 Git。
+客户资料、发布包、验收截图和一次性工具统一保存在本地 `本地资料` 目录，该目录不提交到 Git。
 
 ## 技术栈
 
-- **前端**: React 19 + TypeScript + Tailwind CSS + shadcn/ui
-- **后端**: Hono + tRPC 11 + Drizzle ORM
-- **数据库**: MySQL 8.0+
+- **前端**：React 19 + TypeScript + Vite + Tailwind CSS + shadcn/ui
+- **后端**：Hono + tRPC 11 + Drizzle ORM
+- **数据库**：SQLite（`better-sqlite3`），通过 `DATABASE_PATH` 指定库文件，默认 `./fde_training.db`
+- **测试**：Vitest（单测/集成）+ Playwright（真实客户端冒烟与 E2E）
 
-## Railway 一键部署
-
-### 1. 上传到 GitHub
-
-```bash
-git init
-git add .
-git commit -m "Initial commit"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git
-git push -u origin main
-```
-
-### 2. Railway 部署
-
-1. 打开 [Railway](https://railway.com) 注册/登录
-2. 点击 **New Project** → **Empty Project**
-3. 点击 **+ New** → **Database** → **MySQL**
-4. 等待 MySQL 创建完成
-5. 点击 **+ New** → **GitHub Repository**
-6. 选择你上传的仓库
-7. Railway 会自动检测 `nixpacks.toml` 并构建
-8. 在服务 Variables 中添加:
-   - `APP_SECRET` = 至少32字节的随机字符串；不要使用仓库示例值或固定团队密码
-9. 点击 Deploy
-
-### 3. 数据库初始化
-
-部署完成后，在 Railway 的 **Console** 中运行:
-
-```bash
-npm run db:push
-```
-
-然后导入初始数据:
-
-```bash
-npx tsx db/seed.ts
-npx tsx db/seed-modules.ts
-```
-
-### 4. 访问应用
-
-部署成功后，在 Service Settings → Domains 中点击 Generate Domain，即可获得访问链接。
+> 根目录 `mysql2` 仅被 `db/create-missing-tables.ts`、`db/migrate-tables.ts` 两个历史脚本引用，不在运行时、构建与发布链路中。历史 Railway/MySQL 部署方式已废弃。
 
 ## 本地开发
 
+要求 Node 20+（开发机实测 24.x）与 pnpm 12.x。
+
 ```bash
-npm install
-npm run dev
+pnpm install --frozen-lockfile
+cp .env.example .env      # 至少设置 APP_SECRET（≥32 字节随机值）
+pnpm dev                  # Vite + Hono 同端口：http://localhost:3000/
 ```
+
+- 登录页：`http://localhost:3000/#/login`（HashRouter，路径必须带 `#`）
+- 注册后账号默认 `pending`，本地库可手工改为 `approved` 后登录（见 `docs/local-dev-workflow.md`）
+- 本地库是仓库根目录的 `fde_training.db`（已被 `.gitignore` 忽略），**不要**指向生产库
+
+提交前门禁：
+
+```bash
+pnpm test           # Vitest 全量
+pnpm check:server   # 服务端类型
+pnpm check          # 前端类型（tsc -b）
+pnpm build          # tsc + vite build + esbuild（产出 dist/）
+```
+
+真实客户端冒烟（需本地 dev 服务与测试账号）：
+
+```bash
+FDE_DEV_PASSWORD='<本地账号密码>' node scripts/ui-smoke.mjs --routes=/quotes,/contracts,/ai-middle
+```
+
+## 部署
+
+生产发布由运维按明确授权执行：本地通过验收不等于获准上线，**生产只在用户明确要求“部署生产/上线”时改动**。
+
+- 当前生产主机、端口、systemd 单元与发布目录以运维确认的现场为准；仓库内 `deploy/https/` 提供 Caddy + systemd 的参考配置，`项目文档/05-上线与回滚/上线与回滚手册.md` 记录发布与回滚步骤。历史上 `deploy.sh`、`start.sh`、`setup.sh`、`server-install.sh` 指向不同主机/目录，**仅作历史参考，不要直接执行**。
+- SQLite 库文件必须放在持久卷或发布目录之外，并纳入备份；不要把数据库当普通文件随发布包整体覆盖（见 `docs/项目协作与质量规则.md` R5）。
+- 发布前确认 `DATABASE_PATH`、`APP_SECRET`、`PROJECT_FILE_ROOT` 与功能开关来自目标环境，不用仓库示例值。
 
 ## 环境变量
 
-复制 `.env.example` 为 `.env` 并填写实际值。
+复制 `.env.example` 为 `.env` 并按需填写；生产环境通过 systemd `EnvironmentFile` 或等价方式注入，密钥不写入仓库与日志。
 
 ## 项目结构
 
 ```
-├── api/                    # 后端 API
-│   ├── routers/            # tRPC routers
-│   ├── queries/            # 数据库连接
-│   └── lib/                # 工具函数
-├── db/                     # 数据库 schema
-│   ├── schema.ts           # 表定义
-│   └── seed.ts             # 数据导入
-├── src/                    # 前端代码
-│   ├── pages/              # 页面组件
-│   ├── hooks/              # React hooks
-│   └── components/         # UI 组件
-├── 项目文档/               # 方案、实施、验收和使用说明
-├── 本地资料/               # 客户资料和本地产物，不提交 Git
-└── dist/                   # 构建输出
+├── api/                    # 后端 API（routers / services / integrations / queries）
+├── contracts/              # 前后端共享契约与 Zod schema
+├── db/                     # Drizzle schema、迁移与运维脚本
+├── src/                    # 前端（pages / components / hooks / providers）
+├── tests/                  # Vitest 单测、集成与 Playwright E2E
+├── scripts/                # preflight / ui-smoke / db-guard 等门禁脚本
+├── docs/                   # 开发、规范、运维与验收文档
+├── deploy/                 # 部署参考配置（Caddy / systemd）
+├── 项目文档/               # 方案、实施、验收与上线手册
+└── dist/                   # 构建输出（不提交）
 ```

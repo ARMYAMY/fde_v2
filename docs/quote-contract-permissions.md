@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | 报价详情 / 列表 / AI 审查 | ✅ | ✅ | ✅ | ✅（授权含全局读） |
 | 报价修改 / 修订 / 删除 / 导出 | ✅ | ✅ | ❌ | ❌ |
-| 批准报价 `pending_approval → sent` | ✅ | ❌ | ❌ | ✅ `quote:approve` |
+| 批准报价 `pending_approval → approved`（再由 `approved → sent`） | ✅（受按单指派约束，见下） | ❌ | ❌ | ✅ `quote:approve`（受按单指派约束） |
 | 合同详情 / 列表 / 下载 | ✅ | ✅ | ✅（继承报价） | ✅（授权含全局读） |
 | 合同改稿 | ✅ | ✅ | ❌ | ❌ |
 | 合同定稿 / 签署 | ✅ | ✅ | ❌ | ✅ `contract:finalize` |
@@ -25,6 +25,13 @@
 - 未挂项目的报价：视同 `internal`，登录用户可读；修改 / 删除 / 导出仍仅限负责人与管理员。
 - 读不可用统一返回 `NOT_FOUND`（防探测）；可读但不可操作返回 `FORBIDDEN`。
 - 任一审批授权（`quote:approve` / `contract:finalize`）都附带域内全局读权，否则审批人无法读取待审单据。
+
+## 审批策略与按单指派
+
+- 审批策略：管理员可在报价审批设置中配置金额阈值与默认审批人；提交审批时 `api/services/quoteApprovalWorkflow.ts` 会排除报价负责人与提交人，并把审批任务写入 `quote_approval_assignments`。
+- 存在有效指派时，只有被指派人（且仍具备 `quote:approve` 能力）能批准；非指派的管理员也会被挡住。指派对象失效（被禁用/撤销授权）时才回退到具备 `quote:approve` 的管理员/授权人。
+- 状态流转是两段式：`pending_approval → approved`（审批动作）→ `approved → sent`（发送动作）；不存在 `pending_approval → sent` 的一步合并。
+- 待审批状态不能“直接拒绝”；退回请使用 `→ draft` 并填写说明。
 
 ## 运维操作
 

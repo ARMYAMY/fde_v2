@@ -60,15 +60,16 @@ pnpm dev            # vite + @hono/vite-dev-server，前端与 API 同一端口
 ## 4. 测试与构建（提交前）
 
 ```bash
-pnpm test           # vitest run，基线 77 files / 775 tests 全绿
+pnpm test           # vitest run，基线 118 files / 1130 tests 全绿（2026-11-22 实测）
 pnpm check:server   # 服务端类型，应为 0 error
 pnpm check          # 客户端 tsc -b
+pnpm check:tests    # 测试代码类型，应为 0 error
 pnpm build          # tsc + vite build + esbuild 打包 dist/（约 20 秒）
 ```
 
-已知预存在问题（**不是你的改动引入，不要顺手改**）：
+历史预存在问题（2026-11-22 已修复，仅留作排障参考）：
 
-- `pnpm check:tests` 报约 70 个 `TS17004 / TS6142`（`tsconfig.tests.json` 未设 `--jsx`），与功能无关；
+- `pnpm check:tests` 曾报约 70 个 `TS17004 / TS6142`（`tsconfig.tests.json` 未设 `--jsx`）；当前配置已补齐，实测 0 error；
 - 若 `pnpm check` 在某个基线上有既有错误，先在该基线上跑一次记录数量，再对比你的分支。
 
 ## 5. 提回主分支（PR）

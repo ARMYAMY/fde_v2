@@ -66,7 +66,7 @@ POST {gateway}/v1/0/agent-manager/agents/chat/{shortCode}?workspace_id={workspac
 
 ### 3.4 审计
 - 统一走 `auditAgentCall` / `auditOpenJiuwenFallback`，字段口径见 `docs/ai-middle-audit.md`。
-- 审计必带：moduleKey、target id、channel（人话入口名）、触发人、单号、结果、降级原因、耗时、工具数。
+- 审计必带：channel（人话入口名，如 `quoteAdvice`）、shortCode（当前命中的稳定短码/目标短码）、originLabel、触发人、单号、结果、降级原因、耗时、工具数。审计表不单独存 moduleKey/target id；对账以 channel + shortCode + originLabel 为准（见 `docs/ai-middle-audit.md` 与 `db/openjiuwen-call-schema.ts`）。
 - 不落完整提问/回答正文、不落密钥、不落成本字段。
 
 ---
@@ -99,7 +99,7 @@ type RoutesJson = Record<string, ModuleRoute>;
 
 兼容规则：
 - 老字段 `agent_shortcode`（默认）与 `contract_shortcode`（合同审查）保留，作为**默认与兜底**；新路由优先。
-- 初始化迁移把现有两列映射为 `routes_json` 的 `contractReview`（若曾单独配置），`default` 不写入 routes。
+- 初始化迁移**只新增列**（`ALTER TABLE ... ADD COLUMN routes_json`，迁移 id `20261119_openjiuwen_routes_v1`），**不回填**历史短码；老字段在运行时作为兜底解析（`resolveContractShortCode()`），数据库里 `routes_json` 为空是正常状态。
 - **禁止**把名称、短码、URL 写进 routes；名称变更不需要任何数据迁移。
 
 ---
@@ -110,10 +110,14 @@ type RoutesJson = Record<string, ModuleRoute>;
 
 ```ts
 export const AGENT_MODULES = {
-  quoteAdvice:    { label: "报价建议",     description: "报价详情 AI 归纳",              kinds: ["agent"] },
-  quoteDraft:     { label: "AI 起草报价",   description: "需求转报价草稿",                kinds: ["agent", "workflow"] },
-  quoteRewrite:   { label: "AI 改价助手",   description: "按指令改价或答疑",               kinds: ["agent", "workflow"] },
-  contractReview: { label: "合同条款审查",  description: "合同条款风险审查与批注",         kinds: ["agent"] },
+  contractQuoteDefault: { label: "模块默认智能体", description: "合同报价中未单独绑定的入口使用此智能体", kinds: ["agent"] },
+  quoteAdvice:    { label: "报价建议",             description: "报价详情 AI 归纳与建议",                 kinds: ["agent", "workflow"] },
+  quoteDraft:     { label: "AI 起草报价",           description: "客户需求转报价草稿",                     kinds: ["agent", "workflow"] },
+  quoteEstimate:  { label: "需求核对与工作量估算",   description: "新建报价时核对交付范围、待确认问题和工作量", kinds: ["agent", "workflow"] },
+  quoteOptimize:  { label: "保毛利方案",             description: "解释 FDE 生成的保毛利方案",              kinds: ["agent", "workflow"] },
+  quotePolish:    { label: "报价文案润色",           description: "报价标题、范围与商务文案",                 kinds: ["agent", "workflow"] },
+  quoteRewrite:   { label: "AI 改价助手",           description: "按指令改价或答疑",                       kinds: ["agent", "workflow"] },
+  contractReview: { label: "合同条款审查",           description: "合同条款风险审查与批注",                  kinds: ["agent", "workflow"] },
 } as const;
 
 export type ModuleKey = keyof typeof AGENT_MODULES;
@@ -122,17 +126,18 @@ export type ModuleKey = keyof typeof AGENT_MODULES;
 规则：
 - key 一经发布**不得改名/复用**；显示名与说明可随时改（只影响界面）。
 - `kinds` 声明该模块允许绑定哪类目标，界面与校验共用；未声明 `workflow` 的模块不允许绑工作流。
-- 新模块上线 = 注册表加一项 + 调用处使用 `resolveTargets(moduleKey)`，设置页自动出现该行。
+- 新模块上线 = 注册表加一项 + 调用处使用 `resolveOpenJiuwenTargets(moduleKey)`，设置页自动出现该行。
 
 ---
 
 ## 6. 解析与降级
 
 ```
-resolveTargets(moduleKey):
+resolveOpenJiuwenTargets(moduleKey, options?):
   1) routes_json[moduleKey].targets（逐个校验 kind/id 在目录中存在）
-  2) 默认智能体（agent_shortcode）
-  3) .env 兜底（OPENJIUWEN_*）
+  2) 模块默认（contractQuoteDefault，仅业务模块可继承）
+  3) 默认智能体（agent_shortcode）
+  4) .env 兜底（OPENJIUWEN_*）
 ```
 
 - 目标在目录中不存在/未发布/渠道缺失 → 该 target 跳过并记 warning，继续下一级。
@@ -146,7 +151,7 @@ resolveTargets(moduleKey):
 
 现有：
 - 设置页呈现为**单表**：首行「默认智能体（全局兜底）」，其余为注册表业务入口；工作流作为下拉的另一个分组出现，**不新增区块**。
-- 配置搬运：设置页支持「复制配置」与「粘贴导入」一键迁移非密钥字段（authBase/realm/clientId/gateway/workspaceId/默认渠道/路由）；**Client Secret 永不出库**，目标环境填写一次即可。
+- 配置搬运：设置页支持「导出加密配置包」与「导入文件」迁移非密钥字段（authBase/realm/clientId/gateway/workspaceId/默认渠道/路由），包内 `clientSecret`/`memoryBridgeToken` 使用用户口令 AES 加密后随包转移；**Secret 明文永不出库、不回显**，口令不落库。
 - `aiSettings.openjiuwenStatus` — 状态 + 非密文字段 + 最近检测
 - `aiSettings.openjiuwenTest` — 用当前表单值试连（secret 可留空，回退已存密文）
 - `aiSettings.openjiuwenSave` — 测试通过后保存（含乐观锁 `expectedVersion`）
@@ -172,7 +177,7 @@ resolveTargets(moduleKey):
 
 代码侧：
 3. `contracts/agentModules.ts` 加 `moduleKey`（label/description/kinds）。
-4. 业务调用处统一用 `resolveTargets("moduleKey")`，**禁止**直接读 `agent_shortcode`/`contract_shortcode`。
+4. 业务调用处统一用 `resolveOpenJiuwenTargets("moduleKey")`，**禁止**直接读 `agent_shortcode`/`contract_shortcode`。
 5. 调用落审计：moduleKey、target id、channel 人话入口名、单号、结果、降级原因、耗时、工具数。
 6. 返回的结构化动作过本地意图校验；不确定就降级。
 7. 名称只在界面显示时从目录解析；任何地方不得持久化名称或短码。
@@ -210,7 +215,7 @@ resolveTargets(moduleKey):
    ```
 2. 调用处：
    ```ts
-   const targets = await resolveTargets("weeklyReport");
+   const targets = await resolveOpenJiuwenTargets("weeklyReport");
    const reply = await callOpenJiuwenAgent(await resolveConfigFor(targets), prompt, { context: { moduleKey: "weeklyReport" } });
    ```
 3. 设置页自动出现「周报生成」行；选择智能体或工作流后立即生效。
