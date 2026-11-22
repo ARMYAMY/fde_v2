@@ -4,6 +4,8 @@ import { configInputSchema, listModelsInputSchema } from "@contracts/aiService";
 import {
   AgentRouteBindInputSchema,
   OpenJiuwenBindAgentInputSchema,
+  OpenJiuwenBundleExportInputSchema,
+  OpenJiuwenBundleImportInputSchema,
   OpenJiuwenDisableInputSchema,
   OpenJiuwenSaveInputSchema,
   OpenJiuwenTestInputSchema,
@@ -19,6 +21,8 @@ import {
 } from "../services/aiServiceConfig";
 import {
   disableOpenJiuwenConfig,
+  exportOpenJiuwenBundle,
+  importOpenJiuwenBundle,
   openJiuwenStatus,
   saveOpenJiuwenConfig,
   testOpenJiuwenConfig,
@@ -93,6 +97,14 @@ export const aiSettingsRouter = createRouter({
   openjiuwenDisable: adminQuery
     .input(OpenJiuwenDisableInputSchema)
     .mutation(({ input, ctx }) => safe(() => disableOpenJiuwenConfig(input.expectedVersion, ctx.user.id))),
+
+  /** 配置迁移包：口令加密 Client Secret / 桥接 Token，文件由前端下载/上传。 */
+  openjiuwenExportBundle: adminQuery
+    .input(OpenJiuwenBundleExportInputSchema)
+    .mutation(({ input }) => safe(() => exportOpenJiuwenBundle(input.passphrase))),
+  openjiuwenImportBundle: adminQuery
+    .input(OpenJiuwenBundleImportInputSchema)
+    .mutation(({ input, ctx }) => safe(() => importOpenJiuwenBundle(input, ctx.user))),
 
   // —— Agent 中台智能体目录：名称来自平台，缓存用于展示与路由绑定 ——
   openjiuwenAgents: adminQuery.query(() => safe(() => listOpenJiuwenAgents())),

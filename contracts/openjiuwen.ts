@@ -13,6 +13,13 @@ export const OpenJiuwenChecksSchema = z.object({
 });
 export type OpenJiuwenChecks = z.infer<typeof OpenJiuwenChecksSchema>;
 
+/** 数据目录挂载来源：平台稳定 id + 本地显示名。 */
+export const OpenJiuwenDataTargetSchema = z.object({
+  id: z.string().trim().min(1).max(200),
+  label: z.string().trim().min(1).max(100),
+});
+export type OpenJiuwenDataTarget = z.infer<typeof OpenJiuwenDataTargetSchema>;
+
 export const OpenJiuwenStatusSchema = z.object({
   state: z.enum(["enabled", "disabled", "unconfigured", "error"]),
   source: z.enum(["database", "env", "none"]),
@@ -26,6 +33,15 @@ export const OpenJiuwenStatusSchema = z.object({
   workspaceId: z.string().nullable(),
   agentShortCode: z.string().nullable(),
   contractShortCode: z.string().nullable(),
+  /** 中台数据目录连接：知识库 / 记忆库 / 专用沉淀智能体；空 = 未配置。 */
+  knowledgeId: z.string().nullable(),
+  knowledgeBases: z.array(OpenJiuwenDataTargetSchema).default([]),
+  memoryRepositoryId: z.string().nullable(),
+  memoryRepositories: z.array(OpenJiuwenDataTargetSchema).default([]),
+  memoryAgentShortCode: z.string().nullable(),
+  /** 只读记忆桥接地址；Token 只回 hasMemoryBridgeToken。 */
+  memoryBridgeUrl: z.string().nullable(),
+  hasMemoryBridgeToken: z.boolean(),
   checkedAt: z.string().nullable(),
   checks: OpenJiuwenChecksSchema.nullable(),
 });
@@ -46,7 +62,10 @@ export const OpenJiuwenAgentSchema = z.object({
 });
 export type OpenJiuwenAgent = z.infer<typeof OpenJiuwenAgentSchema>;
 
-/** 模块路由目标：只存平台稳定 ID（agentId / workflowId），名称由目录实时解析。 */
+export const OpenJiuwenMemoryBridgeConfigSchema = z.object({
+  url: z.string().trim().max(500).nullable(),
+  hasToken: z.boolean(),
+});
 export const AgentTargetSchema = z.object({
   kind: z.enum(["agent", "workflow"]),
   id: z.string().min(1),
@@ -146,6 +165,15 @@ export const OpenJiuwenSaveInputSchema = OpenJiuwenTestInputSchema.omit({ client
   /** 留空=清除密文回退 env；undefined 字段不可传（表单恒传空串或新值）。 */
   clientSecret: z.string().optional(),
   contractShortCode: z.string().optional(),
+  /** 数据目录连接参数（非密文）：留空=清除该字段。 */
+  knowledgeId: z.string().max(200).optional(),
+  knowledgeBases: z.array(OpenJiuwenDataTargetSchema).max(20).optional(),
+  memoryRepositoryId: z.string().max(200).optional(),
+  memoryRepositories: z.array(OpenJiuwenDataTargetSchema).max(20).optional(),
+  memoryAgentShortCode: z.string().max(200).optional(),
+  memoryBridgeUrl: z.string().max(500).optional(),
+  /** 留空=保持现有桥接 Token；空串=清除。 */
+  memoryBridgeToken: z.string().max(500).optional(),
   expectedVersion: z.number().int().min(0),
 });
 export type OpenJiuwenSaveInput = z.infer<typeof OpenJiuwenSaveInputSchema>;
@@ -153,3 +181,52 @@ export type OpenJiuwenSaveInput = z.infer<typeof OpenJiuwenSaveInputSchema>;
 export const OpenJiuwenDisableInputSchema = z.object({
   expectedVersion: z.number().int().min(1),
 });
+
+/** 配置迁移包：非密文参数 + 口令加密的密钥；用于跨系统部署。 */
+export const OpenJiuwenBundleNonSecretSchema = z.object({
+  authBase: z.string(),
+  realm: z.string(),
+  clientId: z.string(),
+  gateway: z.string(),
+  workspaceId: z.string(),
+  agentShortCode: z.string(),
+  contractShortCode: z.string().nullish().transform(value => value ?? null),
+  knowledgeId: z.string().nullish().transform(value => value ?? null),
+  knowledgeBases: z.array(OpenJiuwenDataTargetSchema).max(20).nullish().transform(value => value ?? []),
+  memoryRepositoryId: z.string().nullish().transform(value => value ?? null),
+  memoryRepositories: z.array(OpenJiuwenDataTargetSchema).max(20).nullish().transform(value => value ?? []),
+  memoryAgentShortCode: z.string().nullish().transform(value => value ?? null),
+  memoryBridgeUrl: z.string().nullish().transform(value => value ?? null),
+  routes: z.record(z.string(), z.object({ targets: z.array(AgentTargetSchema).max(8) })).default({}),
+});
+
+export const OpenJiuwenEncryptedSecretsSchema = z.object({
+  algo: z.literal("aes-256-gcm"),
+  kdf: z.literal("scrypt"),
+  salt: z.string(),
+  nonce: z.string(),
+  tag: z.string(),
+  ciphertext: z.string(),
+});
+
+export const OpenJiuwenBundleSchema = z.object({
+  kind: z.literal("fde.openjiuwen.bundle"),
+  version: z.number().int().min(1),
+  exportedAt: z.string(),
+  nonSecret: OpenJiuwenBundleNonSecretSchema,
+  encryptedSecrets: OpenJiuwenEncryptedSecretsSchema,
+});
+export type OpenJiuwenBundle = z.infer<typeof OpenJiuwenBundleSchema>;
+
+export const OpenJiuwenBundleExportInputSchema = z.object({
+  /** 导出时口令；只会用于本机加密，不会落库。 */
+  passphrase: z.string().min(8, "口令至少 8 位").max(200),
+});
+export type OpenJiuwenBundleExportInput = z.infer<typeof OpenJiuwenBundleExportInputSchema>;
+
+export const OpenJiuwenBundleImportInputSchema = z.object({
+  bundle: OpenJiuwenBundleSchema,
+  passphrase: z.string().min(8, "口令至少 8 位").max(200),
+  expectedVersion: z.number().int().min(0),
+});
+export type OpenJiuwenBundleImportInput = z.infer<typeof OpenJiuwenBundleImportInputSchema>;

@@ -347,7 +347,7 @@ export function auditOpenJiuwenFallback(
 export type AgentProgressFilter = { feed: (chunk: string) => string; final: (text: string) => string };
 
 /** 调用发布态 agent（SSE，取 summary_response）。失败抛 OpenJiuwenError。 */
-type AgentCallOptions = { signal?: AbortSignal; fetchImpl?: typeof fetch; token?: string; channel?: string; operationTimeoutMs?: number; context?: AgentCallContext; query?: string; progressFilter?: AgentProgressFilter; targetKind?: "agent" | "workflow"; deferAudit?: boolean; _isRetry?: boolean };
+type AgentCallOptions = { signal?: AbortSignal; fetchImpl?: typeof fetch; token?: string; channel?: string; operationTimeoutMs?: number; context?: AgentCallContext; query?: string; progressFilter?: AgentProgressFilter; targetKind?: "agent" | "workflow"; deferAudit?: boolean; _isRetry?: boolean; longTermMemory?: { enable_extract: boolean; enable_retrieve: boolean; memory_repo_id: string } };
 
 /** 由业务校验后记录终态，避免同一次请求先成功、后降级。 */
 export function auditOpenJiuwenEstimateResult(reply: OpenJiuwenAgentReply, context: AgentCallContext & { shortCode: string }, outcome: "estimate_ready" | "needs_clarification") {
@@ -483,7 +483,7 @@ async function callAgentInner(
           stream: "true",
           Accept: "text/event-stream, application/json",
         },
-        body: JSON.stringify(workflow ? { inputs: { query } } : { query, files: [] }),
+        body: JSON.stringify(workflow ? { inputs: { query } } : { query, files: [], ...(opts.longTermMemory ? { long_term_memory: opts.longTermMemory } : {}) }),
         redirect: "error",
         signal: opts.signal,
       }),

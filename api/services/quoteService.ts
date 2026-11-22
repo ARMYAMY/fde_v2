@@ -17,6 +17,9 @@ import {
   users,
 } from "@db/schema";
 import { getDb, getSqliteClient, type AppTransaction } from "../queries/connection";
+import { env } from "../lib/env";
+import { enqueueMemoryJob } from "./openjiuwenMemoryJobs";
+import { resolveOpenJiuwenDataLink } from "./openjiuwenConfig";
 import { resolveCustomerGroupId } from "./customerLink";
 import { loadQuoteAccess, quoteReadScopeFor } from "./quoteAccess";
 import { projectScope } from "../repositories/accessScope";
@@ -49,6 +52,9 @@ import {
 import { TRPCError } from "@trpc/server";
 
 export type QuoteActor = { id: number; role: string };
+
+/** 会触发中台记忆沉淀的报价状态（与自建 KB 同步的关键状态一致）。 */
+const MEMORY_QUOTE_STATUSES = new Set(["sent", "accepted", "rejected", "expired", "archived"]);
 
 type PriceBookRow = typeof quotePriceBooks.$inferSelect;
 type QuoteRow = typeof quotes.$inferSelect;
@@ -752,7 +758,7 @@ export async function changeQuoteStatus(
   ensureWriteSchema();
   const db = getDb();
   const grants = await loadPermissionGrants(actor.id);
-  return db.transaction(tx => {
+  const result = db.transaction(tx => {
     const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
     if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
     // 审批步骤允许“指定审批人”对非本人负责的报价放行；其余状态流转仍要求负责人/管理员。
@@ -808,6 +814,16 @@ export async function changeQuoteStatus(
     });
     return { quoteId: quote.id, status: input.status, approvalGate: revisionGate(current) };
   }, { behavior: "immediate" });
+  // 报价状态确认后异步沉淀到中台记忆库；失败不影响业务事务。
+  const memoryLink = resolveOpenJiuwenDataLink();
+  if (env.featureOpenjiuwenMemoryAuto && memoryLink.memoryAgentShortCode && memoryLink.memoryRepositoryId && MEMORY_QUOTE_STATUSES.has(result.status)) {
+    try {
+      enqueueMemoryJob({ sourceType: "quote", quoteId: input.quoteId, revisionNo: input.expectedRevisionNo, status: result.status });
+    } catch (error) {
+      console.warn("oj_memory_enqueue_failed", error instanceof Error ? error.message : "");
+    }
+  }
+  return result;
 }
 
 export type QuoteDeleteResult = {

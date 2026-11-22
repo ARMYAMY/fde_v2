@@ -30,6 +30,9 @@ import {
   type QuoteContractDocument,
 } from "@contracts/quoteContract";
 import { getDb, getSqliteClient } from "../queries/connection";
+import { env } from "../lib/env";
+import { enqueueMemoryJob } from "./openjiuwenMemoryJobs";
+import { resolveOpenJiuwenDataLink } from "./openjiuwenConfig";
 import { getQuoteDetail } from "./quoteService";
 import { contractReadScopeFor, loadQuoteAccess } from "./quoteAccess";
 import { canReadQuote } from "./quoteAccessPolicy";
@@ -528,7 +531,7 @@ export async function changeContractStatus(
   if (input.status === "signed" && !signed) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "旧合同缺少定稿快照，请退回草稿重新定稿" });
   }
-  return getDb().transaction(tx => {
+  const result = getDb().transaction(tx => {
     const current = tx.select({ owner: quotes.ownerUserId, deleted: quotes.deletedAt, revision: quotes.currentRevisionNo, presentation: quotes.presentationJson })
       .from(quotes).where(eq(quotes.id, row.quoteId)).get();
     if (!current) throw new TRPCError({ code: "CONFLICT", message: "关联报价已变化，请刷新后重试" });
@@ -555,6 +558,16 @@ export async function changeContractStatus(
     if (row.status === "finalized") sqlite.prepare("DELETE FROM quote_contract_finalized_snapshots WHERE contract_id=?").run(row.id);
     return { status: input.status, changedAt: changedAt.toISOString() };
   }, { behavior: "immediate" });
+  // 合同定稿/签署后异步沉淀到中台记忆库；失败不影响业务事务。
+  const memoryLink = resolveOpenJiuwenDataLink();
+  if (env.featureOpenjiuwenMemoryAuto && memoryLink.memoryAgentShortCode && memoryLink.memoryRepositoryId && (input.status === "finalized" || input.status === "signed")) {
+    try {
+      enqueueMemoryJob({ sourceType: "contract", contractId: row.id, status: input.status });
+    } catch (error) {
+      console.warn("oj_memory_enqueue_failed", error instanceof Error ? error.message : "");
+    }
+  }
+  return result;
 }
 
 /** 从同一报价重新生成新版本（新记录，旧记录保留）。 */

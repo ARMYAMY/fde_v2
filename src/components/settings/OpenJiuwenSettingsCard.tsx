@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, Loader2, MoreHorizontal, Power, RefreshCw, ShieldCheck } from "lucide-react";
-import type { OpenJiuwenAgent, OpenJiuwenChecks, OpenJiuwenStatus, OpenJiuwenWorkflow } from "@contracts/openjiuwen";
+import { AlertTriangle, CheckCircle2, Download, KeyRound, Loader2, MoreHorizontal, Plus, Power, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
+import type { OpenJiuwenBundle, OpenJiuwenChecks, OpenJiuwenDataTarget, OpenJiuwenStatus } from "@contracts/openjiuwen";
 import { trpc } from "@/providers/trpc";
 import { cn } from "@/lib/utils";
 import { GameIcon } from "@/components/icons/GameIcon";
@@ -24,6 +24,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type Props = { isAdmin: boolean };
 
@@ -84,76 +85,6 @@ function LinkHealth({ checks, checkedAt }: { checks: OpenJiuwenChecks | null; ch
   );
 }
 
-/** 目录行状态：可绑定=中性灰；未开通渠道/未发布=红，避免绿色胶囊刷屏。 */
-function bindableStatus(status: string | null, hasChannel: boolean) {
-  if (hasChannel) return { text: "可绑定", className: "text-zinc-600", dotClass: "bg-zinc-400" };
-  if (status?.toLowerCase() === "published" || status === "1") {
-    return { text: "未开通网页渠道", className: "text-red-600", dotClass: "bg-red-400" };
-  }
-  if (status) return { text: `未发布 · ${status}`, className: "text-red-600", dotClass: "bg-red-400" };
-  return { text: "状态未知", className: "text-zinc-500", dotClass: "bg-zinc-300" };
-}
-
-/** 一行 Agent 目录：只读展示平台侧名称/状态/渠道；绑定统一在下方业务入口表完成。 */
-function AgentRow({ agent }: { agent: OpenJiuwenAgent }) {
-  const status = bindableStatus(agent.status, !!agent.shortCode);
-  return (
-    <div className="min-w-0 px-4 py-2">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <p className="text-[13px] font-medium text-zinc-900">{agent.name}</p>
-        <span className={cn("inline-flex items-center gap-1 text-[11px]", status.className)}>
-          <span className={cn("size-1.5 rounded-full", status.dotClass)} aria-hidden />
-          {status.text}
-        </span>
-        {agent.roles.includes("default") && (
-          <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-700">报价默认</span>
-        )}
-        {agent.roles.includes("contract") && (
-          <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">合同审查</span>
-        )}
-      </div>
-      {agent.description && (
-        <p className="mt-0.5 line-clamp-1 text-[11px] leading-4 text-zinc-500" title={agent.description}>
-          {agent.description}
-        </p>
-      )}
-      <p className="mt-1 text-[11px] leading-4 text-zinc-400">
-        {agent.shortCode
-          ? <>渠道 <span className="font-mono text-zinc-600">{agent.shortCode}</span>{agent.channelStatus ? ` · ${agent.channelStatus}` : ""}</>
-          : "网页渠道未开通，暂时不能绑定"}
-        {agent.creator ? ` · 创建人 ${agent.creator}` : ""}
-      </p>
-    </div>
-  );
-}
-
-/** 一行工作流目录：与 Agent 同行样式，同样只读。 */
-function WorkflowRow({ workflow }: { workflow: OpenJiuwenWorkflow }) {
-  const status = bindableStatus(workflow.status, !!workflow.shortCode);
-  return (
-    <div className="min-w-0 px-4 py-2">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <p className="text-[13px] font-medium text-zinc-900">{workflow.name}</p>
-        <span className={cn("inline-flex items-center gap-1 text-[11px]", status.className)}>
-          <span className={cn("size-1.5 rounded-full", status.dotClass)} aria-hidden />
-          {status.text}
-        </span>
-      </div>
-      {workflow.description && (
-        <p className="mt-0.5 line-clamp-1 text-[11px] leading-4 text-zinc-500" title={workflow.description}>
-          {workflow.description}
-        </p>
-      )}
-      <p className="mt-1 text-[11px] leading-4 text-zinc-400">
-        {workflow.shortCode
-          ? <>渠道 <span className="font-mono text-zinc-600">{workflow.shortCode}</span>{workflow.channelStatus ? ` · ${workflow.channelStatus}` : ""}</>
-          : "网页渠道未开通，暂时不能绑定"}
-        {workflow.creator ? ` · 创建人 ${workflow.creator}` : ""}
-      </p>
-    </div>
-  );
-}
-
 /** 把 Zod 的 JSON 校验错误压成一行可读文案。 */
 function readableError(error: { message: string }) {
   let text = error.message;
@@ -169,11 +100,207 @@ function readableError(error: { message: string }) {
   return text;
 }
 
+/** 状态/配置包里的来源数组；旧单值字段兜底成一项，保证表单能继续编辑。 */
+function targetsFromStatus(targets: OpenJiuwenDataTarget[] | undefined, legacyId: string | null, fallbackLabel: string): OpenJiuwenDataTarget[] {
+  if (targets && targets.length) return targets.map(target => ({ id: target.id, label: target.label || target.id }));
+  return legacyId ? [{ id: legacyId, label: fallbackLabel }] : [];
+}
+
+/** 提交前清理：去空行、去重、空名称回填 ID；重复 ID 直接报错，避免后端静默合并。 */
+function cleanTargets(targets: OpenJiuwenDataTarget[]): { targets: OpenJiuwenDataTarget[]; duplicate: string | null } {
+  const seen = new Set<string>();
+  const result: OpenJiuwenDataTarget[] = [];
+  for (const target of targets) {
+    const id = target.id.trim();
+    if (!id) continue;
+    if (seen.has(id)) return { targets: [], duplicate: id };
+    seen.add(id);
+    result.push({ id, label: target.label.trim() || id });
+  }
+  return { targets: result, duplicate: null };
+}
+
+/** 多来源列表编辑器：显示名 + 平台稳定 ID，可增删；保存时统一交给后端校验。 */
+function TargetListEditor({
+  legend,
+  note,
+  targets,
+  onChange,
+  disabled,
+  idPlaceholder,
+  addLabel,
+}: {
+  legend: string;
+  note: string;
+  targets: OpenJiuwenDataTarget[];
+  onChange: (targets: OpenJiuwenDataTarget[]) => void;
+  disabled: boolean;
+  idPlaceholder: string;
+  addLabel: string;
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-medium text-zinc-700">{legend}</span>
+        <button
+          type="button"
+          onClick={() => onChange([...targets, { id: "", label: "" }])}
+          disabled={disabled || targets.length >= 20}
+          className={cn(textActionClass, "inline-flex items-center gap-1")}
+        >
+          <Plus className="size-3" aria-hidden />{addLabel}
+        </button>
+      </div>
+      {targets.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/60 px-3 py-3 text-[11px] leading-4 text-zinc-500">
+          尚未挂载。点「{addLabel}」填写平台 ID；第一个来源为默认入口，数据目录可切换来源。
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {targets.map((target, index) => (
+            <div key={index} className="rounded-lg border border-zinc-200 bg-zinc-50/40 p-2.5">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  type="text"
+                  value={target.label}
+                  onChange={event => onChange(targets.map((item, i) => (i === index ? { ...item, label: event.target.value } : item)))}
+                  disabled={disabled}
+                  aria-label={`${legend} ${index + 1} 显示名称`}
+                  placeholder="显示名称（如 FDE工作台）"
+                  className={cn(inputClass, "sm:w-44")}
+                />
+                <input
+                  type="text"
+                  value={target.id}
+                  onChange={event => onChange(targets.map((item, i) => (i === index ? { ...item, id: event.target.value.trim() } : item)))}
+                  disabled={disabled}
+                  aria-label={`${legend} ${index + 1} 平台 ID`}
+                  placeholder={idPlaceholder}
+                  className={cn(inputClass, "min-w-0 flex-1 font-mono text-[11.5px]")}
+                />
+                <button
+                  type="button"
+                  onClick={() => onChange(targets.filter((_, i) => i !== index))}
+                  disabled={disabled}
+                  aria-label={`移除${legend} ${index + 1}`}
+                  className={cn(textActionClass, "inline-flex shrink-0 items-center gap-1 text-red-600 hover:text-red-700")}
+                >
+                  <Trash2 className="size-3" aria-hidden />移除
+                </button>
+              </div>
+              {index === 0 && <p className="mt-1.5 text-[10px] text-zinc-400">默认来源</p>}
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-[11px] leading-4 text-zinc-500">{note}</p>
+    </div>
+  );
+}
+
+/** 平台目录项：勾选即挂载，名称与 ID 都来自 openJiuwen，不需要手抄。 */
+type PlatformTargetOption = { id: string; label: string; description?: string };
+
+function PlatformSourcePicker({
+  legend,
+  note,
+  targets,
+  options,
+  loading,
+  error,
+  disabled,
+  onChange,
+}: {
+  legend: string;
+  note: string;
+  targets: OpenJiuwenDataTarget[];
+  options: PlatformTargetOption[];
+  loading: boolean;
+  error: string;
+  disabled: boolean;
+  onChange: (targets: OpenJiuwenDataTarget[]) => void;
+}) {
+  const selectedIds = new Set(targets.map(target => target.id.trim()).filter(Boolean));
+  const merged: Array<PlatformTargetOption & { missing: boolean }> = options.map(option => ({ ...option, missing: false }));
+  for (const target of targets) {
+    if (!target.id.trim() || merged.some(option => option.id === target.id)) continue;
+    merged.push({ id: target.id, label: target.label || target.id, missing: true });
+  }
+
+  const toggle = (option: PlatformTargetOption, checked: boolean) => {
+    if (checked) {
+      if (targets.some(target => target.id === option.id)) return;
+      onChange([...targets, { id: option.id, label: option.label || option.id }]);
+    } else {
+      onChange(targets.filter(target => target.id !== option.id));
+    }
+  };
+
+  const applyNames = () => onChange(targets.map(target => {
+    const hit = options.find(option => option.id === target.id.trim());
+    return hit ? { id: hit.id, label: hit.label || hit.id } : target;
+  }));
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-medium text-zinc-700">{legend}</span>
+        <div className="flex items-center gap-2">
+          {options.length > 0 && (
+            <button type="button" onClick={applyNames} disabled={disabled} className={cn(textActionClass, "inline-flex items-center gap-1")}>
+              套用平台名称
+            </button>
+          )}
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="rounded-lg border border-red-100 bg-red-50/60 px-3 py-2 text-[11px] leading-4 text-red-700">
+          平台目录读取失败：{error}。下方保留已挂载来源，也可手动填写 ID。
+        </p>
+      )}
+      {!error && loading && merged.length === 0 ? (
+        <p role="status" className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          <Loader2 className="size-3.5 animate-spin" aria-hidden />从 openJiuwen 读取目录…
+        </p>
+      ) : !error && merged.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/60 px-3 py-3 text-[11px] leading-4 text-zinc-500">
+          平台目录没有返回任何{legend}。确认工作空间 ID 正确，或在下方手动填写。
+        </div>
+      ) : merged.length > 0 ? (
+        <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200">
+          {merged.map(option => {
+            const checked = selectedIds.has(option.id);
+            return (
+              <label key={option.id} className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-zinc-50/70">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={event => toggle(option, event.target.checked)}
+                  disabled={disabled || (!checked && targets.length >= 20)}
+                  className="mt-0.5 size-3.5 shrink-0 accent-red-600"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium text-zinc-800">{option.label || option.id}</span>
+                    {option.description && <span className="truncate text-[10px] text-zinc-400">{option.description}</span>}
+                    {option.missing && <span className="rounded-full border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] text-zinc-500">已挂载 · 目录未返回</span>}
+                  </span>
+                  <span className="mt-0.5 block truncate font-mono text-[10.5px] text-zinc-500" title={option.id}>{option.id}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      ) : null}
+      <p className="text-[11px] leading-4 text-zinc-500">{note}</p>
+    </div>
+  );
+}
+
 /**
- * AI 中台「设置」Tab 的主链路：
- * 第一张卡收口「状态 + 健康 + 接入参数」，参数默认摘要、低频才展开编辑；
- * 第二张卡收口「合同报价 AI 路由」：模块默认 + 失败兜底 + 业务入口绑定；
- * Agent / 工作流目录收进第一张卡，默认折叠、只读，绑定统一走路由表。
+ * AI 中台「设置」Tab 的连接配置卡：
+ * 收口「状态 + 健康 + 接入参数 + 数据连接」，参数默认摘要、低频才展开编辑；
+ * 智能体/工作流目录与业务入口绑定在「智能体与工作流」Tab，知识库浏览在「知识库与记忆库」Tab。
  * 契约（R9）：库配置优先、.env 兜底；secret 只存密文、页面永不回显；
  * 测试连接（token 必过、agent ping 允许失败）只验证不落库；停用即降级商汤。
  */
@@ -181,6 +308,13 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const utils = trpc.useUtils();
   const confirmDialog = useConfirm();
   const status = trpc.aiSettings.openjiuwenStatus.useQuery(undefined, { enabled: isAdmin, retry: false });
+  // 平台目录：名称与 ID 实时从 openJiuwen 读取；未启用时不请求。
+  const sourcesQuery = trpc.openjiuwenData.availableSources.useQuery(undefined, {
+    enabled: isAdmin && status.data?.state === "enabled",
+    retry: false,
+    staleTime: 60_000,
+    refetchOnMount: "always",
+  });
 
   const [authBase, setAuthBase] = useState("");
   const [realm, setRealm] = useState("");
@@ -190,32 +324,39 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
   const [workspaceId, setWorkspaceId] = useState("");
   const [agentShortCode, setAgentShortCode] = useState("");
   const [contractShortCode, setContractShortCode] = useState("");
+  const [knowledgeBases, setKnowledgeBases] = useState<OpenJiuwenDataTarget[]>([]);
+  const [memoryRepositories, setMemoryRepositories] = useState<OpenJiuwenDataTarget[]>([]);
+  const [memoryAgentShortCode, setMemoryAgentShortCode] = useState("");
+  const [memoryBridgeUrl, setMemoryBridgeUrl] = useState("");
+  const [memoryBridgeToken, setMemoryBridgeToken] = useState("");
   // null = 跟随状态：未配置时默认展开，已配置时默认收起；用户点「编辑 / 取消」后以用户选择为准。
   const [editingParams, setEditingParams] = useState<boolean | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
+  const [bundleMode, setBundleMode] = useState<"export" | "import" | null>(null);
+  const [bundlePassphrase, setBundlePassphrase] = useState("");
+  const [bundleText, setBundleText] = useState("");
 
-  // 两张卡各自显示自己的操作结果：参数保存的错误不跑到路由卡，绑定的结果也不藏在页面顶部。
+  // 设置卡只显示参数保存的结果；业务路由结果在「智能体与工作流」Tab。
   const [linkMessage, setLinkMessage] = useState("");
   const [linkTone, setLinkTone] = useState<"ok" | "error">("ok");
-  const [dirMessage, setDirMessage] = useState("");
-  const [dirTone, setDirTone] = useState<"ok" | "error">("ok");
-  const [routeMessage, setRouteMessage] = useState("");
-  const [routeTone, setRouteTone] = useState<"ok" | "error">("ok");
 
   const notifyLink = (tone: "ok" | "error", text: string) => { setLinkTone(tone); setLinkMessage(text); };
-  const notifyDir = (tone: "ok" | "error", text: string) => { setDirTone(tone); setDirMessage(text); };
-  const notifyRoute = (tone: "ok" | "error", text: string) => { setRouteTone(tone); setRouteMessage(text); };
   const onLinkError = (error: { message: string }) => notifyLink("error", readableError(error));
-  const onDirError = (error: { message: string }) => notifyDir("error", readableError(error));
-  const onRouteError = (error: { message: string }) => notifyRoute("error", readableError(error));
 
   const save = trpc.aiSettings.openjiuwenSave.useMutation({
     onError: onLinkError,
     onSuccess(data) {
       utils.aiSettings.openjiuwenStatus.setData(undefined, data);
+      utils.openjiuwenData.availableSources.invalidate();
+      void utils.aiSettings.agentRoutes.invalidate();
       setAgentShortCode(data.agentShortCode ?? "");
       setContractShortCode(data.contractShortCode ?? "");
+      setKnowledgeBases(targetsFromStatus(data.knowledgeBases, data.knowledgeId, "知识库 1"));
+      setMemoryRepositories(targetsFromStatus(data.memoryRepositories, data.memoryRepositoryId, "记忆库 1"));
+      setMemoryAgentShortCode(data.memoryAgentShortCode ?? "");
+      setMemoryBridgeUrl(data.memoryBridgeUrl ?? "");
+      setMemoryBridgeToken("");
       setClientSecret("");
       setEditingParams(false);
       notifyLink("ok", "已测试并保存，三个入口立即改用新配置。");
@@ -225,32 +366,57 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
     onError: onLinkError,
     onSuccess(data) {
       utils.aiSettings.openjiuwenStatus.setData(undefined, data);
+      void utils.aiSettings.agentRoutes.invalidate();
       notifyLink("ok", "已停用：中台调用全部降级商汤/规则，配置保留，可随时再启用。");
     },
   });
 
-  // Agent 中台目录：名称/状态/渠道短码以平台为准，本地只缓存。
-  const agentsQuery = trpc.aiSettings.openjiuwenAgents.useQuery(undefined, { enabled: isAdmin, retry: false });
-  const syncAgents = trpc.aiSettings.openjiuwenAgentsSync.useMutation({
-    onError: onDirError,
+  const exportBundle = trpc.aiSettings.openjiuwenExportBundle.useMutation({
+    onError: onLinkError,
     onSuccess(data) {
-      utils.aiSettings.openjiuwenAgents.setData(undefined, data);
-      if (data.ok) notifyDir("ok", `已同步 ${data.agents.length} 个 Agent、${data.workflows.length} 个工作流（名称与状态来自 Agent 中台）。`);
-      else notifyDir("error", data.error ?? "Agent 目录同步失败");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `fde-openjiuwen-bundle-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setBundleMode(null);
+      setBundlePassphrase("");
+      notifyLink("ok", "配置包已导出（含口令加密的 Secret/桥接 Token）；口令请与文件分开传递。");
     },
   });
 
-  // 业务入口 × 智能体/工作流：只存平台稳定 ID，名称由目录实时解析。
-  const routesQuery = trpc.aiSettings.agentRoutes.useQuery(undefined, { enabled: isAdmin, retry: false });
-  // 合同报价的失败兜底：默认大语言模型（来自商汤兜底链路配置）。
-  const modelSettings = trpc.aiSettings.get.useQuery(undefined, { enabled: isAdmin, retry: false });
-  const bindRoute = trpc.aiSettings.agentRouteBind.useMutation({
-    onError: onRouteError,
+  const importBundle = trpc.aiSettings.openjiuwenImportBundle.useMutation({
+    onError: onLinkError,
     onSuccess(data) {
-      utils.aiSettings.agentRoutes.setData(undefined, data);
-      notifyRoute("ok", "业务路由已更新，下一个请求立即生效。");
+      utils.aiSettings.openjiuwenStatus.setData(undefined, data);
+      utils.aiSettings.agentRoutes.invalidate();
+      utils.aiSettings.openjiuwenAgents.invalidate();
+      utils.openjiuwenData.availableSources.invalidate();
+      setAuthBase(data.authBase ?? "");
+      setRealm(data.realm ?? "");
+      setClientId(data.clientId ?? "");
+      setGateway(data.gateway ?? "");
+      setWorkspaceId(data.workspaceId ?? "");
+      setAgentShortCode(data.agentShortCode ?? "");
+      setContractShortCode(data.contractShortCode ?? "");
+      setKnowledgeBases(targetsFromStatus(data.knowledgeBases, data.knowledgeId, "知识库 1"));
+      setMemoryRepositories(targetsFromStatus(data.memoryRepositories, data.memoryRepositoryId, "记忆库 1"));
+      setMemoryAgentShortCode(data.memoryAgentShortCode ?? "");
+      setMemoryBridgeUrl(data.memoryBridgeUrl ?? "");
+      setMemoryBridgeToken("");
+      setClientSecret("");
+      setEditingParams(false);
+      setBundleMode(null);
+      setBundlePassphrase("");
+      setBundleText("");
+      notifyLink("ok", "配置包已导入并完成连通测试；路由绑定已一并恢复，如目标目录不同请重新同步目录。");
     },
   });
+
+  // 设置卡不再展示目录与绑定；这里只读路由数据用于「复制配置」导出。
+  const routesQuery = trpc.aiSettings.agentRoutes.useQuery(undefined, { enabled: isAdmin, retry: false });
 
   // 首次拿到状态时回填非密文字段；之后保留用户正在编辑的值。
   const hydrated = useRef(false);
@@ -265,30 +431,21 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
     setWorkspaceId(value.workspaceId ?? "");
     setAgentShortCode(value.agentShortCode ?? "");
     setContractShortCode(value.contractShortCode ?? "");
+    setKnowledgeBases(targetsFromStatus(value.knowledgeBases, value.knowledgeId, "知识库 1"));
+    setMemoryRepositories(targetsFromStatus(value.memoryRepositories, value.memoryRepositoryId, "记忆库 1"));
+    setMemoryAgentShortCode(value.memoryAgentShortCode ?? "");
+    setMemoryBridgeUrl(value.memoryBridgeUrl ?? "");
   }, [status.data]);
 
   if (!isAdmin) return null;
 
   const data: OpenJiuwenStatus | undefined = status.data;
   const busy = save.isPending || disable.isPending;
-  const state = data?.state ?? "unconfigured";
+  const state = status.isError ? "error" : data?.state ?? "unconfigured";
   const source = data?.source ?? "none";
   const effectiveVersion = data?.version ?? 0;
   const shownChecks = data?.checks ?? null;
   const paramsOpen = editingParams ?? (state === "unconfigured" && !!data);
-
-  const agentData = agentsQuery.data;
-  const agents = agentData?.agents ?? [];
-  const workflows = agentData?.workflows ?? [];
-  const channelAgents = agents.filter(agent => !!agent.shortCode);
-  const channelWorkflows = workflows.filter(workflow => !!workflow.shortCode);
-  const agentError = agentsQuery.error?.message ?? agentData?.error ?? "";
-  const agentsLoading = agentsQuery.isLoading || syncAgents.isPending;
-
-  // 合同报价模块默认：绑定在 contractQuoteDefault；无显式绑定时沿用平台默认。
-  const moduleDefault = routesQuery.data?.routes.find(route => route.moduleKey === "contractQuoteDefault")?.targets[0];
-  const moduleDefaultName = moduleDefault?.published ? moduleDefault.name : moduleDefault ? null : routesQuery.data?.defaultAgentName;
-  const defaultModelName = modelSettings.data?.state === "configured" ? modelSettings.data.model : null;
 
   const stateBadge: { tone: SettingsBadgeTone; text: string } =
     state === "enabled"
@@ -312,11 +469,22 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       notifyLink("error", "首次保存需要填写 Client Secret；保存后就不再需要重复填写。");
       return;
     }
+    const knowledge = cleanTargets(knowledgeBases);
+    if (knowledge.duplicate) { notifyLink("error", `知识库 ID 重复：${knowledge.duplicate}，请合并后再保存。`); return; }
+    const memory = cleanTargets(memoryRepositories);
+    if (memory.duplicate) { notifyLink("error", `记忆库 ID 重复：${memory.duplicate}，请合并后再保存。`); return; }
     setLinkMessage("");
     save.mutate({
       ...draft,
       clientSecret: clientSecret.trim() || undefined,
       contractShortCode: contractShortCode.trim() || "",
+      knowledgeId: knowledge.targets[0]?.id ?? "",
+      knowledgeBases: knowledge.targets,
+      memoryRepositoryId: memory.targets[0]?.id ?? "",
+      memoryRepositories: memory.targets,
+      memoryAgentShortCode: memoryAgentShortCode.trim(),
+      memoryBridgeUrl: memoryBridgeUrl.trim(),
+      memoryBridgeToken: memoryBridgeToken.trim() || undefined,
       expectedVersion: effectiveVersion,
     });
   };
@@ -339,15 +507,29 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       workspaceId: workspaceId.trim(),
       agentShortCode: agentShortCode.trim(),
       contractShortCode: contractShortCode.trim(),
+      knowledgeId: knowledgeBases[0]?.id.trim() ?? "",
+      knowledgeBases: knowledgeBases.map(target => ({ id: target.id.trim(), label: target.label.trim() || target.id.trim() })).filter(target => target.id),
+      memoryRepositoryId: memoryRepositories[0]?.id.trim() ?? "",
+      memoryRepositories: memoryRepositories.map(target => ({ id: target.id.trim(), label: target.label.trim() || target.id.trim() })).filter(target => target.id),
+      memoryAgentShortCode: memoryAgentShortCode.trim(),
+      memoryBridgeUrl: memoryBridgeUrl.trim(),
       routes: Object.fromEntries(routeEntries),
     };
   };
 
   const handleCopyConfig = async () => {
+    if (routesQuery.isLoading || routesQuery.isFetching) {
+      notifyLink("error", "正在读取或刷新路由绑定，请稍后再复制，避免导出缺少或过期的绑定。");
+      return;
+    }
+    if (routesQuery.error || !routesQuery.data) {
+      notifyLink("error", "路由绑定读取失败，此时复制会丢失绑定；请刷新页面后重试。");
+      return;
+    }
     const text = JSON.stringify(buildConfigExport(), null, 2);
     try {
       await navigator.clipboard.writeText(text);
-      notifyLink("ok", "配置已复制到剪贴板（不含 Client Secret）。");
+      notifyLink("ok", "配置已复制到剪贴板（接入参数与来源取当前表单，路由取已保存版本；不含 Secret）。");
     } catch {
       notifyLink("error", "浏览器未授予剪贴板权限，请手动复制。");
     }
@@ -372,13 +554,41 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       setWorkspaceId(base.workspaceId);
       if (pick("agentShortCode")) setAgentShortCode(pick("agentShortCode"));
       if (typeof raw.contractShortCode === "string") setContractShortCode(raw.contractShortCode);
+      /** 只有 JSON 明确带来源字段时才覆盖；旧配置缺字段时保留当前表单，避免误清空挂载。 */
+      const readTargets = (arrayKey: string, legacyKey: string, fallbackLabel: string): OpenJiuwenDataTarget[] | null => {
+        const list = raw[arrayKey];
+        if (Array.isArray(list)) {
+          const parsed = list.flatMap(item => {
+            if (!item || typeof item !== "object") return [];
+            const id = typeof (item as { id?: unknown }).id === "string" ? (item as { id: string }).id.trim() : "";
+            if (!id) return [];
+            const label = typeof (item as { label?: unknown }).label === "string" ? (item as { label: string }).label.trim() : "";
+            return [{ id, label: label || id }];
+          });
+          if (parsed.length) return parsed;
+          const legacy = pick(legacyKey);
+          return legacy ? [{ id: legacy, label: fallbackLabel }] : [];
+        }
+        if (typeof raw[legacyKey] === "string") {
+          const legacy = pick(legacyKey);
+          return legacy ? [{ id: legacy, label: fallbackLabel }] : [];
+        }
+        return null;
+      };
+      const importedKnowledge = readTargets("knowledgeBases", "knowledgeId", "知识库 1");
+      const importedMemory = readTargets("memoryRepositories", "memoryRepositoryId", "记忆库 1");
+      if (importedKnowledge) setKnowledgeBases(importedKnowledge);
+      if (importedMemory) setMemoryRepositories(importedMemory);
+      if (typeof raw.memoryAgentShortCode === "string") setMemoryAgentShortCode(raw.memoryAgentShortCode);
+      if (typeof raw.memoryBridgeUrl === "string") setMemoryBridgeUrl(raw.memoryBridgeUrl);
       const routeCount = raw.routes && typeof raw.routes === "object" ? Object.keys(raw.routes as object).length : 0;
+      const keptSources = !importedKnowledge || !importedMemory;
       setEditingParams(true);
       setImportOpen(false);
       setImportText("");
       notifyLink(
         "ok",
-        `已填入接入参数${routeCount ? `；路由绑定（${routeCount} 项）需在本环境同步目录后重新选择` : ""}。填写 Secret 后点「测试并保存」。`,
+        `已填入接入参数${routeCount ? `；路由绑定（${routeCount} 项）需在本环境同步目录后重新选择` : ""}${keptSources ? "；配置未包含的知识库/记忆库已保留当前值" : ""}。填写 Secret 后点「测试并保存」。`,
       );
     } catch (error) {
       notifyLink("error", `导入失败：${(error as Error).message}`);
@@ -406,6 +616,11 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
       setClientId(value.clientId ?? "");
       setGateway(value.gateway ?? "");
       setWorkspaceId(value.workspaceId ?? "");
+      setKnowledgeBases(targetsFromStatus(value.knowledgeBases, value.knowledgeId, "知识库 1"));
+      setMemoryRepositories(targetsFromStatus(value.memoryRepositories, value.memoryRepositoryId, "记忆库 1"));
+      setMemoryAgentShortCode(value.memoryAgentShortCode ?? "");
+      setMemoryBridgeUrl(value.memoryBridgeUrl ?? "");
+      setMemoryBridgeToken("");
       setClientSecret("");
     }
     setImportOpen(false);
@@ -457,6 +672,17 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
           </div>
         </header>
 
+        {status.isError && (
+          <div className="border-t border-zinc-100 px-5 py-2.5">
+            <p role="alert" className="text-xs leading-5 text-red-700">读取配置失败：{status.error.message}。可重新填写并测试保存，或刷新页面重试。</p>
+          </div>
+        )}
+        {status.isLoading && !data && (
+          <div className="border-t border-zinc-100 px-5 py-2.5">
+            <p role="status" className="flex items-center gap-1.5 text-xs text-zinc-500"><Loader2 className="size-3.5 animate-spin" aria-hidden />正在读取 openJiuwen 配置…</p>
+          </div>
+        )}
+
         <div className="border-t border-zinc-100 px-5 py-2.5">
           <LinkHealth checks={shownChecks} checkedAt={data?.checkedAt ?? null} />
         </div>
@@ -478,10 +704,26 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
         <div className="border-t border-zinc-100 px-5 py-4">
           <SettingsSectionHeading
             title="接入参数"
-            note={paramsOpen ? "修改后点右上「测试并保存」才生效；Secret 加密保存、不回显" : "保存在本系统数据库；修改会影响所有智能体入口"}
+            note={paramsOpen ? "修改后点右上「测试并保存」才生效；Secret 加密保存、不回显" : "保存在本系统数据库；复制配置取当前表单，配置包导出已保存版本"}
             action={(
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <button type="button" onClick={() => void handleCopyConfig()} disabled={busy} className={textActionClass}>复制配置</button>
+                <button
+                  type="button"
+                  onClick={() => { setBundleMode("export"); setBundlePassphrase(""); setBundleText(""); }}
+                  disabled={busy}
+                  className={textActionClass}
+                >
+                  导出配置包
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setBundleMode("import"); setBundlePassphrase(""); setBundleText(""); }}
+                  disabled={busy}
+                  className={textActionClass}
+                >
+                  导入配置包
+                </button>
+                <button type="button" onClick={() => void handleCopyConfig()} disabled={busy || routesQuery.isLoading || routesQuery.isFetching} className={textActionClass}>复制配置</button>
                 <button
                   type="button"
                   onClick={() => { setEditingParams(true); setImportOpen(value => !value); }}
@@ -549,6 +791,12 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                     className={inputClass} />
                   <p className="text-[11px] leading-4 text-zinc-500">加密存储；页面与接口不回显明文。首次保存必填，之后只有换新 Secret 才需要再填。</p>
                 </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <label htmlFor="oj-agent-shortcode" className="block text-sm font-medium text-zinc-700">默认智能体渠道短码</label>
+                  <input id="oj-agent-shortcode" type="text" value={agentShortCode} onChange={e => setAgentShortCode(e.target.value.trim())} disabled={busy}
+                    placeholder="例如 Xq2J3QLR" className={inputClass} />
+                  <p className="text-[11px] leading-4 text-zinc-500">可在「智能体与工作流」Tab 的平台目录查看；首次接入没有 env 值时必须填写。</p>
+                </div>
               </div>
               <details className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50/40 px-4 py-3">
                 <summary className="cursor-pointer select-none text-xs font-medium text-zinc-600">高级 · 网关与工作空间（通常保持已保存的值即可）</summary>
@@ -573,6 +821,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                 ["Realm", data?.realm ?? "—"],
                 ["Client ID", data?.clientId ?? "—"],
                 ["Client Secret", data?.hasSecret ? "已保存（不回显）" : "未保存"],
+                ["默认智能体渠道", data?.agentShortCode ?? "未配置"],
               ].map(([label, value]) => (
                 <div key={label} className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-3">
                   <dt className="text-[11px] text-zinc-500">{label}</dt>
@@ -585,222 +834,157 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
 
         <div className="border-t border-zinc-100 px-5 py-4">
           <SettingsSectionHeading
-            title="Agent 与工作流目录"
-            note={agentData?.syncedAt
-              ? `${agentData.stale ? "使用上次同步的目录" : "最近同步"} ${new Date(agentData.syncedAt).toLocaleString()}${agentData.workspaceId ? ` · 工作空间 ${agentData.workspaceId.slice(0, 8)}…` : ""}`
-              : "尚未同步；新增 Agent 或工作流发布网页渠道后点「同步」"}
+            title="数据连接"
+            note={`已挂载 ${knowledgeBases.filter(item => item.id.trim()).length} 个知识库 / ${memoryRepositories.filter(item => item.id.trim()).length} 个记忆库。名称与 ID 从 openJiuwen 自动读取，勾选即可；第一个为默认来源，保存后生效。`}
             action={(
-              <button type="button" onClick={() => syncAgents.mutate()} disabled={busy || agentsLoading} className={cn(buttonOutline, "h-8 px-3 text-xs")}>
-                {syncAgents.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />}
-                同步
+              <button
+                type="button"
+                onClick={() => void sourcesQuery.refetch()}
+                disabled={busy || sourcesQuery.isFetching}
+                className={cn(buttonOutline, "h-8 px-3 text-xs")}
+              >
+                {sourcesQuery.isFetching ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />}
+                刷新平台目录
               </button>
             )}
           />
-          {dirMessage && (
-            <p
-              role={dirTone === "ok" ? "status" : "alert"}
-              className={cn("mt-2 flex items-start gap-1.5 text-xs leading-5", dirTone === "ok" ? "text-zinc-600" : "text-red-700")}
-            >
-              {dirTone === "ok"
-                ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-zinc-500" aria-hidden />
-                : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-red-500" aria-hidden />}
-              {dirMessage}
-            </p>
-          )}
-          {agentError && (
-            <p role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50/60 px-3 py-2 text-xs leading-5 text-red-700">
-              {agentError}{agents.length > 0 ? "；下方为上次成功同步的目录。" : ""}
-            </p>
-          )}
-          {agentsLoading && agents.length === 0 && workflows.length === 0 ? (
-            <div role="status" className="mt-3 flex items-center gap-2 text-xs text-zinc-500">
-              <Loader2 className="size-4 animate-spin" aria-hidden />正在从 Agent 中台读取目录…
-            </div>
-          ) : agents.length === 0 && workflows.length === 0 ? (
-            <div className="mt-3 rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 px-4 py-4 text-xs leading-5 text-zinc-500">
-              当前工作空间还没有可用的 Agent 或工作流。先在 openJiuwen 创建并发布网页渠道，然后点「同步」。
-            </div>
-          ) : (
-            <details className="group mt-3 overflow-hidden rounded-xl border border-zinc-200">
-              <summary className="flex cursor-pointer select-none items-center justify-between gap-3 bg-zinc-50/60 px-4 py-2.5 text-xs leading-5 text-zinc-600 [&::-webkit-details-marker]:hidden">
-                <span>
-                  目录：{agents.length} 个智能体 · {workflows.length} 个工作流
-                  <span className="ml-1 text-zinc-400">（只读）</span>
-                </span>
-                <ChevronDown className="size-3.5 shrink-0 text-zinc-400 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden />
-              </summary>
-              <div className="border-t border-zinc-200">
-                {agents.length > 0 && (
-                  <div className="divide-y divide-zinc-100">
-                    {agents.map(agent => <AgentRow key={agent.agentId} agent={agent} />)}
-                  </div>
-                )}
-                {workflows.length > 0 && (
-                  <div className={cn("divide-y divide-zinc-100", agents.length > 0 && "border-t border-zinc-200")}>
-                    <p className="px-4 pb-1 pt-2 text-[11px] font-medium text-zinc-400">工作流</p>
-                    {workflows.map(workflow => <WorkflowRow key={workflow.workflowId} workflow={workflow} />)}
-                  </div>
-                )}
+          <div className="mt-3 space-y-4">
+            <PlatformSourcePicker
+              legend="知识库"
+              note="完整文档进知识库；勾选多个后，数据目录可按来源切换并独立分页。"
+              targets={knowledgeBases}
+              options={sourcesQuery.data?.knowledgeBases ?? []}
+              loading={sourcesQuery.isFetching}
+              error={sourcesQuery.data?.knowledgeError ?? sourcesQuery.error?.message ?? ""}
+              disabled={busy}
+              onChange={setKnowledgeBases}
+            />
+            <PlatformSourcePicker
+              legend="记忆库"
+              note="结构化结论进记忆库；每个记忆库需由对应沉淀智能体写入，只读桥接会按来源查询。"
+              targets={memoryRepositories}
+              options={sourcesQuery.data?.memoryRepositories ?? []}
+              loading={sourcesQuery.isFetching}
+              error={sourcesQuery.data?.memoryError ?? sourcesQuery.error?.message ?? ""}
+              disabled={busy}
+              onChange={setMemoryRepositories}
+            />
+            <details className="rounded-xl border border-zinc-200 bg-zinc-50/40 px-3 py-2.5">
+              <summary className="cursor-pointer select-none text-[11px] font-medium text-zinc-600">手动填写 ID / 修改显示名称（平台目录不可用时）</summary>
+              <div className="mt-3 space-y-4 pb-1">
+                <TargetListEditor
+                  legend="知识库"
+                  note="完整文档进知识库；可同时挂载多个，数据目录按来源切换并独立分页。"
+                  targets={knowledgeBases}
+                  onChange={setKnowledgeBases}
+                  disabled={busy}
+                  idPlaceholder="3efda69913ab4f618667ca6c7d5af352"
+                  addLabel="添加知识库"
+                />
+                <TargetListEditor
+                  legend="记忆库"
+                  note="结构化结论进记忆库；每个记忆库需由对应沉淀智能体写入，只读桥接会按来源查询。"
+                  targets={memoryRepositories}
+                  onChange={setMemoryRepositories}
+                  disabled={busy}
+                  idPlaceholder="61a38664-9621-4d63-b00d-c515066fce78"
+                  addLabel="添加记忆库"
+                />
               </div>
             </details>
-          )}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5 sm:col-span-2">
+                <label htmlFor="oj-memory-agent" className="block text-sm font-medium text-zinc-700">记忆沉淀智能体短码</label>
+                <input id="oj-memory-agent" type="text" value={memoryAgentShortCode} onChange={e => setMemoryAgentShortCode(e.target.value.trim())} disabled={busy}
+                  placeholder="填写绑定「FDE工作台」记忆库的专用智能体网页渠道短码" className={inputClass} />
+                <p className="text-[11px] leading-4 text-zinc-500">平台只允许通过绑定记忆库的智能体会话新增记忆；不要填 FDE报价专家，避免所有用户对话都被自动萃取。</p>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="oj-memory-bridge-url" className="block text-sm font-medium text-zinc-700">记忆只读桥接地址</label>
+                <input id="oj-memory-bridge-url" type="text" value={memoryBridgeUrl} onChange={e => setMemoryBridgeUrl(e.target.value.trim())} disabled={busy}
+                  placeholder="http://172.16.1.17:13110" className={inputClass} />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="oj-memory-bridge-token" className="block text-sm font-medium text-zinc-700">
+                  桥接 Token
+                  {data?.hasMemoryBridgeToken && <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">已保存，留空不改动</span>}
+                </label>
+                <input id="oj-memory-bridge-token" type="password" value={memoryBridgeToken} onChange={e => setMemoryBridgeToken(e.target.value)} disabled={busy} autoComplete="new-password"
+                  placeholder={data?.hasMemoryBridgeToken ? "填写新值即替换；留空沿用已保存的 Token" : "未配置可留空"}
+                  className={inputClass} />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3">
+              <p className="text-[11px] leading-4 text-zinc-500">勾选来源、修改短码或桥接地址后需要保存；切换 Tab 会丢弃未保存修改。</p>
+              <button type="button" onClick={handleSave} disabled={busy} className={cn(buttonPrimary, "h-8 px-3 text-xs")}>
+                {save.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
+                保存数据连接
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* 合同报价 AI 路由：模块默认 + 失败兜底 + 业务入口绑定，一张卡内完成 */}
-      <section aria-label="合同报价 AI 路由" className={cardClass}>
-        <header className="px-5 py-4">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
-              <GameIcon svg={presetIconSvg.templateAgent} size={18} />
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-zinc-900">合同报价 AI 路由</h2>
-              <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">按业务入口选择智能体或工作流；失败时改用默认大语言模型</p>
+      <Dialog open={bundleMode !== null} onOpenChange={open => { if (!open) { setBundleMode(null); setBundlePassphrase(""); setBundleText(""); } }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm">
+              <KeyRound className="size-4 text-red-600" aria-hidden />
+              {bundleMode === "export" ? "导出 openJiuwen 配置包" : "导入 openJiuwen 配置包"}
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-5">
+              {bundleMode === "export"
+                ? "包含认证、渠道、知识库/记忆库、桥接地址、路由，以及用口令加密的 Client Secret 与桥接 Token。口令不会保存，请与文件分开传递。"
+                : "选择源环境导出的 JSON，输入同一口令；导入前会真实测试 token，通过后一次性覆盖本环境全部参数、数据来源与路由。"}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <label htmlFor="bundle-passphrase" className="block text-xs font-medium text-zinc-700">
+                {bundleMode === "export" ? "加密口令（至少 8 位）" : "解密口令"}
+              </label>
+              <input id="bundle-passphrase" type="password" value={bundlePassphrase} onChange={event => setBundlePassphrase(event.target.value)}
+                autoComplete="new-password" placeholder="口令只用于本次加密/解密，不落库" className={inputClass} />
             </div>
+            {bundleMode === "import" && (
+              <div className="space-y-1.5">
+                <label htmlFor="bundle-file" className="block text-xs font-medium text-zinc-700">配置文件</label>
+                <input id="bundle-file" type="file" accept=".json,application/json"
+                  className="block w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-100 file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-zinc-700"
+                  onChange={async event => {
+                    const file = event.target.files?.[0];
+                    if (!file) { setBundleText(""); return; }
+                    try { setBundleText(await file.text()); } catch { notifyLink("error", "读取配置文件失败"); }
+                  }} />
+                {bundleText && <p className="text-[11px] text-zinc-500">已读取 {bundleText.length} 字节；点「导入」后校验并写入。</p>}
+              </div>
+            )}
           </div>
-        </header>
-
-        {routeMessage && (
-          <div className="border-t border-zinc-100 px-5 py-2.5">
-            <p
-              role={routeTone === "ok" ? "status" : "alert"}
-              className={cn("flex items-start gap-1.5 text-xs leading-5", routeTone === "ok" ? "text-zinc-600" : "text-red-700")}
-            >
-              {routeTone === "ok"
-                ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-zinc-500" aria-hidden />
-                : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-red-500" aria-hidden />}
-              {routeMessage}
-            </p>
-          </div>
-        )}
-
-        <div className="border-t border-zinc-100 px-5 py-4">
-          {routesQuery.error && (
-            <p role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50/60 px-3 py-2 text-xs leading-5 text-red-700">
-              {routesQuery.error.message}
-            </p>
-          )}
-          {state !== "enabled" && (
-            <p className="mb-3 text-[11px] leading-4 text-zinc-400">保存接入参数并启用后即可绑定；在此之前各入口沿用默认降级链。</p>
-          )}
-          {routesQuery.data ? (
-            <div className="overflow-hidden rounded-xl border border-zinc-200">
-              <div className="flex flex-col gap-2 bg-zinc-50/60 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-zinc-900">
-                    模块默认智能体
-                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-zinc-200">合同报价</span>
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">未单独绑定的入口沿用这里的智能体</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={moduleDefault?.id ?? ""}
-                    onChange={event => {
-                      const value = event.target.value;
-                      bindRoute.mutate({ moduleKey: "contractQuoteDefault", targets: value ? [{ kind: "agent", id: value }] : [], expectedVersion: routesQuery.data!.version });
-                    }}
-                    disabled={busy || bindRoute.isPending || !routesQuery.data.ok}
-                    aria-label="模块默认智能体"
-                    className="h-8 min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100 sm:w-auto sm:flex-none sm:min-w-[190px]"
-                  >
-                    <option value="">{routesQuery.data.defaultAgentName ? `沿用平台默认 · ${routesQuery.data.defaultAgentName}` : "沿用平台默认"}</option>
-                    {moduleDefault && !moduleDefault.published && <option value={moduleDefault.id} disabled>{moduleDefault.name ?? "目标不可用"}</option>}
-                    <optgroup label="智能体">
-                      {channelAgents.map(agent => (
-                        <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
-                      ))}
-                    </optgroup>
-                  </select>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-zinc-200 bg-white px-4 py-2 text-xs">
-                <span className="font-medium text-zinc-800">失败兜底</span>
-                <span className="text-zinc-600">
-                  {modelSettings.isLoading ? "正在读取默认模型…" : defaultModelName ? `默认大语言模型 · ${defaultModelName}` : "默认大语言模型未配置"}
-                </span>
-              </div>
-              <div className="divide-y divide-zinc-100 border-t border-zinc-200">
-                {routesQuery.data.routes.filter(route => route.moduleKey !== "contractQuoteDefault").map(route => {
-                  const first = route.targets[0];
-                  const current = first ? (first.kind === "workflow" ? `wf:${first.id}` : first.id) : "";
-                  const followedDefault = route.targets.length === 0;
-                  const missing = route.targets.some(target => target.missing);
-                  const unpublished = route.targets.some(target => !target.missing && !target.published);
-                  return (
-                    <div key={route.moduleKey} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
-                      <p className="min-w-0 truncate text-[13px] font-medium text-zinc-900">
-                        {route.label}
-                        <span className="ml-2 hidden text-[10px] font-normal text-zinc-400 sm:inline">{route.description}</span>
-                      </p>
-                      <div className="flex shrink-0 items-center gap-2">
-                        {followedDefault
-                          ? (route.moduleKey === "quoteEstimate" && !moduleDefault
-                            ? <span className="text-[11px] text-zinc-400">默认模型</span>
-                            : moduleDefaultName ? null : <span className="text-[11px] text-zinc-400">默认模型</span>)
-                          : missing
-                            ? <span className="text-[11px] font-medium text-red-600">目录缺失</span>
-                            : unpublished
-                              ? <span className="text-[11px] font-medium text-red-600">缺渠道</span>
-                              : (
-                                <span className="inline-flex items-center" title="已发布">
-                                  <span className="size-1.5 rounded-full bg-zinc-400" aria-hidden />
-                                  <span className="sr-only">已发布</span>
-                                </span>
-                              )}
-                        <select
-                          value={current}
-                          onChange={event => {
-                            if (!routesQuery.data) return;
-                            const value = event.target.value;
-                            bindRoute.mutate({
-                              moduleKey: route.moduleKey,
-                              targets: value
-                                ? [value.startsWith("wf:")
-                                  ? { kind: "workflow", id: value.slice(3) }
-                                  : { kind: "agent", id: value }]
-                                : [],
-                              expectedVersion: routesQuery.data.version,
-                            });
-                          }}
-                          disabled={busy || bindRoute.isPending || !routesQuery.data.ok}
-                          aria-label={`${route.label} 使用智能体`}
-                          className="h-8 min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100 sm:w-auto sm:flex-none sm:min-w-[190px]"
-                        >
-                          <option value="">
-                            {route.moduleKey === "quoteEstimate" && !moduleDefault
-                              ? "默认大语言模型"
-                              : moduleDefaultName ? `跟随模块默认 · ${moduleDefaultName}` : "跟随模块默认"}
-                          </option>
-                          {first && !first.published && <option value={current} disabled>{first.name ?? "目标不可用"}</option>}
-                          <optgroup label="智能体">
-                            {channelAgents.map(agent => (
-                              <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
-                            ))}
-                          </optgroup>
-                          {route.kinds.includes("workflow") && (
-                            <optgroup label="工作流">
-                              {channelWorkflows.map(workflow => (
-                                <option key={workflow.workflowId} value={`wf:${workflow.workflowId}`}>{workflow.name}</option>
-                              ))}
-                            </optgroup>
-                          )}
-                        </select>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <p className="mt-3 text-xs text-zinc-500">正在读取业务路由…</p>
-          )}
-          <p className="mt-2 text-[11px] leading-4 text-zinc-400">
-            中台超时、断开或结果无效时，改用默认大语言模型。主动停止会结束任务。
-          </p>
-        </div>
-      </section>
+          <DialogFooter>
+            <button type="button" onClick={() => { setBundleMode(null); setBundlePassphrase(""); setBundleText(""); }} className={buttonOutline}>取消</button>
+            {bundleMode === "export" ? (
+              <button type="button" disabled={bundlePassphrase.trim().length < 8 || exportBundle.isPending}
+                onClick={() => exportBundle.mutate({ passphrase: bundlePassphrase.trim() })}
+                className={buttonPrimary}>
+                {exportBundle.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Download className="size-3.5" aria-hidden />}导出文件
+              </button>
+            ) : (
+              <button type="button" disabled={bundlePassphrase.trim().length < 8 || !bundleText.trim() || importBundle.isPending}
+                onClick={() => {
+                  try {
+                    const bundle = JSON.parse(bundleText) as OpenJiuwenBundle;
+                    importBundle.mutate({ bundle, passphrase: bundlePassphrase.trim(), expectedVersion: effectiveVersion });
+                  } catch {
+                    notifyLink("error", "配置文件不是合法 JSON");
+                  }
+                }}
+                className={buttonPrimary}>
+                {importBundle.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Upload className="size-3.5" aria-hidden />}导入并保存
+              </button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

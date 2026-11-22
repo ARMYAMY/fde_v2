@@ -9,6 +9,8 @@ describe("openJiuwen config runtime migration", () => {
     migrateOpenJiuwenConfig(db);
     const columns = (db.pragma("table_info(openjiuwen_configs)") as Array<{ name: string }>).map(column => column.name);
     expect(columns).toContain("routes_json");
+    expect(columns).toContain("knowledge_targets_json");
+    expect(columns).toContain("memory_targets_json");
     expect(db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(MIGRATION_ID)).toBeTruthy();
     db.close();
   });
@@ -41,6 +43,8 @@ describe("openJiuwen config runtime migration", () => {
     migrateOpenJiuwenConfig(db);
     const columns = (db.pragma("table_info(openjiuwen_configs)") as Array<{ name: string }>).map(column => column.name);
     expect(columns).toContain("routes_json");
+    expect(columns).toContain("knowledge_targets_json");
+    expect(columns).toContain("memory_targets_json");
     db.close();
   });
 });

@@ -79,7 +79,7 @@ export function AiPlatformOverviewPanel() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="flex size-9 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
-                <Bot className="size-4.5" aria-hidden />
+                <Bot className="size-4" aria-hidden />
               </span>
               <div>
                 <h3 className="text-sm font-semibold text-zinc-900">openJiuwen 智能体平台 · 主链路</h3>
@@ -129,7 +129,7 @@ export function AiPlatformOverviewPanel() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="flex size-9 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
-                <Cloud className="size-4.5" aria-hidden />
+                <Cloud className="size-4" aria-hidden />
               </span>
               <div>
                 <h3 className="text-sm font-semibold text-zinc-900">商汤 API（SenseAudio）· 兜底链路</h3>

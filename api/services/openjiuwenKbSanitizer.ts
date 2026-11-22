@@ -64,7 +64,7 @@ const QUOTE_NO_RE = /\b(?:SZKT|QT)-[0-9A-Za-z-]+/g;
 const CONTRACT_NO_RE = /\bCT-[0-9A-Za-z-]+/g;
 
 /** 单号可关联客户，出域文本里统一隐去（内部 metadata 仍保留原值）。 */
-function maskBusinessNumbers(text: string): string {
+export function maskBusinessNumbers(text: string): string {
   return text.replace(QUOTE_NO_RE, "报价单号（隐去）").replace(CONTRACT_NO_RE, "合同号（隐去）");
 }
 
