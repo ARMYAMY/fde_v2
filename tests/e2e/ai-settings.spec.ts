@@ -75,7 +75,7 @@ test("admin configures the SenseTime fallback in AI 中台 settings, tests and s
     page.getByRole("heading", { name: "AI 中台", exact: true })
   ).toBeVisible();
   await expect(
-    page.getByText("商汤 API（知识包直连 · 中台兜底）", { exact: true })
+    page.getByText("商汤 API（SenseAudio）", { exact: true })
   ).toBeVisible();
   const input = page.getByLabel("API Key", { exact: true });
   await expect(input).toHaveValue("");
