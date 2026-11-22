@@ -15,9 +15,9 @@ describe("adviceNarrative 真实中台联调", () => {
       marginPct: 70.99, software: { revenueCents: 5_600_000, costCents: 1_580_000, floorPct: 35 },
       hardware: null, floorCents: 2_461_060, roomCents: 3_138_940,
     } as never, { operationTimeoutMs: 60_000 });
-    // eslint-disable-next-line no-console
+     
     console.info("source:", result.source, "| sentences:", JSON.stringify(result.sentences, null, 2));
-    // eslint-disable-next-line no-console
+     
     console.info("agentTools:", JSON.stringify(result.agentTools), "| latency:", result.agentLatencyMs);
     expect(["ai-agent", "ai", "rule"]).toContain(result.source);
     expect(result.sentences.length).toBeGreaterThan(0);

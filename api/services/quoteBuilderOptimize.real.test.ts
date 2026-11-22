@@ -32,9 +32,9 @@ describe("optimizeQuoteWithAi note 走中台 agent（接入点2）", () => {
       taxConfig: undefined,
     });
     const result = await optimizeQuoteWithAi(input, { operationTimeoutMs: 60_000 });
-    // eslint-disable-next-line no-console
+     
     console.info("plans:", result.plans.map(p => `${p.key} ${p.title} 总价=${p.grandTotal} 毛利率=${p.marginPct}%`));
-    // eslint-disable-next-line no-console
+     
     console.info("note:", result.note);
     expect(result.plans.length).toBeGreaterThanOrEqual(2);
     expect(result.note.length).toBeGreaterThan(20);

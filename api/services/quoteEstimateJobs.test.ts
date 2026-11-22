@@ -14,7 +14,7 @@ vi.mock("./quoteAiTaskHandlers", () => ({
 }));
 import { getSqliteClient } from "../queries/connection";
 import { estimateBuilderWithAi } from "./quoteBuilderEstimateService";
-import { AgentFallbackChoiceRequired, useDefaultModelOnly } from "./agentFallbackChoice";
+import { AgentFallbackChoiceRequired, isDefaultModelOnly } from "./agentFallbackChoice";
 import { cancelQuoteAiTask, cancelQuoteEstimate, decideQuoteAgentFallback, getQuoteAiTask, getQuoteEstimate, latestQuoteAiTask, startQuoteAiTask, startQuoteEstimate } from "./quoteEstimateJobs";
 const db = getSqliteClient();
 const input = { requirement: "券商知识库，3000份文档，部门权限，原文引用，企业微信和OA登录，200题评测，2台GPU部署，业务和运维各半天培训", priceBookId: 7 };
@@ -35,7 +35,7 @@ describe("durable quote estimate jobs", () => {
     estimate.mockRejectedValueOnce(new AgentFallbackChoiceRequired("test-agent-request"))
       .mockResolvedValueOnce(result as Awaited<ReturnType<typeof estimateBuilderWithAi>>)
       .mockImplementationOnce(async () => {
-        expect(useDefaultModelOnly()).toBe(true);
+        expect(isDefaultModelOnly()).toBe(true);
         return result as Awaited<ReturnType<typeof estimateBuilderWithAi>>;
       });
     startQuoteEstimate(1, "choose-fallback", input);

@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 
 const modelOnly = new AsyncLocalStorage<boolean>();
 export const withAgentFallbackMode = <T>(fallback: boolean, action: () => T): T => modelOnly.run(fallback, action);
-export const useDefaultModelOnly = () => modelOnly.getStore() === true;
+export const isDefaultModelOnly = () => modelOnly.getStore() === true;
 
 export class AgentFallbackChoiceRequired extends TRPCError {
   readonly agentRequestId: string | undefined;
