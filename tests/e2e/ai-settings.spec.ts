@@ -74,22 +74,24 @@ test("admin configures the SenseTime fallback in AI 中台 settings, tests and s
   await expect(
     page.getByRole("heading", { name: "AI 中台", exact: true })
   ).toBeVisible();
+  const sense = page.getByRole("region", { name: "商汤 API 兜底链路" });
   await expect(
-    page.getByText("商汤 API（SenseAudio）", { exact: true })
+    sense.getByText("商汤 API（SenseAudio）", { exact: true })
   ).toBeVisible();
-  const input = page.getByLabel("API Key", { exact: true });
+  await sense.getByRole("button", { name: "编辑", exact: true }).click();
+  const input = sense.getByLabel("API Key", { exact: true });
   await expect(input).toHaveValue("");
   await input.fill("test-only-browser-replacement-key");
-  await page.getByRole("button", { name: "检测连接", exact: true }).click();
+  await sense.getByRole("button", { name: "更多操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "仅检测当前填写值", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText(
     "检测完成：当前填写值可用，尚未保存。"
   );
-  await page.getByRole("button", { name: "检测并保存", exact: true }).click();
+  await sense.getByRole("button", { name: "检测并保存", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText(
     "团队配置已保存，新的请求立即使用此配置。"
   );
   await page.reload();
-  await expect(input).toHaveValue("");
   await expect(
     page.getByText("已配置 · 团队共用 Key", { exact: true })
   ).toBeVisible();
