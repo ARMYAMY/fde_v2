@@ -137,6 +137,8 @@ describe("real HTTP identity and token lifecycle",()=>{
     const admin=api(await login("admin"));let old=await login("member");
     await admin.userAdmin.setRole.mutate({id:user.id,role:"admin"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await admin.userAdmin.setRole.mutate({id:user.id,role:"user"});
+    await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
     old=await login("member");
     await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"reset-fixture-password"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
