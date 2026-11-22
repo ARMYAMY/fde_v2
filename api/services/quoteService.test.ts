@@ -423,12 +423,14 @@ describe("quote lifecycle persistence", () => {
     const created = await api.quote.create({ title: "报价", customerName: "客户", config: config({ manualDiscountPercent: 15 }) });
     await expect(
       api.quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "sent", note: "邮件发送" })
-    ).rejects.toThrow(/先提交待审批/);
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await api.quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "pending_approval", note: "邮件发送" });
     await expect(
       callerFor(owner).quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "sent" })
-    ).rejects.toThrow(/管理员/);
-    await callerFor(admin).quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "sent" });
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await callerFor(admin).quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "approved" });
+    expect((await api.quote.get({ quoteId: created.quote.id })).quote.status).toBe("approved");
+    await api.quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "sent" });
     const detail = await api.quote.get({ quoteId: created.quote.id });
     expect(detail.quote.status).toBe("sent");
   });
@@ -573,34 +575,57 @@ describe("quote read scope and approval grants", () => {
       .rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("lets a granted approver approve a pending quote and revoking removes the right", async () => {
+  it("assigns quotes at the exact amount threshold and separates review, return and send", async () => {
     const owner = createUser("user", "grant-owner");
     const approver = createUser("user", "grant-approver");
-    const created = await callerFor(owner).quote.create({
-      title: "折扣审批", customerName: "审批客户", config: config({ manualDiscountPercent: 15 }),
-    });
-    await callerFor(owner).quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "pending_approval" });
+    const admin = createUser("admin", "grant-admin");
+    const sales = callerFor(owner).quote;
+    const review = callerFor(approver).quote;
+    const settings = callerFor(admin).quote;
+    const created = await sales.create({ title: "金额审批", customerName: "审批客户", config: config() });
+    const target = { quoteId: created.quote.id, expectedRevisionNo: 0 };
+    const rule = { amountCents: created.quote.totalCents, approverId: approver.id, version: 0 };
+    await expect(sales.updateApprovalSettings(rule)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(settings.updateApprovalSettings(rule)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    db.insert(schema.userPermissions).values({ userId: approver.id, permission: "quote:approve", grantedBy: admin.id }).run();
+    await settings.updateApprovalSettings(rule);
+    await expect(settings.updateApprovalSettings(rule)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await sales.get({ quoteId: created.quote.id })).currentRevision?.approvalGate.reasons).toContain("amount");
+    await expect(sales.recordExport({ quoteId: created.quote.id })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(sales.changeStatus({ ...target, status: "sent" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
-    await expect(callerFor(approver).quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "sent" }))
-      .rejects.toThrow(/负责人|管理员|审批人/);
+    await sales.changeStatus({ ...target, status: "pending_approval" });
+    expect((await sales.get({ quoteId: created.quote.id })).approvalAssigneeName).toBe(approver.username);
+    await settings.updateApprovalSettings({ ...rule, amountCents: null, version: 1 });
+    await expect(sales.recordExport({ quoteId: created.quote.id })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await settings.updateApprovalSettings({ ...rule, version: 2 });
+    expect((await review.list({ myApproval: true })).items.map(row => row.id)).toEqual([created.quote.id]);
+    expect((await settings.list({ myApproval: true })).items).toHaveLength(0);
+    await expect(settings.changeStatus({ ...target, status: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(sales.changeStatus({ ...target, status: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(review.changeStatus({ ...target, status: "draft", returnApproval: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await review.changeStatus({ ...target, status: "draft", returnApproval: true, note: "补交付范围" });
+    expect((await review.list({ myApproval: true })).items).toHaveLength(0);
+    await sales.changeStatus({ ...target, status: "pending_approval" });
+    await review.changeStatus({ ...target, status: "approved", note: "已核对" });
+    expect((await sales.get({ quoteId: created.quote.id })).quote.status).toBe("approved");
+    await expect(review.changeStatus({ ...target, status: "sent" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await sales.changeStatus({ ...target, status: "sent" });
 
-    db.insert(schema.userPermissions).values({ userId: approver.id, permission: "quote:approve", grantedBy: owner.id }).run();
-    await callerFor(approver).quote.changeStatus({ quoteId: created.quote.id, expectedRevisionNo: 0, status: "sent" });
-    expect((await callerFor(owner).quote.get({ quoteId: created.quote.id })).quote.status).toBe("sent");
-
-    const second = await callerFor(owner).quote.create({
-      title: "撤销后审批", customerName: "审批客户", config: config({ manualDiscountPercent: 15 }),
-    });
-    await callerFor(owner).quote.changeStatus({ quoteId: second.quote.id, expectedRevisionNo: 0, status: "pending_approval" });
+    const second = await sales.create({ title: "撤销后审批", customerName: "审批客户", config: config() });
+    const secondTarget = { quoteId: second.quote.id, expectedRevisionNo: 0 };
+    await sales.changeStatus({ ...secondTarget, status: "pending_approval" });
     db.delete(schema.userPermissions).where(eq(schema.userPermissions.userId, approver.id)).run();
-    await expect(callerFor(approver).quote.changeStatus({ quoteId: second.quote.id, expectedRevisionNo: 0, status: "sent" }))
-      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(review.changeStatus({ ...secondTarget, status: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await settings.list({ myApproval: true })).items.map(row => row.id)).toEqual([second.quote.id]);
+    await settings.changeStatus({ ...secondTarget, status: "approved" });
   });
 });
 
 describe("quote list summary（首页统计条）", () => {
   it("按整库聚合计数与金额/毛利，且不受列表筛选影响", async () => {
     const owner = createUser("user", "summary-owner");
+    createUser("admin", "summary-approver");
     const api = callerFor(owner);
     const rules = defaultPriceBookRules();
     const projectConfig: QuoteConfig = {

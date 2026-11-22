@@ -23,8 +23,9 @@ import { resolveOpenJiuwenDataLink } from "./openjiuwenConfig";
 import { resolveCustomerGroupId } from "./customerLink";
 import { loadQuoteAccess, quoteReadScopeFor } from "./quoteAccess";
 import { projectScope } from "../repositories/accessScope";
-import { loadPermissionGrants } from "./permissionGrants";
-import { buildQuoteAbility, canApproveQuote, canReadQuote } from "./quoteAccessPolicy";
+import { ensurePermissionSchema } from "./permissionGrants";
+import { assignQuoteApproval, mayDecideQuoteApproval, quoteApprovalInboxFilter, readQuoteApprovalAssignment, readQuoteApprovalPolicy } from "./quoteApprovalWorkflow";
+import { buildQuoteAbility, canReadQuote } from "./quoteAccessPolicy";
 import {
   bindQuoteConfigToPriceBook,
   builderTaxConfigFromRules,
@@ -64,7 +65,7 @@ export type QuoteApprovalGate = {
   requiresApproval: boolean;
   costUnknown: boolean;
   belowMarginFloor: boolean;
-  reasons: Array<"discount" | "low_margin" | "below_redline" | "cost_unknown">;
+  reasons: Array<"amount" | "discount" | "low_margin" | "below_redline" | "cost_unknown">;
   approved: boolean;
   approvedBy: number | null;
   canExport: boolean;
@@ -316,7 +317,9 @@ function priceAgainstBook(input: QuoteConfig, book: PriceBookRow) {
 function approvalGate(
   breakdown: QuoteBreakdown,
   rules: PriceBookRules | undefined,
-  approvedBy: number | null = null
+  approvedBy: number | null = null,
+  amountCents = readQuoteApprovalPolicy().amountCents,
+  submittedForApproval = false
 ): QuoteApprovalGate {
   const config = QuoteConfigSchema.safeParse(breakdown.config);
   let costUnknown = false;
@@ -339,8 +342,9 @@ function approvalGate(
   if (belowRedline) reasons.push("below_redline");
   else if (belowMarginFloor) reasons.push("low_margin");
   if (discount) reasons.push("discount");
+  if (amountCents !== null && breakdown.totals.totalCents >= amountCents) reasons.push("amount");
   if (costUnknown) reasons.push("cost_unknown");
-  const requiresApproval = reasons.length > 0;
+  const requiresApproval = reasons.length > 0 || submittedForApproval;
   return {
     requiresApproval, costUnknown, belowMarginFloor, reasons,
     approved: approvedBy !== null, approvedBy,
@@ -348,17 +352,27 @@ function approvalGate(
   };
 }
 
-function revisionGate(revision: RevisionRow): QuoteApprovalGate {
+function amountThresholdFor(status: string | undefined, amountCents = readQuoteApprovalPolicy().amountCents) {
+  return status === "sent" || status === "accepted" || status === "rejected" || status === "expired"
+    ? null : amountCents;
+}
+
+function revisionGate(revision: RevisionRow, status?: string): QuoteApprovalGate {
   const book = getDb().select().from(quotePriceBooks).where(eq(quotePriceBooks.id, revision.priceBookId)).get();
   const parsed = PriceBookRulesSchema.safeParse(book?.rulesJson);
   const approval = getSqliteClient().prepare(
     "SELECT approved_by AS approvedBy FROM quote_revision_approvals WHERE quote_id = ? AND revision_no = ? AND revision_hash = ?"
   ).get(revision.quoteId, revision.revisionNo, revision.contentHash) as { approvedBy: number } | undefined;
-  return approvalGate(revision.breakdownJson, parsed.success ? parsed.data : undefined, approval?.approvedBy ?? null);
+  const quote = status === undefined
+    ? getDb().select({ status: quotes.status, revision: quotes.currentRevisionNo }).from(quotes).where(eq(quotes.id, revision.quoteId)).get()
+    : undefined;
+  const currentStatus = status ?? (quote?.revision === revision.revisionNo ? quote?.status : undefined);
+  return approvalGate(revision.breakdownJson, parsed.success ? parsed.data : undefined, approval?.approvedBy ?? null,
+    amountThresholdFor(currentStatus), currentStatus === "pending_approval");
 }
 
 /** One pair of reads per quote, rather than two queries per historical revision. */
-function detailRevisionGates(quoteId: number, revisions: RevisionRow[]) {
+function detailRevisionGates(quoteId: number, revisions: RevisionRow[], current: { status: string; currentRevisionNo: number }) {
   if (!revisions.length) return [];
   const books = getDb().select({ id: quotePriceBooks.id, rules: quotePriceBooks.rulesJson })
     .from(quotePriceBooks)
@@ -371,9 +385,12 @@ function detailRevisionGates(quoteId: number, revisions: RevisionRow[]) {
     "SELECT revision_no AS revisionNo, revision_hash AS hash, approved_by AS approvedBy FROM quote_revision_approvals WHERE quote_id = ?"
   ).all(quoteId) as Array<{ revisionNo: number; hash: string; approvedBy: number }>;
   const approved = new Map(approvals.map(row => [row.revisionNo, row]));
+  const amountCents = readQuoteApprovalPolicy().amountCents;
+  const currentAmountCents = amountThresholdFor(current.status, amountCents);
   return revisions.map(revision => {
     const approval = approved.get(revision.revisionNo);
-    return { ...revision, approvalGate: approvalGate(revision.breakdownJson, rules.get(revision.priceBookId), approval?.hash === revision.contentHash ? approval.approvedBy : null) };
+    const isCurrent = revision.revisionNo === current.currentRevisionNo;
+    return { ...revision, approvalGate: approvalGate(revision.breakdownJson, rules.get(revision.priceBookId), approval?.hash === revision.contentHash ? approval.approvedBy : null, isCurrent ? currentAmountCents : amountCents, isCurrent && current.status === "pending_approval") };
   });
 }
 
@@ -753,17 +770,21 @@ export async function reviseQuote(
 
 export async function changeQuoteStatus(
   actor: QuoteActor,
-  input: { quoteId: number; expectedRevisionNo: number; status: QuoteStatus; note?: string }
+  input: { quoteId: number; expectedRevisionNo: number; status: QuoteStatus; note?: string; returnApproval?: boolean }
 ) {
   ensureWriteSchema();
   const db = getDb();
-  const grants = await loadPermissionGrants(actor.id);
+  ensurePermissionSchema();
   const result = db.transaction(tx => {
     const quote = tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).get();
     if (!quote) throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在" });
-    // 审批步骤允许“指定审批人”对非本人负责的报价放行；其余状态流转仍要求负责人/管理员。
-    const approvalStep = quote.status === "pending_approval" && input.status === "sent";
-    if (!(approvalStep && canApproveQuote(actor, grants))) assertCanEdit(actor, quote);
+    const approvalStep = quote.status === "pending_approval" && (input.status === "approved" || (input.status === "draft" && input.returnApproval));
+    if (input.returnApproval && !approvalStep) throw new TRPCError({ code: "CONFLICT", message: "这份报价已不在待审批状态，请刷新" });
+    const assignment = quote.status === "pending_approval" ? readQuoteApprovalAssignment(quote.id, quote.currentRevisionNo) : null;
+    if (approvalStep) {
+      if (!mayDecideQuoteApproval(actor.id, quote.ownerUserId, assignment)) throw new TRPCError({ code: "FORBIDDEN", message: "当前报价须由指派的审批人处理" });
+      if (input.returnApproval && !input.note?.trim()) throw new TRPCError({ code: "BAD_REQUEST", message: "请填写退回原因" });
+    } else assertCanEdit(actor, quote);
     assertNotDeleted(quote);
     assertExpectedRevision(quote, input.expectedRevisionNo);
     const from = quote.status as QuoteStatus;
@@ -776,12 +797,12 @@ export async function changeQuoteStatus(
     const current = tx.select().from(quoteRevisions)
       .where(and(eq(quoteRevisions.quoteId, quote.id), eq(quoteRevisions.revisionNo, quote.currentRevisionNo))).get();
     if (!current) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "当前报价缺少修订版本，请刷新后重试" });
-    const gate = revisionGate(current);
-    const approved = input.status === "sent" && from === "pending_approval";
-    if (input.status === "sent") {
+    const gate = revisionGate(current, from);
+    const approved = input.status === "approved";
+    const assignee = input.status === "pending_approval" ? assignQuoteApproval(quote.id, current.revisionNo, quote.ownerUserId, actor.id) : null;
+    if (approved || input.status === "sent") {
       if (gate.costUnknown) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "内部成本未配置完整，无法确认毛利；请补全价目表成本后创建新修订" });
-      if (gate.requiresApproval && !approved) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该修订需先提交待审批，再由管理员或指定审批人批准发送" });
-      if (approved && !canApproveQuote(actor, grants)) throw new TRPCError({ code: "FORBIDDEN", message: "只有管理员或指定审批人可以批准待审批报价" });
+      if (!approved && (gate.requiresApproval || from === "approved") && !gate.approved) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该修订须先提交并获批，再记录发送" });
     }
     const update = tx.update(quotes)
       .set({ status: input.status, updatedAt: new Date() })
@@ -798,11 +819,12 @@ export async function changeQuoteStatus(
       quoteId: quote.id,
       revisionNo: quote.currentRevisionNo,
       eventType: "status_changed",
-      summary: `状态：${QUOTE_STATUS_LABELS[from]} → ${QUOTE_STATUS_LABELS[input.status]}${approved ? "（审批通过）" : ""}`,
+      summary: `状态：${QUOTE_STATUS_LABELS[from]} → ${QUOTE_STATUS_LABELS[input.status]}${input.returnApproval ? "（审批退回）" : ""}`,
       metadata: {
         from, to: input.status, note: input.note ?? null,
         requiresApproval: gate.requiresApproval, approvalReasons: gate.reasons,
-        approvedByAdmin: approved ? actor.id : null,
+        approvedByAdmin: approved ? actor.id : gate.approvedBy,
+        assignedTo: assignee?.id ?? assignment?.assigneeId ?? null,
         contentHash: current.contentHash, totalCents: current.totalCents,
       },
       actorUserId: actor.id,
@@ -812,7 +834,7 @@ export async function changeQuoteStatus(
       before: { status: from, revisionNo: current.revisionNo },
       after: { status: input.status, revisionNo: current.revisionNo, contentHash: current.contentHash, requiresApproval: gate.requiresApproval, approvalReasons: gate.reasons, approved },
     });
-    return { quoteId: quote.id, status: input.status, approvalGate: revisionGate(current) };
+    return { quoteId: quote.id, status: input.status, approvalGate: revisionGate(current, input.status) };
   }, { behavior: "immediate" });
   // 报价状态确认后异步沉淀到中台记忆库；失败不影响业务事务。
   const memoryLink = resolveOpenJiuwenDataLink();
@@ -1087,6 +1109,7 @@ export type QuoteListInput = {
   pageSize?: number;
   /** "deleted" 不是业务状态，而是回收站筛选：只返回已软删除的报价。 */
   status?: QuoteListStatusFilter;
+  myApproval?: boolean;
   search?: string;
   mode?: "product" | "project";
   sort?: "updated" | "amount";
@@ -1108,6 +1131,7 @@ export async function listQuotes(actor: QuoteActor, input: QuoteListInput) {
   ensureWriteSchema();
   const db = getDb();
   const scope = await quoteReadScopeFor(actor);
+  const approvalInbox = quoteApprovalInboxFilter(actor.id);
   const sort = input.sort ?? "updated";
   const { page: requestedPage, pageSize } = normalizePage(input);
   // 分页方式：LIMIT/OFFSET + 一次 COUNT 查询；排序值与 id 共同保证页内顺序稳定；updatedAt 需 coalesce 成数值列参与比较。
@@ -1121,6 +1145,7 @@ export async function listQuotes(actor: QuoteActor, input: QuoteListInput) {
   const deletedView = input.status === QUOTE_DELETED_FILTER;
   filters.push(deletedView ? isNotNull(quotes.deletedAt) : isNull(quotes.deletedAt));
   if (input.status && !deletedView) filters.push(eq(quotes.status, input.status));
+  if (input.myApproval) filters.push(approvalInbox);
   const revisionMode = sql<string | null>`(SELECT json_extract(input_json, '$.mode') FROM quote_revisions WHERE quote_id = ${quotes.id} AND revision_no = ${quotes.currentRevisionNo})`;
   if (input.mode) filters.push(input.mode === "product" ? sql`coalesce(${revisionMode}, 'product') = 'product'` : sql`${revisionMode} = 'project'`);
   if (input.search) {
@@ -1162,6 +1187,7 @@ export async function listQuotes(actor: QuoteActor, input: QuoteListInput) {
       totalCount: sql<number>`count(*)`,
       draftCount: sql<number>`coalesce(sum(case when ${quotes.status} = 'draft' then 1 else 0 end), 0)`,
       pendingApprovalCount: sql<number>`coalesce(sum(case when ${quotes.status} = 'pending_approval' then 1 else 0 end), 0)`,
+      myPendingApprovalCount: sql<number>`coalesce(sum(case when ${approvalInbox} then 1 else 0 end), 0)`,
       redlineCount: sql<number>`coalesce(sum(case when json_extract(${quoteRevisions.breakdownJson}, '$.flags.belowRedline') = 1 then 1 else 0 end), 0)`,
       totalAmountCents: sql<number>`coalesce(sum(${quotes.totalCents}), 0)`,
       averageMarginPercent: sql<number | null>`avg(coalesce(json_extract(${quoteRevisions.breakdownJson}, '$.projectSummary.marginPercent'), json_extract(${quoteRevisions.breakdownJson}, '$.totals.marginPercent')))`,
@@ -1173,6 +1199,7 @@ export async function listQuotes(actor: QuoteActor, input: QuoteListInput) {
     totalCount: summaryRow?.totalCount ?? 0,
     draftCount: summaryRow?.draftCount ?? 0,
     pendingApprovalCount: summaryRow?.pendingApprovalCount ?? 0,
+    myPendingApprovalCount: summaryRow?.myPendingApprovalCount ?? 0,
     redlineCount: summaryRow?.redlineCount ?? 0,
     totalAmountCents: summaryRow?.totalAmountCents ?? 0,
     averageMarginPercent: summaryRow?.averageMarginPercent ?? null,
@@ -1246,7 +1273,7 @@ export async function getQuoteDetail(quoteId: number, options: { currentOnly?: b
       .where(eq(quoteEvents.quoteId, quoteId))
       .orderBy(desc(quoteEvents.id)),
   ]);
-  const gatedRevisions = detailRevisionGates(quoteId, revisions);
+  const gatedRevisions = detailRevisionGates(quoteId, revisions, quote);
   const currentRevision = gatedRevisions.find(
     revision => revision.revisionNo === quote.currentRevisionNo
   ) ?? gatedRevisions[0] ?? null;

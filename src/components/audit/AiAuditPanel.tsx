@@ -42,6 +42,7 @@ const FALLBACK_LABEL: Record<string, string> = {
   config: "未配置",
   auth: "鉴权失败",
   network: "网络失败",
+  timeout: "智能体超时",
   protocol: "协议异常",
   agent: "智能体执行失败",
   unknown: "未知原因",
@@ -115,7 +116,15 @@ function resultCaption(row: CallRow): string {
     const kind = row.fallbackKind ?? "unknown";
     const http = row.errorBrief?.match(/HTTP\s+(\d+)/)?.[1];
     const outcome = row.errorBrief?.split("|").at(-1);
-    const result = outcome === "model_ready" ? "默认模型已完成" : outcome === "model_failed" ? "默认模型未完成" : outcome === "rules_ready" ? "已返回规则检查" : null;
+    const outcomeLabels: Record<string, string> = {
+      model_ready: "默认模型已完成",
+      model_failed: "默认模型未完成",
+      rules_ready: "已返回规则检查",
+      user_confirmed: "用户确认切换",
+      user_declined: "用户结束生成",
+      choice_expired: "未选择，已结束",
+    };
+    const result = (outcome ? outcomeLabels[outcome] : null) ?? (kind === "timeout" ? "等待用户选择" : null);
     return [FALLBACK_LABEL[kind] ?? kind, http && `HTTP ${http}`, result].filter(Boolean).join(" · ");
   }
   if (row.channel === "quoteEstimate" && row.errorBrief === "needs_clarification") return "待补报价信息";

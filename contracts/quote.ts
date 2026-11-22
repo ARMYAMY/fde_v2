@@ -1552,6 +1552,7 @@ export function defaultPriceBookName(): string {
 export const QuoteStatusSchema = z.enum([
   "draft",
   "pending_approval",
+  "approved",
   "sent",
   "accepted",
   "rejected",
@@ -1563,6 +1564,7 @@ export type QuoteStatus = z.infer<typeof QuoteStatusSchema>;
 export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
   draft: "草稿",
   pending_approval: "待审批",
+  approved: "已批准待发送",
   sent: "已发送",
   accepted: "已成交",
   rejected: "已拒绝",
@@ -1573,7 +1575,8 @@ export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
 /** 允许的状态流转；审批门槛在服务端额外校验。 */
 export const QUOTE_STATUS_TRANSITIONS: Record<QuoteStatus, QuoteStatus[]> = {
   draft: ["pending_approval", "sent", "archived"],
-  pending_approval: ["draft", "sent", "rejected"],
+  pending_approval: ["approved", "draft"],
+  approved: ["sent"],
   sent: ["accepted", "rejected", "expired"],
   accepted: ["archived"],
   rejected: ["draft", "archived"],

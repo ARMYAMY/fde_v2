@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { StartQuoteAiTaskSchema } from "@contracts/quoteAiTask";
 import { startQuoteAiTask, getQuoteAiTask, latestQuoteAiTask, cancelQuoteAiTask } from "../services/quoteEstimateJobs";
-import { startQuoteEstimate, getQuoteEstimate, cancelQuoteEstimate } from "../services/quoteEstimateJobs";
+import { startQuoteEstimate, getQuoteEstimate, cancelQuoteEstimate, decideQuoteAgentFallback } from "../services/quoteEstimateJobs";
 import { PriceBookRulesSchema, QuoteConfigSchema, QuoteListStatusFilterSchema, QuotePresentationSchema, QuotePricingError, QuoteStatusSchema } from "@contracts/quote";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { LLM_CONFIG } from "../lib/llm";
@@ -23,7 +23,7 @@ import { activatePriceBook, changeQuoteStatus, countDeletedQuotes, createQuote, 
 import { listQuotesByCustomerGroup } from "../services/customerLink";
 import { assertQuoteReadable } from "../services/quoteAccess";
 import { loadPermissionGrants } from "../services/permissionGrants";
-import { canApproveQuote } from "../services/quoteAccessPolicy";
+import { mayDecideQuoteApproval, quoteApprovalSettings, readQuoteApprovalAssignment, updateQuoteApprovalSettings } from "../services/quoteApprovalWorkflow";
 import { resolveContractQuoteInvocation } from "../services/openjiuwenRoutes";
 import { getCompanyProfile, writeCompanyProfilePatch } from "../services/companyProfile";
 import { reviewQuoteRules } from "../services/openjiuwenKbActions";
@@ -60,6 +60,8 @@ function pricing<T>(run: () => T): T {
 }
 
 export const quoteRouter = createRouter({
+  decideAgentFallback: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128), accept: z.boolean() }))
+    .mutation(({ input, ctx }) => decideQuoteAgentFallback(ctx.user.id, input.requestId, input.accept)),
   aiTasks: createRouter({
     start: protectedQuery.input(StartQuoteAiTaskSchema).mutation(({ input, ctx }) => startQuoteAiTask(ctx.user.id, input.requestId, input.kind, input.scope, input.input)),
     get: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).query(({ input, ctx }) => getQuoteAiTask(ctx.user.id, input.requestId)),
@@ -164,11 +166,14 @@ export const quoteRouter = createRouter({
   }),
   duplicate: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), title: z.string().trim().max(200).optional(), requestId: RequestId })).mutation(({ input, ctx }) => pricing(() => duplicateQuote(ctx.user, input))),
   revise: protectedQuery.input(QuoteReviseInput).mutation(({ input, ctx }) => pricing(() => reviseQuote(ctx.user, input))),
-  changeStatus: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), expectedRevisionNo: ExpectedRevision, status: QuoteStatusSchema, note: z.string().trim().max(500).optional() })).mutation(({ input, ctx }) => changeQuoteStatus(ctx.user, input)),
+  changeStatus: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), expectedRevisionNo: ExpectedRevision, status: QuoteStatusSchema, note: z.string().trim().max(500).optional(), returnApproval: z.literal(true).optional() })).mutation(({ input, ctx }) => changeQuoteStatus(ctx.user, input)),
+  approvalSettings: adminQuery.query(() => quoteApprovalSettings()),
+  updateApprovalSettings: adminQuery.input(z.object({ amountCents: z.number().int().positive().max(1_000_000_000_000).nullable(), approverId: z.number().int().positive().nullable(), version: z.number().int().nonnegative() }))
+    .mutation(({ input, ctx }) => updateQuoteApprovalSettings(input, ctx.user.id)),
   recordExport: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), revisionNo: z.number().int().min(0).optional(), note: z.string().trim().max(200).optional() })).mutation(({ input, ctx }) => recordQuoteExport(ctx.user, input)),
   list: protectedQuery.input(z.object({
     page: z.number().int().min(1).optional(), pageSize: z.number().int().min(1).max(50).default(20), status: QuoteListStatusFilterSchema.optional(),
-    search: z.string().trim().max(100).optional(), mode: z.enum(["product", "project"]).optional(), sort: z.enum(["updated", "amount"]).optional(),
+    search: z.string().trim().max(100).optional(), mode: z.enum(["product", "project"]).optional(), sort: z.enum(["updated", "amount"]).optional(), myApproval: z.boolean().optional(),
   })).query(({ input, ctx }) => listQuotes(ctx.user, input)),
   // 软删除（回收站）：仅草稿/测算中可删，服务端强校验；恢复把状态还原成删除前的值。
   delete: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), note: z.string().trim().max(200).optional() })).mutation(({ input, ctx }) => deleteQuote(ctx.user, input)),
@@ -179,11 +184,14 @@ export const quoteRouter = createRouter({
     // 先按读权限校验：不可读统一 404，避免通过详情/审查推断报价是否存在。
     await assertQuoteReadable(ctx.user, input.quoteId);
     const detail = await getQuoteDetail(input.quoteId);
-    const grants = await loadPermissionGrants(ctx.user.id);
+    await loadPermissionGrants(ctx.user.id);
+    const waiting = detail.quote.status === "pending_approval";
+    const assignment = waiting ? readQuoteApprovalAssignment(input.quoteId, detail.quote.currentRevisionNo) : null;
     return {
       ...detail,
       ruleFindings: reviewQuoteRules(buildQuoteReviewSnapshot(detail)),
-      abilities: { canApprove: canApproveQuote(ctx.user, grants) },
+      approvalAssigneeName: assignment?.name ?? null,
+      abilities: { canApprove: waiting && mayDecideQuoteApproval(ctx.user.id, detail.quote.ownerUserId, assignment) },
     };
   }),
   optimizeWithAi: protectedQuery.input(BuilderOptimizeInputSchema).mutation(({ input, ctx }) => optimizeQuoteWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 75_000, actor: { id: ctx.user.id, username: ctx.user.username } })),

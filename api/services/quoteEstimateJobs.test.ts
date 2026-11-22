@@ -14,7 +14,8 @@ vi.mock("./quoteAiTaskHandlers", () => ({
 }));
 import { getSqliteClient } from "../queries/connection";
 import { estimateBuilderWithAi } from "./quoteBuilderEstimateService";
-import { cancelQuoteAiTask, cancelQuoteEstimate, getQuoteAiTask, getQuoteEstimate, latestQuoteAiTask, startQuoteAiTask, startQuoteEstimate } from "./quoteEstimateJobs";
+import { AgentFallbackChoiceRequired, useDefaultModelOnly } from "./agentFallbackChoice";
+import { cancelQuoteAiTask, cancelQuoteEstimate, decideQuoteAgentFallback, getQuoteAiTask, getQuoteEstimate, latestQuoteAiTask, startQuoteAiTask, startQuoteEstimate } from "./quoteEstimateJobs";
 const db = getSqliteClient();
 const input = { requirement: "券商知识库，3000份文档，部门权限，原文引用，企业微信和OA登录，200题评测，2台GPU部署，业务和运维各半天培训", priceBookId: 7 };
 const result = {
@@ -30,6 +31,36 @@ beforeEach(() => {
 });
 afterAll(async () => { await new Promise(resolve => setTimeout(resolve, 10)); db.close(); });
 describe("durable quote estimate jobs", () => {
+  it("releases the lane on a model timeout and resumes the same request with explicit consent only", async () => {
+    estimate.mockRejectedValueOnce(new AgentFallbackChoiceRequired("test-agent-request"))
+      .mockResolvedValueOnce(result as Awaited<ReturnType<typeof estimateBuilderWithAi>>)
+      .mockImplementationOnce(async () => {
+        expect(useDefaultModelOnly()).toBe(true);
+        return result as Awaited<ReturnType<typeof estimateBuilderWithAi>>;
+      });
+    startQuoteEstimate(1, "choose-fallback", input);
+    startQuoteEstimate(2, "different-user", input);
+    await vi.waitFor(() => expect(getQuoteEstimate(2, "different-user").status).toBe("succeeded"));
+    expect(getQuoteEstimate(1, "choose-fallback")).toMatchObject({ status: "awaiting_fallback", fallbackUntil: expect.any(Number) });
+    expect(estimate).toHaveBeenCalledTimes(2);
+    expect(() => decideQuoteAgentFallback(2, "choose-fallback", true)).toThrow();
+    expect(decideQuoteAgentFallback(1, "choose-fallback", true)).toEqual({ changed: true });
+    expect(decideQuoteAgentFallback(1, "choose-fallback", true)).toEqual({ changed: false });
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "choose-fallback").status).toBe("succeeded"));
+    expect(estimate).toHaveBeenCalledTimes(3);
+  });
+
+  it("preserves input and skips the default model on decline or expiration", async () => {
+    estimate.mockRejectedValue(new AgentFallbackChoiceRequired());
+    for (const id of ["decline-fallback", "expire-fallback"]) startQuoteEstimate(1, id, input);
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "expire-fallback").status).toBe("awaiting_fallback"));
+    expect(decideQuoteAgentFallback(1, "decline-fallback", false)).toEqual({ changed: true });
+    expect(getQuoteEstimate(1, "decline-fallback").status).toBe("cancelled");
+    db.prepare("UPDATE quote_estimate_jobs SET fallback_until=0 WHERE request_id='expire-fallback'").run();
+    expect(decideQuoteAgentFallback(1, "expire-fallback", true)).toEqual({ changed: false });
+    expect(getQuoteEstimate(1, "expire-fallback").error).toContain("未选择切换");
+    expect(estimate).toHaveBeenCalledTimes(2);
+  });
   it("returns immediately, deduplicates and durably retains a result independent of the caller", async () => {
     let finish!: (value: typeof result) => void;
     estimate.mockImplementation(() => new Promise(resolve => { finish = resolve as typeof finish; }));
@@ -59,12 +90,11 @@ describe("durable quote estimate jobs", () => {
     expect(getQuoteEstimate(1, "request-2").status).toBe("cancelled");
     expect(getQuoteEstimate(1, "request-2").result).toBeNull();
   });
-  it("lets the estimate service own retries and preserves the failure without starting another operation", async () => {
+  it("retries a transient disconnect once, but retains validation failures without silently pricing", async () => {
     estimate.mockRejectedValueOnce(new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "通道中断" }));
     startQuoteEstimate(1, "retry", input);
-    await vi.waitFor(() => expect(getQuoteEstimate(1, "retry").status).toBe("failed"));
-    expect(getQuoteEstimate(1, "retry").attempt).toBe(1);
-    expect(estimate).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "retry").status).toBe("succeeded"));
+    expect(getQuoteEstimate(1, "retry").attempt).toBe(2);
     estimate.mockRejectedValue(new TRPCError({ code: "BAD_GATEWAY", message: "原文证据未通过校验" }));
     startQuoteEstimate(1, "invalid", input);
     await vi.waitFor(() => expect(getQuoteEstimate(1, "invalid").status).toBe("failed"));

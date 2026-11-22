@@ -54,6 +54,8 @@ vi.mock("../src/providers/trpc", () => ({
         get: { useQuery: () => ({ data: { fullName: "北京神州鲲泰信息技术有限公司 · FDE 技术交付中心", website: "", defaultOwnerPhone: "", defaultOwnerEmail: "" }, isLoading: false, error: null }) },
       },
       get: { useQuery: () => ({ data: undefined, isLoading: false, error: null }) },
+      approvalSettings: { useQuery: () => ({ data: { amountCents: null, approverId: null, version: 0, approvers: [] } }) },
+      updateApprovalSettings: { useMutation: () => ({ isPending: false, reset: vi.fn(), mutate: vi.fn() }) },
     },
   },
 }));

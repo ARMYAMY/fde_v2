@@ -1,3 +1,4 @@
+import { requireAgentFallbackChoice, AgentFallbackChoiceRequired } from "./agentFallbackChoice";
 /** Deterministic quote plans and intent-checked Copilot proposals. */
 import { z } from "zod";
 import { chatJson, type LlmOperationOptions } from "../lib/llm";
@@ -99,6 +100,7 @@ async function optimizeNoteFromOpenJiuwen(
       originLabel: "报价工作台 · AI 保毛利方案",
       ...quoteReference(parsed.quoteId),
     });
+    requireAgentFallbackChoice(error);
     console.warn(JSON.stringify({
       event: "oj_agent_fallback",
       channel: "optimize_note",
@@ -121,7 +123,7 @@ export async function optimizeQuoteWithAi(input: BuilderOptimizeInput, opts: Llm
     const agentNote = await optimizeNoteFromOpenJiuwen(parsed, plans, opts.signal, remaining() * 0.7, opts.actor);
     if (agentNote) note = agentNote;
   } catch (error) {
-    if (opts.signal?.aborted) throw error;
+    if (opts.signal?.aborted || error instanceof AgentFallbackChoiceRequired) throw error;
   }
   if (!note) try {
     reportAiText("", true);
@@ -589,6 +591,7 @@ export async function parseCopilotInstruction(input: CopilotParseInput, opts: Ll
       queryBrief: parsed.instruction,
       ...quoteReference(parsed.quoteId),
     });
+    requireAgentFallbackChoice(error);
     console.warn(JSON.stringify({
       event: "oj_agent_fallback",
       channel: "copilot_edit",

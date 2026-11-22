@@ -13,12 +13,13 @@ vi.mock("../src/providers/trpc", async () => {
 });
 import { useQuoteAiTask } from "../src/hooks/useQuoteAiTask";
 import { EstimatorPanel } from "../src/components/quote/EstimatorPanel";
+import { ConfirmProvider } from "../src/components/common/AppConfirm";
 let root: Root, host: HTMLDivElement;
 function Probe({ kind, current = "same" }: { kind: QuoteAiTaskKind; current?: string }) {
   const task = useQuoteAiTask(kind, { accept: input => (input as unknown as { text: string }).text === current, onSuccess: api.applied, onPartial: api.partial });
   return <div><button onClick={() => task.mutate({ text: current } as never)}>run</button><button onClick={() => void task.cancel()}>cancel</button><p>{task.status}</p><pre>{JSON.stringify(task.data)}</pre><pre>{JSON.stringify(task.partial)}</pre><p>{task.progressText}</p></div>;
 }
-async function render(node: ReactNode) { await act(async () => root.render(node)); }
+async function render(node: ReactNode) { await act(async () => root.render(<ConfirmProvider>{node}</ConfirmProvider>)); }
 async function click(label: string) { await act(async () => { Array.from(host.querySelectorAll("button")).find(button => button.textContent === label)!.click(); }); }
 async function settle(check: () => void) { await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); check(); }, { timeout: 4000 }); }
 async function remount(node: ReactNode) { await act(async () => root.unmount()); root = createRoot(host); await render(node); }

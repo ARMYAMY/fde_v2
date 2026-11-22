@@ -1,3 +1,4 @@
+import { requireAgentFallbackChoice } from "./agentFallbackChoice";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
@@ -562,6 +563,7 @@ async function reviewWithAgent(doc: QuoteContractDocument, signal?: AbortSignal,
       shortCode,
       ...agentContext(doc, actor),
     });
+    requireAgentFallbackChoice(error);
     console.warn(JSON.stringify({
       event: "oj_agent_fallback",
       channel: "contract_review",

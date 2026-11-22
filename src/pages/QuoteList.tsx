@@ -8,6 +8,7 @@ import type { BuilderRole } from "@contracts/builder";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../api/router";
 import { trpc } from "@/providers/trpc";
+import { QuoteApprovalSettings } from "@/components/quote/QuoteApprovalSettings";
 import { useAuth } from "@/hooks/useAuth";
 import { useNotify } from "@/components/common/AppNotifications";
 import { useConfirm } from "@/components/common/AppConfirm";
@@ -32,7 +33,7 @@ type QuoteRow = RouterOutputs["quote"]["list"]["items"][number];
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_PAGE_SIZE = 20;
-const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort"] as const;
+const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort", "approval"] as const;
 
 /** 模板卡左侧图标：与模板语义一一对应，取自 game-icons 预设，不用 emoji。 */
 const TEMPLATE_ICONS: Record<QuoteTemplate["id"], string> = {
@@ -82,6 +83,7 @@ export default function QuoteList() {
   const urlSearch = searchParams.get("search") ?? "";
   // "deleted" 是回收站筛选（不是业务状态）：列表默认口径永远不含已删除报价。
   const urlStatus = (searchParams.get("status") ?? "all") as QuoteStatus | "deleted" | "all";
+  const myApproval = searchParams.get("approval") === "mine";
   const urlSort = (searchParams.get("sort") ?? "updated") as "updated" | "amount";
   const urlPageSize = Number.parseInt(searchParams.get("pageSize") ?? "", 10);
   const pageSize = (PAGE_SIZE_OPTIONS as readonly number[]).includes(urlPageSize) ? urlPageSize : DEFAULT_PAGE_SIZE;
@@ -135,6 +137,7 @@ export default function QuoteList() {
       page: requestedPage,
       pageSize,
       status: urlStatus === "all" ? undefined : urlStatus,
+      myApproval: myApproval || undefined,
       sort: urlSort,
       search: appliedSearch || undefined,
     },
@@ -222,6 +225,7 @@ export default function QuoteList() {
       const next = new URLSearchParams(previous);
       if (value === "all") next.delete("status");
       else next.set("status", value);
+      next.delete("approval");
       next.delete("page");
       return next;
     });
@@ -306,6 +310,21 @@ export default function QuoteList() {
               </button>
             </>}
           />
+        </div>
+        <div className="mb-4 flex flex-wrap items-start gap-2">
+          <Button variant={myApproval ? "default" : "outline"} size="sm" aria-pressed={myApproval} onClick={() => setSearchParams(previous => {
+            const next = new URLSearchParams(previous);
+            if (myApproval) next.delete("approval");
+            else {
+              next.set("approval", "mine");
+              next.delete("status");
+            }
+            next.delete("page");
+            return next;
+          })}>
+            我的待审 <span className="tabular-nums">{summary?.myPendingApprovalCount ?? 0}</span>
+          </Button>
+          {isAdmin && <QuoteApprovalSettings />}
         </div>
 
         {!guideDismissed && (list.data?.items.length ?? 0) > 0 && (
