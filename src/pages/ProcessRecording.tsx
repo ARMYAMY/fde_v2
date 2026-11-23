@@ -82,6 +82,22 @@ function clearSavedState() {
   localStorage.removeItem(STORAGE_KEY);
 }
 
+/** 与后端 visitAt 校验一致的 5 分钟时钟容差；datetime-local 的 max 取本地时间。 */
+const VISIT_AT_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+
+function toDateTimeLocalValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * 拜访时间上限只在读取时计算（现在 + 5 分钟时钟容差）。
+ * 收成模块函数，避免组件作用域内的 Date.now() 被 react-hooks/purity 判成渲染期不纯调用。
+ */
+function visitAtMaxValue(): string {
+  return toDateTimeLocalValue(new Date(Date.now() + VISIT_AT_FUTURE_TOLERANCE_MS));
+}
+
 const initialState: ProcessState = {
   step: 'upload',
   mode: 'audio',
@@ -655,6 +671,7 @@ export default function ProcessRecording() {
                   <Input
                     type="datetime-local"
                     value={state.visitAt}
+                    max={visitAtMaxValue()}
                     onChange={e => update({ visitAt: e.target.value })}
                   />
                 </div>

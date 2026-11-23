@@ -1,7 +1,11 @@
 import { TRPCError } from "@trpc/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { AnySQLiteTable, SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { customerGroups, customers } from "@db/schema";
+import {
+  customerGroups,
+  customers,
+  groupRoleAssignments,
+} from "@db/schema";
 import { getDb } from "../queries/connection";
 
 /**
@@ -10,8 +14,9 @@ import { getDb } from "../queries/connection";
  * 归属定义（当前代码里唯一可用的创建人字段）：
  * - 一次拜访记录（customers 行）归 `customers.user_id`；为空的存量/内置数据视为团队公共资产，
  *   只有管理员可写。
- * - 客户组（稳定客户身份）没有 owner 字段，因此采用最保守解释：以组内“最新一次拜访”的
- *   创建人为组级写权限持有人；管理员不受限。
+ * - 客户组（稳定客户身份）没有 owner 字段，因此组级写权限取以下三类的并集：
+ *   管理员、管理员显式指派到该组的负责人（`group_role_assignments`）、组内“最新一次
+ *   拜访”的创建人。
  * - 管理员始终拥有全量读写权限。
  *
  * 读取不在此处限制：团队成员对所有客户保持现有只读可见能力。
@@ -93,13 +98,73 @@ export async function latestVisitForGroup(groupId: number) {
   return rows[0] ?? null;
 }
 
+/** 允许的未来时钟误差：避免浏览器/服务器时钟偏差把“现在”误判成未来。 */
+export const VISIT_AT_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+
+/**
+ * 未来 visitAt 会改写 `latestVisitForGroup` 的排序，让提交人长期占据客户组写权限。
+ * 因此服务端只接受“现在”之前（含 5 分钟时钟容差）的拜访时间；历史补录不受限。
+ * 入参为 unix 秒，比较基于绝对时间，与提交端时区无关。
+ */
+export function isVisitAtInFuture(
+  visitAtSeconds: number,
+  nowMs = Date.now()
+): boolean {
+  return visitAtSeconds * 1000 > nowMs + VISIT_AT_FUTURE_TOLERANCE_MS;
+}
+
+export function assertVisitAtNotFuture(
+  visitAtSeconds: number | undefined,
+  nowMs = Date.now()
+): void {
+  if (visitAtSeconds === undefined) return;
+  if (isVisitAtInFuture(visitAtSeconds, nowMs)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "拜访时间不能晚于当前时间（最多允许 5 分钟时钟误差）",
+    });
+  }
+}
+
+/**
+ * `group_role_assignments` 中属于“负责人”的角色集合（管理员通过 setGroupRole 配置）。
+ * 与 `api/routers/actionItems.ts` 的 GroupRoleSchema 及前端“客户角色负责人”标签一致。
+ * 未来若新增只读/观察类组角色，不得加入此列表，避免误放大写权限。
+ */
+export const CUSTOMER_GROUP_WRITABLE_ROLES: string[] = [
+  "sales",
+  "technical",
+  "project_manager",
+];
+
+async function hasExplicitGroupRole(
+  actorId: number,
+  groupId: number
+): Promise<boolean> {
+  const rows = await getDb()
+    .select({ id: groupRoleAssignments.id })
+    .from(groupRoleAssignments)
+    .where(
+      and(
+        eq(groupRoleAssignments.customerGroupId, groupId),
+        eq(groupRoleAssignments.userId, actorId),
+        inArray(groupRoleAssignments.role, CUSTOMER_GROUP_WRITABLE_ROLES)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 export async function canWriteCustomerGroup(
   actor: CustomerActor,
   groupId: number
 ): Promise<boolean> {
   if (actor.role === "admin") return true;
-  const latest = await latestVisitForGroup(groupId);
-  return latest !== null && latest.userId === actor.id;
+  const [hasRole, latest] = await Promise.all([
+    hasExplicitGroupRole(actor.id, groupId),
+    latestVisitForGroup(groupId),
+  ]);
+  return hasRole || (latest !== null && latest.userId === actor.id);
 }
 
 /** 客户组级写操作（改名/阶段/业务状态/转项目）统一守卫。 */

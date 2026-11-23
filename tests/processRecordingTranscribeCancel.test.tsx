@@ -127,3 +127,24 @@ describe("知识包生成页的转写取消", () => {
     expect(container.textContent).toContain("开始语音转写");
   });
 });
+
+describe("知识包生成页的拜访时间上限", () => {
+  it("用本地时间给 datetime-local 设置 max=现在+5 分钟，避免误填未来日期", async () => {
+    await act(async () => root.render(createElement(ProcessRecording)));
+
+    const input = container.querySelector<HTMLInputElement>(
+      'input[type="datetime-local"]'
+    );
+    expect(input).not.toBeNull();
+    const max = input!.getAttribute("max");
+    expect(max).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+
+    // datetime-local 的 max 必须是本地墙上时间（不是 UTC ISO 串），
+    // 解析后应落在“现在 + 5 分钟时钟容差”附近。
+    const parsedMax = new Date(max!).getTime();
+    const deltaMs = parsedMax - Date.now();
+    expect(Number.isNaN(parsedMax)).toBe(false);
+    expect(deltaMs).toBeGreaterThan(3 * 60_000);
+    expect(deltaMs).toBeLessThanOrEqual(5 * 60_000 + 60_000);
+  });
+});
