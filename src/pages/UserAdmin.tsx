@@ -85,14 +85,14 @@ const PERMISSION_CATALOG = [
 type PermissionKeyValue = (typeof PERMISSION_CATALOG)[number]["key"];
 
 /**
- * Keycloak 侧建号引导：本系统没有 Keycloak Admin API 用户管理能力，
- * 入口只登记成员映射，不代建外部账号。文案保持可直接复制给对接方/运维执行。
+ * Keycloak 侧建号引导：本系统没有 Keycloak Admin API、未接入 OIDC/SSO，
+ * 入口只登记用户名映射，不代建外部账号；登录密码与停用均在本系统单独维护。
+ * 文案保持可直接复制给对接方/运维执行。
  */
 const KEYCLOAK_GUIDE_STEPS = [
   "打开 Keycloak 管理控制台，进入本环境使用的 Realm（与「AI 中台 → 设置」中的 Keycloak 地址/Realm 一致）。",
-  "Users → Add user：Username 填写成员登录名（外部对接账号同样按此创建，例如 fde-integration）。",
-  "Credentials → Set password：设置初始密码，或让对方通过 Keycloak 登录页自助设置。",
-  "回到本页「添加成员」：用户名必须与 Keycloak Username 完全一致，再选择角色与业务授权。",
+  "Users → Add user：Username 填写成员登录名（外部对接账号同样按此创建，例如 fde-integration）。当前只登记用户名映射，Keycloak 密码不参与本系统登录。",
+  "回到本页「添加成员」：用户名必须与 Keycloak Username 完全一致，再选择角色与业务授权，并单独设置本系统的本地登录密码（留空则暂时无法登录）。",
 ] as const;
 
 const KEYCLOAK_GUIDE_TEXT = KEYCLOAK_GUIDE_STEPS.map((step, index) => `${index + 1}. ${step}`).join("\n");
@@ -145,7 +145,7 @@ function UserSourceBadge({ source, githubId }: { source?: string | null; githubI
   }
   if (source === "keycloak") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200/70 bg-emerald-50/60 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700" title="管理员按 Keycloak 用户名建立的成员映射；账号主数据仍以 Keycloak 为准">
+      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200/70 bg-emerald-50/60 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700" title="管理员按 Keycloak 用户名建立的成员映射；当前未接入 SSO，登录与停用均需在本系统单独处理">
         <Link2 className="size-2.5 text-emerald-600" aria-hidden />
         Keycloak 映射
       </span>
@@ -455,7 +455,7 @@ export default function UserAdmin() {
         "成员已添加",
         data.hasLocalPassword
           ? `「${data.displayName || data.username}」已作为${roleLabel}登记，首次登录需修改临时密码。`
-          : `「${data.displayName || data.username}」已作为${roleLabel}完成 Keycloak 映射；设置本地密码后才能用密码登录。`,
+          : `「${data.displayName || data.username}」已作为${roleLabel}登记 Keycloak 用户名映射；本地未设密码，暂不能登录，可用「重置密码」开通本地密码。`,
       );
     },
     onError: (e: { message: string }) => setAddError(e.message),
@@ -626,7 +626,7 @@ export default function UserAdmin() {
         <QuotePageHeader
           eyebrow="FDE · TEAM ACCESS"
           title="用户管理"
-          description="管理成员映射、注册审批、角色与业务授权。账号认证由 Keycloak 统一管理：请在 Keycloak 创建用户后，在本页按用户名添加成员；本系统不代建外部账号。"
+          description="管理成员映射、注册审批、角色与业务授权。Keycloak 当前仅用于用户名映射与未来身份源（未接入 SSO），登录仍使用本地密码或 GitHub OAuth。"
           actions={(
             <>
               {isAdmin && (
@@ -651,6 +651,11 @@ export default function UserAdmin() {
             </>
           )}
         />
+
+        <section aria-label="账号停用提醒" className="flex items-start gap-2.5 rounded-xl border border-amber-200/70 bg-amber-50/70 px-4 py-3 text-[11px] leading-5 text-amber-900">
+          <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-amber-600" aria-hidden />
+          <p><span className="font-semibold">停用/离职提醒：</span>在 Keycloak 停用账号或改密不会自动撤销本系统的登录；请在本页「禁用」或「重置密码」单独处理。Keycloak 当前仅用于用户名映射，未接入 SSO。</p>
+        </section>
 
         <section aria-label="账号总览" className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <StatCard label="账号总数" value={loading ? null : all.length} note="含待审批与已禁用" />
@@ -746,7 +751,7 @@ export default function UserAdmin() {
               <div className="flex flex-col items-center py-14 text-center">
                 <span className="flex size-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-400"><Users className="size-5" aria-hidden /></span>
                 <p className="mt-3 text-[13px] font-medium text-zinc-700">还没有成员</p>
-                <p className="mt-1 text-xs text-zinc-500">新成员注册后会出现在「待审批」里；管理员也可用「添加成员」按 Keycloak 用户名直接映射。</p>
+                <p className="mt-1 text-xs text-zinc-500">新成员注册后会出现在「待审批」里；管理员也可用「添加成员」按 Keycloak 用户名直接映射，并单独设置本地登录密码。</p>
               </div>
             ) : visibleUsers.length === 0 ? (
               <div className="flex flex-col items-center py-14 text-center">
@@ -977,7 +982,7 @@ export default function UserAdmin() {
 
         <div className="flex items-start gap-2.5 rounded-xl border border-zinc-200/70 bg-zinc-100/70 px-4 py-3 text-[11px] leading-5 text-zinc-500">
           <Info className="mt-0.5 size-3.5 shrink-0 text-zinc-400" aria-hidden />
-          <p>管理员默认拥有报价审批与合同定稿权限；普通成员的业务授权支持多选，可在成员卡片上按需设置。禁用账号会立即让其退出登录。成员账号以 Keycloak 为主数据源：本页只登记映射、角色与业务授权，Keycloak 侧的建号、改密与停用仍在 Keycloak 完成。</p>
+          <p>管理员默认拥有报价审批与合同定稿权限；普通成员的业务授权支持多选，可在成员卡片上按需设置。禁用账号会立即让其退出登录。成员账号主数据保存在本系统 users 表：本页负责 Keycloak 用户名映射、角色与业务授权；Keycloak 未接入 SSO，其停用或改密不会自动同步，离职或停用必须在本页禁用。</p>
         </div>
       </div>
 
@@ -1065,13 +1070,13 @@ export default function UserAdmin() {
               添加成员
             </DialogTitle>
             <DialogDescription className="text-[12px] leading-5 text-zinc-500 sm:pl-[38px]">
-              账号由 Keycloak 统一认证。请先在 Keycloak 创建用户，再按用户名映射到本系统并分配角色；本系统不会代建 Keycloak 账号。
+              Keycloak 当前仅用于用户名映射与未来身份源（未接入 SSO），登录仍使用本地密码或 GitHub OAuth。请先在 Keycloak 创建用户，再按用户名映射到本系统，分配角色并单独设置本地密码；本系统不代建 Keycloak 账号，也不会同步其停用状态。
             </DialogDescription>
           </DialogHeader>
 
           <section aria-label="Keycloak 侧建号引导" className="rounded-xl border border-amber-200/70 bg-amber-50/60 p-3">
             <div className="flex items-start justify-between gap-2">
-              <p className="text-[12px] font-semibold text-amber-900">第一步：在 Keycloak 创建用户</p>
+              <p className="text-[12px] font-semibold text-amber-900">Keycloak 建号与本系统映射（3 步）</p>
               <button
                 type="button"
                 onClick={() => { void copyKeycloakGuide(); }}
@@ -1090,7 +1095,7 @@ export default function UserAdmin() {
               ))}
             </ol>
             <p className="mt-2 border-t border-amber-200/60 pt-2 text-[11px] leading-4 text-amber-800/80">
-              本系统未配置 Keycloak Admin API，无法自动校验用户名是否存在，请人工核对后再登记映射。外部对接账号（如 FDE Integration）建议角色选「成员」且不勾选业务授权；确需审批报价或定稿合同时再单独授予。
+              本系统未配置 Keycloak Admin API，无法自动校验用户名是否存在或同步停用/改密状态，请人工核对后再登记映射，并在本系统单独开通或停用本地登录。外部对接账号（如 FDE Integration）建议角色选「成员」且不勾选业务授权；确需审批报价或定稿合同时再单独授予。
             </p>
           </section>
 
@@ -1176,7 +1181,7 @@ export default function UserAdmin() {
                   ? " 管理员必须设置本地初始密码，首次登录后修改。"
                   : addPassword
                     ? " 将同时设置本地临时密码，首次登录必须修改。"
-                    : " 留空则只建立映射：接入 Keycloak SSO 前该成员无法用本地密码登录，之后可用「重置密码」开通。"}
+                    : " 留空则只建立映射：当前未接入 Keycloak SSO，该成员暂时无法登录，可用「重置密码」为其开通本地密码。"}
               </p>
             )}
 
@@ -1217,7 +1222,7 @@ export default function UserAdmin() {
                 className="mt-0.5 border-zinc-300 data-[state=checked]:border-red-600 data-[state=checked]:bg-red-600"
               />
               <span className="text-[11px] leading-4 text-zinc-600">
-                我已在 Keycloak 中确认该用户名存在，并负责其 Keycloak 侧的建号、改密与停用。
+                我已在 Keycloak 中确认该用户名存在，并知悉需在本系统单独开通/停用本地登录（在 Keycloak 停用或改密不会自动撤销本系统访问）。
               </span>
             </label>
 
