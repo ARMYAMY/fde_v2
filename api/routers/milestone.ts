@@ -1,11 +1,15 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { customers, milestones } from "@db/schema";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import {
-  requireCustomerChildWrite,
+  canWriteCustomer,
+  canWriteCustomerGroup,
+  requireCustomerGroupWrite,
   requireCustomerWrite,
+  type CustomerActor,
 } from "../services/customerPolicy";
 import {
   checkDueMilestones,
@@ -16,6 +20,64 @@ import {
 
 const MilestoneStatus = z.enum(["upcoming", "in_progress", "done", "overdue"]);
 
+type MilestoneScope = { customerId: number; customerGroupId: number | null };
+
+/**
+ * 里程碑写权限：
+ * - 有 customerGroupId 的是客户组级数据，按组写权限（最新拜访创建人/管理员）判定；
+ *   customerId 只记录来源拜访，不再作为授权依据。
+ * - 无 customerGroupId 的存量里程碑回退到原拜访归属（拜访创建人/管理员）。
+ */
+async function requireMilestoneScopeWrite(
+  actor: CustomerActor,
+  scope: MilestoneScope,
+  message: string
+): Promise<void> {
+  if (scope.customerGroupId != null) {
+    await requireCustomerGroupWrite(actor, scope.customerGroupId, message);
+    return;
+  }
+  await requireCustomerWrite(actor, scope.customerId, message);
+}
+
+async function loadMilestoneScope(id: number): Promise<MilestoneScope> {
+  const rows = await getDb()
+    .select({ customerId: milestones.customerId, customerGroupId: milestones.customerGroupId })
+    .from(milestones)
+    .where(eq(milestones.id, id))
+    .limit(1);
+  if (!rows[0]) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "节点不存在" });
+  }
+  return { customerId: rows[0].customerId, customerGroupId: rows[0].customerGroupId };
+}
+
+/**
+ * 写操作前统一解析客户组归属：客户组由服务端从拜访记录派生，
+ * 客户端传入的 customerGroupId 仅用于校验，不允许与拜访所属客户组不一致。
+ */
+async function resolveCustomerScope(
+  customerId: number,
+  requestedGroupId: number | undefined,
+  message: string,
+  actor: CustomerActor
+): Promise<MilestoneScope> {
+  const rows = await getDb()
+    .select({ customerGroupId: customers.customerGroupId })
+    .from(customers)
+    .where(eq(customers.id, customerId))
+    .limit(1);
+  if (!rows[0]) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+  }
+  const customerGroupId = rows[0].customerGroupId;
+  if (requestedGroupId != null && requestedGroupId !== customerGroupId) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "节点所属客户组与拜访不一致" });
+  }
+  await requireMilestoneScopeWrite(actor, { customerId, customerGroupId }, message);
+  return { customerId, customerGroupId };
+}
+
 export const milestoneRouter = createRouter({
   // ── List milestones for a customer ──────────────
   listByCustomer: protectedQuery
@@ -23,7 +85,7 @@ export const milestoneRouter = createRouter({
       customerId: z.number().int().optional(),
       customerGroupId: z.number().int().optional(),
     }).refine((input) => input.customerId != null || input.customerGroupId != null, "必须提供客户或客户组"))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = getDb();
       const rows = await db
         .select()
@@ -32,7 +94,36 @@ export const milestoneRouter = createRouter({
           ? eq(milestones.customerGroupId, input.customerGroupId)
           : eq(milestones.customerId, input.customerId!))
         .orderBy(desc(milestones.date));
-      return rows;
+
+      // 返回逐条 canWrite，保证列表里展示的按钮与实际写权限一致。
+      const visitIds = Array.from(new Set(
+        rows.filter(row => row.customerGroupId == null).map(row => row.customerId)
+      ));
+      const visitOwners = visitIds.length > 0
+        ? await db
+          .select({ id: customers.id, userId: customers.userId })
+          .from(customers)
+          .where(inArray(customers.id, visitIds))
+        : [];
+      const ownerByVisitId = new Map(visitOwners.map(row => [row.id, row.userId]));
+      const groupCanWriteCache = new Map<number, Promise<boolean>>();
+
+      return Promise.all(rows.map(async (row) => {
+        let canWrite: boolean;
+        if (row.customerGroupId != null) {
+          let pending = groupCanWriteCache.get(row.customerGroupId);
+          if (pending === undefined) {
+            pending = canWriteCustomerGroup(ctx.user, row.customerGroupId);
+            groupCanWriteCache.set(row.customerGroupId, pending);
+          }
+          canWrite = await pending;
+        } else {
+          canWrite = canWriteCustomer(ctx.user, {
+            userId: ownerByVisitId.get(row.customerId) ?? null,
+          });
+        }
+        return { ...row, canWrite };
+      }));
     }),
 
   // ── Create milestone ────────────────────────────
@@ -50,16 +141,15 @@ export const milestoneRouter = createRouter({
     )
     .mutation(async ({ input, ctx }) => {
       const db = getDb();
-      await requireCustomerWrite(ctx.user, input.customerId, "只能修改自己创建的客户的节点");
-      let customerGroupId = input.customerGroupId ?? null;
-      if (customerGroupId == null) {
-        const customer = await db.select({ groupId: customers.customerGroupId })
-          .from(customers).where(eq(customers.id, input.customerId)).limit(1);
-        customerGroupId = customer[0]?.groupId ?? null;
-      }
+      const scope = await resolveCustomerScope(
+        input.customerId,
+        input.customerGroupId,
+        "只能修改自己创建的客户或负责的客户组的节点",
+        ctx.user
+      );
       const result = await db.insert(milestones).values({
-        customerId: input.customerId,
-        customerGroupId,
+        customerId: scope.customerId,
+        customerGroupId: scope.customerGroupId,
         type: input.type,
         title: input.title,
         date: input.date,
@@ -84,7 +174,12 @@ export const milestoneRouter = createRouter({
     )
     .mutation(async ({ input, ctx }) => {
       const db = getDb();
-      await requireCustomerChildWrite(ctx.user, milestones, input.id, "只能修改自己创建的客户的节点");
+      const scope = await loadMilestoneScope(input.id);
+      await requireMilestoneScopeWrite(
+        ctx.user,
+        scope,
+        "只能修改自己创建的客户或负责的客户组的节点"
+      );
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = { updatedAt: new Date() };
       if (updates.type !== undefined) updateData.type = updates.type;
@@ -105,7 +200,12 @@ export const milestoneRouter = createRouter({
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input, ctx }) => {
       const db = getDb();
-      await requireCustomerChildWrite(ctx.user, milestones, input.id, "只能修改自己创建的客户的节点");
+      const scope = await loadMilestoneScope(input.id);
+      await requireMilestoneScopeWrite(
+        ctx.user,
+        scope,
+        "只能修改自己创建的客户或负责的客户组的节点"
+      );
       const existing = await db
         .select()
         .from(milestones)
@@ -133,7 +233,12 @@ export const milestoneRouter = createRouter({
     .input(z.object({ id: z.number().int() }))
     .mutation(async ({ input, ctx }) => {
       const db = getDb();
-      await requireCustomerChildWrite(ctx.user, milestones, input.id, "只能删除自己创建的客户的节点");
+      const scope = await loadMilestoneScope(input.id);
+      await requireMilestoneScopeWrite(
+        ctx.user,
+        scope,
+        "只能删除自己创建的客户或负责的客户组的节点"
+      );
       await closeMilestoneTask(input.id, "cancelled");
       await db.delete(milestones).where(eq(milestones.id, input.id));
       return { success: true };
@@ -148,13 +253,13 @@ export const milestoneRouter = createRouter({
     }))
     .mutation(async ({ input, ctx }) => {
       const db = getDb();
-      await requireCustomerWrite(ctx.user, input.customerId, "只能修改自己创建的客户的节点");
-      let groupId = input.customerGroupId ?? null;
-      if (groupId == null) {
-        const customer = await db.select({ groupId: customers.customerGroupId })
-          .from(customers).where(eq(customers.id, input.customerId)).limit(1);
-        groupId = customer[0]?.groupId ?? null;
-      }
+      const scope = await resolveCustomerScope(
+        input.customerId,
+        input.customerGroupId,
+        "只能修改自己创建的客户或负责的客户组的节点",
+        ctx.user
+      );
+      const groupId = scope.customerGroupId;
       const start = new Date(`${input.startDate}T00:00:00`);
       if (Number.isNaN(start.getTime())) throw new Error("开始日期无效");
       const definitions = [

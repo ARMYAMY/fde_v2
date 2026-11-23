@@ -662,7 +662,7 @@ export default function CustomerDetail() {
 
         {/* Milestones */}
         <TabsContent value="milestones" className="space-y-4">
-          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={canWriteVisit} />
+          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
         </TabsContent>
       </Tabs>
     </div>
@@ -1013,7 +1013,7 @@ function CustomerWeeklyProgress({ customerId, canWrite }: { customerId: number; 
 
 // ── Customer Milestones Component ───────────────────
 
-function CustomerMilestones({ customerId, customerGroupId, canWrite }: { customerId: number; customerGroupId?: number | null; canWrite: boolean }) {
+export function CustomerMilestones({ customerId, customerGroupId, canWrite }: { customerId: number; customerGroupId?: number | null; canWrite: boolean }) {
   const { listByCustomer, create, toggleStatus, deleteMilestone, importTemplate } = useMilestones(customerId, customerGroupId);
   const [isAdding, setIsAdding] = useState(false);
   const [editTitle, setEditTitle] = useState('');
@@ -1161,7 +1161,7 @@ function CustomerMilestones({ customerId, customerGroupId, canWrite }: { custome
           <div className="space-y-2">
             {upcoming.map(m => (
               <div key={m.id} className={`bg-white p-4 rounded-xl border flex items-center gap-4 ${m.status === 'overdue' ? 'border-red-300 bg-red-50/40' : 'border-[#e4e4e7]'}`}>
-                {canWrite ? (
+                {m.canWrite ? (
                   <button
                     onClick={() => toggleStatus.mutate({ id: m.id! })}
                     className="flex-shrink-0 text-[#d4d4d8] hover:text-[#22c55e] transition-colors"
@@ -1185,10 +1185,11 @@ function CustomerMilestones({ customerId, customerGroupId, canWrite }: { custome
                     {m.note && <span className="text-xs text-[#a1a1aa]">{m.note}</span>}
                   </div>
                 </div>
-                {canWrite && (
+                {m.canWrite && (
                   <button
                     onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
                     className="text-[#d4d4d8] hover:text-red-500 transition-colors"
+                    title="删除节点"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1206,7 +1207,7 @@ function CustomerMilestones({ customerId, customerGroupId, canWrite }: { custome
           <div className="space-y-2">
             {done.map(m => (
               <div key={m.id} className="bg-white p-4 rounded-xl border border-[#f4f4f5] flex items-center gap-4 opacity-60">
-                {canWrite ? (
+                {m.canWrite ? (
                   <button
                     onClick={() => toggleStatus.mutate({ id: m.id! })}
                     className="flex-shrink-0 text-[#22c55e]"
@@ -1225,10 +1226,11 @@ function CustomerMilestones({ customerId, customerGroupId, canWrite }: { custome
                   </div>
                   <span className="text-xs text-[#a1a1aa]">{m.date}</span>
                 </div>
-                {canWrite && (
+                {m.canWrite && (
                   <button
                     onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
                     className="text-[#d4d4d8] hover:text-red-500 transition-colors"
+                    title="删除节点"
                   >
                     <X className="w-4 h-4" />
                   </button>
