@@ -86,8 +86,8 @@ export function StringListSection({
         </div>
       </div>
 
-      {!collapsed && (
-        <div className="space-y-2.5">
+      {/* 折叠时仍渲染内容，打印时强制显示 */}
+      <div className={collapsed ? 'hidden print:block space-y-2.5' : 'space-y-2.5'}>
           {items.length === 0 && !isEditing && (
             <p className="text-sm text-[#a1a1aa] border border-dashed border-[#e4e4e7] rounded-lg py-3 text-center">
               暂无内容
@@ -134,7 +134,6 @@ export function StringListSection({
             </button>
           )}
         </div>
-      )}
     </div>
   );
 }
@@ -231,8 +230,8 @@ export function ProjectDetailSection({
         </div>
       </div>
 
-      {!collapsed && (
-        <div className="space-y-4">
+      {/* 折叠时仍渲染内容，打印时强制显示 */}
+      <div className={collapsed ? 'hidden print:block space-y-4' : 'space-y-4'}>
           {projects.length === 0 && !isEditing && (
             <p className="text-sm text-[#a1a1aa] border border-dashed border-[#e4e4e7] rounded-lg py-3 text-center">
               暂无项目明细
@@ -370,7 +369,6 @@ export function ProjectDetailSection({
             </button>
           )}
         </div>
-      )}
     </div>
   );
 }
