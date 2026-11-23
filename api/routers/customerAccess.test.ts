@@ -16,6 +16,7 @@ vi.mock("../queries/connection", async importOriginal => {
 
 import { appRouter } from "../router";
 import { getDb, getSqliteClient } from "../queries/connection";
+import { isVisitAtInFuture } from "../services/customerPolicy";
 
 const db = getDb();
 const sqlite = getSqliteClient();
@@ -389,5 +390,212 @@ describe("project read/write matrix (A, B, admin)", () => {
     await expect(
       f.adminApi.project.update({ projectId: f.projectB.id, expectedVersion: 1, name: "管理员改名" })
     ).resolves.toMatchObject({ name: "管理员改名" });
+  });
+});
+
+// ── P1-1：管理员显式配置的客户组负责人必须获得写权 ──────────────
+
+function assignGroupRole(
+  groupId: number,
+  role: string,
+  userId: number,
+  updatedBy: number
+) {
+  db.insert(schema.groupRoleAssignments)
+    .values({ customerGroupId: groupId, role, userId, updatedBy })
+    .run();
+}
+
+describe("customer group explicit role assignments", () => {
+  it("joins admin / explicit group owner / latest visit creator and nothing else", async () => {
+    const f: Seed = seed();
+    const carol = createUser("user", "member-c");
+    const carolApi = callerFor(carol);
+
+    // 基线：Alice 既不是 B 组最新拜访创建人，也没有显式角色 → 只读。
+    expect(
+      (await f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
+    ).toBe(false);
+    await expect(
+      f.aliceApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-A改名" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 指派在 A 组不跨组生效：Alice 对 B 组仍只读。
+    assignGroupRole(f.groupA.id, "sales", f.alice.id, f.admin.id);
+    await expect(
+      f.aliceApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-A改名" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 被指派为 B 组销售负责人后，组级写操作全部放行（前端 canWrite 同步为真）。
+    assignGroupRole(f.groupB.id, "sales", f.alice.id, f.admin.id);
+    expect(
+      (await f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
+    ).toBe(true);
+    await expect(
+      f.aliceApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-负责人改名" })
+    ).resolves.toMatchObject({ success: true });
+    await expect(
+      f.aliceApi.customerGroup.setStage({
+        groupId: f.groupB.id,
+        stageId: f.opportunityStage.id,
+      })
+    ).resolves.toMatchObject({ success: true });
+    await expect(
+      f.aliceApi.customerGroup.setBusinessState({
+        groupId: f.groupB.id,
+        primaryBusinessState: "opportunity",
+      })
+    ).resolves.toMatchObject({ success: true, changed: false });
+    await expect(
+      f.aliceApi.visitBrief.saveNotes({
+        briefId: f.briefB.id,
+        notes: "负责人补充备注",
+      })
+    ).resolves.toMatchObject({ success: true });
+
+    // 最新拜访创建人（Bob）的原有写权保留。
+    await expect(
+      f.bobApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-创建人改名" })
+    ).resolves.toMatchObject({ success: true });
+    await expect(
+      f.bobApi.visitBrief.saveNotes({
+        briefId: f.briefB.id,
+        notes: "创建人补充备注",
+      })
+    ).resolves.toMatchObject({ success: true });
+
+    // 未指派的普通成员（Carol）仍不可写，也不能通过简报备注绕过。
+    await expect(
+      carolApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-C改名" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      carolApi.visitBrief.saveNotes({
+        briefId: f.briefB.id,
+        notes: "未指派成员写备注",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(
+      (await carolApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
+    ).toBe(false);
+
+    // 非“负责人”角色（如未来新增的观察角色）不得被误授权。
+    assignGroupRole(f.groupB.id, "observer", carol.id, f.admin.id);
+    await expect(
+      carolApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-观察员改名" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 管理员继续不受限。
+    await expect(
+      f.adminApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-管理员改名" })
+    ).resolves.toMatchObject({ success: true });
+  });
+
+  it.each(["sales", "technical", "project_manager"] as const)(
+    "treats an assigned %s owner as a group writer",
+    async role => {
+      const f: Seed = seed();
+      const owner = createUser("user", `role-owner-${role}`);
+      const ownerApi = callerFor(owner);
+      assignGroupRole(f.groupB.id, role, owner.id, f.admin.id);
+
+      expect(
+        (await ownerApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
+      ).toBe(true);
+      await expect(
+        ownerApi.customerGroup.setStage({
+          groupId: f.groupB.id,
+          stageId: f.opportunityStage.id,
+        })
+      ).resolves.toMatchObject({ success: true });
+    }
+  );
+
+  it("lets an assigned owner convert the group to a project but keeps unassigned members blocked", async () => {
+    const f: Seed = seed();
+    const owner = createUser("user", "convert-owner");
+    const ownerApi = callerFor(owner);
+    const outsider = createUser("user", "convert-outsider");
+    const outsiderApi = callerFor(outsider);
+    assignGroupRole(f.groupB.id, "project_manager", owner.id, f.admin.id);
+    db.insert(schema.stages)
+      .values({ name: "项目启动", order: 1, stageType: "project" })
+      .run();
+
+    await expect(
+      ownerApi.customerGroup.convertToProject({ groupId: f.groupB.id, note: "负责人转项目" })
+    ).resolves.toMatchObject({ success: true, changed: true });
+
+    // 转变后未指派成员仍在守卫处被拒（而不是命中 changed:false 的短路）。
+    await expect(
+      outsiderApi.customerGroup.convertToProject({ groupId: f.groupB.id })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
+
+// ── P1-3：未来 visitAt 不得篡改客户组“最新拜访”归属 ────────────
+
+describe("createFromPack visitAt range", () => {
+  async function createVisit(
+    f: Seed,
+    slug: string,
+    visitAt: number | undefined
+  ) {
+    return f.aliceApi.customer.createFromPack({
+      slug,
+      name: `拜访时间校验-${slug}`,
+      data: {},
+      customerGroupId: f.groupB.id,
+      visitAt,
+    });
+  }
+
+  it("rejects future visitAt before writing, so it cannot lock group ownership", async () => {
+    const f: Seed = seed();
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // 未来时间被明确拒绝，且拒绝发生在写入前：不会产生抢占“最新拜访”的行。
+    await expect(createVisit(f, "future-takeover", nowSec + 86_400)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("拜访时间不能晚于当前时间"),
+    });
+    const rows = sqlite
+      .prepare("SELECT id FROM customers WHERE slug = ?")
+      .all("future-takeover");
+    expect(rows).toHaveLength(0);
+
+    // Alice 仍不是 B 组写权限人（未来日期没有生效）。
+    expect(
+      (await f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
+    ).toBe(false);
+    // Bob 作为当前最新真实拜访创建人仍可写。
+    expect(
+      (await f.bobApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
+    ).toBe(true);
+
+    // 当前时间、历史补录和 5 分钟时钟容差内的时间允许；超出容差拒绝。
+    await expect(createVisit(f, "current-visit", nowSec)).resolves.toMatchObject({
+      success: true,
+    });
+    await expect(
+      createVisit(f, "past-visit", Date.parse("2026-10-01T00:00:00Z") / 1000)
+    ).resolves.toMatchObject({ success: true });
+    await expect(createVisit(f, "tolerance-visit", nowSec + 4 * 60)).resolves.toMatchObject({
+      success: true,
+    });
+    await expect(createVisit(f, "beyond-tolerance-visit", nowSec + 6 * 60)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  });
+
+  it("compares absolute epoch time with a 5-minute tolerance regardless of offset notation", () => {
+    const now = Date.parse("2026-11-23T12:00:00Z");
+    expect(isVisitAtInFuture(Date.parse("2026-11-23T12:04:59Z") / 1000, now)).toBe(false);
+    expect(isVisitAtInFuture(Date.parse("2026-11-23T12:05:00Z") / 1000, now)).toBe(false);
+    expect(isVisitAtInFuture(Date.parse("2026-11-23T12:05:01Z") / 1000, now)).toBe(true);
+    // 同一绝对时刻换成不同时区写法，结果一致（校验只看 epoch）。
+    expect(isVisitAtInFuture(Date.parse("2026-11-23T20:06:00+08:00") / 1000, now)).toBe(true);
+    expect(isVisitAtInFuture(Date.parse("2026-11-23T04:06:00-08:00") / 1000, now)).toBe(true);
+    // 时区偏移很大但绝对时间在过去：允许历史补录。
+    expect(isVisitAtInFuture(Date.parse("2026-11-23T00:00:00+14:00") / 1000, now)).toBe(false);
   });
 });

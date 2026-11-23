@@ -23,7 +23,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { normalizeCustomerDataStakeholders } from "@contracts/stakeholders";
 import { enqueueAnalysis } from "../services/analysisWorker";
-import { assertCanWriteCustomer } from "../services/customerPolicy";
+import { assertCanWriteCustomer, assertVisitAtNotFuture } from "../services/customerPolicy";
 import { env } from "../lib/env";
 
 export const customerRouter = createRouter({
@@ -305,6 +305,9 @@ export const customerRouter = createRouter({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      // 未来 visitAt 会篡改客户组“最新拜访”归属，进而长期锁定组写权限；
+      // 在任何写入前拒绝（保留历史补录）。
+      assertVisitAtNotFuture(input.visitAt);
       const db = getDb();
 
       // Check slug uniqueness
