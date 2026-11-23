@@ -95,7 +95,7 @@ export default function VisitBriefDrawer({ customerGroupId, customerName }: { cu
       {open && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div className="absolute inset-0 bg-black/30" onClick={() => setOpen(false)} />
-          <div className="relative w-full max-w-lg bg-white h-full shadow-xl overflow-y-auto">
+          <div className="relative w-full max-w-lg bg-white text-[#18181b] h-full shadow-xl overflow-y-auto">
             <div className="sticky top-0 bg-white border-b border-[#e4e4e7] p-4 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-base font-bold text-[#18181b]"><ClipboardList className="h-4 w-4" />拜访简报 · {customerName}</h2>
               <div className="flex items-center gap-2">
@@ -108,7 +108,7 @@ export default function VisitBriefDrawer({ customerGroupId, customerName }: { cu
                   {brief ? '重新生成' : '生成简报'}
                 </button>
                 {brief && (
-                  <button onClick={handleExport} className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-white border border-[#e4e4e7] rounded-lg hover:bg-black/5">
+                  <button onClick={handleExport} className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-white text-[#18181b] border border-[#e4e4e7] rounded-lg hover:bg-black/5">
                     <Download className="w-3 h-3" /> 导出
                   </button>
                 )}
@@ -195,14 +195,14 @@ export default function VisitBriefDrawer({ customerGroupId, customerName }: { cu
                   <section>
                     <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#71717a]"><PencilLine className="h-3.5 w-3.5" />我的备注</h3>
                     <textarea
-                      className="w-full text-sm border border-[#e4e4e7] rounded-lg p-2 min-h-[80px] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
+                      className="w-full text-sm text-[#18181b] placeholder:text-[#a1a1aa] border border-[#e4e4e7] rounded-lg p-2 min-h-[80px] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
                       value={notes ?? (latest?.found ? latest.notes ?? '' : '')}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="补充人工笔记…"
                     />
                     <button
                       onClick={() => latest?.found && notesMut.mutate({ briefId: latest.id, notes: notes ?? '' })}
-                      className="mt-1 px-3 py-1.5 text-xs bg-white border border-[#e4e4e7] rounded-lg hover:bg-black/5"
+                      className="mt-1 px-3 py-1.5 text-xs bg-white text-[#18181b] border border-[#e4e4e7] rounded-lg hover:bg-black/5"
                     >
                       保存备注
                     </button>
