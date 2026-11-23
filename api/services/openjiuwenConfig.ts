@@ -660,7 +660,7 @@ export async function importOpenJiuwenBundle(
     throw new OpenJiuwenConfigError("配置已变更，原导入未覆盖，请刷新后重试", 409);
   const secrets = decryptBundleSecrets(input.bundle.encryptedSecrets, input.passphrase);
   const non = input.bundle.nonSecret;
-  const checks = await testOpenJiuwenConfig({
+  let checks = await testOpenJiuwenConfig({
     authBase: non.authBase,
     realm: non.realm,
     clientId: non.clientId,
@@ -669,10 +669,53 @@ export async function importOpenJiuwenBundle(
     workspaceId: non.workspaceId,
     agentShortCode: non.agentShortCode,
   }, actor);
-  if (!checks.tokenOk)
-    throw new OpenJiuwenConfigError(`token 检测未通过，配置未导入：${checks.tokenError ?? "未知错误"}`);
 
-  const encrypted = encrypt(secrets.clientSecret);
+  // 环境迁移兜底：认证地址与 Client ID 未变、且目标环境已有可用 Secret 时，
+  // 若包里的 Secret 换不到 token（常见于“本地导出 → 另一环境导入”），
+  // 沿用目标环境已保存的 Secret，只覆盖非密文配置，避免把可用环境导入成不可用。
+  let keepSavedSecret = false;
+  const sameEndpoint = Boolean(
+    record?.encryptedKey &&
+    (record.authBase ?? "").trim() === non.authBase.trim() &&
+    (record.clientId ?? "").trim() === non.clientId.trim()
+  );
+  if (!checks.tokenOk && sameEndpoint) {
+    const bundleTokenError = checks.tokenError;
+    const savedSecret = decrypt(record!);
+    if (savedSecret.trim()) {
+      const retry = await testOpenJiuwenConfig({
+        authBase: non.authBase,
+        realm: non.realm,
+        clientId: non.clientId,
+        clientSecret: savedSecret,
+        gateway: non.gateway,
+        workspaceId: non.workspaceId,
+        agentShortCode: non.agentShortCode,
+      }, actor);
+      if (retry.tokenOk) {
+        checks = retry;
+        keepSavedSecret = true;
+        secrets.clientSecret = savedSecret;
+        checks.checkedNote = `导入包中的 Client Secret 在当前环境无效（${bundleTokenError ?? "token 失败"}），已沿用目标环境已保存的 Secret`;
+        checks.tokenError = undefined;
+      }
+    }
+  }
+  if (!checks.tokenOk) {
+    const detail = checks.tokenError ?? "未知错误";
+    throw new OpenJiuwenConfigError(
+      `token 检测未通过，配置未导入：${detail}。请确认目标环境能访问认证地址 ${non.authBase.trim()}，且配置包中的 Client Secret 有效`,
+      400,
+    );
+  }
+
+  const encrypted = keepSavedSecret && record?.encryptedKey
+    ? {
+        encryptedKey: record.encryptedKey,
+        nonce: record.nonce!,
+        authTag: record.authTag!,
+      }
+    : encrypt(secrets.clientSecret);
   const bridgeToken = (secrets.memoryBridgeToken ?? "").trim();
   const incomingBridgeUrl = normalizeBridgeUrl(non.memoryBridgeUrl ?? null);
   const currentBridgeUrl = normalizeBridgeUrl(record?.memoryBridgeUrl ?? null)
