@@ -100,20 +100,51 @@ const initialState: ProcessState = {
   visitAt: '',
 };
 
+type BusyStep = Extract<Step, 'transcribing' | 'processing'>;
+
+function interruptedNotice(step: BusyStep): string {
+  return step === 'transcribing'
+    ? '上次的语音转写在页面刷新时被中断，不会自动重新发起转写。客户信息已保留，请重新选择音频文件后再转写。'
+    : '上次的 AI 生成在页面刷新时被中断，不会自动重新发起模型请求。客户信息与已取得的文字已保留，可直接重新生成客户知识包。';
+}
+
+interface RestoredDraft {
+  state: ProcessState;
+  interrupted: BusyStep | null;
+}
+
+/** 恢复草稿：忙状态说明前台请求已随刷新丢失，归一到输入页并提示，绝不自动重发模型请求。 */
+function restoreDraft(): RestoredDraft {
+  const saved = loadSavedState();
+  if (!saved) return { state: initialState, interrupted: null };
+
+  const merged = { ...initialState, ...saved } as ProcessState;
+  if (merged.step === 'transcribing' || merged.step === 'processing') {
+    const interrupted = merged.step;
+    const normalized: ProcessState = {
+      ...merged,
+      step: 'upload',
+      file: null,
+      rawResponse: '',
+      parsedJson: null,
+      error: '',
+    };
+    // 把归一化后的草稿写回，避免再次刷新继续恢复成失去请求关联的忙状态。
+    saveState(normalized);
+    return { state: normalized, interrupted };
+  }
+  return { state: merged, interrupted: null };
+}
+
 export default function ProcessRecording() {
   const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();
   // Try to restore saved state on mount
-  const [state, setState] = useState<ProcessState>(() => {
-    const saved = loadSavedState();
-    if (saved) {
-      return { ...initialState, ...saved } as ProcessState;
-    }
-    return initialState;
-  });
+  const [bootState] = useState<RestoredDraft>(restoreDraft);
+  const [state, setState] = useState<ProcessState>(bootState.state);
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
   const [streamText, setStreamText] = useState('');
-  const [cancelNotice, setCancelNotice] = useState('');
+  const [cancelNotice, setCancelNotice] = useState(() => bootState.interrupted ? interruptedNotice(bootState.interrupted) : '');
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
@@ -227,19 +258,34 @@ export default function ProcessRecording() {
       update({ error: 'AI服务暂不可用，请联系管理员。' });
       return;
     }
+    setCancelNotice('');
     update({ step: 'transcribing', error: '' });
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
       const result = await transcribeAudio(state.file, {
         model: 'seed-asr-2.0',
         language: 'zh',
         responseFormat: 'verbose_json',
+        signal: controller.signal,
       });
       update({ step: 'upload', transcript: result, textInput: result.text });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : '转写失败';
-      update({ step: 'upload', error: msg });
+      if (isCancelledError(err)) {
+        update({ step: 'upload', error: '' });
+        setCancelNotice('已取消转写。客户信息已保留，可重新选择音频后再转写。');
+      } else {
+        const msg = err instanceof Error ? err.message : '转写失败';
+        update({ step: 'upload', error: msg });
+      }
+    } finally {
+      abortRef.current = null;
     }
+  };
+
+  const handleCancelTranscribe = () => {
+    abortRef.current?.abort();
   };
 
   // ── Step 2: AI Process ──────────────────────────────────
@@ -865,6 +911,14 @@ export default function ProcessRecording() {
                 文件：{state.file.name} ({(state.file.size / 1024 / 1024).toFixed(2)} MB)
               </p>
             )}
+            <button
+              type="button"
+              onClick={handleCancelTranscribe}
+              className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 border border-zinc-300 text-zinc-600 text-sm rounded-lg hover:bg-zinc-50 hover:text-zinc-800 transition-colors"
+            >
+              <X className="w-4 h-4" />
+              取消转写
+            </button>
           </CardContent>
         </Card>
       )}
