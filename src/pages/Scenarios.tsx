@@ -8,6 +8,7 @@ import PriorityBadge from '@/components/common/PriorityBadge';
 import EditableList from '@/components/common/EditableList';
 import { OppEditForm } from '@/components/customer/EditForms';
 import type { AiOpportunity } from '@/types/customer';
+import { customerPath } from '@/lib/customerPath';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
 
@@ -280,27 +281,30 @@ export default function Scenarios() {
             )}
           </div>
         )}
-        renderExpand={(item) => (
-          <div className="space-y-2">
-            {item.value && <p className="text-sm text-[#71717a]">{item.value}</p>}
-            <div className="flex flex-wrap gap-3 text-xs text-[#71717a]">
-              {item.difficulty && (
-                <span className="px-2 py-0.5 bg-zinc-100 rounded">难度: {item.difficulty}</span>
-              )}
-              {item.risk && (
-                <span className="text-orange-600">风险: {item.risk}</span>
+        renderExpand={(item) => {
+          const link = customerPath(item.customerName);
+          return (
+            <div className="space-y-2">
+              {item.value && <p className="text-sm text-[#71717a]">{item.value}</p>}
+              <div className="flex flex-wrap gap-3 text-xs text-[#71717a]">
+                {item.difficulty && (
+                  <span className="px-2 py-0.5 bg-zinc-100 rounded">难度: {item.difficulty}</span>
+                )}
+                {item.risk && (
+                  <span className="text-orange-600">风险: {item.risk}</span>
+                )}
+              </div>
+              {link && (
+                <Link
+                  to={link}
+                  className="text-xs text-[#ed1c24] hover:underline"
+                >
+                  查看客户: {item.customerName}
+                </Link>
               )}
             </div>
-            {item.customerName && (
-              <Link
-                to={`/customers/${item.customerId}`}
-                className="text-xs text-[#ed1c24] hover:underline"
-              >
-                查看客户: {item.customerName}
-              </Link>
-            )}
-          </div>
-        )}
+          );
+        }}
       />
     </div>
   );

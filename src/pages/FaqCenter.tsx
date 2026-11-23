@@ -8,6 +8,7 @@ import { FaqEditForm } from '@/components/customer/EditForms';
 import CopyButton from '@/components/common/CopyButton';
 import RiskBadge from '@/components/common/RiskBadge';
 import type { FaqItem } from '@/types/customer';
+import { customerPath } from '@/lib/customerPath';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
 
@@ -215,30 +216,35 @@ export default function FaqCenter() {
         onDelete={handleDelete}
         createEmpty={() => ({ question: '', answer: '', risk: 'low' })}
         EditForm={FaqEditForm}
-        renderItem={(item) => (
-          <div>
-            <div className="flex items-start justify-between gap-2">
-              <h4 className="text-sm font-medium text-[#18181b] flex items-center gap-2">
-                <HelpCircle className="w-4 h-4 text-[#ed1c24] flex-shrink-0" />
-                <span className="line-clamp-2">{item.question}</span>
-              </h4>
-              <div className="flex items-center gap-1.5 flex-shrink-0">
-                {item.needs_internal_confirmation && (
-                  <span className="px-2 py-0.5 bg-red-50 text-red-600 text-[10px] rounded-full font-medium">需内部确认</span>
-                )}
-                <RiskBadge level={item.risk} />
+        renderItem={(item) => {
+          const link = customerPath(item.customerName);
+          return (
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <h4 className="text-sm font-medium text-[#18181b] flex items-center gap-2">
+                  <HelpCircle className="w-4 h-4 text-[#ed1c24] flex-shrink-0" />
+                  <span className="line-clamp-2">{item.question}</span>
+                </h4>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {item.needs_internal_confirmation && (
+                    <span className="px-2 py-0.5 bg-red-50 text-red-600 text-[10px] rounded-full font-medium">需内部确认</span>
+                  )}
+                  <RiskBadge level={item.risk} />
+                </div>
               </div>
+              {link && (
+                <div className="flex items-center gap-2 mt-1.5">
+                  <Link
+                    to={link}
+                    className="text-[10px] text-[#ed1c24] hover:underline"
+                  >
+                    {item.customerName}
+                  </Link>
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-2 mt-1.5">
-              <Link
-                to={`/customers/${item.customerId}`}
-                className="text-[10px] text-[#ed1c24] hover:underline"
-              >
-                {item.customerName}
-              </Link>
-            </div>
-          </div>
-        )}
+          );
+        }}
         renderExpand={(item) => (
           <div className="space-y-2">
             <div className="flex items-start gap-2">

@@ -7,6 +7,7 @@ import EditableList from '@/components/common/EditableList';
 import { TalkEditForm } from '@/components/customer/EditForms';
 import CopyButton from '@/components/common/CopyButton';
 import type { TalkTrack } from '@/types/customer';
+import { customerPath } from '@/lib/customerPath';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
 
@@ -216,35 +217,40 @@ export default function TalkTracks() {
         onDelete={handleDelete}
         createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })}
         EditForm={TalkEditForm}
-        renderItem={(item) => (
-          <div>
-            <div className="flex items-center gap-2 flex-wrap mb-1.5">
-              {item.type && TYPE_LABELS[item.type] ? (
-                <span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${
-                  item.type === 'value_guidance' ? 'bg-red-50 text-red-600' :
-                  item.type === 'tech_explanation' ? 'bg-purple-50 text-purple-600' :
-                  item.type === 'risk_clarification' ? 'bg-orange-50 text-orange-600' :
-                  item.type === 'objection_handling' ? 'bg-red-50 text-red-600' :
-                  'bg-green-50 text-green-600'
-                }`}>
-                  {TYPE_LABELS[item.type]}
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 bg-zinc-100 text-zinc-400 text-[10px] rounded-full">未分类</span>
-              )}
-              {item.scene && (
-                <span className="text-xs font-medium text-[#3f3f46] bg-amber-50 px-2 py-0.5 rounded">{item.scene}</span>
-              )}
-              <Link
-                to={`/customers/${item.customerId}`}
-                className="text-[10px] text-[#ed1c24] hover:underline ml-auto"
-              >
-                {item.customerName}
-              </Link>
+        renderItem={(item) => {
+          const link = customerPath(item.customerName);
+          return (
+            <div>
+              <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                {item.type && TYPE_LABELS[item.type] ? (
+                  <span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${
+                    item.type === 'value_guidance' ? 'bg-red-50 text-red-600' :
+                    item.type === 'tech_explanation' ? 'bg-purple-50 text-purple-600' :
+                    item.type === 'risk_clarification' ? 'bg-orange-50 text-orange-600' :
+                    item.type === 'objection_handling' ? 'bg-red-50 text-red-600' :
+                    'bg-green-50 text-green-600'
+                  }`}>
+                    {TYPE_LABELS[item.type]}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 bg-zinc-100 text-zinc-400 text-[10px] rounded-full">未分类</span>
+                )}
+                {item.scene && (
+                  <span className="text-xs font-medium text-[#3f3f46] bg-amber-50 px-2 py-0.5 rounded">{item.scene}</span>
+                )}
+                {link && (
+                  <Link
+                    to={link}
+                    className="text-[10px] text-[#ed1c24] hover:underline ml-auto"
+                  >
+                    {item.customerName}
+                  </Link>
+                )}
+              </div>
+              <p className="text-sm text-[#3f3f46] leading-relaxed line-clamp-2">{item.script}</p>
             </div>
-            <p className="text-sm text-[#3f3f46] leading-relaxed line-clamp-2">{item.script}</p>
-          </div>
-        )}
+          );
+        }}
         renderExpand={(item) => (
           <div className="space-y-2">
             <div className="flex items-start gap-2">
