@@ -16,6 +16,8 @@ interface EditableListProps<T> {
   addLabel?: string;
   emptyText?: string;
   className?: string;
+  /** 只读：隐藏新增/编辑/删除控件（仍可展开查看详情）。传函数时按条目判定。 */
+  readOnly?: boolean | ((item: T, index: number) => boolean);
 }
 
 export default function EditableList<T>({
@@ -31,6 +33,7 @@ export default function EditableList<T>({
   addLabel = '添加',
   emptyText = '暂无数据，点击添加',
   className,
+  readOnly = false,
 }: EditableListProps<T>) {
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [isAdding, setIsAdding] = useState(false);
@@ -53,13 +56,15 @@ export default function EditableList<T>({
   };
 
   const isEditing = isAdding || editingIndex !== null;
+  const listReadOnly = readOnly === true;
+  const displayEmptyText = listReadOnly ? emptyText.replace('，点击添加', '') : emptyText;
 
   return (
     <div className={cn('space-y-3', className)}>
       {/* Header */}
       <div className="flex items-center justify-between">
         {title && <span className="text-xs text-[#71717a]">{title}</span>}
-        {!isEditing && (
+        {!isEditing && !listReadOnly && (
           <button
             onClick={() => { setIsAdding(true); setEditingIndex(null); setExpandedIndex(null); }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#ed1c24] text-white text-xs rounded-lg hover:bg-[#d00018] transition-colors"
@@ -86,12 +91,13 @@ export default function EditableList<T>({
 
       {/* Items */}
       {items.length === 0 && !isAdding ? (
-        <div className="text-center py-8 text-[#a1a1aa] text-sm">{emptyText}</div>
+        <div className="text-center py-8 text-[#a1a1aa] text-sm">{displayEmptyText}</div>
       ) : (
         <div className="space-y-2">
           {items.map((item, index) => {
             const isExpanded = expandedIndex === index;
             const isItemEditing = editingIndex === index;
+            const itemReadOnly = typeof readOnly === 'function' ? readOnly(item, index) : listReadOnly;
 
             // When editing this item, show the form above (already rendered), skip the card
             if (isItemEditing) return null;
@@ -116,30 +122,34 @@ export default function EditableList<T>({
                           {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                         </button>
                       )}
-                      <button
-                        onClick={() => { setEditingIndex(index); setIsAdding(false); setExpandedIndex(null); }}
-                        className="p-1.5 rounded-md hover:bg-black/5 text-[#ed1c24] transition-colors"
-                        title="编辑"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => {
-                          void confirmDialog({
-                            title: '删除这一项？',
-                            description: '删除后需要重新添加才能恢复。',
-                            confirmLabel: '确认删除',
-                            tone: 'danger',
-                            icon: Trash2,
-                          }).then(confirmed => {
-                            if (confirmed) onDelete(index);
-                          });
-                        }}
-                        className="p-1.5 rounded-md hover:bg-red-50 text-[#ef4444] transition-colors"
-                        title="删除"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {!itemReadOnly && (
+                        <>
+                          <button
+                            onClick={() => { setEditingIndex(index); setIsAdding(false); setExpandedIndex(null); }}
+                            className="p-1.5 rounded-md hover:bg-black/5 text-[#ed1c24] transition-colors"
+                            title="编辑"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              void confirmDialog({
+                                title: '删除这一项？',
+                                description: '删除后需要重新添加才能恢复。',
+                                confirmLabel: '确认删除',
+                                tone: 'danger',
+                                icon: Trash2,
+                              }).then(confirmed => {
+                                if (confirmed) onDelete(index);
+                              });
+                            }}
+                            className="p-1.5 rounded-md hover:bg-red-50 text-[#ef4444] transition-colors"
+                            title="删除"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
 

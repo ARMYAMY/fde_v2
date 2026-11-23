@@ -10,6 +10,10 @@ import {
   customerStageHistory,
   stages,
 } from "@db/schema";
+import {
+  canWriteCustomerGroup,
+  requireCustomerGroupWrite,
+} from "../services/customerPolicy";
 
 /** 与迁移脚本一致的客户名规范化 */
 function normalizeName(name: string): string {
@@ -99,7 +103,8 @@ export const customerGroupRouter = createRouter({
   // ── 改名（编号不变，历史数据不断链，规范化名同步）──
   rename: protectedQuery
     .input(z.object({ id: z.number().int(), name: z.string().min(1).max(200) }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      await requireCustomerGroupWrite(ctx.user, input.id, "只能修改自己负责的客户组");
       const db = getDb();
       const normalized = normalizeName(input.name);
       const existing = await db
@@ -143,7 +148,7 @@ export const customerGroupRouter = createRouter({
 
   getBusinessState: protectedQuery
     .input(z.object({ groupId: z.number().int() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = getDb();
       const groups = await db
         .select()
@@ -163,12 +168,18 @@ export const customerGroupRouter = createRouter({
         .where(eq(businessStateHistory.customerGroupId, input.groupId))
         .orderBy(desc(businessStateHistory.createdAt))
         .limit(20);
-      return { ...groups[0], currentStageId: visits[0]?.stageId ?? null, history };
+      return {
+        ...groups[0],
+        currentStageId: visits[0]?.stageId ?? null,
+        canWrite: await canWriteCustomerGroup(ctx.user, input.groupId),
+        history,
+      };
     }),
 
   setStage: protectedQuery
     .input(z.object({ groupId: z.number().int(), stageId: z.number().int(), note: z.string().max(500).optional() }))
     .mutation(async ({ input, ctx }) => {
+      await requireCustomerGroupWrite(ctx.user, input.groupId, "只能修改自己负责的客户组阶段");
       const db = getDb();
       const group = await db.select().from(customerGroups).where(eq(customerGroups.id, input.groupId)).limit(1);
       const stage = await db.select().from(stages).where(eq(stages.id, input.stageId)).limit(1);
@@ -207,6 +218,7 @@ export const customerGroupRouter = createRouter({
       note: z.string().max(500).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
+      await requireCustomerGroupWrite(ctx.user, input.groupId, "只能修改自己负责的客户组");
       const db = getDb();
       const group = await db.select().from(customerGroups).where(eq(customerGroups.id, input.groupId)).limit(1);
       if (!group[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
@@ -261,6 +273,7 @@ export const customerGroupRouter = createRouter({
   convertToProject: protectedQuery
     .input(z.object({ groupId: z.number().int(), note: z.string().max(500).optional() }))
     .mutation(async ({ input, ctx }) => {
+      await requireCustomerGroupWrite(ctx.user, input.groupId, "只能修改自己负责的客户组");
       const db = getDb();
       const group = await db.select().from(customerGroups).where(eq(customerGroups.id, input.groupId)).limit(1);
       if (!group[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });

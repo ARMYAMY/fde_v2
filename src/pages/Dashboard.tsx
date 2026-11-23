@@ -559,6 +559,8 @@ type StageOption = { id: number; name: string; color: string };
 type ProjectItem = {
   customerId: number;
   customerGroupId: number | null;
+  /** 当前用户是否可修改该客户（本人创建或管理员）。 */
+  canWrite: boolean;
   customerName: string;
   stageId: number | null;
   stageName: string;
@@ -700,26 +702,32 @@ function ProjectCard({
 
       {/* Quick stage assignment */}
       <div className="mt-2" onClick={e => e.stopPropagation()}>
-        <select
-          value={project.stageId ?? ''}
-          onClick={e => e.stopPropagation()}
-          onChange={e => {
-            const val = e.target.value;
-            if (val === '') return;
-            if (project.customerGroupId != null) onAssignStage(project.customerGroupId, parseInt(val));
-          }}
-          disabled={project.customerGroupId == null}
-          className="w-full px-2 py-1 text-[11px] text-[#71717a] bg-[#fafafa] border border-[#e4e4e7] rounded focus:outline-none focus:ring-1 focus:ring-[#ed1c24] cursor-pointer"
-        >
-          <option value="" disabled>
-            {project.stageId ? '变更阶段...' : '设置阶段...'}
-          </option>
-          {stages.map(s => (
-            <option key={s.id} value={s.id}>
-              {s.name}
+        {project.canWrite ? (
+          <select
+            value={project.stageId ?? ''}
+            onClick={e => e.stopPropagation()}
+            onChange={e => {
+              const val = e.target.value;
+              if (val === '') return;
+              if (project.customerGroupId != null) onAssignStage(project.customerGroupId, parseInt(val));
+            }}
+            disabled={project.customerGroupId == null}
+            className="w-full px-2 py-1 text-[11px] text-[#71717a] bg-[#fafafa] border border-[#e4e4e7] rounded focus:outline-none focus:ring-1 focus:ring-[#ed1c24] cursor-pointer"
+          >
+            <option value="" disabled>
+              {project.stageId ? '变更阶段...' : '设置阶段...'}
             </option>
-          ))}
-        </select>
+            {stages.map(s => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="block w-full px-2 py-1 text-[11px] text-[#71717a] bg-[#fafafa] border border-[#e4e4e7] rounded">
+            {project.stageName || '未设置阶段'}
+          </span>
+        )}
       </div>
     </div>
   );
