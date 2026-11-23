@@ -30,7 +30,7 @@ export function ReportGroup({
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   return (
-    <div className="report-group rounded-xl border border-[#e4e4e7] overflow-hidden bg-white shadow-sm">
+    <div className="report-group rounded-xl border border-[#e4e4e7] overflow-hidden print:overflow-visible bg-white shadow-sm">
       {/* Header bar — tinted band */}
       <button
         onClick={() => setExpanded(!expanded)}
@@ -66,10 +66,10 @@ export function ReportGroup({
         </div>
       </button>
 
-      {/* Content */}
-      {expanded && (
-        <div className="px-5 pb-5 pt-4 space-y-5">{children}</div>
-      )}
+      {/* Content — 始终渲染，折叠时隐藏；打印时强制显示，不依赖用户展开状态 */}
+      <div className={expanded ? 'px-5 pb-5 pt-4 space-y-5' : 'hidden print:block px-5 pb-5 pt-4 space-y-5'}>
+        {children}
+      </div>
     </div>
   );
 }

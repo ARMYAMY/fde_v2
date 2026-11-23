@@ -379,8 +379,18 @@ export default function WeeklyReport() {
     <div className="max-w-5xl mx-auto">
       <style>{`
         @media print {
-          .report-group { break-inside: avoid; box-shadow: none !important; }
-          .report-project-card { break-inside: avoid; background: #ffffff !important; }
+          @page { size: A4; margin: 12mm 10mm; }
+          .report-group {
+            break-inside: auto !important;
+            page-break-inside: auto !important;
+            overflow: visible !important;
+            box-shadow: none !important;
+          }
+          .report-project-card {
+            break-inside: auto !important;
+            page-break-inside: auto !important;
+            background: #ffffff !important;
+          }
           .report-group-header, .report-banner {
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
