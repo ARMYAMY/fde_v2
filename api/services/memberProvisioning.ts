@@ -6,7 +6,8 @@
  * - Keycloak 目前只用于 openJiuwen 中台的服务账号（client_credentials），
  *   没有 Keycloak Admin API、没有用户同步、也没有 OIDC/SSO 登录；
  * - 因此本服务只做「按 Keycloak 用户名登记本系统成员映射」，不调用、也不代建
- *   Keycloak 账号。Keycloak 仍是账号主数据源，SSO 接入后应以 Keycloak 身份为准。
+ *   Keycloak 账号。账号主数据仍在本系统 `users` 表；Keycloak 停用/改密不会自动
+ *   同步，必须在本系统禁用或重置密码（SSO 接入后应以 Keycloak 身份为准）。
  *
  * 管理员直接添加即视为已批准（添加动作本身就是审批）；该接口仅管理员可用，
  * 新成员默认普通成员 + 零业务授权，角色与授权仍受既有校验与审计约束。
