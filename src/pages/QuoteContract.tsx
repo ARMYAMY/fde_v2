@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import type { ContractContent, ContractStatus } from "@contracts/quoteContract";
 import type { ContractAiReviewResult, ContractClauseKey, ContractReviewAnnotation, ContractReviewFocus } from "@contracts/quoteContractReview";
-import { CONTRACT_CLAUSE_META, appendSuggestion, isContractFactPlaceholder, replaceQuote } from "@contracts/quoteContractReview";
+import { CONTRACT_CLAUSE_META, appendSuggestion, mergeReviewAnnotations, replaceQuote, sortReviewAnnotations } from "@contracts/quoteContractReview";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -35,7 +35,7 @@ import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/comp
 import { Textarea } from "@/components/ui/textarea";
 import { ContractHeaderArt } from "@/components/contract/ContractArtwork";
 import { annotationAnchor, AnnotationCard, AnnotatedClauseBody, ClauseAnnotationRail, type AppliedAnnotation } from "@/components/contract/ContractReviewAnnotations";
-import { OpenjiuwenKbPanel } from "@/components/quote/OpenjiuwenKbPanel";
+import { authorTone } from "@/components/contract/annotationAuthorTone";
 import { useNotify } from "@/components/common/AppNotifications";
 import { getToken, useAuth } from "@/hooks/useAuth";
 import { formatDateTime } from "@/lib/quote";
@@ -300,6 +300,7 @@ export default function QuoteContract() {
   const utils = trpc.useUtils();
 
   const detail = trpc.quoteContract.get.useQuery({ contractId: id }, { enabled: Number.isFinite(id), retry: false });
+  const reviewFeed = trpc.quoteContract.reviewFeed.useQuery({ contractId: id }, { enabled: Number.isFinite(id) && !!detail.data, retry: false });
   const saveDraft = trpc.quoteContract.saveDraft.useMutation();
   const changeStatus = trpc.quoteContract.changeStatus.useMutation();
   const regenerate = trpc.quoteContract.regenerate.useMutation();
@@ -310,6 +311,7 @@ export default function QuoteContract() {
     onPartial: result => setReview(result),
     onSuccess: result => {
       setReview(result);
+      void utils.quoteContract.reviewFeed.invalidate({ contractId: id });
       // 用户已经在编辑/采纳时不要把本地批注状态重置掉；新结果只作为带提示的参考。
       if (!dirty) {
         setDismissedAnnotations([]);
@@ -327,7 +329,10 @@ export default function QuoteContract() {
       && !!input.focus?.annotationId && input.focus.clauseText === currentAnnotationDocument.current.content?.clauses[input.focus.clauseKey]?.trim(),
     onSuccess: (result, input) => {
       const suggestion = result.source !== "rule" && result.sections.annotations[0]?.suggestion;
-      if (input.focus && suggestion) setFocusedProposal({ ...input, focus: input.focus, suggestion });
+      if (input.focus && suggestion) {
+        setFocusedProposal({ ...input, focus: input.focus, suggestion });
+        void utils.quoteContract.reviewFeed.invalidate({ contractId: id });
+      }
     },
   });
   const { user } = useAuth();
@@ -365,7 +370,26 @@ export default function QuoteContract() {
   const [focusedProposal, setFocusedProposal] = useState<{ contractId: number; editToken: string; revisionNo: number; focus: ContractReviewFocus; suggestion: string } | null>(null);
 
   const doc = detail.data;
-  const review = aiReview.input?.editToken === doc?.editToken && aiReview.input?.revisionNo === doc?.revisionNo ? reviewState : null;
+  const liveReview = aiReview.input?.editToken === doc?.editToken && aiReview.input?.revisionNo === doc?.revisionNo ? reviewState : null;
+  const feedData = reviewFeed.data;
+  const feedReview: ContractAiReviewResult | null = feedData?.primary ? {
+    source: feedData.primary.source,
+    author: feedData.primary.author,
+    agentLatencyMs: null,
+    sections: {
+      conclusion: feedData.primary.conclusion,
+      mustFix: feedData.primary.mustFix,
+      missing: feedData.primary.missing,
+      nextSteps: feedData.primary.nextSteps,
+      annotations: feedData.annotations,
+    },
+  } : null;
+  const reviewBase = liveReview ?? feedReview;
+  // 当前会话的审查结果优先，再合并共享 feed；同一问题只保留一张卡，作者全部保留。
+  const mergedAnnotations = sortReviewAnnotations(mergeReviewAnnotations([
+    ...(liveReview?.sections.annotations ?? []),
+    ...(feedData?.annotations ?? []),
+  ]));
 
   // 未编辑时直接用服务器正文；编辑后以本地草稿为准（等价于原「数据到达时同步」）
   const content = draftContent ?? detail.data?.content ?? null;
@@ -378,9 +402,21 @@ export default function QuoteContract() {
   const pendingAnnotationId = regeneratingAnnotationId ?? (aiReviewItem.isPending && usableFocus ? focus?.annotationId : undefined);
   const proposal = focusedProposal?.contractId === id && focusedProposal.editToken === doc?.editToken && focusedProposal.revisionNo === doc?.revisionNo
     && focusedProposal.focus.clauseText === content?.clauses[focusedProposal.focus.clauseKey]?.trim() ? focusedProposal : null;
-  const reviewAnnotations = (review?.sections.annotations ?? []).map(annotation => proposal
+  const reviewAnnotations = mergedAnnotations.map(annotation => proposal
     && proposal.focus.annotationId === annotation.id && proposal.focus.quote === annotation.quote && proposal.focus.occurrence === annotation.occurrence
     && proposal.focus.advice === annotation.advice && proposal.focus.clauseKey === annotation.clauseKey ? { ...annotation, suggestion: proposal.suggestion } : annotation);
+  const summaryEntry = (annotation: ContractReviewAnnotation) => `${CONTRACT_CLAUSE_META[annotation.clauseKey].label}：${annotation.advice}`.slice(0, 300);
+  const review: ContractAiReviewResult | null = reviewBase ? {
+    ...reviewBase,
+    sections: {
+      ...reviewBase.sections,
+      annotations: reviewAnnotations,
+      mustFix: reviewAnnotations.filter(annotation => annotation.severity === "must-fix").map(summaryEntry).slice(0, 10),
+      missing: reviewAnnotations.filter(annotation => annotation.severity === "suggest").map(summaryEntry).slice(0, 10),
+    },
+  } : null;
+  const reviewParticipants = Array.from(new Map(reviewAnnotations.flatMap(annotation => annotation.authors).map(author => [author.userId, author])).values());
+  const isMyAnnotation = (annotation: ContractReviewAnnotation) => !!user?.id && annotation.authors.some(author => author.userId === user.id);
   const activeAnnotations = reviewAnnotations.filter(annotation => !dismissedAnnotations.includes(annotation.id));
   const annotationOrdinals: Record<string, number> = {};
   activeAnnotations.forEach((annotation, index) => { annotationOrdinals[annotation.id] = index + 1; });
@@ -446,6 +482,7 @@ export default function QuoteContract() {
       await saveDraft.mutateAsync({ contractId: id, content, editToken: draftEditToken ?? doc.editToken });
       setDirty(false);
       await utils.quoteContract.get.invalidate({ contractId: id });
+      await utils.quoteContract.reviewFeed.invalidate({ contractId: id });
       setDraftContent(null);
       setDraftEditToken(null);
       setAppliedAnnotations({});
@@ -467,6 +504,7 @@ export default function QuoteContract() {
     try {
       await changeStatus.mutateAsync({ contractId: id, status, note, editToken: doc.editToken });
       await utils.quoteContract.get.invalidate({ contractId: id });
+      await utils.quoteContract.reviewFeed.invalidate({ contractId: id });
       setMessage({ tone: "ok", text: "合同状态已更新" });
     } catch (error) {
       setMessage({ tone: "error", text: (error as Error).message || "状态更新失败" });
@@ -687,7 +725,7 @@ export default function QuoteContract() {
   };
 
   const regenerateAnnotation = async (annotation: ContractReviewAnnotation) => {
-    if (!doc.editable || appliedAnnotations[annotation.id] || pendingAnnotationId || focusedRequest.current || isContractFactPlaceholder(annotation.quote)) return;
+    if (!doc.editable || appliedAnnotations[annotation.id] || pendingAnnotationId || focusedRequest.current) return;
     const originalText = clauseText(annotation.clauseKey);
     focusedRequest.current = annotation.id;
     setRegeneratingAnnotationId(annotation.id);
@@ -749,6 +787,7 @@ export default function QuoteContract() {
             baseline={doc.content.clauses[key]}
             applied={appliedAnnotations[annotation.id]}
             canEdit={doc.editable}
+            isMine={isMyAnnotation(annotation)}
             pending={pendingAnnotationId === annotation.id}
             aiBusy={!!pendingAnnotationId}
             status={aiReviewItem.timing?.queueMs == null && !aiReviewItem.isSubmitting ? "AI 等待执行" : "AI 正在准备建议"}
@@ -892,8 +931,6 @@ export default function QuoteContract() {
         </div>
       </header>
 
-      {/* 历史报价参考（openJiuwen 自建知识库召回）：打开合同页即自动展示该客户历史与相近配置 */}
-      <OpenjiuwenKbPanel quoteId={doc.quoteId} contractId={doc.id} />
       {/* 状态轨迹 + 状态操作 */}
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(24,24,27,0.04)] print:hidden">
         <div className="flex flex-wrap items-center gap-3">
@@ -948,6 +985,13 @@ export default function QuoteContract() {
             )}
             {review?.source === "ai-model" && <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-600 ring-1 ring-zinc-200">默认模型审查</span>}
             {review?.source === "rule" && <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-zinc-500 ring-1 ring-zinc-200">规则检查</span>}
+            {review?.author && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-zinc-50 px-2 py-0.5 text-[10px] text-zinc-600 ring-1 ring-zinc-200">
+                <span className={cn("size-1.5 rounded-full", authorTone(review.author.colorKey).dot)} aria-hidden />
+                {review.author.name}
+              </span>
+            )}
+            {review && !review.author && <span className="rounded-full bg-zinc-50 px-2 py-0.5 text-[10px] text-zinc-400 ring-1 ring-zinc-200">未记录批注人</span>}
             <div className="ml-auto flex items-center gap-1.5">
               {review && (
                 <Button size="sm" variant="outline" className="h-7 px-2.5 text-[11px]" onClick={() => setReportOpen(true)}>
@@ -982,6 +1026,19 @@ export default function QuoteContract() {
                 <span className="px-2.5">建议 <strong className="ml-1 font-medium text-zinc-800">{review.sections.missing.length}</strong></span>
                 <span className="pl-2.5">下一步 <strong className="ml-1 font-medium text-zinc-800">{review.sections.nextSteps.length}</strong></span>
               </div>
+            </div>
+          )}
+
+          {review && (reviewParticipants.length > 0 || feedData?.primary?.stale) && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] leading-4 text-zinc-500 sm:pl-[38px]">
+              {reviewParticipants.length > 0 && <span className="font-medium text-zinc-600">参与审查</span>}
+              {reviewParticipants.map(author => (
+                <span key={author.userId} className="inline-flex items-center gap-1">
+                  <span className={cn("size-1.5 rounded-full", authorTone(author.colorKey).dot)} aria-hidden />
+                  {author.name}
+                </span>
+              ))}
+              {feedData?.primary?.stale && <span className="text-amber-700">合同已更新，以下批注基于旧版本</span>}
             </div>
           )}
 
@@ -1471,6 +1528,15 @@ export default function QuoteContract() {
                   <span className="tabular-nums">{doc.contractNo}</span>
                   <span aria-hidden className="size-1 rounded-full bg-zinc-300" />
                   <span>{review?.source === "ai-agent" ? "中台审查" : review?.source === "ai-model" ? "默认模型审查" : "规则检查"}</span>
+                  {review?.author && (
+                    <>
+                      <span aria-hidden className="size-1 rounded-full bg-zinc-300" />
+                      <span className="inline-flex items-center gap-1">
+                        <span className={cn("size-1.5 rounded-full", authorTone(review.author.colorKey).dot)} aria-hidden />
+                        {review.author.name}
+                      </span>
+                    </>
+                  )}
                   {review?.source === "ai-agent" && review.agentLatencyMs ? (
                     <>
                       <span aria-hidden className="size-1 rounded-full bg-zinc-300" />
@@ -1537,6 +1603,13 @@ export default function QuoteContract() {
                               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] font-medium text-zinc-900">
                                 <span className={cn("text-[10px] font-normal", annotation.severity === "must-fix" && !applied ? "text-red-600" : "text-zinc-400")}>{annotation.severity === "must-fix" ? "必改" : "建议"}</span>
                                 {CONTRACT_CLAUSE_META[annotation.clauseKey].label}
+                                {annotation.authors.map(author => (
+                                  <span key={author.userId} className="inline-flex items-center gap-1 rounded-full bg-zinc-50 px-1.5 py-0.5 text-[9.5px] font-normal text-zinc-500 ring-1 ring-zinc-200">
+                                    <span className={cn("size-1.5 rounded-full", authorTone(author.colorKey).dot)} aria-hidden />
+                                    {author.name}
+                                  </span>
+                                ))}
+                                {annotation.stale && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-normal text-amber-700 ring-1 ring-amber-100">旧版本</span>}
                                 {applied && <span className="rounded-full bg-zinc-50 px-1.5 py-0.5 text-[9.5px] text-zinc-600 ring-1 ring-zinc-200">已采纳</span>}
                               </span>
                               <span className="mt-1 line-clamp-2 block text-[12px] leading-5 text-zinc-600">{annotation.advice}</span>

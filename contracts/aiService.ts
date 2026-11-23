@@ -33,6 +33,8 @@ export const configInputSchema = z
     apiKey: z.string().trim().max(4096).optional(),
     baseUrl: z.string().trim().max(512).optional(),
     model: z.string().trim().max(200).optional(),
+    /** 深度思考开关；省略时沿用当前值（首次配置默认开启）。 */
+    thinkingEnabled: z.boolean().optional(),
     expectedVersion: z.number().int().nonnegative(),
   })
   .strict();

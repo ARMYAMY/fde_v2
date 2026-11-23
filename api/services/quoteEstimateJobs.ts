@@ -5,10 +5,11 @@ import { getSqliteClient } from "../queries/connection";
 import { withAiActor, withAiLane } from "./aiResources";
 import { withAiTaskProgress } from "./aiTaskProgress";
 import { estimateBuilderWithAi } from "./quoteBuilderEstimateService";
+import { BUILDER_CLARIFICATION_MESSAGE, builderClarificationQuestions } from "./quoteEstimateClarification";
 import { sanitizeCopilotWarnings } from "./copilotWarnings";
 import { BuilderEstimateInputSchema, BuilderEstimateResultSchema, type BuilderEstimateInput } from "@contracts/quoteBuilderEstimate";
 
-type Job = { task_kind: QuoteAiTaskKind | null; lane: "fast" | "slow"; started_at: number | null; first_token_at: number | null; finished_at: number | null; partial_json: string | null; progress_text: string; stage: string | null; user_id: number; request_id: string; input_json: string; status: "queued" | "running" | "succeeded" | "failed" | "cancelled"; result_json: string | null; error: string | null; created_at: number; updated_at: number; attempt: number };
+type Job = { task_kind: QuoteAiTaskKind | null; lane: "fast" | "slow"; started_at: number | null; first_token_at: number | null; finished_at: number | null; partial_json: string | null; progress_text: string; stage: string | null; user_id: number; request_id: string; input_json: string; status: "queued" | "running" | "succeeded" | "failed" | "cancelled"; result_json: string | null; error: string | null; clarification_questions: string | null; created_at: number; updated_at: number; attempt: number };
 // A single runtime registry survives Vite module reloads; durable ownership remains in SQLite.
 const runtime = globalThis as typeof globalThis & { __quoteEstimateRuns?: Map<string, AbortController> };
 const runs = runtime.__quoteEstimateRuns ??= new Map();
@@ -35,11 +36,11 @@ function dbOf() {
   db.transaction(() => {
     db.exec(`CREATE TABLE IF NOT EXISTS quote_estimate_jobs (
       user_id INTEGER NOT NULL, request_id TEXT NOT NULL, input_json TEXT NOT NULL,
-      status TEXT NOT NULL, result_json TEXT, error TEXT, attempt INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL, result_json TEXT, error TEXT, clarification_questions TEXT, attempt INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY (user_id, request_id)
     ); CREATE INDEX IF NOT EXISTS idx_quote_estimate_jobs_active ON quote_estimate_jobs(status, updated_at);`);
-    const additions: Record<string, string> = { lane: "TEXT NOT NULL DEFAULT 'slow'", started_at: "INTEGER", first_token_at: "INTEGER", finished_at: "INTEGER", partial_json: "TEXT", progress_text: "TEXT NOT NULL DEFAULT ''", stage: "TEXT", task_kind: "TEXT", task_scope: "TEXT", attachment_name: "TEXT" };
+    const additions: Record<string, string> = { lane: "TEXT NOT NULL DEFAULT 'slow'", started_at: "INTEGER", first_token_at: "INTEGER", finished_at: "INTEGER", partial_json: "TEXT", progress_text: "TEXT NOT NULL DEFAULT ''", stage: "TEXT", task_kind: "TEXT", task_scope: "TEXT", attachment_name: "TEXT", clarification_questions: "TEXT" };
     const columns = new Set((db.prepare("PRAGMA table_info(quote_estimate_jobs)").all() as Array<{ name: string }>).map(column => column.name));
     for (const [name, type] of Object.entries(additions)) if (!columns.has(name)) db.exec(`ALTER TABLE quote_estimate_jobs ADD COLUMN ${name} ${type}`);
     if (!columns.has("task_kind")) db.exec(`UPDATE quote_estimate_jobs SET
@@ -55,7 +56,7 @@ function dbOf() {
   return db;
 }
 
-const statusFields = `user_id,request_id,status,result_json,error,attempt,created_at,updated_at,lane,started_at,first_token_at,finished_at,partial_json,progress_text,stage,task_kind,
+const statusFields = `user_id,request_id,status,result_json,error,attempt,created_at,updated_at,lane,started_at,first_token_at,finished_at,partial_json,progress_text,stage,task_kind,clarification_questions,
   CASE WHEN task_kind='recognize' THEN json_object('taskKind',task_kind,'scope',task_scope,'payload',json_object('fileName',attachment_name))
     WHEN task_kind IS NOT NULL THEN input_json ELSE '{}' END AS input_json`;
 
@@ -77,8 +78,23 @@ function find(userId: number, requestId: string, expectTask?: boolean): Job {
 function timing(job: Job) {
   return { lane: job.lane, queueMs: job.started_at == null ? null : job.started_at - job.created_at, firstTokenMs: job.started_at == null || job.first_token_at == null ? null : job.first_token_at - job.started_at, totalMs: job.finished_at == null ? null : job.finished_at - job.created_at };
 }
+/** 新版把追问单独存列；旧版失败任务把追问拼在 error 里，继续草稿时按同一分隔符还原。 */
+function clarificationOf(job: Job): string[] {
+  if (job.clarification_questions) {
+    try {
+      const parsed = JSON.parse(job.clarification_questions) as unknown;
+      if (Array.isArray(parsed)) return parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 8);
+    } catch {
+      // 保留旧文案兜底。
+    }
+  }
+  const legacyPrefix = `${BUILDER_CLARIFICATION_MESSAGE}：`;
+  if (!job.error?.startsWith(legacyPrefix)) return [];
+  return job.error.slice(legacyPrefix.length).split("；").map(question => question.trim()).filter(Boolean).slice(0, 8);
+}
 function view(job: Job) {
   return { requestId: job.request_id, status: job.status, attempt: job.attempt, createdAt: job.created_at, error: job.error,
+    questions: clarificationOf(job),
     timing: timing(job), result: job.result_json ? BuilderEstimateResultSchema.parse(JSON.parse(job.result_json)) : null };
 }
 function taskView(job: Job) {
@@ -179,10 +195,12 @@ async function run(userId: number, requestId: string, lane: Job["lane"], control
       ? handlers.executeQuoteAiTask(task.taskKind, task.payload, userId, controller.signal)
       : estimateBuilderWithAi(input!, { userId, actor: handlers.quoteAiTaskActor(userId), signal: controller.signal, operationTimeoutMs: 170_000 }))));
     controller.signal.throwIfAborted();
-    db.prepare(`UPDATE quote_estimate_jobs SET status='succeeded', result_json=?, error=NULL, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`).run(JSON.stringify(result), Date.now(), Date.now(), userId, requestId);
+    db.prepare(`UPDATE quote_estimate_jobs SET status='succeeded', result_json=?, error=NULL, clarification_questions=NULL, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`).run(JSON.stringify(result), Date.now(), Date.now(), userId, requestId);
   } catch (error) {
+    const clarification = builderClarificationQuestions(error);
     const message = controller.signal.aborted ? "本次估算已停止，需求已保留，可重新估算" : error instanceof TRPCError ? error.message : "后台估算未完成，需求已保留，请重试";
-    db.prepare(`UPDATE quote_estimate_jobs SET status='failed', error=?, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`).run(message.slice(0, 500), Date.now(), Date.now(), userId, requestId);
+    db.prepare(`UPDATE quote_estimate_jobs SET status='failed', error=?, clarification_questions=?, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`)
+      .run(message.slice(0, 500), clarification?.length ? JSON.stringify(clarification) : null, Date.now(), Date.now(), userId, requestId);
   } finally {
     clearInterval(heartbeat); clearTimeout(deadline);
     scheduleDrain();
@@ -239,6 +257,28 @@ export async function latestQuoteAiTask(userId: number, scope: string) {
   const row = dbOf().prepare(`SELECT request_id FROM quote_estimate_jobs WHERE user_id=? AND task_scope=?
     AND (status IN ('queued','running') OR updated_at >= ?) ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(userId, scope, Date.now() - retentionMs) as { request_id: string } | undefined;
   return row ? getQuoteAiTask(userId, row.request_id) : null;
+}
+export type QuoteEstimateStatusView = { requestId: string; status: Job["status"]; error: string | null; stage: string | null; updatedAt: number };
+/**
+ * 报价列表「进行中的报价」只查询当前账号、纯估算任务的状态；
+ * 不返回需求原文或估算结果，避免把业务内容带到列表页。
+ */
+export function listQuoteEstimateStatuses(userId: number, requestIds: string[]): QuoteEstimateStatusView[] {
+  const ids = [...new Set(requestIds)].slice(0, 10);
+  if (!ids.length) return [];
+  const db = dbOf();
+  const now = Date.now();
+  const placeholders = ids.map(() => "?").join(",");
+  // 与 find() 一致：运行中任务 60 秒没有心跳视为后台中断，列表不能永久显示“生成中”。
+  db.prepare(`UPDATE quote_estimate_jobs SET status='failed', error=?, finished_at=?, updated_at=?
+    WHERE user_id=? AND task_kind IS NULL AND request_id IN (${placeholders}) AND status='running' AND updated_at < ?`)
+    .run(staleMessage, now, now, userId, ...ids, now - 60_000);
+  const rows = db.prepare(`SELECT request_id,status,error,stage,updated_at FROM quote_estimate_jobs
+    WHERE user_id=? AND task_kind IS NULL AND request_id IN (${placeholders})
+      AND (status IN ('queued','running') OR updated_at >= ?) ORDER BY created_at DESC, rowid DESC`)
+    .all(userId, ...ids, now - retentionMs) as Array<{ request_id: string; status: Job["status"]; error: string | null; stage: string | null; updated_at: number }>;
+  if (rows.some(row => row.status === "queued")) scheduleDrain();
+  return rows.map(row => ({ requestId: row.request_id, status: row.status, error: row.error, stage: row.stage, updatedAt: row.updated_at }));
 }
 function cancelJob(userId: number, requestId: string, expectTask: boolean, message: string) {
   find(userId, requestId, expectTask);

@@ -4,7 +4,7 @@ import { chatRequestSchema } from "@contracts/aiService";
 import { getSessionUserFromRequest, type SessionUser } from "../context";
 import { resolveAiConfig } from "../services/aiServiceConfig";
 import { AiServiceError } from "../services/aiResources";
-import { aiTimeout, providerCall, providerJson } from "../services/aiProvider";
+import { aiTimeout, providerCall, providerJson, thinkingParams } from "../services/aiProvider";
 
 export const aiRoutes = new Hono<{ Variables: { user: SessionUser } }>();
 aiRoutes.use("*", async (c, next) => {
@@ -73,6 +73,7 @@ aiRoutes.post("/chat", async c => {
           input.max_tokens ??
           (input.purpose === "weekly_section" ? 8192 : 32768),
         stream: input.stream ?? true,
+        ...thinkingParams(config),
       })
     );
     if (

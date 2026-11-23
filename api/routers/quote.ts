@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { StartQuoteAiTaskSchema } from "@contracts/quoteAiTask";
-import { startQuoteAiTask, getQuoteAiTask, latestQuoteAiTask, cancelQuoteAiTask } from "../services/quoteEstimateJobs";
+import { startQuoteAiTask, getQuoteAiTask, latestQuoteAiTask, cancelQuoteAiTask, listQuoteEstimateStatuses } from "../services/quoteEstimateJobs";
 import { startQuoteEstimate, getQuoteEstimate, cancelQuoteEstimate } from "../services/quoteEstimateJobs";
 import { PriceBookRulesSchema, QuoteConfigSchema, QuoteListStatusFilterSchema, QuotePresentationSchema, QuotePricingError, QuoteStatusSchema } from "@contracts/quote";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
@@ -69,9 +69,12 @@ export const quoteRouter = createRouter({
   estimateJobs: createRouter({
     start: protectedQuery.input(BuilderEstimateInputSchema.extend({ requestId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/) })).mutation(async ({ input, ctx }) => {
       await ensureDefaultPriceBook(ctx.user.id);
-      return startQuoteEstimate(ctx.user.id, input.requestId, { requirement: input.requirement, priceBookId: input.priceBookId });
+      return startQuoteEstimate(ctx.user.id, input.requestId, { requirement: input.requirement, priceBookId: input.priceBookId, provisional: input.provisional, clarificationAnswers: input.clarificationAnswers });
     }),
     get: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).query(({ input, ctx }) => getQuoteEstimate(ctx.user.id, input.requestId)),
+    statuses: protectedQuery
+      .input(z.object({ requestIds: z.array(z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/)).max(10) }))
+      .query(({ input, ctx }) => listQuoteEstimateStatuses(ctx.user.id, input.requestIds)),
     cancel: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).mutation(({ input, ctx }) => cancelQuoteEstimate(ctx.user.id, input.requestId)),
   }),
   catalogs: createRouter({

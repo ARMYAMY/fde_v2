@@ -6,6 +6,8 @@ interface User {
   id: number;
   username: string;
   displayName: string | null;
+  realName?: string | null;
+  source?: string | null;
   role: string;
   passwordChangeOnly?: boolean;
 }

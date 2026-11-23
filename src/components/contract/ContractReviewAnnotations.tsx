@@ -7,6 +7,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/components/quote/QuoteDialog";
 import { cn } from "@/lib/utils";
+import { authorTone } from "./annotationAuthorTone";
 
 export type AppliedAnnotation = {
   mode: "replace" | "append" | "chapter";
@@ -147,7 +148,7 @@ function ParagraphWithAnnotations({ line, placements, appliedBy, ordinals, onSel
             )}
           >
             {segment.text}
-            <sup className={cn("ml-0.5 inline-flex min-w-[13px] items-center justify-center rounded-full px-0.5 text-[8.5px] font-semibold leading-[13px] align-super print:hidden", MARKER_CLASS[tone])}>
+            <sup className={cn("ml-0.5 inline-flex min-w-[13px] items-center justify-center rounded-full px-0.5 text-[8.5px] font-semibold leading-[13px] align-super print:hidden", applied ? MARKER_CLASS.applied : cn(MARKER_CLASS[tone], authorTone(annotation.authors[0]?.colorKey).marker))}>
               {ordinals[annotation.id] ?? "?"}
             </sup>
           </button>
@@ -202,7 +203,7 @@ export function ClauseAnnotationRail({ clauseKey, count, children }: { clauseKey
 }
 
 /** 单条批注卡：原文/建议 + 采纳、撤销修改、重新生成、撤回。 */
-export function AnnotationCard({ annotation, ordinal, clauseLabel, text, baseline, applied, canEdit, pending, aiBusy, status, error, onApply, onUndo, onRegenerate, onDismiss }: {
+export function AnnotationCard({ annotation, ordinal, clauseLabel, text, baseline, applied, canEdit, isMine, pending, aiBusy, status, error, onApply, onUndo, onRegenerate, onDismiss }: {
   annotation: ContractReviewAnnotation;
   ordinal: number;
   clauseLabel: string;
@@ -210,6 +211,8 @@ export function AnnotationCard({ annotation, ordinal, clauseLabel, text, baselin
   baseline: string;
   applied?: AppliedAnnotation;
   canEdit: boolean;
+  /** 当前用户是否参与过这条批注的审查；只有本人批注才显示 AI 换一版。 */
+  isMine: boolean;
   pending: boolean;
   aiBusy: boolean;
   status?: string;
@@ -235,8 +238,8 @@ export function AnnotationCard({ annotation, ordinal, clauseLabel, text, baselin
     editTrigger.current = trigger;
     setApplyFailed(false);
     setEditor({
-      mode: fromSuggestion ? "append" : editChapter ? "chapter" : "replace", originalText: text,
-      value: fromSuggestion ? annotation.suggestion : editChapter ? text : state.canApply ? annotation.suggestion : needsFact ? "" : text.slice(anchor!.start, anchor!.end),
+      mode: fromSuggestion ? (needsFact ? "chapter" : "append") : editChapter ? "chapter" : "replace", originalText: text,
+      value: fromSuggestion ? annotation.suggestion : editChapter ? (needsFact && annotation.suggestion ? annotation.suggestion : text) : state.canApply ? annotation.suggestion : needsFact ? "" : text.slice(anchor!.start, anchor!.end),
     });
   };
   const editLabel = editor?.mode === "chapter" ? "编辑整段条款" : editor?.mode === "append" ? "追加到条款末尾" : "替换为";
@@ -251,16 +254,17 @@ export function AnnotationCard({ annotation, ordinal, clauseLabel, text, baselin
     </>
   );
   const tone = applied ? "applied" : annotation.severity;
+  const annotationTone = authorTone(annotation.authors[0]?.colorKey);
   return (
     <article
       ref={card}
       tabIndex={-1}
       id={`contract-annotation-${annotation.id}`}
       data-annotation-card={annotation.id}
-      className="contract-rise scroll-mt-24 rounded-lg border border-zinc-200 bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
+      className={cn("contract-rise scroll-mt-24 rounded-lg border border-zinc-200 border-l-2 bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(24,24,27,0.04)]", applied ? "border-l-zinc-300" : annotationTone.border)}
     >
       <div className="flex items-start gap-2">
-        <span className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums", MARKER_CLASS[tone])}>
+        <span className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums", applied ? MARKER_CLASS.applied : cn(MARKER_CLASS[tone], annotationTone.marker))}>
           {applied ? <Check className="size-3" aria-hidden /> : ordinal}
         </span>
         <div className="min-w-0 flex-1">
@@ -282,6 +286,20 @@ export function AnnotationCard({ annotation, ordinal, clauseLabel, text, baselin
         >
           <X className="size-3.5" aria-hidden />
         </button>
+      </div>
+
+      <div className="mt-1 flex flex-wrap items-center gap-1">
+        {annotation.authors.length === 0 && <span className="rounded-full bg-zinc-50 px-1.5 py-0.5 text-[9.5px] font-medium text-zinc-400 ring-1 ring-inset ring-zinc-200">未记录批注人</span>}
+        {annotation.authors.map(author => {
+          const tone = authorTone(author.colorKey);
+          return (
+            <span key={author.userId} data-author-id={author.userId} data-author-color={author.colorKey} className={cn("inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium ring-1 ring-inset", tone.chip)}>
+              <span className={cn("size-1.5 rounded-full", tone.dot)} aria-hidden />
+              {author.name}
+            </span>
+          );
+        })}
+        {annotation.stale && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-700 ring-1 ring-inset ring-amber-100">旧版本</span>}
       </div>
 
       {annotation.quote && (
@@ -307,7 +325,7 @@ export function AnnotationCard({ annotation, ordinal, clauseLabel, text, baselin
       )}
       {error && !editor && <p role="alert" className="mt-2 text-[11px] leading-4 text-red-600">{error}</p>}
       {!error && canEdit && !applied && (needsFact || (!state.canApply && annotation.quote && !anchor)) && (
-        <p className="mt-2 text-[11px] leading-4 text-zinc-600">{needsFact ? "缺少实际日期或约定信息，请手写填写。" : state.hint}</p>
+        <p className="mt-2 text-[11px] leading-4 text-zinc-600">{needsFact ? (annotation.suggestion ? "AI 已给出表述，日期等事实请核对后写入。" : "缺少实际日期或约定信息，请手写填写。") : state.hint}</p>
       )}
       {!error && !applied && state.hint && state.canApply && (
         <p className="mt-2 text-[11px] leading-4 text-zinc-400">{state.hint}</p>
@@ -382,7 +400,7 @@ export function AnnotationCard({ annotation, ordinal, clauseLabel, text, baselin
         {canEdit && !applied && <Button size="sm" variant={state.canApply && !needsFact ? "outline" : "default"} className="h-7 px-2.5 text-[11px]" onClick={event => startEditing(event.currentTarget)}>
           <Pencil className="size-3" aria-hidden /> 手写修改
         </Button>}
-        {canEdit && !applied && !needsFact && (!annotation.quote || anchor) && <Button
+        {canEdit && !applied && isMine && (!annotation.quote || anchor) && <Button
           size="sm"
           variant="outline"
           className="h-7 px-2.5 text-[11px]"

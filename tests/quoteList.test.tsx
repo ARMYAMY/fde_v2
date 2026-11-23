@@ -18,6 +18,9 @@ const api = vi.hoisted(() => ({
   saveState: { isPending: false },
   query: new URLSearchParams(),
   summary: null as null | { totalCount: number; draftCount: number; pendingApprovalCount: number; redlineCount: number; totalAmountCents: number; averageMarginPercent: number | null },
+  estimateStatuses: [] as Array<{ requestId: string; status: string; error: string | null; stage: string | null; updatedAt: number }>,
+  estimateStatusCalls: [] as string[][],
+  cancelCalls: [] as string[],
 }));
 vi.mock("react-router", () => ({
   useNavigate: () => api.navigate,
@@ -54,11 +57,21 @@ vi.mock("../src/providers/trpc", () => ({
         get: { useQuery: () => ({ data: { fullName: "北京神州鲲泰信息技术有限公司 · FDE 技术交付中心", website: "", defaultOwnerPhone: "", defaultOwnerEmail: "" }, isLoading: false, error: null }) },
       },
       get: { useQuery: () => ({ data: undefined, isLoading: false, error: null }) },
+      estimateJobs: {
+        statuses: {
+          useQuery: (input: { requestIds: string[] }) => {
+            api.estimateStatusCalls.push(input.requestIds);
+            return { data: api.estimateStatuses.filter(row => input.requestIds.includes(row.requestId)), isLoading: false, error: null };
+          },
+        },
+        cancel: { useMutation: () => ({ isPending: false, mutateAsync: async (input: { requestId: string }) => { api.cancelCalls.push(input.requestId); return { status: "cancelled" }; } }) },
+      },
     },
   },
 }));
 
 import QuoteList from "../src/pages/QuoteList";
+import { listQuoteDrafts, writeQuoteDraft, type QuoteLocalDraft } from "../src/lib/quoteDraft";
 import { AppProviders } from "./support/AppProviders";
 
 const rules = defaultPriceBookRules();
@@ -79,6 +92,7 @@ async function click(element: Element) { await act(async () => { element.dispatc
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sessionStorage.clear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   api.isAdmin = true;
   api.listItems = [];
@@ -90,6 +104,9 @@ beforeEach(() => {
   api.restoreCalls = [];
   api.deleteError = null;
   api.query = new URLSearchParams();
+  api.estimateStatuses = [];
+  api.estimateStatusCalls = [];
+  api.cancelCalls = [];
   api.catalogs = [{ id: 3, name: "FDE 标准价目表", version: 3, status: "active", contentHash: "hash-3", activatedAt: new Date(), rulesJson: rules }];
   api.saveState.isPending = false;
   api.refetch.mockResolvedValue(undefined);
@@ -187,18 +204,18 @@ describe("报价列表首页 UI 规范（工具栏/搜索栏/统计条/模板卡
     expect(filled).toContain("触发红线待审批");
   });
 
-  it("模板卡点击后写入草稿暂存并跳转工作台（不是静态卡片）", async () => {
+  it("模板卡点击后新建独立草稿并跳转工作台（不是静态卡片）", async () => {
     await render();
     const cards = Array.from(document.querySelectorAll("button")).filter(node => node.textContent?.includes("套用 →"));
     expect(cards).toHaveLength(3);
     await click(cards[0]);
-    const raw = sessionStorage.getItem("fde:quote-draft:v1:1");
-    expect(raw).toBeTruthy();
-    const draft = JSON.parse(raw as string);
-    expect(draft.builder.items.length).toBeGreaterThanOrEqual(3);
-    expect(draft.builder.items[0].roleId).toBeTruthy();
-    expect(draft.priceBookHash).toBe("hash-3");
-    expect(api.navigate).toHaveBeenCalledWith("/quotes/builder");
+    const drafts = listQuoteDrafts(sessionStorage, 1);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].builder.items.length).toBeGreaterThanOrEqual(3);
+    expect(drafts[0].builder.items[0].roleId).toBeTruthy();
+    expect(drafts[0].priceBookHash).toBe("hash-3");
+    expect(api.navigate).toHaveBeenCalledWith(expect.stringContaining("/quotes/builder?draft="));
+    expect(api.navigate).toHaveBeenCalledWith(expect.stringContaining("from=template"));
   });
 });
 
@@ -265,5 +282,65 @@ describe("报价软删除：行内删除入口、二次确认与回收站恢复"
     await click(button("恢复"));
     expect(api.restoreCalls).toEqual([7]);
     expect(api.invalidate).toHaveBeenCalled();
+  });
+});
+
+describe("进行中的报价：未保存草稿与 AI 估算状态", () => {
+  function localDraft(patch: Partial<QuoteLocalDraft> = {}): QuoteLocalDraft {
+    return {
+      version: 2, draftId: "draft-running", savedAt: Date.now(), priceBookHash: "hash-3", title: "券商知识库报价", customerName: "测试券商", requestId: "request-1",
+      builder: {
+        discountPct: 100, generatedItemIds: [], estimate: null, items: [],
+        requirement: { text: "客户需要知识库", completed: false, materials: [], estimateJob: { requestId: "job-1", content: "客户需要知识库", priceBookId: 3 } },
+      },
+      ...patch,
+    };
+  }
+
+  it("AI 估算进行中时显示「AI 生成报价中」，点查看进度回到同一份草稿", async () => {
+    writeQuoteDraft(sessionStorage, 1, localDraft());
+    api.estimateStatuses = [{ requestId: "job-1", status: "running", error: null, stage: null, updatedAt: Date.now() }];
+    await render();
+    expect(host.textContent).toContain("进行中的报价");
+    expect(host.textContent).toContain("AI 生成报价中");
+    expect(host.textContent).toContain("券商知识库报价");
+    expect(api.estimateStatusCalls).toContainEqual(["job-1"]);
+    await click(button("查看进度"));
+    expect(api.navigate).toHaveBeenCalledWith("/quotes/builder?draft=draft-running");
+  });
+
+  it("估算完成后提示待保存，没有后台任务时显示未保存草稿", async () => {
+    writeQuoteDraft(sessionStorage, 1, localDraft());
+    api.estimateStatuses = [{ requestId: "job-1", status: "succeeded", error: null, stage: null, updatedAt: Date.now() }];
+    await render();
+    expect(host.textContent).toContain("估算完成 · 待保存");
+    await click(button("继续处理"));
+    expect(api.navigate).toHaveBeenCalledWith("/quotes/builder?draft=draft-running");
+
+    await act(async () => root.unmount());
+    host.innerHTML = "";
+    sessionStorage.clear();
+    writeQuoteDraft(sessionStorage, 1, localDraft({ draftId: "draft-manual", title: "手动整理的报价", builder: { ...localDraft().builder, requirement: { text: "手动需求", completed: false, materials: [] } } }));
+    api.estimateStatuses = [];
+    root = createRoot(host);
+    await render();
+    expect(host.textContent).toContain("未保存草稿");
+    expect(host.textContent).toContain("手动整理的报价");
+  });
+
+  it("丢弃未保存报价会先取消后台任务，再移除本地草稿", async () => {
+    writeQuoteDraft(sessionStorage, 1, localDraft());
+    api.estimateStatuses = [{ requestId: "job-1", status: "running", error: null, stage: null, updatedAt: Date.now() }];
+    await render();
+    await click(button("查看进度"));
+    const discard = document.querySelector('[aria-label="丢弃 券商知识库报价"]') as HTMLButtonElement;
+    expect(discard).toBeTruthy();
+    await click(discard);
+    expect(document.body.textContent).toContain("丢弃这份未保存的报价");
+    await click(button("丢弃报价"));
+    await act(async () => { await Promise.resolve(); });
+    expect(api.cancelCalls).toEqual(["job-1"]);
+    expect(listQuoteDrafts(sessionStorage, 1)).toEqual([]);
+    expect(host.textContent).not.toContain("券商知识库报价");
   });
 });

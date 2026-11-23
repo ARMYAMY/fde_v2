@@ -211,7 +211,7 @@ describe("报价进展跟进卡", () => {
   it.each([false, true])("未知成本待批不可批准、拒绝或归档，可审批=%s", async canApprove => {
     await render({ status: "pending_approval", approvalGate: unknownGate, canApprove });
     expect(text()).toContain("成本待补全");
-    expect(text()).toContain("管理员也不能批准或导出");
+    expect(text()).toContain("管理员也不能批准、导出或生成合同");
     expect(text()).toContain("新价目表补全成本");
     await openOtherStates();
     const actions = Array.from(host.querySelectorAll("button")).map(node => node.textContent ?? "");

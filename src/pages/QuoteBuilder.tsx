@@ -15,26 +15,44 @@ import { Dialog } from "@/components/ui/dialog";
 import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/components/quote/QuoteDialog";
 import { QuotePageHeader, QuoteStepTrail } from "@/components/quote/QuotePageHeader";
 import { displayPriceBookName, formatCents } from "@/lib/quote";
-import { clearQuoteDraft, quoteDraftKey, readQuoteDraft, writeQuoteDraft, type BuilderDraft } from "@/lib/quoteDraft";
+import { readQuoteDraft, removeQuoteDraft, writeQuoteDraft, type BuilderDraft } from "@/lib/quoteDraft";
+
+/** 新建报价永远从空白开始；只有显式带 ?draft= 时才恢复旧草稿。 */
+const EMPTY_BUILDER_DRAFT: BuilderDraft = {
+  items: [], discountPct: 100, generatedItemIds: [], estimate: null,
+  requirement: { text: "", materials: [], completed: false },
+};
 
 export default function QuoteBuilder() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const utils = trpc.useUtils();
   const { user } = useAuth();
-  const draftKey = quoteDraftKey(user?.id);
-  /** 入口带参：项目详情 / 客户详情跳转时预填客户并落关联。草稿恢复优先于入口参数。 */
+  /** 入口带参：项目详情 / 客户详情跳转时预填客户并落关联；只用于新报价，不再抢在显式恢复之前生效。 */
   const entryProjectId = Number(searchParams.get("projectId")) || null;
   const entryCustomerGroupId = Number(searchParams.get("customerGroupId")) || null;
   const entryCustomerName = searchParams.get("customerName")?.trim() ?? "";
+  const requestedDraftId = searchParams.get("draft")?.trim() || null;
+  const fromTemplate = searchParams.get("from") === "template";
+  const [draftId] = useState(() => requestedDraftId ?? createBusinessId());
   const [restored] = useState(() => {
-    try { return readQuoteDraft(sessionStorage, draftKey); } catch { return null; }
+    if (!requestedDraftId) return null;
+    try { return readQuoteDraft(sessionStorage, user?.id, requestedDraftId); } catch { return null; }
   });
   const [builderDraft, setBuilderDraft] = useState<BuilderDraft | null>(restored?.builder ?? null);
   const [storageFailed, setStorageFailed] = useState(false);
   const saved = useRef(false);
   const saveRequest = useRef({ id: restored?.requestId ?? createBusinessId(), signature: restored?.requestSignature ?? "" });
   const [requestVersion, setRequestVersion] = useState(0);
+  // 新报价也把 draftId 写进地址：刷新或从历史返回时接回同一份草稿；列表「新建报价」不带参时始终是空白。
+  useEffect(() => {
+    if (searchParams.get("draft") === draftId) return;
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set("draft", draftId);
+      return next;
+    }, { replace: true });
+  }, [searchParams, draftId, setSearchParams]);
   const catalogs = trpc.quote.catalogs.list.useQuery(undefined, { retry: false });
   const activeBook = catalogs.data?.find(book => book.status === "active");
   const rules = activeBook?.rulesJson as PriceBookRules | undefined;
@@ -83,7 +101,7 @@ export default function QuoteBuilder() {
   const createQuote = trpc.quote.create.useMutation({
     onSuccess: result => {
       saved.current = true;
-      try { clearQuoteDraft(sessionStorage, draftKey); } catch { /* 服务端已保存。 */ }
+      try { removeQuoteDraft(sessionStorage, user?.id, draftId); } catch { /* 服务端已保存。 */ }
       void utils.quote.list.invalidate();
       setPending(null); setCreateError("");
       navigate(`/quotes/${result.quote.id}`);
@@ -92,26 +110,26 @@ export default function QuoteBuilder() {
   });
 
   useEffect(() => {
-    if (saved.current || !builderDraft || !draftKey) return;
+    if (saved.current || !builderDraft || !user?.id) return;
     const hasContent = builderDraft.items.length > 0 || builderDraft.requirement.text.trim() || builderDraft.requirement.materials.length > 0 || title.trim() || customerName.trim();
     if (!hasContent) return;
     try {
-      const ok = writeQuoteDraft(sessionStorage, draftKey, { version: 1, savedAt: Date.now(), priceBookHash: activeBook?.contentHash ?? restored?.priceBookHash ?? "", title, customerName, requestId: saveRequest.current.id, requestSignature: saveRequest.current.signature, builder: builderDraft });
+      const ok = writeQuoteDraft(sessionStorage, user.id, { version: 2, draftId, savedAt: Date.now(), priceBookHash: activeBook?.contentHash ?? restored?.priceBookHash ?? "", title, customerName, requestId: saveRequest.current.id, requestSignature: saveRequest.current.signature, builder: builderDraft });
       setStorageFailed(!ok);
     } catch { setStorageFailed(true); }
-  }, [builderDraft, title, customerName, draftKey, activeBook?.contentHash, restored?.priceBookHash, requestVersion]);
+  }, [builderDraft, title, customerName, user?.id, draftId, activeBook?.contentHash, restored?.priceBookHash, requestVersion]);
 
-  // 进入页面时用统一通知说明草稿恢复；等价目表加载完再判断版本是否变化，避免提示先出现再改口。
+  // 只在显式继续旧草稿时说明恢复；新建报价和模板载入不弹恢复提示。
   useEffect(() => {
-    if (!restored || restoredNoticeShown.current || catalogs.isLoading) return;
+    if (!restored || fromTemplate || restoredNoticeShown.current || catalogs.isLoading) return;
     restoredNoticeShown.current = true;
     const priceBookChanged = Boolean(activeBook && restored.priceBookHash !== activeBook.contentHash);
     notify.info(
-      "已恢复上次未保存的报价",
+      "已继续上次未保存的报价",
       priceBookChanged ? "价目表已更新，金额已按最新版本重算，请核对后保存。" : "需求材料和人工修改均已保留。",
       { icon: History, dedupeKey: "quote-builder-restored", durationMs: 4200 },
     );
-  }, [restored, catalogs.isLoading, activeBook, notify]);
+  }, [restored, fromTemplate, catalogs.isLoading, activeBook, notify]);
 
   function openCreate(items: BuilderItem[], discountPct: number, estimateId?: string) {
     if (!activeBook || !rules) return;
@@ -141,7 +159,7 @@ export default function QuoteBuilder() {
   return (
     <div className="-m-4 min-h-[calc(100vh-57px)] bg-zinc-100 p-4 lg:-m-6 lg:p-6">
     <div className="quote-theme mx-auto w-full max-w-6xl space-y-6 pb-28">
-      <QuotePageHeader onBack={() => navigate("/quotes")} eyebrow="FDE · QUOTATION WORKSPACE" title="新建报价" description="整理需求、核对明细，生成报价单。" actions={<QuoteStepTrail current={stage} />} />
+      <QuotePageHeader onBack={() => navigate("/quotes")} eyebrow="FDE · QUOTATION WORKSPACE" title={restored ? "继续未保存的报价" : "新建报价"} description={restored ? "上次离开时的需求和明细已保留，核对后继续生成或保存。" : "整理需求、核对明细，生成报价单。"} actions={<QuoteStepTrail current={stage} />} />
 
       {storageFailed && <p role="alert" className="rounded-xl border border-red-200/70 bg-red-50 px-4 py-3 text-sm text-red-700">当前浏览器无法暂存草稿，请在离开页面前保存报价单。</p>}
       {catalogs.isLoading ? (
@@ -165,9 +183,9 @@ export default function QuoteBuilder() {
       ) : (
         <>
           {/* LANE-A:shell 页面容器：灰底白卡由页面提供，原来的「计价基线」长条已并入需求卡底部，不再单独占一行 */}
-          <BuilderPanel roles={roles} catalog={catalog} priceBookId={activeBook.id} priceBookVersion={activeBook.version} priceBookHash={activeBook.contentHash} priceBookRules={rules} taxConfig={taxConfig} assistantStage="builder" initialDraft={restored?.builder} onDraftChange={setBuilderDraft} onAiTitle={suggestion => setTitle(current => current || suggestion)} onStageChange={handleStageChange} onSendToQuote={openCreate} disabled={createQuote.isPending} baseline={{ bookName: displayPriceBookName(activeBook.name), version: activeBook.version, roleCount: roles.length, catalogCount: catalog.length, taxSummary: `服务 ${taxConfig.serviceTaxPct}% / 硬件 ${taxConfig.hardwareTaxPct}% / 软件 ${taxConfig.softwareLicenseTaxPct}%（退 ${taxConfig.softwareLicenseTaxPct - taxConfig.selfSoftwareEffectiveTaxPct}%）/ 技术开发 0%`, floorSummary: `红线 软件 ${taxConfig.marginFloorPct}% / 硬件 ${taxConfig.hardwareMarginFloorPct}% · 人月按 ${taxConfig.daysPerMonth} 天折算`, onOpenPriceBook: () => navigate("/quotes/price-book") }} />
-          {draftKey && builderDraft && !storageFailed && <p className="text-center text-xs leading-5 text-zinc-500">草稿在当前账号的此标签页内暂存，刷新或返回可恢复；保存报价后自动清除。</p>}
-          <OpenjiuwenKbDraftSection requirement={builderDraft?.requirement.text ?? ""} customerName={customerName || null} disabled={createQuote.isPending} />
+          <BuilderPanel roles={roles} catalog={catalog} priceBookId={activeBook.id} priceBookVersion={activeBook.version} priceBookHash={activeBook.contentHash} priceBookRules={rules} taxConfig={taxConfig} assistantStage="builder" draftScope={draftId} initialDraft={restored?.builder ?? EMPTY_BUILDER_DRAFT} onDraftChange={setBuilderDraft} onAiTitle={suggestion => setTitle(current => current || suggestion)} onStageChange={handleStageChange} onSendToQuote={openCreate} disabled={createQuote.isPending} baseline={{ bookName: displayPriceBookName(activeBook.name), version: activeBook.version, roleCount: roles.length, catalogCount: catalog.length, taxSummary: `服务 ${taxConfig.serviceTaxPct}% / 硬件 ${taxConfig.hardwareTaxPct}% / 软件 ${taxConfig.softwareLicenseTaxPct}%（退 ${taxConfig.softwareLicenseTaxPct - taxConfig.selfSoftwareEffectiveTaxPct}%）/ 技术开发 0%`, floorSummary: `红线 软件 ${taxConfig.marginFloorPct}% / 硬件 ${taxConfig.hardwareMarginFloorPct}% · 人月按 ${taxConfig.daysPerMonth} 天折算`, onOpenPriceBook: () => navigate("/quotes/price-book") }} />
+          {builderDraft && !storageFailed && user?.id && <p className="text-center text-xs leading-5 text-zinc-500">未保存的报价由当前账号在此标签页暂存，并出现在报价列表的「进行中的报价」；保存报价后自动清除。</p>}
+          {(!builderDraft || builderDraft.items.length === 0) && <OpenjiuwenKbDraftSection requirement={builderDraft?.requirement.text ?? ""} customerName={customerName || null} disabled={createQuote.isPending} />}
         </>
       )}
       <Dialog open={pending !== null} onOpenChange={open => { if (!open && !createQuote.isPending) setPending(null); }}>

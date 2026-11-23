@@ -1,13 +1,15 @@
 import { createBusinessId } from "@/lib/businessId";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowRight, Check, ChevronDown, ClipboardList, FileText, Info, Loader2, Paperclip, ReceiptText, RefreshCw, Sparkles, Timer, X } from "lucide-react";
-import type { BuilderEstimateResult } from "@contracts/quoteBuilderEstimate";
+import type { BuilderClarificationAnswer, BuilderEstimateResult } from "@contracts/quoteBuilderEstimate";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { RequirementDraft } from "@/lib/quoteDraft";
-import { readEstimateJobRef, writeEstimateJobRef, waitForQuoteEstimate, type EstimateJobRef } from "@/lib/quoteEstimateJob";
+import { quoteEstimateJobKey, readEstimateJobRef, writeEstimateJobRef, waitForQuoteEstimate, type EstimateJobRef } from "@/lib/quoteEstimateJob";
+import { QUOTE_REQUIREMENT_PLACEHOLDER, QUOTE_REQUIREMENT_SAMPLE } from "@/lib/quoteRequirementSample";
 import { useAuth } from "@/hooks/useAuth";
+import { EstimateClarificationPanel } from "@/components/quote/EstimateClarificationPanel";
 
 type Material = {
   id: string;
@@ -27,6 +29,8 @@ type Props = {
   hasItems: boolean;
   replacesEstimate?: boolean;
   initialDraft?: RequirementDraft;
+  /** 草稿作用域：估算任务指针按它隔离，避免新建报价接回另一份草稿的后台任务。 */
+  draftScope?: string;
   onDraftChange?: (draft: RequirementDraft) => void;
   disabled?: boolean;
   onEstimated: (result: BuilderEstimateResult) => void;
@@ -49,6 +53,20 @@ function quoteAiErrorMessage(error: unknown): string {
     return "AI 这次没有生成完整估算，需求材料已保留，请重新试一次。";
   }
   return message || "暂时无法完成估算，需求材料已保留，请稍后重试。";
+}
+
+const LEGACY_CLARIFICATION_PREFIX = "请补齐影响报价的信息后重新估算：";
+
+/** 新任务从服务端拿结构化追问；旧失败任务的消息把问题拼在冒号后，继续草稿时按同分隔符还原。 */
+function clarificationQuestionsOf(error: unknown): string[] {
+  const direct = (error as { questions?: unknown } | null | undefined)?.questions;
+  if (Array.isArray(direct)) {
+    const questions = direct.filter((question): question is string => typeof question === "string" && question.trim().length > 0).slice(0, 8);
+    if (questions.length) return questions;
+  }
+  const message = error instanceof Error ? error.message : "";
+  if (!message.startsWith(LEGACY_CLARIFICATION_PREFIX)) return [];
+  return message.slice(LEGACY_CLARIFICATION_PREFIX.length).split("；").map(question => question.trim()).filter(Boolean).slice(0, 8);
 }
 
 function readFile(file: File): Promise<string> {
@@ -93,10 +111,10 @@ function requirementText(text: string, materials: Material[]): string {
 const readyCount = (materials: Material[]) => materials.filter(material => material.status === "ready").length;
 
 /** 上传只读取材料（图片走视觉模型），用户补充说明后手动点一次估算，全部材料一起参与。 */
-export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, replacesEstimate = false, initialDraft, onDraftChange, disabled = false, onEstimated, onBusyChange, footer }: Props) {
+export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, replacesEstimate = false, initialDraft, draftScope = "main", onDraftChange, disabled = false, onEstimated, onBusyChange, footer }: Props) {
   const inputId = useId();
   const { user } = useAuth();
-  const jobKey = `fde:quote-estimate:${user?.id ?? "anonymous"}:${window.location.hash.split("?")[0]}`;
+  const jobKey = quoteEstimateJobKey(user?.id, draftScope);
   const [recoverableJob] = useState(() => initialDraft?.estimateJob ?? readEstimateJobRef(jobKey));
   const utils = trpc.useUtils();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -115,12 +133,15 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState("");
+  /** AI 因缺少可报价信息被拦下时，保留逐条追问；不再只展示一条拼接错误文案。 */
+  const [clarification, setClarification] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [queuedCount, setQueuedCount] = useState(0);
   const queuedFiles = useRef<File[]>([]);
   const materialsRef = useRef(materials);
   const requirementRef = useRef(requirement);
   const completedRef = useRef(completed);
+  const clarificationRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const busy = phase !== "idle";
   const ready = readyCount(materials);
@@ -153,6 +174,9 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
     return () => window.clearInterval(timer);
   }, [busy]);
+  useEffect(() => {
+    if (clarification.length > 0) clarificationRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [clarification]);
   useEffect(() => {
     onDraftChange?.({
       text: requirement, completed, ...(estimateJob ? { estimateJob } : {}),
@@ -216,7 +240,24 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
     setNotice(wasReading ? "已取消本次读取，已读取的材料和已有明细均已保留。" : "已取消本次估算，需求材料和已有明细均已保留。");
   }
 
-  async function generate(text: string, currentMaterials: Material[], token: number, resume?: EstimateJobRef) {
+  /** 估算失败收口：AI 追问进补充面板，其他错误继续走红框。 */
+  function handleEstimateFailure(cause: unknown) {
+    if ((cause as { terminalJob?: boolean }).terminalJob) {
+      estimateJobRef.current = undefined;
+      setEstimateJob(undefined);
+      writeEstimateJobRef(jobKey);
+    }
+    const questions = clarificationQuestionsOf(cause);
+    if (questions.length) {
+      setClarification(questions);
+      setError("");
+      setExpanded(true);
+      return;
+    }
+    setError(quoteAiErrorMessage(cause));
+  }
+
+  async function generate(text: string, currentMaterials: Material[], token: number, resume?: EstimateJobRef, options: { provisional?: boolean; clarificationAnswers?: BuilderClarificationAnswer[] } = {}) {
     const content = resume?.content ?? requirementText(text, currentMaterials);
     if (!content.trim()) throw new Error("请先写下客户需求，或上传一份需求材料。");
     if (content.length > MAX_REQUIREMENT_LENGTH) {
@@ -224,7 +265,13 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
     }
     const requestedBook = { id: priceBookId, hash: priceBookHash };
     setPhase("estimating");
-    const job = resume ?? { requestId: createBusinessId(), content, priceBookId: requestedBook.id };
+    const job = resume ?? {
+      requestId: createBusinessId(),
+      content,
+      priceBookId: requestedBook.id,
+      ...(options.provisional ? { provisional: true } : {}),
+      ...(options.clarificationAnswers?.length ? { clarificationAnswers: options.clarificationAnswers } : {}),
+    };
     estimateJobRef.current = job;
     setEstimateJob(job);
     writeEstimateJobRef(jobKey, job);
@@ -241,6 +288,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
       questions.push("材料较长，部分内容未完整读取，请补充后续交付范围，避免漏项。");
     }
     const latestContent = requirementText(requirementRef.current, materialsRef.current);
+    setClarification([]);
     onEstimated({ ...result, questions });
     estimateJobRef.current = undefined;
     setEstimateJob(undefined);
@@ -261,8 +309,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
     setExpanded(true);
     void generate(requirementRef.current, materialsRef.current, token, pending).catch(cause => {
       if (token !== operation.current) return;
-      if ((cause as { terminalJob?: boolean }).terminalJob) { estimateJobRef.current = undefined; setEstimateJob(undefined); writeEstimateJobRef(jobKey); }
-      setError(quoteAiErrorMessage(cause));
+      handleEstimateFailure(cause);
     }).finally(() => finishOperation(token));
     // Mount scope only; changing input must not start another estimate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -425,15 +472,14 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
       await retryFailed(true);
       return;
     }
+    const provisional = clarification.length > 0;
     const token = beginOperation();
+    setClarification([]);
     setError("");
     try {
-      await generate(requirementRef.current, materialsRef.current, token, estimateJobRef.current);
+      await generate(requirementRef.current, materialsRef.current, token, estimateJobRef.current, { provisional });
     } catch (cause) {
-      if (token === operation.current) {
-        if ((cause as { terminalJob?: boolean }).terminalJob) { estimateJobRef.current = undefined; setEstimateJob(undefined); writeEstimateJobRef(jobKey); }
-        setError(quoteAiErrorMessage(cause));
-      }
+      if (token === operation.current) handleEstimateFailure(cause);
     } finally {
       finishOperation(token);
     }
@@ -459,10 +505,30 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
         if (readyMaterials.length > 0) await generate(requirementRef.current, readyMaterials, token);
       }
     } catch (cause) {
-      if (token === operation.current) setError(quoteAiErrorMessage(cause));
+      if (token === operation.current) handleEstimateFailure(cause);
     } finally {
       finishOperation(token);
     }
+  }
+
+  /** 答复只作为结构化澄清记录送给估算服务，不改需求原文；未填项由 AI 按假设披露。 */
+  function submitClarification(answers: Array<{ question: string; reply: string }>, extra: string) {
+    if (disabled || running.current) return;
+    if (hasRecognitionError) {
+      setError("有材料读取失败，请先重试读取或移除失败材料，再重新估算。");
+      return;
+    }
+    const clarificationAnswers: BuilderClarificationAnswer[] = [
+      ...answers.filter(answer => answer.reply.trim()).map(answer => ({ question: answer.question.trim(), answer: answer.reply.trim() })),
+      ...(extra.trim() ? [{ question: "其他补充", answer: extra.trim() }] : []),
+    ];
+    setClarification([]);
+    setError("");
+    setExpanded(true);
+    const token = beginOperation();
+    void generate(requirementRef.current, materialsRef.current, token, undefined, { provisional: true, clarificationAnswers })
+      .catch(cause => { if (token === operation.current) handleEstimateFailure(cause); })
+      .finally(() => finishOperation(token));
   }
 
   function removeMaterial(id: string) {
@@ -569,13 +635,13 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
                 if (images.length > 0) { event.preventDefault(); void uploadFiles(images); }
               }}
               onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); void estimateText(); } }}
-              placeholder={ready > 0 ? "还想补充什么？例如：还需要私有化部署，预计 6 周交付。" : "例如：客户想做一个内部知识库问答系统，需要接入企业微信、导入现有文档，部署在客户服务器上，并给业务团队做一次培训。"}
+              placeholder={ready > 0 ? "还想补充什么？例如：还需要私有化部署，预计 6 周交付。" : QUOTE_REQUIREMENT_PLACEHOLDER}
               className="block min-h-36 w-full resize-y rounded-xl bg-transparent px-4 py-4 text-sm leading-7 text-zinc-800 outline-none placeholder:text-zinc-400 disabled:cursor-wait sm:min-h-40"
             />
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 px-3 py-3">
               <div className="flex flex-wrap items-center gap-1">
                 <Button variant="ghost" size="sm" className="text-zinc-600" disabled={disabled} onClick={() => fileInput.current?.click()}><Paperclip className="size-4" />上传文档或图片</Button>
-                <Button variant="ghost" size="sm" className="text-zinc-500" disabled={disabled || requirementText(requirement, materials).trim().length > 0} title={requirementText(requirement, materials).trim().length > 0 ? "已有需求内容，清空后可使用示例" : undefined} onClick={() => { setRequirement("客户需要一个内部知识库问答系统，导入现有 Word/PDF 文档，支持引用来源和权限控制，接入企业微信，部署在客户服务器上，并给业务团队做一次操作培训。"); setError(""); }}>填入示例</Button>
+                <Button variant="ghost" size="sm" className="text-zinc-500" disabled={disabled || requirementText(requirement, materials).trim().length > 0} title={requirementText(requirement, materials).trim().length > 0 ? "已有需求内容，清空后可使用示例" : "填入一份能直接估算的完整需求示例"} onClick={() => { setRequirement(QUOTE_REQUIREMENT_SAMPLE); setError(""); }}>填入示例</Button>
               </div>
               <Button className="h-10 rounded-lg px-4 disabled:bg-zinc-100 disabled:text-zinc-500 disabled:opacity-100" disabled={disabled || busy || (!hasRecognitionError && ready === 0 && !requirementText(requirement, materials).trim())} onClick={() => void estimateText()}>
                 {busy ? <Loader2 className="size-4 animate-spin" /> : completed ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />}
@@ -643,6 +709,16 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
             </details>
           )}
           {error && <p role="alert" className="mt-3 rounded-lg border border-red-200/70 bg-red-50 px-3.5 py-2.5 text-sm leading-6 text-red-700">{error}</p>}
+          {clarification.length > 0 && (
+            <div ref={clarificationRef} className="mt-3 scroll-mt-20">
+              <EstimateClarificationPanel
+                key={clarification.join("\u0000")}
+                questions={clarification}
+                disabled={disabled}
+                onSubmit={submitClarification}
+              />
+            </div>
+          )}
           {replacesEstimate && <p className="mt-3 text-xs leading-5 text-zinc-500">重新估算会更新上一次 AI 明细，包括你对这些明细的修改；手动添加的服务会保留。更新后可一步撤销。</p>}
         </div>
       )}

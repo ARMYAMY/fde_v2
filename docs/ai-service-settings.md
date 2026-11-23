@@ -7,22 +7,28 @@
 本 PR 不合并或部署。后续发布前重新确认实际线上版本、TLS 入口、备份和磁盘容量，不把 main 其他未验收功能一起发布。
 
 1. 一致性备份数据库、附件和恢复配置，保留旧构建。
-2. 新构建包含 `dist/migrate-ai-service.js`。对实际数据库显式运行一次迁移，重复运行不会改变旧业务数据：
+2. 新构建包含 `dist/migrate-ai-service.js`、`dist/migrate-ai-service-config-fields.js` 与 `dist/migrate-ai-thinking.js`。对实际数据库显式运行迁移，重复运行不会改变旧业务数据：
 
    ```sh
    DATABASE_PATH=/实际路径/fde_training.db node dist/migrate-ai-service.js
+   DATABASE_PATH=/实际路径/fde_training.db node dist/migrate-ai-service-config-fields.js
+   DATABASE_PATH=/实际路径/fde_training.db node dist/migrate-ai-thinking.js
    ```
+
+   `migrate-ai-thinking` 只新增 `ai_service_configs.thinking_enabled`（默认 1，即深度思考开启），不改变已有配置行的文本模型、地址或 Key。
 
 3. 通过受限运行配置加载独立 `AI_CONFIG_ENCRYPTION_KEY`，其值为随机 32 字节的标准 Base64。可用 Node `crypto.randomBytes(32).toString('base64')` 生成；不要把实际值放进仓库、PR、Issue、截图或普通日志。它与登录签名密钥不同。
 4. 密文在数据库内，主密钥在数据库外；两者作为受保护恢复材料配套保留。缺主密钥时配置不能解密，不能假称恢复成功。
 5. 先启用带兼容接口的后台，再启用新前端。成员刷新旧页面后使用后台配置，任何接口都不会向浏览器下发团队 Key。
-6. 模型、地址继续沿用 `LLM_MODEL/LLM_BASE_URL`，转写模型默认 `seed-asr-2.0`（与默认网关 token.sensetime.com 的模型清单一致），可用受限环境变量 `ASR_MODEL` 指定。不提供页面切换供应商或独立语音 Key。
+6. 模型、地址继续沿用 `LLM_MODEL/LLM_BASE_URL`，转写模型默认 `seed-asr-2.0`（与默认网关 token.sensetime.com 的模型清单一致），可用受限环境变量 `ASR_MODEL` 指定。深度思考默认开启，可用 `LLM_THINKING=0/false/off/disabled` 把环境兜底默认值设为关闭；页面保存后以数据库开关为准。不提供页面切换供应商或独立语音 Key。
 7. 在「AI 中台 → 设置」输入真实 Key 应使用经过验证的 HTTPS 入口。本 PR 不改现有 TLS 或其他产品端口；核对新增 AI 路径没有响应缓冲、截短超时及不适当缓存。
 
 ## 管理员行为
 
 - 只读状态不返回密钥。输入框留空保留现有值，填写新值表示更换。
 - 检测连接不保存；检测并保存会重新检测本次提交值，然后做数据库版本条件更新，审计与配置一起提交。
+- 「深度思考」是随配置保存的团队级开关，默认开启。开启/关闭都通过 `/v1/chat/completions` 的 `thinking.type` 显式下发，知识包、周报、项目整理与中台兜底共用此配置；检测探针也按当前开关真实调用。
+- 是否真正可关闭取决于模型：实测 `deepseek-v4.1-flash`、`qwen3.8-27b`、`glm-5.3` 识别该参数，`sensenova-6.8-flash` 会忽略。关闭后首字更快、思考 token 清零，但复杂任务的输出质量可能下降，按实际业务选择。
 - 文本必须通过；语音明确失败或超时不阻断已通过的文本配置，分别显示“未通过”或“待验证”。检测使用虚构内容和小型合成音频，可能产生少量供应商用量，不代表真实转写质量已验收。
 - 停用禁止后续真实模型请求和后台重试；已发出的请求允许按原超时完成。不是供应商撤销凭证，也不保证在途用量为零。
 - 没有数据库记录才兼容 `LLM_API_KEY`。停用、损坏、解密失败或数据库错误都不回退旧 Key。

@@ -6,6 +6,8 @@ import {
   Check,
   ClipboardCheck,
   Clock3,
+  FileText,
+  Github,
   Info,
   KeyRound,
   Loader2,
@@ -47,6 +49,9 @@ interface UserRow {
   id: number;
   username: string;
   displayName: string | null;
+  realName?: string | null;
+  source?: "local" | "github" | string | null;
+  githubId?: string | null;
   role?: string;
   status?: string;
   createdAt: Date | string | number;
@@ -84,19 +89,50 @@ const STATUS_META: Record<string, { label: string; badge: string; dot: string }>
 };
 
 function userLabel(user: UserRow): string {
-  return user.displayName || user.username;
+  return user.realName || user.displayName || user.username;
 }
 
 function safeParseDate(value: Date | string | number | null | undefined): Date | null {
   if (!value) return null;
-  if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+  if (value instanceof Date) {
+    if (value.getFullYear() > 3000) {
+      return new Date(Math.floor(value.getTime() / 1000));
+    }
+    return isNaN(value.getTime()) ? null : value;
+  }
   const num = typeof value === "number" ? value : Number(value);
   if (Number.isFinite(num)) {
-    const d = new Date(num < 1e11 ? num * 1000 : num);
-    return isNaN(d.getTime()) ? null : d;
+    if (num > 1e14) {
+      return new Date(Math.floor(num / 1000000));
+    }
+    if (num > 3e11) {
+      return new Date(num);
+    }
+    return new Date(num * 1000);
   }
   const d = new Date(String(value));
+  if (!isNaN(d.getTime()) && d.getFullYear() > 3000) {
+    return new Date(Math.floor(d.getTime() / 1000));
+  }
   return isNaN(d.getTime()) ? null : d;
+}
+
+function UserSourceBadge({ source, githubId }: { source?: string | null; githubId?: string | null }) {
+  const isGithub = source === "github" || Boolean(githubId);
+  if (isGithub) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700" title="通过 GitHub OAuth 2.0 授权创建或绑定的账号">
+        <Github className="size-2.5 text-zinc-800" aria-hidden />
+        GitHub
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md border border-blue-200/70 bg-blue-50/60 px-1.5 py-0.5 text-[10px] font-medium text-blue-700" title="本地系统自主注册的账号">
+      <UserRound className="size-2.5 text-blue-600" aria-hidden />
+      自注册
+    </span>
+  );
 }
 
 function formatDate(value: Date | string | number): string {
@@ -193,6 +229,7 @@ type RowActionMenuProps = {
   user: UserRow;
   busy: boolean;
   isSelf: boolean;
+  onSetRealName: (user: UserRow) => unknown;
   onSetRole: (user: UserRow, role: "admin" | "user") => unknown;
   onDisable: (user: UserRow) => unknown;
   onEnable: (user: UserRow) => unknown;
@@ -200,7 +237,7 @@ type RowActionMenuProps = {
 };
 
 /** 低频操作用「更多」菜单承载：角色、禁用/启用/重新批准，避免卡片上铺一排按钮。 */
-function RowActionMenu({ user, busy, isSelf, onSetRole, onDisable, onEnable, onApproveAgain }: RowActionMenuProps) {
+function RowActionMenu({ user, busy, isSelf, onSetRealName, onSetRole, onDisable, onEnable, onApproveAgain }: RowActionMenuProps) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -214,6 +251,14 @@ function RowActionMenu({ user, busy, isSelf, onSetRole, onDisable, onEnable, onA
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-48">
+        <DropdownMenuItem
+          disabled={busy}
+          onSelect={() => { void onSetRealName(user); }}
+          className="gap-2 text-[13px]"
+        >
+          <FileText className="size-4 text-zinc-400" aria-hidden />设置真实姓名
+        </DropdownMenuItem>
+        <div aria-hidden className="my-1 h-px bg-zinc-100" />
         <DropdownMenuItem
           disabled={busy || isSelf || user.status !== "approved"}
           onSelect={() => { void onSetRole(user, user.role === "admin" ? "user" : "admin"); }}
@@ -269,6 +314,8 @@ export default function UserAdmin() {
   const [search, setSearch] = useState("");
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
   const [newPassword, setNewPassword] = useState("");
+  const [realNameTarget, setRealNameTarget] = useState<UserRow | null>(null);
+  const [realNameInput, setRealNameInput] = useState("");
   const [permissionTarget, setPermissionTarget] = useState<UserRow | null>(null);
   const [permissionDraft, setPermissionDraft] = useState<Set<PermissionKeyValue>>(new Set());
   const [permissionSaving, setPermissionSaving] = useState(false);
@@ -286,6 +333,16 @@ export default function UserAdmin() {
 
   // tRPC 客户端错误不是 Error 子类，这里只取 message，避免类型过窄。
   const fail = (e: { message: string }) => notify.error("操作失败", e.message);
+
+  const setRealNameMut = trpc.userAdmin.setRealName.useMutation({
+    onSuccess: () => {
+      invalidate();
+      setRealNameTarget(null);
+      setRealNameInput("");
+      notify.success("真实姓名已保存", "后续合同与报价单出具时将自动引入该姓名。");
+    },
+    onError: fail,
+  });
 
   const approveMut = trpc.userAdmin.approve.useMutation({
     onSuccess: () => { invalidate(); notify.success("已批准注册申请", "对方现在可以登录工作台。"); },
@@ -333,7 +390,7 @@ export default function UserAdmin() {
 
   const searchTerm = search.trim().toLowerCase();
   const visibleUsers = searchTerm
-    ? all.filter(u => `${u.displayName ?? ""} ${u.username}`.toLowerCase().includes(searchTerm))
+    ? all.filter(u => `${u.realName ?? ""} ${u.displayName ?? ""} ${u.username} ${u.source ?? ""}`.toLowerCase().includes(searchTerm))
     : all;
 
   const refreshAll = () => {
@@ -597,12 +654,31 @@ export default function UserAdmin() {
                                     <span className="shrink-0 rounded-full border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-600">我</span>
                                   )}
                                 </p>
-                                <p className="mt-0.5 truncate text-[11px] text-zinc-400">@{user.username}</p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-400">
+                                  <span className="truncate">@{user.username}</span>
+                                  {user.displayName && user.displayName !== user.realName && (
+                                    <span className="truncate text-zinc-500">· 昵称: {user.displayName}</span>
+                                  )}
+                                </div>
                               </div>
                               <StatusBadge status={user.status} />
                             </div>
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
                               <RoleBadge role={user.role} />
+                              <UserSourceBadge source={user.source} githubId={user.githubId} />
+                              {!user.realName && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRealNameTarget(user);
+                                    setRealNameInput(user.displayName || "");
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-dashed border-red-200 bg-red-50/50 px-1.5 py-0.5 text-[10px] font-medium text-red-600 hover:bg-red-50 hover:border-red-300 transition-colors"
+                                  title="补充真实法定姓名，以便在合同与报价单出具人中自动规范引入"
+                                >
+                                  + 真实姓名
+                                </button>
+                              )}
                             </div>
                           </div>
                         </header>
@@ -684,6 +760,10 @@ export default function UserAdmin() {
                             user={user}
                             busy={busy}
                             isSelf={user.id === me?.id}
+                            onSetRealName={target => {
+                              setRealNameTarget(target);
+                              setRealNameInput(target.realName || target.displayName || "");
+                            }}
                             onSetRole={askSetRole}
                             onDisable={askDisable}
                             onEnable={askEnable}
@@ -736,8 +816,13 @@ export default function UserAdmin() {
                     <div className="flex items-start gap-3">
                       <UserAvatar user={user} />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-zinc-900">{userLabel(user)}</p>
-                        <p className="mt-0.5 truncate text-[11px] text-zinc-400">@{user.username}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-sm font-semibold text-zinc-900">{userLabel(user)}</p>
+                          <UserSourceBadge source={user.source} githubId={user.githubId} />
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                          @{user.username}{user.displayName && user.displayName !== user.realName ? ` · 昵称: ${user.displayName}` : ""}
+                        </p>
                         <p className="mt-1 text-[11px] text-zinc-500">注册于 <span className="tabular-nums">{formatDateTime(user.createdAt)}</span></p>
                       </div>
                       <StatusBadge status="pending" />
@@ -886,6 +971,59 @@ export default function UserAdmin() {
             >
               {resetPwMut.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
               确认重置
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 设置真实姓名：用于后续合同、报价出具人与法定签署规范引入 */}
+      <Dialog open={realNameTarget !== null} onOpenChange={(open: boolean) => { if (!open) { setRealNameTarget(null); setRealNameInput(""); } }}>
+        <DialogContent className="gap-5 rounded-2xl border-zinc-200 bg-white p-5 shadow-[0_24px_64px_-32px_rgba(24,24,27,0.45)] sm:max-w-md sm:p-6">
+          <DialogHeader className="gap-2">
+            <DialogTitle className="flex flex-wrap items-center gap-2.5 text-[16px] font-semibold leading-6 tracking-[-0.01em] text-zinc-900">
+              <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+                <FileText className="size-3.5" strokeWidth={1.75} />
+              </span>
+              设置真实姓名
+            </DialogTitle>
+            <DialogDescription className="text-[12px] leading-5 text-zinc-500 sm:pl-[38px]">
+              为「@{realNameTarget?.username}」配置真实法定姓名。后续生成的合同出具人、报价经办人等关键单据将自动引入此名称。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="user-admin-realname" className="text-[11px] font-medium text-zinc-600 block mb-1">
+                真实姓名（合同与报价法定签署/出具人）
+              </label>
+              <input
+                id="user-admin-realname"
+                type="text"
+                value={realNameInput}
+                onChange={event => setRealNameInput(event.target.value)}
+                placeholder="如：葛佳琪 / 黄天蛟 / 张三"
+                maxLength={50}
+                className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+              />
+            </div>
+            <p className="text-[11px] leading-4 text-zinc-400">
+              保存后，系统在所有报价单、合同及对外导出文件中将优先采用此真实姓名，替换系统登录用户名与普通昵称。
+            </p>
+          </div>
+          <DialogFooter className="mt-1 flex-col gap-2 border-t border-zinc-100 pt-4 sm:flex-row sm:justify-end">
+            <Button variant="outline" className="w-full sm:w-auto" onClick={() => { setRealNameTarget(null); setRealNameInput(""); }}>
+              取消
+            </Button>
+            <Button
+              className="w-full sm:w-auto bg-red-600 hover:bg-red-700 text-white shadow-xs"
+              onClick={() => {
+                if (realNameTarget) {
+                  setRealNameMut.mutate({ id: realNameTarget.id, realName: realNameInput });
+                }
+              }}
+              disabled={setRealNameMut.isPending || !realNameTarget}
+            >
+              {setRealNameMut.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+              保存姓名
             </Button>
           </DialogFooter>
         </DialogContent>

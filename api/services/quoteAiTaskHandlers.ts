@@ -15,6 +15,8 @@ import { gatherDraftMemory } from "./quoteMemoryService";
 import { getSqliteClient } from "../queries/connection";
 import { getQuoteContract } from "./quoteContractService";
 import { assertContractReadable } from "./quoteAccess";
+import { contractReviewAuthor, withReviewAuthor } from "@contracts/quoteContractReview";
+import { saveContractAiReview, updateContractAiReviewSuggestion } from "./quoteContractReviewStore";
 
 const schemas = { optimize: BuilderOptimizeInputSchema, copilot: CopilotParseInputSchema, advice: AdviceNarrativeInputSchema,
   rewrite: QuoteRewriteInputSchema, contractReview: ContractAiReviewInputSchema.extend({ editToken: z.string().min(1).max(128), revisionNo: z.number().int().nonnegative() }),
@@ -25,7 +27,7 @@ export function validateQuoteAiTask(kind: QuoteAiTaskKind, input: unknown): unkn
   return parsed.data;
 }
 export function quoteAiTaskActor(userId: number) {
-  const user = getSqliteClient().prepare("SELECT id,username,role,status,must_change_password AS mustChange FROM users WHERE id=?").get(userId) as { id: number; username: string; role: string; status: string; mustChange: number } | undefined;
+  const user = getSqliteClient().prepare("SELECT id,username,role,status,must_change_password AS mustChange,real_name AS realName,display_name AS displayName FROM users WHERE id=?").get(userId) as { id: number; username: string; role: string; status: string; mustChange: number; realName: string | null; displayName: string | null } | undefined;
   if (!user || user.status !== "approved" || user.mustChange) throw new TRPCError({ code: "FORBIDDEN", message: "账号状态已变化，请重新登录后再试" });
   return user;
 }
@@ -49,10 +51,11 @@ export async function prepareQuoteAiTaskSnapshot(kind: QuoteAiTaskKind, input: u
     return { result: { plans: generateOptimizePlans(parsed.items, parsed.roles, parsed.discountPct, parsed.taxConfig), note: "" }, stage: "方案已计算，AI 建议等待生成" };
   }
   if (kind === "contractReview") {
-    const { parsed, doc } = await reviewedDocument(input, quoteAiTaskActor(userId));
+    const actor = quoteAiTaskActor(userId);
+    const { parsed, doc } = await reviewedDocument(input, actor);
     // 单条批注重生成不需要整份规则快照，避免先把旧的四节结果推回前端。
     if (parsed.focus) return null;
-    return { result: preliminaryContractReview(doc), stage: "规则检查已完成，AI 条款审查等待执行" };
+    return { result: withReviewAuthor(preliminaryContractReview(doc), contractReviewAuthor(actor)), stage: "规则检查已完成，AI 条款审查等待执行" };
   }
   return null;
 }
@@ -69,7 +72,22 @@ export async function executeQuoteAiTask(kind: QuoteAiTaskKind, input: unknown, 
     case "parseRequirement": return parseQuoteRequirement(QuoteRequirementInputSchema.parse(input), opts);
     case "contractReview": {
       const { parsed, doc } = await reviewedDocument(input, user);
-      return reviewContractClauses(user, parsed, { ...opts, document: doc, operationTimeoutMs: parsed.focus ? CONTRACT_ANNOTATION_TIMEOUT_MS : opts.operationTimeoutMs });
+      const result = await reviewContractClauses(user, parsed, { ...opts, document: doc, operationTimeoutMs: parsed.focus ? CONTRACT_ANNOTATION_TIMEOUT_MS : opts.operationTimeoutMs });
+      try {
+        if (parsed.focus) {
+          const suggestion = result.source !== "rule" ? result.sections.annotations[0]?.suggestion : "";
+          if (suggestion) updateContractAiReviewSuggestion({ contractId: parsed.contractId, userId: user.id, focus: parsed.focus, suggestion });
+        } else {
+          saveContractAiReview({
+            contractId: parsed.contractId, actor: user,
+            revisionNo: parsed.revisionNo, editToken: parsed.editToken, result,
+          });
+        }
+      } catch (error) {
+        // 审查已经完成，落库失败不能把用户结果丢掉；下次重新审查会覆盖。
+        console.warn("contract_ai_review_save_failed", error instanceof Error ? error.name : "unknown");
+      }
+      return result;
     }
     case "draft": {
       const parsed = QuoteDraftInputSchema.parse(input);

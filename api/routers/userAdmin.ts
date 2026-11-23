@@ -12,6 +12,7 @@ import {
 import { grantPermission, listPermissionGrants, revokePermission } from "../services/permissionGrants";
 import { PERMISSIONS } from "../services/quoteAccessPolicy";
 import { migrateUserAdminSchema } from "../services/userAdminSchema";
+import { migrateGithubOAuthSchema } from "../services/githubOAuthSchema";
 
 const id = z.number().int().positive();
 
@@ -19,12 +20,16 @@ export const userAdminRouter = createRouter({
   // ── 待审批用户 ──
   pendingList: adminQuery.query(async () => {
     migrateUserAdminSchema(getSqliteClient());
+    migrateGithubOAuthSchema(getSqliteClient());
     const db = getDb();
     return db
       .select({
         id: users.id,
         username: users.username,
         displayName: users.displayName,
+        realName: users.realName,
+        source: users.source,
+        githubId: users.githubId,
         createdAt: users.createdAt,
       })
       .from(users)
@@ -35,6 +40,7 @@ export const userAdminRouter = createRouter({
   // ── 待审批数量（角标用，管理员轮询）──
   pendingCount: adminQuery.query(async () => {
     migrateUserAdminSchema(getSqliteClient());
+    migrateGithubOAuthSchema(getSqliteClient());
     const db = getDb();
     const rows = await db
       .select({ count: sql<number>`count(*)` })
@@ -46,12 +52,16 @@ export const userAdminRouter = createRouter({
   // ── 全部用户 ──
   list: adminQuery.query(async () => {
     migrateUserAdminSchema(getSqliteClient());
+    migrateGithubOAuthSchema(getSqliteClient());
     const db = getDb();
     const rows = await db
       .select({
         id: users.id,
         username: users.username,
         displayName: users.displayName,
+        realName: users.realName,
+        source: users.source,
+        githubId: users.githubId,
         role: users.role,
         status: users.status,
         createdAt: users.createdAt,
@@ -133,5 +143,18 @@ export const userAdminRouter = createRouter({
     .input(z.object({ id, newPassword: newPasswordSchema }))
     .mutation(async ({ input, ctx }) => {
       return resetAccountPassword(ctx.user, input.id, input.newPassword);
+    }),
+
+  // ── 设置真实姓名（用于合同与报价等法定单据出具与签署） ──
+  setRealName: adminQuery
+    .input(z.object({ id, realName: z.string().max(100) }))
+    .mutation(async ({ input }) => {
+      migrateGithubOAuthSchema(getSqliteClient());
+      const db = getDb();
+      await db
+        .update(users)
+        .set({ realName: input.realName.trim() || null })
+        .where(eq(users.id, input.id));
+      return { success: true };
     }),
 });

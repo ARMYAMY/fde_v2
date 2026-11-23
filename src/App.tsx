@@ -5,6 +5,7 @@ const AppShell = lazyPage(() => import('@/components/layout/AppShell'));
 const LandingPage = lazyPage(() => import('@/pages/LandingPage'));
 const AccountCenter = lazyPage(() => import('@/pages/AccountCenter'));
 const Login = lazyPage(() => import('@/pages/Login'));
+const GithubCallback = lazyPage(() => import('@/pages/GithubCallback'));
 const Dashboard = lazyPage(() => import('@/pages/Dashboard'));
 const CustomerList = lazyPage(() => import('@/pages/CustomerList'));
 const CustomerDetail = lazyPage(() => import('@/pages/CustomerDetail'));
@@ -55,12 +56,18 @@ function lazyPage<T extends ComponentType>(load: () => Promise<{ default: T }>) 
   });
 }
 
+if (typeof window !== "undefined" && window.location.pathname.startsWith("/auth/github/callback")) {
+  const search = window.location.search;
+  window.history.replaceState(null, "", "/#/auth/github/callback" + search);
+}
+
 function App() {
   return (
     <Routes>
       {/* Public pages */}
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/auth/github/callback" element={<GithubCallback />} />
       <Route path="/account" element={<AccountCenter />} />
 
       {/* App pages - with AppShell layout */}

@@ -44,7 +44,7 @@ import {
 } from "./quoteContractTemplate";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { quoteSettings } from "@db/schema";
-import { getQuoteDetail } from "./quoteService";
+import { changeQuoteStatus, getQuoteDetail } from "./quoteService";
 import { loadQuoteConfirmation, saveQuoteConfirmationItems } from "./quoteConfirmationService";
 import { eq } from "drizzle-orm";
 import { migrateQuoteContractSchema, quoteContracts, MIGRATION_ID } from "./quoteContractSchema";
@@ -189,6 +189,27 @@ describe("生成与派生", () => {
     const quoteId = insertQuote();
     await expect(createContractFromQuote(OTHER, { quoteId })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(regenerateFromQuote(OTHER, { quoteId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("需审批或待审批的报价不能生成合同，批准通过后才可生成", async () => {
+    insertUser(1, "admin", "admin"); insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    const revision = db.select().from(schema.quoteRevisions).where(eq(schema.quoteRevisions.quoteId, quoteId)).get()!;
+    // 折扣触发审批：未提交审批时也不能先出合同。
+    db.update(schema.quoteRevisions)
+      .set({ breakdownJson: { ...revision.breakdownJson, flags: { ...revision.breakdownJson.flags, requiresApproval: true, requiresApprovalFromDiscount: true } } })
+      .where(eq(schema.quoteRevisions.id, revision.id))
+      .run();
+    await expect(createContractFromQuote(OWNER, { quoteId })).rejects.toThrow(/尚未审批通过/);
+
+    await changeQuoteStatus(OWNER, { quoteId, expectedRevisionNo: 1, status: "pending_approval" });
+    await expect(createContractFromQuote(OWNER, { quoteId })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(regenerateFromQuote(OWNER, { quoteId })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // 管理员批准发送后审批记录绑定当前版本，才允许生成合同。
+    await changeQuoteStatus(ADMIN, { quoteId, expectedRevisionNo: 1, status: "sent" });
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    expect(contractId).toBeGreaterThan(0);
   });
 
   it("未审批报价不能借合同定稿绕过门禁；签署后金额绑定签署版本", async () => {

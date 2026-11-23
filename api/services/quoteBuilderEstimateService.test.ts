@@ -93,7 +93,9 @@ describe("explicit openJiuwen estimate route", () => {
 
   it("returns blocking questions without materializing estimate lines", async () => {
     bind(proposal([]));
-    await expect(run()).rejects.toThrow("请确认文档规模与验收口径");
+    const error = await run().catch(cause => cause) as { code?: string; message?: string; cause?: { questions?: string[] } };
+    expect(error).toMatchObject({ code: "BAD_REQUEST", message: "请补齐影响报价的信息后重新估算" });
+    expect(error.cause?.questions).toContainEqual(expect.stringContaining("请确认文档规模与验收口径"));
     expect(mockedChat).not.toHaveBeenCalled();
     expect(recordBuilderEstimate).not.toHaveBeenCalled();
     expect(auditOpenJiuwenEstimateResult).toHaveBeenCalledWith(expect.anything(), expect.anything(), "needs_clarification");
@@ -128,6 +130,51 @@ describe("explicit openJiuwen estimate route", () => {
     const userPayload = JSON.parse(chatMessages[1].content as string);
     expect(userPayload.outputStyle).toContain("最多 8 个明细项");
     expect(result.items.length).toBeGreaterThan(0);
+  });
+
+  it("uses provisional mode to skip the workflow and force an initial estimate after answers", async () => {
+    bind(proposal([]));
+    mockedChat.mockImplementationOnce(async (_messages, schema) => schema.parse({
+      ...proposal(),
+      questions: ["文档规模和权限口径？", "部署环境？", "培训人数？"],
+    }));
+    const result = await estimateBuilderWithAi({
+      requirement, priceBookId: 41, provisional: true,
+      clarificationAnswers: [{ question: "文档规模和权限口径？", answer: "待客户确认" }],
+    });
+    expect(callOpenJiuwenAgent).not.toHaveBeenCalled();
+    expect(mockedChat).toHaveBeenCalledTimes(1);
+    expect(result.items.length).toBeGreaterThan(0);
+    // 已答复的问题不再重复展示，且澄清后最多保留 2 条新增提醒。
+    expect(result.questions).toEqual(["部署环境？", "培训人数？"]);
+    const [messages] = mockedChat.mock.calls.at(-1)!;
+    expect(messages[0].content).toContain("不得返回空 items");
+    const payload = JSON.parse(messages[1].content as string);
+    expect(payload.clarificationAnswers).toEqual([{ question: "文档规模和权限口径？", answer: "待客户确认" }]);
+  });
+
+  it("treats answers as provisional even when the caller omits the flag", async () => {
+    bind(proposal([]));
+    const result = await estimateBuilderWithAi({
+      requirement, priceBookId: 41,
+      clarificationAnswers: [{ question: "部署环境？", answer: "待客户确认" }],
+    });
+    expect(callOpenJiuwenAgent).not.toHaveBeenCalled();
+    expect(mockedChat).toHaveBeenCalledTimes(1);
+    expect(result.items.length).toBeGreaterThan(0);
+  });
+
+  it("does not loop back to clarification when provisional still has no items", async () => {
+    mockedChat.mockImplementationOnce(async (_messages, schema) => schema.parse(proposal([])));
+    await expect(estimateBuilderWithAi({
+      requirement, priceBookId: 41, provisional: true,
+      clarificationAnswers: [{ question: "文档规模？", answer: "待客户确认" }],
+    })).rejects.toThrow("手动添加工作项");
+    mockedChat.mockImplementationOnce(async (_messages, schema) => schema.parse(proposal([])));
+    await expect(estimateBuilderWithAi({
+      requirement, priceBookId: 41, provisional: true,
+      clarificationAnswers: [{ question: "文档规模？", answer: "待客户确认" }],
+    })).rejects.not.toThrow("请补齐影响报价的信息后重新估算");
   });
 });
 
@@ -347,7 +394,7 @@ describe("builder estimation boundary validation", () => {
 
   it("rejects no substantive scope without creating a fake one-day item", async () => {
     mockedChat.mockResolvedValueOnce({ title: "待补充需求", summary: "没有具体交付范围", items: [], assumptions: [], questions: ["请补充需要实现的功能。"] });
-    await expect(run("你好，帮我报价")).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/实质交付范围/) });
+    await expect(run("你好，帮我报价")).rejects.toThrow("请补齐影响报价的信息后重新估算");
     expect(mockedChat).toHaveBeenCalledTimes(1);
   });
 

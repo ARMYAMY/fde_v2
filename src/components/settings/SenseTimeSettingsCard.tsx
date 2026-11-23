@@ -39,6 +39,8 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
+  // null = 跟随已保存配置；编辑期间用户可显式切换开启/关闭。
+  const [thinking, setThinking] = useState<boolean | null>(null);
   const [checks, setChecks] = useState<AiChecks | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [message, setMessage] = useState("");
@@ -54,7 +56,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
     onSuccess(data) {
       utils.aiSettings.get.setData(undefined, data);
       void utils.aiSettings.status.invalidate();
-      setApiKey(""); setBaseUrl(""); setModel(""); setChecks(data.checks);
+      setApiKey(""); setBaseUrl(""); setModel(""); setThinking(null); setChecks(data.checks);
       setEditingParams(false);
       notify("ok", "团队配置已保存，新的请求立即使用此配置。");
     },
@@ -100,6 +102,8 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
 
   const effectiveBaseUrl = data?.baseUrl || "";
   const effectiveModel = data?.model || "";
+  const effectiveThinking = data?.thinkingEnabled ?? true;
+  const thinkingValue = thinking ?? effectiveThinking;
 
   const handleSave = () => {
     if (!data) return;
@@ -109,6 +113,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
       apiKey: apiKey.trim() || undefined,
       baseUrl: baseUrl.trim() || undefined,
       model: model.trim() || undefined,
+      thinkingEnabled: thinkingValue,
       expectedVersion: data.version,
     });
   };
@@ -121,6 +126,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
       apiKey: apiKey.trim() || undefined,
       baseUrl: baseUrl.trim() || undefined,
       model: model.trim() || undefined,
+      thinkingEnabled: thinkingValue,
       expectedVersion: data.version,
     });
   };
@@ -150,7 +156,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
 
   // 取消编辑：清空未保存输入，回到服务器上的当前值。
   const resetParams = () => {
-    setApiKey(""); setBaseUrl(""); setModel(""); setModels([]); setChecks(null);
+    setApiKey(""); setBaseUrl(""); setModel(""); setThinking(null); setModels([]); setChecks(null);
     setMessage("");
     setEditingParams(false);
   };
@@ -281,6 +287,33 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
               </div>
               <p className="text-[11px] leading-4 text-zinc-500">留空沿用当前模型{effectiveModel ? `（${effectiveModel}）` : ""}；拉取失败可直接输入模型名。</p>
             </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <span className="block text-sm font-medium text-zinc-700">深度思考</span>
+              <div role="group" aria-label="深度思考开关" className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5">
+                {([["开启", true], ["关闭", false]] as const).map(([label, value]) => {
+                  const active = thinkingValue === value;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={busy}
+                      onClick={() => { setThinking(value); setChecks(null); setMessage(""); }}
+                      className={cn(
+                        "rounded-[7px] px-4 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60",
+                        active ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "text-zinc-600 hover:bg-zinc-50"
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] leading-4 text-zinc-500">
+                关闭后请求不再生成思考过程，首字更快、用量更省；检测与业务调用都按此开关真实下发。
+                是否可关闭取决于模型本身（sensenova-6.8-flash 会忽略该参数）。
+              </p>
+            </div>
           </div>
         ) : (
           <dl className="mt-3 grid gap-x-8 gap-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50/50 px-4 py-3 sm:grid-cols-2">
@@ -288,6 +321,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
               ["服务地址", effectiveBaseUrl || "—"],
               ["API Key", hasKey ? "已保存（不回显）" : "未保存"],
               ["文本模型", effectiveModel || "—"],
+              ["深度思考", effectiveThinking ? "开启" : "关闭"],
               ["录音模型", data?.audioModel || "—"],
             ].map(([label, value]) => (
               <div key={label} className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-3">
@@ -301,7 +335,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 px-5 py-2.5">
         <p className="text-[11px] leading-4 text-zinc-400">
-          当前生效：文本模型 {effectiveModel || "—"} · 录音模型 {data?.audioModel || "—"}
+          当前生效：文本模型 {effectiveModel || "—"} · 深度思考 {effectiveThinking ? "开启" : "关闭"} · 录音模型 {data?.audioModel || "—"}
         </p>
         <a href="https://token.sensetime.com" target="_blank" rel="noopener noreferrer" className="text-[11px] font-medium text-zinc-500 underline-offset-2 hover:text-red-600 hover:underline">
           SenseAudio API 平台 ↗

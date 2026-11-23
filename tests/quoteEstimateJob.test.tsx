@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readEstimateJobRef, waitForQuoteEstimate, writeEstimateJobRef, type EstimateJobClient } from "../src/lib/quoteEstimateJob";
+import { legacyQuoteEstimateJobKey, quoteEstimateJobKey, readEstimateJobRef, waitForQuoteEstimate, writeEstimateJobRef, type EstimateJobClient } from "../src/lib/quoteEstimateJob";
 import type { BuilderEstimateResult } from "../contracts/quoteBuilderEstimate";
 const job = { requestId: "same-request", content: "券商知识库需求", priceBookId: 7 };
 const result = { estimateId: "estimate-completed" } as BuilderEstimateResult;
@@ -13,6 +13,17 @@ describe("estimate polling and synchronous recovery pointer", () => {
     expect(readEstimateJobRef("user-2:new")).toBeUndefined();
     writeEstimateJobRef("user-1:new");
     expect(readEstimateJobRef("user-1:new")).toBeUndefined();
+  });
+  it("scopes estimate pointers by draft while keeping the old route key for migration", () => {
+    const key = quoteEstimateJobKey(1, "draft-a");
+    expect(key).toContain(":draft-a");
+    expect(quoteEstimateJobKey(1, "draft-b")).not.toBe(key);
+    expect(legacyQuoteEstimateJobKey(1)).toBe("fde:quote-estimate:1:#/quotes/builder");
+    writeEstimateJobRef(key, job);
+    expect(readEstimateJobRef(key)).toEqual(job);
+    expect(readEstimateJobRef(quoteEstimateJobKey(1, "draft-b"))).toBeUndefined();
+    writeEstimateJobRef(key, undefined);
+    expect(readEstimateJobRef(key)).toBeUndefined();
   });
   it("lost submit response retries with the SAME request id instead of issuing another estimate", async () => {
     vi.useFakeTimers();

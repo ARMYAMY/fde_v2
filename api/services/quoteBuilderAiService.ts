@@ -47,6 +47,23 @@ export type BuilderOptimizeInput = z.infer<typeof BuilderOptimizeInputSchema>;
 const OptimizeNarrativeSchema = z.object({ note: z.string().trim().max(500).default("") });
 
 /**
+ * 工作流输出校验失败时返回 {"error":"..."} 错误包，不是建议正文；
+ * 本通道要求纯文本建议，任何 JSON 对象都不能当 note 展示。
+ */
+function invalidNotePayload(text: string): string | null {
+  if (!text.startsWith("{")) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const code = (value as Record<string, unknown>).error;
+  return typeof code === "string" ? `工作流返回 ${code}` : "工作流返回的不是建议正文";
+}
+
+/**
  * 中台 agent 通道（接入点 2）：把保毛利三方案数字发给 openJiuwen 上的
  * 「FDE报价专家」取决策建议（≤200 字）。方案权威数字由 fde_v2 确定性生成，
  * agent 只做解释与建议。任一失败返回 null（调用方降级商汤直连）。
@@ -84,6 +101,12 @@ async function optimizeNoteFromOpenJiuwen(
       deferAudit: true,
     });
     const text = reply.text.trim();
+    // 错误包按协议失败记审计并回落默认模型；不能当建议正文展示，也不能记成成功。
+    const invalid = invalidNotePayload(text);
+    if (invalid) {
+      auditRejectedReply(reply, "optimize_note", auditContext, invalid);
+      return null;
+    }
     if (text.length < 10 || text.length > 600) {
       auditRejectedReply(reply, "optimize_note", auditContext, "建议长度不符合要求");
       return null;

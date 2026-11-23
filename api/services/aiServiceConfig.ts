@@ -8,6 +8,7 @@ import {
   aiTimeout,
   providerCall,
   providerJson,
+  thinkingParams,
   type AiSnapshot,
 } from "./aiProvider";
 
@@ -69,6 +70,8 @@ function decrypt(record: NonNullable<ReturnType<typeof row>>) {
   }
 }
 export function aiDefaults() {
+  // 环境兜底开关：LLM_THINKING=0/false/off/disabled 时关闭深度思考，其余默认开启。
+  const raw = (process.env.LLM_THINKING || "").trim().toLowerCase();
   return {
     baseUrl: (process.env.LLM_BASE_URL || "https://token.sensetime.com/api").replace(
       /\/$/,
@@ -76,17 +79,25 @@ export function aiDefaults() {
     ),
     model: process.env.LLM_MODEL || "qwen3.8-27b",
     audioModel: process.env.ASR_MODEL || "seed-asr-2.0",
+    thinkingEnabled: !["0", "false", "off", "disabled"].includes(raw),
   };
 }
 // Saved overrides win over env defaults; blank clears the override.
 function mergeOverrides(
-  record: { baseUrl: string | null; model: string | null } | undefined
+  record:
+    | {
+        baseUrl: string | null;
+        model: string | null;
+        thinkingEnabled?: boolean | null;
+      }
+    | undefined
 ) {
   const defaults = aiDefaults();
   return {
     baseUrl: record?.baseUrl?.trim() || defaults.baseUrl,
     model: record?.model?.trim() || defaults.model,
     audioModel: defaults.audioModel,
+    thinkingEnabled: record?.thinkingEnabled ?? defaults.thinkingEnabled,
   };
 }
 export function resolveAiConfig(): AiSnapshot {
@@ -139,6 +150,7 @@ function draft(input: {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  thinkingEnabled?: boolean;
   expectedVersion: number;
 }): AiSnapshot {
   const record = row();
@@ -157,6 +169,10 @@ function draft(input: {
   const overrides = mergeOverrides({
     baseUrl: input.baseUrl !== undefined ? input.baseUrl : record?.baseUrl ?? null,
     model: input.model !== undefined ? input.model : record?.model ?? null,
+    thinkingEnabled:
+      input.thinkingEnabled !== undefined
+        ? input.thinkingEnabled
+        : record?.thinkingEnabled ?? null,
   });
   return { ...overrides, apiKey, version: input.expectedVersion };
 }
@@ -201,8 +217,11 @@ async function probe(
       : JSON.stringify({
           model: config.model,
           messages: [{ role: "user", content: "Reply OK" }],
-          max_tokens: 8,
+          // 深度思考开启时前几个 token 是 reasoning，上限 8 会把正文截空；
+          // 32 足够覆盖一次短思考并验证正文返回。
+          max_tokens: 32,
           stream: false,
+          ...thinkingParams(config),
         });
     const data = await providerJson(
       await call.fetch(
@@ -253,6 +272,7 @@ export async function testAiSettings(
     apiKey?: string;
     baseUrl?: string;
     model?: string;
+    thinkingEnabled?: boolean;
     expectedVersion: number;
   },
   userId: number
@@ -300,6 +320,7 @@ export async function saveAiSettings(
     apiKey?: string;
     baseUrl?: string;
     model?: string;
+    thinkingEnabled?: boolean;
     expectedVersion: number;
   },
   userId: number
@@ -319,11 +340,16 @@ export async function saveAiSettings(
     input.model === undefined
       ? row()?.model ?? null
       : input.model.trim() || null;
+  const thinkingToSave =
+    input.thinkingEnabled === undefined
+      ? row()?.thinkingEnabled ?? aiDefaults().thinkingEnabled
+      : input.thinkingEnabled;
   getDb().transaction(tx => {
     const values = {
       ...encrypted,
       baseUrl: baseUrlToSave,
       model: modelToSave,
+      thinkingEnabled: thinkingToSave,
       enabled: true,
       checksJson: checks,
       checkedAt: new Date(),
@@ -365,6 +391,7 @@ export async function saveAiSettings(
           enabled: true,
           baseUrl: values.baseUrl,
           model: values.model,
+          thinking: values.thinkingEnabled ? "enabled" : "disabled",
         },
       })
       .run();

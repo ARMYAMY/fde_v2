@@ -14,7 +14,8 @@ vi.mock("./quoteAiTaskHandlers", () => ({
 }));
 import { getSqliteClient } from "../queries/connection";
 import { estimateBuilderWithAi } from "./quoteBuilderEstimateService";
-import { cancelQuoteAiTask, cancelQuoteEstimate, getQuoteAiTask, getQuoteEstimate, latestQuoteAiTask, startQuoteAiTask, startQuoteEstimate } from "./quoteEstimateJobs";
+import { BUILDER_CLARIFICATION_MESSAGE } from "./quoteEstimateClarification";
+import { cancelQuoteAiTask, cancelQuoteEstimate, getQuoteAiTask, getQuoteEstimate, latestQuoteAiTask, listQuoteEstimateStatuses, startQuoteAiTask, startQuoteEstimate } from "./quoteEstimateJobs";
 const db = getSqliteClient();
 const input = { requirement: "券商知识库，3000份文档，部门权限，原文引用，企业微信和OA登录，200题评测，2台GPU部署，业务和运维各半天培训", priceBookId: 7 };
 const result = {
@@ -71,6 +72,33 @@ describe("durable quote estimate jobs", () => {
     expect(getQuoteEstimate(1, "invalid").error).toContain("证据");
     expect(getQuoteEstimate(1, "invalid").attempt).toBe(1);
   });
+  it("durably returns structured clarification questions so the page can offer answer fields", async () => {
+    estimate.mockRejectedValueOnce(new TRPCError({ code: "BAD_REQUEST", message: BUILDER_CLARIFICATION_MESSAGE, cause: { questions: ["现有文档总量是多少？", "权限控制到什么粒度？"] } }));
+    startQuoteEstimate(1, "clarify", input);
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "clarify").status).toBe("failed"));
+    const job = getQuoteEstimate(1, "clarify");
+    expect(job.error).toBe(BUILDER_CLARIFICATION_MESSAGE);
+    expect(job.questions).toEqual(["现有文档总量是多少？", "权限控制到什么粒度？"]);
+    expect(JSON.parse((db.prepare("SELECT clarification_questions FROM quote_estimate_jobs WHERE request_id='clarify'").get() as { clarification_questions: string }).clarification_questions)).toEqual(job.questions);
+  });
+  it("persists provisional answers in job input so worker retries use the same clarified facts", async () => {
+    startQuoteEstimate(1, "provisional", {
+      ...input, provisional: true,
+      clarificationAnswers: [{ question: "文档规模？", answer: "待客户确认" }],
+    });
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "provisional").status).toBe("succeeded"));
+    const row = db.prepare("SELECT input_json FROM quote_estimate_jobs WHERE request_id='provisional'").get() as { input_json: string };
+    expect(JSON.parse(row.input_json)).toMatchObject({
+      provisional: true,
+      clarificationAnswers: [{ question: "文档规模？", answer: "待客户确认" }],
+    });
+  });
+  it("restores questions from a legacy failed job so resumed drafts still get answer fields", () => {
+    startQuoteEstimate(1, "legacy-clarify", input);
+    db.prepare("UPDATE quote_estimate_jobs SET status='failed', error=?, updated_at=? WHERE request_id='legacy-clarify'")
+      .run(`${BUILDER_CLARIFICATION_MESSAGE}：现有文档总量是多少？；权限控制到什么粒度？`, Date.now());
+    expect(getQuoteEstimate(1, "legacy-clarify").questions).toEqual(["现有文档总量是多少？", "权限控制到什么粒度？"]);
+  });
   it("exposes lost worker leases as recoverable failures after server restart", () => {
     startQuoteEstimate(1, "stale", input);
     db.prepare("UPDATE quote_estimate_jobs SET status='running',updated_at=?").run(Date.now() - 65_000);
@@ -107,5 +135,34 @@ describe("durable quote estimate jobs", () => {
     expect(() => getQuoteEstimate(1, "expired")).toThrow(/过期/);
     expect(startQuoteEstimate(1, "expired", input).status).toBe("queued");
     cancelQuoteEstimate(1, "expired");
+  });
+
+  it("lists only the caller's pure estimate statuses and never exposes requirement or result", async () => {
+    let finish!: (value: typeof result) => void;
+    estimate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve as typeof finish; }));
+    startQuoteEstimate(1, "status-running", input);
+    startQuoteEstimate(2, "status-other", input);
+    const running = listQuoteEstimateStatuses(1, ["status-running", "status-other", "missing"]);
+    expect(running).toHaveLength(1);
+    expect(running[0]).toMatchObject({ requestId: "status-running", status: expect.stringMatching(/queued|running/), error: null });
+    expect(JSON.stringify(running)).not.toContain(input.requirement);
+    expect(JSON.stringify(running)).not.toContain("items");
+    await vi.waitFor(() => expect(estimate).toHaveBeenCalledTimes(1));
+    finish(result);
+    await vi.waitFor(() => expect(getQuoteEstimate(1, "status-running").status).toBe("succeeded"));
+    const succeeded = listQuoteEstimateStatuses(1, ["status-running"]);
+    expect(succeeded[0]).toMatchObject({ requestId: "status-running", status: "succeeded" });
+    expect(JSON.stringify(succeeded)).not.toContain(result.items[0].name);
+    cancelQuoteEstimate(2, "status-other");
+    expect(listQuoteEstimateStatuses(1, ["status-other"])).toEqual([]);
+  });
+
+  it("keeps AI task rows out of the estimate status list and reports stale running work as failed", async () => {
+    await startQuoteAiTask(1, "status-task", "recognize", "scope", { fileName: "需求.pdf", dataBase64: "bytes" });
+    expect(listQuoteEstimateStatuses(1, ["status-task"])).toEqual([]);
+    startQuoteEstimate(1, "status-stale", input);
+    db.prepare("UPDATE quote_estimate_jobs SET status='running',updated_at=? WHERE request_id='status-stale'").run(Date.now() - 65_000);
+    expect(listQuoteEstimateStatuses(1, ["status-stale"])[0]).toMatchObject({ requestId: "status-stale", status: "failed", error: expect.stringContaining("后台服务曾中断") });
+    await cancelQuoteAiTask(1, "status-task");
   });
 });

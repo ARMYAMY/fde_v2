@@ -1144,7 +1144,8 @@ export async function listQuotes(actor: QuoteActor, input: QuoteListInput) {
     .select({
       id: quotes.id, quoteNo: quotes.quoteNo, title: quotes.title, customerName: quotes.customerName,
       status: quotes.status, currentRevisionNo: quotes.currentRevisionNo, totalCents: quotes.totalCents,
-      mode: revisionMode, ownerUserId: quotes.ownerUserId, ownerName: users.displayName,
+      mode: revisionMode, ownerUserId: quotes.ownerUserId, ownerName: sql<string | null>`coalesce(${users.realName}, ${users.displayName})`,
+      ownerRealName: users.realName,
       ownerUsername: users.username, createdAt: quotes.createdAt, updatedAt: quotes.updatedAt, sortValue,
     })
     .from(quotes)
@@ -1199,7 +1200,8 @@ export async function getQuoteDetail(quoteId: number, options: { currentOnly?: b
       customerGroupId: quotes.customerGroupId,
       projectId: quotes.projectId,
       ownerUserId: quotes.ownerUserId,
-      ownerName: users.displayName,
+      ownerName: sql<string | null>`coalesce(${users.realName}, ${users.displayName})`,
+      ownerRealName: users.realName,
       ownerUsername: users.username,
       status: quotes.status,
       currency: quotes.currency,

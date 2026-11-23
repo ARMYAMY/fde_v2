@@ -9,6 +9,8 @@ export type SessionUser = {
   id: number;
   username: string;
   displayName: string | null;
+  realName?: string | null;
+  source?: string | null;
   role: string;
   passwordChangeOnly?: boolean;
 };
@@ -30,7 +32,15 @@ export async function getSessionUserFromRequest(req: Request, allowPasswordChang
     const rows = await getDb().select().from(users).where(eq(users.id, token.userId)).limit(1);
     const u = rows[0];
     if (!u || u.status !== "approved" || u.tokenVersion !== token.tokenVersion) return null;
-    return { id: u.id, username: u.username, displayName: u.displayName, role: u.role, passwordChangeOnly: token.passwordChangeOnly };
+    return {
+      id: u.id,
+      username: u.username,
+      displayName: u.displayName,
+      realName: u.realName,
+      source: u.source,
+      role: u.role,
+      passwordChangeOnly: token.passwordChangeOnly,
+    };
   } catch {
     return null;
   }

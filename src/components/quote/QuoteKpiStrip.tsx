@@ -33,7 +33,8 @@ function useCountUp(target: number, format: (value: number) => string): string {
       setDisplay(format(target));
       return;
     }
-    if (prefersReducedMotion()) {
+    // 减少动效、后台标签页或窗口未聚焦时直接落最终值：避免 rAF / timer 被浏览器节流后金额停在旧值。
+    if (prefersReducedMotion() || document.visibilityState === "hidden" || !document.hasFocus()) {
       fromRef.current = target;
       setDisplay(format(target));
       return;
@@ -51,7 +52,9 @@ function useCountUp(target: number, format: (value: number) => string): string {
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-    return () => { if (rafRef.current !== null) cancelAnimationFrame(rafRef.current); fromRef.current = target; };
+    // 兜底：窗口被遮挡/后台节流时 rAF 可能停摆，450ms 后强制落最终值，避免金额停在旧值。
+    const settle = setTimeout(() => { fromRef.current = target; setDisplay(format(target)); }, 450);
+    return () => { clearTimeout(settle); if (rafRef.current !== null) cancelAnimationFrame(rafRef.current); fromRef.current = target; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target]);
 
@@ -150,7 +153,7 @@ export function QuoteKpiStrip({ summary, discountPct, effortDays, itemCount, flo
             <div className={card}>
               <p className="truncate text-[10px] font-medium tracking-wide text-zinc-500">预估毛利额</p>
               <p aria-label="预估毛利额" className={cn("mt-1.5 h-7 truncate text-lg font-semibold leading-7 tracking-[-0.02em] tabular-nums", missingCost ? "text-zinc-500" : belowFloor ? "text-red-700" : "text-zinc-900")}>{missingCost ? "—" : profitDisplay}</p>
-              <p className="mt-1 truncate text-[10px] tabular-nums text-zinc-500">原价 {formatCents(summary.totals.listRevenueCents)} · 应付 {discountPct}%{summary.totals.rebateCents > 0 ? ` · 退税 ${formatCents(summary.totals.rebateCents)}` : ""}</p>
+              <p className="mt-1 truncate text-[10px] tabular-nums text-zinc-500">未税原价 {formatCents(summary.totals.listRevenueCents)} · {discountPct >= 99.95 ? "未优惠" : `整单优惠 ${Math.round((100 - discountPct) * 10) / 10}%`}{summary.totals.rebateCents > 0 ? ` · 退税 ${formatCents(summary.totals.rebateCents)}` : ""}</p>
             </div>
 
             {/* 综合毛利率 + 进度条（红线刻度保留语义，颜色统一红/灰） */}

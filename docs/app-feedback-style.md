@@ -32,7 +32,7 @@
 const notify = useNotify();
 notify.success("Excel 报价单已开始下载", "本次导出已记录留痕。", { dedupeKey: "quote-export-excel" });
 notify.error("保存失败", message, { dedupeKey: "price-book-save-failed" });
-notify.info("已恢复上次未保存的报价", "需求材料和人工修改均已保留。", { icon: History });
+notify.info("已继续上次未保存的报价", "需求材料和人工修改均已保留。", { icon: History });
 ```
 
 ### 边界
@@ -69,7 +69,7 @@ if (confirmed) await deleteQuote.mutateAsync({ quoteId });
 |---|---|
 | 报价详情导出 Excel / 打印 | 去掉常驻绿色横幅，改为成功后 toast（保留下载已留痕说明） |
 | 报价详情复制、修订保存、A4 预览失败 | 统一 toast |
-| 新建报价进入页面恢复草稿 | 删除手写 `QuoteRestoredToast`，改为通知中心；等价目表加载完再提示 |
+| 显式继续未保存报价（列表「进行中的报价」或刷新该草稿 URL） | 删除手写 `QuoteRestoredToast`，改为通知中心；等价目表加载完再提示。「新建报价」入口始终从空白开始，不弹恢复提示 |
 | 新建报价生成失败 | toast（保存弹窗内表单错误仍内联） |
 | 价目表保存 | 成功/失败 toast |
 | 合同复制、下载、保存、状态更新、重新生成、批注操作 | 统一 toast |

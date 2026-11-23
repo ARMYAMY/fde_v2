@@ -5,7 +5,7 @@ import {chatJson,chatText} from "./llm";
 // exercised through authenticated HTTP in aiServiceHttp.test.ts.
 vi.mock("../services/aiServiceConfig",()=>({resolveAiConfig:()=>{
   if(!process.env.LLM_API_KEY)throw Error("No fixture key");
-  return {apiKey:process.env.LLM_API_KEY,baseUrl:process.env.LLM_BASE_URL,model:"fixture",audioModel:"fixture",version:0};
+  return {apiKey:process.env.LLM_API_KEY,baseUrl:process.env.LLM_BASE_URL,model:"fixture",audioModel:"fixture",thinkingEnabled:true,version:0};
 }}));
 const messages=[{role:"user" as const,content:"Synthetic facts only"}];
 const schema=z.object({value:z.string()});

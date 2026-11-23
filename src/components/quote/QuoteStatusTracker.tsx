@@ -133,15 +133,15 @@ export function QuoteStatusTracker({ quoteId, currentRevisionNo, status, approva
     approvalGate?.belowMarginFloor || approvalGate?.reasons.includes("low_margin") ? "预计毛利低于红线" : "",
   ].filter(Boolean).join("、");
   const gateHint = costUnknown
-    ? "成本待补全：内部成本尚不完整，只能保留草稿或提交待审批，管理员也不能批准或导出。请先在新价目表补全成本，再创建新修订。"
+    ? "成本待补全：内部成本尚不完整，只能保留草稿或提交待审批，管理员也不能批准、导出或生成合同。请先在新价目表补全成本，再创建新修订。"
     : !approvalGate
       ? "审批信息暂不可用，请刷新后核对，再发送或导出。"
       : status === "pending_approval"
-        ? `${riskReasons ? `${riskReasons}。` : ""}${canApprove ? "请核对后批准当前修订。" : "等待管理员或指定审批人批准，负责人暂不能批准或对外导出。"}`
+        ? `${riskReasons ? `${riskReasons}。` : ""}${canApprove ? "请核对后批准当前修订。" : "等待管理员或指定审批人批准，负责人暂不能批准、对外导出或生成合同。"}`
         : needsApproval
-          ? `${riskReasons || "当前修订需要审批"}，请先提交审批，再由管理员批准发送；批准前不能对外导出。`
+          ? `${riskReasons || "当前修订需要审批"}，请先提交审批，再由管理员批准发送；批准前不能对外导出或生成合同。`
           : approvalGate.approved
-            ? "当前修订已获批准，可以发送或导出；重新修订后审批失效。"
+            ? "当前修订已获批准，可以发送、导出或生成合同；重新修订后审批失效。"
             : null;
 
   const versionChanged = action !== null && action.revisionNo !== currentRevisionNo;

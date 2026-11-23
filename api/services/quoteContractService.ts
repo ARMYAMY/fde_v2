@@ -40,15 +40,17 @@ import { moneyText, docDate } from "./quoteConfirmationService";
 import { containsInternalTerm, sanitizeCustomerText } from "./quoteConfirmationRules";
 import { contractClausesFromLegacy, loadCompanyProfile, loadContractTemplate } from "./quoteContractTemplate";
 import { migrateQuoteContractSchema, migrateSignedContractSnapshots, migrateFinalizedContractSnapshots, quoteContracts } from "./quoteContractSchema";
+import { migrateQuoteContractAiReviews } from "./quoteContractReviewSchema";
 import { loadPermissionGrants } from "./permissionGrants";
 import { PERMISSIONS, buildContractAbility } from "./quoteAccessPolicy";
 
-export type ContractActor = { id: number; role: string; username?: string | null; displayName?: string | null };
+export type ContractActor = { id: number; role: string; username?: string | null; displayName?: string | null; realName?: string | null };
 
 export function contractSchema(): void {
   migrateQuoteContractSchema(getSqliteClient());
   migrateSignedContractSnapshots(getSqliteClient());
   migrateFinalizedContractSnapshots(getSqliteClient());
+  migrateQuoteContractAiReviews(getSqliteClient());
 }
 
 type ContractRow = typeof quoteContracts.$inferSelect;
@@ -338,6 +340,14 @@ export async function createContractFromQuote(
   if (!detail.currentRevision) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "该报价还没有有效版本，不能生成合同" });
   }
+  // 合同是对客承诺：报价未审批通过（含待审批、折扣/毛利触发审批）时不得生成合同，避免拿未批准的版本对外。
+  const gate = detail.currentRevision.approvalGate;
+  if (gate.costUnknown) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价内部成本未补齐，暂不能生成合同；请先补齐价目表成本后创建新修订" });
+  }
+  if (quote.status === "pending_approval" || (gate.requiresApproval && !gate.approved)) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价尚未审批通过，暂不能生成合同；请先由管理员或指定审批人批准" });
+  }
   const presentation = QuotePresentationSchema.parse((quote.presentationJson ?? {}) as Record<string, unknown>);
   const breakdown = detail.currentRevision.breakdownJson as QuoteBreakdown;
   const purchaseOrder = purchaseOrderOf(breakdown, presentation, loadCompanyProfile());
@@ -430,7 +440,8 @@ export async function listContracts(actor: ContractActor, input: ListContractsIn
         status: quoteContracts.status, updatedAt: quoteContracts.updatedAt,
       },
       totalCents: sql<number | null>`case when ${quoteContracts.status} IN ('finalized','signed') then ${quoteRevisions.totalCents} else ${quotes.totalCents} end`,
-      ownerName: users.displayName,
+      ownerName: sql<string | null>`coalesce(${users.realName}, ${users.displayName})`,
+      ownerRealName: users.realName,
       ownerUsername: users.username,
     })
     .from(quoteContracts)

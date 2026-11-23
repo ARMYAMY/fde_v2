@@ -37,6 +37,8 @@ type Props = {
   stage?: FdeAssistantStage;
   /** 详情页等只读场景的 grounded 数字：后端只允许引用这些作答。 */
   context?: FdeAssistantContext;
+  /** 同一页面存在多份草稿/多个报价时隔离助手任务、已消费标记和未发送输入。 */
+  assistantScope?: string;
   items?: BuilderItem[];
   roles?: BuilderRole[];
   discountPct?: number;
@@ -218,6 +220,7 @@ export function BuilderCopilot({
   onClose,
   stage = "builder",
   context,
+  assistantScope,
   items = [],
   roles = [],
   discountPct = 100,
@@ -233,8 +236,9 @@ export function BuilderCopilot({
   onUndo,
 }: Props) {
   const consultOnly = stage === "detail";
+  const scopeKey = `${stage}:${assistantScope ?? "main"}`;
   const [log, setLog] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useQuoteInputDraft("copilot-instruction", "");
+  const [input, setInput] = useQuoteInputDraft(`copilot-instruction:${scopeKey}`, "");
   const [busy, setBusy] = useState(false);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   /** 最近一次由助手应用、可撤销的修改 token：撤销或外部再修改后失效。 */
@@ -246,7 +250,7 @@ export function BuilderCopilot({
   const proposalRef = useRef<Proposal | null>(null);
   /** 已应用/已展示的持久任务：关闭重开或刷新页面不再把同一结果恢复成待确认提案。 */
   const consumedTaskId = useRef<string | null>(null);
-  const consumedKey = `fde:copilot-consumed:${stage}`;
+  const consumedKey = `fde:copilot-consumed:${scopeKey}`;
   const mounted = useRef(false);
   const logRef = useRef<ChatMessage[]>([]);
   const revision = useRef(0);
@@ -275,9 +279,8 @@ export function BuilderCopilot({
   }, [consultOnly, items.length, priceBookVersion, utils]);
   const latest = useRef({ open, disabled, basis, consultOnly, onApply, onEditHandoff, onUndo });
   const copilot = useQuoteAiTask("copilot", {
-    // 场景隔离：详情页答疑、修订弹窗、新建工作台各自独立的任务 scope，
-    // 避免在同一 URL hash 下把另一场景的 AI 任务当成「恢复任务」而误判输入已变化。
-    scope: stage,
+    // 场景 + 草稿/报价隔离：避免同一 URL hash 下把另一份内容的 AI 任务当成「恢复任务」。
+    scope: scopeKey,
     enabled: open && !disabled,
     accept: saved => stableStringify({ items: saved.items, roles: saved.roles, discountPct: saved.discountPct, taxConfig: saved.taxConfig }) === latest.current.basis,
     onTaskId: requestId => { consumedTaskId.current = requestId; },
@@ -288,11 +291,11 @@ export function BuilderCopilot({
         if (seen && seen === consumedTaskId.current) return;
       }
       if (!restored || !latest.current.open || latest.current.disabled) return;
-      setInput(saved.instruction);
       if (latest.current.consultOnly || result.intent === "consult") {
-        // 只读答疑：恢复的是一次回答，不生成任何可应用提案
+        // 只读答疑：恢复的是一次回答，不生成任何可应用提案；答复已完成，输入框不再留着已发送的问题。
         const references = await collectReferences(saved.instruction);
         setLog([{ role: "user", text: saved.instruction }, { role: "assistant", text: result.reply || "已恢复上次应答。", warnings: result.warnings, references }]);
+        clearSent(saved.instruction);
         if (consumedTaskId.current) { try { sessionStorage.setItem(consumedKey, consumedTaskId.current); } catch { /* ignore */ } }
         return;
       }
@@ -308,8 +311,12 @@ export function BuilderCopilot({
       const references = await collectReferences(saved.instruction);
       setLog([{ role: "user", text: saved.instruction }, { role: "assistant", text: "已恢复上次 AI 方案，尚未修改报价，请核对后确认。", warnings: result.warnings, references }]);
       if (preview.changes.length) {
+        // 待确认提案保留原指令，取消或作废后可直接改词重试。
+        setInput(saved.instruction);
         const proposal = { instruction: saved.instruction, basis: latest.current.basis, revision: revision.current, preview, warnings: result.warnings };
         proposalRef.current = proposal; setProposal(proposal);
+      } else {
+        clearSent(saved.instruction);
       }
     },
     onError: (error, task) => {
@@ -419,6 +426,11 @@ export function BuilderCopilot({
       && context.basis === latest.current.basis && context.revision === revision.current;
   }
 
+  /** 答复已完成：清掉仍是本次发送内容的输入框；失败、中断或待确认提案时保留，便于直接重试。 */
+  function clearSent(instruction: string) {
+    setInput(current => current === instruction ? "" : current);
+  }
+
   function apply(change: Proposal) {
     if (!isCurrent(change)) {
       proposalRef.current = null;
@@ -436,7 +448,7 @@ export function BuilderCopilot({
     }
     try {
       latest.current.onApply?.(change.preview.actions);
-      setInput(current => current === change.instruction ? "" : current);
+      clearSent(change.instruction);
       // 撤销入口只对最近一次助手应用有效：token 随消息存档；revision 记录签发点，外部再修改后作废。
       const token = `copilot-apply:${change.instruction}:${Date.now()}`;
       undoTokenRef.current = token;
@@ -495,6 +507,7 @@ export function BuilderCopilot({
             text: result.reply || "这条修改要在修订窗口里应用，正在为你打开修订窗口…",
             warnings: result.warnings, references,
           }]);
+          clearSent(instruction);
           return;
         }
         setLog(current => [...current, {
@@ -502,6 +515,7 @@ export function BuilderCopilot({
           text: result.reply || "我没有把握回答这个问题；可以问毛利与红线、总价构成、版本差异或下一步。",
           warnings: result.warnings, references,
         }]);
+        clearSent(instruction);
         return;
       }
       // 编辑阶段：纯答疑不改价，直接展示解释
@@ -511,6 +525,7 @@ export function BuilderCopilot({
           text: result.reply || "这次只做了说明，报价保持不变。",
           warnings: result.warnings, references,
         }]);
+        clearSent(instruction);
         return;
       }
       const preview = previewCopilotActions(snapshot, result.actions);
@@ -518,6 +533,7 @@ export function BuilderCopilot({
         setLog(current => [...current, {
           role: "assistant", text: `${result.reply || "这次没有实际变更。"} 报价保持不变。`, warnings: result.warnings, references,
         }]);
+        clearSent(instruction);
         return;
       }
       request.requestId = consumedTaskId.current ?? request.requestId;

@@ -140,9 +140,9 @@ export function resolveVisitAiAnalysisEnabled(
 }
 
 export function validateAppSecret(value: string | undefined): string {
-  const secret = value?.trim() ?? "";
+  const secret = (value || process.env.JWT_SECRET || process.env.APP_SECRET)?.trim() ?? "";
   if (!secret) {
-    throw new Error("APP_SECRET is required");
+    throw new Error("APP_SECRET or JWT_SECRET is required");
   }
   if (Buffer.byteLength(secret, "utf8") < MIN_APP_SECRET_BYTES) {
     throw new Error(
@@ -163,7 +163,7 @@ let appSecretBytes: Uint8Array | null = null;
 export function getAppSecretBytes(): Uint8Array {
   if (!appSecretBytes) {
     appSecretBytes = new TextEncoder().encode(
-      validateAppSecret(process.env.APP_SECRET)
+      validateAppSecret(process.env.APP_SECRET || process.env.JWT_SECRET)
     );
   }
   return appSecretBytes;

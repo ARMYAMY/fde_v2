@@ -10,7 +10,7 @@
  */
 import { z, type ZodType } from "zod";
 import { resolveAiConfig } from "../services/aiServiceConfig";
-import { providerCall, providerJson } from "../services/aiProvider";
+import { providerCall, providerJson, thinkingParams } from "../services/aiProvider";
 import { AiServiceError } from "../services/aiResources";
 import { reportAiFirstToken, reportAiText } from "../services/aiTaskProgress";
 
@@ -140,6 +140,7 @@ async function rawChatCompletion(
       // （实测 60–75s 必断）；流式持续出片可保活，同时让首片到达即可判定通道健康。
       // 上游不支持流式时按非流式响应回退解析（content-type 判别）。
       stream: true,
+      ...thinkingParams(config),
     }));
     const isSse = (response.headers.get("content-type") ?? "").includes("text/event-stream");
     if (!isSse) {

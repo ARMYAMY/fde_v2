@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { builderItemsToProjectConfig, computeBuilderQuote, DEFAULT_TAX_CONFIG, type BuilderItem } from "../contracts/builder";
 import { computeQuote, defaultPriceBookRules } from "../contracts/quote";
 import type { BuilderEstimateResult } from "../contracts/quoteBuilderEstimate";
+import { listQuoteDrafts, readQuoteDraft, writeQuoteDraft } from "../src/lib/quoteDraft";
+import { quoteEstimateJobKey, writeEstimateJobRef } from "../src/lib/quoteEstimateJob";
 
 const api = vi.hoisted(() => ({
   estimate: vi.fn(), recognize: vi.fn(), optimize: vi.fn(), create: vi.fn(),
@@ -36,7 +38,7 @@ vi.mock("../src/providers/trpc", async () => {
           estimateJobs: {
             start: { mutate: async (input: unknown, options: unknown) => {
               try { return { status: "succeeded", attempt: 1, result: await api.estimate(input, options), error: null }; }
-              catch (error) { return { status: "failed", attempt: 1, result: null, error: (error as Error).message }; }
+              catch (error) { return { status: "failed", attempt: 1, result: null, error: (error as Error).message, questions: (error as { questions?: string[] }).questions ?? [] }; }
             } },
             get: { query: vi.fn() }, cancel: { mutate: vi.fn(async () => ({ status: "cancelled" })) },
           },
@@ -215,7 +217,7 @@ describe("需求到可编辑报价的完整交互", () => {
   it("报价建议用文字区分核算状态，金额与当前明细同步", async () => {
     await render(<QuoteBuilder />);
     await startText();
-    // 报价建议在明细下方 Tab（工期测算/待确认/报价建议），断言前先切到该 Tab；价格核算已改成明细表正下方的控制条。
+    // 报价建议在明细下方 Tab（工期测算/估算说明/报价建议），断言前先切到该 Tab；价格核算已改成明细表正下方的控制条。
     await click(tabButton("报价建议"));
     const adviceText = () => getLabel<HTMLElement>("报价建议").textContent ?? "";
     expect(adviceText()).toContain("当前未税报价");
@@ -254,7 +256,7 @@ describe("需求到可编辑报价的完整交互", () => {
 
   it("手动添加明细后自动收起需求输入，把首屏让给金额与明细", async () => {
     await render(<QuoteBuilder />);
-    await click(button("已经知道工作量？手动添加"));
+    await click(button("展开价目表"));
     await click(button("手动添加一项"));
     await settle(() => expect(host.querySelector('[aria-label="可编辑报价明细"]')).not.toBeNull());
     expect(host.textContent).not.toContain("把客户需求交给 AI");
@@ -391,6 +393,53 @@ describe("需求到可编辑报价的完整交互", () => {
     await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
     expect(api.recognize).toHaveBeenCalledTimes(1);
     expect(api.estimate).toHaveBeenCalledTimes(2);
+  });
+
+  it("AI 追问时就地给出逐条补充入口，答复只进结构化记录不改需求原文", async () => {
+    api.estimate.mockRejectedValueOnce(Object.assign(new Error("请补齐影响报价的信息后重新估算"), {
+      questions: ["现有文档总量是多少？", "权限控制到什么粒度？"],
+    }));
+    await render(<QuoteBuilder />);
+    const requirement = host.querySelector("textarea")!;
+    await fill(requirement, "客户需要一个内部知识库问答系统。");
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(host.querySelector('[aria-label="AI 追问补充"]')).not.toBeNull());
+    expect(host.querySelector('[aria-label="AI 追问补充"]')?.textContent).toContain("现有文档总量是多少？");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain("先写回需求框");
+    await fill(getLabel("第 1 项补充"), "约 300 份 Word/PDF，含 20 份扫描件。");
+    await fill(getLabel("第 2 项补充"), "按部门和文档两级授权。");
+    await fill(getLabel("其他补充"), "希望 3 周内上线。");
+    await click(button("按现有信息先估算"));
+    await settle(() => expect(api.estimate).toHaveBeenCalledTimes(2));
+    const second = api.estimate.mock.calls[1][0] as {
+      requirement: string; provisional?: boolean; clarificationAnswers?: Array<{ question: string; answer: string }>;
+    };
+    expect(second.requirement).toBe("客户需要一个内部知识库问答系统。");
+    expect(second.provisional).toBe(true);
+    expect(second.clarificationAnswers).toEqual([
+      { question: "现有文档总量是多少？", answer: "约 300 份 Word/PDF，含 20 份扫描件。" },
+      { question: "权限控制到什么粒度？", answer: "按部门和文档两级授权。" },
+      { question: "其他补充", answer: "希望 3 周内上线。" },
+    ]);
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
+    expect(host.querySelector('[aria-label="AI 追问补充"]')).toBeNull();
+  });
+
+  it("追问后可直接按现有信息估算，不强制填写待确认", async () => {
+    api.estimate.mockRejectedValueOnce(Object.assign(new Error("请补齐影响报价的信息后重新估算"), {
+      questions: ["现有文档总量是多少？"],
+    }));
+    await render(<QuoteBuilder />);
+    await fill(host.querySelector("textarea")!, "客户需要一个内部知识库问答系统。");
+    await click(button("估算工作量与报价"));
+    await settle(() => expect(host.querySelector('[aria-label="AI 追问补充"]')).not.toBeNull());
+    await click(button("按现有信息先估算"));
+    await settle(() => expect(api.estimate).toHaveBeenCalledTimes(2));
+    const second = api.estimate.mock.calls[1][0] as { provisional?: boolean; clarificationAnswers?: unknown };
+    expect(second.provisional).toBe(true);
+    expect(second.clarificationAnswers).toBeUndefined();
+    await settle(() => expect(host.querySelector('[data-testid="quote-estimate-summary"]')).not.toBeNull());
   });
 
   it("识别失败保留文件，可直接重读重试而无需再次上传", async () => {
@@ -541,7 +590,7 @@ describe("需求到可编辑报价的完整交互", () => {
     expect(host.querySelector("textarea")!.value).toContain("企业知识库");
   });
 
-  it("刷新恢复材料和人工修改，保存成功后清除当前标签页草稿", async () => {
+  it("显式继续草稿时恢复材料和人工修改，保存成功后只清除这份草稿", async () => {
     await render(<QuoteBuilder />);
     await upload(new File(["synthetic"], "需求截图.png", { type: "image/png" }));
     await settle(() => expect(host.textContent).toContain("材料已读取"));
@@ -550,9 +599,12 @@ describe("需求到可编辑报价的完整交互", () => {
     await fill(getLabel("第 1 项工作内容"), "人工核对的权限范围");
     await fill(getLabel("第 1 项人天"), "9.5");
     await act(async () => root.unmount());
+    const savedDraft = listQuoteDrafts(sessionStorage, 1)[0];
+    expect(savedDraft).toBeTruthy();
+    api.searchParams = new URLSearchParams(`draft=${savedDraft.draftId}`);
     root = createRoot(host);
     await render(<QuoteBuilder />);
-    expect(document.body.textContent).toContain("已恢复上次未保存的报价");
+    expect(document.body.textContent).toContain("已继续上次未保存的报价");
     expect(getLabel<HTMLInputElement>("第 1 项工作内容").value).toBe("人工核对的权限范围");
     expect(getLabel<HTMLInputElement>("第 1 项人天").value).toBe("9.5");
     await click(button("补充需求"));
@@ -562,9 +614,32 @@ describe("需求到可编辑报价的完整交互", () => {
     const labels = Array.from(document.querySelectorAll("label"));
     await fill(labels.find(label => label.textContent === "客户名称")!.querySelector("input")!, "恢复测试客户");
     await click(button("确认保存"));
-    expect(sessionStorage.getItem("fde:quote-draft:v1:1")).toBeNull();
+    expect(readQuoteDraft(sessionStorage, 1, savedDraft.draftId)).toBeNull();
+    expect(listQuoteDrafts(sessionStorage, 1)).toEqual([]);
     expect(api.create.mock.calls[0][0].config.estimateId).toBe("estimate-fixture-run-1");
     expect(api.create.mock.calls[0][0].requestId).toMatch(/^[a-z0-9-]+$/);
+  });
+
+  it("列表点「新建报价」永远从空白开始，旧草稿留在注册表等待显式继续", async () => {
+    const oldDraft = {
+      version: 2 as const, draftId: "old-draft", savedAt: Date.now(), priceBookHash: "book-hash-7", title: "旧报价", customerName: "旧客户", requestId: "old-request",
+      builder: {
+        discountPct: 100, generatedItemIds: [], estimate: null,
+        items: [{ id: "old-item", kind: "custom" as const, name: "旧明细", note: "", roleId: "developer", taxCategory: "service_6" as const, days: 3, factor: 1, headcount: 0, months: 0, extraCost: 0, discountPct: null, priceOverride: null }],
+        requirement: { text: "上一份未保存报价的需求", completed: true, materials: [] },
+      },
+    };
+    expect(writeQuoteDraft(sessionStorage, 1, oldDraft)).toBe(true);
+    sessionStorage.setItem("fde:quote-input:v1:1:#/quotes/builder:builder:old-draft:book-hash-7", JSON.stringify({ at: Date.now(), value: oldDraft.builder }));
+    writeEstimateJobRef(quoteEstimateJobKey(1, "old-draft"), { requestId: "old-job", content: "上一份未保存报价的需求", priceBookId: 7 });
+    api.searchParams = new URLSearchParams();
+    await render(<QuoteBuilder />);
+    expect(host.querySelector("textarea")?.value ?? "").toBe("");
+    expect(host.textContent).not.toContain("已继续上次未保存的报价");
+    expect(host.textContent).not.toContain("旧明细");
+    expect(readQuoteDraft(sessionStorage, 1, "old-draft")).toEqual(oldDraft);
+    expect(sessionStorage.getItem("fde:quote-input:v1:1:#/quotes/builder:builder:old-draft:book-hash-7")).not.toBeNull();
+    expect(sessionStorage.getItem(quoteEstimateJobKey(1, "old-draft"))).not.toBeNull();
   });
 
   it("取消估算会中断请求，迟到结果不覆盖已继续录入的手动明细", async () => {
@@ -578,7 +653,7 @@ describe("需求到可编辑报价的完整交互", () => {
     await click(button("取消本次估算"));
     expect(signal.aborted).toBe(true);
     expect(host.textContent).toContain("需求材料和已有明细均已保留");
-    await click(button("已经知道工作量？手动添加"));
+    await click(button("展开价目表"));
     await click(button("手动添加一项"));
     await fill(getLabel("第 1 项工作内容"), "取消后手动添加");
     await act(async () => finish(estimateResult()));
@@ -602,10 +677,9 @@ describe("需求到可编辑报价的完整交互", () => {
     result.calibration = { status: "applied", reason: "采用三个同类已确认项目的复盘", profileKey: "custom", version: "calibration-v1", sampleCount: 3, independentQuotes: 3, boost: 1.625, uncalibratedDays: 8, adjustedDays: 13, adjustments: [{ itemId: "ai-1", beforeDays: 3, afterDays: 5 }, { itemId: "ai-2", beforeDays: 5, afterDays: 8 }] };
     api.estimate.mockResolvedValue(result);
     await render(<QuoteBuilder />); await startText();
-    // 校准来源与假设/原文依据并入「待确认」Tab（有内容时才出现）。
-    await click(tabButton("待确认"));
-    expect(host.querySelector('[aria-label="本次估算参考"]')?.textContent).toContain("参考 3 个同类项目");
-    expect(host.textContent).toContain("工作量由 8 人天调整为 13 人天");
+    // 校准来源与假设/原文依据并入「估算说明」Tab（有内容时才出现）。
+    await click(tabButton("估算说明"));
+    expect(host.textContent).toContain("已参考 3 个同类项目：8 → 13 人天");
     expect(host.textContent).toContain("已参考 1 条团队经验");
     expect(host.querySelector('a[href="#/quotes/42"]')?.textContent).toContain("Q-REFERENCE");
   });

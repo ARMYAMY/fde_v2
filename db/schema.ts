@@ -20,6 +20,10 @@ export const aiServiceConfigs = sqliteTable("ai_service_configs", {
   authTag: text("auth_tag"),
   baseUrl: text("base_url"),
   model: text("model"),
+  /** 商汤端点「深度思考」开关；默认开启，关闭后 chat/completions 显式传 thinking.type=disabled。 */
+  thinkingEnabled: integer("thinking_enabled", { mode: "boolean" })
+    .notNull()
+    .default(true),
   version: integer("version").notNull(),
   checksJson: text("checks_json", { mode: "json" }).$type<import("../contracts/aiService").AiChecks | null>(),
   checkedAt: integer("checked_at", { mode: "timestamp" }),
@@ -34,16 +38,25 @@ export const users = sqliteTable(
     username: text("username").notNull().unique(),
     passwordHash: text("password_hash").notNull(),
     displayName: text("display_name"),
+    realName: text("real_name"),
+    source: text("source").notNull().default("local"), // 'local' (自注册) | 'github' (GitHub 授权)
     role: text("role").notNull().default("user"),
     status: text("status").notNull().default("pending"), // pending / approved / rejected / disabled
     mustChangePassword: integer("must_change_password", { mode: "boolean" }).notNull().default(false),
     tokenVersion: integer("token_version").notNull().default(0),
+    githubId: text("github_id"),
+    email: text("email"),
+    avatarUrl: text("avatar_url"),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).$defaultFn(
+      () => new Date()
+    ),
     createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(
       () => new Date()
     ),
   },
   table => [
     uniqueIndex("users_username_unique").on(table.username),
+    uniqueIndex("users_github_id_unique").on(table.githubId),
     index("idx_users_status_created").on(table.status, table.createdAt),
   ]
 );

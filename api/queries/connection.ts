@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import Database from "better-sqlite3";
 import * as schema from "@db/schema";
 import * as relations from "@db/relations";
+import { migrateGithubOAuthSchema } from "../services/githubOAuthSchema";
 
 const fullSchema = { ...schema, ...relations };
 
@@ -26,6 +27,11 @@ export function getSqliteClient() {
   if (!sqliteClient) {
     sqliteClient = new Database(DB_PATH);
     configureSqliteClient(sqliteClient);
+    try {
+      migrateGithubOAuthSchema(sqliteClient);
+    } catch {
+      // 容错防止纯测试环境空库提前访问
+    }
   }
   return sqliteClient;
 }

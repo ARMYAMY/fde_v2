@@ -363,6 +363,8 @@ describe("报价参谋：详情只读答疑与改单联动", () => {
     await detailSend("这单毛利和红线怎么样");
     await settle(() => expect(dialog().textContent).toContain("41.2%"));
     expect(dialog().textContent).not.toContain("确认本次修改");
+    // 答复已完成，输入框不再留着已发送的问题。
+    expect(detailInput().value).toBe("");
     expect(api.parse).toHaveBeenCalledWith(expect.objectContaining({ stage: "detail", instruction: "这单毛利和红线怎么样" }), expect.anything());
   });
 

@@ -21,6 +21,7 @@ beforeEach(() => {
     baseUrl: "https://token.example.invalid/api",
     model: "qwen3.8-27b",
     audioModel: "seed-asr-2.0",
+    thinkingEnabled: true,
     version: 3,
   });
   globalThis.fetch = vi.fn();

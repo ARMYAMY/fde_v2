@@ -2,9 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   ContractReviewAnnotationSchema,
+  annotationAuthorColor,
   appendSuggestion,
   locateQuote,
+  mergeReviewAnnotations,
   replaceQuote,
+  sortReviewAnnotations,
+  stableAnnotationHash,
+  withReviewAuthor,
 } from "./quoteContractReview";
 
 describe("合同批注原文定位", () => {
@@ -58,5 +63,64 @@ describe("合同批注原文定位", () => {
     expect(() => ContractReviewAnnotationSchema.parse({
       id: "a1", clauseKey: "unknown", severity: "must-fix", quote: "", advice: "问题",
     })).toThrow();
+  });
+});
+
+describe("合同批注人与多人合并", () => {
+  const author = (userId: number, name: string) => ({ userId, name, colorKey: annotationAuthorColor(userId) });
+  const annotation = (overrides: Record<string, unknown>) => ContractReviewAnnotationSchema.parse({
+    id: "a1", clauseKey: "serviceTerm", severity: "must-fix", quote: "________", occurrence: 0,
+    advice: "服务期限未填写", suggestion: "", ...overrides,
+  });
+
+  it("批注人颜色按 userId 固定分配且可重复", () => {
+    expect(annotationAuthorColor(1)).toBe("amber");
+    expect(annotationAuthorColor(7)).toBe("amber");
+    expect(annotationAuthorColor(2)).not.toBe(annotationAuthorColor(1));
+  });
+
+  it("同一问题的多人批注合并成一条，作者全部保留", () => {
+    const merged = mergeReviewAnnotations([
+      annotation({ id: "a", authors: [author(1, "张三")], suggestion: "自双方签署之日起算" }),
+      annotation({ id: "b", severity: "suggest", authors: [author(2, "李四")], suggestion: "" }),
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].authors.map(item => item.name)).toEqual(["张三", "李四"]);
+    expect(merged[0].severity).toBe("must-fix");
+    expect(merged[0].suggestion).toBe("自双方签署之日起算");
+    expect(merged[0].id).toBe(`merged-${stableAnnotationHash(["serviceTerm", "________", 0, "服务期限未填写"].join("\u001f"))}`);
+  });
+
+  it("不同问题不合并；任一作者是旧版本时合并结果不算旧版本", () => {
+    const merged = mergeReviewAnnotations([
+      annotation({ id: "a", authors: [author(1, "张三")], stale: true }),
+      annotation({ id: "b", authors: [author(2, "李四")], stale: false }),
+      annotation({ id: "c", advice: "付款节点缺失", authors: [author(3, "王五")], stale: true }),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged.find(item => item.advice.includes("服务期限"))?.stale).toBe(false);
+  });
+
+  it("给整份审查结果盖作者并生成稳定合并 id", () => {
+    const result = withReviewAuthor({
+      source: "ai-model",
+      sections: {
+        conclusion: "服务期限未填写。", mustFix: [], missing: [], nextSteps: [],
+        annotations: [annotation({ id: "a" })],
+      },
+      agentLatencyMs: null,
+    }, author(1, "张三"));
+    expect(result.author).toMatchObject({ userId: 1, name: "张三", colorKey: annotationAuthorColor(1) });
+    expect(result.sections.annotations[0].authors[0]).toMatchObject({ userId: 1, name: "张三" });
+    expect(result.sections.annotations[0].id).toMatch(/^merged-[0-9a-f]{8}$/);
+  });
+
+  it("多人合并后按条款、位置、严重度排序", () => {
+    const sorted = sortReviewAnnotations([
+      annotation({ id: "x", clauseKey: "payment", advice: "付款节点缺失", quote: "", severity: "suggest" }),
+      annotation({ id: "y", clauseKey: "serviceTerm", advice: "第二处日期空白", quote: "________", occurrence: 1 }),
+      annotation({ id: "z", clauseKey: "serviceTerm", advice: "第一处日期空白", quote: "________", occurrence: 0 }),
+    ]);
+    expect(sorted.map(item => item.id)).toEqual(["z", "y", "x"]);
   });
 });

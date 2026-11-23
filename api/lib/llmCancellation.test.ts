@@ -7,6 +7,7 @@ vi.mock("../services/aiServiceConfig", () => ({
     baseUrl: "https://fixture.invalid",
     model: "fixture",
     audioModel: "fixture",
+    thinkingEnabled: true,
     version: 0,
   })),
 }));

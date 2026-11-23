@@ -7,7 +7,7 @@ type TabState = ReturnType<typeof useTabPanel>;
 
 type Props = {
   tab: TabState;
-  /** 待确认 Tab 仅在有内容时出现；空数组时整个 Tab 隐藏。 */
+  /** 估算说明 Tab 仅在有内容时出现；空数组时整个 Tab 隐藏。 */
   questions: string[];
   assumptions: string[];
   evidence: Array<{ itemId: string; quote: string }>;
@@ -28,7 +28,7 @@ export function QuoteDetailTabs({ tab, questions, assumptions, evidence, childre
   }
   const active = keys.includes(tab.tab) ? tab.tab : keys[0];
 
-  // 外部切 Tab（例如点「9 项待确认」跳到确认清单）时自动展开面板；首次挂载保持收起。
+  // 外部切 Tab（例如点估算摘要跳到估算说明）时自动展开面板；首次挂载保持收起。
   const previousTab = useRef(tab.tab);
   useEffect(() => {
     if (previousTab.current === tab.tab) return;
@@ -63,9 +63,6 @@ export function QuoteDetailTabs({ tab, questions, assumptions, evidence, childre
             )}
           >
             {QUOTE_TAB_LABELS[key]}
-            {key === "confirm" && questions.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">{questions.length}</span>
-            )}
             {active === key && <ChevronDown className={cn("ml-1 inline size-3.5 text-zinc-400 transition-transform motion-reduce:transition-none", open ? "rotate-0" : "-rotate-90")} aria-hidden />}
           </button>
         ))}

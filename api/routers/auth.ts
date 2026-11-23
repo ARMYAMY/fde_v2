@@ -110,6 +110,8 @@ export const authRouter = createRouter({
           id: u.id,
           username: u.username,
           displayName: u.displayName,
+          realName: u.realName,
+          source: u.source,
           role: u.role,
           passwordChangeOnly,
         },

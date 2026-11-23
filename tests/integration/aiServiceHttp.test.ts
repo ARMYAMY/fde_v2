@@ -330,6 +330,44 @@ describe("#41 authenticated shared configuration and real TCP relay", () => {
       expectedVersion: 1,
     });
     expect(resolveAiConfig().apiKey).toBe("test-only-new-shared-key");
+    // 未提交开关时的默认值仍然是开启，兼容旧前端与旧配置。
+    expect(result).toMatchObject({ thinkingEnabled: true });
+  });
+  it("persists the deep-thinking switch and forwards it to chat completions", async () => {
+    const admin = await account("admin");
+    const saved = await api(admin.token).aiSettings.save.mutate({
+      apiKey: secret,
+      thinkingEnabled: false,
+      expectedVersion: 0,
+    });
+    expect(saved).toMatchObject({ thinkingEnabled: false });
+    expect(resolveAiConfig().thinkingEnabled).toBe(false);
+    expect(db.select().from(schema.aiServiceConfigs).all()[0]?.thinkingEnabled).toBe(false);
+    // 检测与保存都按开关真实下发；首个请求是文本探针。
+    expect(JSON.parse(requests[0].body)).toMatchObject({
+      thinking: { type: "disabled" },
+      max_tokens: 32,
+    });
+
+    const member = await account();
+    await post(member.token, {});
+    expect(JSON.parse(requests.at(-1)!.body)).toMatchObject({
+      thinking: { type: "disabled" },
+    });
+
+    // 省略该字段继续沿用已保存值，而不是悄悄恢复默认。
+    const kept = await api(admin.token).aiSettings.save.mutate({
+      apiKey: "",
+      expectedVersion: 1,
+    });
+    expect(kept).toMatchObject({ thinkingEnabled: false });
+    const enabled = await api(admin.token).aiSettings.save.mutate({
+      apiKey: "",
+      thinkingEnabled: true,
+      expectedVersion: 2,
+    });
+    expect(enabled).toMatchObject({ thinkingEnabled: true });
+    expect(resolveAiConfig().thinkingEnabled).toBe(true);
   });
   it("keeps text configuration when only the ASR probe times out, recording unknown", async () => {
     const admin = await account("admin");
