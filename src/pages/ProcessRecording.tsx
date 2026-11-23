@@ -257,6 +257,11 @@ export default function ProcessRecording() {
       update({ error: '请输入客户名称。' });
       return;
     }
+    // 行业是保存时的必填项；在创建 AbortController、发出模型请求前拦截，避免生成后才要求补填。
+    if (!state.customerIndustry.trim()) {
+      update({ error: '请选择客户行业。' });
+      return;
+    }
     setStreamText('');
     setCancelNotice('');
     const controller = new AbortController();
@@ -369,9 +374,12 @@ export default function ProcessRecording() {
     clearSavedState();
   };
 
-  const canProcess = state.mode === 'audio'
-    ? !!state.transcript?.text && !!state.customerName.trim() && state.visitNumber > 0
-    : !!state.textInput.trim() && !!state.customerName.trim() && state.visitNumber > 0;
+  const canProcess = (state.mode === 'audio'
+    ? !!state.transcript?.text
+    : !!state.textInput.trim())
+    && !!state.customerName.trim()
+    && !!state.customerIndustry.trim()
+    && state.visitNumber > 0;
 
   // ── Render ──────────────────────────────────────────────
 
