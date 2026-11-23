@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
+import { normalizeCustomerGroupName } from "@db/customerGroupIdentity";
 import {
   businessStateHistory,
   customerGroups,
@@ -10,16 +11,6 @@ import {
   customerStageHistory,
   stages,
 } from "@db/schema";
-
-/** 与迁移脚本一致的客户名规范化 */
-function normalizeName(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[\s ]+/g, "")
-    .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
-    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
-}
 
 export const customerGroupRouter = createRouter({
   // ── 全部客户分组（供录入页下拉选择）──
@@ -32,7 +23,7 @@ export const customerGroupRouter = createRouter({
       .from(customers)
       .where(sql`${customers.customerGroupId} IS NULL`);
     for (const orphan of orphans) {
-      const normalized = normalizeName(orphan.name);
+      const normalized = normalizeCustomerGroupName(orphan.name);
       const existing = await db
         .select({ id: customerGroups.id })
         .from(customerGroups)
@@ -51,14 +42,20 @@ export const customerGroupRouter = createRouter({
         .set({ customerGroupId: groupId, updatedAt: new Date() })
         .where(eq(customers.id, orphan.id));
     }
+    // 口径：v2.1 中一行 customers 就是一次真实拜访（每行有独立 visit_at / 原稿 /
+    // 拜访总结；同次拜访补材料属于同一行的增量，见 #78），没有独立的 visits 表。
+    // 用显式 LEFT JOIN + GROUP BY 计数：不用相关子查询，避免 SQLite 把未限定表名的
+    // "id" 解析成内层 customers.id，导致每组都数到全表客户（#82）。
     const groups = await db
       .select({
         id: customerGroups.id,
         name: customerGroups.name,
-        visitCount: sql<number>`(SELECT COUNT(*) FROM customers WHERE customers.customer_group_id = ${customerGroups.id})`,
-        lastVisitAt: sql<number | null>`(SELECT MAX(customers.visit_at) FROM customers WHERE customers.customer_group_id = ${customerGroups.id})`,
+        visitCount: sql<number>`count(${customers.id})`,
+        lastVisitAt: sql<number | null>`max(${customers.visitAt})`,
       })
       .from(customerGroups)
+      .leftJoin(customers, eq(customers.customerGroupId, customerGroups.id))
+      .groupBy(customerGroups.id)
       .orderBy(desc(customerGroups.updatedAt));
     return groups;
   }),
@@ -68,7 +65,7 @@ export const customerGroupRouter = createRouter({
     .input(z.object({ name: z.string().min(1).max(200) }))
     .mutation(async ({ input }) => {
       const db = getDb();
-      const normalized = normalizeName(input.name);
+      const normalized = normalizeCustomerGroupName(input.name);
       const existing = await db
         .select()
         .from(customerGroups)
@@ -89,7 +86,7 @@ export const customerGroupRouter = createRouter({
     .input(z.object({ keyword: z.string().min(1) }))
     .query(async ({ input }) => {
       const db = getDb();
-      const kw = normalizeName(input.keyword);
+      const kw = normalizeCustomerGroupName(input.keyword);
       const all = await db
         .select({ id: customerGroups.id, name: customerGroups.name, normalizedName: customerGroups.normalizedName })
         .from(customerGroups);
@@ -101,7 +98,7 @@ export const customerGroupRouter = createRouter({
     .input(z.object({ id: z.number().int(), name: z.string().min(1).max(200) }))
     .mutation(async ({ input }) => {
       const db = getDb();
-      const normalized = normalizeName(input.name);
+      const normalized = normalizeCustomerGroupName(input.name);
       const existing = await db
         .select({ id: customerGroups.id })
         .from(customerGroups)
