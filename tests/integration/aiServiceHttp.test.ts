@@ -42,6 +42,7 @@ import {
   chatCompletionStream,
   transcribeAudio,
   CancelledError,
+  TranscriptionError,
 } from "../../src/lib/senseaudio";
 
 // Own on-disk fixture; no production DB, mocked JWT/context, or external traffic.
@@ -62,8 +63,13 @@ let mode = "ok",
   audioMode = "ok",
   ended = false,
   cancelled = false,
-  sequence = 0;
+  sequence = 0,
+  lastAudioContentLength = 0;
 let requests: { path: string; auth: string; body: string }[] = [];
+const NGINX_503_PAGE = `<html>
+<head><title>503 Service Temporarily Unavailable</title></head>
+<body><center><h1>503 Service Temporarily Unavailable</h1></center><hr><center>nginx</center></body>
+</html>`;
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 function api(token?: string) {
   return createTRPCProxyClient<AppRouter>({
@@ -94,11 +100,31 @@ async function account(role = "user", status = "approved") {
     username: `fixture-ai-${id}`,
   };
 }
-function wav() {
-  const b = new Uint8Array(60);
+function wavBytes(size = 60) {
+  const b = new Uint8Array(size);
   b.set(new TextEncoder().encode("RIFF"));
   b.set(new TextEncoder().encode("WAVE"), 8);
-  return new File([b], "fixture.wav", { type: "audio/wav" });
+  return b;
+}
+function wav() {
+  return new File([wavBytes()], "fixture.wav", { type: "audio/wav" });
+}
+function largeWav() {
+  // 9.5MB 合成文件：验证接近 10MB 上限的录音仍能走完上传/转写链路。
+  return new File([wavBytes(Math.floor(9.5 * 1024 * 1024))], "fixture-large.wav", {
+    type: "audio/wav",
+  });
+}
+async function uploadAudio(file: File, token: string) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("language", "zh");
+  form.append("response_format", "verbose_json");
+  return fixtureFetch(`${backendUrl}/api/ai/transcribe`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
 }
 function clientStorage(token: string) {
   const values = new Map([["ai_fde_token", token]]);
@@ -141,6 +167,12 @@ beforeAll(async () => {
     });
     const audio = req.url!.includes("audio"),
       current = audio ? audioMode : mode;
+    if (audio) lastAudioContentLength = Number(req.headers["content-length"] || 0);
+    if (current === "unavailable") {
+      res.writeHead(503, { "Content-Type": "text/html" });
+      res.end(NGINX_503_PAGE);
+      return;
+    }
     if (current === "forbidden") {
       res.writeHead(403);
       res.end(`Never leak ${secret} synthetic private diagnostics`);
@@ -235,6 +267,7 @@ beforeEach(() => {
   audioMode = "ok";
   ended = false;
   cancelled = false;
+  lastAudioContentLength = 0;
   vi.stubEnv("LLM_API_KEY", secret);
   vi.stubEnv("LLM_MOCK", "0");
   vi.stubEnv("LLM_BASE_URL", providerUrl);
@@ -243,6 +276,17 @@ beforeEach(() => {
     const url = new URL(String(input), backendUrl);
     if (![providerUrl, backendUrl].includes(url.origin))
       throw Error("Unknown fixture server");
+    // 浏览器同源请求会自动带 HttpOnly Cookie；Node 测试夹具按登录态补上，
+    // 才能覆盖 senseaudio 里真正不发送自定义头的直连调用。
+    const token = (globalThis as {
+      localStorage?: { getItem(key: string): string | null };
+    }).localStorage?.getItem("ai_fde_token");
+    if (token && url.origin === backendUrl) {
+      const headers = new Headers(init?.headers);
+      if (!headers.has("cookie"))
+        headers.set("cookie", `ai_fde_token=${encodeURIComponent(token)}`);
+      return fixtureFetch(url, { ...init, headers });
+    }
     return fixtureFetch(url, init);
   });
 });
@@ -640,13 +684,138 @@ describe("#41 authenticated shared configuration and real TCP relay", () => {
           body: form,
         })
       ).status
-    ).toBe(400);
+    ).toBe(413);
     db.update(schema.users)
       .set({ status: "disabled" })
       .where(eq(schema.users.id, member.id))
       .run();
     expect((await post(member.token, {})).status).toBe(401);
     expect(requests).toHaveLength(0);
+  });
+  it("accepts a near-10MB recording through the browser-style cookie relay", async () => {
+    const member = await account();
+    clientStorage(member.token);
+    const result = await transcribeAudio(largeWav());
+    expect(result).toMatchObject({ text: "合成转写" });
+    expect(lastAudioContentLength).toBeGreaterThan(9 * 1024 * 1024);
+    expect(requests.at(-1)?.auth).toBe(`Bearer ${secret}`);
+  }, 30_000);
+  it("distinguishes oversized (413), unsupported format (415) and invalid content (415) before upstream", async () => {
+    const member = await account();
+    const tooLarge = await uploadAudio(
+      new File([wavBytes(10 * 1024 * 1024 + 128 * 1024)], "large.wav"),
+      member.token
+    );
+    expect(tooLarge.status).toBe(413);
+    expect(await tooLarge.json()).toMatchObject({
+      error: { message: expect.stringContaining("10MB") },
+    });
+    const wrongExtension = await uploadAudio(
+      new File([new Uint8Array(1024)], "notes.txt"),
+      member.token
+    );
+    expect(wrongExtension.status).toBe(415);
+    const wrongSignature = await uploadAudio(
+      new File([new Uint8Array(1024)], "fake.wav"),
+      member.token
+    );
+    expect(wrongSignature.status).toBe(415);
+    const empty = await uploadAudio(new File([], "empty.wav"), member.token);
+    expect(empty.status).toBe(415);
+    expect(requests).toHaveLength(0);
+  });
+  it("returns JSON 503 with a retry hint when the model gateway is unavailable, then recovers", async () => {
+    const member = await account();
+    clientStorage(member.token);
+    audioMode = "unavailable";
+    const response = await uploadAudio(wav(), member.token);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("content-type") || "").toContain(
+      "application/json"
+    );
+    expect(response.headers.get("retry-after")).toBe("30");
+    const payload = (await response.json()) as {
+      error?: { message?: string };
+    };
+    expect(payload.error?.message).toMatch(/503/);
+    expect(JSON.stringify(payload)).not.toMatch(/nginx|<html|Service Temporarily/i);
+    // 浏览器直连客户端拿到的是可读错误，而不是一整页 nginx HTML。
+    const clientError = await transcribeAudio(wav()).catch(error => error);
+    expect(clientError).toBeInstanceOf(TranscriptionError);
+    expect(clientError).toMatchObject({ status: 503, retryable: true });
+    expect(clientError.message).toMatch(/稍后重试/);
+    audioMode = "ok";
+    expect((await uploadAudio(wav(), member.token)).status).toBe(200);
+  });
+  it("does not surface a raw intermediary HTML 503 page to the user", async () => {
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(NGINX_503_PAGE, {
+            status: 503,
+            headers: { "Content-Type": "text/html" },
+          })
+      )
+    );
+    const error = await transcribeAudio(wav()).catch(reason => reason);
+    expect(error).toBeInstanceOf(TranscriptionError);
+    expect(error).toMatchObject({ status: 503, retryable: true });
+    expect(error.message).toContain("转写服务暂时不可用");
+    expect(error.message).toContain("稍后重试");
+    expect(error.message).not.toMatch(/nginx|<html|Service Temporarily/i);
+    vi.stubGlobal("fetch", originalFetch);
+  });
+  it("times out a stalled upstream with a retryable 503 and releases capacity", async () => {
+    const member = await account();
+    vi.stubEnv("AI_AUDIO_TOTAL_TIMEOUT_MS", "80");
+    audioMode = "hang";
+    const timedOut = await uploadAudio(wav(), member.token);
+    expect(timedOut.status).toBe(503);
+    expect(await timedOut.json()).toMatchObject({
+      error: { message: expect.stringContaining("超时") },
+    });
+    audioMode = "ok";
+    expect((await uploadAudio(wav(), member.token)).status).toBe(200);
+  });
+  it("keeps other HTTP requests responsive while a transcription is pending", async () => {
+    const member = await account();
+    clientStorage(member.token);
+    audioMode = "hang";
+    const controller = new AbortController();
+    const pending = transcribeAudio(wav(), { signal: controller.signal }).catch(
+      reason => reason
+    );
+    await pause(40);
+    const started = Date.now();
+    expect(await api(member.token).aiSettings.status.query()).toMatchObject({
+      state: "configured",
+    });
+    expect(Date.now() - started).toBeLessThan(1000);
+    controller.abort();
+    expect(await pending).toBeInstanceOf(CancelledError);
+  });
+  it("cancels an in-flight transcription and frees the shared slot", async () => {
+    const member = await account();
+    clientStorage(member.token);
+    audioMode = "hang";
+    const controller = new AbortController();
+    const pending = transcribeAudio(wav(), { signal: controller.signal });
+    await pause(30);
+    controller.abort();
+    const error = await pending.catch(reason => reason);
+    expect(error).toBeInstanceOf(CancelledError);
+    for (let i = 0; i < 50 && !cancelled; i++) await pause(10);
+    expect(cancelled).toBe(true);
+    audioMode = "ok";
+    let response: Response | undefined;
+    for (let i = 0; i < 20; i++) {
+      response = await uploadAudio(wav(), member.token);
+      if (response.status === 200) break;
+      await pause(50);
+    }
+    expect(response?.status).toBe(200);
   });
   it("bounds same-user concurrency and frequency without leaking a slot on failure", async () => {
     const member = await account();

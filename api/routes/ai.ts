@@ -16,6 +16,9 @@ aiRoutes.use("*", async (c, next) => {
 });
 aiRoutes.onError((error, c) => {
   const status = error instanceof AiServiceError ? error.status : 400;
+  // 让浏览器/网关知道繁忙或上游暂时不可用是可重试的，而不是页面错误。
+  if (status === 429 || status === 503)
+    c.header("Retry-After", status === 429 ? "5" : "30");
   return c.json(
     {
       error: {
@@ -168,6 +171,24 @@ aiRoutes.post("/chat", async c => {
   }
 });
 
+const AUDIO_MAX_BYTES = 10 * 1024 * 1024;
+/** multipart 边界/字段名/换行等固定开销，与文件本体分开计算。 */
+const AUDIO_FORM_OVERHEAD = 64 * 1024;
+/**
+ * 只略超限的上传要先读完并丢弃再做 413，否则直接断开会让浏览器看到
+ * ECONNRESET/网关错误，用户读不到“超过 10MB”的真实原因。
+ * 超过此上限的异常请求不再等待。
+ */
+const AUDIO_DRAIN_MAX_BYTES = 32 * 1024 * 1024;
+const audioTooLarge = () =>
+  new AiServiceError(
+    "provider",
+    "录音文件超过 10MB 限制，请压缩或裁剪后重新上传",
+    413
+  );
+const audioUnsupported = (message: string) =>
+  new AiServiceError("provider", message, 415);
+
 function audioSignature(bytes: Uint8Array) {
   const s = new TextDecoder("latin1").decode(bytes);
   return (
@@ -182,9 +203,13 @@ function audioSignature(bytes: Uint8Array) {
 }
 async function boundedAudioForm(request: Request, signal: AbortSignal) {
   if (!request.body) throw new AiServiceError("provider", "录音文件缺失", 400);
+  const declared = Number(request.headers.get("content-length") || "");
+  if (Number.isFinite(declared) && declared > AUDIO_DRAIN_MAX_BYTES)
+    throw audioTooLarge();
   const reader = request.body.getReader(),
     chunks: Uint8Array[] = [];
-  let size = 0;
+  let size = 0,
+    tooLarge = Number.isFinite(declared) && declared > AUDIO_MAX_BYTES + AUDIO_FORM_OVERHEAD;
   const stop = () => {
     void reader.cancel().catch(() => undefined);
   };
@@ -194,21 +219,37 @@ async function boundedAudioForm(request: Request, signal: AbortSignal) {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > 10 * 1024 * 1024 + 64 * 1024)
-        throw new AiServiceError("provider", "录音文件或上传封装过大", 400);
+      if (size > AUDIO_DRAIN_MAX_BYTES) throw audioTooLarge();
+      if (size > AUDIO_MAX_BYTES + AUDIO_FORM_OVERHEAD) {
+        // 已确定超限，但继续读完（丢弃内容）才能稳定返回 413。
+        tooLarge = true;
+        continue;
+      }
       chunks.push(value);
     }
     if (signal.aborted)
-      throw new AiServiceError("network", "录音上传已中止或超时");
+      throw new AiServiceError(
+        "network",
+        "录音上传已中止或超时，请检查网络后重试"
+      );
+    if (tooLarge) throw audioTooLarge();
     const bytes = new Uint8Array(size);
     let offset = 0;
     for (const chunk of chunks) {
       bytes.set(chunk, offset);
       offset += chunk.length;
     }
-    return await new Response(bytes, {
-      headers: { "Content-Type": request.headers.get("Content-Type") || "" },
-    }).formData();
+    try {
+      return await new Response(bytes, {
+        headers: { "Content-Type": request.headers.get("Content-Type") || "" },
+      }).formData();
+    } catch {
+      throw new AiServiceError(
+        "provider",
+        "录音上传内容不是有效的表单数据，请重新选择文件后重试",
+        400
+      );
+    }
   } finally {
     signal.removeEventListener("abort", stop);
     await reader.cancel().catch(() => undefined);
@@ -235,14 +276,19 @@ aiRoutes.post("/transcribe", async c => {
     });
     if (invalidField || form.getAll("file").length !== 1)
       throw new AiServiceError("provider", "录音请求参数不支持", 400);
-    if (
-      !(file instanceof File) ||
-      file.size === 0 ||
-      file.size > 10 * 1024 * 1024 ||
-      !/\.(wav|mp3|ogg|flac|aac|m4a|mp4|webm)$/i.test(file.name) ||
-      !audioSignature(new Uint8Array(await file.slice(0, 64).arrayBuffer()))
-    )
-      throw new AiServiceError("provider", "录音格式无效或文件超过10MB", 400);
+    if (!(file instanceof File))
+      throw new AiServiceError("provider", "请选择一个录音文件", 400);
+    if (file.size === 0)
+      throw audioUnsupported("录音文件为空，请重新导出后上传");
+    if (file.size > AUDIO_MAX_BYTES) throw audioTooLarge();
+    if (!/\.(wav|mp3|ogg|flac|aac|m4a|mp4|webm)$/i.test(file.name))
+      throw audioUnsupported(
+        "不支持的录音格式，请上传 wav、mp3、ogg、flac、aac、m4a、mp4 或 webm 文件"
+      );
+    if (!audioSignature(new Uint8Array(await file.slice(0, 64).arrayBuffer())))
+      throw audioUnsupported(
+        "录音文件内容与扩展名不匹配，请确认文件可正常播放后重新上传"
+      );
     const format = form.get("response_format") || "verbose_json",
       language = form.get("language");
     if (

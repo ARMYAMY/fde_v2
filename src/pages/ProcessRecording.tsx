@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { Link } from 'react-router';
 import {
   ArrowLeft,
@@ -115,6 +115,7 @@ export default function ProcessRecording() {
   const [streamText, setStreamText] = useState('');
   const [cancelNotice, setCancelNotice] = useState('');
   const abortRef = useRef<AbortController | null>(null);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
   const utils = trpc.useUtils();
@@ -227,20 +228,43 @@ export default function ProcessRecording() {
       update({ error: 'AI服务暂不可用，请联系管理员。' });
       return;
     }
+    setCancelNotice('');
     update({ step: 'transcribing', error: '' });
+    const controller = new AbortController();
+    transcribeAbortRef.current = controller;
 
     try {
       const result = await transcribeAudio(state.file, {
         model: 'seed-asr-2.0',
         language: 'zh',
         responseFormat: 'verbose_json',
+        signal: controller.signal,
       });
       update({ step: 'upload', transcript: result, textInput: result.text });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : '转写失败';
-      update({ step: 'upload', error: msg });
+      if (isCancelledError(err)) {
+        update({ step: 'upload', error: '' });
+        setCancelNotice('已取消转写：录音文件仍保留，可重新开始。');
+      } else {
+        const msg = err instanceof Error ? err.message : '转写失败';
+        update({ step: 'upload', error: msg });
+      }
+    } finally {
+      transcribeAbortRef.current = null;
     }
   };
+
+  const handleCancelTranscribe = () => {
+    transcribeAbortRef.current?.abort();
+  };
+
+  // 离开页面时中止仍在等待的转写/生成请求，避免后台连接长时间占用。
+  useEffect(() => {
+    return () => {
+      transcribeAbortRef.current?.abort();
+      abortRef.current?.abort();
+    };
+  }, []);
 
   // ── Step 2: AI Process ──────────────────────────────────
 
@@ -857,6 +881,15 @@ export default function ProcessRecording() {
                 文件：{state.file.name} ({(state.file.size / 1024 / 1024).toFixed(2)} MB)
               </p>
             )}
+            <p className="text-xs text-[#a1a1aa]">如长时间无响应，可取消后重新发起，已选文件会保留。</p>
+            <button
+              type="button"
+              onClick={handleCancelTranscribe}
+              className="inline-flex items-center gap-1.5 px-4 py-2 border border-zinc-300 text-zinc-600 text-sm rounded-lg hover:bg-zinc-50 hover:text-zinc-800 transition-colors"
+            >
+              <X className="w-4 h-4" />
+              取消转写
+            </button>
           </CardContent>
         </Card>
       )}
