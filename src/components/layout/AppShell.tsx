@@ -4,34 +4,11 @@ import { Briefcase, Loader2, LogOut, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { trpc } from '@/providers/trpc';
 import { MOSAIC_ASSET_CENTER_URL } from '@/config/externalApps';
-import { GameIcon } from '@/components/icons/GameIcon';
 import { presetIconSvg } from '@/components/icons/presetIcons';
 import { WorkspaceFrame, type WorkspaceFrameNavItem } from './WorkspaceFrame';
+import { buildNavItems, navGlyph, visibleNavItemsFor } from './appNav';
 
-/** 导航图标：与 lucide 图标同接口（只接收 className），颜色继承导航项文字色。 */
-function navGlyph(svg: string) {
-  return function NavGlyph({ className }: { className?: string }) {
-    return <GameIcon svg={svg} size={18} className={className} />;
-  };
-}
-
-const navItems: Array<WorkspaceFrameNavItem & { projectFeature?: boolean }> = [
-  { path: '/dashboard', label: '工作台', icon: navGlyph(presetIconSvg.dashboard) },
-  { path: '/projects', label: '项目', icon: navGlyph(presetIconSvg.projects), projectFeature: true },
-  { path: '/quotes', label: '报价', icon: navGlyph(presetIconSvg.quotes) },
-  { path: '/contracts', label: '合同', icon: navGlyph(presetIconSvg.contracts) },
-  { path: '/my-tasks', label: '我的任务', icon: navGlyph(presetIconSvg.myTasks) },
-  { path: '/assets', label: '资产中心', icon: navGlyph(presetIconSvg.assets), externalUrl: MOSAIC_ASSET_CENTER_URL, externalLabel: '外部应用' },
-  { path: '/weekly-report', label: '周报', icon: navGlyph(presetIconSvg.weeklyReport) },
-  { path: '/customers', label: '客户总览', icon: navGlyph(presetIconSvg.customers) },
-  { path: '/staff', label: '人员资源库', icon: navGlyph(presetIconSvg.staff) },
-  { path: '/scenarios', label: '场景机会库', icon: navGlyph(presetIconSvg.scenarios) },
-  { path: '/talk-tracks', label: '话术库', icon: navGlyph(presetIconSvg.talkTracks) },
-  { path: '/faq', label: 'FAQ中心', icon: navGlyph(presetIconSvg.faq) },
-  { path: '/search', label: '全局搜索', icon: navGlyph(presetIconSvg.search) },
-  { path: '/process-recording', label: '知识包生成', icon: navGlyph(presetIconSvg.knowledgePack) },
-  { path: '/icons', label: '图标库', icon: navGlyph(presetIconSvg.iconLibrary) },
-];
+const navItems = buildNavItems(MOSAIC_ASSET_CENTER_URL);
 
 export default function AppShell() {
   const { user } = useAuth();
@@ -54,8 +31,7 @@ function WorkspaceShell() {
   const projectFlagsQuery = trpc.project.featureFlags.useQuery(undefined, { enabled: isLoggedIn, retry: false, staleTime: 5 * 60 * 1000 });
   const customersQuery = trpc.customer.list.useQuery(undefined, { retry: false, refetchOnWindowFocus: true });
 
-  const visibleNavItems: WorkspaceFrameNavItem[] = navItems
-    .filter(item => !item.projectFeature || projectFlagsQuery.data?.projectSpace === true)
+  const visibleNavItems: WorkspaceFrameNavItem[] = visibleNavItemsFor(navItems, isAdmin, projectFlagsQuery.data?.projectSpace === true)
     .map(item => ({ ...item, badge: item.path === '/my-tasks' ? taskStatsQuery.data?.totalOpen ?? 0 : undefined }));
   if (isAdmin) {
     visibleNavItems.push({ path: '/user-admin', label: '用户管理', icon: navGlyph(presetIconSvg.userAdmin), badge: pendingCountQuery.data?.count ?? 0 });

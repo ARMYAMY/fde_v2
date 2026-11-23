@@ -153,6 +153,14 @@ export default function StaffDetail() {
   };
 
   if (staffQuery.isLoading) return <div className="text-center py-12 text-[#a1a1aa]">加载中...</div>;
+  if (staffQuery.error) {
+    return (
+      <div className="text-center py-12">
+        <p className="text-[#a1a1aa]">人员信息加载失败</p>
+        <p className="mt-2 text-sm text-red-600">{staffQuery.error.message}</p>
+      </div>
+    );
+  }
   if (!staff) return <div className="text-center py-12 text-[#a1a1aa]">人员不存在</div>;
 
   const projects = (staff.projects as Array<Record<string, unknown>>) || [];
@@ -188,6 +196,12 @@ export default function StaffDetail() {
           </>
         )}
       </div>
+
+      {update.error && (
+        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
+          保存失败：{update.error.message}
+        </div>
+      )}
 
       {/* Profile Card */}
       <Card className="mb-6">
