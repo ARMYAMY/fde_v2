@@ -2,6 +2,7 @@ import { getSqliteClient } from "../queries/connection";
 import type { KnowledgeSource } from "./knowledgeIndex";
 import type { StructuredIntent } from "./knowledgePolicy";
 import { parseStalledDays } from "./knowledgePolicy";
+import type { KnowledgeCustomerScope } from "./knowledgeCustomerScope";
 
 type RawRow = Record<string, unknown>;
 
@@ -41,28 +42,41 @@ function sourceFromRow(
   };
 }
 
-function queryOverdueTasks(): StructuredQueryResult {
+function queryOverdueTasks(scope: KnowledgeCustomerScope | null): StructuredQueryResult {
   const today = new Date();
   const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 10);
+  const conditions = [
+    "ai.status IN ('open', 'in_progress')",
+    "ai.due_date IS NOT NULL",
+    "ai.due_date < ?",
+  ];
+  // 参数顺序必须跟随 SQL 文本占位符：due_date 先于可选客户条件。
+  const params: unknown[] = [localToday];
+  if (scope?.customerGroupId != null) {
+    conditions.push("ai.customer_group_id = ?");
+    params.push(scope.customerGroupId);
+  } else if (scope?.customerId != null) {
+    conditions.push("ai.source_visit_id = ?");
+    params.push(scope.customerId);
+  }
   const rows = getSqliteClient()
     .prepare(`
       SELECT ai.id AS source_id, ai.content, ai.due_date, ai.status, ai.priority,
              ai.customer_group_id, ai.source_visit_id AS customer_id,
-             cg.name AS customer_name, ai.updated_at AS source_updated_at
+             COALESCE(c.name, cg.name) AS customer_name, ai.updated_at AS source_updated_at
       FROM action_items ai
       JOIN customer_groups cg ON cg.id = ai.customer_group_id
-      WHERE ai.status IN ('open', 'in_progress')
-        AND ai.due_date IS NOT NULL
-        AND ai.due_date < ?
+      LEFT JOIN customers c ON c.id = ai.source_visit_id
+      WHERE ${conditions.join(" AND ")}
       ORDER BY ai.due_date, ai.priority DESC
       LIMIT 100
     `)
-    .all(localToday) as RawRow[];
+    .all(...params) as RawRow[];
   return {
     intent: "overdue_tasks",
-    description: `截至 ${localToday} 的未完成逾期任务，共 ${rows.length} 项。`,
+    description: `${scope ? `${scope.customerName} ` : ""}截至 ${localToday} 的未完成逾期任务，共 ${rows.length} 项。`,
     rows,
     customerGroupIds: [...new Set(rows.map((row) => Number(row.customer_group_id)))],
     sources: rows.map((row, index) =>
@@ -77,14 +91,28 @@ function queryOverdueTasks(): StructuredQueryResult {
   };
 }
 
-function queryStalledCustomers(query: string): StructuredQueryResult {
+function queryStalledCustomers(query: string, scope: KnowledgeCustomerScope | null): StructuredQueryResult {
   const days = parseStalledDays(query);
   const cutoff = Math.floor((Date.now() - days * 86400000) / 1000);
   const sqlite = getSqliteClient();
   const stages = sqlite.prepare("SELECT id, name FROM stages ORDER BY `order`").all() as RawRow[];
   const matchedStage = stages.find((stage) => query.includes(String(stage.name)));
-  const stageFilter = matchedStage ? "AND latest.stage_id = ?" : "";
-  const params = matchedStage ? [cutoff, Number(matchedStage.id)] : [cutoff];
+  const rankedConditions = ["c.customer_group_id IS NOT NULL"];
+  const rankedParams: unknown[] = [];
+  if (scope?.customerGroupId != null) {
+    rankedConditions.push("c.customer_group_id = ?");
+    rankedParams.push(scope.customerGroupId);
+  }
+  const conditions = ["(latest.last_visit_at IS NULL OR latest.last_visit_at < ?)"];
+  const params: unknown[] = [cutoff];
+  if (matchedStage) {
+    conditions.push("latest.stage_id = ?");
+    params.push(Number(matchedStage.id));
+  }
+  if (scope?.customerId != null && scope.customerGroupId == null) {
+    conditions.push("latest.id = ?");
+    params.push(scope.customerId);
+  }
   const rows = sqlite
     .prepare(`
       WITH ranked AS (
@@ -95,7 +123,7 @@ function queryStalledCustomers(query: string): StructuredQueryResult {
                  ORDER BY COALESCE(c.visit_at, c.updated_at, c.created_at) DESC, c.id DESC
                ) AS rn
         FROM customers c
-        WHERE c.customer_group_id IS NOT NULL
+        WHERE ${rankedConditions.join(" AND ")}
       )
       SELECT cg.id AS customer_group_id, cg.name AS customer_name,
              latest.id AS customer_id, latest.last_visit_at,
@@ -104,11 +132,10 @@ function queryStalledCustomers(query: string): StructuredQueryResult {
       FROM customer_groups cg
       LEFT JOIN ranked latest ON latest.customer_group_id = cg.id AND latest.rn = 1
       LEFT JOIN stages s ON s.id = latest.stage_id
-      WHERE (latest.last_visit_at IS NULL OR latest.last_visit_at < ?)
-        ${stageFilter}
+      WHERE ${conditions.join(" AND ")}
       ORDER BY latest.last_visit_at IS NOT NULL, latest.last_visit_at
     `)
-    .all(...params) as RawRow[];
+    .all(...rankedParams, ...params) as RawRow[];
   const nowSeconds = Math.floor(Date.now() / 1000);
   const enriched: RawRow[] = rows.map((row) => ({
     ...row,
@@ -118,7 +145,7 @@ function queryStalledCustomers(query: string): StructuredQueryResult {
   }));
   return {
     intent: "stalled_customers",
-    description: `${matchedStage ? `处于“${String(matchedStage.name)}”且` : ""}超过 ${days} 天没有拜访推进记录的客户，共 ${enriched.length} 个。`,
+    description: `${scope ? `${scope.customerName} ` : ""}${matchedStage ? `处于“${String(matchedStage.name)}”且` : ""}超过 ${days} 天没有拜访推进记录的客户，共 ${enriched.length} 个。`,
     rows: enriched,
     customerGroupIds: enriched.map((row) => Number(row.customer_group_id)),
     sources: enriched.map((row, index) =>
@@ -135,14 +162,23 @@ function queryStalledCustomers(query: string): StructuredQueryResult {
   };
 }
 
-function queryStageCustomers(query: string): StructuredQueryResult {
+function queryStageCustomers(query: string, scope: KnowledgeCustomerScope | null): StructuredQueryResult {
   const sqlite = getSqliteClient();
   const stages = sqlite.prepare("SELECT id, name FROM stages ORDER BY `order`").all() as RawRow[];
   const matchedStage = stages.find((stage) => query.includes(String(stage.name)));
-  const where = matchedStage
-    ? "WHERE ranked.stage_id = ? AND ranked.rn = 1"
-    : "WHERE ranked.rn = 1";
-  const params = matchedStage ? [Number(matchedStage.id)] : [];
+  const conditions = ["ranked.rn = 1"];
+  const params: unknown[] = [];
+  if (matchedStage) {
+    conditions.push("ranked.stage_id = ?");
+    params.push(Number(matchedStage.id));
+  }
+  if (scope?.customerGroupId != null) {
+    conditions.push("ranked.customer_group_id = ?");
+    params.push(scope.customerGroupId);
+  } else if (scope?.customerId != null) {
+    conditions.push("ranked.customer_id = ?");
+    params.push(scope.customerId);
+  }
   const rows = sqlite
     .prepare(`
       WITH ranked AS (
@@ -160,7 +196,7 @@ function queryStageCustomers(query: string): StructuredQueryResult {
       FROM ranked
       JOIN customer_groups cg ON cg.id = ranked.customer_group_id
       LEFT JOIN stages s ON s.id = ranked.stage_id
-      ${where}
+      WHERE ${conditions.join(" AND ")}
       ORDER BY s.\`order\`, cg.name
     `)
     .all(...params) as RawRow[];
@@ -168,7 +204,7 @@ function queryStageCustomers(query: string): StructuredQueryResult {
   const label = matchedStage ? String(matchedStage.name) : "全部阶段";
   return {
     intent: "stage_customers",
-    description: `${label}客户，共 ${rows.length} 个。`,
+    description: `${scope ? `${scope.customerName} · ` : ""}${label}客户，共 ${rows.length} 个。`,
     rows,
     customerGroupIds: rows.map((row) => Number(row.customer_group_id)),
     sources: rows.map((row, index) =>
@@ -183,8 +219,51 @@ function queryStageCustomers(query: string): StructuredQueryResult {
   };
 }
 
-function queryOverview(): StructuredQueryResult {
+function queryOverview(scope: KnowledgeCustomerScope | null): StructuredQueryResult {
   const sqlite = getSqliteClient();
+  if (scope) {
+    const customerId = scope.customerId ?? -1;
+    const groupId = scope.customerGroupId ?? null;
+    const row = sqlite.prepare(`
+      SELECT
+        (SELECT count(*) FROM customer_groups WHERE @groupId IS NOT NULL AND id = @groupId) AS customer_groups,
+        (SELECT count(*) FROM customers
+          WHERE id = @customerId OR (@groupId IS NOT NULL AND customer_group_id = @groupId)) AS visits,
+        (SELECT count(*) FROM action_items
+          WHERE status IN ('open', 'in_progress')
+            AND (source_visit_id = @customerId OR (@groupId IS NOT NULL AND customer_group_id = @groupId))) AS active_tasks,
+        (SELECT count(*) FROM action_items
+          WHERE status = 'done'
+            AND (source_visit_id = @customerId OR (@groupId IS NOT NULL AND customer_group_id = @groupId))) AS completed_tasks,
+        (SELECT count(*) FROM milestones
+          WHERE customer_id IN (
+            SELECT id FROM customers
+            WHERE id = @customerId OR (@groupId IS NOT NULL AND customer_group_id = @groupId)
+          )) AS milestones
+    `).get({ customerId, groupId }) as RawRow;
+    return {
+      intent: "overview",
+      description: `${scope.customerName} 的业务概览。`,
+      rows: [row],
+      customerGroupIds: scope.customerGroupId == null ? [] : [scope.customerGroupId],
+      sources: [
+        {
+          id: -1,
+          sourceType: "database_statistics",
+          sourceId: 0,
+          customerGroupId: scope.customerGroupId,
+          customerId: scope.customerId,
+          customerName: scope.customerName,
+          title: `${scope.customerName} · 实时统计`,
+          excerpt: `客户组 ${String(row.customer_groups)} 个；拜访记录 ${String(row.visits)} 条；进行中任务 ${String(row.active_tasks)} 项；已完成任务 ${String(row.completed_tasks)} 项；里程碑 ${String(row.milestones)} 个。`,
+          sourceUpdatedAt: null,
+          href: null,
+          score: null,
+        },
+      ],
+    };
+  }
+
   const row = sqlite.prepare(`
     SELECT
       (SELECT count(*) FROM customer_groups) AS customer_groups,
@@ -219,9 +298,10 @@ function queryOverview(): StructuredQueryResult {
 export function runStructuredQuery(
   intent: Exclude<StructuredIntent, null>,
   query: string,
+  scope: KnowledgeCustomerScope | null = null,
 ): StructuredQueryResult {
-  if (intent === "overdue_tasks") return queryOverdueTasks();
-  if (intent === "stalled_customers") return queryStalledCustomers(query);
-  if (intent === "stage_customers") return queryStageCustomers(query);
-  return queryOverview();
+  if (intent === "overdue_tasks") return queryOverdueTasks(scope);
+  if (intent === "stalled_customers") return queryStalledCustomers(query, scope);
+  if (intent === "stage_customers") return queryStageCustomers(query, scope);
+  return queryOverview(scope);
 }

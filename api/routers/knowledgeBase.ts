@@ -3,11 +3,24 @@ import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { chatText } from "../lib/llm";
 import {
   getKnowledgeIndexStatus,
+  KnowledgeIndexUnavailableError,
   rebuildKnowledgeIndex,
   searchKnowledge,
+  type KnowledgeIndexStatus,
+  type KnowledgeSearchOptions,
   type KnowledgeSource,
 } from "../services/knowledgeIndex";
-import { routeKnowledgeQuery } from "../services/knowledgePolicy";
+import {
+  describeKnowledgeSourceTypes,
+  detectKnowledgeSourceTypes,
+  routeKnowledgeQuery,
+  type KnowledgeSourceType,
+} from "../services/knowledgePolicy";
+import {
+  detectUnmatchedCustomerMention,
+  resolveKnowledgeCustomerScope,
+  type KnowledgeCustomerScope,
+} from "../services/knowledgeCustomerScope";
 import { runStructuredQuery, type StructuredQueryResult } from "../services/knowledgeQuery";
 
 function buildEvidencePack(sources: KnowledgeSource[]): string {
@@ -28,9 +41,57 @@ function fallbackAnswer(
   const heading = structured?.description ?? `检索到 ${sources.length} 条相关资料。`;
   const details = sources
     .slice(0, 8)
-    .map((source, index) => `${index + 1}. ${source.title}：${source.excerpt}`)
+    .map((source, index) => `${index + 1}. ${source.customerName ? `[${source.customerName}] ` : ""}${source.title}：${source.excerpt}`)
     .join("\n");
   return `${heading}\n\n${details}\n\n（AI 总结暂不可用，以上为系统直接返回的原始证据；查询通道：${routeType}。）`;
+}
+
+function noDataAnswer(
+  scope: KnowledgeCustomerScope | null,
+  unmatchedMention: string | null,
+  sourceTypes: KnowledgeSourceType[],
+): string | null {
+  if (!scope && !unmatchedMention) return null;
+  const typeLabel = sourceTypes.length ? `${describeKnowledgeSourceTypes(sourceTypes)}类` : "相关";
+  if (!scope && unmatchedMention) {
+    return `未找到与“${unmatchedMention}”匹配的客户，该客户暂无此类数据。为避免返回到其他客户，本次未执行全局检索；请先确认客户名称，或在客户资料中补充后再提问。`;
+  }
+  return `${scope!.customerName} 目前没有${typeLabel}数据。该客户暂无此类数据；本次只检索该客户范围，没有退回到其他客户的全局结果。`;
+}
+
+function indexUnavailableAnswer(error: unknown): string {
+  const hint =
+    error instanceof KnowledgeIndexUnavailableError
+      ? error.hint
+      : `知识检索暂不可用：${error instanceof Error ? error.message : String(error)}。请运行 node dist/migrate-knowledge.js 初始化索引，或由管理员重建索引。`;
+  return `${hint}\n\n当前未返回任何客户资料，也不会自动调用 AI 模型。`;
+}
+
+function unavailableStatus(hint: string): KnowledgeIndexStatus {
+  return {
+    ready: false,
+    totalChunks: 0,
+    sourceChunks: 0,
+    pendingSync: null,
+    lastRebuildAt: null,
+    fts5: false,
+    hint,
+  };
+}
+
+function searchOptionsFor(
+  scope: KnowledgeCustomerScope | null,
+  sourceTypes: KnowledgeSourceType[],
+  structuredGroupIds: number[] | undefined,
+  limit: number,
+): KnowledgeSearchOptions {
+  return {
+    customerIds: scope?.customerId == null ? undefined : [scope.customerId],
+    customerGroupIds:
+      scope?.customerGroupId != null ? [scope.customerGroupId] : structuredGroupIds,
+    sourceTypes: sourceTypes.length ? sourceTypes : undefined,
+    limit,
+  };
 }
 
 export const knowledgeBaseRouter = createRouter({
@@ -38,34 +99,83 @@ export const knowledgeBaseRouter = createRouter({
     .input(z.object({ query: z.string().trim().min(2).max(500) }))
     .mutation(async ({ input }) => {
       const policy = routeKnowledgeQuery(input.query);
-      const structured = policy.intent ? runStructuredQuery(policy.intent, input.query) : null;
+      const sourceTypes = detectKnowledgeSourceTypes(input.query);
+      const customerScope = resolveKnowledgeCustomerScope(input.query);
+      const unmatchedMention = customerScope ? null : detectUnmatchedCustomerMention(input.query);
+      if (unmatchedMention) {
+        const answer = noDataAnswer(null, unmatchedMention, sourceTypes)!;
+        return {
+          answer,
+          sources: [] as KnowledgeSource[],
+          routeType: policy.routeType,
+          degraded: false,
+          structuredSummary: null,
+          hint: null,
+        };
+      }
+      const structured = policy.intent
+        ? runStructuredQuery(policy.intent, input.query, customerScope)
+        : null;
       let sources: KnowledgeSource[];
 
-      if (policy.routeType === "sql") {
-        sources = structured?.sources ?? [];
-      } else if (policy.routeType === "hybrid") {
-        const retrieved = searchKnowledge(input.query, {
-          customerGroupIds: structured?.customerGroupIds,
-          limit: 12,
-        });
-        const seen = new Set<string>();
-        sources = [...(structured?.sources ?? []), ...retrieved].filter((source) => {
-          const key = `${source.sourceType}:${source.sourceId}:${source.excerpt}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        }).slice(0, 16);
-      } else {
-        sources = searchKnowledge(input.query, { limit: 12 });
+      try {
+        if (policy.routeType === "sql") {
+          sources = structured?.sources ?? [];
+        } else if (policy.routeType === "hybrid") {
+          const retrieved = searchKnowledge(
+            input.query,
+            searchOptionsFor(customerScope, sourceTypes, structured?.customerGroupIds, 12),
+          );
+          const seen = new Set<string>();
+          sources = [...(structured?.sources ?? []), ...retrieved].filter((source) => {
+            const key = `${source.sourceType}:${source.sourceId}:${source.excerpt}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          }).slice(0, 16);
+        } else {
+          sources = searchKnowledge(
+            input.query,
+            searchOptionsFor(customerScope, sourceTypes, undefined, 12),
+          );
+        }
+      } catch (error) {
+        const answer = indexUnavailableAnswer(error);
+        return {
+          answer,
+          sources: [] as KnowledgeSource[],
+          routeType: policy.routeType,
+          degraded: true,
+          structuredSummary: null,
+          hint: answer,
+        };
+      }
+
+      if (
+        customerScope &&
+        sourceTypes.length &&
+        !sources.some((source) => sourceTypes.includes(source.sourceType as KnowledgeSourceType))
+      ) {
+        const answer = noDataAnswer(customerScope, null, sourceTypes)!;
+        return {
+          answer,
+          sources: [],
+          routeType: policy.routeType,
+          degraded: false,
+          structuredSummary: null,
+          hint: null,
+        };
       }
 
       if (!sources.length) {
+        const scopedNoData = noDataAnswer(customerScope, unmatchedMention, sourceTypes);
         return {
-          answer: fallbackAnswer(policy.routeType, sources, structured),
+          answer: scopedNoData ?? fallbackAnswer(policy.routeType, sources, structured),
           sources,
           routeType: policy.routeType,
           degraded: false,
           structuredSummary: structured?.description ?? null,
+          hint: scopedNoData ? scopedNoData : null,
         };
       }
 
@@ -82,7 +192,7 @@ export const knowledgeBaseRouter = createRouter({
             },
             {
               role: "user",
-              content: `用户问题：${input.query}\n\n查询通道：${policy.routeType}\n\n数据库结构化结果：\n${structuredData}\n\n证据片段：\n${evidencePack}`,
+              content: `用户问题：${input.query}\n\n查询通道：${policy.routeType}${customerScope ? `\n客户范围：${customerScope.customerName}（只允许引用该客户资料）` : ""}\n\n数据库结构化结果：\n${structuredData}\n\n证据片段：\n${evidencePack}`,
             },
           ],
           { temperature: 0.1, maxTokens: 1800 },
@@ -93,6 +203,7 @@ export const knowledgeBaseRouter = createRouter({
           routeType: policy.routeType,
           degraded: false,
           structuredSummary: structured?.description ?? null,
+          hint: null,
         };
       } catch {
         return {
@@ -101,14 +212,26 @@ export const knowledgeBaseRouter = createRouter({
           routeType: policy.routeType,
           degraded: true,
           structuredSummary: structured?.description ?? null,
+          hint: null,
         };
       }
     }),
 
   rebuild: adminQuery.mutation(() => {
-    const result = rebuildKnowledgeIndex();
-    return { success: true, count: result.count };
+    try {
+      const result = rebuildKnowledgeIndex();
+      return { success: true, count: result.count, hint: null };
+    } catch (error) {
+      const hint = indexUnavailableAnswer(error);
+      return { success: false, count: 0, hint };
+    }
   }),
 
-  status: protectedQuery.query(() => getKnowledgeIndexStatus()),
+  status: protectedQuery.query(() => {
+    try {
+      return getKnowledgeIndexStatus();
+    } catch (error) {
+      return unavailableStatus(indexUnavailableAnswer(error));
+    }
+  }),
 });
