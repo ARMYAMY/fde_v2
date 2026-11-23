@@ -1,5 +1,6 @@
 import { lazy, type ComponentType } from 'react';
 import { Routes, Route, Navigate } from 'react-router';
+import { AdminRoute } from '@/components/auth/AdminRoute';
 
 const AppShell = lazyPage(() => import('@/components/layout/AppShell'));
 const LandingPage = lazyPage(() => import('@/pages/LandingPage'));
@@ -95,8 +96,8 @@ function App() {
         <Route path="/opportunities" element={<Navigate to="/scenarios" replace />} />
         <Route path="/search" element={<GlobalSearch />} />
         <Route path="/process-recording" element={<ProcessRecording />} />
-        <Route path="/staff" element={<StaffList />} />
-        <Route path="/staff/:staffId" element={<StaffDetail />} />
+        <Route path="/staff" element={<AdminRoute><StaffList /></AdminRoute>} />
+        <Route path="/staff/:staffId" element={<AdminRoute><StaffDetail /></AdminRoute>} />
         {/* 旧 API 设置页已并入 AI 中台「设置」Tab，保留旧链接重定向 */}
         <Route path="/settings" element={<Navigate to="/ai-middle?tab=settings" replace />} />
         <Route path="/user-admin" element={<UserAdmin />} />
