@@ -21,6 +21,7 @@ import {
   customerGroups,
 } from "@db/schema";
 import { and, eq } from "drizzle-orm";
+import { normalizeCustomerDataStakeholders } from "@contracts/stakeholders";
 import { enqueueAnalysis } from "../services/analysisWorker";
 import { assertCanWriteCustomer } from "../services/customerPolicy";
 import { env } from "../lib/env";
@@ -199,7 +200,8 @@ export const customerRouter = createRouter({
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.industry !== undefined) updateData.industry = updates.industry;
       if (updates.summary !== undefined) updateData.summary = updates.summary;
-      if (updates.data !== undefined) updateData.data = updates.data;
+      if (updates.data !== undefined)
+        updateData.data = normalizeCustomerDataStakeholders(updates.data);
       await db.update(customers).set(updateData).where(eq(customers.id, found[0].id));
       return { success: true };
     }),

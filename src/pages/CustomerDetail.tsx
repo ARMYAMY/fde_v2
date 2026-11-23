@@ -12,6 +12,7 @@ import {
 import { trpc } from '@/providers/trpc';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { useAuth } from '@/hooks/useAuth';
+import { useNotify } from '@/components/common/AppNotifications';
 import { useApiCustomers } from '@/hooks/useApiCustomers';
 import { useStages } from '@/hooks/useStages';
 import { useMilestones } from '@/hooks/useMilestones';
@@ -38,6 +39,7 @@ import {
 } from '@/components/customer/EditForms';
 import MethodologyEditForm from '@/components/customer/MethodologyEditForm';
 import ProfileEditForm from '@/components/customer/ProfileEditForm';
+import StakeholderCard from '@/components/customer/StakeholderCard';
 import type {
   PainPoint, AiOpportunity, TalkTrack,
   FaqItem, RiskItem, PocScenario,
@@ -82,6 +84,7 @@ export default function CustomerDetail() {
   const { deleteCustomer, isDeleting } = useApiCustomers();
   const utils = trpc.useUtils();
   const confirmDialog = useConfirm();
+  const notify = useNotify();
 
   // Fetch all visits for this customer name
   const { data: allVisits, isLoading: visitsLoading } = trpc.customer.listByName.useQuery(
@@ -458,23 +461,9 @@ export default function CustomerDetail() {
 
             <SectionCard title="关键人地图">
               <div className="space-y-3">
-                {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => {
-                  const stk = s;
-                  const concerns = asArr<string>(stk.concerns);
-                  return (
-                    <div key={i} className="p-3 rounded-lg bg-[#fafafa] border border-[#f4f4f5]">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-sm font-medium text-[#18181b]">{String(stk.role || '')}</span>
-                        <div className="flex gap-1">
-                          <span className={`px-1.5 py-0.5 text-[10px] rounded ${stk.influence === 'high' ? 'bg-red-100 text-red-600' : stk.influence === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-600'}`}>影响力:{String(stk.influence || '')}</span>
-                          <span className={`px-1.5 py-0.5 text-[10px] rounded ${String(stk.attitude || '').includes('积极') ? 'bg-green-100 text-green-600' : String(stk.attitude || '').includes('谨慎') ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-600'}`}>{String(stk.attitude || '')}</span>
-                        </div>
-                      </div>
-                      {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#71717a] bg-white px-1.5 py-0.5 rounded border border-[#e4e4e7]">{c}</span>))}</div>)}
-                      {Boolean(stk.evidence_quote) && <p className="text-xs text-[#a1a1aa] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
-                    </div>
-                  );
-                })}
+                {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => (
+                  <StakeholderCard key={i} stakeholder={s} />
+                ))}
               </div>
             </SectionCard>
           </div>
@@ -604,7 +593,16 @@ export default function CustomerDetail() {
             ) : undefined}>
             {editingProfile ? (
               <ProfileEditForm profile={customerProfile as unknown as ComponentProps<typeof ProfileEditForm>['profile']} stakeholders={asArr<Record<string, unknown>>(data.stakeholders) as unknown as ComponentProps<typeof ProfileEditForm>['stakeholders']}
-                onSave={async (savedProfile, savedStk) => { setEditingProfile(false); const newData = { ...data, customer_profile: savedProfile, stakeholders: savedStk }; await customerUpdate.update({ slug, data: newData }); }}
+                onSave={async (savedProfile, savedStk) => {
+                  const newData = { ...data, customer_profile: savedProfile, stakeholders: savedStk };
+                  try {
+                    await customerUpdate.update({ slug, data: newData });
+                    setEditingProfile(false);
+                    notify.success('画像与团队已保存');
+                  } catch (err) {
+                    notify.error('画像与团队保存失败', err instanceof Error ? err.message : '请稍后重试');
+                  }
+                }}
                 onCancel={() => setEditingProfile(false)} />
             ) : (
               <>
@@ -636,23 +634,9 @@ export default function CustomerDetail() {
 
                 <SectionCard title="关键人地图">
                   <div className="space-y-3">
-                    {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => {
-                      const stk = s;
-                      const concerns = asArr<string>(stk.concerns);
-                      return (
-                        <div key={i} className="p-3 rounded-lg bg-[#fafafa] border border-[#f4f4f5]">
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-sm font-medium text-[#18181b]">{String(stk.role || '')}</span>
-                            <div className="flex gap-1">
-                              <span className={`px-1.5 py-0.5 text-[10px] rounded ${stk.influence === 'high' ? 'bg-red-100 text-red-600' : stk.influence === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-600'}`}>影响力:{String(stk.influence || '')}</span>
-                              <span className={`px-1.5 py-0.5 text-[10px] rounded ${String(stk.attitude || '').includes('积极') ? 'bg-green-100 text-green-600' : String(stk.attitude || '').includes('谨慎') ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-600'}`}>{String(stk.attitude || '')}</span>
-                            </div>
-                          </div>
-                          {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#71717a] bg-white px-1.5 py-0.5 rounded border border-[#e4e4e7]">{c}</span>))}</div>)}
-                          {Boolean(stk.evidence_quote) && <p className="text-xs text-[#a1a1aa] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
-                        </div>
-                      );
-                    })}
+                    {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => (
+                      <StakeholderCard key={i} stakeholder={s} />
+                    ))}
                   </div>
                 </SectionCard>
               </>
