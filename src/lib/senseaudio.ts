@@ -279,11 +279,13 @@ export async function transcribeAudio(
     model?: AsrModel;
     language?: string;
     responseFormat?: 'json' | 'text' | 'verbose_json';
+    signal?: AbortSignal;
   } = {}
 ): Promise<TranscriptionResult> {
   const {
     language = 'zh',
     responseFormat = 'verbose_json',
+    signal,
   } = options;
 
   const formData = new FormData();
@@ -299,7 +301,7 @@ export async function transcribeAudio(
       ...sessionHeaders(),
     },
     body: formData,
-  });
+  }, REQUEST_TIMEOUT_MS, signal);
 
   if (!response.ok) {
     const errorText = await response.text().catch(() => 'Unknown error');
