@@ -4,6 +4,10 @@ import { getDb } from "../queries/connection";
 import { customers, milestones } from "@db/schema";
 import { and, eq, desc } from "drizzle-orm";
 import {
+  requireCustomerChildWrite,
+  requireCustomerWrite,
+} from "../services/customerPolicy";
+import {
   checkDueMilestones,
   closeMilestoneTask,
   reopenMilestoneTask,
@@ -44,8 +48,9 @@ export const milestoneRouter = createRouter({
         note: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId, "只能修改自己创建的客户的节点");
       let customerGroupId = input.customerGroupId ?? null;
       if (customerGroupId == null) {
         const customer = await db.select({ groupId: customers.customerGroupId })
@@ -77,8 +82,9 @@ export const milestoneRouter = createRouter({
         note: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, milestones, input.id, "只能修改自己创建的客户的节点");
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = { updatedAt: new Date() };
       if (updates.type !== undefined) updateData.type = updates.type;
@@ -97,8 +103,9 @@ export const milestoneRouter = createRouter({
   // ── Toggle milestone status (upcoming <-> done) ─
   toggleStatus: protectedQuery
     .input(z.object({ id: z.number().int() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, milestones, input.id, "只能修改自己创建的客户的节点");
       const existing = await db
         .select()
         .from(milestones)
@@ -124,8 +131,9 @@ export const milestoneRouter = createRouter({
   // ── Delete milestone ────────────────────────────
   delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, milestones, input.id, "只能删除自己创建的客户的节点");
       await closeMilestoneTask(input.id, "cancelled");
       await db.delete(milestones).where(eq(milestones.id, input.id));
       return { success: true };
@@ -138,8 +146,9 @@ export const milestoneRouter = createRouter({
       template: z.literal("poc_standard").default("poc_standard"),
       startDate: z.string(),
     }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId, "只能修改自己创建的客户的节点");
       let groupId = input.customerGroupId ?? null;
       if (groupId == null) {
         const customer = await db.select({ groupId: customers.customerGroupId })

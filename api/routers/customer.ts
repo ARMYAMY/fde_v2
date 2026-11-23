@@ -22,6 +22,7 @@ import {
 } from "@db/schema";
 import { and, eq } from "drizzle-orm";
 import { enqueueAnalysis } from "../services/analysisWorker";
+import { assertCanWriteCustomer } from "../services/customerPolicy";
 import { env } from "../lib/env";
 
 export const customerRouter = createRouter({
@@ -86,7 +87,7 @@ export const customerRouter = createRouter({
         source: z.string().default("upload"),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       // Check slug uniqueness
       const existing = await db
@@ -104,6 +105,8 @@ export const customerRouter = createRouter({
         summary: input.summary || "",
         data: input.data,
         source: input.source,
+        userId: ctx.user.id,
+        createdByName: ctx.user.displayName || ctx.user.username,
       });
       return { success: true };
     }),
@@ -118,7 +121,7 @@ export const customerRouter = createRouter({
         changedBy: z.number().int().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
 
       // Get current stage
@@ -131,6 +134,7 @@ export const customerRouter = createRouter({
       if (customer.length === 0) {
         throw new Error("客户不存在");
       }
+      assertCanWriteCustomer(ctx.user, customer[0], "只能修改自己创建的客户的阶段");
 
       const currentStageId = customer[0].stageId;
 
@@ -179,15 +183,24 @@ export const customerRouter = createRouter({
         data: z.record(z.string(), z.unknown()).optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { slug, ...updates } = input;
+      const found = await db
+        .select({ id: customers.id, userId: customers.userId })
+        .from(customers)
+        .where(eq(customers.slug, slug))
+        .limit(1);
+      if (found.length === 0) {
+        throw new Error("客户不存在");
+      }
+      assertCanWriteCustomer(ctx.user, found[0], "只能编辑自己创建的客户");
       const updateData: Record<string, unknown> = {};
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.industry !== undefined) updateData.industry = updates.industry;
       if (updates.summary !== undefined) updateData.summary = updates.summary;
       if (updates.data !== undefined) updateData.data = updates.data;
-      await db.update(customers).set(updateData).where(eq(customers.slug, slug));
+      await db.update(customers).set(updateData).where(eq(customers.id, found[0].id));
       return { success: true };
     }),
 
