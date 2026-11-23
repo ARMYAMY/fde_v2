@@ -266,6 +266,9 @@ export default function ProfileEditForm({ profile, stakeholders, onSave, onCance
         <button
           type="button"
           onClick={handleSave}
+          // 鼠标按下时不要抢走关注点输入框的焦点：否则 blur 先提交标签、
+          // 表单瞬间变高会把按钮顶走，导致第一次点击保存落空。
+          onMouseDown={event => event.preventDefault()}
           className="px-4 py-2 bg-[#ed1c24] text-white text-xs rounded-lg hover:bg-[#d00018]"
         >
           保存
