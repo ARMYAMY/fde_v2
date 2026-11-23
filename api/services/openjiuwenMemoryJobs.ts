@@ -72,7 +72,7 @@ export function claimMemoryJobs(limit = 3, now = Date.now()): MemoryJob[] {
   ).run(now, now - 5 * 60_000);
   return db.transaction(() => {
     const rows = db
-      .prepare(`${JOB_SELECT} WHERE status = 'pending' AND next_attempt_at_ms <= ? ORDER BY id ASC LIMIT ?`)
+      .prepare(`${JOB_SELECT} WHERE status IN ('pending','failed') AND next_attempt_at_ms <= ? ORDER BY id ASC LIMIT ?`)
       .all(now, Math.max(1, Math.min(10, limit))) as MemoryJob[];
     for (const row of rows) {
       db.prepare("UPDATE openjiuwen_memory_jobs SET status = 'submitting', updated_at_ms = ? WHERE id = ?").run(now, row.id);

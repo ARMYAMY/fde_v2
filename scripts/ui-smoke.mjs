@@ -64,10 +64,19 @@ const results = [];
 for (const route of routes) {
   for (const viewport of viewports) {
     const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: 1 });
-    await context.addInitScript(({ token, user }) => {
-      localStorage.setItem("ai_fde_token", token);
+    // 登录态走 HttpOnly Cookie（前端不再读 localStorage token）；用户快照仍写 localStorage 供首屏。
+    const baseUrl = new URL(base);
+    await context.addCookies([{
+      name: "ai_fde_token",
+      value: token,
+      domain: baseUrl.hostname,
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    }]);
+    await context.addInitScript(user => {
       localStorage.setItem("ai_fde_user", user);
-    }, { token, user: JSON.stringify(user) });
+    }, JSON.stringify(user));
     const page = await context.newPage();
     const consoleErrors = [];
     const pageErrors = [];

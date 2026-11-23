@@ -38,7 +38,7 @@ type DeltaJson = {
 
 const DIM_LABELS: Record<string, string> = {
   '↑': 'text-green-600',
-  '→': 'text-gray-500',
+  '→': 'text-zinc-500',
   '↓': 'text-red-500',
 };
 
@@ -53,7 +53,8 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
   );
   const { data: running } = trpc.visitAnalysis.runningTask.useQuery(
     { customerId: visitId },
-    { refetchInterval: 3000 }
+    // 只有确实有任务在跑时才轮询；无任务时保持静态，避免客户详情页常驻 3 秒打库。
+    { refetchInterval: (q) => (q.state.data ? 3000 : false) }
   );
   const { data: items } = trpc.actionItem.listByVisit.useQuery(
     { visitId },
@@ -140,13 +141,13 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
   const confirmState = latest?.found ? latest.confirmState : null;
 
   return (
-    <Card className="border-[#e5e5e0]">
+    <Card className="border-[#e4e4e7]">
       <CardContent className="p-5 space-y-4">
         {/* 标题行 */}
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#3b82f6]" />
-            <h3 className="text-sm font-semibold text-[#1a2332]">AI 拜访总结</h3>
+            <Sparkles className="w-4 h-4 text-[#ed1c24]" />
+            <h3 className="text-sm font-semibold text-[#18181b]">AI 拜访总结</h3>
             {confirmState === 'human_confirmed' && (
               <span className="text-xs px-2 py-0.5 bg-green-50 text-green-700 rounded-full">已人工确认</span>
             )}
@@ -172,7 +173,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
             <button
               onClick={() => regenerateMut.mutate({ customerId: visitId })}
               disabled={isRunning || regenerateMut.isPending}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-white border border-[#e5e5e0] text-[#374151] rounded-lg hover:bg-black/5 disabled:opacity-50"
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-white border border-[#e4e4e7] text-[#3f3f46] rounded-lg hover:bg-black/5 disabled:opacity-50"
             >
               <RefreshCw className={`w-3 h-3 ${isRunning ? 'animate-spin' : ''}`} /> 重新分析
             </button>
@@ -181,8 +182,8 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
 
         {/* 进行中 */}
         {isRunning && (
-          <div className="flex items-center gap-3 text-sm text-[#6b7280]">
-            <RefreshCw className="w-4 h-4 animate-spin text-[#3b82f6]" />
+          <div className="flex items-center gap-3 text-sm text-[#71717a]">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#ed1c24]" />
             AI 正在分析本次拜访…（{running.progress}%）
           </div>
         )}
@@ -191,31 +192,31 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
         {summary && !isRunning && (
           <>
             {summary.customerSnapshot && (
-              <p className="text-sm text-[#374151] leading-relaxed">{summary.customerSnapshot}</p>
+              <p className="text-sm text-[#3f3f46] leading-relaxed">{summary.customerSnapshot}</p>
             )}
-            <div className="flex flex-wrap gap-3 text-xs text-[#6b7280]">
+            <div className="flex flex-wrap gap-3 text-xs text-[#71717a]">
               {(summary.newNeeds?.length ?? 0) > 0 && <span>新增需求 {summary.newNeeds!.length} 条</span>}
               {(summary.riskSignals?.length ?? 0) > 0 && <span>风险信号 {summary.riskSignals!.length} 条</span>}
               {summary.stageSuggestion && <span>建议阶段：{summary.stageSuggestion}</span>}
             </div>
             {summary.opportunitySignals && (
-              <div className="rounded-lg border border-[#e5e7eb] bg-[#f8fafc] p-3 space-y-2">
-                <p className="text-xs font-medium text-[#374151]">商机事实信号</p>
+              <div className="rounded-lg border border-[#e4e4e7] bg-[#f8fafc] p-3 space-y-2">
+                <p className="text-xs font-medium text-[#3f3f46]">商机事实信号</p>
                 <div className="flex flex-wrap gap-3 text-xs">
-                  <span className={summary.opportunitySignals.budgetConfirmed ? 'text-green-700' : 'text-[#9ca3af]'}>
+                  <span className={summary.opportunitySignals.budgetConfirmed ? 'text-green-700' : 'text-[#a1a1aa]'}>
                     {summary.opportunitySignals.budgetConfirmed ? '✓' : '?'} 预算
                   </span>
-                  <span className={summary.opportunitySignals.decisionMakerInvolved ? 'text-green-700' : 'text-[#9ca3af]'}>
+                  <span className={summary.opportunitySignals.decisionMakerInvolved ? 'text-green-700' : 'text-[#a1a1aa]'}>
                     {summary.opportunitySignals.decisionMakerInvolved ? '✓' : '?'} 决策人{summary.opportunitySignals.decisionMakerName ? `（${summary.opportunitySignals.decisionMakerName}）` : ''}
                   </span>
-                  <span className={summary.opportunitySignals.pilotActive ? 'text-green-700' : 'text-[#9ca3af]'}>
+                  <span className={summary.opportunitySignals.pilotActive ? 'text-green-700' : 'text-[#a1a1aa]'}>
                     {summary.opportunitySignals.pilotActive ? '✓' : '?'} POC/试用
                   </span>
-                  <span className={summary.opportunitySignals.purchaseTimeline ? 'text-green-700' : 'text-[#9ca3af]'}>
+                  <span className={summary.opportunitySignals.purchaseTimeline ? 'text-green-700' : 'text-[#a1a1aa]'}>
                     {summary.opportunitySignals.purchaseTimeline ? `✓ 采购时间：${summary.opportunitySignals.purchaseTimeline}` : '? 采购时间'}
                   </span>
                 </div>
-                <p className="text-xs text-[#6b7280]">建议：{summary.opportunitySignals.nextAction}</p>
+                <p className="text-xs text-[#71717a]">建议：{summary.opportunitySignals.nextAction}</p>
               </div>
             )}
           </>
@@ -223,12 +224,12 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
 
         {/* 环比 */}
         {delta && !isRunning && (
-          <div className="border-t border-[#f0f0ec] pt-4 space-y-3">
-            <p className="flex items-center gap-1.5 text-xs font-medium text-[#6b7280]"><BarChart3 className="h-3.5 w-3.5" />与上次拜访相比</p>
+          <div className="border-t border-[#f4f4f5] pt-4 space-y-3">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-[#71717a]"><BarChart3 className="h-3.5 w-3.5" />与上次拜访相比</p>
             {delta.dimensions && (
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                 {Object.entries(delta.dimensions).map(([k, v]) => (
-                  <span key={k} className="text-[#374151]">
+                  <span key={k} className="text-[#3f3f46]">
                     {k} <span className={`font-bold ${DIM_LABELS[v] || ''}`}>{v}</span>
                   </span>
                 ))}
@@ -256,17 +257,17 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
               </div>
             )}
             {delta.overallTrend && (
-              <p className="text-xs text-[#6b7280]">整体趋势：{delta.overallTrend}</p>
+              <p className="text-xs text-[#71717a]">整体趋势：{delta.overallTrend}</p>
             )}
           </div>
         )}
 
         {/* AI只生成候选；授权人员核对原文后才会进入正式行动项 */}
         {(candidateInbox?.items.length ?? 0) > 0 && !isRunning && (
-          <div className="border-t border-[#f0f0ec] pt-4 space-y-3">
+          <div className="border-t border-[#f4f4f5] pt-4 space-y-3">
             <div>
               <p className="text-xs font-medium text-amber-700">待确认行动项候选</p>
-              <p className="mt-1 text-xs text-[#6b7280]">AI 建议不会直接成为正式任务，请核对证据后处理。</p>
+              <p className="mt-1 text-xs text-[#71717a]">AI 建议不会直接成为正式任务，请核对证据后处理。</p>
             </div>
             {candidateInbox!.items.map((candidate) => (
               <div key={candidate.id} className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 space-y-2">
@@ -274,16 +275,16 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                   <span className="rounded-full bg-white px-2 py-0.5 text-amber-800">
                     {candidate.operation === 'create' ? '建议新建' : '建议补充证据'}
                   </span>
-                  <span className="text-[#6b7280]">{candidate.payload.owner === 'us' ? '我方' : '客户'}</span>
+                  <span className="text-[#71717a]">{candidate.payload.owner === 'us' ? '我方' : '客户'}</span>
                   {candidate.payload.suggestedPriority && (
-                    <span className="text-[#6b7280]">优先级：{candidate.payload.suggestedPriority}</span>
+                    <span className="text-[#71717a]">优先级：{candidate.payload.suggestedPriority}</span>
                   )}
                 </div>
-                <p className="text-sm text-[#1f2937]">{candidate.payload.content}</p>
+                <p className="text-sm text-[#27272a]">{candidate.payload.content}</p>
                 {candidate.payload.dueDate && (
-                  <p className="text-xs text-[#6b7280]">建议截止：{candidate.payload.dueDate}</p>
+                  <p className="text-xs text-[#71717a]">建议截止：{candidate.payload.dueDate}</p>
                 )}
-                <p className="rounded bg-white/80 p-2 text-xs text-[#6b7280]">
+                <p className="rounded bg-white/80 p-2 text-xs text-[#71717a]">
                   原文证据：「{candidate.evidenceQuote}」
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -326,7 +327,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                       });
                     }}
                     disabled={acceptCandidateMut.isPending || rejectCandidateMut.isPending}
-                    className="rounded border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                    className="rounded border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-600 hover:bg-zinc-50 disabled:opacity-50"
                   >
                     拒绝
                   </button>
@@ -338,18 +339,18 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
 
         {/* 承诺跟踪 */}
         {items && items.length > 0 && !isRunning && (
-          <div className="border-t border-[#f0f0ec] pt-4 space-y-2">
-            <p className="flex items-center gap-1.5 text-xs font-medium text-[#6b7280]"><ClipboardList className="h-3.5 w-3.5" />本次拜访提取的承诺</p>
+          <div className="border-t border-[#f4f4f5] pt-4 space-y-2">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-[#71717a]"><ClipboardList className="h-3.5 w-3.5" />本次拜访提取的承诺</p>
             {isAdmin && customerGroupId && (
-              <div className="rounded-lg bg-slate-50 p-3 space-y-2">
-                <p className="text-xs font-medium text-slate-600">客户角色负责人（管理员设置）</p>
+              <div className="rounded-lg bg-zinc-50 p-3 space-y-2">
+                <p className="text-xs font-medium text-zinc-600">客户角色负责人（管理员设置）</p>
                 <div className="flex flex-wrap gap-2">
                   {([
                     ['sales', '销售负责人'],
                     ['technical', '技术负责人'],
                     ['project_manager', '项目负责人'],
                   ] as const).map(([role, label]) => (
-                    <label key={role} className="flex items-center gap-1 text-xs text-slate-500">
+                    <label key={role} className="flex items-center gap-1 text-xs text-zinc-500">
                       {label}
                       <select
                         value={groupRoles?.find((item) => item.role === role)?.userId ?? ''}
@@ -359,7 +360,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                           roleMut.mutate({ customerGroupId, role, userId });
                         }}
                         disabled={roleMut.isPending}
-                        className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                        className="h-8 rounded border border-zinc-200 bg-white px-2 text-xs text-zinc-700"
                       >
                         <option value="">未设置</option>
                         {(assignableUsers ?? []).map((user) => (
@@ -376,21 +377,21 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
             {items.map((item) => (
               <div key={item.id} className="flex items-start justify-between gap-2 text-sm">
                 <div className="flex-1">
-                  <span className="text-[#374151]">
+                  <span className="text-[#3f3f46]">
                     {item.owner === 'us' ? '我方' : '客户'} → {item.content}
                   </span>
                   {item.dueDate && (
-                    <span className={`ml-2 text-xs ${item.overdueDays != null && item.overdueDays > 0 ? 'text-red-500' : 'text-[#9ca3af]'}`}>
+                    <span className={`ml-2 text-xs ${item.overdueDays != null && item.overdueDays > 0 ? 'text-red-500' : 'text-[#a1a1aa]'}`}>
                       截止 {item.dueDate}
                       {item.overdueDays != null && item.overdueDays > 0 && ` · 逾期 ${item.overdueDays} 天`}
                     </span>
                   )}
                   {item.evidenceQuote && (
-                    <p className="text-xs text-[#9ca3af] mt-0.5">原文：「{item.evidenceQuote}」</p>
+                    <p className="text-xs text-[#a1a1aa] mt-0.5">原文：「{item.evidenceQuote}」</p>
                   )}
                   {(item.proposedAssigneeRole || item.proposedPriority) && (
                     <div className="flex items-center gap-2 mt-1">
-                      <p className="text-xs text-blue-700">
+                      <p className="text-xs text-red-700">
                         AI建议：{item.proposedAssigneeRole || '未判断角色'}
                         {item.proposedPriority ? ` · ${item.proposedPriority}` : ''}
                         {item.assignmentProposalReason ? `（${item.assignmentProposalReason}）` : ''}
@@ -401,7 +402,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                             acceptAssignmentMut.mutate({ itemId: item.id, expectedVersion: item.version })
                           }
                           disabled={acceptAssignmentMut.isPending}
-                          className="text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                          className="text-xs px-2 py-0.5 rounded bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50"
                         >
                           一键采用
                         </button>
@@ -421,7 +422,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                         });
                       }}
                       disabled={assignMut.isPending}
-                      className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                      className="h-8 rounded border border-zinc-200 bg-white px-2 text-xs text-zinc-700"
                     >
                       <option value="">未指派</option>
                       {(assignableUsers ?? []).map((user) => (
@@ -440,7 +441,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                         })
                       }
                       disabled={updateMut.isPending}
-                      className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                      className="h-8 rounded border border-zinc-200 bg-white px-2 text-xs text-zinc-700"
                     >
                       <option value="high">紧急</option>
                       <option value="medium">重要</option>
@@ -457,7 +458,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                         })
                       }
                       disabled={updateMut.isPending}
-                      className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                      className="h-8 rounded border border-zinc-200 bg-white px-2 text-xs text-zinc-700"
                     />
                   </div>
                 </div>
@@ -476,11 +477,11 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                       <span className="text-xs text-[#1e40af]">AI建议:{item.proposedStatus === 'done' ? '已完成' : item.proposedStatus}</span>
                       <button
                         onClick={() => proposalMut.mutate({ itemId: item.id, accept: true, expectedVersion: item.version })}
-                        className="text-xs px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded hover:bg-blue-100"
+                        className="text-xs px-1.5 py-0.5 bg-red-50 text-red-700 rounded hover:bg-red-100"
                       >接受</button>
                       <button
                         onClick={() => proposalMut.mutate({ itemId: item.id, accept: false, expectedVersion: item.version })}
-                        className="text-xs px-1.5 py-0.5 bg-gray-50 text-gray-600 rounded hover:bg-gray-100"
+                        className="text-xs px-1.5 py-0.5 bg-zinc-50 text-zinc-600 rounded hover:bg-zinc-100"
                       ><XCircle className="w-3 h-3" /></button>
                     </span>
                   )}
@@ -502,7 +503,7 @@ export function TranscriptViewer({ visitId }: { visitId: number }) {
   );
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-xs text-[#3b82f6] hover:underline">
+      <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-xs text-[#ed1c24] hover:underline">
         <FileText className="w-3 h-3" /> 查看拜访原稿
       </button>
     );
@@ -510,10 +511,10 @@ export function TranscriptViewer({ visitId }: { visitId: number }) {
   return (
     <div className="mt-2 p-3 bg-[#fafafa] rounded-lg max-h-64 overflow-y-auto">
       <div className="flex justify-between items-center mb-2">
-        <span className="text-xs font-medium text-[#6b7280]">拜访原稿</span>
-        <button onClick={() => setOpen(false)} className="text-xs text-[#9ca3af] hover:text-[#374151]">收起</button>
+        <span className="text-xs font-medium text-[#71717a]">拜访原稿</span>
+        <button onClick={() => setOpen(false)} className="text-xs text-[#a1a1aa] hover:text-[#3f3f46]">收起</button>
       </div>
-      <p className="text-xs text-[#374151] whitespace-pre-wrap leading-relaxed">
+      <p className="text-xs text-[#3f3f46] whitespace-pre-wrap leading-relaxed">
         {data?.found ? data.content : '该拜访暂无原稿（早期数据未存储）'}
       </p>
     </div>

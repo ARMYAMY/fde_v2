@@ -10,6 +10,7 @@ import { quoteEstimateJobKey, readEstimateJobRef, writeEstimateJobRef, waitForQu
 import { QUOTE_REQUIREMENT_PLACEHOLDER, QUOTE_REQUIREMENT_SAMPLE } from "@/lib/quoteRequirementSample";
 import { useAuth } from "@/hooks/useAuth";
 import { EstimateClarificationPanel } from "@/components/quote/EstimateClarificationPanel";
+import { useAgentFallbackChoice } from "@/hooks/useAgentFallbackChoice";
 
 type Material = {
   id: string;
@@ -117,6 +118,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
   const jobKey = quoteEstimateJobKey(user?.id, draftScope);
   const [recoverableJob] = useState(() => initialDraft?.estimateJob ?? readEstimateJobRef(jobKey));
   const utils = trpc.useUtils();
+  const chooseFallback = useAgentFallbackChoice();
   const fileInput = useRef<HTMLInputElement>(null);
   const operation = useRef(0);
   const running = useRef(false);
@@ -275,7 +277,7 @@ export function QuoteRequirementInput({ priceBookId, priceBookHash, hasItems, re
     estimateJobRef.current = job;
     setEstimateJob(job);
     writeEstimateJobRef(jobKey, job);
-    const result = await waitForQuoteEstimate(utils.client.quote.estimateJobs, job, controller.current!.signal, setNotice, Boolean(resume));
+    const result = await waitForQuoteEstimate(utils.client.quote.estimateJobs, job, controller.current!.signal, setNotice, Boolean(resume), chooseFallback);
     if (token !== operation.current) return;
     if (result.priceBookId !== currentBook.current.id || (currentBook.current.hash && result.priceBookHash !== currentBook.current.hash)) {
       throw Object.assign(new Error("公司价目表刚刚更新，需求已保留，请重新估算。"), { terminalJob: true });

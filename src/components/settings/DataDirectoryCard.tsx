@@ -267,13 +267,11 @@ export function DataDirectoryCard({ isAdmin }: Props) {
     setUploading(true);
     setMessage("");
     try {
-      const token = localStorage.getItem("ai_fde_token");
       const form = new FormData();
       form.append("file", file);
       if (selectedKnowledgeId) form.append("knowledgeId", selectedKnowledgeId);
       const response = await fetch("/api/openjiuwen-data/knowledge/upload", {
         method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         body: form,
         credentials: "include",
       });

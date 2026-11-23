@@ -6,6 +6,7 @@
  */
 import type { AgentRoutesResult, AgentRouteRow, AgentTarget } from "@contracts/openjiuwen";
 import { AGENT_MODULES, isModuleKey } from "@contracts/agentModules";
+import { isDefaultModelOnly } from "./agentFallbackChoice";
 import { getSqliteClient } from "../queries/connection";
 import { migrateOpenJiuwenRoutes } from "../../db/openjiuwen-config-schema";
 import { OpenJiuwenConfigError, resolveContractShortCode, resolveOpenJiuwenConfig } from "./openjiuwenConfig";
@@ -208,6 +209,7 @@ export function resolveOpenJiuwenTargets(moduleKey: keyof typeof AGENT_MODULES, 
 }
 
 export function resolveContractQuoteInvocation(moduleKey: Exclude<keyof typeof AGENT_MODULES, "contractQuoteDefault">) {
+  if (isDefaultModelOnly()) return null;
   try {
     const config = resolveOpenJiuwenConfig();
     if (!config) return null;

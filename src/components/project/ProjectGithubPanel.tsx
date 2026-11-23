@@ -118,7 +118,7 @@ export function ProjectGithubPanel({
 
   const currentEvent = unmatched.data?.find(item => item.id === linkingId);
   return (
-    <Card className="border-slate-200">
+    <Card className="border-zinc-200">
       <CardHeader>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -127,7 +127,7 @@ export function ProjectGithubPanel({
               GitHub代码同步
               <Badge variant="secondary">只读</Badge>
             </CardTitle>
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="mt-1 text-sm text-zinc-500">
               获取Commit、PR、Tag和Release，再人工关联到需求、任务或交付版本。
             </p>
           </div>
@@ -151,9 +151,9 @@ export function ProjectGithubPanel({
           </p>
         )}
         {repositories.isLoading ? (
-          <p className="text-sm text-slate-400">正在加载仓库…</p>
+          <p className="text-sm text-zinc-400">正在加载仓库…</p>
         ) : !(repositories.data ?? []).length ? (
-          <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
+          <p className="rounded-lg bg-zinc-50 p-4 text-sm text-zinc-500">
             尚未绑定GitHub仓库。绑定后不会修改仓库内容。
           </p>
         ) : (
@@ -173,7 +173,7 @@ export function ProjectGithubPanel({
                       <Badge variant="secondary">已停用</Badge>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1 text-xs text-zinc-500">
                     {repository.syncState?.status === "failed"
                       ? `同步异常：${repository.syncState.lastError ?? "未知错误"}`
                       : repository.lastSyncedAt
@@ -240,7 +240,7 @@ export function ProjectGithubPanel({
               {unmatched.data?.slice(0, 10).map(event => (
                 <div
                   key={event.id}
-                  className="flex flex-col gap-2 rounded-lg bg-slate-50 p-3 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-2 rounded-lg bg-zinc-50 p-3 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 text-sm">
                     <div className="flex items-center gap-2">
@@ -249,7 +249,7 @@ export function ProjectGithubPanel({
                       </Badge>
                       <strong className="truncate">{event.title}</strong>
                     </div>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-zinc-500">
                       {event.author || "未知作者"} ·{" "}
                       {new Date(event.occurredAt).toLocaleString()}
                     </p>

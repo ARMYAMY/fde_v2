@@ -9,7 +9,7 @@
  */
 export type BundleGlyphVariant = "poc" | "prod" | "enablement" | string;
 
-const RED = "#DC2626";
+const RED = "#ed1c24";
 const RED_SOFT = "#FCA5A5";
 const RED_TINT = "#FEF2F2";
 
@@ -82,7 +82,7 @@ export function QuickStackGlyph({ className }: { className?: string }) {
     <svg viewBox="0 0 20 20" fill="none" aria-hidden className={className}>
       <rect x="3.2" y="7.4" width="13.6" height="8.4" rx="2.4" fill="#FFFFFF" stroke="#D4D4D8" strokeWidth="1.2" />
       <rect x="4.9" y="4.6" width="10.2" height="3.6" rx="1.8" fill="#FFFFFF" stroke="#E4E4E7" strokeWidth="1.1" />
-      <rect x="6.6" y="7.9" width="2.8" height="2.2" rx="1.1" fill="#DC2626" opacity="0.85" />
+      <rect x="6.6" y="7.9" width="2.8" height="2.2" rx="1.1" fill="#ed1c24" opacity="0.85" />
       <path d="M11.4 9h3.4M6.6 12.6h8.2" stroke="#E4E4E7" strokeWidth="1.2" strokeLinecap="round" />
       <circle cx="15.9" cy="4.4" r="1.7" fill="#FCA5A5" />
     </svg>

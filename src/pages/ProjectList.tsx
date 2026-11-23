@@ -142,15 +142,15 @@ export default function ProjectList() {
     {
       accessorKey: 'code',
       header: '项目编号',
-      cell: info => <span className="font-mono text-xs text-slate-500">{String(info.getValue())}</span>,
+      cell: info => <span className="font-mono text-xs text-zinc-500">{String(info.getValue())}</span>,
     },
     {
       accessorKey: 'name',
       header: '项目',
       cell: ({ row }) => (
         <div>
-          <p className="font-medium text-slate-900">{row.original.name}</p>
-          <p className="text-xs text-slate-500">{row.original.customerName}</p>
+          <p className="font-medium text-zinc-900">{row.original.name}</p>
+          <p className="text-xs text-zinc-500">{row.original.customerName}</p>
         </div>
       ),
     },
@@ -158,7 +158,7 @@ export default function ProjectList() {
       accessorKey: 'businessType',
       header: '类型',
       cell: info => (
-        <span className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">
+        <span className="rounded-full bg-red-50 px-2 py-1 text-xs text-red-700">
           {info.getValue() === 'project' ? '项目' : '商机'}
         </span>
       ),
@@ -176,7 +176,7 @@ export default function ProjectList() {
     {
       accessorKey: 'nextAction',
       header: '下一步',
-      cell: info => <span className="block max-w-56 truncate text-slate-600">{String(info.getValue() || '尚未关联行动项')}</span>,
+      cell: info => <span className="block max-w-56 truncate text-zinc-600">{String(info.getValue() || '尚未关联行动项')}</span>,
     },
     {
       accessorKey: 'riskLevel',
@@ -184,7 +184,7 @@ export default function ProjectList() {
       cell: info => {
         const value = String(info.getValue());
         return (
-          <span className={`rounded-full px-2 py-1 text-xs ${riskClass[value] ?? 'bg-slate-50 text-slate-600'}`}>
+          <span className={`rounded-full px-2 py-1 text-xs ${riskClass[value] ?? 'bg-zinc-50 text-zinc-600'}`}>
             {value === 'high' ? '高' : value === 'medium' ? '中' : '低'}
           </span>
         );
@@ -208,15 +208,15 @@ export default function ProjectList() {
   });
 
   if (flags.isLoading) {
-    return <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>;
+    return <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-red-600" /></div>;
   }
   if (!enabled) {
     return (
       <Card className="mx-auto mt-16 max-w-xl">
         <CardContent className="p-8 text-center">
-          <BriefcaseBusiness className="mx-auto mb-3 h-10 w-10 text-slate-300" />
-          <h1 className="text-lg font-semibold text-slate-800">项目空间尚未开放</h1>
-          <p className="mt-2 text-sm text-slate-500">当前仍可继续使用客户、任务和周报等原有功能。</p>
+          <BriefcaseBusiness className="mx-auto mb-3 h-10 w-10 text-zinc-300" />
+          <h1 className="text-lg font-semibold text-zinc-800">项目空间尚未开放</h1>
+          <p className="mt-2 text-sm text-zinc-500">当前仍可继续使用客户、任务和周报等原有功能。</p>
         </CardContent>
       </Card>
     );
@@ -226,8 +226,8 @@ export default function ProjectList() {
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">项目</h1>
-          <p className="mt-1 text-sm text-slate-500">一个客户可以拥有多个商机和项目，历史资料不会被强制归入虚构项目。</p>
+          <h1 className="text-2xl font-bold text-zinc-900">项目</h1>
+          <p className="mt-1 text-sm text-zinc-500">一个客户可以拥有多个商机和项目，历史资料不会被强制归入虚构项目。</p>
         </div>
         <Button onClick={() => setCreateOpen(true)}><Plus />新建商机或项目</Button>
       </div>
@@ -236,7 +236,7 @@ export default function ProjectList() {
         <CardContent className="space-y-4 p-4">
           <div className="grid gap-3 md:grid-cols-[1fr_160px_160px_200px]">
             <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" />
               <Input value={search} onChange={event => setSearch(event.target.value)} placeholder="搜索项目编号、名称或客户" className="pl-9" />
             </div>
             <select value={businessType} onChange={event => setBusinessType(event.target.value as typeof businessType)} className="rounded-md border bg-white px-3 text-sm">
@@ -252,9 +252,9 @@ export default function ProjectList() {
           </div>
 
           {projects.isLoading ? (
-            <div className="flex justify-center py-16"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
+            <div className="flex justify-center py-16"><Loader2 className="h-7 w-7 animate-spin text-red-600" /></div>
           ) : table.getRowModel().rows.length === 0 ? (
-            <div className="py-16 text-center text-sm text-slate-500">暂无匹配项目。可以先创建一个最小项目空间。</div>
+            <div className="py-16 text-center text-sm text-zinc-500">暂无匹配项目。可以先创建一个最小项目空间。</div>
           ) : (
             <Table>
               <TableHeader>{table.getHeaderGroups().map(group => <TableRow key={group.id}>{group.headers.map(header => <TableHead key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</TableHead>)}</TableRow>)}</TableHeader>
@@ -264,7 +264,7 @@ export default function ProjectList() {
 
           <div className="flex items-center justify-between border-t pt-3">
             <Button variant="outline" size="sm" disabled={cursorStack.length === 1} onClick={() => setCursorStack(current => current.slice(0, -1))}><ChevronLeft />上一页</Button>
-            <span className="text-xs text-slate-500">第 {cursorStack.length} 页</span>
+            <span className="text-xs text-zinc-500">第 {cursorStack.length} 页</span>
             <Button variant="outline" size="sm" disabled={!projects.data?.nextCursor} onClick={() => projects.data?.nextCursor && setCursorStack(current => [...current, projects.data!.nextCursor])}>下一页<ChevronRight /></Button>
           </div>
         </CardContent>
@@ -279,7 +279,7 @@ export default function ProjectList() {
             <label className="block text-sm">名称<Input className="mt-1" value={form.name} onChange={event => setForm(current => ({ ...current, name: event.target.value }))} placeholder="例如：知识库培训试点" /></label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm">类型<select value={form.businessType} onChange={event => setForm(current => ({ ...current, businessType: event.target.value as 'opportunity' | 'project' }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="opportunity">商机</option><option value="project">项目</option></select></label>
-              <label className="block text-sm">负责人<select value={form.ownerUserId} disabled={!isAdmin} onChange={event => setForm(current => ({ ...current, ownerUserId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3 disabled:bg-slate-50">{(members.data ?? []).map(member => <option key={member.id} value={member.id}>{member.displayName || member.username}</option>)}</select></label>
+              <label className="block text-sm">负责人<select value={form.ownerUserId} disabled={!isAdmin} onChange={event => setForm(current => ({ ...current, ownerUserId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3 disabled:bg-zinc-50">{(members.data ?? []).map(member => <option key={member.id} value={member.id}>{member.displayName || member.username}</option>)}</select></label>
             </div>
             <div className="grid grid-cols-3 gap-3">
               <label className="block text-sm">阶段<select value={form.stageId} onChange={event => setForm(current => ({ ...current, stageId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3">{(stages.data ?? []).map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label>

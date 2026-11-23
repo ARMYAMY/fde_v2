@@ -1,3 +1,4 @@
+import { requireAgentFallbackChoice } from "./agentFallbackChoice";
 import { z } from "zod";
 import { chatJson, type LlmOperationOptions } from "../lib/llm";
 import { env } from "../lib/env";
@@ -200,6 +201,7 @@ export async function rewriteQuoteText(
       queryBrief: parsed.text,
       ...quoteReference(parsed.context?.quoteId),
     });
+    requireAgentFallbackChoice(error);
   }
   const rawResult = await chatJson(
     [

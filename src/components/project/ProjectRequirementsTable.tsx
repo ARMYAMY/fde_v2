@@ -59,7 +59,7 @@ const STATUS: Record<string, { label: string; className: string }> = {
   },
   confirmed: {
     label: "已确认",
-    className: "border-blue-200 bg-blue-50 text-blue-700",
+    className: "border-red-200 bg-red-50 text-red-700",
   },
   in_progress: {
     label: "实现中",
@@ -71,7 +71,7 @@ const STATUS: Record<string, { label: string; className: string }> = {
   },
   rejected: {
     label: "已拒绝",
-    className: "border-slate-200 bg-slate-100 text-slate-500",
+    className: "border-zinc-200 bg-zinc-100 text-zinc-500",
   },
 };
 function canAddLinkedTask(status: string) {
@@ -81,7 +81,7 @@ function canAddLinkedTask(status: string) {
 const PRIORITY: Record<string, { label: string; className: string }> = {
   high: { label: "高", className: "bg-red-50 text-red-700" },
   medium: { label: "中", className: "bg-amber-50 text-amber-700" },
-  low: { label: "低", className: "bg-slate-100 text-slate-600" },
+  low: { label: "低", className: "bg-zinc-100 text-zinc-600" },
 };
 
 export function ProjectRequirementsTable(props: Props) {
@@ -320,9 +320,9 @@ export function ProjectRequirementsTable(props: Props) {
         </div>
       )}
 
-      <Card className="overflow-hidden rounded-2xl border-slate-200 shadow-sm">
+      <Card className="overflow-hidden rounded-2xl border-zinc-200 shadow-sm">
         {!filtered.length ? (
-          <CardContent className="py-16 text-center text-sm text-slate-500">
+          <CardContent className="py-16 text-center text-sm text-zinc-500">
             {items.length
               ? "没有符合筛选条件的需求。"
               : "还没有需求。项目成员可以创建第一条需求。"}
@@ -330,7 +330,7 @@ export function ProjectRequirementsTable(props: Props) {
         ) : (
           <div className="overflow-x-auto">
             <Table className="min-w-[1160px]">
-              <TableHeader className="bg-slate-50">
+              <TableHeader className="bg-zinc-50">
                 <TableRow>
                   <TableHead className="pl-4">需求编号</TableHead>
                   <TableHead className="min-w-[280px]">需求名称</TableHead>
@@ -359,7 +359,7 @@ export function ProjectRequirementsTable(props: Props) {
                         {item.code}
                       </TableCell>
                       <TableCell>
-                        <p className="max-w-[420px] truncate font-medium text-slate-900">
+                        <p className="max-w-[420px] truncate font-medium text-zinc-900">
                           {item.title}
                         </p>
                         <div className="mt-1">
@@ -372,7 +372,7 @@ export function ProjectRequirementsTable(props: Props) {
                           />
                         </div>
                         {item.customerStatement && (
-                          <p className="mt-1 max-w-[420px] truncate text-xs text-slate-400">
+                          <p className="mt-1 max-w-[420px] truncate text-xs text-zinc-400">
                             {item.customerStatement}
                           </p>
                         )}
@@ -398,7 +398,7 @@ export function ProjectRequirementsTable(props: Props) {
                         <span
                           className={
                             item.taskCount
-                              ? "font-medium text-blue-700"
+                              ? "font-medium text-red-700"
                               : "text-amber-600"
                           }
                         >
@@ -409,10 +409,10 @@ export function ProjectRequirementsTable(props: Props) {
                         {item.sourceCount ? (
                           `${item.sourceCount}份`
                         ) : (
-                          <span className="text-slate-400">无</span>
+                          <span className="text-zinc-400">无</span>
                         )}
                       </TableCell>
-                      <TableCell className="text-xs text-slate-500">
+                      <TableCell className="text-xs text-zinc-500">
                         {item.updatedAt
                           ? new Date(item.updatedAt).toLocaleDateString("zh-CN")
                           : "—"}
@@ -420,7 +420,7 @@ export function ProjectRequirementsTable(props: Props) {
                       <TableCell>
                         <div className="flex flex-col items-start gap-1.5 text-xs font-semibold">
                           <button
-                            className="inline-flex items-center gap-1 text-slate-700 hover:text-red-600"
+                            className="inline-flex items-center gap-1 text-zinc-700 hover:text-red-600"
                             onClick={() =>
                               props.canEdit
                                 ? openEdit(item)
@@ -761,7 +761,7 @@ export function ProjectRequirementsTable(props: Props) {
                 {selected.customerStatement && (
                   <section>
                     <h4 className="text-sm font-semibold">客户原始表述</h4>
-                    <p className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm leading-6 text-slate-700">
+                    <p className="mt-1 whitespace-pre-wrap rounded-lg bg-zinc-50 p-3 text-sm leading-6 text-zinc-700">
                       {selected.customerStatement}
                     </p>
                   </section>
@@ -769,7 +769,7 @@ export function ProjectRequirementsTable(props: Props) {
                 {selected.businessValue && (
                   <section>
                     <h4 className="text-sm font-semibold">业务价值</h4>
-                    <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-600">
+                    <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-zinc-600">
                       {selected.businessValue}
                     </p>
                   </section>
@@ -785,7 +785,7 @@ export function ProjectRequirementsTable(props: Props) {
                         </Badge>
                       ))
                     ) : (
-                      <span className="text-sm text-slate-400">
+                      <span className="text-sm text-zinc-400">
                         尚未关联来源
                       </span>
                     )}
@@ -822,9 +822,9 @@ export function ProjectRequirementsTable(props: Props) {
                   )}
                 </section>
                 {props.canManage && selected.status === "proposed" && (
-                  <section className="rounded-xl border border-blue-200 bg-blue-50 p-4">
-                    <h4 className="font-semibold text-blue-900">确认需求</h4>
-                    <p className="mt-1 text-sm text-blue-700">
+                  <section className="rounded-xl border border-red-200 bg-red-50 p-4">
+                    <h4 className="font-semibold text-red-900">确认需求</h4>
+                    <p className="mt-1 text-sm text-red-700">
                       确认后可以仅保留需求，或在同一步指定需求负责人并创建执行任务。
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -918,15 +918,15 @@ export function ProjectRequirementsTable(props: Props) {
                       history.data.map(item => (
                         <div
                           key={item.id}
-                          className="rounded-lg border border-slate-200 p-3 text-sm"
+                          className="rounded-lg border border-zinc-200 p-3 text-sm"
                         >
                           <p className="font-medium">
                             第 {item.revision} 次修订
                           </p>
-                          <p className="mt-1 text-slate-500">
+                          <p className="mt-1 text-zinc-500">
                             {item.changeReason}
                           </p>
-                          <p className="mt-1 text-xs text-slate-400">
+                          <p className="mt-1 text-xs text-zinc-400">
                             {item.createdAt
                               ? new Date(item.createdAt).toLocaleString(
                                   "zh-CN",
@@ -937,7 +937,7 @@ export function ProjectRequirementsTable(props: Props) {
                         </div>
                       ))
                     ) : (
-                      <p className="text-sm text-slate-400">暂无正式修订。</p>
+                      <p className="text-sm text-zinc-400">暂无正式修订。</p>
                     )}
                   </div>
                 </section>
@@ -974,7 +974,7 @@ export function ProjectRequirementsTable(props: Props) {
           </SheetHeader>
           {selected && selected.id === selectedId && (
             <div className="space-y-4 px-4 pb-8">
-              <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800">
+              <div className="rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-800">
                 <strong>{selected.code}</strong> {selected.title}
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1040,7 +1040,7 @@ export function ProjectRequirementsTable(props: Props) {
                 </label>
               )}
               <div className="border-t pt-4">
-                <h4 className="mb-3 font-semibold text-slate-900">执行任务</h4>
+                <h4 className="mb-3 font-semibold text-zinc-900">执行任务</h4>
                 <div className="space-y-4">
                   <label className="block text-sm font-medium">
                     任务名称
@@ -1179,7 +1179,7 @@ export function ProjectRequirementsTable(props: Props) {
               >
                 {confirming ? "确认并创建关联任务" : "创建任务"}
               </Button>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-zinc-500">
                 保存后，需求台账、项目计划、我的任务和项目进展会同步更新；任何一步失败都会整体撤销。
               </p>
             </div>

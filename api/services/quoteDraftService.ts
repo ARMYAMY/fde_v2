@@ -1,3 +1,4 @@
+import { requireAgentFallbackChoice } from "./agentFallbackChoice";
 import { z } from "zod";
 import { PriceBookRulesSchema, type PriceBookRules } from "@contracts/quote";
 import { chatJson, type ChatMessage, type LlmChatOptions } from "../lib/llm";
@@ -177,6 +178,7 @@ async function routedDraft<T>(messages: ChatMessage[], schema: z.ZodType<T>, opt
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     auditOpenJiuwenFallback(error, channel, { ...context, shortCode: invocation.config.shortCode });
+    requireAgentFallbackChoice(error);
   }
   opts.signal?.throwIfAborted();
   return chatJson(messages, schema, { ...opts, operationTimeoutMs: Math.max(1, deadline - Date.now()) });

@@ -11,11 +11,11 @@ import { reviewContractClauses } from "./quoteContractAiService";
 describe("reviewContractClauses 真实中台联调（合同 AI 审查）", () => {
   it("合同 8 审查返回 ai-agent 四节", { timeout: 120_000 }, async () => {
     const result = await reviewContractClauses({ id: 1, role: "admin" }, { contractId: 8 });
-    // eslint-disable-next-line no-console
+     
     console.info("source:", result.source, "| latency:", result.agentLatencyMs, "| conclusion:", result.sections.conclusion.slice(0, 120));
-    // eslint-disable-next-line no-console
+     
     console.info("mustFix:", JSON.stringify(result.sections.mustFix.slice(0, 3), null, 2));
-    // eslint-disable-next-line no-console
+     
     console.info("missing:", JSON.stringify(result.sections.missing.slice(0, 3), null, 2));
     expect(["ai-agent", "rule"]).toContain(result.source);
     expect(result.sections.conclusion.length).toBeGreaterThan(5);

@@ -6,6 +6,7 @@ import { getDb, getSqliteClient } from "../queries/connection";
 import { createRouter, protectedQuery } from "../middleware";
 import { addQuoteMemoryNote, QuoteMemoryAddInputSchema } from "../services/quoteMemoryService";
 import { migrateQuoteDeleteSchema } from "@db/quote-delete-schema";
+import { migrateQuoteMemory } from "@db/quote-memory-schema";
 import { quoteScope } from "../repositories/accessScope";
 import { assertQuoteReadable } from "../services/quoteAccess";
 import { loadPermissionGrants } from "../services/permissionGrants";
@@ -16,12 +17,15 @@ const kind = z.enum(["feedback", "outcome"]);
 
 export const quoteMemoryRouter = createRouter({
   add: protectedQuery.input(QuoteMemoryAddInputSchema).mutation(async ({ ctx, input }) => {
+    // 新库首次访问时幂等建表，避免“运行时先 add 再 500”。
+    migrateQuoteMemory(getSqliteClient());
     // 只能给自己可读的报价补经验；不可读统一 404，避免把备注写到别人看不到的单据上。
     await assertQuoteReadable(ctx.user, input.quoteId);
     return addQuoteMemoryNote(ctx.user.id, input);
   }),
   remove: protectedQuery.input(z.object({ id })).mutation(({ ctx, input }) => {
     const db = getSqliteClient();
+    migrateQuoteMemory(db);
     return db.transaction(() => {
       const note = db.prepare("SELECT created_by AS createdBy FROM quote_memory_notes WHERE id = ?").get(input.id) as { createdBy: number } | undefined;
       if (!note) throw new TRPCError({ code: "NOT_FOUND", message: "Memory note not found" });
@@ -40,6 +44,7 @@ export const quoteMemoryRouter = createRouter({
     limit: z.number().int().min(1).max(50).default(20),
   })).query(async ({ ctx, input }) => {
     const db = getDb();
+    migrateQuoteMemory(getSqliteClient());
     migrateQuoteDeleteSchema(getSqliteClient());
     const grants = await loadPermissionGrants(ctx.user.id);
     const scope = quoteScope(ctx.user, { readAll: hasDomainReadAll(grants) });

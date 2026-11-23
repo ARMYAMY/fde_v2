@@ -4,12 +4,15 @@ import type { QuoteAiTaskKind } from "@contracts/quoteAiTask";
 import { getSqliteClient } from "../queries/connection";
 import { withAiActor, withAiLane } from "./aiResources";
 import { withAiTaskProgress } from "./aiTaskProgress";
+import { claimOrYieldOnBusy } from "./sqliteContention";
 import { estimateBuilderWithAi } from "./quoteBuilderEstimateService";
 import { BUILDER_CLARIFICATION_MESSAGE, builderClarificationQuestions } from "./quoteEstimateClarification";
 import { sanitizeCopilotWarnings } from "./copilotWarnings";
+import { AgentFallbackChoiceRequired, withAgentFallbackMode } from "./agentFallbackChoice";
+import { auditOpenJiuwenFallbackOutcome } from "../integrations/openjiuwen";
 import { BuilderEstimateInputSchema, BuilderEstimateResultSchema, type BuilderEstimateInput } from "@contracts/quoteBuilderEstimate";
 
-type Job = { task_kind: QuoteAiTaskKind | null; lane: "fast" | "slow"; started_at: number | null; first_token_at: number | null; finished_at: number | null; partial_json: string | null; progress_text: string; stage: string | null; user_id: number; request_id: string; input_json: string; status: "queued" | "running" | "succeeded" | "failed" | "cancelled"; result_json: string | null; error: string | null; clarification_questions: string | null; created_at: number; updated_at: number; attempt: number };
+type Job = { task_kind: QuoteAiTaskKind | null; lane: "fast" | "slow"; started_at: number | null; first_token_at: number | null; finished_at: number | null; partial_json: string | null; progress_text: string; stage: string | null; user_id: number; request_id: string; input_json: string; status: "queued" | "running" | "awaiting_fallback" | "succeeded" | "failed" | "cancelled"; fallback_until: number | null; result_json: string | null; error: string | null; clarification_questions: string | null; created_at: number; updated_at: number; attempt: number };
 // A single runtime registry survives Vite module reloads; durable ownership remains in SQLite.
 const runtime = globalThis as typeof globalThis & { __quoteEstimateRuns?: Map<string, AbortController> };
 const runs = runtime.__quoteEstimateRuns ??= new Map();
@@ -26,6 +29,9 @@ const initialized = new WeakMap<ReturnType<typeof getSqliteClient>, number>();
 const lastCleanup = new WeakMap<ReturnType<typeof getSqliteClient>, number>();
 const retentionMs = 7 * 86400_000;
 const staleMessage = "后台服务曾中断，输入已保留，请重试";
+const fallbackExpired = "智能体响应超时，未选择切换。输入和已有结果已保留。";
+const fallbackWindowMs = 30_000;
+type ExpiredChoice = { fallback_agent_request_id: string | null };
 const retainInput = "CASE WHEN task_kind='recognize' THEN json_remove(input_json,'$.payload.dataBase64') ELSE input_json END";
 let drainScheduled = false;
 
@@ -40,7 +46,7 @@ function dbOf() {
       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY (user_id, request_id)
     ); CREATE INDEX IF NOT EXISTS idx_quote_estimate_jobs_active ON quote_estimate_jobs(status, updated_at);`);
-    const additions: Record<string, string> = { lane: "TEXT NOT NULL DEFAULT 'slow'", started_at: "INTEGER", first_token_at: "INTEGER", finished_at: "INTEGER", partial_json: "TEXT", progress_text: "TEXT NOT NULL DEFAULT ''", stage: "TEXT", task_kind: "TEXT", task_scope: "TEXT", attachment_name: "TEXT", clarification_questions: "TEXT" };
+    const additions: Record<string, string> = { lane: "TEXT NOT NULL DEFAULT 'slow'", started_at: "INTEGER", first_token_at: "INTEGER", finished_at: "INTEGER", partial_json: "TEXT", progress_text: "TEXT NOT NULL DEFAULT ''", stage: "TEXT", task_kind: "TEXT", task_scope: "TEXT", attachment_name: "TEXT", clarification_questions: "TEXT", fallback_until: "INTEGER", fallback_model: "INTEGER NOT NULL DEFAULT 0", fallback_agent_request_id: "TEXT" };
     const columns = new Set((db.prepare("PRAGMA table_info(quote_estimate_jobs)").all() as Array<{ name: string }>).map(column => column.name));
     for (const [name, type] of Object.entries(additions)) if (!columns.has(name)) db.exec(`ALTER TABLE quote_estimate_jobs ADD COLUMN ${name} ${type}`);
     if (!columns.has("task_kind")) db.exec(`UPDATE quote_estimate_jobs SET
@@ -56,7 +62,7 @@ function dbOf() {
   return db;
 }
 
-const statusFields = `user_id,request_id,status,result_json,error,attempt,created_at,updated_at,lane,started_at,first_token_at,finished_at,partial_json,progress_text,stage,task_kind,clarification_questions,
+const statusFields = `user_id,request_id,status,result_json,error,attempt,created_at,updated_at,lane,started_at,first_token_at,finished_at,partial_json,progress_text,stage,task_kind,clarification_questions,fallback_until,
   CASE WHEN task_kind='recognize' THEN json_object('taskKind',task_kind,'scope',task_scope,'payload',json_object('fileName',attachment_name))
     WHEN task_kind IS NOT NULL THEN input_json ELSE '{}' END AS input_json`;
 
@@ -65,7 +71,15 @@ function find(userId: number, requestId: string, expectTask?: boolean): Job {
   const row = db.prepare(`SELECT ${statusFields} FROM quote_estimate_jobs WHERE user_id=? AND request_id=?
     AND (status IN ('queued','running') OR updated_at >= ?)`).get(userId, requestId, Date.now() - retentionMs) as Job | undefined;
   if (!row || (expectTask !== undefined && Boolean(row.task_kind) !== expectTask)) throw new TRPCError({ code: "NOT_FOUND", message: "估算任务不存在或已过期，请重新估算" });
-  if (row.status === "running" && row.updated_at < Date.now() - 60_000) {
+  if (row.status === "awaiting_fallback" && row.fallback_until !== null && row.fallback_until <= Date.now()) {
+    const now = Date.now();
+    const expired = db.prepare("UPDATE quote_estimate_jobs SET status='failed', error=?, finished_at=?, updated_at=?, fallback_until=NULL WHERE user_id=? AND request_id=? AND status='awaiting_fallback' AND fallback_until<=? RETURNING fallback_agent_request_id")
+      .get(fallbackExpired, now, now, userId, requestId, now) as ExpiredChoice | undefined;
+    auditOpenJiuwenFallbackOutcome(expired?.fallback_agent_request_id ?? undefined, "choice_expired");
+    return find(userId, requestId, expectTask);
+  }
+  // 本进程仍有活跃 worker 时不要按“stale”误判：事件循环短暂阻塞会让 updated_at 过期。
+  if (row.status === "running" && row.updated_at < Date.now() - 60_000 && !runs.has(keyOf(userId, requestId))) {
     const now = Date.now();
     const changed = db.prepare(`UPDATE quote_estimate_jobs SET status='failed', error=?, finished_at=?, updated_at=?, input_json=${retainInput}
       WHERE user_id=? AND request_id=? AND status='running' AND updated_at < ?`).run(staleMessage, now, now, userId, requestId, now - 60_000);
@@ -93,7 +107,7 @@ function clarificationOf(job: Job): string[] {
   return job.error.slice(legacyPrefix.length).split("；").map(question => question.trim()).filter(Boolean).slice(0, 8);
 }
 function view(job: Job) {
-  return { requestId: job.request_id, status: job.status, attempt: job.attempt, createdAt: job.created_at, error: job.error,
+  return { requestId: job.request_id, status: job.status, attempt: job.attempt, createdAt: job.created_at, error: job.error, fallbackUntil: job.fallback_until,
     questions: clarificationOf(job),
     timing: timing(job), result: job.result_json ? BuilderEstimateResultSchema.parse(JSON.parse(job.result_json)) : null };
 }
@@ -102,7 +116,7 @@ function taskView(job: Job) {
   if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "AI 任务不存在" });
   return { requestId: job.request_id, kind: task.taskKind, scope: task.scope,
     input: task.taskKind === "recognize" ? { fileName: (task.payload as { fileName: string }).fileName } : task.payload,
-    status: job.status, attempt: job.attempt, createdAt: job.created_at, error: job.error,
+    status: job.status, attempt: job.attempt, createdAt: job.created_at, error: job.error, fallbackUntil: job.fallback_until,
     timing: timing(job), partial: job.partial_json ? JSON.parse(job.partial_json) as unknown : null, progressText: job.progress_text || "", stage: job.stage,
     result: job.result_json ? sanitizeTaskResult(task, JSON.parse(job.result_json) as unknown) : null };
 }
@@ -130,12 +144,24 @@ function drain() {
   try {
     const db = dbOf();
     const now = Date.now();
+    const expired = db.prepare("UPDATE quote_estimate_jobs SET status='failed', error=?, finished_at=?, updated_at=?, fallback_until=NULL WHERE status='awaiting_fallback' AND fallback_until<=? RETURNING fallback_agent_request_id")
+      .all(fallbackExpired, now, now, now) as ExpiredChoice[];
+    for (const item of expired) auditOpenJiuwenFallbackOutcome(item.fallback_agent_request_id ?? undefined, "choice_expired");
     db.prepare(`UPDATE quote_estimate_jobs SET status='failed', error=?, finished_at=?, updated_at=?, input_json=${retainInput}
       WHERE status='running' AND updated_at < ?`).run(staleMessage, now, now, now - 60_000);
     if (now - (lastCleanup.get(db) ?? 0) >= 60_000) {
       db.prepare(`UPDATE quote_estimate_jobs SET status='failed', error=?, finished_at=?, updated_at=?, input_json=${retainInput}
         WHERE status='queued' AND created_at < ?`).run("排队任务已过期，请重新提交", now, now, now - 30 * 60_000);
       db.prepare("DELETE FROM quote_estimate_jobs WHERE rowid IN (SELECT rowid FROM quote_estimate_jobs WHERE updated_at < ? AND status NOT IN ('queued','running') LIMIT 500)").run(now - retentionMs);
+      // 审计表与幂等表无界增长：按批次清理（180 天 / 90 天），每次最多 500 行，避免长事务。
+      try {
+        db.prepare("DELETE FROM openjiuwen_agent_calls WHERE rowid IN (SELECT rowid FROM openjiuwen_agent_calls WHERE created_at_ms < ? LIMIT 500)")
+          .run(now - 180 * 86_400_000);
+      } catch { /* 未启用中台时表可能不存在 */ }
+      try {
+        db.prepare("DELETE FROM quote_write_requests WHERE rowid IN (SELECT rowid FROM quote_write_requests WHERE created_at < ? LIMIT 500)")
+          .run(Math.floor(now / 1000) - 90 * 86_400);
+      } catch { /* 旧库未建表时忽略 */ }
       lastCleanup.set(db, now);
     }
     for (const lane of ["fast", "slow"] as const) {
@@ -144,7 +170,8 @@ function drain() {
       if (pending) dispatch(pending.user_id, pending.request_id, lane);
     }
   } catch (error) {
-    console.warn("quote_ai_queue maintenance failed", error instanceof Error ? error.name : "unknown");
+    // 保留 message：只打 error.name 时启动期迁移尚未完成等真实原因会被吞掉。
+    console.warn("quote_ai_queue maintenance failed", error instanceof Error ? `${error.name}: ${error.message}` : String(error));
   }
 }
 
@@ -166,12 +193,14 @@ async function run(userId: number, requestId: string, lane: Job["lane"], control
       (SELECT created_at, rowid FROM quote_estimate_jobs WHERE user_id=? AND request_id=?))`).run(Date.now(), Date.now(), userId, requestId, lane, lane, userId, requestId);
   if (!claim.changes) return;
   const heartbeat = setInterval(() => {
-    try { db.prepare("UPDATE quote_estimate_jobs SET updated_at=? WHERE user_id=? AND request_id=? AND status='running'").run(Date.now(), userId, requestId); }
-    catch { controller.abort(); }
+    try {
+      // 写-写冲突时本次心跳让位；updated_at 有 60s 容忍度，不因一次 BUSY 误杀任务。
+      claimOrYieldOnBusy(() => db.prepare("UPDATE quote_estimate_jobs SET updated_at=? WHERE user_id=? AND request_id=? AND status='running'").run(Date.now(), userId, requestId));
+    } catch { controller.abort(); }
   }, 10_000);
   const deadline = setTimeout(() => controller.abort(), 6 * 60_000);
   try {
-    const row = db.prepare("SELECT input_json FROM quote_estimate_jobs WHERE user_id=? AND request_id=?").get(userId, requestId) as { input_json: string };
+    const row = db.prepare("SELECT input_json, fallback_model FROM quote_estimate_jobs WHERE user_id=? AND request_id=?").get(userId, requestId) as { input_json: string; fallback_model: number };
     const task = envelope(row.input_json);
     const input = task ? null : BuilderEstimateInputSchema.parse(JSON.parse(row.input_json));
     let progressText = "", lastFlush = 0;
@@ -187,16 +216,38 @@ async function run(userId: number, requestId: string, lane: Job["lane"], control
         }
       }
     };
-    // The estimate service owns fallback and provider retries within its own budget.
-    db.prepare("UPDATE quote_estimate_jobs SET attempt=1, updated_at=? WHERE user_id=? AND request_id=? AND status='running'").run(Date.now(), userId, requestId);
     const handlers = await import("./quoteAiTaskHandlers");
-    controller.signal.throwIfAborted();
-    const result = await withAiActor(userId, () => withAiLane(lane, () => withAiTaskProgress(onProgress, () => task
-      ? handlers.executeQuoteAiTask(task.taskKind, task.payload, userId, controller.signal)
-      : estimateBuilderWithAi(input!, { userId, actor: handlers.quoteAiTaskActor(userId), signal: controller.signal, operationTimeoutMs: 170_000 }))));
-    controller.signal.throwIfAborted();
-    db.prepare(`UPDATE quote_estimate_jobs SET status='succeeded', result_json=?, error=NULL, clarification_questions=NULL, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`).run(JSON.stringify(result), Date.now(), Date.now(), userId, requestId);
+    // Retry one transient failure; never retry invalid business evidence, role or money validation.
+    const maxAttempts = task || row.fallback_model === 1 ? 1 : 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      db.prepare("UPDATE quote_estimate_jobs SET attempt=?, updated_at=? WHERE user_id=? AND request_id=? AND status='running'").run(attempt, Date.now(), userId, requestId);
+      try {
+        controller.signal.throwIfAborted();
+        const result = await withAgentFallbackMode(row.fallback_model === 1, () => withAiActor(userId, () => withAiLane(lane, () => withAiTaskProgress(onProgress, () => task
+          ? handlers.executeQuoteAiTask(task.taskKind, task.payload, userId, controller.signal)
+          : estimateBuilderWithAi(input!, { userId, actor: handlers.quoteAiTaskActor(userId), signal: controller.signal, operationTimeoutMs: 170_000 })))));
+        controller.signal.throwIfAborted();
+        const finished = db.prepare(`UPDATE quote_estimate_jobs SET status='succeeded', result_json=?, error=NULL, clarification_questions=NULL, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`).run(JSON.stringify(result), Date.now(), Date.now(), userId, requestId);
+        if (!finished.changes) {
+          // 任务已被 stale 判定改成 failed；保留日志，避免“模型调用已计费但结果无痕丢弃”。
+          const current = db.prepare("SELECT status FROM quote_estimate_jobs WHERE user_id=? AND request_id=?").get(userId, requestId) as { status: string } | undefined;
+          console.warn("quote_ai_queue late result discarded", requestId, "currentStatus=", current?.status ?? "missing");
+        }
+        return;
+      } catch (error) {
+        if (error instanceof AgentFallbackChoiceRequired) throw error;
+        if (attempt < maxAttempts && !controller.signal.aborted && error instanceof TRPCError && ["SERVICE_UNAVAILABLE", "TIMEOUT"].includes(error.code)) continue;
+        throw error;
+      }
+    }
+
   } catch (error) {
+    if (error instanceof AgentFallbackChoiceRequired && !controller.signal.aborted) {
+      const now = Date.now();
+      const parked = db.prepare("UPDATE quote_estimate_jobs SET status='awaiting_fallback', fallback_until=?, fallback_agent_request_id=?, updated_at=?, stage=? WHERE user_id=? AND request_id=? AND status='running' AND fallback_model=0")
+        .run(now + fallbackWindowMs, error.agentRequestId ?? null, now, "智能体响应超时，等待是否切换默认模型", userId, requestId);
+      if (parked.changes) return;
+    }
     const clarification = builderClarificationQuestions(error);
     const message = controller.signal.aborted ? "本次估算已停止，需求已保留，可重新估算" : error instanceof TRPCError ? error.message : "后台估算未完成，需求已保留，请重试";
     db.prepare(`UPDATE quote_estimate_jobs SET status='failed', error=?, clarification_questions=?, finished_at=?, updated_at=?, input_json=${retainInput} WHERE user_id=? AND request_id=? AND status='running'`)
@@ -217,9 +268,9 @@ function startRaw(userId: number, requestId: string, parsed: unknown, initial?: 
       if (previous.input_json !== encoded && (!oldTask || !nextTask || oldTask.fingerprint !== nextTask.fingerprint)) throw new TRPCError({ code: "CONFLICT", message: "该估算请求已用于其他需求，请重新提交" });
       return;
     }
-    const personal = db.prepare("SELECT count(*) AS n FROM quote_estimate_jobs WHERE user_id=? AND status IN ('queued','running')").get(userId) as { n: number };
+    const personal = db.prepare("SELECT count(*) AS n FROM quote_estimate_jobs WHERE user_id=? AND status IN ('queued','running','awaiting_fallback')").get(userId) as { n: number };
     if (personal.n >= 10) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "已有估算正在后台进行，请返回原任务查看" });
-    const active = db.prepare("SELECT count(*) AS n FROM quote_estimate_jobs WHERE status IN ('queued','running')").get() as { n: number };
+    const active = db.prepare("SELECT count(*) AS n FROM quote_estimate_jobs WHERE status IN ('queued','running','awaiting_fallback')").get() as { n: number };
     if (active.n >= 50) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "估算服务繁忙，请稍后重试；需求已保留" });
     const task = envelope(encoded);
     const lane = task && (isFocusedReview(task) || ["rewrite", "copilot", "parseRequirement"].includes(task.taskKind)) ? "fast" : "slow";
@@ -283,8 +334,8 @@ export function listQuoteEstimateStatuses(userId: number, requestIds: string[]):
 function cancelJob(userId: number, requestId: string, expectTask: boolean, message: string) {
   find(userId, requestId, expectTask);
   const now = Date.now();
-  const result = dbOf().prepare(`UPDATE quote_estimate_jobs SET status='cancelled', error=?, finished_at=?, updated_at=?, input_json=${retainInput}
-    WHERE user_id=? AND request_id=? AND status IN ('queued','running')`).run(message, now, now, userId, requestId);
+  const result = dbOf().prepare(`UPDATE quote_estimate_jobs SET status='cancelled', error=?, finished_at=?, updated_at=?, fallback_until=NULL, input_json=${retainInput}
+    WHERE user_id=? AND request_id=? AND status IN ('queued','running','awaiting_fallback')`).run(message, now, now, userId, requestId);
   if (result.changes) {
     runs.get(keyOf(userId, requestId))?.abort();
     scheduleDrain();
@@ -302,6 +353,21 @@ export function getQuoteEstimate(userId: number, requestId: string) {
 }
 export function cancelQuoteEstimate(userId: number, requestId: string) {
   return view(cancelJob(userId, requestId, false, "已取消估算，需求和已有明细均已保留"));
+}
+
+export function decideQuoteAgentFallback(userId: number, requestId: string, accept: boolean) {
+  const job = find(userId, requestId);
+  if (job.status !== "awaiting_fallback") return { changed: false };
+  const now = Date.now();
+  const next = accept ? "queued" : "cancelled";
+  const result = dbOf().prepare(`UPDATE quote_estimate_jobs SET status=?, fallback_model=?, fallback_until=NULL, updated_at=?,
+    finished_at=?, error=?, stage=?, progress_text=CASE WHEN ? THEN '' ELSE progress_text END
+    WHERE user_id=? AND request_id=? AND status='awaiting_fallback' AND fallback_until>? RETURNING fallback_agent_request_id`)
+    .get(next, Number(accept), now, accept ? null : now, accept ? null : "已结束生成，输入和已有结果已保留",
+      accept ? "已确认使用默认模型" : null, Number(accept), userId, requestId, now) as ExpiredChoice | undefined;
+  auditOpenJiuwenFallbackOutcome(result?.fallback_agent_request_id ?? undefined, accept ? "user_confirmed" : "user_declined");
+  if (result && accept) scheduleDrain();
+  return { changed: Boolean(result) };
 }
 
 if (process.env.NODE_ENV !== "test") {

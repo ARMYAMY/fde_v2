@@ -16,7 +16,7 @@ import {
 import { builderItemsToProjectConfig, type FdeAssistantContext, type ProjectQuoteConfigLike } from "@contracts/builder";
 import { trpc } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
-import { getToken, useAuth } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -460,8 +460,7 @@ export default function QuoteDetail() {
   async function downloadQuotePdf(revisionNo: number) {
     const query = new URLSearchParams({ revisionNo: String(revisionNo), mode: presentationMode });
     const response = await fetch(`/api/quote-document/${id}/pdf?${query.toString()}`, {
-      headers: { Authorization: `Bearer ${getToken()}` },
-    });
+      });
     if (!response.ok) {
       let message = `下载失败（HTTP ${response.status}）`;
       try {
@@ -676,6 +675,7 @@ export default function QuoteDetail() {
         status={quote.status as QuoteStatus}
         approvalGate={detail.data?.currentRevision?.approvalGate ?? null}
         canApprove={detail.data?.abilities?.canApprove ?? isAdmin}
+        approvalAssigneeName={detail.data?.approvalAssigneeName}
         canEdit={canEdit && !savingRevision && !exportBusy}
         isPending={changeStatus.isPending}
         onPrepareChange={() => changeStatus.reset()}
@@ -694,7 +694,12 @@ export default function QuoteDetail() {
             from: metadata?.from,
           };
         })}
-        onChange={input => { if (!reviseInFlight.current && !exportInFlight.current && canEdit) changeStatus.mutate({ quoteId: id, expectedRevisionNo: latestRevisionNo, status: input.status, note: input.note }); }}
+        onChange={input => {
+          const deciding = input.status === "approved" || input.returnApproval;
+          if (!reviseInFlight.current && !exportInFlight.current && (deciding ? detail.data?.abilities?.canApprove : canEdit)) {
+            changeStatus.mutate({ quoteId: id, expectedRevisionNo: latestRevisionNo, ...input });
+          }
+        }}
       />
 
       {revision && revision.revisionNo !== latestRevisionNo && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 print:hidden">正在查看历史版本 v{revision.revisionNo}。导出使用此版本及其审批结果；修订会基于此历史内容创建新的主版本，并注明来源，仍须核对当前主版本 v{latestRevisionNo}。<button type="button" disabled={exportBusy || savingRevision} onClick={() => selectRevision(null)} className="ml-2 font-medium underline underline-offset-4 disabled:opacity-50">返回最新版本</button></p>}

@@ -206,7 +206,8 @@ describe("生成与派生", () => {
     await expect(createContractFromQuote(OWNER, { quoteId })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await expect(regenerateFromQuote(OWNER, { quoteId })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
-    // 管理员批准发送后审批记录绑定当前版本，才允许生成合同。
+    // 两段式审批：管理员批准后再标记发送，审批记录绑定当前版本才允许生成合同。
+    await changeQuoteStatus(ADMIN, { quoteId, expectedRevisionNo: 1, status: "approved" });
     await changeQuoteStatus(ADMIN, { quoteId, expectedRevisionNo: 1, status: "sent" });
     const { contractId } = await createContractFromQuote(OWNER, { quoteId });
     expect(contractId).toBeGreaterThan(0);

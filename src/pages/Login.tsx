@@ -373,7 +373,7 @@ export default function Login() {
                     <div>
                       <p className="font-semibold text-emerald-900">注册申请已提交</p>
                       <p className="text-[11px] text-emerald-700 mt-0.5">
-                        账号已进入系统审批队列，待管理员审核通过后即可登录使用。
+                        若用户名可用，将进入管理员审批队列，审核通过后即可登录使用。
                       </p>
                     </div>
                   </div>

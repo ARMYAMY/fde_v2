@@ -4,13 +4,12 @@
 
 ## 发布准备
 
-本 PR 不合并或部署。后续发布前重新确认实际线上版本、TLS 入口、备份和磁盘容量，不把 main 其他未验收功能一起发布。
+该能力已合入 main（2026-11-22 复核）。发布前重新确认实际线上版本、TLS 入口、备份和磁盘容量，不把 main 其他未验收功能一起发布。
 
 1. 一致性备份数据库、附件和恢复配置，保留旧构建。
-2. 新构建包含 `dist/migrate-ai-service.js`、`dist/migrate-ai-service-config-fields.js` 与 `dist/migrate-ai-thinking.js`。对实际数据库显式运行迁移，重复运行不会改变旧业务数据：
+2. 新构建包含 `dist/migrate-ai-service-config-fields.js` 与 `dist/migrate-ai-thinking.js`。对实际数据库显式运行迁移，重复运行不会改变旧业务数据：
 
    ```sh
-   DATABASE_PATH=/实际路径/fde_training.db node dist/migrate-ai-service.js
    DATABASE_PATH=/实际路径/fde_training.db node dist/migrate-ai-service-config-fields.js
    DATABASE_PATH=/实际路径/fde_training.db node dist/migrate-ai-thinking.js
    ```

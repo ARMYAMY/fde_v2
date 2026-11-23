@@ -218,7 +218,7 @@ export default function ProjectOverview() {
   if (overview.isLoading) {
     return (
       <div className="flex justify-center py-20">
-        <Loader2 className="h-7 w-7 animate-spin text-blue-600" />
+        <Loader2 className="h-7 w-7 animate-spin text-red-600" />
       </div>
     );
   }
@@ -226,7 +226,7 @@ export default function ProjectOverview() {
     return (
       <Card className="mx-auto mt-16 max-w-lg">
         <CardContent className="p-8 text-center">
-          <p className="text-slate-700">
+          <p className="text-zinc-700">
             {overview.error?.message ?? "项目不存在或无权访问"}
           </p>
           <Button
@@ -309,23 +309,23 @@ export default function ProjectOverview() {
         <div>
           <Link
             to="/projects"
-            className="mb-2 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-900"
+            className="mb-2 inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-900"
           >
             <ArrowLeft className="h-4 w-4" />
             项目列表
           </Link>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold text-slate-900">
+            <h1 className="text-2xl font-bold text-zinc-900">
               {project.name}
             </h1>
-            <span className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">
+            <span className="rounded-full bg-red-50 px-2 py-1 text-xs text-red-700">
               {project.businessType === "project" ? "项目" : "商机"}
             </span>
-            <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">
+            <span className="rounded-full bg-zinc-100 px-2 py-1 text-xs text-zinc-700">
               {statusText[project.status] ?? project.status}
             </span>
           </div>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-zinc-500">
             {project.code} · {data.customerName} · 负责人 {data.ownerName}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -352,7 +352,7 @@ export default function ProjectOverview() {
             >
               {riskText[project.riskLevel] ?? project.riskLevel}
             </span>
-            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">
+            <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-zinc-600">
               最后更新：
               {project.updatedAt
                 ? new Date(project.updatedAt).toLocaleString("zh-CN", {
@@ -468,7 +468,7 @@ export default function ProjectOverview() {
                 <CardHeader>
                   <CardTitle className="text-base">当前项目记忆状态</CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-2 text-sm text-slate-600">
+                <CardContent className="space-y-2 text-sm text-zinc-600">
                   <p>当前修订号：{project.memoryRevision}</p>
                   <p>
                     摘要状态：
@@ -476,7 +476,7 @@ export default function ProjectOverview() {
                       ? "需要重新生成"
                       : project.summaryStatus}
                   </p>
-                  <p className="rounded-lg bg-blue-50 p-3 text-blue-700">
+                  <p className="rounded-lg bg-red-50 p-3 text-red-700">
                     AI只会生成待确认建议；未经负责人确认，不会修改需求、决策、任务或项目状态。
                   </p>
                 </CardContent>
@@ -500,7 +500,7 @@ export default function ProjectOverview() {
                   <CardHeader className="flex-row items-center justify-between space-y-0">
                     <div>
                       <CardTitle className="text-base">最新交付</CardTitle>
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="mt-1 text-xs text-zinc-500">
                         需求、交付物、测试、部署和客户验收围绕版本统一管理。
                       </p>
                     </div>
@@ -519,9 +519,9 @@ export default function ProjectOverview() {
                   </CardHeader>
                   <CardContent>
                     {deliveryOverview.data?.[0] ? (
-                      <div className="flex flex-wrap items-center gap-4 rounded-xl bg-slate-950 p-4 text-white">
+                      <div className="flex flex-wrap items-center gap-4 rounded-xl bg-zinc-950 p-4 text-white">
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs text-slate-400">
+                          <p className="text-xs text-zinc-400">
                             {deliveryOverview.data[0].versionNo}
                           </p>
                           <p className="mt-1 truncate font-bold">
@@ -537,7 +537,7 @@ export default function ProjectOverview() {
                                 ? "测试中"
                                 : "草稿"}
                         </span>
-                        <div className="text-right text-xs text-slate-300">
+                        <div className="text-right text-xs text-zinc-300">
                           {deliveryOverview.data[0].tests?.reduce(
                             (sum, item) => sum + item.passedCount,
                             0
@@ -550,7 +550,7 @@ export default function ProjectOverview() {
                         </div>
                       </div>
                     ) : (
-                      <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-sm text-slate-500">
+                      <div className="rounded-xl border border-dashed border-zinc-200 p-5 text-center text-sm text-zinc-500">
                         暂无交付版本。可以在“交付”中创建，也可以让AI根据交付说明生成草稿。
                       </div>
                     )}
@@ -563,18 +563,18 @@ export default function ProjectOverview() {
                 </CardHeader>
                 <CardContent>
                   {data.history.length === 0 ? (
-                    <p className="text-sm text-slate-500">暂无状态变化</p>
+                    <p className="text-sm text-zinc-500">暂无状态变化</p>
                   ) : (
                     <div className="space-y-3">
                       {data.history.slice(0, 12).map(item => (
                         <div
                           key={item.id}
-                          className="border-l-2 border-slate-200 pl-3"
+                          className="border-l-2 border-zinc-200 pl-3"
                         >
-                          <p className="text-sm font-medium text-slate-800">
+                          <p className="text-sm font-medium text-zinc-800">
                             {changeTypeText[item.changeType] ?? item.changeType}
                           </p>
-                          <p className="text-xs text-slate-500">
+                          <p className="text-xs text-zinc-500">
                             {item.reason || "系统记录"} ·{" "}
                             {item.createdAt
                               ? new Date(item.createdAt).toLocaleString("zh-CN")
@@ -599,13 +599,13 @@ export default function ProjectOverview() {
                   {data.members.map(member => (
                     <div
                       key={member.id}
-                      className="flex items-center justify-between rounded-lg bg-slate-50 p-3"
+                      className="flex items-center justify-between rounded-lg bg-zinc-50 p-3"
                     >
                       <div>
-                        <p className="text-sm font-medium text-slate-800">
+                        <p className="text-sm font-medium text-zinc-800">
                           {member.displayName || member.username}
                         </p>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-zinc-500">
                           {member.userId === project.ownerUserId
                             ? "负责人 · "
                             : ""}
@@ -656,7 +656,7 @@ export default function ProjectOverview() {
                   )}
                   {!counts.projectTasks.unassigned &&
                     !counts.pendingAiCandidates && (
-                      <p className="text-sm text-slate-500">
+                      <p className="text-sm text-zinc-500">
                         当前没有需要立即处理的事项。
                       </p>
                     )}
@@ -902,7 +902,7 @@ export default function ProjectOverview() {
                         accessLevel: event.target.value,
                       }))
                     }
-                    className="mt-1 h-10 w-full rounded-md border bg-white px-3 disabled:bg-slate-50"
+                    className="mt-1 h-10 w-full rounded-md border bg-white px-3 disabled:bg-zinc-50"
                   >
                     <option value="internal">内部可见</option>
                     <option value="restricted">仅成员</option>
@@ -1008,7 +1008,7 @@ export default function ProjectOverview() {
                             expectedProjectVersion: project.version,
                           })
                         }
-                        className="h-8 rounded border bg-white px-2 text-xs disabled:bg-slate-50"
+                        className="h-8 rounded border bg-white px-2 text-xs disabled:bg-zinc-50"
                       >
                         {Object.entries(roleText)
                           .filter(([role]) => role !== "owner")
@@ -1170,10 +1170,10 @@ function OverviewSection({
 }) {
   return (
     <section>
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
         {label}
       </h3>
-      <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-700">
+      <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-zinc-700">
         {value || "尚未填写。负责人可在项目设置中补充。"}
       </p>
     </section>
@@ -1194,21 +1194,21 @@ function Metric({
   tone?: "blue" | "amber" | "green" | "red";
 }) {
   const toneClass = {
-    blue: "bg-blue-50 text-blue-600",
+    blue: "bg-red-50 text-red-600",
     amber: "bg-amber-50 text-amber-600",
     green: "bg-emerald-50 text-emerald-600",
     red: "bg-red-50 text-red-600",
   }[tone];
   return (
-    <Card className="rounded-2xl border-slate-200 shadow-sm">
+    <Card className="rounded-2xl border-zinc-200 shadow-sm">
       <CardContent className="flex items-center gap-3 p-4">
         <div className={`rounded-xl p-2.5 ${toneClass}`}>
           <Icon className="h-5 w-5" />
         </div>
         <div>
-          <p className="text-xs text-slate-500">{title}</p>
-          <p className="text-xl font-bold text-slate-900">{value}</p>
-          <p className="text-[11px] text-slate-400">{detail}</p>
+          <p className="text-xs text-zinc-500">{title}</p>
+          <p className="text-xl font-bold text-zinc-900">{value}</p>
+          <p className="text-[11px] text-zinc-400">{detail}</p>
         </div>
       </CardContent>
     </Card>
@@ -1236,8 +1236,8 @@ function AttentionItem({
           : "border-amber-200 bg-amber-50"
       }`}
     >
-      <p className="text-sm font-semibold text-slate-900">{title}</p>
-      <p className="mt-1 text-xs leading-5 text-slate-500">{detail}</p>
+      <p className="text-sm font-semibold text-zinc-900">{title}</p>
+      <p className="mt-1 text-xs leading-5 text-zinc-500">{detail}</p>
       <button
         type="button"
         className={`mt-2 text-xs font-semibold ${

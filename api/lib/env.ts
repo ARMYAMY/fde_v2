@@ -140,9 +140,9 @@ export function resolveVisitAiAnalysisEnabled(
 }
 
 export function validateAppSecret(value: string | undefined): string {
-  const secret = (value || process.env.JWT_SECRET || process.env.APP_SECRET)?.trim() ?? "";
+  const secret = (value ?? "").trim();
   if (!secret) {
-    throw new Error("APP_SECRET or JWT_SECRET is required");
+    throw new Error("APP_SECRET is required");
   }
   if (Buffer.byteLength(secret, "utf8") < MIN_APP_SECRET_BYTES) {
     throw new Error(

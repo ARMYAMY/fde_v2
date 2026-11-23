@@ -66,6 +66,8 @@ vi.mock("../src/providers/trpc", () => ({
         },
         cancel: { useMutation: () => ({ isPending: false, mutateAsync: async (input: { requestId: string }) => { api.cancelCalls.push(input.requestId); return { status: "cancelled" }; } }) },
       },
+      approvalSettings: { useQuery: () => ({ data: { amountCents: null, approverId: null, version: 0, approvers: [] } }) },
+      updateApprovalSettings: { useMutation: () => ({ isPending: false, reset: vi.fn(), mutate: vi.fn() }) },
     },
   },
 }));

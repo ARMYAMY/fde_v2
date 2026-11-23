@@ -82,7 +82,7 @@ export default function LandingPage() {
                 width: 36,
                 height: 36,
                 borderRadius: 12,
-                background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
+                background: 'linear-gradient(135deg, #d00018, #7c3aed)',
                 boxShadow: '0 12px 30px rgba(37, 99, 235, 0.25)',
               }}
             >
@@ -101,7 +101,7 @@ export default function LandingPage() {
             </div>
             <span>AI FDE Intelligence</span>
           </Link>
-          <nav className="hidden sm:flex items-center gap-6 text-sm" style={{ color: '#64748b', fontWeight: 560 }}>
+          <nav className="hidden sm:flex items-center gap-6 text-sm" style={{ color: '#71717a', fontWeight: 560 }}>
             <a href="#value" onClick={scrollToSection('value')} className="hover:text-[#0f172a] transition-colors">产品价值</a>
             <a href="#customers" onClick={scrollToSection('customers')} className="hover:text-[#0f172a] transition-colors">客户学习</a>
             <a href="#flow" onClick={scrollToSection('flow')} className="hover:text-[#0f172a] transition-colors">训练流程</a>
@@ -112,7 +112,7 @@ export default function LandingPage() {
                 padding: '10px 16px',
                 borderRadius: 999,
                 border: '1px solid rgba(37, 99, 235, 0.16)',
-                color: '#2563eb',
+                color: '#d00018',
                 background: 'rgba(239, 246, 255, 0.82)',
               }}
             >
@@ -141,7 +141,7 @@ export default function LandingPage() {
                 borderRadius: 999,
                 border: '1px solid rgba(37, 99, 235, 0.14)',
                 background: 'rgba(255, 255, 255, 0.72)',
-                color: '#2563eb',
+                color: '#d00018',
                 fontSize: 13,
                 fontWeight: 680,
                 boxShadow: '0 10px 30px rgba(15, 23, 42, 0.04)',
@@ -172,7 +172,7 @@ export default function LandingPage() {
               让 FDE 在拜访前快速理解
               <span
                 style={{
-                  background: 'linear-gradient(100deg, #0f172a 0%, #2563eb 52%, #7c3aed 100%)',
+                  background: 'linear-gradient(100deg, #0f172a 0%, #d00018 52%, #7c3aed 100%)',
                   WebkitBackgroundClip: 'text',
                   backgroundClip: 'text',
                   color: 'transparent',
@@ -182,7 +182,7 @@ export default function LandingPage() {
               </span>
             </h1>
 
-            <p style={{ maxWidth: 700, margin: 0, color: '#64748b', fontSize: 18, lineHeight: 1.86 }}>
+            <p style={{ maxWidth: 700, margin: 0, color: '#71717a', fontSize: 18, lineHeight: 1.86 }}>
               从客户录音转写中提取客户画像、AI 需求、拜访策略、常用话术、FAQ、POC 建议和风险红线，生成可学习、可搜索、可复用的客户作战知识包。
             </p>
 
@@ -197,7 +197,7 @@ export default function LandingPage() {
                   fontSize: 15,
                   fontWeight: 720,
                   color: '#fff',
-                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                  background: 'linear-gradient(135deg, #d00018, #1d4ed8)',
                   boxShadow: '0 18px 38px rgba(37, 99, 235, 0.24)',
                 }}
               >
@@ -214,7 +214,7 @@ export default function LandingPage() {
                   fontSize: 15,
                   fontWeight: 720,
                   color: '#0f172a',
-                  border: '1px solid #e5e7eb',
+                  border: '1px solid #e4e4e7',
                   background: 'rgba(255, 255, 255, 0.78)',
                 }}
               >
@@ -222,10 +222,10 @@ export default function LandingPage() {
               </a>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3" style={{ marginTop: 30, color: '#94a3b8', fontSize: 13 }}>
+            <div className="flex flex-wrap items-center gap-3" style={{ marginTop: 30, color: '#a1a1aa', fontSize: 13 }}>
               已沉淀
               {['Wagas', '万耀企龙', '国金证券', '云汉芯城'].map(name => (
-                <span key={name} style={{ color: '#64748b', fontWeight: 650 }}>
+                <span key={name} style={{ color: '#71717a', fontWeight: 650 }}>
                   {name}
                 </span>
               ))}
@@ -256,9 +256,9 @@ export default function LandingPage() {
               }}
             >
               {/* Card Header */}
-              <div className="flex items-center justify-between gap-4" style={{ paddingBottom: 20, borderBottom: '1px solid #e5e7eb' }}>
+              <div className="flex items-center justify-between gap-4" style={{ paddingBottom: 20, borderBottom: '1px solid #e4e4e7' }}>
                 <div>
-                  <div style={{ color: '#94a3b8', fontSize: 12, fontWeight: 760, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+                  <div style={{ color: '#a1a1aa', fontSize: 12, fontWeight: 760, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
                     Customer Knowledge Pack
                   </div>
                   <div style={{ marginTop: 6, fontSize: 25, fontWeight: 820, letterSpacing: '-0.045em' }}>云汉芯城</div>
@@ -288,7 +288,7 @@ export default function LandingPage() {
                   background: 'linear-gradient(135deg, #eff6ff, #f5f3ff)',
                 }}
               >
-                <div style={{ color: '#2563eb', fontSize: 12, fontWeight: 780 }}>客户核心关注</div>
+                <div style={{ color: '#d00018', fontSize: 12, fontWeight: 780 }}>客户核心关注</div>
                 <p style={{ margin: '9px 0 0', color: '#334155', lineHeight: 1.68, fontSize: 14 }}>
                   AI 客服、销售、外呼一体化。客户真正要验证的是能否听懂客户、答准业务问题、识别商机，并在该转人工时转人工。
                 </p>
@@ -306,13 +306,13 @@ export default function LandingPage() {
                     key={item.title}
                     style={{
                       padding: 16,
-                      border: '1px solid #e5e7eb',
+                      border: '1px solid #e4e4e7',
                       borderRadius: 20,
                       background: '#ffffff',
                     }}
                   >
                     <strong style={{ display: 'block', marginBottom: 7, fontSize: 13 }}>{item.title}</strong>
-                    <span style={{ color: '#64748b', fontSize: 13, lineHeight: 1.54 }}>{item.desc}</span>
+                    <span style={{ color: '#71717a', fontSize: 13, lineHeight: 1.54 }}>{item.desc}</span>
                   </div>
                 ))}
               </div>
@@ -322,7 +322,7 @@ export default function LandingPage() {
                 style={{
                   marginTop: 14,
                   padding: 16,
-                  borderLeft: '3px solid #2563eb',
+                  borderLeft: '3px solid #d00018',
                   borderRadius: 16,
                   background: '#f8fafc',
                   color: '#475569',
@@ -350,7 +350,7 @@ export default function LandingPage() {
               }}
             >
               <strong style={{ display: 'block', marginBottom: 6, fontSize: 13 }}>拜访前 5 分钟</strong>
-              <span style={{ color: '#64748b', fontSize: 12, lineHeight: 1.55 }}>
+              <span style={{ color: '#71717a', fontSize: 12, lineHeight: 1.55 }}>
                 读速览、看首推 POC、复制开场话术、确认风险红线。
               </span>
             </div>
@@ -360,13 +360,13 @@ export default function LandingPage() {
         {/* Value Section */}
         <section id="value" style={{ padding: '82px 0' }}>
           <div style={{ maxWidth: 700, marginBottom: 30 }}>
-            <div style={{ color: '#2563eb', fontSize: 13, fontWeight: 780, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+            <div style={{ color: '#d00018', fontSize: 13, fontWeight: 780, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
               Why it matters
             </div>
             <h2 style={{ margin: '10px 0 12px', fontSize: 'clamp(32px, 4vw, 52px)', lineHeight: 1.08, letterSpacing: '-0.06em', fontWeight: 820 }}>
               不只是会议纪要，而是 FDE 的拜访训练资产。
             </h2>
-            <p style={{ margin: 0, color: '#64748b', fontSize: 17, lineHeight: 1.78 }}>
+            <p style={{ margin: 0, color: '#71717a', fontSize: 17, lineHeight: 1.78 }}>
               把分散在录音里的客户信息，整理成新 FDE 能直接学习、复述和使用的结构化内容。
             </p>
           </div>
@@ -395,16 +395,16 @@ export default function LandingPage() {
                 style={{
                   minHeight: 248,
                   padding: 26,
-                  border: '1px solid #e5e7eb',
+                  border: '1px solid #e4e4e7',
                   borderRadius: 24,
                   background: 'rgba(255, 255, 255, 0.80)',
                   boxShadow: '0 18px 45px rgba(15, 23, 42, 0.06)',
                   cursor: 'default',
                 }}
               >
-                <div style={{ color: '#94a3b8', fontSize: 13, fontWeight: 780, letterSpacing: '0.12em' }}>{card.num}</div>
+                <div style={{ color: '#a1a1aa', fontSize: 13, fontWeight: 780, letterSpacing: '0.12em' }}>{card.num}</div>
                 <h3 style={{ margin: '32px 0 12px', fontSize: 24, letterSpacing: '-0.045em', fontWeight: 820 }}>{card.title}</h3>
-                <p style={{ margin: 0, color: '#64748b', lineHeight: 1.75, fontSize: 15 }}>{card.desc}</p>
+                <p style={{ margin: 0, color: '#71717a', lineHeight: 1.75, fontSize: 15 }}>{card.desc}</p>
               </div>
             ))}
           </div>
@@ -413,13 +413,13 @@ export default function LandingPage() {
         {/* Customers Section */}
         <section id="customers" style={{ padding: '82px 0' }}>
           <div style={{ maxWidth: 700, marginBottom: 30 }}>
-            <div style={{ color: '#2563eb', fontSize: 13, fontWeight: 780, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+            <div style={{ color: '#d00018', fontSize: 13, fontWeight: 780, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
               Start learning
             </div>
             <h2 style={{ margin: '10px 0 12px', fontSize: 'clamp(32px, 4vw, 52px)', lineHeight: 1.08, letterSpacing: '-0.06em', fontWeight: 820 }}>
               从一个客户开始学习。
             </h2>
-            <p style={{ margin: 0, color: '#64748b', fontSize: 17, lineHeight: 1.78 }}>
+            <p style={{ margin: 0, color: '#71717a', fontSize: 17, lineHeight: 1.78 }}>
               每个客户知识包都包含客户速览、AI 场景、拜访方法论、话术、FAQ 和证据来源。
             </p>
           </div>
@@ -433,7 +433,7 @@ export default function LandingPage() {
                 style={{
                   minHeight: 230,
                   padding: 22,
-                  border: '1px solid #e5e7eb',
+                  border: '1px solid #e4e4e7',
                   borderRadius: 26,
                   background: '#ffffff',
                   boxShadow: '0 18px 45px rgba(15, 23, 42, 0.06)',
@@ -442,7 +442,7 @@ export default function LandingPage() {
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div style={{ fontSize: 18, fontWeight: 820, letterSpacing: '-0.04em' }}>{c.name}</div>
-                    <div style={{ marginTop: 5, color: '#94a3b8', fontSize: 12 }}>
+                    <div style={{ marginTop: 5, color: '#a1a1aa', fontSize: 12 }}>
                       {c.industry.length > 12 ? c.industry.slice(0, 12) + '...' : c.industry}
                     </div>
                   </div>
@@ -453,7 +453,7 @@ export default function LandingPage() {
                       borderRadius: 999,
                       fontSize: 12,
                       fontWeight: 750,
-                      color: '#2563eb',
+                      color: '#d00018',
                       background: '#eff6ff',
                     }}
                   >
@@ -463,7 +463,7 @@ export default function LandingPage() {
                 <p style={{ margin: '28px 0 0', color: '#475569', lineHeight: 1.7, fontSize: 14 }}>
                   {c.summary.length > 80 ? c.summary.slice(0, 80) + '...' : c.summary}
                 </p>
-                <div style={{ marginTop: 'auto', paddingTop: 24, color: '#2563eb', fontSize: 14, fontWeight: 760 }}>
+                <div style={{ marginTop: 'auto', paddingTop: 24, color: '#d00018', fontSize: 14, fontWeight: 760 }}>
                   进入学习 →
                 </div>
               </Link>
@@ -474,13 +474,13 @@ export default function LandingPage() {
         {/* Flow Section */}
         <section id="flow" style={{ padding: '82px 0' }}>
           <div style={{ maxWidth: 700, marginBottom: 30 }}>
-            <div style={{ color: '#2563eb', fontSize: 13, fontWeight: 780, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+            <div style={{ color: '#d00018', fontSize: 13, fontWeight: 780, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
               Training flow
             </div>
             <h2 style={{ margin: '10px 0 12px', fontSize: 'clamp(32px, 4vw, 52px)', lineHeight: 1.08, letterSpacing: '-0.06em', fontWeight: 820 }}>
               一次客户学习，形成一套拜访能力。
             </h2>
-            <p style={{ margin: 0, color: '#64748b', fontSize: 17, lineHeight: 1.78 }}>
+            <p style={{ margin: 0, color: '#71717a', fontSize: 17, lineHeight: 1.78 }}>
               首页负责引导，客户详情页负责训练。FDE 按固定路径学习，减少临场准备成本。
             </p>
           </div>
@@ -488,7 +488,7 @@ export default function LandingPage() {
           <div
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 overflow-hidden"
             style={{
-              border: '1px solid #e5e7eb',
+              border: '1px solid #e4e4e7',
               borderRadius: 30,
               background: '#ffffff',
               boxShadow: '0 18px 45px rgba(15, 23, 42, 0.06)',
@@ -506,13 +506,13 @@ export default function LandingPage() {
                 style={{
                   minHeight: 230,
                   padding: 28,
-                  borderRight: idx < 3 ? '1px solid #e5e7eb' : undefined,
-                  borderBottom: idx < 3 ? '1px solid #e5e7eb' : undefined,
+                  borderRight: idx < 3 ? '1px solid #e4e4e7' : undefined,
+                  borderBottom: idx < 3 ? '1px solid #e4e4e7' : undefined,
                 }}
               >
-                <small style={{ color: '#2563eb', fontWeight: 820, letterSpacing: '0.09em' }}>{step.num}</small>
+                <small style={{ color: '#d00018', fontWeight: 820, letterSpacing: '0.09em' }}>{step.num}</small>
                 <h3 style={{ margin: '34px 0 10px', fontSize: 22, letterSpacing: '-0.04em', fontWeight: 820 }}>{step.title}</h3>
-                <p style={{ margin: 0, color: '#64748b', lineHeight: 1.7, fontSize: 14 }}>{step.desc}</p>
+                <p style={{ margin: 0, color: '#71717a', lineHeight: 1.7, fontSize: 14 }}>{step.desc}</p>
               </div>
             ))}
           </div>
@@ -521,13 +521,13 @@ export default function LandingPage() {
         {/* Preview Section */}
         <section id="preview" style={{ padding: '82px 0' }}>
           <div style={{ maxWidth: 700, marginBottom: 30 }}>
-            <div style={{ color: '#2563eb', fontSize: 13, fontWeight: 780, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+            <div style={{ color: '#d00018', fontSize: 13, fontWeight: 780, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
               Inside the pack
             </div>
             <h2 style={{ margin: '10px 0 12px', fontSize: 'clamp(32px, 4vw, 52px)', lineHeight: 1.08, letterSpacing: '-0.06em', fontWeight: 820 }}>
               知识包按真实拜访动作组织。
             </h2>
-            <p style={{ margin: 0, color: '#64748b', fontSize: 17, lineHeight: 1.78 }}>
+            <p style={{ margin: 0, color: '#71717a', fontSize: 17, lineHeight: 1.78 }}>
               避免普通会议纪要式堆信息，直接围绕 FDE 怎么理解、怎么讲、怎么推进来组织内容。
             </p>
           </div>
@@ -536,7 +536,7 @@ export default function LandingPage() {
             className="grid grid-cols-1 lg:grid-cols-5 gap-4"
             style={{
               padding: 18,
-              border: '1px solid #e5e7eb',
+              border: '1px solid #e4e4e7',
               borderRadius: 32,
               background: '#ffffff',
               boxShadow: '0 18px 45px rgba(15, 23, 42, 0.06)',
@@ -552,14 +552,14 @@ export default function LandingPage() {
                   className="text-left transition-all"
                   style={{
                     padding: 18,
-                    border: activeTab === idx ? '1px solid rgba(37, 99, 235, 0.25)' : '1px solid #e5e7eb',
+                    border: activeTab === idx ? '1px solid rgba(37, 99, 235, 0.25)' : '1px solid #e4e4e7',
                     borderRadius: 20,
                     background: activeTab === idx ? '#eff6ff' : '#f8fafc',
                     cursor: 'pointer',
                   }}
                 >
                   <strong style={{ display: 'block', fontSize: 15, marginBottom: 6 }}>{tab.title}</strong>
-                  <span style={{ color: '#64748b', fontSize: 13, lineHeight: 1.5 }}>{tab.desc}</span>
+                  <span style={{ color: '#71717a', fontSize: 13, lineHeight: 1.5 }}>{tab.desc}</span>
                 </button>
               ))}
             </div>
@@ -586,7 +586,7 @@ export default function LandingPage() {
                   borderRadius: 18,
                   color: '#334155',
                   background: '#fff',
-                  border: '1px solid #e5e7eb',
+                  border: '1px solid #e4e4e7',
                   fontSize: 14,
                   lineHeight: 1.7,
                 }}
@@ -635,10 +635,10 @@ export default function LandingPage() {
       </main>
 
       {/* Footer */}
-      <footer style={{ borderTop: '1px solid #e5e7eb', padding: '24px 0' }}>
+      <footer style={{ borderTop: '1px solid #e4e4e7', padding: '24px 0' }}>
         <div
           className="mx-auto flex items-center justify-between text-xs"
-          style={{ width: 'min(1180px, calc(100% - 40px))', color: '#94a3b8' }}
+          style={{ width: 'min(1180px, calc(100% - 40px))', color: '#a1a1aa' }}
         >
           <span>AI FDE Intelligence — 内部资料，请勿外传</span>
           <span>2026</span>

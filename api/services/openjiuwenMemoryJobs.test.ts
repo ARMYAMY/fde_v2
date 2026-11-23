@@ -58,6 +58,17 @@ describe("记忆沉淀任务队列", () => {
     expect(retried.nextAttemptAtMs).toBe(0);
   });
 
+  it("失败退避到期后自动再次领取，而不是永久停在 failed", () => {
+    enqueueMemoryJob({ sourceType: "quote", quoteId: 4, revisionNo: 1, status: "sent", now: 1000 });
+    const [claimed] = claimMemoryJobs(3, 2000);
+    markFailed(claimed.id, "network: timeout", 5000);
+    expect(claimMemoryJobs(3, 5000 + 29_000)).toHaveLength(0);
+    const [retriedAgain] = claimMemoryJobs(3, 5000 + 31_000);
+    expect(retriedAgain.id).toBe(claimed.id);
+    expect(retriedAgain.status).toBe("submitting");
+    expect(retriedAgain.attempts).toBe(1);
+  });
+
   it("回收卡在 submitting 超过 5 分钟的任务", () => {
     enqueueMemoryJob({ sourceType: "quote", quoteId: 3, revisionNo: 1, status: "accepted", now: 1000 });
     claimMemoryJobs(3, 2000);

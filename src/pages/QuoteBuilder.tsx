@@ -16,6 +16,7 @@ import { QuoteDialogContent, QuoteDialogFooter, QuoteDialogHeader } from "@/comp
 import { QuotePageHeader, QuoteStepTrail } from "@/components/quote/QuotePageHeader";
 import { displayPriceBookName, formatCents } from "@/lib/quote";
 import { readQuoteDraft, removeQuoteDraft, writeQuoteDraft, type BuilderDraft } from "@/lib/quoteDraft";
+import { useConfirm } from "@/components/common/AppConfirm";
 
 /** 新建报价永远从空白开始；只有显式带 ?draft= 时才恢复旧草稿。 */
 const EMPTY_BUILDER_DRAFT: BuilderDraft = {
@@ -25,6 +26,7 @@ const EMPTY_BUILDER_DRAFT: BuilderDraft = {
 
 export default function QuoteBuilder() {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const utils = trpc.useUtils();
   const { user } = useAuth();
@@ -98,6 +100,40 @@ export default function QuoteBuilder() {
   const notify = useNotify();
   const restoredNoticeShown = useRef(false);
   const handleStageChange = useCallback((next: "requirements" | "review") => setStage(next === "review" ? 2 : 1), []);
+
+  // —— 离开保护：未保存内容时，关闭/刷新标签页弹原生确认，页头返回先过统一确认弹窗 ——
+  // saved 是渲染外语义（保存成功/用户确认离开），用 state 镜像给渲染与 effect 用。
+  const [unsaved, setUnsaved] = useState(false);
+  const hasUnsavedContent = Boolean(
+    builderDraft && (
+      builderDraft.items.length > 0
+      || builderDraft.requirement.text.trim().length > 0
+      || builderDraft.requirement.materials.length > 0
+      || title.trim().length > 0
+      || customerName.trim().length > 0
+    ),
+  );
+  useEffect(() => {
+    if (!hasUnsavedContent) return;
+    const handler = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [hasUnsavedContent]);
+  const guardedBack = useCallback(async () => {
+    if (hasUnsavedContent && !unsaved) {
+      const leave = await confirm({
+        title: "放弃本次报价？",
+        description: "需求与明细已在本标签页暂存（刷新可恢复），但离开后请从同一标签页回来继续；关闭标签页会丢失。",
+        confirmLabel: "仍要离开",
+        cancelLabel: "继续编辑",
+        tone: "brand",
+      });
+      if (!leave) return;
+    }
+    setUnsaved(true); // 用户已确认离开或已保存，不再拦截
+    saved.current = true;
+    navigate("/quotes");
+  }, [confirm, hasUnsavedContent, unsaved, navigate]);
   const createQuote = trpc.quote.create.useMutation({
     onSuccess: result => {
       saved.current = true;
@@ -159,7 +195,7 @@ export default function QuoteBuilder() {
   return (
     <div className="-m-4 min-h-[calc(100vh-57px)] bg-zinc-100 p-4 lg:-m-6 lg:p-6">
     <div className="quote-theme mx-auto w-full max-w-6xl space-y-6 pb-28">
-      <QuotePageHeader onBack={() => navigate("/quotes")} eyebrow="FDE · QUOTATION WORKSPACE" title={restored ? "继续未保存的报价" : "新建报价"} description={restored ? "上次离开时的需求和明细已保留，核对后继续生成或保存。" : "整理需求、核对明细，生成报价单。"} actions={<QuoteStepTrail current={stage} />} />
+      <QuotePageHeader onBack={() => void guardedBack()} eyebrow="FDE · QUOTATION WORKSPACE" title={restored ? "继续未保存的报价" : "新建报价"} description={restored ? "上次离开时的需求和明细已保留，核对后继续生成或保存。" : "整理需求、核对明细，生成报价单。"} actions={<QuoteStepTrail current={stage} />} />
 
       {storageFailed && <p role="alert" className="rounded-xl border border-red-200/70 bg-red-50 px-4 py-3 text-sm text-red-700">当前浏览器无法暂存草稿，请在离开页面前保存报价单。</p>}
       {catalogs.isLoading ? (
@@ -174,8 +210,8 @@ export default function QuoteBuilder() {
             <rect x="16" y="34" width="46" height="3" rx="1.5" fill="#E4E4E7" />
             <rect x="16" y="42" width="28" height="3" rx="1.5" fill="#E4E4E7" />
             <rect x="16" y="50" width="40" height="3" rx="1.5" fill="#E4E4E7" />
-            <circle cx="92" cy="46" r="16" fill="#FEF2F2" stroke="#DC2626" strokeWidth="2" />
-            <path d="M86 46l4 4 8-9" stroke="#DC2626" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="92" cy="46" r="16" fill="#FEF2F2" stroke="#ed1c24" strokeWidth="2" />
+            <path d="M86 46l4 4 8-9" stroke="#ed1c24" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
             <path d="M92 22v6M104 30l-4 4" stroke="#E4E4E7" strokeWidth="2" strokeLinecap="round" />
           </svg>
           <p className="max-w-[52ch] text-sm leading-6 text-zinc-600">需要先由管理员在「报价 → 价目表」中设置服务角色和单价，之后即可自动估算报价。</p>

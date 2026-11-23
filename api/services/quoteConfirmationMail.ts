@@ -18,6 +18,7 @@ import type { QuoteConfirmationDocument } from "@contracts/quoteConfirmation";
 import { buildConfirmationPdf } from "./quoteConfirmationPdf";
 import { buildConfirmationDocx } from "./quoteConfirmationDocx";
 import { loadQuoteConfirmation, recordConfirmationSend } from "./quoteConfirmationService";
+import { assertConfirmationExportable } from "./quoteConfirmationGate";
 import { SmtpError, withSmtpSession, type SmtpOptions } from "./smtpClient";
 
 const SETTINGS_KEY = "mail.smtp";
@@ -383,6 +384,7 @@ export async function sendQuoteConfirmation(
   if (actor.role !== "admin" && doc.ownerUserId !== actor.id) {
     throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以发送客户确认单" });
   }
+  assertConfirmationExportable(doc);
   assertRateLimit(actor.id);
   const started = Date.now();
   const attachments = await buildConfirmationAttachments(doc, input.attachments);

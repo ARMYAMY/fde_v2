@@ -39,14 +39,14 @@ export function QuoteGuideArtwork({ className }: { className?: string }) {
         <rect x="116" y="82" width="70" height="4" rx="2" fill="#F1F1F3" />
         <rect x="116" y="94" width="56" height="4" rx="2" fill="#F1F1F3" />
         <rect x="116" y="106" width="64" height="4" rx="2" fill="#F1F1F3" />
-        <circle cx="96" cy="48" r="12" fill="#DC2626" />
+        <circle cx="96" cy="48" r="12" fill="#ed1c24" />
         <text x="96" y="52" textAnchor="middle" fill="#FFFFFF" fontSize="11" fontWeight="700">1</text>
       </g>
 
       {/* 站点 2：AI 估算 */}
       <g filter="url(#quote-guide-shadow)">
         <rect x="410" y="40" width="190" height="112" rx="14" fill="#FFFFFF" stroke="#D4D4D8" />
-        <rect x="432" y="60" width="52" height="7" rx="3.5" fill="#DC2626" opacity="0.85" />
+        <rect x="432" y="60" width="52" height="7" rx="3.5" fill="#ed1c24" opacity="0.85" />
         <rect x="494" y="60" width="64" height="7" rx="3.5" fill="#E4E4E7" />
         <line x1="432" y1="80" x2="578" y2="80" stroke="#F4F4F5" strokeWidth="1.5" />
         <rect x="432" y="92" width="58" height="4" rx="2" fill="#E4E4E7" />
@@ -55,15 +55,15 @@ export function QuoteGuideArtwork({ className }: { className?: string }) {
         <rect x="540" y="104" width="38" height="4" rx="2" fill="#E4E4E7" />
         <rect x="432" y="120" width="146" height="16" rx="6" fill="#FEF2F2" stroke="#FECACA" />
         <rect x="440" y="126" width="40" height="4" rx="2" fill="#F87171" />
-        <rect x="546" y="125" width="26" height="6" rx="3" fill="#DC2626" />
-        <circle cx="410" cy="48" r="12" fill="#DC2626" />
+        <rect x="546" y="125" width="26" height="6" rx="3" fill="#ed1c24" />
+        <circle cx="410" cy="48" r="12" fill="#ed1c24" />
         <text x="410" y="52" textAnchor="middle" fill="#FFFFFF" fontSize="11" fontWeight="700">2</text>
       </g>
 
       {/* 站点 3：报价单 */}
       <g transform="rotate(2 790 100)">
         <rect x="722" y="42" width="136" height="122" rx="12" fill="#FFFFFF" stroke="#D4D4D8" />
-        <rect x="742" y="60" width="40" height="6" rx="3" fill="#DC2626" opacity="0.85" />
+        <rect x="742" y="60" width="40" height="6" rx="3" fill="#ed1c24" opacity="0.85" />
         <rect x="790" y="60" width="48" height="6" rx="3" fill="#E4E4E7" />
         <line x1="742" y1="78" x2="838" y2="78" stroke="#F4F4F5" strokeWidth="1.5" />
         <rect x="742" y="88" width="36" height="4" rx="2" fill="#E4E4E7" />
@@ -72,10 +72,10 @@ export function QuoteGuideArtwork({ className }: { className?: string }) {
         <rect x="802" y="100" width="30" height="4" rx="2" fill="#E4E4E7" />
         <rect x="742" y="116" width="96" height="18" rx="6" fill="#FEF2F2" stroke="#FECACA" />
         <rect x="750" y="123" width="30" height="4" rx="2" fill="#F87171" />
-        <rect x="810" y="122" width="22" height="6" rx="3" fill="#DC2626" />
+        <rect x="810" y="122" width="22" height="6" rx="3" fill="#ed1c24" />
         <circle cx="838" cy="148" r="12" fill="#FFF1F2" stroke="#FCA5A5" strokeWidth="1.5" />
         <path d="M838 142 L839.5 146 L843.5 148 L839.5 150 L838 154 L836.5 150 L832.5 148 L836.5 146 Z" fill="#F87171" opacity="0.85" />
-        <circle cx="722" cy="48" r="12" fill="#DC2626" />
+        <circle cx="722" cy="48" r="12" fill="#ed1c24" />
         <text x="722" y="52" textAnchor="middle" fill="#FFFFFF" fontSize="11" fontWeight="700">3</text>
       </g>
 

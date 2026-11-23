@@ -4,6 +4,7 @@ import { users } from "@db/schema";
 import { eq } from "drizzle-orm";
 import { sourceAddress } from "./services/passwordAttempts";
 import { verifyAccessToken } from "./services/authToken";
+import { readAuthCookie } from "./services/authCookie";
 
 export type SessionUser = {
   id: number;
@@ -25,9 +26,11 @@ export type TrpcContext = {
 export async function getSessionUserFromRequest(req: Request, allowPasswordChange = false): Promise<SessionUser | null> {
   const auth = req.headers.get("authorization") || "";
   const match = auth.match(/^Bearer\s+(.+)$/i);
-  if (!match) return null;
+  // 浏览器登录态优先走 HttpOnly Cookie；Authorization 仅保留给 API/PAT 客户端。
+  const tokenValue = match ? match[1] : readAuthCookie(req);
+  if (!tokenValue) return null;
   try {
-    const token = await verifyAccessToken(match[1], allowPasswordChange);
+    const token = await verifyAccessToken(tokenValue, allowPasswordChange);
     if (!token) return null;
     const rows = await getDb().select().from(users).where(eq(users.id, token.userId)).limit(1);
     const u = rows[0];

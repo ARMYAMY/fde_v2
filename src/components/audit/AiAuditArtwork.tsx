@@ -28,14 +28,14 @@ export function AiAuditEmptyArt({ className }: { className?: string }) {
       {/* 前景记录单 */}
       <g className="quote-v3-rise">
         <rect x="66" y="26" width="120" height="92" rx="10" fill="#FFFFFF" stroke="#E4E4E7" />
-        <rect x="82" y="40" width="28" height="4" rx="2" fill="#DC2626" opacity="0.85" />
+        <rect x="82" y="40" width="28" height="4" rx="2" fill="#ed1c24" opacity="0.85" />
         <rect x="82" y="52" width="80" height="3" rx="1.5" fill="#F1F1F3" />
         <rect x="82" y="61" width="62" height="3" rx="1.5" fill="#F1F1F3" />
         <rect x="82" y="70" width="74" height="3" rx="1.5" fill="#F1F1F3" />
         <rect x="82" y="79" width="54" height="3" rx="1.5" fill="#F1F1F3" />
         {/* 红色脉冲折线：代表调用链 */}
-        <path d="M82 102 L96 94 L106 100 L118 88 L130 96 L142 90" stroke="#DC2626" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" opacity="0.8" />
-        <circle cx="142" cy="90" r="2.5" fill="#DC2626" />
+        <path d="M82 102 L96 94 L106 100 L118 88 L130 96 L142 90" stroke="#ed1c24" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" opacity="0.8" />
+        <circle cx="142" cy="90" r="2.5" fill="#ed1c24" />
       </g>
 
       {/* 放大镜 */}
@@ -43,7 +43,7 @@ export function AiAuditEmptyArt({ className }: { className?: string }) {
         <circle cx="0" cy="0" r="14" fill="#FFFFFF" stroke="#D00018" strokeWidth="2" opacity="0.9" />
         <circle cx="0" cy="0" r="9" fill="#FEF2F2" opacity="0.8" />
         <path d="M10 10 L20 20" stroke="#D00018" strokeWidth="3.2" strokeLinecap="round" opacity="0.85" />
-        <path d="M-5 0 L-1 -3 L2 1 L5 -4" stroke="#DC2626" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M-5 0 L-1 -3 L2 1 L5 -4" stroke="#ed1c24" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
       </g>
 
       {/* 左侧引导箭头（虚线流动） */}
@@ -60,7 +60,7 @@ export function AuditStatGlyph({ kind, className }: { kind: "calls" | "fallback"
       <svg viewBox="0 0 28 28" fill="none" aria-hidden className={className}>
         <rect x="4" y="15" width="5" height="9" rx="1.5" fill="#E4E4E7" />
         <rect x="11" y="10" width="5" height="14" rx="1.5" fill="#FCA5A5" />
-        <rect x="18" y="5" width="5" height="19" rx="1.5" fill="#DC2626" opacity="0.85" />
+        <rect x="18" y="5" width="5" height="19" rx="1.5" fill="#ed1c24" opacity="0.85" />
       </svg>
     );
   }
@@ -68,7 +68,7 @@ export function AuditStatGlyph({ kind, className }: { kind: "calls" | "fallback"
     return (
       <svg viewBox="0 0 28 28" fill="none" aria-hidden className={className}>
         <path d="M14 4 V20" stroke="#A1A1AA" strokeWidth="2" strokeLinecap="round" />
-        <path d="M8 15 L14 22 L20 15" stroke="#DC2626" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M8 15 L14 22 L20 15" stroke="#ed1c24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
@@ -76,17 +76,17 @@ export function AuditStatGlyph({ kind, className }: { kind: "calls" | "fallback"
     return (
       <svg viewBox="0 0 28 28" fill="none" aria-hidden className={className}>
         <circle cx="14" cy="14" r="9" stroke="#E4E4E7" strokeWidth="3.5" />
-        <path d="M14 5 A9 9 0 0 1 21.4 10.2" stroke="#DC2626" strokeWidth="3.5" strokeLinecap="round" />
-        <circle cx="14" cy="14" r="2.2" fill="#DC2626" />
+        <path d="M14 5 A9 9 0 0 1 21.4 10.2" stroke="#ed1c24" strokeWidth="3.5" strokeLinecap="round" />
+        <circle cx="14" cy="14" r="2.2" fill="#ed1c24" />
       </svg>
     );
   }
   return (
     <svg viewBox="0 0 28 28" fill="none" aria-hidden className={className}>
       <circle cx="14" cy="14" r="9.5" stroke="#A1A1AA" strokeWidth="1.8" />
-      <path d="M14 14 V7.5" stroke="#DC2626" strokeWidth="2" strokeLinecap="round" />
+      <path d="M14 14 V7.5" stroke="#ed1c24" strokeWidth="2" strokeLinecap="round" />
       <path d="M14 14 L18.5 17" stroke="#A1A1AA" strokeWidth="1.8" strokeLinecap="round" />
-      <circle cx="14" cy="14" r="1.6" fill="#DC2626" />
+      <circle cx="14" cy="14" r="1.6" fill="#ed1c24" />
     </svg>
   );
 }

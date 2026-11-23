@@ -109,9 +109,9 @@ export function FaqEditForm({ item, onSave, onCancel }: { item: FaqItem | null; 
             type="checkbox"
             checked={form.needs_internal_confirmation || false}
             onChange={e => setForm({ ...form, needs_internal_confirmation: e.target.checked })}
-            className="w-4 h-4 rounded border-gray-300 text-[#3b82f6] focus:ring-[#3b82f6]"
+            className="w-4 h-4 rounded border-zinc-300 text-[#ed1c24] focus:ring-[#ed1c24]"
           />
-          <span className="text-xs text-[#6b7280]">回答前需内部确认</span>
+          <span className="text-xs text-[#71717a]">回答前需内部确认</span>
         </label>
       </FormField>
       <FormActions onSave={() => onSave(form)} onCancel={onCancel} />

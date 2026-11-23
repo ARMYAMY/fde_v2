@@ -43,7 +43,7 @@ export function QuotePriceBookArtwork({ className }: { className?: string }) {
         <rect x="212" y="168" width="22" height="16" rx="4" fill="#FAFAFA" stroke="#E4E4E7" />
         <rect x="144" y="192" width="22" height="16" rx="4" fill="#FAFAFA" stroke="#E4E4E7" />
         <rect x="178" y="192" width="22" height="16" rx="4" fill="#FAFAFA" stroke="#E4E4E7" />
-        <rect x="212" y="192" width="22" height="16" rx="4" fill="#DC2626" opacity="0.85" />
+        <rect x="212" y="192" width="22" height="16" rx="4" fill="#ed1c24" opacity="0.85" />
       </g>
 
       {/* 计算器到费率表的虚线路径 */}
@@ -53,29 +53,29 @@ export function QuotePriceBookArtwork({ className }: { className?: string }) {
       {/* 中间：四类费率表 */}
       <g transform="rotate(-2 480 140)" filter="url(#quote-rate-shadow)">
         <rect x="326" y="36" width="310" height="208" rx="16" fill="#FFFFFF" stroke="#D4D4D8" />
-        <rect x="348" y="58" width="62" height="8" rx="4" fill="#DC2626" opacity="0.85" />
+        <rect x="348" y="58" width="62" height="8" rx="4" fill="#ed1c24" opacity="0.85" />
         <rect x="420" y="58" width="96" height="8" rx="4" fill="#E4E4E7" />
         <line x1="348" y1="80" x2="614" y2="80" stroke="#F4F4F5" strokeWidth="1.5" />
 
-        <circle cx="352" cy="98" r="3" fill="#DC2626" opacity="0.8" />
+        <circle cx="352" cy="98" r="3" fill="#ed1c24" opacity="0.8" />
         <text x="364" y="102" fill="#71717A" fontSize="11" fontWeight="500">人力与专家</text>
         <rect x="470" y="96" width="62" height="5" rx="2.5" fill="#E4E4E7" />
         <rect x="552" y="96" width="34" height="5" rx="2.5" fill="#E4E4E7" />
         <rect x="600" y="95" width="14" height="7" rx="3.5" fill="#F87171" />
 
-        <circle cx="352" cy="126" r="3" fill="#DC2626" opacity="0.6" />
+        <circle cx="352" cy="126" r="3" fill="#ed1c24" opacity="0.6" />
         <text x="364" y="130" fill="#71717A" fontSize="11" fontWeight="500">算力硬件</text>
         <rect x="470" y="124" width="74" height="5" rx="2.5" fill="#E4E4E7" />
         <rect x="552" y="124" width="34" height="5" rx="2.5" fill="#E4E4E7" />
         <rect x="600" y="123" width="14" height="7" rx="3.5" fill="#E4E4E7" />
 
-        <circle cx="352" cy="154" r="3" fill="#DC2626" opacity="0.6" />
+        <circle cx="352" cy="154" r="3" fill="#ed1c24" opacity="0.6" />
         <text x="364" y="158" fill="#71717A" fontSize="11" fontWeight="500">云与 Token</text>
         <rect x="470" y="152" width="56" height="5" rx="2.5" fill="#E4E4E7" />
         <rect x="552" y="152" width="34" height="5" rx="2.5" fill="#E4E4E7" />
         <rect x="600" y="151" width="14" height="7" rx="3.5" fill="#E4E4E7" />
 
-        <circle cx="352" cy="182" r="3" fill="#DC2626" opacity="0.6" />
+        <circle cx="352" cy="182" r="3" fill="#ed1c24" opacity="0.6" />
         <text x="364" y="186" fill="#71717A" fontSize="11" fontWeight="500">软件与差旅</text>
         <rect x="470" y="180" width="68" height="5" rx="2.5" fill="#E4E4E7" />
         <rect x="552" y="180" width="34" height="5" rx="2.5" fill="#E4E4E7" />
@@ -84,7 +84,7 @@ export function QuotePriceBookArtwork({ className }: { className?: string }) {
         <line x1="348" y1="200" x2="614" y2="200" stroke="#F4F4F5" strokeWidth="1.5" />
         <rect x="348" y="210" width="92" height="16" rx="6" fill="#FEF2F2" stroke="#FECACA" />
         <rect x="356" y="216" width="38" height="4" rx="2" fill="#F87171" />
-        <rect x="566" y="212" width="48" height="12" rx="5" fill="#DC2626" opacity="0.9" />
+        <rect x="566" y="212" width="48" height="12" rx="5" fill="#ed1c24" opacity="0.9" />
 
         <circle cx="612" cy="214" r="14" fill="#FFF1F2" stroke="#FCA5A5" strokeWidth="1.5" />
         <circle cx="612" cy="214" r="9" stroke="#FCA5A5" strokeDasharray="3 3" />
@@ -94,7 +94,7 @@ export function QuotePriceBookArtwork({ className }: { className?: string }) {
       {/* 右侧：费率浮签 */}
       <g>
         <rect x="700" y="72" width="112" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
-        <circle cx="714" cy="85" r="3" fill="#DC2626" opacity="0.7" />
+        <circle cx="714" cy="85" r="3" fill="#ed1c24" opacity="0.7" />
         <text x="726" y="89" fill="#71717A" fontSize="10" fontWeight="500">人天单价</text>
 
         <rect x="724" y="110" width="100" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
@@ -102,7 +102,7 @@ export function QuotePriceBookArtwork({ className }: { className?: string }) {
         <text x="750" y="127" fill="#71717A" fontSize="10" fontWeight="500">硬件成本</text>
 
         <rect x="700" y="148" width="106" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
-        <circle cx="714" cy="161" r="3" fill="#DC2626" opacity="0.7" />
+        <circle cx="714" cy="161" r="3" fill="#ed1c24" opacity="0.7" />
         <text x="726" y="165" fill="#71717A" fontSize="10" fontWeight="500">税率红线</text>
       </g>
 

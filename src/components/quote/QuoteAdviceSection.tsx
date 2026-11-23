@@ -228,7 +228,7 @@ function WaterfallFigure({ revenueCents, floorCents, roomCents }: { revenueCents
           </radialGradient>
           <linearGradient id={quoteGradientId} x1="0" y1="0" x2="0" y2="1">
             <stop stopColor="#F87171" />
-            <stop offset="1" stopColor="#DC2626" />
+            <stop offset="1" stopColor="#ed1c24" />
           </linearGradient>
           <linearGradient id={floorGradientId} x1="0" y1="0" x2="0" y2="1">
             <stop stopColor="#52525B" />
@@ -361,7 +361,7 @@ export function QuoteAdviceSection({ summary, taxConfig, advice, quoteId }: Prop
   const composition: CompositionPart[] = [
     { name: "已录入成本", shortName: "成本", cents: costCents, fill: "#D4D4D8", labelClass: "text-zinc-700" },
     { name: "税费附加", shortName: "税费", cents: summary.totals.surchargeCents, fill: "#E4E4E7", labelClass: "text-zinc-600" },
-    { name: roomCents >= 0 ? "红线毛利" : "当前毛利", shortName: "毛利", cents: compositionMarginCents, fill: "#DC2626", labelClass: "text-white" },
+    { name: roomCents >= 0 ? "红线毛利" : "当前毛利", shortName: "毛利", cents: compositionMarginCents, fill: "#ed1c24", labelClass: "text-white" },
     { name: "议价空间", shortName: "可让价", cents: Math.max(0, roomCents), fill: "#FECACA", labelClass: "text-red-800" },
   ].filter(part => part.cents > 0);
   const compositionTotal = Math.max(revenueCents, 1);
@@ -468,7 +468,7 @@ export function QuoteAdviceSection({ summary, taxConfig, advice, quoteId }: Prop
                 <div className="flex items-center gap-2">
                   <span className="flex size-6 items-center justify-center rounded-md bg-red-50 ring-1 ring-red-100"><Sparkles className="size-3.5 text-red-600" aria-hidden /></span>
                   <p className="text-xs font-medium text-zinc-800">AI 怎么看这单</p>
-                  {narr.source === "ai-agent" && <span className="ml-auto rounded-full bg-blue-50 px-2 py-0.5 text-[10px] text-blue-600 ring-1 ring-blue-100">中台智能体</span>}
+                  {narr.source === "ai-agent" && <span className="ml-auto rounded-full bg-red-50 px-2 py-0.5 text-[10px] text-red-600 ring-1 ring-red-100">中台智能体</span>}
                   {narr.source === "rule" && <span className="ml-auto rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] text-zinc-500">规则生成</span>}
                 </div>
                 {narr.loading ? (
@@ -488,12 +488,12 @@ export function QuoteAdviceSection({ summary, taxConfig, advice, quoteId }: Prop
                     </ul>
                     {narr.source === "ai-agent" && narr.agentTools.length > 0 && (
                       <details className="group mt-2.5">
-                        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-[10px] text-blue-600/90 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200 [&::-webkit-details-marker]:hidden">
+                        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-[10px] text-red-600/90 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 [&::-webkit-details-marker]:hidden">
                           <Wrench className="size-3" aria-hidden />
                           调用了 {narr.agentTools.length} 个系统工具{narr.agentLatencyMs ? ` · ${(narr.agentLatencyMs / 1000).toFixed(1)}s` : ""}
                           <ChevronDown className="size-3 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden />
                         </summary>
-                        <ul className="mt-1.5 space-y-1 rounded-lg bg-blue-50/40 px-2.5 py-1.5 ring-1 ring-blue-100/70">
+                        <ul className="mt-1.5 space-y-1 rounded-lg bg-red-50/40 px-2.5 py-1.5 ring-1 ring-red-100/70">
                           {narr.agentTools.map((tool, index) => (
                             <li key={index} className="text-[10px] leading-4 text-zinc-600">
                               <span className="font-medium text-zinc-800">{tool.name}</span>

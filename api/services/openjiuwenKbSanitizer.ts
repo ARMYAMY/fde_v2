@@ -200,6 +200,7 @@ export type RenderedSnapshot = {
 const STATUS_LABELS: Record<string, string> = {
   draft: "草稿",
   pending_approval: "待审批",
+  approved: "已批准待发送",
   sent: "已发送",
   accepted: "已成交",
   rejected: "已丢单",

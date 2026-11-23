@@ -50,9 +50,9 @@ export default function AccountCenter() {
             <input type="password" required autoComplete={autoComplete} value={value}
               onChange={event => setValue(event.target.value)} className="mt-1 block w-full rounded border px-3 py-2" />
           </label>)}
-        <p className="text-xs text-slate-600">{PASSWORD_HINT} 修改后请在所有设备上重新登录。</p>
+        <p className="text-xs text-zinc-600">{PASSWORD_HINT} 修改后请在所有设备上重新登录。</p>
         {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
-        <button disabled={change.isPending} className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50">
+        <button disabled={change.isPending} className="rounded bg-zinc-900 px-4 py-2 text-sm text-white disabled:opacity-50">
           {change.isPending ? '正在保存…' : '保存新密码'}
         </button>
       </form>

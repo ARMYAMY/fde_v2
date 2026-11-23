@@ -8,7 +8,7 @@ import * as schema from "@db/schema";
 import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
-import { hashPassword } from "../../api/services/passwords";
+import { hashPasswordSync } from "../../api/services/passwords";
 import { issueAccessToken } from "../../api/services/authToken";
 
 vi.hoisted(() => {
@@ -70,7 +70,7 @@ describe("quote.preview POST 根治（414）", () => {
   });
 
   it("超大报价配置走 POST 请求体并正常预览", async () => {
-    const user = db.insert(schema.users).values({ username: "preview414", role: "admin", status: "approved", passwordHash: hashPassword(password) }).returning().get();
+    const user = db.insert(schema.users).values({ username: "preview414", role: "admin", status: "approved", passwordHash: hashPasswordSync(password) }).returning().get();
     const token = await issueAccessToken(user.id, user.tokenVersion);
     const config = oversizedProjectConfig();
     const serialized = JSON.stringify(config);
@@ -83,7 +83,7 @@ describe("quote.preview POST 根治（414）", () => {
   });
 
   it("中等长度报价同样可预览（中位 12,893B 场景）", async () => {
-    const user = db.insert(schema.users).values({ username: "preview414b", role: "admin", status: "approved", passwordHash: hashPassword(password) }).returning().get();
+    const user = db.insert(schema.users).values({ username: "preview414b", role: "admin", status: "approved", passwordHash: hashPasswordSync(password) }).returning().get();
     const token = await issueAccessToken(user.id, user.tokenVersion);
     const config = oversizedProjectConfig();
     config.phases = config.phases.slice(0, 12);

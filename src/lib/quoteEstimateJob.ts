@@ -26,7 +26,7 @@ export function readEstimateJobRef(key: string, storage: Storage = sessionStorag
 export function writeEstimateJobRef(key: string, job?: EstimateJobRef, storage: Storage = sessionStorage) {
   try { if (job) storage.setItem(key, JSON.stringify(job)); else storage.removeItem(key); } catch { /* Main draft shows storage availability. */ }
 }
-type JobView = { status: string; attempt: number; result: BuilderEstimateResult | null; error: string | null; questions?: string[] };
+type JobView = { status: string; attempt: number; result: BuilderEstimateResult | null; error: string | null; questions?: string[]; fallbackUntil?: number | null };
 export type EstimateJobClient = {
   start: { mutate: (input: { requirement: string; priceBookId: number; requestId: string; provisional?: boolean; clarificationAnswers?: BuilderClarificationAnswer[] }, opts?: { signal?: AbortSignal }) => Promise<JobView> };
   get: { query: (input: { requestId: string }, opts?: { signal?: AbortSignal }) => Promise<JobView> };
@@ -40,9 +40,10 @@ function pause(ms: number, signal: AbortSignal) {
   });
 }
 /** Retrying start is safe: the server binds requestId to an immutable input, not another model run. */
-export async function waitForQuoteEstimate(client: EstimateJobClient, job: EstimateJobRef, signal: AbortSignal, onStatus: (message: string) => void, resume = false): Promise<BuilderEstimateResult> {
+export async function waitForQuoteEstimate(client: EstimateJobClient, job: EstimateJobRef, signal: AbortSignal, onStatus: (message: string) => void, resume = false, chooseFallback?: (requestId: string, until: number, signal: AbortSignal) => Promise<void>): Promise<BuilderEstimateResult> {
   let submitted = false;
   let failures = 0;
+  let offeredUntil: number | null = null;
   while (!signal.aborted) {
     let state: JobView;
     try {
@@ -65,6 +66,15 @@ export async function waitForQuoteEstimate(client: EstimateJobClient, job: Estim
       continue;
     }
     if (state.status === "succeeded" && state.result) return state.result;
+    if (state.status === "awaiting_fallback") {
+      onStatus("智能体响应超时，等待是否切换默认模型。");
+      if (state.fallbackUntil != null && state.fallbackUntil !== offeredUntil) {
+        offeredUntil = state.fallbackUntil;
+        await chooseFallback?.(job.requestId, offeredUntil, signal);
+      }
+      await pause(500, signal);
+      continue;
+    }
     if (state.status !== "queued" && state.status !== "running") {
       const error = new Error(state.error || "估算未完成，需求已保留，可重新估算。");
       Object.assign(error, { terminalJob: true, questions: state.questions ?? [] });

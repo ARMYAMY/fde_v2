@@ -10,6 +10,7 @@ import { getSessionUserFromRequest } from "../context";
 import { buildConfirmationDocx } from "../services/quoteConfirmationDocx";
 import { buildConfirmationPdf } from "../services/quoteConfirmationPdf";
 import { loadQuoteConfirmation, publishedDocument } from "../services/quoteConfirmationService";
+import { assertConfirmationExportable } from "../services/quoteConfirmationGate";
 import { MAIL_ATTACHMENT_META } from "../services/quoteConfirmationMail";
 import { assertQuoteReadable } from "../services/quoteAccess";
 
@@ -37,7 +38,9 @@ quoteConfirmationRoutes.get("/:quoteId/:format", async c => {
 
   try {
     await assertQuoteReadable(user, quoteId);
-    const doc = publishedDocument(await loadQuoteConfirmation(quoteId));
+    const loaded = await loadQuoteConfirmation(quoteId);
+    assertConfirmationExportable(loaded);
+    const doc = publishedDocument(loaded);
     const typedFormat = format as ConfirmationDocumentFormat;
     const buffer = await withQuoteDownload(user.id, async () => typedFormat === "docx" ? buildConfirmationDocx(doc) : await buildConfirmationPdf(doc));
     const filename = safeFilename(doc.customerName, doc.quoteNo, doc.summary.revisionNo, MAIL_ATTACHMENT_META[typedFormat].extension);

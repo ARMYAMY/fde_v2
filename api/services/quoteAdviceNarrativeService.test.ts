@@ -21,6 +21,13 @@ vi.mock("../integrations/openjiuwen", () => ({
   resolveOpenJiuwenConfigFromEnv,
 }));
 
+vi.mock("./openjiuwenRoutes", () => ({
+  resolveContractQuoteInvocation: () => {
+    const config = resolveOpenJiuwenConfigFromEnv();
+    return config ? { config, target: { kind: "agent" } } : null;
+  },
+}));
+
 import { adviceNarrative } from "./quoteAdviceNarrativeService";
 import { env } from "../lib/env";
 
@@ -46,6 +53,17 @@ function setAgentChannel(enabled: boolean, agentReply?: string, agentError?: Err
 }
 
 describe("adviceNarrative 中台 agent 通道（一期试点）", () => {
+  it("waits for a fallback choice after an agent timeout", async () => {
+    const timedOut = Object.assign(new Error("agent deadline"), {
+      name: "OpenJiuwenError", timedOut: true, requestId: "advice-timeout",
+    });
+    const restore = setAgentChannel(true, undefined, timedOut);
+    try {
+      await expect(adviceNarrative({ ...base, revenueCents: base.revenueCents + 901 }))
+        .rejects.toMatchObject({ code: "TIMEOUT", agentRequestId: "advice-timeout" });
+      expect(chatText).not.toHaveBeenCalled();
+    } finally { restore(); }
+  });
   it("开关开启且中台返回句子时标注 ai-agent，并优先于商汤直连", async () => {
     const restore = setAgentChannel(true, "毛利率 71%，红线之上，这个价能报。\n议价空间 31.4 万，让到 24.6 万就要审批。");
     try {

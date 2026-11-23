@@ -33,9 +33,9 @@ export const trpcClient = trpc.createClient({
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
+      // 登录态走 HttpOnly Cookie；不再从 localStorage 读取长期 token。
       headers() {
-        const token = localStorage.getItem("ai_fde_token");
-        return token ? { Authorization: `Bearer ${token}` } : {};
+        return {};
       },
       // Add a custom fetch that handles network errors gracefully
       // and force re-login when the token has expired (401)

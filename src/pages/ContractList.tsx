@@ -26,13 +26,13 @@ const STATUS_TABS: Array<{ key: ContractStatus | "all"; label: string }> = [
 /** 状态胶囊：与报价 v4 规范同族，补 ring 与状态点。 */
 const STATUS_CLASS: Record<string, string> = {
   draft: "bg-zinc-100 text-zinc-600 ring-zinc-200",
-  finalized: "bg-blue-50 text-blue-700 ring-blue-200",
+  finalized: "bg-red-50 text-red-700 ring-red-200",
   signed: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   void: "bg-red-50 text-red-600 ring-red-200",
 };
 const STATUS_DOT: Record<string, string> = {
   draft: "bg-zinc-400",
-  finalized: "bg-blue-500",
+  finalized: "bg-red-500",
   signed: "bg-emerald-500",
   void: "bg-red-500",
 };
