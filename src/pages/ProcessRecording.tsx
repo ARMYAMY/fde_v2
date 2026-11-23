@@ -100,6 +100,9 @@ const initialState: ProcessState = {
   visitAt: '',
 };
 
+/** 生成客户知识包的主 CTA：纯色品牌红，禁用态保持高对比，音频/文字两种模式共用。 */
+const processCtaClass = 'w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#ed1c24] text-white text-sm font-medium transition-colors hover:bg-[#d00018] disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-500 disabled:opacity-100';
+
 type BusyStep = Extract<Step, 'transcribing' | 'processing'>;
 
 function interruptedNotice(step: BusyStep): string {
@@ -426,6 +429,18 @@ export default function ProcessRecording() {
     && !!state.customerName.trim()
     && !!state.customerIndustry.trim()
     && state.visitNumber > 0;
+
+  const processDisabledReason = !hasTeamAi
+    ? 'AI 服务暂不可用，请联系管理员后再生成。'
+    : state.mode === 'audio' && !state.transcript?.text
+      ? '请先上传录音并完成语音转写，再生成客户知识包。'
+      : state.mode === 'text' && !state.textInput.trim()
+        ? '请先粘贴或上传转写文字，再生成客户知识包。'
+        : !state.customerName.trim()
+          ? '请填写客户名称。'
+          : !state.customerIndustry.trim()
+            ? '请选择客户行业。'
+            : '';
 
   // ── Render ──────────────────────────────────────────────
 
@@ -803,14 +818,22 @@ export default function ProcessRecording() {
                         </div>
                       </details>
                     )}
-                    <button
-                      onClick={handleProcess}
-                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-[#ed1c24] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      使用 AI 生成客户知识包
-                    </button>
                   </div>
+                )}
+
+                {/* Process button：音频模式始终可见，未完成转写或信息不全时禁用并说明原因 */}
+                <button
+                  onClick={handleProcess}
+                  disabled={!canProcess || !hasTeamAi}
+                  className={processCtaClass}
+                >
+                  <Sparkles className="w-4 h-4" />
+                  使用 AI 生成客户知识包
+                </button>
+                {(!canProcess || !hasTeamAi) && processDisabledReason && (
+                  <p data-testid="process-cta-reason" className="text-center text-xs text-[#71717a]">
+                    {processDisabledReason}
+                  </p>
                 )}
               </CardContent>
             </Card>
@@ -886,11 +909,16 @@ export default function ProcessRecording() {
                 <button
                   onClick={handleProcess}
                   disabled={!canProcess || !hasTeamAi}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-[#ed1c24] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+                  className={processCtaClass}
                 >
                   <Sparkles className="w-4 h-4" />
                   使用 AI 生成客户知识包
                 </button>
+                {(!canProcess || !hasTeamAi) && processDisabledReason && (
+                  <p data-testid="process-cta-reason" className="text-center text-xs text-[#71717a]">
+                    {processDisabledReason}
+                  </p>
+                )}
               </CardContent>
             </Card>
           )}
