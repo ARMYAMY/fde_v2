@@ -137,6 +137,9 @@ export default function ProjectOverview() {
       utils.project.getOverview.invalidate({ projectId }),
       utils.project.list.invalidate(),
       utils.delivery.listVersions.invalidate({ projectId }),
+      utils.projectPlan.list.invalidate({ projectId }),
+      utils.projectPlan.myTasks.invalidate(),
+      utils.requirement.list.invalidate({ projectId }),
     ]);
   };
   const onSuccess = async (text: string) => {

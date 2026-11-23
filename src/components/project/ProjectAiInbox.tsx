@@ -1071,6 +1071,8 @@ export function ProjectAiInbox({
       }),
       utils.projectMemory.aiInbox.invalidate(),
       utils.project.getOverview.invalidate({ projectId }),
+      utils.projectPlan.list.invalidate({ projectId }),
+      utils.projectPlan.myTasks.invalidate(),
       onChanged(),
     ]);
   };
