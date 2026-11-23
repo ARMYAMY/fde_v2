@@ -58,6 +58,19 @@ FDE_DEV_PASSWORD='<本地账号密码>' node scripts/ui-smoke.mjs --routes=/quot
 - SQLite 库文件必须放在持久卷或发布目录之外，并纳入备份；不要把数据库当普通文件随发布包整体覆盖（见 `docs/项目协作与质量规则.md` R5）。
 - 发布前确认 `DATABASE_PATH`、`APP_SECRET`、`PROJECT_FILE_ROOT` 与功能开关来自目标环境，不用仓库示例值。
 
+### 全新部署与知识索引迁移
+
+知识问答依赖 `knowledge_chunks` / `knowledge_index_meta` / `knowledge_chunks_fts` 三张表。全新库按以下顺序初始化（`migrate-knowledge` 幂等，可重复执行）：
+
+```bash
+pnpm db:push                              # 1. 空库按 drizzle schema 建业务表
+pnpm exec tsx db/seed.ts                  # 2. 可选：导入内置客户种子数据
+pnpm exec tsx db/migrate-knowledge.ts     # 3. 建知识索引表与 trigram FTS（构建后等价于 node dist/migrate-knowledge.js）
+pnpm build && pnpm start
+```
+
+生产发布包内使用 `DATABASE_PATH=/path/to/fde_training.db node dist/migrate-knowledge.js`。旧库若 `knowledge_chunks_fts` 不是 trigram 分词，迁移会在同一事务内安全重建该派生索引，不改 `knowledge_chunks` 原文；迁移失败时旧索引保持可用。全新部署若未执行该步骤，知识问答页会显示“索引未就绪”提示，不会自动调用模型。
+
 ## 环境变量
 
 复制 `.env.example` 为 `.env` 并按需填写；生产环境通过 systemd `EnvironmentFile` 或等价方式注入，密钥不写入仓库与日志。
