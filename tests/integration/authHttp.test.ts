@@ -56,10 +56,10 @@ describe("real HTTP identity and token lifecycle",()=>{
     for (const [method, url] of [["GET", "/api/project-files/1/download"], ["POST", "/api/project-files/upload"]]) {
       expect((await app.request(url, { method, headers: { Authorization: `Bearer ${limited.token}` } })).status).toBe(401);
     }
-    const newPassword = " 一个可以包含空格和汉字的较长测试口令 ";
+    const newPassword = " 一个可以包含空格和汉字的较长测试口令 2026! ";
     const change = (oldPassword: string, next: string) => api(limited.token).auth.changePassword.mutate({ oldPassword, newPassword: next });
     await expect(change("输错了", newPassword)).rejects.toThrow("原密码错误");
-    await expect(change("1234", "password123456789")).rejects.toThrow("太容易猜到");
+    await expect(change("1234", "P@ssw0rd123")).rejects.toThrow("太容易猜到");
     await change("1234", newPassword);
     await expect(api(old).auth.me.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
     await expect(api(limited.token).auth.me.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
