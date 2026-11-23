@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   pendingRequirementContext,
   PROJECT_AI_PROMPT_VERSION,
+  PROJECT_PLAN_ORGANIZATION_RULES,
   PROJECT_REQUIREMENT_ORGANIZATION_RULES,
 } from "./projectAiPrompt";
 
@@ -24,7 +25,7 @@ describe("business-level requirement organization prompt", () => {
     expect(JSON.stringify(rows)).toBe(original);
   });
   it("groups independently verifiable capabilities without dropping rules or imposing a row cap", () => {
-    expect(PROJECT_AI_PROMPT_VERSION).toBe("project-assistant-candidates-v4");
+    expect(PROJECT_AI_PROMPT_VERSION).toBe("project-assistant-candidates-v5");
     for (const rule of [
       "可独立验收",
       "customerStatement",
@@ -73,5 +74,19 @@ describe("business-level requirement organization prompt", () => {
         reviewStatus: "pending_not_formal",
       },
     ]);
+  });
+
+  it("requires every numbered phase and every task phase link", () => {
+    for (const rule of [
+      "每个一级编号阶段",
+      "必须",
+      "plan_phase",
+      "phaseCandidateKey",
+      "不得留空",
+      "不把多个一级阶段合并",
+      "projects.stageId",
+      "必须按本规则输出项目计划",
+    ])
+      expect(PROJECT_PLAN_ORGANIZATION_RULES).toContain(rule);
   });
 });

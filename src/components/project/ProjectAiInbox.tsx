@@ -21,6 +21,10 @@ import {
   X,
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
+import {
+  validatePlanCoverage,
+  type PlanCoverageCandidate,
+} from "@contracts/projectPlanCoverage";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -1030,7 +1034,19 @@ export function ProjectAiInbox({
   const previewReview = trpc.projectMemory.previewAiReviewBatch.useMutation();
   const reject = trpc.projectMemory.rejectAiCandidate.useMutation();
   const queueData = queue.data?.pages[0];
-  const items = queue.data?.pages.flatMap(page => page.items) ?? [];
+  const items = useMemo(
+    () => queue.data?.pages.flatMap(page => page.items) ?? [],
+    [queue.data]
+  );
+  const planCoverage = useMemo(
+    () =>
+      validatePlanCoverage(
+        items.map(
+          item => item.payloadJson as Record<string, unknown>
+        ) as PlanCoverageCandidate[]
+      ),
+    [items]
+  );
   const selectedRun = queueData?.runs.find(
     run =>
       run.id ===
@@ -1071,6 +1087,8 @@ export function ProjectAiInbox({
       }),
       utils.projectMemory.aiInbox.invalidate(),
       utils.project.getOverview.invalidate({ projectId }),
+      utils.projectPlan.list.invalidate({ projectId }),
+      utils.projectPlan.myTasks.invalidate(),
       onChanged(),
     ]);
   };
@@ -1435,6 +1453,25 @@ export function ProjectAiInbox({
             </>
           )}
         </section>
+      )}
+
+      {view === "pending" && !type && planCoverage.warnings.length > 0 && (
+        <div
+          role="status"
+          aria-label="项目计划覆盖检查"
+          className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="space-y-1">
+            <p className="font-medium">本次项目计划建议可能不完整</p>
+            {planCoverage.warnings.map(warning => (
+              <p key={warning}>{warning}</p>
+            ))}
+            <p className="text-xs text-amber-800">
+              请核对原文的一级阶段和子任务层级后再确认写入；系统不会自动补造缺失阶段。
+            </p>
+          </div>
+        </div>
       )}
 
       <div
