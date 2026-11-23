@@ -103,6 +103,9 @@ const initialState: ProcessState = {
 /** 生成客户知识包的主 CTA：纯色品牌红，禁用态保持高对比，音频/文字两种模式共用。 */
 const processCtaClass = 'w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#ed1c24] text-white text-sm font-medium transition-colors hover:bg-[#d00018] disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-500 disabled:opacity-100';
 
+/** 客户信息区的原生 select：与 ui/Input 的 h-9 尺寸体系对齐。 */
+const formSelectClass = 'h-9 w-full rounded-md border border-[#e4e4e7] bg-white px-3 text-sm text-[#18181b] shadow-xs focus:outline-none focus:ring-2 focus:ring-[#ed1c24]';
+
 type BusyStep = Extract<Step, 'transcribing' | 'processing'>;
 
 function interruptedNotice(step: BusyStep): string {
@@ -616,7 +619,7 @@ export default function ProcessRecording() {
                         update({ customerGroupId: gid, customerName: g?.name || '' });
                       }
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
+                    className={formSelectClass}
                   >
                     <option value="__new__">＋ 新建客户…</option>
                     {customerGroups?.map(g => (
@@ -648,7 +651,7 @@ export default function ProcessRecording() {
                   <select
                     value={state.customerIndustry}
                     onChange={e => update({ customerIndustry: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
+                    className={formSelectClass}
                   >
                     <option value="">请选择客户行业</option>
                     <option value="农林牧渔业">农林牧渔业</option>
@@ -683,7 +686,7 @@ export default function ProcessRecording() {
                   <select
                     value={state.visitNumber}
                     onChange={e => update({ visitNumber: parseInt(e.target.value) || 1 })}
-                    className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
+                    className={formSelectClass}
                   >
                     {[1,2,3,4,5,6,7,8,9,10].map(n => (
                       <option key={n} value={n}>第 {n} 次拜访</option>
