@@ -16,6 +16,22 @@ import { spreadsheetMessages } from "@contracts/documentParsing";
 
 const ACCEPTED_FILE_TYPES = ".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
 
+/**
+ * AI主视觉：先给静态深色底（bg-violet-600），再叠加渐变。
+ * Edge/Windows 高对比(forced-colors)或任何丢弃 background-image 的环境下仍保留深色底，
+ * 避免白字落在白色卡片上（issue #74）。
+ */
+const AI_HERO_CLASS =
+  "rounded-2xl border border-violet-200 bg-violet-600 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm";
+
+/**
+ * 提示建议框：使用不透明的静态底色与纯白文字，不用半透明白色叠加 + 近白色文字。
+ * 实测旧写法在渐变右端只有约 4.04:1，Edge 下更显发白；静态底色为 7.1:1，并保留可见边框，
+ * forced-colors 下边框会被系统色接管，提示框仍有轮廓（issue #74）。
+ */
+const AI_HINT_CLASS =
+  "rounded-xl border border-violet-300 bg-violet-700 px-4 py-2 text-sm font-medium text-white";
+
 export function ProjectAiOrganizerHero({
   canUpload,
   enabled,
@@ -29,7 +45,7 @@ export function ProjectAiOrganizerHero({
 }) {
   return (
     <section
-      className={`rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm ${compact ? "p-4" : "p-5"}`}
+      className={`${AI_HERO_CLASS} ${compact ? "p-4" : "p-5"}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -53,7 +69,11 @@ export function ProjectAiOrganizerHero({
             上传资料并让AI整理项目
           </Button>
         ) : (
-          <span className="rounded-xl bg-white/15 px-4 py-2 text-sm text-violet-50">
+          <span
+            className={AI_HINT_CLASS}
+            data-testid="ai-organizer-hint"
+            data-variant={!enabled ? "unavailable" : "no-permission"}
+          >
             {!enabled ? "AI整理功能暂未向当前账号开放" : "你可以查看结果，上传整理需要项目成员权限"}
           </span>
         )}
@@ -206,7 +226,7 @@ export function ProjectAiUploadDialog({
 
         {!runId ? (
           <div className="space-y-4 py-2">
-            <label className="flex cursor-pointer flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/50 px-5 py-9 text-center hover:bg-violet-50">
+            <label className="flex cursor-pointer flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50 px-5 py-9 text-center hover:bg-violet-100">
               <Upload className="h-7 w-7 text-violet-600" />
               <div>
                 <p className="font-semibold text-zinc-900">
