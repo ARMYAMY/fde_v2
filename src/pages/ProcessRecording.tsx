@@ -423,6 +423,13 @@ export default function ProcessRecording() {
     clearSavedState();
   };
 
+  // 解析失败/需要调整时回到输入页重试：保留客户信息与材料，只清空上一次模型结果。
+  const handleRetry = () => {
+    setStreamText('');
+    update({ step: 'upload', error: '', rawResponse: '', parsedJson: null });
+    setCancelNotice('已保留客户信息与材料，可直接重新生成客户知识包。');
+  };
+
   const canProcess = (state.mode === 'audio'
     ? !!state.transcript?.text
     : !!state.textInput.trim())
@@ -1048,7 +1055,7 @@ export default function ProcessRecording() {
               {saving ? '保存中...' : '保存到客户知识库'}
             </button>
             <button
-              onClick={handleReset}
+              onClick={handleRetry}
               className="inline-flex items-center gap-2 px-5 py-3 border border-[#e4e4e7] text-[#71717a] text-sm font-medium rounded-lg hover:bg-[#fafafa] transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
