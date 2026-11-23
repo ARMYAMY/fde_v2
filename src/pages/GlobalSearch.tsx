@@ -29,12 +29,76 @@ type SearchResult = {
   extra: string;
 };
 
+type AskAnswer = {
+  answer: string;
+  sources: {
+    id: number;
+    sourceType: string;
+    sourceId: number;
+    customerName: string | null;
+    title: string;
+    excerpt: string;
+    sourceUpdatedAt: number | null;
+    href: string | null;
+  }[];
+  routeType: 'sql' | 'rag' | 'hybrid';
+  degraded: boolean;
+};
+
+type SearchSnapshot = {
+  mode: 'keyword' | 'ai';
+  query: string;
+  activeType: string;
+  ask: AskAnswer | null;
+};
+
+const EMPTY_SEARCH_SNAPSHOT: SearchSnapshot = { mode: 'keyword', query: '', activeType: 'all', ask: null };
+
+function searchSnapshotKey(userId: number | undefined) {
+  return userId == null ? null : `fde:global-search:v1:${userId}`;
+}
+
+function isAskAnswer(value: unknown): value is AskAnswer {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.answer === 'string'
+    && Array.isArray(candidate.sources)
+    && (candidate.routeType === 'sql' || candidate.routeType === 'rag' || candidate.routeType === 'hybrid')
+    && typeof candidate.degraded === 'boolean';
+}
+
+/** 只恢复展示所需的输入与上一次回答；损坏或缺失的快照退回默认状态。 */
+function loadSearchSnapshot(userId: number | undefined): SearchSnapshot {
+  const key = searchSnapshotKey(userId);
+  if (!key) return EMPTY_SEARCH_SNAPSHOT;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null') as Partial<SearchSnapshot> | null;
+    if (saved
+      && (saved.mode === 'keyword' || saved.mode === 'ai')
+      && typeof saved.query === 'string'
+      && typeof saved.activeType === 'string') {
+      return {
+        mode: saved.mode,
+        query: saved.query,
+        activeType: saved.activeType,
+        ask: isAskAnswer(saved.ask) ? saved.ask : null,
+      };
+    }
+  } catch {
+    // 无法读取快照时仍可正常搜索，不影响后续写入。
+  }
+  return EMPTY_SEARCH_SNAPSHOT;
+}
+
 export default function GlobalSearch() {
-  const [mode, setMode] = useState<'keyword' | 'ai'>('keyword');
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [activeType, setActiveType] = useState('all');
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
+  const [snapshot] = useState(() => loadSearchSnapshot(user?.id));
+  const [mode, setMode] = useState<'keyword' | 'ai'>(snapshot.mode);
+  const [query, setQuery] = useState(snapshot.query);
+  // 首次就是恢复后的关键词，避免返回页面后先出现 300ms 空白。
+  const [debouncedQuery, setDebouncedQuery] = useState(snapshot.query.trim());
+  const [activeType, setActiveType] = useState(snapshot.activeType);
+  const [restoredAsk] = useState<AskAnswer | null>(snapshot.ask);
   const utils = trpc.useUtils();
 
   // Debounce input to avoid firing a request per keystroke
@@ -55,6 +119,21 @@ export default function GlobalSearch() {
   const rebuildMutation = trpc.knowledgeBase.rebuild.useMutation({
     onSuccess: () => utils.knowledgeBase.status.invalidate(),
   });
+
+  // 按账号保存搜索状态与最近一次回答；只写 sessionStorage，绝不在恢复时重发提问。
+  useEffect(() => {
+    if (user?.id == null) return;
+    const key = searchSnapshotKey(user.id);
+    if (!key) return;
+    const payload: SearchSnapshot = { mode, query, activeType, ask: askMutation.data ?? restoredAsk ?? null };
+    try {
+      sessionStorage.setItem(key, JSON.stringify(payload));
+    } catch {
+      // 存储不可用时不影响当前搜索。
+    }
+  }, [user?.id, mode, query, activeType, askMutation.data, restoredAsk]);
+
+  const answer = askMutation.data ?? restoredAsk;
 
   const results: SearchResult[] = useMemo(() => {
     if (!searchQuery.data?.results) return [];
@@ -165,8 +244,8 @@ export default function GlobalSearch() {
           {askMutation.error && (
             <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{askMutation.error.message}</div>
           )}
-          {askMutation.data ? (
-            <KbAnswerCard {...askMutation.data} />
+          {answer ? (
+            <KbAnswerCard {...answer} />
           ) : !askMutation.isPending && (
             <div className="text-center py-12 text-[#a1a1aa]">
               <Sparkles className="w-16 h-16 mx-auto mb-4" />
