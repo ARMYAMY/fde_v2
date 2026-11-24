@@ -122,7 +122,10 @@ test("active requirements can receive more tasks without confirming again", asyn
     await expect(row.getByRole("cell", {name: status, exact: true})).toBeVisible();
     await expect(row).toContainText("fixture-owner");
   }
+  // 先等 logout 落盘再登录：否则登出回包可能晚于新登录，把刚设置的 Cookie 清掉。
+  const logoutDone = page.waitForResponse(response => response.url().includes("auth.logout"));
   await page.getByRole("button", {name: "退出登录", exact: true}).click();
+  await logoutDone;
   await expect(page).toHaveURL(/#\/login$/);
   await login(page, "fixture-member");
   await page.goto("/#/my-tasks");
