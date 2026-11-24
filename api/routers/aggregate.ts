@@ -23,6 +23,9 @@ import {
   requireCustomerWrite,
 } from "../services/customerPolicy";
 
+/** FAQ 风险等级只接受枚举值，避免自由文本落库；历史数据读取不受影响。 */
+const faqRiskSchema = z.enum(["low", "medium", "high"]);
+
 export const aggregateRouter = createRouter({
   // ── All Scenarios (cross-customer) ──
   listAllScenarios: protectedQuery.query(async ({ ctx }) => {
@@ -228,7 +231,7 @@ export const aggregateRouter = createRouter({
         customerId: z.number(),
         question: z.string().min(1),
         answer: z.string().min(1),
-        risk: z.string().optional(),
+        risk: faqRiskSchema.optional(),
         needsInternalConfirmation: z.boolean().optional(),
       })
     )
@@ -251,7 +254,7 @@ export const aggregateRouter = createRouter({
         id: z.number(),
         question: z.string().optional(),
         answer: z.string().optional(),
-        risk: z.string().optional(),
+        risk: faqRiskSchema.optional(),
         needsInternalConfirmation: z.boolean().optional(),
       })
     )

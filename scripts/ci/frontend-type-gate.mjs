@@ -3,7 +3,7 @@ import path from "node:path";
 import ts from "typescript";
 import { compareTypeIssues } from "./frontend-type-policy.ts";
 
-const commit = "45c5d2c4662f810b6189870608a146dbcfae14fe";
+const commit = "86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653";
 const currentRoot = process.cwd(), baselineRoot = "/scratch/type-baseline";
 if (currentRoot !== "/scratch/workspace" || process.platform !== "linux" ||
     fs.readFileSync("/type-baseline-source/approved-commit.txt", "utf8").trim() !== commit)

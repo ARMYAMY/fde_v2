@@ -116,20 +116,57 @@ const initialState: ProcessState = {
   visitAt: '',
 };
 
+/** 生成客户知识包的主 CTA：纯色品牌红，禁用态保持高对比，音频/文字两种模式共用。 */
+const processCtaClass = 'w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#ed1c24] text-white text-sm font-medium transition-colors hover:bg-[#d00018] disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-500 disabled:opacity-100';
+
+/** 客户信息区的原生 select：与 ui/Input 的 h-9 尺寸体系对齐。 */
+const formSelectClass = 'h-9 w-full rounded-md border border-[#e4e4e7] bg-white px-3 text-sm text-[#18181b] shadow-xs focus:outline-none focus:ring-2 focus:ring-[#ed1c24]';
+
+type BusyStep = Extract<Step, 'transcribing' | 'processing'>;
+
+function interruptedNotice(step: BusyStep): string {
+  return step === 'transcribing'
+    ? '上次的语音转写在页面刷新时被中断，不会自动重新发起转写。客户信息已保留，请重新选择音频文件后再转写。'
+    : '上次的 AI 生成在页面刷新时被中断，不会自动重新发起模型请求。客户信息与已取得的文字已保留，可直接重新生成客户知识包。';
+}
+
+interface RestoredDraft {
+  state: ProcessState;
+  interrupted: BusyStep | null;
+}
+
+/** 恢复草稿：忙状态说明前台请求已随刷新丢失，归一到输入页并提示，绝不自动重发模型请求。 */
+function restoreDraft(): RestoredDraft {
+  const saved = loadSavedState();
+  if (!saved) return { state: initialState, interrupted: null };
+
+  const merged = { ...initialState, ...saved } as ProcessState;
+  if (merged.step === 'transcribing' || merged.step === 'processing') {
+    const interrupted = merged.step;
+    const normalized: ProcessState = {
+      ...merged,
+      step: 'upload',
+      file: null,
+      rawResponse: '',
+      parsedJson: null,
+      error: '',
+    };
+    // 把归一化后的草稿写回，避免再次刷新继续恢复成失去请求关联的忙状态。
+    saveState(normalized);
+    return { state: normalized, interrupted };
+  }
+  return { state: merged, interrupted: null };
+}
+
 export default function ProcessRecording() {
   const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();
   // Try to restore saved state on mount
-  const [state, setState] = useState<ProcessState>(() => {
-    const saved = loadSavedState();
-    if (saved) {
-      return { ...initialState, ...saved } as ProcessState;
-    }
-    return initialState;
-  });
+  const [bootState] = useState<RestoredDraft>(restoreDraft);
+  const [state, setState] = useState<ProcessState>(bootState.state);
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
   const [streamText, setStreamText] = useState('');
-  const [cancelNotice, setCancelNotice] = useState('');
+  const [cancelNotice, setCancelNotice] = useState(() => bootState.interrupted ? interruptedNotice(bootState.interrupted) : '');
   const abortRef = useRef<AbortController | null>(null);
   const transcribeAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -297,6 +334,11 @@ export default function ProcessRecording() {
       update({ error: '请输入客户名称。' });
       return;
     }
+    // 行业是保存时的必填项；在创建 AbortController、发出模型请求前拦截，避免生成后才要求补填。
+    if (!state.customerIndustry.trim()) {
+      update({ error: '请选择客户行业。' });
+      return;
+    }
     setStreamText('');
     setCancelNotice('');
     const controller = new AbortController();
@@ -409,9 +451,31 @@ export default function ProcessRecording() {
     clearSavedState();
   };
 
-  const canProcess = state.mode === 'audio'
-    ? !!state.transcript?.text && !!state.customerName.trim() && state.visitNumber > 0
-    : !!state.textInput.trim() && !!state.customerName.trim() && state.visitNumber > 0;
+  // 解析失败/需要调整时回到输入页重试：保留客户信息与材料，只清空上一次模型结果。
+  const handleRetry = () => {
+    setStreamText('');
+    update({ step: 'upload', error: '', rawResponse: '', parsedJson: null });
+    setCancelNotice('已保留客户信息与材料，可直接重新生成客户知识包。');
+  };
+
+  const canProcess = (state.mode === 'audio'
+    ? !!state.transcript?.text
+    : !!state.textInput.trim())
+    && !!state.customerName.trim()
+    && !!state.customerIndustry.trim()
+    && state.visitNumber > 0;
+
+  const processDisabledReason = !hasTeamAi
+    ? 'AI 服务暂不可用，请联系管理员后再生成。'
+    : state.mode === 'audio' && !state.transcript?.text
+      ? '请先上传录音并完成语音转写，再生成客户知识包。'
+      : state.mode === 'text' && !state.textInput.trim()
+        ? '请先粘贴或上传转写文字，再生成客户知识包。'
+        : !state.customerName.trim()
+          ? '请填写客户名称。'
+          : !state.customerIndustry.trim()
+            ? '请选择客户行业。'
+            : '';
 
   // ── Render ──────────────────────────────────────────────
 
@@ -580,7 +644,7 @@ export default function ProcessRecording() {
                         update({ customerGroupId: gid, customerName: g?.name || '' });
                       }
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
+                    className={formSelectClass}
                   >
                     <option value="__new__">＋ 新建客户…</option>
                     {customerGroups?.map(g => (
@@ -612,7 +676,7 @@ export default function ProcessRecording() {
                   <select
                     value={state.customerIndustry}
                     onChange={e => update({ customerIndustry: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
+                    className={formSelectClass}
                   >
                     <option value="">请选择客户行业</option>
                     <option value="农林牧渔业">农林牧渔业</option>
@@ -647,7 +711,7 @@ export default function ProcessRecording() {
                   <select
                     value={state.visitNumber}
                     onChange={e => update({ visitNumber: parseInt(e.target.value) || 1 })}
-                    className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
+                    className={formSelectClass}
                   >
                     {[1,2,3,4,5,6,7,8,9,10].map(n => (
                       <option key={n} value={n}>第 {n} 次拜访</option>
@@ -790,14 +854,22 @@ export default function ProcessRecording() {
                         </div>
                       </details>
                     )}
-                    <button
-                      onClick={handleProcess}
-                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-[#ed1c24] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      使用 AI 生成客户知识包
-                    </button>
                   </div>
+                )}
+
+                {/* Process button：音频模式始终可见，未完成转写或信息不全时禁用并说明原因 */}
+                <button
+                  onClick={handleProcess}
+                  disabled={!canProcess || !hasTeamAi}
+                  className={processCtaClass}
+                >
+                  <Sparkles className="w-4 h-4" />
+                  使用 AI 生成客户知识包
+                </button>
+                {(!canProcess || !hasTeamAi) && processDisabledReason && (
+                  <p data-testid="process-cta-reason" className="text-center text-xs text-[#71717a]">
+                    {processDisabledReason}
+                  </p>
                 )}
               </CardContent>
             </Card>
@@ -873,11 +945,16 @@ export default function ProcessRecording() {
                 <button
                   onClick={handleProcess}
                   disabled={!canProcess || !hasTeamAi}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-[#ed1c24] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+                  className={processCtaClass}
                 >
                   <Sparkles className="w-4 h-4" />
                   使用 AI 生成客户知识包
                 </button>
+                {(!canProcess || !hasTeamAi) && processDisabledReason && (
+                  <p data-testid="process-cta-reason" className="text-center text-xs text-[#71717a]">
+                    {processDisabledReason}
+                  </p>
+                )}
               </CardContent>
             </Card>
           )}
@@ -1008,7 +1085,7 @@ export default function ProcessRecording() {
               {saving ? '保存中...' : '保存到客户知识库'}
             </button>
             <button
-              onClick={handleReset}
+              onClick={handleRetry}
               className="inline-flex items-center gap-2 px-5 py-3 border border-[#e4e4e7] text-[#71717a] text-sm font-medium rounded-lg hover:bg-[#fafafa] transition-colors"
             >
               <RotateCcw className="w-4 h-4" />

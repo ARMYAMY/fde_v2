@@ -9,12 +9,18 @@ import { FaqEditForm } from '@/components/customer/EditForms';
 import CopyButton from '@/components/common/CopyButton';
 import RiskBadge from '@/components/common/RiskBadge';
 import type { FaqItem } from '@/types/customer';
+import { customerPath } from '@/lib/customerPath';
+import { normalizeRiskLevel } from '@/lib/riskLevel';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
 
 export default function FaqCenter() {
   const utils = trpc.useUtils();
   const { user, isAdmin } = useAuth();
+  const apiRisk = (value: unknown): 'low' | 'medium' | 'high' => {
+    const normalized = normalizeRiskLevel(value);
+    return normalized === 'unknown' ? 'low' : normalized;
+  };
   const { data: dbFaqs, isLoading } = trpc.aggregate.listAllFaqItems.useQuery(undefined, {
     retry: false,
   });
@@ -45,12 +51,12 @@ export default function FaqCenter() {
     if (!dbFaqs) return [];
     return dbFaqs.map(f => ({
       id: String(f.id),
-      question: f.question,
-      answer: f.answer,
-      risk: f.risk || 'low',
+      question: String(f.question ?? ''),
+      answer: String(f.answer ?? ''),
+      risk: normalizeRiskLevel(f.risk),
       needs_internal_confirmation: !!f.needsInternalConfirmation,
-      customerId: f.customerSlug || '',
-      customerName: f.customerName || '',
+      customerId: String(f.customerSlug ?? ''),
+      customerName: String(f.customerName ?? ''),
       canWrite: f.canWrite,
     }));
   }, [dbFaqs]);
@@ -66,13 +72,13 @@ export default function FaqCenter() {
         f.question.toLowerCase().includes(searchQuery.toLowerCase()) ||
         f.answer.toLowerCase().includes(searchQuery.toLowerCase()) ||
         f.customerName.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchRisk = riskFilter === 'all' || f.risk === riskFilter;
+      const matchRisk = riskFilter === 'all' || f.risk === normalizeRiskLevel(riskFilter);
       const matchCustomer = customerFilter === 'all' || f.customerName === customerFilter;
       return matchSearch && matchRisk && matchCustomer;
     });
   }, [faqs, searchQuery, riskFilter, customerFilter]);
 
-  const highRiskCount = faqs.filter(f => f.risk === 'high').length;
+  const highRiskCount = faqs.filter(f => normalizeRiskLevel(f.risk) === 'high').length;
 
   const handleAdd = (item: FaqItem) => {
     if (writableCustomers.length === 0) return;
@@ -81,7 +87,7 @@ export default function FaqCenter() {
         customerId: writableCustomers[0].id,
         question: item.question,
         answer: item.answer,
-        risk: item.risk,
+        risk: apiRisk(item.risk),
         needsInternalConfirmation: item.needs_internal_confirmation,
       });
     } else {
@@ -97,7 +103,7 @@ export default function FaqCenter() {
       customerId: selectedCustomerId,
       question: pendingAdd.question,
       answer: pendingAdd.answer,
-      risk: pendingAdd.risk,
+      risk: apiRisk(pendingAdd.risk),
       needsInternalConfirmation: pendingAdd.needs_internal_confirmation,
     });
     setShowCustomerSelect(false);
@@ -111,7 +117,7 @@ export default function FaqCenter() {
       id: Number(target.id),
       question: item.question,
       answer: item.answer,
-      risk: item.risk,
+      risk: apiRisk(item.risk),
       needsInternalConfirmation: item.needs_internal_confirmation,
     });
   };
@@ -215,6 +221,7 @@ export default function FaqCenter() {
       {/* Editable FAQ List */}
       <EditableList<FaqItem>
         items={filtered}
+        resetKey={`${searchQuery}|${riskFilter}|${customerFilter}`}
         addLabel="添加FAQ"
         emptyText="没有找到匹配的FAQ"
         onAdd={handleAdd}
@@ -223,30 +230,35 @@ export default function FaqCenter() {
         createEmpty={() => ({ question: '', answer: '', risk: 'low' })}
         EditForm={FaqEditForm}
         readOnly={writableCustomers.length === 0 ? true : (_item, index) => !filtered[index]?.canWrite}
-        renderItem={(item) => (
-          <div>
-            <div className="flex items-start justify-between gap-2">
-              <h4 className="text-sm font-medium text-[#18181b] flex items-center gap-2">
-                <HelpCircle className="w-4 h-4 text-[#ed1c24] flex-shrink-0" />
-                <span className="line-clamp-2">{item.question}</span>
-              </h4>
-              <div className="flex items-center gap-1.5 flex-shrink-0">
-                {item.needs_internal_confirmation && (
-                  <span className="px-2 py-0.5 bg-red-50 text-red-600 text-[10px] rounded-full font-medium">需内部确认</span>
-                )}
-                <RiskBadge level={item.risk} />
+        renderItem={(item) => {
+          const link = customerPath(item.customerName);
+          return (
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <h4 className="text-sm font-medium text-[#18181b] flex items-center gap-2">
+                  <HelpCircle className="w-4 h-4 text-[#ed1c24] flex-shrink-0" />
+                  <span className="line-clamp-2">{item.question}</span>
+                </h4>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {item.needs_internal_confirmation && (
+                    <span className="px-2 py-0.5 bg-red-50 text-red-600 text-[10px] rounded-full font-medium">需内部确认</span>
+                  )}
+                  <RiskBadge level={item.risk} />
+                </div>
               </div>
+              {link && (
+                <div className="flex items-center gap-2 mt-1.5">
+                  <Link
+                    to={link}
+                    className="text-[10px] text-[#ed1c24] hover:underline"
+                  >
+                    {item.customerName}
+                  </Link>
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-2 mt-1.5">
-              <Link
-                to={`/customers/${item.customerId}`}
-                className="text-[10px] text-[#ed1c24] hover:underline"
-              >
-                {item.customerName}
-              </Link>
-            </div>
-          </div>
-        )}
+          );
+        }}
         renderExpand={(item) => (
           <div className="space-y-2">
             <div className="flex items-start gap-2">

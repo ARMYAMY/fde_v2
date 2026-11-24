@@ -78,7 +78,8 @@ const asArr = <T,>(v: unknown, fallback: T[] = []): T[] => {
 };
 
 export default function CustomerDetail() {
-  const { customerId: customerName } = useParams<{ customerId: string }>();
+  const { customerId: customerNameParam } = useParams<{ customerId: string }>();
+  const routeName = customerNameParam || '';
   const navigate = useNavigate();
   const { user, isAdmin } = useAuth();
   const { deleteCustomer, isDeleting } = useApiCustomers();
@@ -87,10 +88,34 @@ export default function CustomerDetail() {
   const notify = useNotify();
 
   // Fetch all visits for this customer name
-  const { data: allVisits, isLoading: visitsLoading } = trpc.customer.listByName.useQuery(
-    { name: customerName || '' },
-    { enabled: !!customerName, retry: false }
+  const primaryVisitsQuery = trpc.customer.listByName.useQuery(
+    { name: routeName },
+    { enabled: !!routeName, retry: false }
   );
+
+  // 历史链接可能把 slug 当路由参数：名称查不到时用 getBySlug 取回名称再按名称查询。
+  const needsSlugFallback =
+    !!routeName &&
+    primaryVisitsQuery.isSuccess &&
+    (primaryVisitsQuery.data?.length ?? 0) === 0;
+  const slugLookupQuery = trpc.customer.getBySlug.useQuery(
+    { slug: routeName },
+    { enabled: needsSlugFallback, retry: false }
+  );
+  const fallbackName = needsSlugFallback ? slugLookupQuery.data?.name || '' : '';
+  const fallbackVisitsQuery = trpc.customer.listByName.useQuery(
+    { name: fallbackName },
+    { enabled: !!fallbackName && fallbackName !== routeName, retry: false }
+  );
+
+  const allVisits = primaryVisitsQuery.data?.length
+    ? primaryVisitsQuery.data
+    : fallbackVisitsQuery.data;
+  const visitsLoading =
+    primaryVisitsQuery.isLoading ||
+    (needsSlugFallback && slugLookupQuery.isLoading) ||
+    (!!fallbackName && fallbackVisitsQuery.isLoading);
+  const customerName = fallbackName || routeName;
 
   // Sort visits by createdAt desc (newest first)
   const sortedVisits = useMemo(() => {

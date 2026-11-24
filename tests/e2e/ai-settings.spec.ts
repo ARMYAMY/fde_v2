@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 const password = "fixture-browser-password-123";
 async function login(page: Page, username: string) {
   await page.goto("/#/login");
-  await page.getByPlaceholder("输入用户名").fill(username);
+  await page.getByPlaceholder("请输入登录用户名").fill(username);
   await page.getByPlaceholder("输入密码").fill(password);
   await page.locator('form button[type="submit"]').click();
   await expect(page).not.toHaveURL(/#\/login$/);
@@ -74,27 +74,19 @@ test("admin configures the SenseTime fallback in AI 中台 settings, tests and s
   await expect(
     page.getByRole("heading", { name: "AI 中台", exact: true })
   ).toBeVisible();
-  const sense = page.getByRole("region", { name: "商汤 API 兜底链路" });
-  await expect(
-    sense.getByText("商汤 API（SenseAudio）", { exact: true })
-  ).toBeVisible();
+  const sense = page.getByRole("region", { name: "模型接口与兜底链路" });
+  // 现版本为多连接配置：状态文案是「已配置 · N 个连接」，旧版单连接 Key 卡已下线。
+  await expect(sense.getByText("已配置 · 1 个连接", { exact: true })).toBeVisible();
   await sense.getByRole("button", { name: "编辑", exact: true }).click();
-  const input = sense.getByLabel("API Key", { exact: true });
+  const input = sense.getByLabel("API Key", { exact: true }).first();
   await expect(input).toHaveValue("");
   await input.fill("test-only-browser-replacement-key");
-  await sense.getByRole("button", { name: "更多操作", exact: true }).click();
-  await page.getByRole("menuitem", { name: "仅检测当前填写值", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText(
-    "检测完成：当前填写值可用，尚未保存。"
-  );
   await sense.getByRole("button", { name: "检测并保存", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText(
-    "团队配置已保存，新的请求立即使用此配置。"
-  );
-  await page.reload();
   await expect(
-    page.getByText("已配置 · 团队共用 Key", { exact: true })
+    page.getByText("配置已保存：新的调用立即按「首选 → 兜底」顺序生效。", { exact: true })
   ).toBeVisible();
+  await page.reload();
+  await expect(sense.getByText("已配置 · 1 个连接", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     "test-only-browser-replacement-key"
   );

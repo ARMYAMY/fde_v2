@@ -16,6 +16,8 @@ interface EditableListProps<T> {
   addLabel?: string;
   emptyText?: string;
   className?: string;
+  /** 列表因筛选/搜索换序时传入新的值，清空按下标记录的编辑/展开态，避免错位 */
+  resetKey?: string | number;
   /** 只读：隐藏新增/编辑/删除控件（仍可展开查看详情）。传函数时按条目判定。 */
   readOnly?: boolean | ((item: T, index: number) => boolean);
 }
@@ -33,12 +35,20 @@ export default function EditableList<T>({
   addLabel = '添加',
   emptyText = '暂无数据，点击添加',
   className,
+  resetKey,
   readOnly = false,
 }: EditableListProps<T>) {
-  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  // 记录下标时带上当时的筛选标识；resetKey 变化后旧下标自动失效，避免筛选换序错位。
+  const [editing, setEditing] = useState<{ key?: string | number; index: number } | null>(null);
+  const [expanded, setExpanded] = useState<{ key?: string | number; index: number } | null>(null);
   const [isAdding, setIsAdding] = useState(false);
-  const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   const confirmDialog = useConfirm();
+  const editingIndex = editing && editing.key === resetKey ? editing.index : null;
+  const expandedIndex = expanded && expanded.key === resetKey ? expanded.index : null;
+  const setEditingIndex = (index: number | null) =>
+    setEditing(index === null ? null : { key: resetKey, index });
+  const setExpandedIndex = (index: number | null) =>
+    setExpanded(index === null ? null : { key: resetKey, index });
 
   const handleSave = (item: T) => {
     if (isAdding) {

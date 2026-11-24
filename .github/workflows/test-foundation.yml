@@ -37,7 +37,7 @@ jobs:
       - name: Checkout approved frontend type baseline
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 45c5d2c4662f810b6189870608a146dbcfae14fe
+          ref: 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653
           path: .ci-type-baseline
           persist-credentials: false
           clean: false
@@ -57,9 +57,9 @@ jobs:
           git archive HEAD | tar -x -C "$source_dir"
           baseline_dir="${RUNNER_TEMP}/fde-type-baseline-${GITHUB_RUN_ID}"
           mkdir "$baseline_dir"
-          test "$(git -C .ci-type-baseline rev-parse HEAD)" = 45c5d2c4662f810b6189870608a146dbcfae14fe
+          test "$(git -C .ci-type-baseline rev-parse HEAD)" = 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653
           git -C .ci-type-baseline archive HEAD | tar -x -C "$baseline_dir"
-          printf '%s\n' 45c5d2c4662f810b6189870608a146dbcfae14fe > "$baseline_dir/approved-commit.txt"
+          printf '%s\n' 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653 > "$baseline_dir/approved-commit.txt"
           rollback_dir="${RUNNER_TEMP}/fde-https-rollback-${GITHUB_RUN_ID}"
           mkdir "$rollback_dir"
           test "$(git -C .ci-https-rollback rev-parse HEAD)" = 8621c85919bcb648353be4f448ab0f9b2ccb53fc

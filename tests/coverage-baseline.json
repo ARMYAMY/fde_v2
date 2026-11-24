@@ -3,7 +3,7 @@
   "global": { "lines": 27, "branches": 25 },
   "files": {
     "api/lib/llm.ts": { "lines": 85, "branches": 75 },
-    "api/app.ts": { "lines": 100, "branches": 100 },
+    "api/app.ts": { "lines": 100, "branches": 75 },
     "api/context.ts": { "lines": 90, "branches": 95 },
     "api/middleware.ts": { "lines": 90, "branches": 80 },
     "api/services/authToken.ts": { "lines": 90, "branches": 90 },

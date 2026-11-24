@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
 import { getSqliteClient } from "../queries/connection";
+import {
+  ensureKnowledgeSchema,
+  inspectKnowledgeSchema,
+  KNOWLEDGE_SCHEMA_HINT,
+  type KnowledgeSchemaState,
+} from "@db/knowledge-schema";
 import { extractKnowledgeTerms } from "./knowledgePolicy";
 
 type RawRow = Record<string, unknown>;
@@ -31,6 +37,34 @@ export type KnowledgeSource = {
   href: string | null;
   score: number | null;
 };
+
+export type KnowledgeIndexStatus = {
+  ready: boolean;
+  totalChunks: number;
+  sourceChunks: number;
+  pendingSync: number | null;
+  lastRebuildAt: string | null;
+  fts5: boolean;
+  hint: string | null;
+};
+
+export type KnowledgeSearchOptions = {
+  customerIds?: number[];
+  customerGroupIds?: number[];
+  sourceTypes?: string[];
+  limit?: number;
+};
+
+/** 知识索引表缺失/不可初始化时抛出，路由层转成可读降级提示而不是 500。 */
+export class KnowledgeIndexUnavailableError extends Error {
+  readonly hint: string;
+
+  constructor(hint: string = KNOWLEDGE_SCHEMA_HINT) {
+    super(hint);
+    this.name = "KnowledgeIndexUnavailableError";
+    this.hint = hint;
+  }
+}
 
 const SOURCE_TYPE_LABELS: Record<string, string> = {
   customer_profile: "客户资料",
@@ -267,13 +301,39 @@ function buildSourceChunks(): SourceChunk[] {
   return chunks;
 }
 
-function assertSchema() {
-  const row = getSqliteClient()
-    .prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('knowledge_chunks', 'knowledge_chunks_fts')")
-    .get() as { n: number };
-  if (row.n !== 2) {
-    throw new Error("知识索引尚未初始化，请先执行 migrate-knowledge");
+function legacyFtsHint(state: KnowledgeSchemaState): string | null {
+  if (!state.tablesReady) return KNOWLEDGE_SCHEMA_HINT;
+  if (!state.trigram) {
+    return "知识索引的 FTS 分词器不是 trigram，旧版中文检索可能漏词；请运行 node dist/migrate-knowledge.js 安全重建（会保留原始 knowledge_chunks）。";
   }
+  return null;
+}
+
+/**
+ * 运行时与 migrate-knowledge 共用 ensureKnowledgeSchema：
+ * 表缺失时尝试幂等建表；只读库或旧库升级失败时抛出可读错误，
+ * 由 status 返回 ready:false/hint，由 ask 返回降级提示。
+ */
+function ensureKnowledgeSchemaReady(): KnowledgeSchemaState {
+  const sqlite = getSqliteClient();
+  const initial = inspectKnowledgeSchema(sqlite);
+  if (initial.tablesReady && initial.trigram) return initial;
+
+  let state = initial;
+  try {
+    state = ensureKnowledgeSchema(sqlite);
+  } catch (error) {
+    if (!initial.tablesReady) {
+      throw new KnowledgeIndexUnavailableError(
+        `${KNOWLEDGE_SCHEMA_HINT}（自动初始化失败：${error instanceof Error ? error.message : String(error)}）`,
+      );
+    }
+    // 表仍在但旧 FTS 升级失败：保留现有索引继续服务，由 status hint 提示手工迁移。
+    return initial;
+  }
+
+  if (!state.tablesReady) throw new KnowledgeIndexUnavailableError(KNOWLEDGE_SCHEMA_HINT);
+  return state;
 }
 
 function fingerprint(chunks: SourceChunk[]): string {
@@ -339,7 +399,7 @@ function rebuildWithChunks(chunks: SourceChunk[], sourceFingerprint: string) {
 }
 
 export function rebuildKnowledgeIndex() {
-  assertSchema();
+  ensureKnowledgeSchemaReady();
   const chunks = buildSourceChunks();
   const sourceFingerprint = fingerprint(chunks);
   rebuildWithChunks(chunks, sourceFingerprint);
@@ -347,7 +407,7 @@ export function rebuildKnowledgeIndex() {
 }
 
 export function ensureKnowledgeIndex() {
-  assertSchema();
+  ensureKnowledgeSchemaReady();
   const chunks = buildSourceChunks();
   const sourceFingerprint = fingerprint(chunks);
   const current = readMeta("source_fingerprint");
@@ -391,16 +451,27 @@ function toSource(row: RawRow, terms: string[]): KnowledgeSource {
 
 export function searchKnowledge(
   query: string,
-  options?: { customerGroupIds?: number[]; limit?: number },
+  options?: KnowledgeSearchOptions,
 ): KnowledgeSource[] {
   ensureKnowledgeIndex();
   const sqlite = getSqliteClient();
   const terms = extractKnowledgeTerms(query);
   const limit = Math.min(20, Math.max(1, options?.limit ?? 12));
   const groupIds = [...new Set(options?.customerGroupIds ?? [])].filter(Number.isInteger);
+  const customerIds = [...new Set(options?.customerIds ?? [])].filter(Number.isInteger);
+  const sourceTypes = [...new Set(options?.sourceTypes ?? [])].filter(
+    (type): type is string => typeof type === "string" && type.length > 0,
+  );
   const groupSql = groupIds.length
     ? ` AND k.customer_group_id IN (${groupIds.map(() => "?").join(",")})`
     : "";
+  const customerSql = customerIds.length
+    ? ` AND k.customer_id IN (${customerIds.map(() => "?").join(",")})`
+    : "";
+  const sourceTypeSql = sourceTypes.length
+    ? ` AND k.source_type IN (${sourceTypes.map(() => "?").join(",")})`
+    : "";
+  const scopeParams = [...groupIds, ...customerIds, ...sourceTypes];
   const rows: RawRow[] = [];
   const seen = new Set<number>();
 
@@ -412,11 +483,11 @@ export function searchKnowledge(
         SELECT k.*, bm25(knowledge_chunks_fts, 4.0, 1.0) AS score
         FROM knowledge_chunks_fts
         JOIN knowledge_chunks k ON k.id = knowledge_chunks_fts.rowid
-        WHERE knowledge_chunks_fts MATCH ?${groupSql}
+        WHERE knowledge_chunks_fts MATCH ?${groupSql}${customerSql}${sourceTypeSql}
         ORDER BY score
         LIMIT ?
       `)
-      .all(match, ...groupIds, limit) as RawRow[];
+      .all(match, ...scopeParams, limit) as RawRow[];
     for (const row of ftsRows) {
       const id = Number(row.id);
       if (!seen.has(id)) {
@@ -437,11 +508,11 @@ export function searchKnowledge(
       .prepare(`
         SELECT k.*, NULL AS score
         FROM knowledge_chunks k
-        WHERE (${likeSql})${groupSql}
+        WHERE (${likeSql})${groupSql}${customerSql}${sourceTypeSql}
         ORDER BY k.source_updated_at DESC, k.id DESC
         LIMIT ?
       `)
-      .all(...params, ...groupIds, limit * 2) as RawRow[];
+      .all(...params, ...scopeParams, limit * 2) as RawRow[];
     for (const row of likeRows) {
       const id = Number(row.id);
       if (!seen.has(id) && rows.length < limit) {
@@ -454,18 +525,58 @@ export function searchKnowledge(
   return rows.slice(0, limit).map((row) => toSource(row, terms));
 }
 
-export function getKnowledgeIndexStatus() {
-  assertSchema();
+export function getKnowledgeIndexStatus(): KnowledgeIndexStatus {
   const sqlite = getSqliteClient();
-  const chunks = buildSourceChunks();
-  const sourceFingerprint = fingerprint(chunks);
-  const indexedFingerprint = readMeta("source_fingerprint");
+  const initial = inspectKnowledgeSchema(sqlite);
+  if (!initial.tablesReady) {
+    return {
+      ready: false,
+      totalChunks: 0,
+      sourceChunks: 0,
+      pendingSync: null,
+      lastRebuildAt: null,
+      fts5: false,
+      hint: KNOWLEDGE_SCHEMA_HINT,
+    };
+  }
+
+  let state = initial;
+  let hint = legacyFtsHint(initial);
+  if (!initial.trigram) {
+    try {
+      state = ensureKnowledgeSchema(sqlite);
+      hint = legacyFtsHint(state);
+    } catch (error) {
+      hint =
+        `知识索引 FTS 升级失败（${error instanceof Error ? error.message : String(error)}）；` +
+        "现有索引仍可查询，请运行 node dist/migrate-knowledge.js 完成迁移。";
+    }
+  }
+
   const count = sqlite.prepare("SELECT count(*) AS n FROM knowledge_chunks").get() as { n: number };
-  return {
-    totalChunks: count.n,
-    sourceChunks: chunks.length,
-    pendingSync: sourceFingerprint === indexedFingerprint ? 0 : Math.abs(chunks.length - count.n) || 1,
-    lastRebuildAt: readMeta("last_rebuild_at"),
-    fts5: true,
-  };
+
+  try {
+    const chunks = buildSourceChunks();
+    const sourceFingerprint = fingerprint(chunks);
+    const indexedFingerprint = readMeta("source_fingerprint");
+    return {
+      ready: true,
+      totalChunks: count.n,
+      sourceChunks: chunks.length,
+      pendingSync: sourceFingerprint === indexedFingerprint ? 0 : Math.abs(chunks.length - count.n) || 1,
+      lastRebuildAt: readMeta("last_rebuild_at"),
+      fts5: state.hasFtsTable,
+      hint,
+    };
+  } catch (error) {
+    return {
+      ready: true,
+      totalChunks: count.n,
+      sourceChunks: 0,
+      pendingSync: null,
+      lastRebuildAt: readMeta("last_rebuild_at"),
+      fts5: state.hasFtsTable,
+      hint: `业务数据表尚未就绪，暂时无法计算待同步数量：${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
 }

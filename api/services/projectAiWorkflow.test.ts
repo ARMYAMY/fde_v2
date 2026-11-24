@@ -54,6 +54,7 @@ import {
   candidateDedupeKey,
   handleCandidateExtractJob,
   handleSummaryJob,
+  validateProjectReviewDependencies,
   PROJECT_SUMMARY_PROMPT_VERSION,
 } from "./projectMemoryAi";
 import * as llm from "../lib/llm";
@@ -698,6 +699,109 @@ describe("AI project review workflow on isolated SQLite", () => {
     expect(db.select().from(schema.requirementRevisions).all()).toHaveLength(1);
     expect(sqlite.pragma("quick_check", { simple: true })).toBe("ok");
     expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+  });
+
+  it("writes five numbered phases and keeps all eighteen task parents", async () => {
+    const f = fixture();
+    const phaseItems = Array.from({ length: 5 }, (_, index) =>
+      f.add({
+        ...phase,
+        title: `阶段${index + 1}`,
+        candidateKey: `phase-${index + 1}`,
+      })
+    );
+    const taskItems: Array<ReturnType<typeof f.add>> = [];
+    const subtaskCounts = [3, 4, 3, 4, 4];
+    let taskIndex = 0;
+    for (const [phaseIndex, count] of subtaskCounts.entries())
+      for (let item = 0; item < count; item += 1) {
+        taskIndex += 1;
+        taskItems.push(
+          f.add({
+            ...task,
+            title: `子任务${taskIndex}`,
+            candidateKey: `task-${taskIndex}`,
+            phaseCandidateKey: `phase-${phaseIndex + 1}`,
+            requirementCandidateKeys: [],
+            dependsOnKeys: [`phase-${phaseIndex + 1}`],
+          })
+        );
+      }
+    const accepted = await f.ownerApi.projectMemory.commitAiReviewBatch(
+      f.batch([...phaseItems, ...taskItems])
+    );
+    expect(accepted.results).toHaveLength(23);
+    const byCandidate = new Map(
+      accepted.results.map(result => [result.candidateId, result])
+    );
+    const parentByTask = new Map<number, number>();
+    for (const phaseItem of phaseItems) {
+      const result = byCandidate.get(phaseItem.candidateId)!;
+      expect(result.entityType).toBe("project_phase");
+    }
+    let cursor = 0;
+    for (const [phaseIndex, count] of subtaskCounts.entries())
+      for (let item = 0; item < count; item += 1) {
+        const taskItem = taskItems[cursor];
+        cursor += 1;
+        const result = byCandidate.get(taskItem.candidateId)!;
+        const row = db
+          .select()
+          .from(schema.projectPlanItems)
+          .where(eq(schema.projectPlanItems.id, result.entityId))
+          .get()!;
+        expect(row.itemType).toBe("task");
+        expect(row.parentId).toBe(
+          byCandidate.get(phaseItems[phaseIndex].candidateId)!.entityId
+        );
+        parentByTask.set(result.entityId, row.parentId!);
+      }
+    expect(parentByTask.size).toBe(18);
+    const plan = await f.ownerApi.projectPlan.list({ projectId: f.project.id });
+    expect(plan.phases).toHaveLength(5);
+    expect(
+      plan.phases.reduce((total, phase) => total + phase.tasks.length, 0)
+    ).toBe(18);
+  });
+
+  it("rejects action items without a phase or with an unknown phase key", async () => {
+    const f = fixture();
+    const baseTask = {
+      type: "action_item" as const,
+      version: 1 as const,
+      sourceDocumentId: f.source.id,
+      evidenceQuote,
+      evidenceLocator: {
+        kind: "text" as const,
+        start: 0,
+        end: evidenceQuote.length,
+      },
+      title: "缺少阶段的任务",
+      description: null,
+      suggestedOwnerName: null,
+      dueDate: null,
+      priority: "high" as const,
+    };
+    expect(() =>
+      db.transaction(tx =>
+        validateProjectReviewDependencies(tx, f.project.id, [
+          { payload: ProjectAiCandidateSchema.parse(baseTask) },
+        ])
+      )
+    ).toThrow(/阶段/);
+    expect(() =>
+      db.transaction(tx =>
+        validateProjectReviewDependencies(tx, f.project.id, [
+          {
+            payload: ProjectAiCandidateSchema.parse({
+              ...baseTask,
+              phaseCandidateKey: "phase-missing",
+              dependsOnKeys: ["phase-missing"],
+            }),
+          },
+        ])
+      )
+    ).toThrow(/依赖建议/);
   });
 
   it("rejects repeated and stale submissions without additional writes", async () => {

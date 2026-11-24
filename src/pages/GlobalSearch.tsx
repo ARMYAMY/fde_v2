@@ -29,12 +29,76 @@ type SearchResult = {
   extra: string;
 };
 
+type AskAnswer = {
+  answer: string;
+  sources: {
+    id: number;
+    sourceType: string;
+    sourceId: number;
+    customerName: string | null;
+    title: string;
+    excerpt: string;
+    sourceUpdatedAt: number | null;
+    href: string | null;
+  }[];
+  routeType: 'sql' | 'rag' | 'hybrid';
+  degraded: boolean;
+};
+
+type SearchSnapshot = {
+  mode: 'keyword' | 'ai';
+  query: string;
+  activeType: string;
+  ask: AskAnswer | null;
+};
+
+const EMPTY_SEARCH_SNAPSHOT: SearchSnapshot = { mode: 'keyword', query: '', activeType: 'all', ask: null };
+
+function searchSnapshotKey(userId: number | undefined) {
+  return userId == null ? null : `fde:global-search:v1:${userId}`;
+}
+
+function isAskAnswer(value: unknown): value is AskAnswer {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.answer === 'string'
+    && Array.isArray(candidate.sources)
+    && (candidate.routeType === 'sql' || candidate.routeType === 'rag' || candidate.routeType === 'hybrid')
+    && typeof candidate.degraded === 'boolean';
+}
+
+/** 只恢复展示所需的输入与上一次回答；损坏或缺失的快照退回默认状态。 */
+function loadSearchSnapshot(userId: number | undefined): SearchSnapshot {
+  const key = searchSnapshotKey(userId);
+  if (!key) return EMPTY_SEARCH_SNAPSHOT;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null') as Partial<SearchSnapshot> | null;
+    if (saved
+      && (saved.mode === 'keyword' || saved.mode === 'ai')
+      && typeof saved.query === 'string'
+      && typeof saved.activeType === 'string') {
+      return {
+        mode: saved.mode,
+        query: saved.query,
+        activeType: saved.activeType,
+        ask: isAskAnswer(saved.ask) ? saved.ask : null,
+      };
+    }
+  } catch {
+    // 无法读取快照时仍可正常搜索，不影响后续写入。
+  }
+  return EMPTY_SEARCH_SNAPSHOT;
+}
+
 export default function GlobalSearch() {
-  const [mode, setMode] = useState<'keyword' | 'ai'>('keyword');
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [activeType, setActiveType] = useState('all');
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
+  const [snapshot] = useState(() => loadSearchSnapshot(user?.id));
+  const [mode, setMode] = useState<'keyword' | 'ai'>(snapshot.mode);
+  const [query, setQuery] = useState(snapshot.query);
+  // 首次就是恢复后的关键词，避免返回页面后先出现 300ms 空白。
+  const [debouncedQuery, setDebouncedQuery] = useState(snapshot.query.trim());
+  const [activeType, setActiveType] = useState(snapshot.activeType);
+  const [restoredAsk] = useState<AskAnswer | null>(snapshot.ask);
   const utils = trpc.useUtils();
 
   // Debounce input to avoid firing a request per keystroke
@@ -55,6 +119,25 @@ export default function GlobalSearch() {
   const rebuildMutation = trpc.knowledgeBase.rebuild.useMutation({
     onSuccess: () => utils.knowledgeBase.status.invalidate(),
   });
+  const indexReady = indexStatus.data?.ready === true;
+  const indexHint = indexStatus.data?.hint
+    ?? (indexStatus.error ? `知识索引状态检查失败：${indexStatus.error.message}` : null);
+  const showIndexNotice = indexStatus.isError || (indexStatus.data != null && !indexStatus.data.ready);
+
+  // 按账号保存搜索状态与最近一次回答；只写 sessionStorage，绝不在恢复时重发提问。
+  useEffect(() => {
+    if (user?.id == null) return;
+    const key = searchSnapshotKey(user.id);
+    if (!key) return;
+    const payload: SearchSnapshot = { mode, query, activeType, ask: askMutation.data ?? restoredAsk ?? null };
+    try {
+      sessionStorage.setItem(key, JSON.stringify(payload));
+    } catch {
+      // 存储不可用时不影响当前搜索。
+    }
+  }, [user?.id, mode, query, activeType, askMutation.data, restoredAsk]);
+
+  const answer = askMutation.data ?? restoredAsk;
 
   const results: SearchResult[] = useMemo(() => {
     if (!searchQuery.data?.results) return [];
@@ -90,7 +173,7 @@ export default function GlobalSearch() {
   const submitQuestion = (event: FormEvent) => {
     event.preventDefault();
     const question = query.trim();
-    if (mode === 'ai' && question.length >= 2) askMutation.mutate({ query: question });
+    if (mode === 'ai' && indexReady && question.length >= 2) askMutation.mutate({ query: question });
   };
 
   return (
@@ -102,8 +185,14 @@ export default function GlobalSearch() {
         </div>
         {mode === 'ai' && indexStatus.data && (
           <div className="flex items-center gap-2 text-xs text-[#71717a]">
-            <span>知识片段 {indexStatus.data.totalChunks}</span>
-            {indexStatus.data.pendingSync > 0 && <span className="text-amber-700">待同步</span>}
+            {indexStatus.data.ready ? (
+              <>
+                <span>知识片段 {indexStatus.data.totalChunks}</span>
+                {(indexStatus.data.pendingSync ?? 0) > 0 && <span className="text-amber-700">待同步</span>}
+              </>
+            ) : (
+              <span className="text-amber-700">知识索引未就绪</span>
+            )}
             {isAdmin && (
               <Button
                 variant="outline"
@@ -156,17 +245,48 @@ export default function GlobalSearch() {
           )}
         </div>
         {mode === 'ai' && (
-          <Button type="submit" className="h-12 px-5" disabled={query.trim().length < 2 || askMutation.isPending}>提问</Button>
+          <Button type="submit" className="h-12 px-5" disabled={!indexReady || query.trim().length < 2 || askMutation.isPending}>提问</Button>
         )}
       </form>
 
       {mode === 'ai' && (
         <>
+          {showIndexNotice && (
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div>
+                  <p className="font-medium">知识索引未就绪，AI 问答暂不可用</p>
+                  <p className="mt-1 text-xs leading-5">{indexHint ?? '请先运行 node dist/migrate-knowledge.js 初始化知识索引。'}</p>
+                  {!indexReady && <p className="mt-1 text-xs">索引就绪前不会自动调用 AI 模型，也不会返回其他客户的数据。</p>}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {indexStatus.isError && (
+                  <Button variant="outline" size="sm" onClick={() => indexStatus.refetch()} disabled={indexStatus.isFetching}>
+                    <RefreshCw className={`mr-1 h-3.5 w-3.5 ${indexStatus.isFetching ? 'animate-spin' : ''}`} />
+                    重试
+                  </Button>
+                )}
+                {isAdmin && (
+                  <Button variant="outline" size="sm" onClick={() => rebuildMutation.mutate()} disabled={rebuildMutation.isPending}>
+                    <RefreshCw className={`mr-1 h-3.5 w-3.5 ${rebuildMutation.isPending ? 'animate-spin' : ''}`} />
+                    重建索引
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+          {rebuildMutation.data?.hint && (
+            <div className={`rounded-lg p-3 text-sm ${rebuildMutation.data.success ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
+              {rebuildMutation.data.hint}
+            </div>
+          )}
           {askMutation.error && (
             <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{askMutation.error.message}</div>
           )}
-          {askMutation.data ? (
-            <KbAnswerCard {...askMutation.data} />
+          {answer ? (
+            <KbAnswerCard {...answer} />
           ) : !askMutation.isPending && (
             <div className="text-center py-12 text-[#a1a1aa]">
               <Sparkles className="w-16 h-16 mx-auto mb-4" />
