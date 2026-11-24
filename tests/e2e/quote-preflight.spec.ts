@@ -4,7 +4,7 @@ for (const width of [1440, 390]) {
   test(`quote preflight checks load without AI at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/#/login");
-    await page.getByPlaceholder("输入用户名").fill("fixture-owner");
+    await page.getByPlaceholder("请输入登录用户名").fill("fixture-owner");
     await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");
     await page.locator('form button[type="submit"]').click();
     await expect(page).not.toHaveURL(/#\/login/);

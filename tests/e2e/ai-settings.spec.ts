@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 const password = "fixture-browser-password-123";
 async function login(page: Page, username: string) {
   await page.goto("/#/login");
-  await page.getByPlaceholder("输入用户名").fill(username);
+  await page.getByPlaceholder("请输入登录用户名").fill(username);
   await page.getByPlaceholder("输入密码").fill(password);
   await page.locator('form button[type="submit"]').click();
   await expect(page).not.toHaveURL(/#\/login$/);

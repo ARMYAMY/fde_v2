@@ -3,7 +3,7 @@ import { test, expect, type Page } from "@playwright/test";
 const password="fixture-browser-password-123";
 async function login(page:Page,username="fixture-owner") {
   await page.goto("/#/login");
-  await page.getByPlaceholder("输入用户名").fill(username);
+  await page.getByPlaceholder("请输入登录用户名").fill(username);
   await page.getByPlaceholder("输入密码").fill(password);
   await page.locator('form button[type="submit"]').click();
   await expect(page).not.toHaveURL(/#\/login$/);
@@ -25,7 +25,7 @@ test.afterEach(async({page},info)=>{
 
 test("a member changes the initial password and reopens the account center", async ({page}) => {
   await page.goto("/#/login");
-  await page.getByPlaceholder("输入用户名").fill("fixture-first-login");
+  await page.getByPlaceholder("请输入登录用户名").fill("fixture-first-login");
   await page.getByPlaceholder("输入密码").fill("1234");
   await page.getByRole("button", {name:"登录", exact:true}).last().click();
   await expect(page).toHaveURL(/#\/account$/);
@@ -40,7 +40,7 @@ test("a member changes the initial password and reopens the account center", asy
   await page.getByLabel("确认新密码", {exact:true}).fill(next);
   await page.getByRole("button", {name:"保存新密码"}).click();
   await expect(page.getByText("密码已修改，请用新密码重新登录。")).toBeVisible();
-  await page.getByPlaceholder("输入用户名").fill("fixture-first-login");
+  await page.getByPlaceholder("请输入登录用户名").fill("fixture-first-login");
   await page.getByPlaceholder("输入密码").fill(next);
   await page.locator('form button[type="submit"]').click();
   await page.getByTitle("个人中心", {exact:true}).click();
@@ -49,7 +49,7 @@ test("a member changes the initial password and reopens the account center", asy
 
 test("real login rejects a disabled account",async({page})=>{
   await page.goto("/#/login");
-  await page.getByPlaceholder("输入用户名").fill("fixture-disabled");
+  await page.getByPlaceholder("请输入登录用户名").fill("fixture-disabled");
   await page.getByPlaceholder("输入密码").fill(password);
   await page.locator('form button[type="submit"]').click();
   await expect(page.getByText("账号已被禁用，请联系管理员",{exact:true})).toBeVisible();

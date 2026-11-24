@@ -17,7 +17,7 @@ function rows(name: string) {
 
 async function prepare(page: Page, name: string, type = "project") {
   await page.goto("/#/login");
-  await page.getByPlaceholder("输入用户名").fill("fixture-owner");
+  await page.getByPlaceholder("请输入登录用户名").fill("fixture-owner");
   await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");
   await page.locator('form button[type="submit"]').click();
   await page.getByRole("button", { name: "项目", exact: true }).click();
