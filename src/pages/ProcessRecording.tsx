@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { Link } from 'react-router';
 import {
   ArrowLeft,
@@ -82,6 +82,22 @@ function clearSavedState() {
   localStorage.removeItem(STORAGE_KEY);
 }
 
+/** 与后端 visitAt 校验一致的 5 分钟时钟容差；datetime-local 的 max 取本地时间。 */
+const VISIT_AT_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+
+function toDateTimeLocalValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * 拜访时间上限只在读取时计算（现在 + 5 分钟时钟容差）。
+ * 收成模块函数，避免组件作用域内的 Date.now() 被 react-hooks/purity 判成渲染期不纯调用。
+ */
+function visitAtMaxValue(): string {
+  return toDateTimeLocalValue(new Date(Date.now() + VISIT_AT_FUTURE_TOLERANCE_MS));
+}
+
 const initialState: ProcessState = {
   step: 'upload',
   mode: 'audio',
@@ -152,6 +168,7 @@ export default function ProcessRecording() {
   const [streamText, setStreamText] = useState('');
   const [cancelNotice, setCancelNotice] = useState(() => bootState.interrupted ? interruptedNotice(bootState.interrupted) : '');
   const abortRef = useRef<AbortController | null>(null);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
   const utils = trpc.useUtils();
@@ -267,7 +284,7 @@ export default function ProcessRecording() {
     setCancelNotice('');
     update({ step: 'transcribing', error: '' });
     const controller = new AbortController();
-    abortRef.current = controller;
+    transcribeAbortRef.current = controller;
 
     try {
       const result = await transcribeAudio(state.file, {
@@ -280,19 +297,27 @@ export default function ProcessRecording() {
     } catch (err: unknown) {
       if (isCancelledError(err)) {
         update({ step: 'upload', error: '' });
-        setCancelNotice('已取消转写。客户信息已保留，可重新选择音频后再转写。');
+        setCancelNotice('已取消转写：录音文件仍保留，可重新开始。');
       } else {
         const msg = err instanceof Error ? err.message : '转写失败';
         update({ step: 'upload', error: msg });
       }
     } finally {
-      abortRef.current = null;
+      transcribeAbortRef.current = null;
     }
   };
 
   const handleCancelTranscribe = () => {
-    abortRef.current?.abort();
+    transcribeAbortRef.current?.abort();
   };
+
+  // 离开页面时中止仍在等待的转写/生成请求，避免后台连接长时间占用。
+  useEffect(() => {
+    return () => {
+      transcribeAbortRef.current?.abort();
+      abortRef.current?.abort();
+    };
+  }, []);
 
   // ── Step 2: AI Process ──────────────────────────────────
 
@@ -710,6 +735,7 @@ export default function ProcessRecording() {
                   <Input
                     type="datetime-local"
                     value={state.visitAt}
+                    max={visitAtMaxValue()}
                     onChange={e => update({ visitAt: e.target.value })}
                   />
                 </div>
@@ -949,10 +975,11 @@ export default function ProcessRecording() {
                 文件：{state.file.name} ({(state.file.size / 1024 / 1024).toFixed(2)} MB)
               </p>
             )}
+            <p className="text-xs text-[#a1a1aa]">如长时间无响应，可取消后重新发起，已选文件会保留。</p>
             <button
               type="button"
               onClick={handleCancelTranscribe}
-              className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 border border-zinc-300 text-zinc-600 text-sm rounded-lg hover:bg-zinc-50 hover:text-zinc-800 transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 border border-zinc-300 text-zinc-600 text-sm rounded-lg hover:bg-zinc-50 hover:text-zinc-800 transition-colors"
             >
               <X className="w-4 h-4" />
               取消转写

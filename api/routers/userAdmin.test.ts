@@ -18,6 +18,7 @@ vi.mock("../queries/connection", async importOriginal => {
 
 import { appRouter } from "../router";
 import { getDb, getSqliteClient } from "../queries/connection";
+import { verifyPassword } from "../services/passwords";
 
 const db = getDb();
 const sqlite = getSqliteClient();
@@ -148,5 +149,133 @@ describe("userAdmin router", () => {
     const otherAdmin = createUser("admin", "admin-peer");
     await expect(caller.userAdmin.resetPassword({ id: otherAdmin.id, newPassword: validPassword }))
       .rejects.toThrow("不能重置其他管理员的密码");
+  });
+});
+
+describe("userAdmin createMember (Keycloak mapping)", () => {
+  it("maps an existing Keycloak username into an approved member with minimal permissions", async () => {
+    const admin = createUser("admin", "admin-add");
+    const caller = callerFor(admin);
+
+    const created = await caller.userAdmin.createMember({
+      username: "fde-integration",
+      displayName: "FDE Integration",
+      realName: "外部对接账号",
+      role: "user",
+    });
+
+    expect(created).toMatchObject({
+      username: "fde-integration",
+      displayName: "FDE Integration",
+      role: "user",
+      status: "approved",
+      source: "keycloak",
+      hasLocalPassword: false,
+    });
+
+    const row = db.select().from(schema.users).where(eq(schema.users.id, created.id)).get();
+    expect(row?.source).toBe("keycloak");
+    expect(row?.realName).toBe("外部对接账号");
+    expect(row?.mustChangePassword).toBe(true);
+
+    // 默认零业务授权
+    const grants = await caller.userAdmin.grants();
+    expect(grants.filter(grant => grant.userId === created.id)).toHaveLength(0);
+
+    // 管理员添加动作本身写入审计
+    const audit = db.select().from(schema.auditLogs).where(eq(schema.auditLogs.entityId, created.id)).get();
+    expect(audit?.action).toBe("account.created");
+  });
+
+  it("assigns role, business permissions and an initial password when provided", async () => {
+    const admin = createUser("admin", "admin-add-full");
+    const caller = callerFor(admin);
+    const initialPassword = "Member-Release-2026!";
+
+    const created = await caller.userAdmin.createMember({
+      username: "keycloak-approver",
+      role: "user",
+      permissions: ["quote:approve", "contract:finalize"],
+      initialPassword,
+    });
+
+    expect(created.hasLocalPassword).toBe(true);
+    expect(created.grantedPermissions).toEqual(["quote:approve", "contract:finalize"]);
+
+    const row = db.select().from(schema.users).where(eq(schema.users.id, created.id)).get();
+    expect(row?.role).toBe("user");
+    expect(row?.mustChangePassword).toBe(true);
+    const passwordCheck = await verifyPassword(initialPassword, row!.passwordHash);
+    expect(passwordCheck.ok).toBe(true);
+
+    const grants = await caller.userAdmin.grants();
+    const keys = grants.filter(grant => grant.userId === created.id).map(grant => grant.permission).sort();
+    expect(keys).toEqual(["contract:finalize", "quote:approve"]);
+  });
+
+  it("creates an admin only with an initial password and rejects extra grants", async () => {
+    const admin = createUser("admin", "admin-add-admin");
+    const caller = callerFor(admin);
+
+    const created = await caller.userAdmin.createMember({
+      username: "keycloak-second-admin",
+      role: "admin",
+      initialPassword: "Admin-Release-2026!",
+    });
+    expect(created.role).toBe("admin");
+    expect(created.source).toBe("keycloak");
+
+    await expect(caller.userAdmin.createMember({
+      username: "keycloak-admin-without-password",
+      role: "admin",
+    })).rejects.toThrow("添加管理员必须设置初始登录密码");
+
+    await expect(caller.userAdmin.createMember({
+      username: "keycloak-admin-with-grant",
+      role: "admin",
+      initialPassword: "Admin-Release-2026!",
+      permissions: ["quote:approve"],
+    })).rejects.toThrow("管理员默认拥有全部业务权限");
+  });
+
+  it("rejects non-admin callers", async () => {
+    const member = createUser("user", "member-not-admin");
+    const caller = callerFor(member);
+
+    await expect(caller.userAdmin.createMember({ username: "mapped-by-member", role: "user" }))
+      .rejects.toThrow("需要管理员权限");
+  });
+
+  it("rejects duplicate usernames and invalid role/permission values", async () => {
+    const admin = createUser("admin", "admin-add-conflict");
+    const caller = callerFor(admin);
+    createUser("user", "already-exists");
+
+    await expect(caller.userAdmin.createMember({ username: "already-exists", role: "user" }))
+      .rejects.toThrow("已存在");
+
+    await expect(caller.userAdmin.createMember({
+      username: "bad-role",
+      role: "owner" as "user",
+    })).rejects.toThrow();
+
+    await expect(caller.userAdmin.createMember({
+      username: "bad-permission",
+      role: "user",
+      permissions: ["quote:delete" as "quote:approve"],
+    })).rejects.toThrow();
+
+    await expect(caller.userAdmin.createMember({ username: "fde integration", role: "user" }))
+      .rejects.toThrow("不能包含空白字符");
+  });
+
+  it("keeps mapping-only accounts unable to log in with a local password", async () => {
+    const admin = createUser("admin", "admin-mapping-only");
+    const caller = callerFor(admin);
+
+    const created = await caller.userAdmin.createMember({ username: "mapping-only", role: "user" });
+    const row = db.select().from(schema.users).where(eq(schema.users.id, created.id)).get();
+    const passwordCheck = await verifyPassword("AnyPassword-2026!", row!.passwordHash);
+    expect(passwordCheck.ok).toBe(false);
   });
 });

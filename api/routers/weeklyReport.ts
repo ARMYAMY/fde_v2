@@ -1,5 +1,12 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { createRouter, protectedQuery } from "../middleware";
+import {
+  isFutureWeekStart,
+  isMondayWeekStart,
+  parseWeekStart,
+  weekStartEpochMs,
+} from "@contracts/week";
 import { getDb } from "../queries/connection";
 import {
   weeklyReports,
@@ -63,6 +70,34 @@ export interface AggregatedWeekData {
   selectionMode: 'scoped' | 'all';
 }
 
+// ── Week validation ──────────────────────────────────────
+
+/**
+ * 周报周期统一为北京时间周一 00:00 起算。
+ * 未来周（周期起始日晚于当前周起始日）没有任何实际进展数据，禁止生成；
+ * 当前周与历史周保持原有可用行为。
+ */
+function assertWeekStartGeneratable(weekStart: string, now = new Date()): void {
+  if (!parseWeekStart(weekStart)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "周起始日期格式无效，应为 YYYY-MM-DD",
+    });
+  }
+  if (!isMondayWeekStart(weekStart)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "周报周期必须以周一为起点",
+    });
+  }
+  if (isFutureWeekStart(weekStart, now)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "该周期尚未开始，暂不可生成",
+    });
+  }
+}
+
 // ── Router ───────────────────────────────────────────────
 
 export const weeklyReportRouter = createRouter({
@@ -73,6 +108,7 @@ export const weeklyReportRouter = createRouter({
       includeAll: z.boolean().optional(), // fallback: use all customers when scoped set is empty
     }))
     .query(async ({ input }) => {
+      assertWeekStartGeneratable(input.weekStart);
       return await aggregateWeekData(input.weekStart, input.includeAll ?? false);
     }),
 
@@ -87,6 +123,9 @@ export const weeklyReportRouter = createRouter({
       createdBy: z.number().int().optional(),
     }))
     .mutation(async ({ input }) => {
+      // 先校验周期，避免未来周在删除旧周报之后才被拒绝。
+      assertWeekStartGeneratable(input.weekStart);
+
       const db = getDb();
 
       // Delete existing report for this week (regeneration)
@@ -187,12 +226,15 @@ export const weeklyReportRouter = createRouter({
 async function aggregateWeekData(weekStart: string, includeAll = false): Promise<AggregatedWeekData> {
   const db = getDb();
 
-  // Week boundaries (unix seconds)
-  const weekStartDate = new Date(weekStart + 'T00:00:00');
-  const weekEndDate = new Date(weekStartDate);
-  weekEndDate.setDate(weekEndDate.getDate() + 7);
-  const weekStartTs = Math.floor(weekStartDate.getTime() / 1000);
-  const weekEndTs = Math.floor(weekEndDate.getTime() / 1000);
+  // Week boundaries (unix seconds). The week starts at Monday 00:00 Beijing
+  // time (UTC+8), independent of the server process timezone.
+  const weekStartMs = weekStartEpochMs(weekStart);
+  if (weekStartMs === null) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "周起始日期格式无效，应为 YYYY-MM-DD" });
+  }
+  const weekEndMs = weekStartMs + 7 * 24 * 60 * 60 * 1000;
+  const weekStartTs = Math.floor(weekStartMs / 1000);
+  const weekEndTs = Math.floor(weekEndMs / 1000);
 
   // 1. Get all stages for mapping
   const allStages = await db.select().from(stages);

@@ -73,6 +73,27 @@ export function isCancelledError(err: unknown): boolean {
 }
 
 /**
+ * 转写失败的可读错误。
+ * - status：HTTP 状态（网络中断/超时可能没有）
+ * - retryable：原样重试有机会成功（网关 502/503/504、上游繁忙、超时等）
+ */
+export class TranscriptionError extends Error {
+  readonly status?: number;
+  readonly retryable: boolean;
+
+  constructor(message: string, options: { status?: number; retryable?: boolean } = {}) {
+    super(message);
+    this.name = 'TranscriptionError';
+    this.status = options.status;
+    this.retryable = options.retryable ?? false;
+  }
+}
+
+export function isTranscriptionError(err: unknown): err is TranscriptionError {
+  return err instanceof TranscriptionError;
+}
+
+/**
  * fetch with absolute timeout (for non-streaming requests like ASR)
  */
 async function fetchWithTimeout(
@@ -96,6 +117,46 @@ async function fetchWithTimeout(
       throw new CancelledError();
     }
     if (err instanceof DOMException && err.name === 'AbortError') {
+      throw timeoutError();
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+/**
+ * Non-streaming request whose timeout covers the whole exchange, including
+ * reading the response body. A proxy can send 200 headers and then stall; the
+ * old header-only timer would leave that request pending forever.
+ */
+async function fetchTextWithinTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal,
+): Promise<{ response: Response; text: string }> {
+  if (externalSignal?.aborted) throw new CancelledError();
+  const controller = new AbortController();
+  let timedOut = false,
+    externalCancelled = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const onExternalAbort = () => {
+    externalCancelled = true;
+    controller.abort();
+  };
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const text = await response.text();
+    return { response, text };
+  } catch (err) {
+    if (externalCancelled) throw new CancelledError();
+    if (timedOut || (err instanceof DOMException && err.name === 'AbortError')) {
       throw timeoutError();
     }
     throw err;
@@ -270,8 +331,58 @@ export async function chatCompletionStream(
 // ── ASR: Speech-to-Text ──────────────────────────────────
 
 /**
- * Upload audio file and get transcription
- * Endpoint: POST /v1/audio/transcriptions
+ * 把网关/上游错误统一成用户能理解、可判断是否重试的文案。
+ * 重要：代理返回的 nginx/Apache HTML 错误页不能原样塞给用户。
+ */
+function audioRequestFailure(
+  status: number,
+  text: string,
+  contentType: string,
+): TranscriptionError {
+  const retryable =
+    status === 408 || status === 425 || status === 429 ||
+    status === 502 || status === 503 || status === 504;
+  const fallback = (): string => {
+    if (status === 413) return '录音文件超过 10MB 限制，请压缩或裁剪后重新上传。';
+    if (status === 415) return '不支持的录音格式或文件内容异常，请重新导出后上传。';
+    if (status === 401 || status === 403) return '登录状态已失效或无转写权限，请重新登录后重试。';
+    if (status === 429) return '转写服务繁忙，请稍后重试。';
+    if (status === 504) return '转写网关超时，请稍后重试；若反复出现请联系管理员。';
+    if (status === 502 || status === 503) return '转写服务暂时不可用，请稍后重试；若反复出现请联系管理员。';
+    if (status >= 500) return '转写服务暂时不可用，请稍后重试。';
+    return `转写请求失败（${status}），请稍后重试。`;
+  };
+
+  const looksLikeHtml =
+    /text\/html/i.test(contentType) ||
+    /(?:<!doctype|<html|<title|service temporarily unavailable)/i.test(text.slice(0, 512));
+  if (!looksLikeHtml) {
+    try {
+      const data = JSON.parse(text) as {
+        error?: { message?: unknown };
+        message?: unknown;
+      };
+      const message =
+        typeof data?.error?.message === 'string'
+          ? data.error.message
+          : typeof data?.message === 'string'
+            ? data.message
+            : '';
+      if (message.trim() && message.length <= 300 && !/<[a-z][\s>]/i.test(message)) {
+        const retryHint =
+          retryable && !/(重试|稍后)/.test(message) ? `${message}，请稍后重试` : message;
+        return new TranscriptionError(retryHint, { status, retryable });
+      }
+    } catch {
+      /* 不是 JSON，继续走状态码文案 */
+    }
+  }
+  return new TranscriptionError(fallback(), { status, retryable });
+}
+
+/**
+ * Upload an audio file through the server-side relay and get its transcription.
+ * Endpoint: POST /api/ai/transcribe
  */
 export async function transcribeAudio(
   audioFile: File,
@@ -279,13 +390,17 @@ export async function transcribeAudio(
     model?: AsrModel;
     language?: string;
     responseFormat?: 'json' | 'text' | 'verbose_json';
+    /** 用户取消/页面卸载时中止上传和等待 */
     signal?: AbortSignal;
+    /** 覆盖整个请求（上传 + 等待上游 + 读取响应）的总超时 */
+    timeoutMs?: number;
   } = {}
 ): Promise<TranscriptionResult> {
   const {
     language = 'zh',
     responseFormat = 'verbose_json',
     signal,
+    timeoutMs = REQUEST_TIMEOUT_MS,
   } = options;
 
   const formData = new FormData();
@@ -295,27 +410,57 @@ export async function transcribeAudio(
     formData.append('language', language);
   }
 
-  const response = await fetchWithTimeout(`${API_BASE}/transcribe`, {
-    method: 'POST',
-    headers: {
-      ...sessionHeaders(),
-    },
-    body: formData,
-  }, REQUEST_TIMEOUT_MS, signal);
+  try {
+    const { response, text } = await fetchTextWithinTimeout(
+      `${API_BASE}/transcribe`,
+      {
+        method: 'POST',
+        headers: {
+          ...sessionHeaders(),
+        },
+        body: formData,
+      },
+      timeoutMs,
+      signal,
+    );
 
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => 'Unknown error');
-    let errorMsg = `ASR请求失败 (${response.status})`;
-    try {
-      const errJson = JSON.parse(errorText);
-      errorMsg = errJson.error?.message || errJson.message || errorMsg;
-    } catch {
-      errorMsg = errorText || errorMsg;
+    if (!response.ok) {
+      throw audioRequestFailure(
+        response.status,
+        text,
+        response.headers.get('content-type') || '',
+      );
     }
-    throw new Error(errorMsg);
-  }
 
-  return await response.json() as TranscriptionResult;
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new TranscriptionError('转写响应格式无效，请重试。', {
+        status: response.status,
+        retryable: true,
+      });
+    }
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      typeof (data as { text?: unknown }).text !== 'string'
+    ) {
+      throw new TranscriptionError('转写响应缺少文字内容，请重试。', {
+        status: response.status,
+        retryable: true,
+      });
+    }
+    return data as TranscriptionResult;
+  } catch (err) {
+    if (isCancelledError(err) || isTranscriptionError(err)) throw err;
+    if (err instanceof Error && err.message.startsWith('请求超时')) {
+      throw new TranscriptionError(err.message, { retryable: true });
+    }
+    throw new TranscriptionError('转写请求未能完成（网络中断），请检查网络后重试。', {
+      retryable: true,
+    });
+  }
 }
 
 // ── Chat: Text Processing ─────────────────────────────────

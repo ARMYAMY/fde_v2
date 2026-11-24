@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { Link } from 'react-router';
 import { AlertTriangle, Search } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
+import { useAuth } from '@/hooks/useAuth';
 import { Input } from '@/components/ui/input';
 import EditableList from '@/components/common/EditableList';
 import { TalkEditForm } from '@/components/customer/EditForms';
@@ -21,10 +22,15 @@ const TYPE_LABELS: Record<string, string> = {
 
 export default function TalkTracks() {
   const utils = trpc.useUtils();
+  const { user, isAdmin } = useAuth();
   const { data: dbTracks, isLoading } = trpc.aggregate.listAllTalkTracks.useQuery(undefined, {
     retry: false,
   });
   const { data: customers } = trpc.customer.list.useQuery(undefined, { retry: false });
+  const writableCustomers = useMemo(
+    () => (customers ?? []).filter(c => isAdmin || c.userId === user?.id),
+    [customers, isAdmin, user?.id]
+  );
 
   const createMut = trpc.aggregate.createTalkTrack.useMutation({
     onSuccess: () => utils.aggregate.listAllTalkTracks.invalidate(),
@@ -53,6 +59,7 @@ export default function TalkTracks() {
       risk: t.risk || '',
       customerId: t.customerSlug || '',
       customerName: t.customerName || '',
+      canWrite: t.canWrite,
     }));
   }, [dbTracks]);
 
@@ -73,10 +80,10 @@ export default function TalkTracks() {
   }, [tracks, searchQuery, customerFilter]);
 
   const handleAdd = (item: TalkTrack) => {
-    if (!customers || customers.length === 0) return;
-    if (customers.length === 1) {
+    if (writableCustomers.length === 0) return;
+    if (writableCustomers.length === 1) {
       createMut.mutate({
-        customerId: customers[0].id,
+        customerId: writableCustomers[0].id,
         scene: item.scene,
         script: item.script,
         type: item.type,
@@ -85,7 +92,7 @@ export default function TalkTracks() {
       });
     } else {
       setPendingAdd(item);
-      setSelectedCustomerId(customers[0].id);
+      setSelectedCustomerId(writableCustomers[0].id);
       setShowCustomerSelect(true);
     }
   };
@@ -185,7 +192,7 @@ export default function TalkTracks() {
               onChange={e => setSelectedCustomerId(Number(e.target.value))}
               className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] mb-4 focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
             >
-              {customers?.map(c => (
+              {writableCustomers.map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
@@ -217,6 +224,7 @@ export default function TalkTracks() {
         onDelete={handleDelete}
         createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })}
         EditForm={TalkEditForm}
+        readOnly={writableCustomers.length === 0 ? true : (_item, index) => !filtered[index]?.canWrite}
         renderItem={(item) => {
           const link = customerPath(item.customerName);
           return (

@@ -12,6 +12,10 @@ import {
   openQuestions,
 } from "@db/schema";
 import { eq } from "drizzle-orm";
+import {
+  requireCustomerChildWrite,
+  requireCustomerWrite,
+} from "../services/customerPolicy";
 
 // ── POC Scenarios Router ────────────────────────────────
 
@@ -48,8 +52,9 @@ export const pocScenarioRouter = createRouter({
         likelyQuestions: z.array(z.string()).optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       const result = await db.insert(pocScenarios).values({
         customerId: input.customerId,
         name: input.name,
@@ -74,7 +79,7 @@ export const pocScenarioRouter = createRouter({
         likelyQuestions: z.array(z.string()).optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -84,14 +89,16 @@ export const pocScenarioRouter = createRouter({
       if (updates.steps !== undefined) updateData.steps = updates.steps;
       if (updates.keyPoints !== undefined) updateData.keyPoints = updates.keyPoints;
       if (updates.likelyQuestions !== undefined) updateData.likelyQuestions = updates.likelyQuestions;
+      await requireCustomerChildWrite(ctx.user, pocScenarios, id);
       await db.update(pocScenarios).set(updateData).where(eq(pocScenarios.id, id));
       return { success: true };
     }),
 
   delete: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, pocScenarios, input.id);
       await db.delete(pocScenarios).where(eq(pocScenarios.id, input.id));
       return { success: true };
     }),
@@ -128,8 +135,9 @@ export const painPointRouter = createRouter({
         evidenceConclusion: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(painPoints).values({
         customerId: input.customerId,
         pain: input.pain,
@@ -152,7 +160,7 @@ export const painPointRouter = createRouter({
         evidenceConclusion: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -161,14 +169,16 @@ export const painPointRouter = createRouter({
       if (updates.urgency !== undefined) updateData.urgency = updates.urgency;
       if (updates.evidenceQuote !== undefined) updateData.evidenceQuote = updates.evidenceQuote;
       if (updates.evidenceConclusion !== undefined) updateData.evidenceConclusion = updates.evidenceConclusion;
+      await requireCustomerChildWrite(ctx.user, painPoints, id);
       await db.update(painPoints).set(updateData).where(eq(painPoints.id, id));
       return { success: true };
     }),
 
   delete: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, painPoints, input.id);
       await db.delete(painPoints).where(eq(painPoints.id, input.id));
       return { success: true };
     }),
@@ -206,8 +216,9 @@ export const aiOpportunityRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(aiOpportunities).values({
         customerId: input.customerId,
         scenario: input.scenario,
@@ -232,7 +243,7 @@ export const aiOpportunityRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -242,14 +253,16 @@ export const aiOpportunityRouter = createRouter({
       if (updates.value !== undefined) updateData.value = updates.value;
       if (updates.difficulty !== undefined) updateData.difficulty = updates.difficulty;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
+      await requireCustomerChildWrite(ctx.user, aiOpportunities, id);
       await db.update(aiOpportunities).set(updateData).where(eq(aiOpportunities.id, id));
       return { success: true };
     }),
 
   delete: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, aiOpportunities, input.id);
       await db.delete(aiOpportunities).where(eq(aiOpportunities.id, input.id));
       return { success: true };
     }),
@@ -286,8 +299,9 @@ export const talkTrackRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(talkTracks).values({
         customerId: input.customerId,
         scene: input.scene || null,
@@ -310,7 +324,7 @@ export const talkTrackRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -319,14 +333,16 @@ export const talkTrackRouter = createRouter({
       if (updates.type !== undefined) updateData.type = updates.type;
       if (updates.intent !== undefined) updateData.intent = updates.intent;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
+      await requireCustomerChildWrite(ctx.user, talkTracks, id);
       await db.update(talkTracks).set(updateData).where(eq(talkTracks.id, id));
       return { success: true };
     }),
 
   delete: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, talkTracks, input.id);
       await db.delete(talkTracks).where(eq(talkTracks.id, input.id));
       return { success: true };
     }),
@@ -362,8 +378,9 @@ export const faqItemRouter = createRouter({
         needsInternalConfirmation: z.boolean().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(faqItems).values({
         customerId: input.customerId,
         question: input.question,
@@ -384,7 +401,7 @@ export const faqItemRouter = createRouter({
         needsInternalConfirmation: z.boolean().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -393,14 +410,16 @@ export const faqItemRouter = createRouter({
       if (updates.risk !== undefined) updateData.risk = updates.risk;
       if (updates.needsInternalConfirmation !== undefined)
         updateData.needsInternalConfirmation = updates.needsInternalConfirmation ? 1 : 0;
+      await requireCustomerChildWrite(ctx.user, faqItems, id);
       await db.update(faqItems).set(updateData).where(eq(faqItems.id, id));
       return { success: true };
     }),
 
   delete: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, faqItems, input.id);
       await db.delete(faqItems).where(eq(faqItems.id, input.id));
       return { success: true };
     }),
@@ -436,8 +455,9 @@ export const riskItemRouter = createRouter({
         mitigation: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(riskItems).values({
         customerId: input.customerId,
         risk: input.risk,
@@ -458,7 +478,7 @@ export const riskItemRouter = createRouter({
         mitigation: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -466,14 +486,16 @@ export const riskItemRouter = createRouter({
       if (updates.level !== undefined) updateData.level = updates.level;
       if (updates.category !== undefined) updateData.category = updates.category;
       if (updates.mitigation !== undefined) updateData.mitigation = updates.mitigation;
+      await requireCustomerChildWrite(ctx.user, riskItems, id);
       await db.update(riskItems).set(updateData).where(eq(riskItems.id, id));
       return { success: true };
     }),
 
   delete: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, riskItems, input.id);
       await db.delete(riskItems).where(eq(riskItems.id, input.id));
       return { success: true };
     }),
@@ -511,8 +533,9 @@ export const stakeholderRouter = createRouter({
         evidenceQuote: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(stakeholders).values({
         customerId: input.customerId,
         role: input.role,
@@ -537,7 +560,7 @@ export const stakeholderRouter = createRouter({
         evidenceQuote: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -547,14 +570,16 @@ export const stakeholderRouter = createRouter({
       if (updates.attitude !== undefined) updateData.attitude = updates.attitude;
       if (updates.concerns !== undefined) updateData.concerns = updates.concerns;
       if (updates.evidenceQuote !== undefined) updateData.evidenceQuote = updates.evidenceQuote;
+      await requireCustomerChildWrite(ctx.user, stakeholders, id);
       await db.update(stakeholders).set(updateData).where(eq(stakeholders.id, id));
       return { success: true };
     }),
 
   delete: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, stakeholders, input.id);
       await db.delete(stakeholders).where(eq(stakeholders.id, input.id));
       return { success: true };
     }),
@@ -587,8 +612,9 @@ export const openQuestionRouter = createRouter({
         question: z.string().min(1),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(openQuestions).values({
         customerId: input.customerId,
         question: input.question,
@@ -603,19 +629,21 @@ export const openQuestionRouter = createRouter({
         question: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
       if (updates.question !== undefined) updateData.question = updates.question;
+      await requireCustomerChildWrite(ctx.user, openQuestions, id);
       await db.update(openQuestions).set(updateData).where(eq(openQuestions.id, id));
       return { success: true };
     }),
 
   delete: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, openQuestions, input.id);
       await db.delete(openQuestions).where(eq(openQuestions.id, input.id));
       return { success: true };
     }),

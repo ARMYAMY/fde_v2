@@ -18,13 +18,17 @@ import {
   openQuestions,
 } from "@db/schema";
 import { eq, sql } from "drizzle-orm";
+import {
+  requireCustomerChildWrite,
+  requireCustomerWrite,
+} from "../services/customerPolicy";
 
 /** FAQ 风险等级只接受枚举值，避免自由文本落库；历史数据读取不受影响。 */
 const faqRiskSchema = z.enum(["low", "medium", "high"]);
 
 export const aggregateRouter = createRouter({
   // ── All Scenarios (cross-customer) ──
-  listAllScenarios: protectedQuery.query(async () => {
+  listAllScenarios: protectedQuery.query(async ({ ctx }) => {
     const db = getDb();
     const results = await db
       .select({
@@ -39,11 +43,15 @@ export const aggregateRouter = createRouter({
         customerSlug: customers.slug,
         customerName: customers.name,
         industry: customers.industry,
+        ownerUserId: customers.userId,
       })
       .from(aiOpportunities)
       .innerJoin(customers, eq(aiOpportunities.customerId, customers.id))
       .orderBy(aiOpportunities.priority);
-    return results;
+    return results.map(({ ownerUserId, ...row }) => ({
+      ...row,
+      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+    }));
   }),
 
   createScenario: protectedQuery
@@ -58,8 +66,9 @@ export const aggregateRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(aiOpportunities).values({
         customerId: input.customerId,
         scenario: input.scenario,
@@ -84,7 +93,7 @@ export const aggregateRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -94,20 +103,22 @@ export const aggregateRouter = createRouter({
       if (updates.value !== undefined) updateData.value = updates.value;
       if (updates.difficulty !== undefined) updateData.difficulty = updates.difficulty;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
+      await requireCustomerChildWrite(ctx.user, aiOpportunities, id);
       await db.update(aiOpportunities).set(updateData).where(eq(aiOpportunities.id, id));
       return { success: true };
     }),
 
   deleteScenario: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, aiOpportunities, input.id);
       await db.delete(aiOpportunities).where(eq(aiOpportunities.id, input.id));
       return { success: true };
     }),
 
   // ── All Talk Tracks (cross-customer) ──
-  listAllTalkTracks: protectedQuery.query(async () => {
+  listAllTalkTracks: protectedQuery.query(async ({ ctx }) => {
     const db = getDb();
     const results = await db
       .select({
@@ -120,11 +131,15 @@ export const aggregateRouter = createRouter({
         customerId: customers.id,
         customerSlug: customers.slug,
         customerName: customers.name,
+        ownerUserId: customers.userId,
       })
       .from(talkTracks)
       .innerJoin(customers, eq(talkTracks.customerId, customers.id))
       .orderBy(talkTracks.id);
-    return results;
+    return results.map(({ ownerUserId, ...row }) => ({
+      ...row,
+      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+    }));
   }),
 
   createTalkTrack: protectedQuery
@@ -138,8 +153,9 @@ export const aggregateRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(talkTracks).values({
         customerId: input.customerId,
         scene: input.scene || null,
@@ -162,7 +178,7 @@ export const aggregateRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -171,20 +187,22 @@ export const aggregateRouter = createRouter({
       if (updates.type !== undefined) updateData.type = updates.type;
       if (updates.intent !== undefined) updateData.intent = updates.intent;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
+      await requireCustomerChildWrite(ctx.user, talkTracks, id);
       await db.update(talkTracks).set(updateData).where(eq(talkTracks.id, id));
       return { success: true };
     }),
 
   deleteTalkTrack: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, talkTracks, input.id);
       await db.delete(talkTracks).where(eq(talkTracks.id, input.id));
       return { success: true };
     }),
 
   // ── All FAQ Items (cross-customer) ──
-  listAllFaqItems: protectedQuery.query(async () => {
+  listAllFaqItems: protectedQuery.query(async ({ ctx }) => {
     const db = getDb();
     const results = await db
       .select({
@@ -196,11 +214,15 @@ export const aggregateRouter = createRouter({
         customerId: customers.id,
         customerSlug: customers.slug,
         customerName: customers.name,
+        ownerUserId: customers.userId,
       })
       .from(faqItems)
       .innerJoin(customers, eq(faqItems.customerId, customers.id))
       .orderBy(faqItems.id);
-    return results;
+    return results.map(({ ownerUserId, ...row }) => ({
+      ...row,
+      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+    }));
   }),
 
   createFaqItem: protectedQuery
@@ -213,8 +235,9 @@ export const aggregateRouter = createRouter({
         needsInternalConfirmation: z.boolean().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId);
       await db.insert(faqItems).values({
         customerId: input.customerId,
         question: input.question,
@@ -235,7 +258,7 @@ export const aggregateRouter = createRouter({
         needsInternalConfirmation: z.boolean().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
@@ -244,14 +267,16 @@ export const aggregateRouter = createRouter({
       if (updates.risk !== undefined) updateData.risk = updates.risk;
       if (updates.needsInternalConfirmation !== undefined)
         updateData.needsInternalConfirmation = updates.needsInternalConfirmation ? 1 : 0;
+      await requireCustomerChildWrite(ctx.user, faqItems, id);
       await db.update(faqItems).set(updateData).where(eq(faqItems.id, id));
       return { success: true };
     }),
 
   deleteFaqItem: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, faqItems, input.id);
       await db.delete(faqItems).where(eq(faqItems.id, input.id));
       return { success: true };
     }),
@@ -262,7 +287,7 @@ export const aggregateRouter = createRouter({
       weekStart: z.string().optional(),
       businessType: z.enum(["opportunity", "project"]).default("opportunity"),
     }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = getDb();
 
       // Determine the week start (Monday)
@@ -416,6 +441,7 @@ export const aggregateRouter = createRouter({
         return {
           customerId: c.id,
           customerGroupId: c.customerGroupId,
+          canWrite: ctx.user.role === "admin" || c.userId === ctx.user.id,
           businessState: c.customerGroupId != null
             ? groupMap.get(c.customerGroupId)?.primaryBusinessState ?? "opportunity"
             : "opportunity",

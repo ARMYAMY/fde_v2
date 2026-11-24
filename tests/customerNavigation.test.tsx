@@ -9,7 +9,7 @@ const fixtures = vi.hoisted(() => ({
   faqs: [] as Record<string, unknown>[],
   tracks: [] as Record<string, unknown>[],
   scenarios: [] as Record<string, unknown>[],
-  customers: [{ id: 1, name: "云汉芯城" }],
+  customers: [{ id: 1, name: "云汉芯城", userId: 1 }],
 }));
 
 vi.mock("../src/providers/trpc", () => {
@@ -48,6 +48,11 @@ vi.mock("../src/providers/trpc", () => {
     },
   };
 });
+
+// 页面写权限按归属判定（#79）依赖 useAuth；此处固定为普通成员账号，避免依赖 React Query 上下文。
+vi.mock("../src/hooks/useAuth", () => ({
+  useAuth: () => ({ user: { id: 1, username: "nav-tester", role: "member" }, isAdmin: false }),
+}));
 
 import FaqCenter from "../src/pages/FaqCenter";
 import TalkTracks from "../src/pages/TalkTracks";

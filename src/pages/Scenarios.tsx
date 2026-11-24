@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { Link } from 'react-router';
 import { Lightbulb, Search, TrendingUp, Target, Loader2 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
+import { useAuth } from '@/hooks/useAuth';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import PriorityBadge from '@/components/common/PriorityBadge';
@@ -14,10 +15,15 @@ import { presetIconSvg } from "@/components/icons/presetIcons";
 
 export default function Scenarios() {
   const utils = trpc.useUtils();
+  const { user, isAdmin } = useAuth();
   const { data: dbScenarios, isLoading } = trpc.aggregate.listAllScenarios.useQuery(undefined, {
     retry: false,
   });
   const { data: customers } = trpc.customer.list.useQuery(undefined, { retry: false });
+  const writableCustomers = useMemo(
+    () => (customers ?? []).filter(c => isAdmin || c.userId === user?.id),
+    [customers, isAdmin, user?.id]
+  );
 
   const createMut = trpc.aggregate.createScenario.useMutation({
     onSuccess: () => utils.aggregate.listAllScenarios.invalidate(),
@@ -52,6 +58,7 @@ export default function Scenarios() {
       industry: s.industry || '',
       customerId: s.customerSlug || '',
       customerName: s.customerName || '',
+      canWrite: s.canWrite,
     }));
   }, [dbScenarios]);
 
@@ -87,11 +94,11 @@ export default function Scenarios() {
   }));
 
   const handleAdd = (item: AiOpportunity) => {
-    if (!customers || customers.length === 0) return;
-    if (customers.length === 1) {
-      // Only one customer, add directly
+    if (writableCustomers.length === 0) return;
+    if (writableCustomers.length === 1) {
+      // Only one writable customer, add directly
       createMut.mutate({
-        customerId: customers[0].id,
+        customerId: writableCustomers[0].id,
         scenario: item.scenario,
         type: item.type,
         priority: item.priority,
@@ -100,9 +107,9 @@ export default function Scenarios() {
         risk: item.risk,
       });
     } else {
-      // Multiple customers, show selection
+      // Multiple writable customers, show selection
       setPendingAdd(item);
-      setSelectedCustomerId(customers[0].id);
+      setSelectedCustomerId(writableCustomers[0].id);
       setShowCustomerSelect(true);
     }
   };
@@ -236,7 +243,7 @@ export default function Scenarios() {
               onChange={e => setSelectedCustomerId(Number(e.target.value))}
               className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] mb-4 focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
             >
-              {customers?.map(c => (
+              {writableCustomers.map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
@@ -267,6 +274,7 @@ export default function Scenarios() {
         onDelete={handleDelete}
         createEmpty={() => ({ scenario: '', type: 'explicit', priority: 'P1', value: '', difficulty: '', risk: '' })}
         EditForm={OppEditForm}
+        readOnly={writableCustomers.length === 0 ? true : (_item, index) => !filtered[index]?.canWrite}
         renderItem={(item) => (
           <div className="flex items-center gap-2 flex-wrap">
             <PriorityBadge priority={item.priority} />

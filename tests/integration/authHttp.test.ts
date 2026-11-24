@@ -141,11 +141,11 @@ describe("real HTTP identity and token lifecycle",()=>{
     await admin.userAdmin.setRole.mutate({id:user.id,role:"user"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
     old=await login("member");
-    await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"reset-fixture-password"});
+    await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"ResetFixture2026!"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
-    const changed=await api().auth.login.mutate({username:"member",password:"reset-fixture-password"});
+    const changed=await api().auth.login.mutate({username:"member",password:"ResetFixture2026!"});
     expect(changed.user.passwordChangeOnly).toBe(true);
-    await api(changed.token).auth.changePassword.mutate({oldPassword:"reset-fixture-password",newPassword:"changed-fixture-password"});
+    await api(changed.token).auth.changePassword.mutate({oldPassword:"ResetFixture2026!",newPassword:"ChangedFixture2026!"});
     await expect(api(changed.token).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
   });
   it("refuses admin-only operations from an approved ordinary member",async()=>{

@@ -6,6 +6,7 @@ import { analysisTasks, customerGroups, visitBriefs } from "@db/schema";
 import { enqueueAnalysis } from "../services/analysisWorker";
 import { retryFailedTask } from "../services/analysisTaskLifecycle";
 import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
+import { requireCustomerGroupWrite } from "../services/customerPolicy";
 
 export const visitBriefRouter = createRouter({
   // ── 生成简报（异步任务）──
@@ -13,6 +14,7 @@ export const visitBriefRouter = createRouter({
     .input(z.object({ customerGroupId: z.number().int() }))
     .mutation(async ({ input, ctx }) => {
       assertVisitAiAnalysisEnabled();
+      await requireCustomerGroupWrite(ctx.user, input.customerGroupId, "只能为自己负责的客户生成简报");
       const db = getDb();
       const group = await db
         .select({ id: customerGroups.id })
@@ -85,8 +87,15 @@ export const visitBriefRouter = createRouter({
   // ── 人工备注 ──
   saveNotes: protectedQuery
     .input(z.object({ briefId: z.number().int(), notes: z.string() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      const rows = await db
+        .select({ customerGroupId: visitBriefs.customerGroupId })
+        .from(visitBriefs)
+        .where(eq(visitBriefs.id, input.briefId))
+        .limit(1);
+      if (!rows[0]) throw new Error("简报不存在");
+      await requireCustomerGroupWrite(ctx.user, rows[0].customerGroupId, "只能修改自己负责的客户简报");
       await db.update(visitBriefs).set({ notes: input.notes }).where(eq(visitBriefs.id, input.briefId));
       return { success: true };
     }),

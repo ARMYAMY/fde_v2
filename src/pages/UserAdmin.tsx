@@ -6,10 +6,12 @@ import {
   Check,
   ClipboardCheck,
   Clock3,
+  Copy,
   FileText,
   Github,
   Info,
   KeyRound,
+  Link2,
   Loader2,
   MoreHorizontal,
   RefreshCw,
@@ -17,6 +19,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  UserPlus,
   UserRound,
   UserRoundCheck,
   Users,
@@ -81,6 +84,19 @@ const PERMISSION_CATALOG = [
 
 type PermissionKeyValue = (typeof PERMISSION_CATALOG)[number]["key"];
 
+/**
+ * Keycloak 侧建号引导：本系统没有 Keycloak Admin API、未接入 OIDC/SSO，
+ * 入口只登记用户名映射，不代建外部账号；登录密码与停用均在本系统单独维护。
+ * 文案保持可直接复制给对接方/运维执行。
+ */
+const KEYCLOAK_GUIDE_STEPS = [
+  "打开 Keycloak 管理控制台，进入本环境使用的 Realm（与「AI 中台 → 设置」中的 Keycloak 地址/Realm 一致）。",
+  "Users → Add user：Username 填写成员登录名（外部对接账号同样按此创建，例如 fde-integration）。当前只登记用户名映射，Keycloak 密码不参与本系统登录。",
+  "回到本页「添加成员」：用户名必须与 Keycloak Username 完全一致，再选择角色与业务授权，并单独设置本系统的本地登录密码（留空则暂时无法登录）。",
+] as const;
+
+const KEYCLOAK_GUIDE_TEXT = KEYCLOAK_GUIDE_STEPS.map((step, index) => `${index + 1}. ${step}`).join("\n");
+
 const STATUS_META: Record<string, { label: string; badge: string; dot: string }> = {
   approved: { label: "正常", badge: "border-zinc-200 bg-zinc-50 text-zinc-600", dot: "bg-zinc-400" },
   pending: { label: "待审批", badge: "border-red-200 bg-red-50 text-red-700", dot: "bg-red-500" },
@@ -124,6 +140,14 @@ function UserSourceBadge({ source, githubId }: { source?: string | null; githubI
       <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700" title="通过 GitHub OAuth 2.0 授权创建或绑定的账号">
         <Github className="size-2.5 text-zinc-800" aria-hidden />
         GitHub
+      </span>
+    );
+  }
+  if (source === "keycloak") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200/70 bg-emerald-50/60 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700" title="管理员按 Keycloak 用户名建立的成员映射；当前未接入 SSO，登录与停用均需在本系统单独处理">
+        <Link2 className="size-2.5 text-emerald-600" aria-hidden />
+        Keycloak 映射
       </span>
     );
   }
@@ -306,7 +330,7 @@ function RowActionMenu({ user, busy, isSelf, onSetRealName, onSetRole, onDisable
 }
 
 export default function UserAdmin() {
-  const { user: me } = useAuth();
+  const { user: me, isAdmin } = useAuth();
   const utils = trpc.useUtils();
   const confirmDialog = useConfirm();
   const notify = useNotify();
@@ -319,6 +343,17 @@ export default function UserAdmin() {
   const [permissionTarget, setPermissionTarget] = useState<UserRow | null>(null);
   const [permissionDraft, setPermissionDraft] = useState<Set<PermissionKeyValue>>(new Set());
   const [permissionSaving, setPermissionSaving] = useState(false);
+  // 添加成员：按 Keycloak 用户名登记映射；默认普通成员 + 零业务授权（最小权限）。
+  const [addOpen, setAddOpen] = useState(false);
+  const [addUsername, setAddUsername] = useState("");
+  const [addDisplayName, setAddDisplayName] = useState("");
+  const [addRealName, setAddRealName] = useState("");
+  const [addRole, setAddRole] = useState<"admin" | "user">("user");
+  const [addPermissions, setAddPermissions] = useState<Set<PermissionKeyValue>>(new Set());
+  const [addPassword, setAddPassword] = useState("");
+  const [addConfirmedInKeycloak, setAddConfirmedInKeycloak] = useState(false);
+  const [addError, setAddError] = useState("");
+  const [guideCopied, setGuideCopied] = useState(false);
 
   const pendingQuery = trpc.userAdmin.pendingList.useQuery(undefined, { retry: false });
   const allQuery = trpc.userAdmin.list.useQuery(undefined, { retry: false });
@@ -333,6 +368,44 @@ export default function UserAdmin() {
 
   // tRPC 客户端错误不是 Error 子类，这里只取 message，避免类型过窄。
   const fail = (e: { message: string }) => notify.error("操作失败", e.message);
+
+  const closeAddMember = () => {
+    setAddOpen(false);
+    setAddUsername("");
+    setAddDisplayName("");
+    setAddRealName("");
+    setAddRole("user");
+    setAddPermissions(new Set());
+    setAddPassword("");
+    setAddConfirmedInKeycloak(false);
+    setAddError("");
+    setGuideCopied(false);
+  };
+
+  const openAddMember = () => {
+    closeAddMember();
+    setAddOpen(true);
+  };
+
+  const toggleAddPermission = (key: PermissionKeyValue) => {
+    setAddPermissions(previous => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const copyKeycloakGuide = async () => {
+    try {
+      await navigator.clipboard.writeText(KEYCLOAK_GUIDE_TEXT);
+      setGuideCopied(true);
+      window.setTimeout(() => setGuideCopied(false), 2000);
+    } catch {
+      setGuideCopied(false);
+      notify.error("复制失败", "当前浏览器不允许剪贴板访问，请手动选择上方步骤文字复制。");
+    }
+  };
 
   const setRealNameMut = trpc.userAdmin.setRealName.useMutation({
     onSuccess: () => {
@@ -372,6 +445,20 @@ export default function UserAdmin() {
       notify.success("密码已重置", "该用户下次登录时需要先修改密码。");
     },
     onError: fail,
+  });
+  const createMemberMut = trpc.userAdmin.createMember.useMutation({
+    onSuccess: data => {
+      invalidate();
+      closeAddMember();
+      const roleLabel = data.role === "admin" ? "管理员" : "成员";
+      notify.success(
+        "成员已添加",
+        data.hasLocalPassword
+          ? `「${data.displayName || data.username}」已作为${roleLabel}登记，首次登录需修改临时密码。`
+          : `「${data.displayName || data.username}」已作为${roleLabel}登记 Keycloak 用户名映射；本地未设密码，暂不能登录，可用「重置密码」开通本地密码。`,
+      );
+    },
+    onError: (e: { message: string }) => setAddError(e.message),
   });
   // 权限保存按目录差异逐项提交，成功/失败统一在 savePermissions 里反馈一次。
   const grantMut = trpc.userAdmin.grantPermission.useMutation();
@@ -510,25 +597,65 @@ export default function UserAdmin() {
   const resetProblem = newPassword ? passwordProblem(newPassword) : null;
   const resetDisabled = busy || passwordProblem(newPassword) !== null;
 
+  const addUsernameTrimmed = addUsername.trim();
+  const addPasswordProblem = addPassword ? passwordProblem(addPassword) : null;
+  // 管理员默认拥有全部权限，必须同时设置初始密码，否则该管理员无法登录。
+  const addSubmitDisabled =
+    createMemberMut.isPending ||
+    addUsernameTrimmed.length < 2 ||
+    Boolean(addPasswordProblem) ||
+    !addConfirmedInKeycloak ||
+    (addRole === "admin" && !addPassword);
+
+  const submitAddMember = () => {
+    if (addSubmitDisabled) return;
+    setAddError("");
+    createMemberMut.mutate({
+      username: addUsernameTrimmed,
+      displayName: addDisplayName.trim() || undefined,
+      realName: addRealName.trim() || undefined,
+      role: addRole,
+      permissions: addRole === "admin" ? [] : [...addPermissions],
+      initialPassword: addPassword || undefined,
+    });
+  };
+
   return (
     <div className="quote-theme -mx-4 -my-4 bg-zinc-100/80 px-6 py-8 lg:-mx-6 lg:-my-6">
       <div className="contract-stagger mx-auto w-full max-w-6xl space-y-5">
         <QuotePageHeader
           eyebrow="FDE · TEAM ACCESS"
           title="用户管理"
-          description="管理团队账号的注册审批、角色与业务授权。管理员默认拥有全部权限，普通成员按业务授权参与报价审批与合同定稿。"
+          description="管理成员映射、注册审批、角色与业务授权。Keycloak 当前仅用于用户名映射与未来身份源（未接入 SSO），登录仍使用本地密码或 GitHub OAuth。"
           actions={(
-            <button
-              type="button"
-              onClick={refreshAll}
-              disabled={refreshing}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 text-sm font-medium text-zinc-700 shadow-xs transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {refreshing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />}
-              刷新
-            </button>
+            <>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={openAddMember}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-600 px-3.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+                >
+                  <UserPlus className="size-3.5" aria-hidden />
+                  添加成员
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={refreshAll}
+                disabled={refreshing}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 text-sm font-medium text-zinc-700 shadow-xs transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {refreshing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />}
+                刷新
+              </button>
+            </>
           )}
         />
+
+        <section aria-label="账号停用提醒" className="flex items-start gap-2.5 rounded-xl border border-amber-200/70 bg-amber-50/70 px-4 py-3 text-[11px] leading-5 text-amber-900">
+          <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-amber-600" aria-hidden />
+          <p><span className="font-semibold">停用/离职提醒：</span>在 Keycloak 停用账号或改密不会自动撤销本系统的登录；请在本页「禁用」或「重置密码」单独处理。Keycloak 当前仅用于用户名映射，未接入 SSO。</p>
+        </section>
 
         <section aria-label="账号总览" className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <StatCard label="账号总数" value={loading ? null : all.length} note="含待审批与已禁用" />
@@ -624,7 +751,7 @@ export default function UserAdmin() {
               <div className="flex flex-col items-center py-14 text-center">
                 <span className="flex size-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-400"><Users className="size-5" aria-hidden /></span>
                 <p className="mt-3 text-[13px] font-medium text-zinc-700">还没有成员</p>
-                <p className="mt-1 text-xs text-zinc-500">新成员注册后会出现在「待审批」里。</p>
+                <p className="mt-1 text-xs text-zinc-500">新成员注册后会出现在「待审批」里；管理员也可用「添加成员」按 Keycloak 用户名直接映射，并单独设置本地登录密码。</p>
               </div>
             ) : visibleUsers.length === 0 ? (
               <div className="flex flex-col items-center py-14 text-center">
@@ -855,7 +982,7 @@ export default function UserAdmin() {
 
         <div className="flex items-start gap-2.5 rounded-xl border border-zinc-200/70 bg-zinc-100/70 px-4 py-3 text-[11px] leading-5 text-zinc-500">
           <Info className="mt-0.5 size-3.5 shrink-0 text-zinc-400" aria-hidden />
-          <p>管理员默认拥有报价审批与合同定稿权限；普通成员的业务授权支持多选，可在成员卡片上按需设置。禁用账号会立即让其退出登录。</p>
+          <p>管理员默认拥有报价审批与合同定稿权限；普通成员的业务授权支持多选，可在成员卡片上按需设置。禁用账号会立即让其退出登录。成员账号主数据保存在本系统 users 表：本页负责 Keycloak 用户名映射、角色与业务授权；Keycloak 未接入 SSO，其停用或改密不会自动同步，离职或停用必须在本页禁用。</p>
         </div>
       </div>
 
@@ -927,6 +1054,194 @@ export default function UserAdmin() {
             >
               {permissionSaving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
               保存授权
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 添加成员：Keycloak 侧建号引导 + 本系统成员映射（不代建外部账号） */}
+      <Dialog open={addOpen} onOpenChange={(open: boolean) => { if (!open && !createMemberMut.isPending) closeAddMember(); }}>
+        <DialogContent className="max-h-[min(90vh,44rem)] gap-5 overflow-y-auto rounded-2xl border-zinc-200 bg-white p-5 shadow-[0_24px_64px_-32px_rgba(24,24,27,0.45)] sm:max-w-xl sm:p-6">
+          <DialogHeader className="gap-2">
+            <DialogTitle className="flex flex-wrap items-center gap-2.5 text-[16px] font-semibold leading-6 tracking-[-0.01em] text-zinc-900">
+              <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+                <UserPlus className="size-3.5" strokeWidth={1.75} />
+              </span>
+              添加成员
+            </DialogTitle>
+            <DialogDescription className="text-[12px] leading-5 text-zinc-500 sm:pl-[38px]">
+              Keycloak 当前仅用于用户名映射与未来身份源（未接入 SSO），登录仍使用本地密码或 GitHub OAuth。请先在 Keycloak 创建用户，再按用户名映射到本系统，分配角色并单独设置本地密码；本系统不代建 Keycloak 账号，也不会同步其停用状态。
+            </DialogDescription>
+          </DialogHeader>
+
+          <section aria-label="Keycloak 侧建号引导" className="rounded-xl border border-amber-200/70 bg-amber-50/60 p-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-[12px] font-semibold text-amber-900">Keycloak 建号与本系统映射（3 步）</p>
+              <button
+                type="button"
+                onClick={() => { void copyKeycloakGuide(); }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-300/70 bg-white/70 px-2 py-1 text-[10px] font-medium text-amber-800 transition-colors hover:bg-white"
+              >
+                {guideCopied ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
+                {guideCopied ? "已复制" : "复制步骤"}
+              </button>
+            </div>
+            <ol className="mt-2 space-y-1.5 text-[11px] leading-4 text-amber-900/80">
+              {KEYCLOAK_GUIDE_STEPS.map((step, index) => (
+                <li key={step} className="flex gap-1.5">
+                  <span className="shrink-0 font-semibold tabular-nums">{index + 1}.</span>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-2 border-t border-amber-200/60 pt-2 text-[11px] leading-4 text-amber-800/80">
+              本系统未配置 Keycloak Admin API，无法自动校验用户名是否存在或同步停用/改密状态，请人工核对后再登记映射，并在本系统单独开通或停用本地登录。外部对接账号（如 FDE Integration）建议角色选「成员」且不勾选业务授权；确需审批报价或定稿合同时再单独授予。
+            </p>
+          </section>
+
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="add-member-username" className="mb-1 block text-[11px] font-medium text-zinc-600">
+                用户名（必须与 Keycloak Username 完全一致）
+              </label>
+              <input
+                id="add-member-username"
+                type="text"
+                value={addUsername}
+                onChange={event => { setAddUsername(event.target.value); setAddError(""); }}
+                placeholder="如 fde-integration"
+                maxLength={50}
+                autoComplete="off"
+                className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="add-member-display-name" className="mb-1 block text-[11px] font-medium text-zinc-600">显示名（可选）</label>
+                <input
+                  id="add-member-display-name"
+                  type="text"
+                  value={addDisplayName}
+                  onChange={event => setAddDisplayName(event.target.value)}
+                  placeholder="默认与用户名一致"
+                  maxLength={100}
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+                />
+              </div>
+              <div>
+                <label htmlFor="add-member-real-name" className="mb-1 block text-[11px] font-medium text-zinc-600">真实姓名（可选）</label>
+                <input
+                  id="add-member-real-name"
+                  type="text"
+                  value={addRealName}
+                  onChange={event => setAddRealName(event.target.value)}
+                  placeholder="用于合同与报价出具人"
+                  maxLength={100}
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="add-member-role" className="mb-1 block text-[11px] font-medium text-zinc-600">角色</label>
+                <select
+                  id="add-member-role"
+                  value={addRole}
+                  onChange={event => setAddRole(event.target.value === "admin" ? "admin" : "user")}
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+                >
+                  <option value="user">成员（默认，最小权限）</option>
+                  <option value="admin">管理员（拥有全部权限）</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="add-member-password" className="mb-1 block text-[11px] font-medium text-zinc-600">
+                  {addRole === "admin" ? "初始登录密码（必填）" : "本地初始密码（可选）"}
+                </label>
+                <input
+                  id="add-member-password"
+                  type="password"
+                  value={addPassword}
+                  onChange={event => setAddPassword(event.target.value)}
+                  autoComplete="new-password"
+                  placeholder={addRole === "admin" ? "管理员必须可登录" : "留空则只建立映射"}
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
+                />
+              </div>
+            </div>
+
+            {addPasswordProblem ? (
+              <p className="text-[11px] leading-4 text-red-600">{addPasswordProblem}</p>
+            ) : (
+              <p className="text-[11px] leading-4 text-zinc-400">
+                {PASSWORD_HINT}
+                {addRole === "admin"
+                  ? " 管理员必须设置本地初始密码，首次登录后修改。"
+                  : addPassword
+                    ? " 将同时设置本地临时密码，首次登录必须修改。"
+                    : " 留空则只建立映射：当前未接入 Keycloak SSO，该成员暂时无法登录，可用「重置密码」为其开通本地密码。"}
+              </p>
+            )}
+
+            {addRole === "user" ? (
+              <div className="space-y-2">
+                <p className="text-[11px] font-medium text-zinc-500">业务授权（默认不授予，保持最小权限）</p>
+                {PERMISSION_CATALOG.map(item => (
+                  <label
+                    key={item.key}
+                    className={cn(
+                      "flex items-start gap-3 rounded-xl border p-3 transition-colors",
+                      addPermissions.has(item.key) ? "border-red-200 bg-red-50/40" : "border-zinc-200 bg-white",
+                      "cursor-pointer hover:border-red-200/80",
+                    )}
+                  >
+                    <Checkbox
+                      checked={addPermissions.has(item.key)}
+                      onCheckedChange={() => toggleAddPermission(item.key)}
+                      className="mt-0.5 border-zinc-300 data-[state=checked]:border-red-600 data-[state=checked]:bg-red-600"
+                    />
+                    <span className="min-w-0">
+                      <span className="text-[12px] font-medium text-zinc-900">{item.label}</span>
+                      <span className="mt-0.5 block text-[11px] leading-4 text-zinc-500">{item.description}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-[11px] leading-4 text-zinc-500">
+                管理员默认拥有全部业务权限，无需单独授权。
+              </p>
+            )}
+
+            <label className="flex items-start gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3 cursor-pointer">
+              <Checkbox
+                checked={addConfirmedInKeycloak}
+                onCheckedChange={checked => setAddConfirmedInKeycloak(checked === true)}
+                className="mt-0.5 border-zinc-300 data-[state=checked]:border-red-600 data-[state=checked]:bg-red-600"
+              />
+              <span className="text-[11px] leading-4 text-zinc-600">
+                我已在 Keycloak 中确认该用户名存在，并知悉需在本系统单独开通/停用本地登录（在 Keycloak 停用或改密不会自动撤销本系统访问）。
+              </span>
+            </label>
+
+            {addError && (
+              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] leading-4 text-red-700">{addError}</p>
+            )}
+          </div>
+
+          <DialogFooter className="mt-1 flex-col gap-2 border-t border-zinc-100 pt-4 sm:flex-row sm:justify-end">
+            <Button variant="outline" className="w-full sm:w-auto" onClick={closeAddMember} disabled={createMemberMut.isPending}>
+              取消
+            </Button>
+            <Button
+              className="w-full sm:w-auto"
+              onClick={submitAddMember}
+              disabled={addSubmitDisabled}
+            >
+              {createMemberMut.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+              确认添加
             </Button>
           </DialogFooter>
         </DialogContent>

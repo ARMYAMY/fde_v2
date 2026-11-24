@@ -38,42 +38,18 @@ import {
 } from '@/components/weekly-report/ReportSection';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
+import {
+  classifyWeekStart,
+  formatWeekRangeLabel,
+  getBeijingWeekStart,
+  shiftWeekStart,
+  weekNumberForWeekStart,
+} from "@contracts/week";
 
 // ── Helpers ──────────────────────────────────────────────
 
-function getWeekStart(date: Date): string {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  d.setDate(diff);
-  d.setHours(0, 0, 0, 0);
-  return fmtLocalDate(d);
-}
-
-function fmtLocalDate(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function parseLocalDate(str: string): Date {
-  const [y, m, d] = str.split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
-
-function formatWeekLabel(weekStart: string): string {
-  const start = parseLocalDate(weekStart);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 6);
-  const startStr = `${start.getMonth() + 1}/${start.getDate()}`;
-  const endStr = `${end.getMonth() + 1}/${end.getDate()}`;
-  return `${startStr} - ${endStr}`;
-}
-
-function getWeekNumber(weekStart: string): number {
-  const d = parseLocalDate(weekStart);
-  const start = new Date(d.getFullYear(), 0, 1);
-  const diff = d.getTime() - start.getTime();
-  return Math.ceil((diff / 86400000 + start.getDay() + 1) / 7);
-}
+/** 未来周仅可浏览，不可生成；当前周与历史周保持可用。 */
+const FUTURE_WEEK_NOTICE = '该周期尚未开始，暂不可生成';
 
 // ── Default empty content ────────────────────────────────
 
@@ -116,9 +92,10 @@ export default function WeeklyReport() {
   const { user } = useAuth();
   const utils = trpc.useUtils();
 
-  const [currentWeek, setCurrentWeek] = useState(() =>
-    getWeekStart(new Date()),
-  );
+  const [currentWeek, setCurrentWeek] = useState(() => getBeijingWeekStart());
+  // 统一北京时间周一为周期起点；未来周不允许生成。
+  const weekStatus = classifyWeekStart(currentWeek);
+  const isFutureWeek = weekStatus === 'future';
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateSteps, setGenerateSteps] = useState<GenStep[]>([]);
   const [aiStreamChars, setAiStreamChars] = useState(0);
@@ -141,10 +118,10 @@ export default function WeeklyReport() {
     { enabled: !!currentWeek },
   );
 
-  // Fetch aggregated data (always available for display)
+  // 未来周没有实际进展数据，后端也拒绝聚合，前端不发起请求。
   const aggregateQuery = trpc.weeklyReport.aggregateData.useQuery(
     { weekStart: currentWeek, includeAll },
-    { enabled: !!currentWeek },
+    { enabled: !!currentWeek && !isFutureWeek },
   );
 
   // Mutations
@@ -169,31 +146,26 @@ export default function WeeklyReport() {
 
   // ── Navigation ──────────────────────────────────────
 
-  const goPrevWeek = () => {
-    const d = parseLocalDate(currentWeek);
-    d.setDate(d.getDate() - 7);
-    setCurrentWeek(getWeekStart(d));
+  const goToWeek = (weekStart: string | null) => {
+    if (!weekStart) return;
+    setCurrentWeek(weekStart);
     setIsEditing(false);
     setEditedContent(null);
+    setError('');
+    setCancelNotice('');
   };
 
-  const goNextWeek = () => {
-    const d = parseLocalDate(currentWeek);
-    d.setDate(d.getDate() + 7);
-    setCurrentWeek(getWeekStart(d));
-    setIsEditing(false);
-    setEditedContent(null);
-  };
-
-  const goThisWeek = () => {
-    setCurrentWeek(getWeekStart(new Date()));
-    setIsEditing(false);
-    setEditedContent(null);
-  };
+  const goPrevWeek = () => goToWeek(shiftWeekStart(currentWeek, -1));
+  const goNextWeek = () => goToWeek(shiftWeekStart(currentWeek, 1));
+  const goThisWeek = () => goToWeek(getBeijingWeekStart());
 
   // ── Generate weekly report via AI ───────────────────
 
   const handleGenerate = async () => {
+    if (isFutureWeek) {
+      setError(`${FUTURE_WEEK_NOTICE}。周报仅支持生成当前周与历史周。`);
+      return;
+    }
     if (!aggregateQuery.data) {
       setError('无法获取本周数据聚合。');
       return;
@@ -232,7 +204,7 @@ export default function WeeklyReport() {
       // Step 3: save
       await saveMutation.mutateAsync({
         weekStart: currentWeek,
-        title: `第${getWeekNumber(currentWeek)}周团队周报`,
+        title: `第${weekNumberForWeekStart(currentWeek)}周团队周报`,
         content: content as unknown as Record<string, unknown>,
         rawContent: content as unknown as Record<string, unknown>,
         aggregatedData: aggregatedData as unknown as Record<string, unknown>,
@@ -262,6 +234,10 @@ export default function WeeklyReport() {
   // ── Regenerate a single section ─────────────────────
 
   const handleRegenerateSection = async (sectionKey: string) => {
+    if (isFutureWeek) {
+      setError(`${FUTURE_WEEK_NOTICE}。周报仅支持生成当前周与历史周。`);
+      return;
+    }
     if (!aggregateQuery.data || !reportQuery.data) return;
 
     setRegeneratingSection(sectionKey);
@@ -316,9 +292,9 @@ export default function WeeklyReport() {
 
   // ── Derived state ───────────────────────────────────
 
-  const weekLabel = formatWeekLabel(currentWeek);
-  const weekNum = getWeekNumber(currentWeek);
-  const isThisWeek = currentWeek === getWeekStart(new Date());
+  const weekLabel = formatWeekRangeLabel(currentWeek) ?? currentWeek;
+  const weekNum = weekNumberForWeekStart(currentWeek);
+  const isThisWeek = weekStatus === 'current';
 
   const report = reportQuery.data;
   const hasReport = !!report;
@@ -407,6 +383,9 @@ export default function WeeklyReport() {
             {isThisWeek && (
               <span className="text-[#ed1c24] font-medium ml-2">本周</span>
             )}
+            {isFutureWeek && (
+              <span className="text-amber-600 font-medium ml-2">未来周</span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -466,6 +445,9 @@ export default function WeeklyReport() {
         <div className="text-center">
           <div className="text-lg font-semibold text-[#18181b]">
             第{weekNum}周（{weekLabel}）
+            {isFutureWeek && (
+              <span className="text-xs font-medium text-amber-600 ml-2">未来周</span>
+            )}
           </div>
           {!isThisWeek && (
             <button
@@ -484,6 +466,22 @@ export default function WeeklyReport() {
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Future week notice */}
+      {isFutureWeek && (
+        <div
+          role="status"
+          className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3 no-print"
+        >
+          <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-amber-800">{FUTURE_WEEK_NOTICE}</p>
+            <p className="text-xs text-amber-700 mt-1">
+              周报仅支持生成当前周与历史周，周期以北京时间周一为起点。
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Error */}
       {error && (
@@ -571,10 +569,12 @@ export default function WeeklyReport() {
             <FileText className="w-8 h-8 text-[#ed1c24]" />
           </div>
           <h2 className="text-lg font-semibold text-[#18181b] mb-2">
-            本周尚未生成周报
+            {isFutureWeek ? '该周期尚未开始' : '本周尚未生成周报'}
           </h2>
           <p className="text-sm text-[#71717a] mb-4 max-w-md mx-auto">
-            点击下方按钮，AI 将聚合本周有新拜访或有项目进展的客户动态，生成一份结构化的全团队周报。
+            {isFutureWeek
+              ? `${FUTURE_WEEK_NOTICE}。周报仅支持生成当前周与历史周，周期以北京时间周一为起点。`
+              : '点击下方按钮，AI 将聚合本周有新拜访或有项目进展的客户动态，生成一份结构化的全团队周报。'}
           </p>
 
           {/* Coverage scope */}
@@ -650,8 +650,9 @@ export default function WeeklyReport() {
 
           <button
             onClick={handleGenerate}
-            disabled={!aggregateQuery.data || (aggregateQuery.data.totalCustomers === 0 && !includeAll)}
-            className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-[#ed1c24] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50"
+            disabled={isFutureWeek || !aggregateQuery.data || (aggregateQuery.data.totalCustomers === 0 && !includeAll)}
+            title={isFutureWeek ? FUTURE_WEEK_NOTICE : undefined}
+            className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-[#ed1c24] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Sparkles className="w-4 h-4" />
             AI 生成本周周报
@@ -1052,8 +1053,9 @@ export default function WeeklyReport() {
         <div className="mt-6 flex justify-center no-print">
           <button
             onClick={handleGenerate}
-            disabled={isGenerating}
-            className="inline-flex items-center gap-2 px-4 py-2 border border-[#e4e4e7] text-[#71717a] text-sm rounded-lg hover:bg-[#fafafa] transition-colors disabled:opacity-50"
+            disabled={isGenerating || isFutureWeek}
+            title={isFutureWeek ? FUTURE_WEEK_NOTICE : undefined}
+            className="inline-flex items-center gap-2 px-4 py-2 border border-[#e4e4e7] text-[#71717a] text-sm rounded-lg hover:bg-[#fafafa] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Sparkles className="w-4 h-4" />
             重新生成完整周报

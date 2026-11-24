@@ -73,7 +73,7 @@ describe("拜访简报抽屉在白底深色容器下的文字对比度", () => {
       root.render(
         <div className="bg-[#18181b] text-white">
           <AppProviders>
-            <VisitBriefDrawer customerGroupId={1} customerName="测试客户" />
+            <VisitBriefDrawer customerGroupId={1} customerName="测试客户" canWrite />
           </AppProviders>
         </div>,
       );

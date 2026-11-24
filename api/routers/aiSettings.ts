@@ -1,6 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { configInputSchema, listModelsInputSchema } from "@contracts/aiService";
+import {
+  aiEndpointModelsInputSchema,
+  aiEndpointsInputSchema,
+  aiEndpointTestInputSchema,
+  configInputSchema,
+  listModelsInputSchema,
+} from "@contracts/aiService";
 import {
   AgentRouteBindInputSchema,
   OpenJiuwenBindAgentInputSchema,
@@ -16,7 +22,10 @@ import {
   aiServiceStatus,
   disableAiSettings,
   listAiModels,
+  listEndpointModels,
+  saveAiEndpoints,
   saveAiSettings,
+  testAiEndpoint,
   testAiSettings,
 } from "../services/aiServiceConfig";
 import {
@@ -83,6 +92,17 @@ export const aiSettingsRouter = createRouter({
     .mutation(({ input, ctx }) =>
       safe(() => disableAiSettings(input.expectedVersion, ctx.user.id))
     ),
+
+  // —— 多连接（首选连接 → 兜底连接）+ 每条连接的首选/兜底模型 ——
+  endpointsSave: adminQuery
+    .input(aiEndpointsInputSchema)
+    .mutation(({ input, ctx }) => safe(() => saveAiEndpoints(input, ctx.user.id))),
+  endpointTest: adminQuery
+    .input(aiEndpointTestInputSchema)
+    .mutation(({ input, ctx }) => safe(() => testAiEndpoint(input, ctx.user.id))),
+  endpointModels: adminQuery
+    .input(aiEndpointModelsInputSchema)
+    .mutation(({ input, ctx }) => safe(() => listEndpointModels(input, ctx.user.id))),
 
   // —— openJiuwen（AI 中台）配置：库配置优先、env 兜底；secret 只存密文 ——
   openjiuwenStatus: adminQuery.query(() => openJiuwenStatus()),

@@ -13,8 +13,20 @@ import { grantPermission, listPermissionGrants, revokePermission } from "../serv
 import { PERMISSIONS } from "../services/quoteAccessPolicy";
 import { migrateUserAdminSchema } from "../services/userAdminSchema";
 import { migrateGithubOAuthSchema } from "../services/githubOAuthSchema";
+import { createMemberAccount } from "../services/memberProvisioning";
 
 const id = z.number().int().positive();
+
+/**
+ * 成员用户名：先 trim 再校验，避免把首尾空格写进唯一索引；
+ * Keycloak 用户名一般不含空白，这里统一拒绝，保证映射按完全一致的用户名匹配。
+ */
+const memberUsername = z
+  .string()
+  .max(50, "用户名最多 50 个字符")
+  .transform(value => value.trim())
+  .refine(value => value.length >= 2, "用户名至少需要 2 个字符")
+  .refine(value => !/\s/.test(value), "用户名不能包含空白字符");
 
 export const userAdminRouter = createRouter({
   // ── 待审批用户 ──
@@ -121,6 +133,34 @@ export const userAdminRouter = createRouter({
     .input(z.object({ id, role: z.enum(["admin", "user"]) }))
     .mutation(async ({ input, ctx }) => {
       return changeAccountRole(ctx.user, input.id, input.role);
+    }),
+
+  // ── 添加成员：按 Keycloak 用户名建立本系统成员映射 ──
+  // 不调用 Keycloak Admin API，也不代建外部账号；管理员需先在 Keycloak 创建用户，
+  // 再在此登记映射、分配本系统角色与业务授权。接口仅管理员可用，新成员默认最小权限。
+  createMember: adminQuery
+    .input(
+      z.object({
+        username: memberUsername,
+        displayName: z.string().max(100).optional(),
+        realName: z.string().max(100).optional(),
+        role: z.enum(["admin", "user"]).default("user"),
+        permissions: z
+          .array(z.enum([PERMISSIONS.quoteApprove, PERMISSIONS.contractFinalize]))
+          .max(2)
+          .optional(),
+        initialPassword: newPasswordSchema.optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      return createMemberAccount(ctx.user, {
+        username: input.username,
+        displayName: input.displayName,
+        realName: input.realName,
+        role: input.role,
+        permissions: input.permissions,
+        initialPassword: input.initialPassword,
+      });
     }),
 
   // ── 业务授权：报价审批 / 合同定稿（管理员之外可指定审批人）──

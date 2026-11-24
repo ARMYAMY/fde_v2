@@ -48,9 +48,10 @@ function caller() {
 }
 
 function createCustomer() {
+  // 拜访记录写权限按 customers.user_id 归属（#79）：测试客户须归当前调用者，否则写操作会被拒绝。
   return db
     .insert(schema.customers)
-    .values({ slug: "faq-risk-customer", name: "FAQ 风险测试客户", data: {}, source: "upload" })
+    .values({ slug: "faq-risk-customer", name: "FAQ 风险测试客户", data: {}, source: "upload", userId: 1 })
     .returning()
     .get();
 }

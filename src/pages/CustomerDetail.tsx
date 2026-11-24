@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { useConfirm } from '@/components/common/AppConfirm';
+import { useAuth } from '@/hooks/useAuth';
+import { useNotify } from '@/components/common/AppNotifications';
 import { useApiCustomers } from '@/hooks/useApiCustomers';
 import { useStages } from '@/hooks/useStages';
 import { useMilestones } from '@/hooks/useMilestones';
@@ -37,6 +39,7 @@ import {
 } from '@/components/customer/EditForms';
 import MethodologyEditForm from '@/components/customer/MethodologyEditForm';
 import ProfileEditForm from '@/components/customer/ProfileEditForm';
+import StakeholderCard from '@/components/customer/StakeholderCard';
 import type {
   PainPoint, AiOpportunity, TalkTrack,
   FaqItem, RiskItem, PocScenario,
@@ -78,9 +81,11 @@ export default function CustomerDetail() {
   const { customerId: customerNameParam } = useParams<{ customerId: string }>();
   const routeName = customerNameParam || '';
   const navigate = useNavigate();
+  const { user, isAdmin } = useAuth();
   const { deleteCustomer, isDeleting } = useApiCustomers();
   const utils = trpc.useUtils();
   const confirmDialog = useConfirm();
+  const notify = useNotify();
 
   // Fetch all visits for this customer name
   const primaryVisitsQuery = trpc.customer.listByName.useQuery(
@@ -127,6 +132,20 @@ export default function CustomerDetail() {
   // 拜访列表变化后把选中项钳制到有效范围（派生值，不再在 useMemo 中 setState）
   const safeIndex = sortedVisits.length > 0 ? Math.min(selectedIndex, sortedVisits.length - 1) : 0;
   const customer = sortedVisits[safeIndex];
+
+  // ── 写权限：本人拜访可写、他人拜访只读、管理员全量 ──
+  const groupId = customer?.customerGroupId ?? 0;
+  const groupAccess = trpc.customerGroup.getBusinessState.useQuery(
+    { groupId },
+    { enabled: groupId > 0, retry: false }
+  );
+  const canWriteVisit = Boolean(
+    user && (isAdmin || (customer?.userId != null && customer.userId === user.id))
+  );
+  const canWriteGroup = Boolean(
+    user && (isAdmin || groupAccess.data?.canWrite === true)
+  );
+  const canDeleteVisit = Boolean(isAdmin);
 
   // ── Data from selected visit ──
   const numericId = customer?.id;
@@ -285,19 +304,19 @@ export default function CustomerDetail() {
                     由 {customer.createdByName} 上传
                   </span>
                 )}
-                {customer?.customerGroupId != null && <BusinessStateBadge groupId={customer.customerGroupId} />}
-                <StageBadge customerId={numericId || 0} groupId={customer?.customerGroupId} stageId={customer?.stageId} />
+                {customer?.customerGroupId != null && <BusinessStateBadge groupId={customer.customerGroupId} canWrite={canWriteGroup} />}
+                <StageBadge customerId={numericId || 0} groupId={customer?.customerGroupId} stageId={customer?.stageId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
               </div>
               <p className="text-white/70 text-sm max-w-2xl">{oneMinuteBrief || summary || ''}</p>
             </div>
             <div className="flex gap-2">
               {customer?.customerGroupId != null && (
-                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} />
+                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canWriteGroup} />
               )}
               {customer?.customerGroupId != null && (
                 <LegacyRecordsDrawer customerGroupId={customer.customerGroupId} />
               )}
-              {sortedVisits.length > 1 && (
+              {canDeleteVisit && sortedVisits.length > 1 && (
                 <button
                   onClick={handleDeleteVisit}
                   disabled={isDeleting}
@@ -308,7 +327,7 @@ export default function CustomerDetail() {
                   删除本次
                 </button>
               )}
-              {sortedVisits.length === 1 && customer.source !== 'builtin' && (
+              {canDeleteVisit && sortedVisits.length === 1 && customer.source !== 'builtin' && (
                 <button
                   onClick={handleDeleteVisit}
                   disabled={isDeleting}
@@ -399,7 +418,7 @@ export default function CustomerDetail() {
         {/* Overview */}
         <TabsContent value="overview" className="space-y-4">
           <SectionCard title="一分钟速览"
-            action={!editingBrief ? (
+            action={!editingBrief && canWriteVisit ? (
               <button onClick={() => { setEditBriefVal(oneMinuteBrief); setEditingBrief(true); }} className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1">
                 <Pencil className="w-3 h-3" /> 编辑
               </button>
@@ -467,23 +486,9 @@ export default function CustomerDetail() {
 
             <SectionCard title="关键人地图">
               <div className="space-y-3">
-                {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => {
-                  const stk = s;
-                  const concerns = asArr<string>(stk.concerns);
-                  return (
-                    <div key={i} className="p-3 rounded-lg bg-[#fafafa] border border-[#f4f4f5]">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-sm font-medium text-[#18181b]">{String(stk.role || '')}</span>
-                        <div className="flex gap-1">
-                          <span className={`px-1.5 py-0.5 text-[10px] rounded ${stk.influence === 'high' ? 'bg-red-100 text-red-600' : stk.influence === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-600'}`}>影响力:{String(stk.influence || '')}</span>
-                          <span className={`px-1.5 py-0.5 text-[10px] rounded ${String(stk.attitude || '').includes('积极') ? 'bg-green-100 text-green-600' : String(stk.attitude || '').includes('谨慎') ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-600'}`}>{String(stk.attitude || '')}</span>
-                        </div>
-                      </div>
-                      {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#71717a] bg-white px-1.5 py-0.5 rounded border border-[#e4e4e7]">{c}</span>))}</div>)}
-                      {Boolean(stk.evidence_quote) && <p className="text-xs text-[#a1a1aa] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
-                    </div>
-                  );
-                })}
+                {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => (
+                  <StakeholderCard key={i} stakeholder={s} />
+                ))}
               </div>
             </SectionCard>
           </div>
@@ -501,21 +506,21 @@ export default function CustomerDetail() {
 
         {/* POC */}
         <TabsContent value="poc" className="space-y-4">
-          <EditableList<PocScenario> items={pocList} addLabel="添加POC场景" emptyText="暂无POC场景，点击添加" onAdd={handleAddPoc} onUpdate={handleUpdatePoc} onDelete={handleDeletePoc} createEmpty={() => ({ name: '', goal: '', success_criteria: [], steps: [], key_points: [], likely_questions: [] })} EditForm={PocEditForm}
+          <EditableList<PocScenario> items={pocList} addLabel="添加POC场景" emptyText="暂无POC场景，点击添加" onAdd={handleAddPoc} onUpdate={handleUpdatePoc} onDelete={handleDeletePoc} createEmpty={() => ({ name: '', goal: '', success_criteria: [], steps: [], key_points: [], likely_questions: [] })} EditForm={PocEditForm} readOnly={!canWriteVisit}
             renderItem={(item) => (<div><p className="text-sm font-medium text-[#18181b]">{item.name}</p><p className="text-xs text-[#71717a] mt-0.5">{item.goal}</p></div>)}
             renderExpand={(item) => (<div className="space-y-3"><div className="space-y-2">{item.success_criteria && item.success_criteria.length > 0 && (<div><label className="text-xs text-[#71717a] block mb-1">成功标准</label><ul className="space-y-1">{item.success_criteria.map((c, i) => (<li key={i} className="text-sm text-[#3f3f46] flex items-center gap-2"><span className="w-5 h-5 bg-green-100 text-green-600 rounded-full flex items-center justify-center text-[10px] flex-shrink-0">{i + 1}</span>{c}</li>))}</ul></div>)}</div></div>)} />
         </TabsContent>
 
         {/* Pains */}
         <TabsContent value="pains" className="space-y-4">
-          <EditableList<PainPoint> items={painList} addLabel="添加痛点" emptyText="暂无痛点，点击添加" onAdd={handleAddPain} onUpdate={handleUpdatePain} onDelete={handleDeletePain} createEmpty={() => ({ pain: '', impact: '', urgency: 'medium' })} EditForm={PainEditForm}
+          <EditableList<PainPoint> items={painList} addLabel="添加痛点" emptyText="暂无痛点，点击添加" onAdd={handleAddPain} onUpdate={handleUpdatePain} onDelete={handleDeletePain} createEmpty={() => ({ pain: '', impact: '', urgency: 'medium' })} EditForm={PainEditForm} readOnly={!canWriteVisit}
             renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${item.urgency === 'high' ? 'bg-red-100 text-red-600' : item.urgency === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-500'}`}>{item.urgency === 'high' ? '紧急' : item.urgency === 'medium' ? '中等' : '低'}</span><p className="text-sm font-medium text-[#18181b]">{item.pain}</p></div><p className="text-xs text-[#71717a]">{item.impact}</p></div>)}
             renderExpand={(item) => (<div className="space-y-2">{item.evidence && (<div className="p-2 bg-[#fafafa] rounded-lg border border-[#f4f4f5]"><p className="text-xs text-[#a1a1aa] italic">&ldquo;{item.evidence.quote}&rdquo;</p>{item.evidence.conclusion && <p className="text-xs text-[#71717a] mt-1">→ {item.evidence.conclusion}</p>}</div>)}</div>)} />
         </TabsContent>
 
         {/* Opportunities */}
         <TabsContent value="opportunities" className="space-y-4">
-          <EditableList<AiOpportunity> items={oppList} addLabel="添加AI机会" emptyText="暂无AI机会，点击添加" onAdd={handleAddOpp} onUpdate={handleUpdateOpp} onDelete={handleDeleteOpp} createEmpty={() => ({ scenario: '', type: 'explicit', priority: 'P2' })} EditForm={OppEditForm}
+          <EditableList<AiOpportunity> items={oppList} addLabel="添加AI机会" emptyText="暂无AI机会，点击添加" onAdd={handleAddOpp} onUpdate={handleUpdateOpp} onDelete={handleDeleteOpp} createEmpty={() => ({ scenario: '', type: 'explicit', priority: 'P2' })} EditForm={OppEditForm} readOnly={!canWriteVisit}
             renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><PriorityBadge priority={item.priority || 'P2'} /><span className={`px-2 py-0.5 text-[10px] rounded-full ${item.type === 'explicit' ? 'bg-red-50 text-red-600' : 'bg-purple-50 text-purple-600'}`}>{item.type === 'explicit' ? '明确需求' : '潜在需求'}</span></div><p className="text-sm font-medium text-[#18181b]">{item.scenario}</p></div>)}
             renderExpand={(item) => (<div className="space-y-2">{item.value && <p className="text-xs text-[#71717a]"><span className="font-medium">价值:</span> {item.value}</p>}{item.difficulty && <p className="text-xs text-[#71717a]"><span className="font-medium">难度:</span> {item.difficulty}</p>}</div>)} />
         </TabsContent>
@@ -523,7 +528,7 @@ export default function CustomerDetail() {
         {/* Methodology */}
         <TabsContent value="methodology" className="space-y-4">
           <SectionCard title="方法论"
-            action={!editingMethodology ? (
+            action={!editingMethodology && canWriteVisit ? (
               <button onClick={() => setEditingMethodology(true)} className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
             ) : undefined}>
             {editingMethodology ? (
@@ -572,7 +577,7 @@ export default function CustomerDetail() {
 
         {/* Talk Tracks */}
         <TabsContent value="talktracks" className="space-y-4">
-          <EditableList<TalkTrack> items={talkList} addLabel="添加话术" emptyText="暂无话术，点击添加" onAdd={handleAddTalk} onUpdate={handleUpdateTalk} onDelete={handleDeleteTalk} createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })} EditForm={TalkEditForm}
+          <EditableList<TalkTrack> items={talkList} addLabel="添加话术" emptyText="暂无话术，点击添加" onAdd={handleAddTalk} onUpdate={handleUpdateTalk} onDelete={handleDeleteTalk} createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })} EditForm={TalkEditForm} readOnly={!canWriteVisit}
             renderItem={(item) => (
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -593,14 +598,14 @@ export default function CustomerDetail() {
 
         {/* FAQ */}
         <TabsContent value="faq" className="space-y-4">
-          <EditableList<FaqItem> items={faqList} addLabel="添加FAQ" emptyText="暂无FAQ，点击添加" onAdd={handleAddFaq} onUpdate={handleUpdateFaq} onDelete={handleDeleteFaq} createEmpty={() => ({ question: '', answer: '', risk: 'low' })} EditForm={FaqEditForm}
+          <EditableList<FaqItem> items={faqList} addLabel="添加FAQ" emptyText="暂无FAQ，点击添加" onAdd={handleAddFaq} onUpdate={handleUpdateFaq} onDelete={handleDeleteFaq} createEmpty={() => ({ question: '', answer: '', risk: 'low' })} EditForm={FaqEditForm} readOnly={!canWriteVisit}
             renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><p className="text-sm font-medium text-[#18181b]">{item.question}</p>{item.risk && <RiskBadge level={item.risk} />}</div><p className="text-xs text-[#71717a] line-clamp-2">{item.answer}</p></div>)}
             renderExpand={(item) => (<div className="space-y-2"><div className="p-3 bg-[#fafafa] rounded-lg border border-[#f4f4f5] flex items-start gap-2"><p className="text-sm text-[#3f3f46] leading-relaxed flex-1">{item.answer}</p><CopyButton text={item.answer} /></div>{item.needs_internal_confirmation && <p className="text-xs text-orange-600">&#9888; 需内部确认</p>}</div>)} />
         </TabsContent>
 
         {/* Risks */}
         <TabsContent value="risks" className="space-y-4">
-          <EditableList<RiskItem> items={riskList} addLabel="添加风险" emptyText="暂无风险项，点击添加" onAdd={handleAddRisk} onUpdate={handleUpdateRisk} onDelete={handleDeleteRisk} createEmpty={() => ({ risk: '', level: 'medium', category: 'general' })} EditForm={RiskEditForm}
+          <EditableList<RiskItem> items={riskList} addLabel="添加风险" emptyText="暂无风险项，点击添加" onAdd={handleAddRisk} onUpdate={handleUpdateRisk} onDelete={handleDeleteRisk} createEmpty={() => ({ risk: '', level: 'medium', category: 'general' })} EditForm={RiskEditForm} readOnly={!canWriteVisit}
             renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><RiskBadge level={item.level || 'medium'} />{item.category && <span className="px-2 py-0.5 bg-zinc-100 text-zinc-500 text-[10px] rounded">{RISK_CATEGORY_LABELS[item.category] ?? item.category}</span>}</div><p className="text-sm font-medium text-[#18181b]">{item.risk}</p></div>)}
             renderExpand={(item) => (<div className="space-y-2">{item.mitigation && <p className="text-xs text-[#71717a]"><span className="font-medium">缓解措施:</span> {item.mitigation}</p>}</div>)} />
         </TabsContent>
@@ -608,12 +613,21 @@ export default function CustomerDetail() {
         {/* Profile */}
         <TabsContent value="profile" className="space-y-4">
           <SectionCard title="画像与团队"
-            action={!editingProfile ? (
+            action={!editingProfile && canWriteVisit ? (
               <button onClick={() => setEditingProfile(true)} className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
             ) : undefined}>
             {editingProfile ? (
               <ProfileEditForm profile={customerProfile as unknown as ComponentProps<typeof ProfileEditForm>['profile']} stakeholders={asArr<Record<string, unknown>>(data.stakeholders) as unknown as ComponentProps<typeof ProfileEditForm>['stakeholders']}
-                onSave={async (savedProfile, savedStk) => { setEditingProfile(false); const newData = { ...data, customer_profile: savedProfile, stakeholders: savedStk }; await customerUpdate.update({ slug, data: newData }); }}
+                onSave={async (savedProfile, savedStk) => {
+                  const newData = { ...data, customer_profile: savedProfile, stakeholders: savedStk };
+                  try {
+                    await customerUpdate.update({ slug, data: newData });
+                    setEditingProfile(false);
+                    notify.success('画像与团队已保存');
+                  } catch (err) {
+                    notify.error('画像与团队保存失败', err instanceof Error ? err.message : '请稍后重试');
+                  }
+                }}
                 onCancel={() => setEditingProfile(false)} />
             ) : (
               <>
@@ -645,23 +659,9 @@ export default function CustomerDetail() {
 
                 <SectionCard title="关键人地图">
                   <div className="space-y-3">
-                    {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => {
-                      const stk = s;
-                      const concerns = asArr<string>(stk.concerns);
-                      return (
-                        <div key={i} className="p-3 rounded-lg bg-[#fafafa] border border-[#f4f4f5]">
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-sm font-medium text-[#18181b]">{String(stk.role || '')}</span>
-                            <div className="flex gap-1">
-                              <span className={`px-1.5 py-0.5 text-[10px] rounded ${stk.influence === 'high' ? 'bg-red-100 text-red-600' : stk.influence === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-600'}`}>影响力:{String(stk.influence || '')}</span>
-                              <span className={`px-1.5 py-0.5 text-[10px] rounded ${String(stk.attitude || '').includes('积极') ? 'bg-green-100 text-green-600' : String(stk.attitude || '').includes('谨慎') ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-600'}`}>{String(stk.attitude || '')}</span>
-                            </div>
-                          </div>
-                          {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#71717a] bg-white px-1.5 py-0.5 rounded border border-[#e4e4e7]">{c}</span>))}</div>)}
-                          {Boolean(stk.evidence_quote) && <p className="text-xs text-[#a1a1aa] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
-                        </div>
-                      );
-                    })}
+                    {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => (
+                      <StakeholderCard key={i} stakeholder={s} />
+                    ))}
                   </div>
                 </SectionCard>
               </>
@@ -682,12 +682,12 @@ export default function CustomerDetail() {
 
         {/* Weekly Progress */}
         <TabsContent value="progress" className="space-y-4">
-          <CustomerWeeklyProgress customerId={numericId || 0} />
+          <CustomerWeeklyProgress customerId={numericId || 0} canWrite={canWriteVisit} />
         </TabsContent>
 
         {/* Milestones */}
         <TabsContent value="milestones" className="space-y-4">
-          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} />
+          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
         </TabsContent>
       </Tabs>
     </div>
@@ -696,7 +696,7 @@ export default function CustomerDetail() {
 
 // ── Stage Badge Component ───────────────────────────
 
-function BusinessStateBadge({ groupId }: { groupId: number }) {
+function BusinessStateBadge({ groupId, canWrite }: { groupId: number; canWrite: boolean }) {
   const utils = trpc.useUtils();
   const stateQuery = trpc.customerGroup.getBusinessState.useQuery({ groupId });
   const mutation = trpc.customerGroup.setBusinessState.useMutation({
@@ -708,6 +708,13 @@ function BusinessStateBadge({ groupId }: { groupId: number }) {
     },
   });
   const value = stateQuery.data?.primaryBusinessState ?? 'opportunity';
+  if (!canWrite) {
+    return (
+      <span className="rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-xs text-white/80">
+        {value === 'project' ? '项目' : '商机'}
+      </span>
+    );
+  }
   return (
     <select
       value={value}
@@ -725,7 +732,7 @@ function BusinessStateBadge({ groupId }: { groupId: number }) {
   );
 }
 
-function StageBadge({ customerId, groupId, stageId }: { customerId: number; groupId?: number | null; stageId?: number | null }) {
+function StageBadge({ customerId, groupId, stageId, canWrite }: { customerId: number; groupId?: number | null; stageId?: number | null; canWrite: boolean }) {
   const { list } = useStages();
   const utils = trpc.useUtils();
   const stateQuery = trpc.customerGroup.getBusinessState.useQuery(
@@ -784,15 +791,23 @@ function StageBadge({ customerId, groupId, stageId }: { customerId: number; grou
     );
   }
 
+  const style = {
+    backgroundColor: currentStage ? currentStage.color + '40' : '#a1a1aa40',
+    color: currentStage ? currentStage.color : '#a1a1aa',
+    border: `1px solid ${currentStage ? currentStage.color + '60' : '#a1a1aa60'}`,
+  };
+  if (!canWrite) {
+    return (
+      <span className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-full" style={style}>
+        {currentStage ? currentStage.name : '未设置'}
+      </span>
+    );
+  }
   return (
     <button
       onClick={() => setEditing(true)}
       className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-full transition-colors"
-      style={{
-        backgroundColor: currentStage ? currentStage.color + '40' : '#a1a1aa40',
-        color: currentStage ? currentStage.color : '#a1a1aa',
-        border: `1px solid ${currentStage ? currentStage.color + '60' : '#a1a1aa60'}`,
-      }}
+      style={style}
       title="点击编辑阶段"
     >
       {currentStage ? currentStage.name : '未设置'}
@@ -803,7 +818,7 @@ function StageBadge({ customerId, groupId, stageId }: { customerId: number; grou
 
 // ── Customer Weekly Progress Component ──────────────
 
-function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
+function CustomerWeeklyProgress({ customerId, canWrite }: { customerId: number; canWrite: boolean }) {
   const [weekStart, setWeekStart] = useState(() => {
     const d = new Date();
     const day = d.getDay();
@@ -895,13 +910,15 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
           </button>
         </div>
         {!isEditing ? (
-          <button
-            onClick={handleEdit}
-            className="flex items-center gap-1 px-3 py-1.5 text-xs text-[#ed1c24] hover:bg-[#ed1c24]/10 rounded-lg transition-colors"
-          >
-            <Pencil className="w-3 h-3" />
-            {progress ? '编辑' : '填写'}
-          </button>
+          canWrite ? (
+            <button
+              onClick={handleEdit}
+              className="flex items-center gap-1 px-3 py-1.5 text-xs text-[#ed1c24] hover:bg-[#ed1c24]/10 rounded-lg transition-colors"
+            >
+              <Pencil className="w-3 h-3" />
+              {progress ? '编辑' : '填写'}
+            </button>
+          ) : null
         ) : (
           <div className="flex items-center gap-2">
             <button
@@ -1005,12 +1022,14 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
       ) : (
         <div className="bg-white rounded-xl p-8 border border-[#e4e4e7] text-center">
           <p className="text-sm text-[#a1a1aa]">本周暂无进展记录</p>
-          <button
-            onClick={handleEdit}
-            className="mt-3 px-4 py-2 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors"
-          >
-            填写本周进展
-          </button>
+          {canWrite && (
+            <button
+              onClick={handleEdit}
+              className="mt-3 px-4 py-2 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors"
+            >
+              填写本周进展
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1019,7 +1038,7 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
 
 // ── Customer Milestones Component ───────────────────
 
-function CustomerMilestones({ customerId, customerGroupId }: { customerId: number; customerGroupId?: number | null }) {
+export function CustomerMilestones({ customerId, customerGroupId, canWrite }: { customerId: number; customerGroupId?: number | null; canWrite: boolean }) {
   const { listByCustomer, create, toggleStatus, deleteMilestone, importTemplate } = useMilestones(customerId, customerGroupId);
   const [isAdding, setIsAdding] = useState(false);
   const [editTitle, setEditTitle] = useState('');
@@ -1070,7 +1089,7 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
   return (
     <div className="space-y-4">
       {/* Add button */}
-      <div className="flex justify-end gap-2">
+      {canWrite && <div className="flex justify-end gap-2">
         <button
           onClick={() => {
             const today = new Date();
@@ -1094,7 +1113,7 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
           <Plus className="w-4 h-4" />
           新增节点
         </button>
-      </div>
+      </div>}
 
       {/* Add form */}
       {isAdding && (
@@ -1167,13 +1186,17 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
           <div className="space-y-2">
             {upcoming.map(m => (
               <div key={m.id} className={`bg-white p-4 rounded-xl border flex items-center gap-4 ${m.status === 'overdue' ? 'border-red-300 bg-red-50/40' : 'border-[#e4e4e7]'}`}>
-                <button
-                  onClick={() => toggleStatus.mutate({ id: m.id! })}
-                  className="flex-shrink-0 text-[#d4d4d8] hover:text-[#22c55e] transition-colors"
-                  title="标记为完成"
-                >
-                  <Circle className="w-5 h-5" />
-                </button>
+                {m.canWrite ? (
+                  <button
+                    onClick={() => toggleStatus.mutate({ id: m.id! })}
+                    className="flex-shrink-0 text-[#d4d4d8] hover:text-[#22c55e] transition-colors"
+                    title="标记为完成"
+                  >
+                    <Circle className="w-5 h-5" />
+                  </button>
+                ) : (
+                  <Circle className="w-5 h-5 flex-shrink-0 text-[#d4d4d8]" />
+                )}
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     {typeIcon(m.type)}
@@ -1187,12 +1210,15 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
                     {m.note && <span className="text-xs text-[#a1a1aa]">{m.note}</span>}
                   </div>
                 </div>
-                <button
-                  onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
-                  className="text-[#d4d4d8] hover:text-red-500 transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                {m.canWrite && (
+                  <button
+                    onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
+                    className="text-[#d4d4d8] hover:text-red-500 transition-colors"
+                    title="删除节点"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -1206,13 +1232,17 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
           <div className="space-y-2">
             {done.map(m => (
               <div key={m.id} className="bg-white p-4 rounded-xl border border-[#f4f4f5] flex items-center gap-4 opacity-60">
-                <button
-                  onClick={() => toggleStatus.mutate({ id: m.id! })}
-                  className="flex-shrink-0 text-[#22c55e]"
-                  title="标记为未完成"
-                >
-                  <CheckCircle2 className="w-5 h-5" />
-                </button>
+                {m.canWrite ? (
+                  <button
+                    onClick={() => toggleStatus.mutate({ id: m.id! })}
+                    className="flex-shrink-0 text-[#22c55e]"
+                    title="标记为未完成"
+                  >
+                    <CheckCircle2 className="w-5 h-5" />
+                  </button>
+                ) : (
+                  <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-[#22c55e]" />
+                )}
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     {typeIcon(m.type)}
@@ -1221,12 +1251,15 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
                   </div>
                   <span className="text-xs text-[#a1a1aa]">{m.date}</span>
                 </div>
-                <button
-                  onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
-                  className="text-[#d4d4d8] hover:text-red-500 transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                {m.canWrite && (
+                  <button
+                    onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
+                    className="text-[#d4d4d8] hover:text-red-500 transition-colors"
+                    title="删除节点"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -1236,7 +1269,7 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
       {milestones.length === 0 && (
         <div className="bg-white rounded-xl p-8 border border-[#e4e4e7] text-center">
           <p className="text-sm text-[#a1a1aa]">暂无关键节点</p>
-          <p className="text-xs text-[#d4d4d8] mt-1">点击上方按钮添加第一个节点</p>
+          {canWrite && <p className="text-xs text-[#d4d4d8] mt-1">点击上方按钮添加第一个节点</p>}
         </div>
       )}
     </div>

@@ -35,6 +35,16 @@ pnpm dev                  # Vite + Hono 同端口：http://localhost:3000/
 - 注册后账号默认 `pending`，本地库可手工改为 `approved` 后登录（见 `docs/local-dev-workflow.md`）
 - 本地库是仓库根目录的 `fde_training.db`（已被 `.gitignore` 忽略），**不要**指向生产库
 
+全新库初始化（仅本地或明确授权的新实例；不要把 `DATABASE_PATH` 指向已有数据的库）：
+
+```bash
+pnpm db:push                       # 按 db/schema.ts 建表
+pnpm exec tsx db/seed.ts           # 示例客户 + 对应 customer_groups（空库初始化后即可建项目）
+pnpm exec tsx db/seed-modules.ts   # 示例客户的模块数据
+```
+
+`db/seed.ts` 会为每个示例客户创建（或按规范化名复用）同名客户分组，并回填 `customers.customer_group_id`；重复执行不会新增重复分组。需要项目空间时按 `.env.example` 开启 `FEATURE_PROJECT_SPACE=true` 并重启服务。
+
 提交前门禁：
 
 ```bash

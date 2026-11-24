@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { Link } from 'react-router';
 import { HelpCircle, Search, AlertTriangle } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
+import { useAuth } from '@/hooks/useAuth';
 import { Input } from '@/components/ui/input';
 import EditableList from '@/components/common/EditableList';
 import { FaqEditForm } from '@/components/customer/EditForms';
@@ -15,6 +16,7 @@ import { presetIconSvg } from "@/components/icons/presetIcons";
 
 export default function FaqCenter() {
   const utils = trpc.useUtils();
+  const { user, isAdmin } = useAuth();
   const apiRisk = (value: unknown): 'low' | 'medium' | 'high' => {
     const normalized = normalizeRiskLevel(value);
     return normalized === 'unknown' ? 'low' : normalized;
@@ -23,6 +25,10 @@ export default function FaqCenter() {
     retry: false,
   });
   const { data: customers } = trpc.customer.list.useQuery(undefined, { retry: false });
+  const writableCustomers = useMemo(
+    () => (customers ?? []).filter(c => isAdmin || c.userId === user?.id),
+    [customers, isAdmin, user?.id]
+  );
 
   const createMut = trpc.aggregate.createFaqItem.useMutation({
     onSuccess: () => utils.aggregate.listAllFaqItems.invalidate(),
@@ -51,6 +57,7 @@ export default function FaqCenter() {
       needs_internal_confirmation: !!f.needsInternalConfirmation,
       customerId: String(f.customerSlug ?? ''),
       customerName: String(f.customerName ?? ''),
+      canWrite: f.canWrite,
     }));
   }, [dbFaqs]);
 
@@ -74,10 +81,10 @@ export default function FaqCenter() {
   const highRiskCount = faqs.filter(f => normalizeRiskLevel(f.risk) === 'high').length;
 
   const handleAdd = (item: FaqItem) => {
-    if (!customers || customers.length === 0) return;
-    if (customers.length === 1) {
+    if (writableCustomers.length === 0) return;
+    if (writableCustomers.length === 1) {
       createMut.mutate({
-        customerId: customers[0].id,
+        customerId: writableCustomers[0].id,
         question: item.question,
         answer: item.answer,
         risk: apiRisk(item.risk),
@@ -85,7 +92,7 @@ export default function FaqCenter() {
       });
     } else {
       setPendingAdd(item);
-      setSelectedCustomerId(customers[0].id);
+      setSelectedCustomerId(writableCustomers[0].id);
       setShowCustomerSelect(true);
     }
   };
@@ -189,7 +196,7 @@ export default function FaqCenter() {
               onChange={e => setSelectedCustomerId(Number(e.target.value))}
               className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] mb-4 focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
             >
-              {customers?.map(c => (
+              {writableCustomers.map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
@@ -222,6 +229,7 @@ export default function FaqCenter() {
         onDelete={handleDelete}
         createEmpty={() => ({ question: '', answer: '', risk: 'low' })}
         EditForm={FaqEditForm}
+        readOnly={writableCustomers.length === 0 ? true : (_item, index) => !filtered[index]?.canWrite}
         renderItem={(item) => {
           const link = customerPath(item.customerName);
           return (
