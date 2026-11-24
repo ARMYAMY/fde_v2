@@ -68,8 +68,8 @@ for name, source in runtime_packages.items():
 # Bundles keep better-sqlite3 external (the server ships it as a runtime dependency),
 # so the rehearsal needs the real package beside the app, not just the native module.
 # Link (not copy) so the package's own pnpm sibling deps such as bindings still resolve.
-sqlite3 = Path("node_modules/better-sqlite3").resolve(strict=True)
-(root / "node_modules" / "better-sqlite3").symlink_to(sqlite3)
+sqlite_pkg = Path("node_modules/better-sqlite3").resolve(strict=True)
+(root / "node_modules" / "better-sqlite3").symlink_to(sqlite_pkg)
 os.umask(0o077)
 admin = root / "admin.sock"
 ca = root / "data/caddy/pki/authorities/local/root.crt"
