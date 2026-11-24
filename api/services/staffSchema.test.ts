@@ -85,9 +85,8 @@ describe("migrateStaffSchema", () => {
     ).toBe(1);
   });
 
-  it("空库不建业务表，只准备 schema_migrations", () => {
+  it("空库完全不做写入，交给 drizzle 建表", () => {
     migrateStaffSchema(db);
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'fde_staff'").get()).toBeUndefined();
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'schema_migrations'").get()).toBeTruthy();
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('fde_staff', 'fde_staff_projects', 'schema_migrations')").get()).toBeUndefined();
   });
 });

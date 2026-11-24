@@ -63,17 +63,8 @@ function isSchemaReady(db: Database.Database, tables: Set<string>): boolean {
 
 export function migrateStaffSchema(db: Database.Database): void {
   const tables = readTables(db);
-  // 全新空库交给 drizzle-kit push / 生成 SQL 建表，这里不越权建业务表；仍准备 schema_migrations。
-  if (!tables.has("fde_staff") && !tables.has("fde_staff_projects")) {
-    try {
-      db.exec(
-        "CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL DEFAULT (unixepoch()))"
-      );
-    } catch (error) {
-      if ((error as { code?: string }).code !== "SQLITE_BUSY") throw error;
-    }
-    return;
-  }
+  // 全新空库交给 drizzle-kit push / 生成 SQL 建表：这里完全不写入，避免污染新库夹具。
+  if (!tables.has("fde_staff") && !tables.has("fde_staff_projects")) return;
   // 已就绪的库只读返回：否则每次连接都抢写锁，并发进程会直接 SQLITE_BUSY。
   if (isSchemaReady(db, tables)) return;
 

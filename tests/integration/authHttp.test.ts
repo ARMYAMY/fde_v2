@@ -29,8 +29,7 @@ async function login(username:string) { return (await api().auth.login.mutate({u
 
 beforeAll(async()=>{
   // The runner must provide a new, owned database for this invocation.
-  // 人员库自愈迁移会先建记账表 schema_migrations，这里只把业务表视为“已被使用”。
-  if(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name <> 'schema_migrations'").all().length)
+  if(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length)
     throw Error("Refusing to reuse a populated test database");
   const empty=await generateSQLiteDrizzleJson({});
   const current=await generateSQLiteDrizzleJson(schema);
