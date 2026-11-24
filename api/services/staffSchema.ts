@@ -54,12 +54,11 @@ function readTables(db: Database.Database): Set<string> {
   );
 }
 
-/** 只读检查：列已补齐且迁移已记账时不再进入写事务。 */
+/** 只读检查：列齐即可跳过错写事务；记账行只用于记录旧库迁移，不是就绪前提。 */
 function isSchemaReady(db: Database.Database, tables: Set<string>): boolean {
   if (tables.has("fde_staff") && missingColumns(db, "fde_staff", STAFF_COLUMNS).length > 0) return false;
   if (tables.has("fde_staff_projects") && missingColumns(db, "fde_staff_projects", STAFF_PROJECT_COLUMNS).length > 0) return false;
-  if (!tables.has("schema_migrations")) return false;
-  return Boolean(db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(STAFF_SCHEMA_MIGRATION));
+  return true;
 }
 
 export function migrateStaffSchema(db: Database.Database): void {
