@@ -76,8 +76,9 @@ export default function Login() {
         await register(username.trim(), password, displayName.trim() || undefined);
         setRegisterDone(true);
       }
-    } catch {
-      // Error is handled by the hook
+    } catch (err) {
+      // 登录/注册失败原因直接落到表单横幅：全局 401 处理会跳过 auth 接口，且 hook 的 onError 不可靠。
+      setValidation((err as Error)?.message || '登录失败，请稍后重试');
     }
   };
 

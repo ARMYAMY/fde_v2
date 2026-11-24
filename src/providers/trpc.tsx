@@ -40,6 +40,9 @@ export const trpcClient = trpc.createClient({
       // Add a custom fetch that handles network errors gracefully
       // and force re-login when the token has expired (401)
       fetch(input, init) {
+        const requestUrl = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        // 登录/注册失败本身也是 401，不能触发“会话过期”重载，否则用户看不到失败原因。
+        const authAttempt = /\/api\/trpc\/auth\.(?:login|register)/.test(requestUrl);
         return globalThis.fetch(input, {
           ...(init ?? {}),
           credentials: "include",
@@ -52,7 +55,7 @@ export const trpcClient = trpc.createClient({
             window.location.reload();
           };
           if (res.status === 401) {
-            handle401();
+            if (!authAttempt) handle401();
             return res;
           }
           if (res.ok) {
@@ -64,7 +67,7 @@ export const trpcClient = trpc.createClient({
                 const unauthorized = arr.some(
                   (r: { error?: { data?: { code?: string } } } | null) => r?.error?.data?.code === "UNAUTHORIZED"
                 );
-                if (unauthorized) handle401();
+                if (unauthorized && !authAttempt) handle401();
                 return res;
               })
               .catch(() => res);

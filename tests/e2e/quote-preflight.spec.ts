@@ -8,11 +8,11 @@ for (const width of [1440, 390]) {
     await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");
     await page.locator('form button[type="submit"]').click();
     await expect(page).not.toHaveURL(/#\/login/);
-    const token = await page.evaluate(() => localStorage.getItem("ai_fde_token"));
-    expect(token).toBeTruthy();
+    const sessionCookie = (await page.context().cookies()).find(cookie => cookie.name === "ai_fde_token");
+    expect(sessionCookie).toBeTruthy();
 
+    // 登录态已迁 HttpOnly Cookie；page.request 共享同一 cookie jar，无需 Authorization 头。
     const response = await page.request.post("/api/trpc/quote.create", {
-      headers: { Authorization: `Bearer ${token}` },
       data: {
         json: {
           title: `发送前检查演练 ${width}`,
