@@ -10,7 +10,8 @@
  */
 import { z, type ZodType } from "zod";
 import { resolveAiConfig } from "../services/aiServiceConfig";
-import { providerCall, providerJson, thinkingParams } from "../services/aiProvider";
+import { providerJson, thinkingParams } from "../services/aiProvider";
+import { openAiCall } from "../services/aiFallback";
 import { AiServiceError } from "../services/aiResources";
 import { reportAiFirstToken, reportAiText } from "../services/aiTaskProgress";
 
@@ -120,28 +121,47 @@ async function rawChatCompletion(
   opts: LlmChatOptions & { timeoutMs: number; visibleText?: boolean }
 ): Promise<string> {
   if (opts.signal?.aborted) throw new LlmError("AI请求已取消", "network", "cancelled");
-  let config: ReturnType<typeof resolveAiConfig>;
-  try { config = resolveAiConfig(); }
-  catch (error) { throw new LlmError(error instanceof AiServiceError ? error.message : "AI配置异常", "config", error instanceof AiServiceError ? error.code : "config"); }
-  let call: ReturnType<typeof providerCall>;
-  try { call = providerCall(config, "background_text", opts.signal, opts.timeoutMs); }
-  catch (error) {
+  // 首选连接/首选模型不通时按链路切到兜底模型、再切兜底连接；
+  // 下游一旦开始出片就不再切换（见 aiFallback 注释）。
+  let opened: Awaited<ReturnType<typeof openAiCall>>;
+  try {
+    opened = await openAiCall(
+      "background_text",
+      { signal: opts.signal, timeoutMs: opts.timeoutMs },
+      (config, call) =>
+        call.fetch(
+          "/v1/chat/completions",
+          JSON.stringify({
+            model: config.model,
+            messages,
+            temperature: opts.temperature ?? 0.3,
+            max_tokens: opts.maxTokens ?? 8192,
+            // 流式返回：网关/代理对“连接已建立但长时间无字节”的非流式请求会主动掐断
+            // （实测 60–75s 必断）；流式持续出片可保活，同时让首片到达即可判定通道健康。
+            // 上游不支持流式时按非流式响应回退解析（content-type 判别）。
+            stream: true,
+            ...thinkingParams(config),
+          })
+        )
+    );
+  } catch (error) {
     if (opts.signal?.aborted) throw new LlmError("AI请求已取消", "network", "cancelled");
-    throw new LlmError("AI服务繁忙，请稍后重试", "config", error instanceof AiServiceError ? error.code : "busy");
+    if (error instanceof AiServiceError) {
+      if (error.code === "config")
+        throw new LlmError(error.message, "config", error.code);
+      if (error.code !== "network" && error.code !== "provider")
+        throw new LlmError("AI服务繁忙，请稍后重试", "config", error.code);
+      throw new LlmError(
+        error.code === "network" ? "LLM 网络请求失败：连接或响应中断" : error.message,
+        error.code === "network" ? "network" : "provider"
+      );
+    }
+    // 走到这里只可能是链路/连接表解析失败（传输异常都是 AiServiceError），按配置错误报。
+    throw new LlmError("AI配置异常", "config", "config");
   }
+  const { call, response } = opened;
 
   try {
-    const response = await call.fetch("/v1/chat/completions", JSON.stringify({
-      model: config.model,
-      messages,
-      temperature: opts.temperature ?? 0.3,
-      max_tokens: opts.maxTokens ?? 8192,
-      // 流式返回：网关/代理对“连接已建立但长时间无字节”的非流式请求会主动掐断
-      // （实测 60–75s 必断）；流式持续出片可保活，同时让首片到达即可判定通道健康。
-      // 上游不支持流式时按非流式响应回退解析（content-type 判别）。
-      stream: true,
-      ...thinkingParams(config),
-    }));
     const isSse = (response.headers.get("content-type") ?? "").includes("text/event-stream");
     if (!isSse) {
       const data = (await providerJson(response, call.signal)) as {

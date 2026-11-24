@@ -2,9 +2,9 @@ import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import { chatRequestSchema } from "@contracts/aiService";
 import { getSessionUserFromRequest, type SessionUser } from "../context";
-import { resolveAiConfig } from "../services/aiServiceConfig";
 import { AiServiceError } from "../services/aiResources";
-import { aiTimeout, providerCall, providerJson, thinkingParams } from "../services/aiProvider";
+import { openAiCall } from "../services/aiFallback";
+import { aiTimeout, providerJson, thinkingParams } from "../services/aiProvider";
 
 export const aiRoutes = new Hono<{ Variables: { user: SessionUser } }>();
 aiRoutes.use("*", async (c, next) => {
@@ -52,30 +52,33 @@ aiRoutes.post("/chat", async c => {
   if (!parsed.success)
     throw new AiServiceError("provider", "AI请求用途或参数不支持", 400);
   const user = c.get("user");
-  const input = parsed.data,
-    config = resolveAiConfig();
-  const call = providerCall(
-    config,
+  const input = parsed.data;
+  // 首选连接/首选模型发起失败时按链路切兜底；拿到响应（含 SSE）后不再切换。
+  const opened = await openAiCall(
     input.purpose,
-    c.req.raw.signal,
-    aiTimeout("AI_CHAT_TOTAL_TIMEOUT_MS", 30 * 60_000),
-    user.id
+    {
+      signal: c.req.raw.signal,
+      timeoutMs: aiTimeout("AI_CHAT_TOTAL_TIMEOUT_MS", 30 * 60_000),
+      userId: user.id,
+    },
+    (config, call) =>
+      call.fetch(
+        "/v1/chat/completions",
+        JSON.stringify({
+          model: config.model,
+          messages: input.messages,
+          temperature: input.temperature ?? 0.3,
+          max_tokens:
+            input.max_tokens ??
+            (input.purpose === "weekly_section" ? 8192 : 32768),
+          stream: input.stream ?? true,
+          ...thinkingParams(config),
+        })
+      )
   );
+  const { call, response } = opened;
   let handedOff = false;
   try {
-    const response = await call.fetch(
-      "/v1/chat/completions",
-      JSON.stringify({
-        model: config.model,
-        messages: input.messages,
-        temperature: input.temperature ?? 0.3,
-        max_tokens:
-          input.max_tokens ??
-          (input.purpose === "weekly_section" ? 8192 : 32768),
-        stream: input.stream ?? true,
-        ...thinkingParams(config),
-      })
-    );
     if (
       !(response.headers.get("content-type") || "").includes(
         "text/event-stream"
@@ -217,47 +220,51 @@ async function boundedAudioForm(request: Request, signal: AbortSignal) {
 }
 aiRoutes.post("/transcribe", async c => {
   const user = c.get("user");
-  const config = resolveAiConfig();
-  const call = providerCall(
-    config,
+  // 先把录音上传解析并校验完，再进连接链路：兜底时只需换地址，不重复上传。
+  const form = await boundedAudioForm(c.req.raw, c.req.raw.signal),
+    file = form.get("file");
+  let invalidField = false;
+  form.forEach((_value, key) => {
+    if (!["file", "language", "response_format"].includes(key))
+      invalidField = true;
+  });
+  if (invalidField || form.getAll("file").length !== 1)
+    throw new AiServiceError("provider", "录音请求参数不支持", 400);
+  if (
+    !(file instanceof File) ||
+    file.size === 0 ||
+    file.size > 10 * 1024 * 1024 ||
+    !/\.(wav|mp3|ogg|flac|aac|m4a|mp4|webm)$/i.test(file.name) ||
+    !audioSignature(new Uint8Array(await file.slice(0, 64).arrayBuffer()))
+  )
+    throw new AiServiceError("provider", "录音格式无效或文件超过10MB", 400);
+  const format = form.get("response_format") || "verbose_json",
+    language = form.get("language");
+  if (
+    !["json", "verbose_json"].includes(String(format)) ||
+    (language && !/^[a-z-]{2,12}$/i.test(String(language)))
+  )
+    throw new AiServiceError("provider", "转写参数无效", 400);
+  const opened = await openAiCall(
     "audio_transcription",
-    c.req.raw.signal,
-    aiTimeout("AI_AUDIO_TOTAL_TIMEOUT_MS", 20 * 60_000),
-    user.id
+    {
+      signal: c.req.raw.signal,
+      timeoutMs: aiTimeout("AI_AUDIO_TOTAL_TIMEOUT_MS", 20 * 60_000),
+      userId: user.id,
+    },
+    (config, call) => {
+      // 每次尝试重建表单：兜底连接用自己的地址与录音模型。
+      const outgoing = new FormData();
+      outgoing.append("file", file);
+      outgoing.append("model", config.audioModel);
+      outgoing.append("response_format", String(format));
+      if (language) outgoing.append("language", String(language));
+      return call.fetch("/v1/audio/transcriptions", outgoing);
+    }
   );
+  const { call } = opened;
   try {
-    const form = await boundedAudioForm(c.req.raw, call.signal),
-      file = form.get("file");
-    let invalidField = false;
-    form.forEach((_value, key) => {
-      if (!["file", "language", "response_format"].includes(key))
-        invalidField = true;
-    });
-    if (invalidField || form.getAll("file").length !== 1)
-      throw new AiServiceError("provider", "录音请求参数不支持", 400);
-    if (
-      !(file instanceof File) ||
-      file.size === 0 ||
-      file.size > 10 * 1024 * 1024 ||
-      !/\.(wav|mp3|ogg|flac|aac|m4a|mp4|webm)$/i.test(file.name) ||
-      !audioSignature(new Uint8Array(await file.slice(0, 64).arrayBuffer()))
-    )
-      throw new AiServiceError("provider", "录音格式无效或文件超过10MB", 400);
-    const format = form.get("response_format") || "verbose_json",
-      language = form.get("language");
-    if (
-      !["json", "verbose_json"].includes(String(format)) ||
-      (language && !/^[a-z-]{2,12}$/i.test(String(language)))
-    )
-      throw new AiServiceError("provider", "转写参数无效", 400);
-    const outgoing = new FormData();
-    outgoing.append("file", file);
-    outgoing.append("model", config.audioModel);
-    outgoing.append("response_format", String(format));
-    if (language) outgoing.append("language", String(language));
-    const data = await providerJson(
-      await call.fetch("/v1/audio/transcriptions", outgoing)
-    );
+    const data = await providerJson(opened.response);
     if (data.error || typeof data.text !== "string")
       throw new AiServiceError("provider", "转写响应无效，请重试");
     call.finish("success", data.usage);

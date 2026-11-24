@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resolveAiConfig = vi.hoisted(() => vi.fn());
-vi.mock("../services/aiServiceConfig", () => ({ resolveAiConfig }));
+const resolveAiChain = vi.hoisted(() => vi.fn());
+vi.mock("../services/aiServiceConfig", () => ({ resolveAiConfig, resolveAiChain }));
 
 import { cosineSimilarity, embedTexts, embedQuery, rerankDocuments, RetrievalError } from "./sensetimeRetrieval";
 
