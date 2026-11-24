@@ -65,3 +65,70 @@ export type AiModelList = {
   baseUrl: string;
   models: { id: string; ownedBy?: string }[];
 };
+
+/** 一条接口连接：地址 + Key + 首选模型 + 兜底模型；顺序即优先级（第一条为首选连接）。 */
+export const aiEndpointInputSchema = z
+  .object({
+    /** 已保存连接的 ID；新填写项不带 ID。 */
+    id: z.number().int().positive().optional(),
+    label: z.string().trim().max(60),
+    baseUrl: aiBaseUrlSchema,
+    /** 省略 = 沿用该连接已保存的 Key；新建连接必须填写。 */
+    apiKey: z.string().trim().max(4096).optional(),
+    /** 首选模型；空串表示沿用环境默认模型。 */
+    model: z.string().trim().max(200).optional(),
+    /** 兜底模型；空串表示该连接不做模型级兜底。 */
+    fallbackModel: z.string().trim().max(200).optional(),
+    enabled: z.boolean(),
+  })
+  .strict();
+export const aiEndpointsInputSchema = z
+  .object({
+    expectedVersion: z.number().int().nonnegative(),
+    thinkingEnabled: z.boolean().optional(),
+    /** 最多 5 条连接（含首选）：再多只会拉长失败时的等待。 */
+    endpoints: z.array(aiEndpointInputSchema).min(1).max(5),
+  })
+  .strict();
+export const aiEndpointTestInputSchema = z
+  .object({
+    endpoint: aiEndpointInputSchema,
+    thinkingEnabled: z.boolean().optional(),
+    expectedVersion: z.number().int().nonnegative(),
+  })
+  .strict();
+export const aiEndpointModelsInputSchema = z
+  .object({
+    endpoint: aiEndpointInputSchema.pick({ id: true, baseUrl: true, apiKey: true }),
+    expectedVersion: z.number().int().nonnegative(),
+  })
+  .strict();
+
+/** 单个连接的检测结果：首选模型 + 兜底模型各测一次。 */
+export type AiEndpointChecks = {
+  primary: CapabilityCheck;
+  fallback: CapabilityCheck | null;
+};
+export type AiEndpointView = {
+  /** null = 尚未保存的新连接。 */
+  id: number | null;
+  label: string;
+  baseUrl: string;
+  hasKey: boolean;
+  model: string;
+  fallbackModel: string;
+  enabled: boolean;
+  checks: AiEndpointChecks | null;
+  checkedAt: string | null;
+};
+/** 实际调用时会依次尝试的「连接 × 模型」组合，供界面展示生效链路。 */
+export type AiChainStep = {
+  endpointId: number | null;
+  label: string;
+  model: string;
+  role: "primary" | "fallback";
+};
+export type AiEndpointsView = {
+  endpoints: AiEndpointView[];
+  chain: AiChainStep[];
+};

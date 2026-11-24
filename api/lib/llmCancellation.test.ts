@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-vi.mock("../services/aiServiceConfig", () => ({
-  resolveAiConfig: vi.fn(() => ({
+vi.mock("../services/aiServiceConfig", () => {
+  const config = () => ({
     apiKey: "fixture-only-secret",
     baseUrl: "https://fixture.invalid",
     model: "fixture",
     audioModel: "fixture",
     thinkingEnabled: true,
-    version: 0,
-  })),
-}));
+  });
+  return {
+    resolveAiConfig: vi.fn(config),
+    // 兜底链路复用同一条 fixture 连接：单测只验证一次尝试，不引入隐藏重试。
+    resolveAiChain: vi.fn(() => [config()]),
+  };
+});
 
 import { chatJson, chatText } from "./llm";
 import { resolveAiConfig } from "../services/aiServiceConfig";
