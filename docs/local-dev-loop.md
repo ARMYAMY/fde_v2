@@ -1,6 +1,6 @@
 # 本地开发循环（后端热重启版）
 
-最后更新：2026-11-16。适用：本机 `D:\agent\fde_v2\code`（主工作树）。
+本页保留开发托管器的机制说明。任务目录、执行地点和授权以[开发流程](team/GIT_WORKFLOW.md)、[运维手册](../scripts/local-ops/README.md)及[测试说明](../tests/README.md)为准，不照抄历史本机路径。
 
 ## 一句话
 
@@ -60,39 +60,17 @@
 
 ## 手动操作
 
-**手动全量重启**：`Ctrl+C` 停掉托管，再 `pnpm dev`。
+前台用 Ctrl+C 停止本任务开发托管器。需要对照时，在同一独立实例启动 dev:plain；不要按共享端口终止进程、使用 --take-port，或按 node/vite 名称批量终止进程。
 
-**停掉托管**（任选）：
-
-```bash
-# 1) 前台 Ctrl+C：会自动杀掉子进程并释放端口
-# 2) 从别的终端按端口找进程再杀树（只杀这一个，不动其他 node）
-powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object -ExpandProperty OwningProcess"
-taskkill //PID <上一步的PID> //T //F
-```
-
-**端口被占（EADDRINUSE / FATAL port fallback）**：
-
-```bash
-# 先看清占用者（不是本项目的进程就别杀）
-netstat -ano | grep ":3000"
-# 确认是本项目遗留的 vite 后，让托管器自己清：
-pnpm dev -- --take-port
-```
-
-> `--take-port` 会杀掉当前占用 3000 的进程树。默认（不带该参数）只会清理"命令行指向本仓库 vite"的遗留进程，别的应用不动。
+端口被占先查询归属，其他应用保持不动；无法确认时停止并协调。实例路径、端口和启停方式按运维手册登记。
 
 **端口选择**：默认 3000，优先级 `--port 参数` > `DEV_PORT` > `3000`。**不读 `PORT` 环境变量**——本机 shell 里 `PORT` 是宿主应用（Ekko Studio，8748）注入的，继承过来会抢宿主端口。
 
-## 出问题怎么回滚（回到零改动方案）
+## 出问题怎么回退
 
-一行命令（在 `code/` 目录执行）：
+先保存本次差异和任务记录，在独立工作树定位问题；需要回退共享代码时，做反向提交并通过 PR，不用 checkout/reset 覆盖已有修改，也不删除脚本来模拟回退。
 
-```bash
-git checkout -- package.json && rm -f scripts/dev-watch.mjs scripts/dev-watch-child-guard.cjs
-```
-
-回滚后 `pnpm dev` 就是原来的 `vite`（每请求 `ssrLoadModule`、无进程托管）。`docs/local-dev-loop.md` 可留作说明，也可删。
+仅在本任务独立开发实例做 dev:plain 对照；停止、切换及恢复仍按任务范围记录。线上恢复按运维手册另行授权和操作。
 
 ## 已知问题与修复记录
 
