@@ -1,5 +1,7 @@
 # FDE 工作台共创指南
 
+完整开发与发布规则见[团队流程](docs/team/GIT_WORKFLOW.md)，环境位置与操作见[运维手册](scripts/local-ops/README.md)。本指南只保留反馈、认领和计分，不再提供第二套服务器流程。
+
 一次协作按“提交 Issue → 确认范围与认领 → 分支开发与自测 → PR 评审与合并 → 验收与计分”推进。Issue 说明要解决什么，PR 说明改了什么、怎么验证。
 
 ## 1. 提交问题或建议
@@ -29,15 +31,10 @@ Issue 列表可按 Labels 筛选缺陷、需求或咨询。维护者在确认性
 
 ## 3. 建分支、开发与自测
 
-从最新的 `main` 建任务分支，分支名带 Issue 编号，例如 `codex/issue-123-project-save`。先确认当前工作区已有改动，多个任务并行时可以使用独立 worktree。
+从核验后的最新 `origin/main` 建任务分支和独立工作树。命名、基线和逐步命令统一见[基线与任务](docs/team/GIT_WORKFLOW.md#基线与任务)及[创建工作树](scripts/local-ops/README.md#创建任务工作树)，不在有他人改动的目录切换 main。
 
-```bash
-git switch main
-git pull --ff-only origin main
-git switch -c codex/issue-123-project-save
-```
 
-从 README 的「新成员先看什么」进入代码地图，也可以先查 [页面路由](src/App.tsx) 和 [接口注册](api/router.ts)。优先复用项目里的组件、服务和校验。涉及公共布局、权限、接口契约、数据库或部署时，先在 Issue 说明可能受影响的模块。代码风格沿用仓库的 [ESLint 配置](eslint.config.js) 和现有文件写法。提交前只暂存本任务涉及的文件，格式化也只针对本次改动。
+README 与代码地图仍在 PR #97 评审；当前可以先查 [页面路由](src/App.tsx) 和 [接口注册](api/router.ts)。优先复用项目里的组件、服务和校验。涉及公共布局、权限、接口契约、数据库或部署时，先在 Issue 说明可能受影响的模块。代码风格沿用仓库的 [ESLint 配置](eslint.config.js) 和现有文件写法。提交前只暂存本任务涉及的文件，格式化也只针对本次改动。
 
 | 改动类型 | 至少要验证什么 |
 | --- | --- |
@@ -60,13 +57,13 @@ git switch -c codex/issue-123-project-save
 
 1. 向 `main` 提交 PR，按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md) 写明关联 Issue、修改和影响范围、验证证据、验收步骤。API 或 Agent 创建的 PR 也按同样结构填写。
 2. 成员提交的 PR 由技术负责人审查。统筹负责人或技术负责人提交的 PR，由其他成员交叉审查。涉及公共模块时，请熟悉受影响部分的成员一起看。评审重点是需求是否完成、权限和数据是否正确，以及验证证据是否足够。
-3. 认领人处理评审意见并更新验证结果。适用检查通过、评审通过后，由有合并权限的成员合并。每周汇总审核通过的改动，合并后统一部署到测试服务器做功能验证。
+3. 认领人处理评审意见并更新验证结果。适用检查通过、评审通过后，由有合并权限的成员合并。按团队发布节奏汇总已合并改动，发布执行人另取得本次具体授权后部署，纯文档不重启服务。
 
 PR 完整解决 Bug 时用 `Fixes #123`，完整实现需求时用 `Closes #123`。两者会在合并到默认分支时自动关闭 Issue。PR 只完成一部分，或 Issue 需要留到发布验收时，用 `Refs #123` 并在原 Issue 写清剩余事项。[GitHub 关联说明](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)
 
 ## 5. 验收与计分
 
-- 应用改动按 [上线与回滚手册](项目文档/05-上线与回滚/上线与回滚手册.md)发布。需要上线复测的任务，由验收人在 Issue 记录操作结果。通过后关闭仍打开的 Issue。
+- 应用改动按 [运维手册](scripts/local-ops/README.md)发布。需要上线复测的任务，由验收人在 Issue 记录操作结果。通过后关闭仍打开的 Issue。
 - 开发完成后，用复核 Agent 根据实际改动和验证证据复核难度，把结果和理由写回原 Issue。代码通过审查并合并后，按完整任务计入周统计。一个任务拆成多个 PR，仍按一个任务计分。多人协作时，由参与成员协商分值拆分并同步给统筹负责人。
 - 发布记录按新增功能、功能优化、问题修复整理，关联相应 Issue 和 PR，例如“修复普通成员保存项目背景的问题（#123，PR #124）”。
 
