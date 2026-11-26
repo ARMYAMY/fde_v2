@@ -20,8 +20,12 @@ const args = process.argv.slice(2);
 const opts = new Map();
 for (const arg of args) {
   if (!arg.startsWith("--")) continue;
-  const [key, value] = arg.slice(2).split("=");
-  opts.set(key, value ?? true);
+  const body = arg.slice(2);
+  // 只按第一个 = 切分，保留 route 里的 query（如 /ai-middle?tab=settings）。
+  const eq = body.indexOf("=");
+  const key = eq === -1 ? body : body.slice(0, eq);
+  const value = eq === -1 ? true : body.slice(eq + 1);
+  opts.set(key, value);
 }
 
 const base = String(opts.get("base") ?? "http://127.0.0.1:3000").replace(/\/$/, "");
@@ -60,10 +64,19 @@ const results = [];
 for (const route of routes) {
   for (const viewport of viewports) {
     const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: 1 });
-    await context.addInitScript(({ token, user }) => {
-      localStorage.setItem("ai_fde_token", token);
+    // 登录态走 HttpOnly Cookie（前端不再读 localStorage token）；用户快照仍写 localStorage 供首屏。
+    const baseUrl = new URL(base);
+    await context.addCookies([{
+      name: "ai_fde_token",
+      value: token,
+      domain: baseUrl.hostname,
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    }]);
+    await context.addInitScript(user => {
       localStorage.setItem("ai_fde_user", user);
-    }, { token, user: JSON.stringify(user) });
+    }, JSON.stringify(user));
     const page = await context.newPage();
     const consoleErrors = [];
     const pageErrors = [];
@@ -74,7 +87,7 @@ for (const route of routes) {
       await page.goto(`${base}/#${route}`, { waitUntil: "networkidle", timeout: 60000 });
       await page.waitForTimeout(1200);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      const shot = `${route.replace(/\//g, "_") || "root"}-${viewport.name}.png`;
+      const shot = `${route.replace(/[/?=&]/g, "_") || "root"}-${viewport.name}.png`;
       await page.screenshot({ path: path.join(outDir, shot), fullPage: true });
       results.push({ route, viewport: viewport.name, overflow, consoleErrors, pageErrors, ms: Date.now() - started, shot });
       const bad = overflow > 0 || consoleErrors.length > 0 || pageErrors.length > 0;

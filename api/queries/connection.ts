@@ -2,6 +2,8 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import Database from "better-sqlite3";
 import * as schema from "@db/schema";
 import * as relations from "@db/relations";
+import { migrateGithubOAuthSchema } from "../services/githubOAuthSchema";
+import { migrateStaffSchema } from "../services/staffSchema";
 
 const fullSchema = { ...schema, ...relations };
 
@@ -26,6 +28,13 @@ export function getSqliteClient() {
   if (!sqliteClient) {
     sqliteClient = new Database(DB_PATH);
     configureSqliteClient(sqliteClient);
+    try {
+      migrateGithubOAuthSchema(sqliteClient);
+    } catch {
+      // 容错防止纯测试环境空库提前访问
+    }
+    // 人员库历史结构自愈：空库时内部直接返回，不依赖 users 等表。
+    migrateStaffSchema(sqliteClient);
   }
   return sqliteClient;
 }

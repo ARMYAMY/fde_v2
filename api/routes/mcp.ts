@@ -252,7 +252,7 @@ mcpRoutes.get("/memory", rest(async c => {
     kind: c.req.query("kind"),
     limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined,
   });
-  return { items: searchQuoteMemory(input) };
+  return { items: await searchQuoteMemory(c.get("agentUser"), input) };
 }));
 
 mcpRoutes.post("/memory", rest(async c => {
@@ -351,7 +351,7 @@ export async function callTool(user: SessionUser, name: string | undefined, args
       return getQuoteDiff(user, { quoteId: parsed.quote_id, baseVer: parsed.base_ver, targetVer: parsed.target_ver });
     }
     case "search_quote_memory":
-      return { items: searchQuoteMemory(MemoryQuerySchema.parse(args)) };
+      return { items: await searchQuoteMemory(user, MemoryQuerySchema.parse(args)) };
     case "add_quote_memory": {
       const parsed = MemoryAddSchema.parse(args);
       return addQuoteMemory(user, { quoteId: parsed.quote_id, kind: parsed.kind, content: parsed.content });

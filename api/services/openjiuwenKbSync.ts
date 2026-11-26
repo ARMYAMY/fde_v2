@@ -3,7 +3,7 @@
  *
  * 增量抓手（合同报价数据流梳理 §4）：
  * - `quote_events` 自增 id 水位为主：命中 status_changed 到 sent/accepted/rejected/expired
- *   （审批通过即 pending_approval → sent，事件里 approvedByAdmin 非空）→ 快照该修订；
+ *   （审批通过后由销售单独记录 sent）→ 快照该修订；
  * - `quote_contracts.updated_at` 秒级水位轮询补合同（合同状态不写 quote_events，
  *   这是唯一的事件源空洞）；
  * - 幂等：文档键 + 脱敏正文 contentHash 双保险，内容未变不重复调用向量接口。

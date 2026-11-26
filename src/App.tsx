@@ -1,10 +1,12 @@
 import { lazy, type ComponentType } from 'react';
 import { Routes, Route, Navigate } from 'react-router';
+import { AdminRoute } from '@/components/auth/AdminRoute';
 
 const AppShell = lazyPage(() => import('@/components/layout/AppShell'));
 const LandingPage = lazyPage(() => import('@/pages/LandingPage'));
 const AccountCenter = lazyPage(() => import('@/pages/AccountCenter'));
 const Login = lazyPage(() => import('@/pages/Login'));
+const GithubCallback = lazyPage(() => import('@/pages/GithubCallback'));
 const Dashboard = lazyPage(() => import('@/pages/Dashboard'));
 const CustomerList = lazyPage(() => import('@/pages/CustomerList'));
 const CustomerDetail = lazyPage(() => import('@/pages/CustomerDetail'));
@@ -28,6 +30,7 @@ const ContractList = lazyPage(() => import('@/pages/ContractList'));
 const QuoteBuilder = lazyPage(() => import('@/pages/QuoteBuilder'));
 const QuotePriceBook = lazyPage(() => import('@/pages/QuotePriceBook'));
 const AiMiddle = lazyPage(() => import('@/pages/AiMiddle'));
+const IconLibrary = lazyPage(() => import('@/pages/IconLibrary'));
 
 // A tab can outlive the release that supplied its chunk URLs. Only reload when
 // the server actually has a different entry, and preserve the requested hash.
@@ -54,12 +57,18 @@ function lazyPage<T extends ComponentType>(load: () => Promise<{ default: T }>) 
   });
 }
 
+if (typeof window !== "undefined" && window.location.pathname.startsWith("/auth/github/callback")) {
+  const search = window.location.search;
+  window.history.replaceState(null, "", "/#/auth/github/callback" + search);
+}
+
 function App() {
   return (
     <Routes>
       {/* Public pages */}
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/auth/github/callback" element={<GithubCallback />} />
       <Route path="/account" element={<AccountCenter />} />
 
       {/* App pages - with AppShell layout */}
@@ -87,12 +96,13 @@ function App() {
         <Route path="/opportunities" element={<Navigate to="/scenarios" replace />} />
         <Route path="/search" element={<GlobalSearch />} />
         <Route path="/process-recording" element={<ProcessRecording />} />
-        <Route path="/staff" element={<StaffList />} />
-        <Route path="/staff/:staffId" element={<StaffDetail />} />
+        <Route path="/staff" element={<AdminRoute><StaffList /></AdminRoute>} />
+        <Route path="/staff/:staffId" element={<AdminRoute><StaffDetail /></AdminRoute>} />
         {/* 旧 API 设置页已并入 AI 中台「设置」Tab，保留旧链接重定向 */}
         <Route path="/settings" element={<Navigate to="/ai-middle?tab=settings" replace />} />
         <Route path="/user-admin" element={<UserAdmin />} />
         <Route path="/ai-middle" element={<AiMiddle />} />
+        <Route path="/icons" element={<IconLibrary />} />
         <Route path="/ai-audit" element={<Navigate to="/ai-middle?tab=audit" replace />} />
       </Route>
 

@@ -1,3 +1,4 @@
+import { requireAgentFallbackChoice, AgentFallbackChoiceRequired } from "./agentFallbackChoice";
 /** Deterministic quote plans and intent-checked Copilot proposals. */
 import { z } from "zod";
 import { chatJson, type LlmOperationOptions } from "../lib/llm";
@@ -7,8 +8,10 @@ import {
   callOpenJiuwenAgent,
   OpenJiuwenError,
   type AgentProgressFilter,
+  type OpenJiuwenAgentReply,
 } from "../integrations/openjiuwen";
-import { resolveOpenJiuwenConfig } from "./openjiuwenConfig";
+import { resolveContractQuoteInvocation } from "./openjiuwenRoutes";
+import { auditAcceptedReply, auditRejectedReply, type ValidatedAuditContext } from "./openjiuwenAudit";
 import { sanitizeCopilotWarnings } from "./copilotWarnings";
 import { quoteReference } from "./auditContext";
 import { reportAiSnapshot, reportAiText } from "./aiTaskProgress";
@@ -45,6 +48,23 @@ export type BuilderOptimizeInput = z.infer<typeof BuilderOptimizeInputSchema>;
 const OptimizeNarrativeSchema = z.object({ note: z.string().trim().max(500).default("") });
 
 /**
+ * 工作流输出校验失败时返回 {"error":"..."} 错误包，不是建议正文；
+ * 本通道要求纯文本建议，任何 JSON 对象都不能当 note 展示。
+ */
+function invalidNotePayload(text: string): string | null {
+  if (!text.startsWith("{")) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const code = (value as Record<string, unknown>).error;
+  return typeof code === "string" ? `工作流返回 ${code}` : "工作流返回的不是建议正文";
+}
+
+/**
  * 中台 agent 通道（接入点 2）：把保毛利三方案数字发给 openJiuwen 上的
  * 「FDE报价专家」取决策建议（≤200 字）。方案权威数字由 fde_v2 确定性生成，
  * agent 只做解释与建议。任一失败返回 null（调用方降级商汤直连）。
@@ -58,7 +78,8 @@ async function optimizeNoteFromOpenJiuwen(
 ): Promise<string | null> {
   if (!env.featureOpenjiuwenAgent) return null;
   try {
-    const config = resolveOpenJiuwenConfig();
+    const invocation = resolveContractQuoteInvocation("quoteOptimize");
+    const config = invocation?.config;
     if (!config) return null;
     const planLines = plans
       .map(plan => `${plan.key} ${plan.title}：含税总价 ${plan.grandTotal.toFixed(2)} 元、毛利率 ${plan.marginPct.toFixed(1)}%${plan.meetsFloor ? "" : "（低于红线底线）"}`)
@@ -69,23 +90,40 @@ async function optimizeNoteFromOpenJiuwen(
       `方案：${planLines}。` +
       `数字已由系统核算，本任务仅解释这些方案，无需检索历史报价或调用核算工具，不输出思考过程。` +
       `请给不超过 200 字的中文决策建议：如何在守住毛利红线（软件 35%／硬件 8%）的前提下回应客户预算，推荐哪个方案、让价空间怎么用、什么情况必须走审批。直接输出建议正文，不要标题或 JSON。`;
+    const auditContext = {
+      userId: actor?.id ?? null, username: actor?.username ?? null,
+      originLabel: "报价工作台 · AI 保毛利方案", ...quoteReference(parsed.quoteId), shortCode: config.shortCode,
+    };
     const reply = await callOpenJiuwenAgent(config, query, {
-      signal, operationTimeoutMs,
+      signal, operationTimeoutMs, targetKind: invocation?.target.kind,
       channel: "optimize_note",
-      context: { userId: actor?.id ?? null, username: actor?.username ?? null, originLabel: "报价工作台 · AI 保毛利方案", ...quoteReference(parsed.quoteId) },
+      context: auditContext,
       query,
+      deferAudit: true,
     });
     const text = reply.text.trim();
-    return text.length >= 10 && text.length <= 600 ? text : null;
+    // 错误包按协议失败记审计并回落默认模型；不能当建议正文展示，也不能记成成功。
+    const invalid = invalidNotePayload(text);
+    if (invalid) {
+      auditRejectedReply(reply, "optimize_note", auditContext, invalid);
+      return null;
+    }
+    if (text.length < 10 || text.length > 600) {
+      auditRejectedReply(reply, "optimize_note", auditContext, "建议长度不符合要求");
+      return null;
+    }
+    auditAcceptedReply(reply, "optimize_note", auditContext);
+    return text;
   } catch (error) {
     if (signal?.aborted) throw error;
     auditOpenJiuwenFallback(error, "optimize_note", {
-      shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "",
+      shortCode: resolveContractQuoteInvocation("quoteOptimize")?.config.shortCode ?? "",
       userId: actor?.id ?? null,
       username: actor?.username ?? null,
       originLabel: "报价工作台 · AI 保毛利方案",
       ...quoteReference(parsed.quoteId),
     });
+    requireAgentFallbackChoice(error);
     console.warn(JSON.stringify({
       event: "oj_agent_fallback",
       channel: "optimize_note",
@@ -108,7 +146,7 @@ export async function optimizeQuoteWithAi(input: BuilderOptimizeInput, opts: Llm
     const agentNote = await optimizeNoteFromOpenJiuwen(parsed, plans, opts.signal, remaining() * 0.7, opts.actor);
     if (agentNote) note = agentNote;
   } catch (error) {
-    if (opts.signal?.aborted) throw error;
+    if (opts.signal?.aborted || error instanceof AgentFallbackChoiceRequired) throw error;
   }
   if (!note) try {
     reportAiText("", true);
@@ -489,10 +527,21 @@ export function createCopilotReplyProgressFilter(): AgentProgressFilter {
 }
 
 /** 中台 agent 通道：把同一套规则与报价上下文发给 openJiuwen，要求只回 JSON；解析失败返回 null 走商汤兜底。 */
-async function parseCopilotViaAgent(parsed: CopilotParseInput, signal?: AbortSignal, operationTimeoutMs?: number, actor?: { id: number; username: string }): Promise<z.infer<typeof CopilotReplySchema> | null> {
+type CopilotAgentReply = {
+  result: z.infer<typeof CopilotReplySchema>;
+  reply: OpenJiuwenAgentReply;
+  auditContext: ValidatedAuditContext;
+};
+
+async function parseCopilotViaAgent(parsed: CopilotParseInput, signal?: AbortSignal, operationTimeoutMs?: number, actor?: { id: number; username: string }): Promise<CopilotAgentReply | null> {
   if (!env.featureOpenjiuwenAgent) return null;
-  const config = resolveOpenJiuwenConfig();
+  const invocation = resolveContractQuoteInvocation("quoteRewrite");
+  const config = invocation?.config;
   if (!config) return null;
+  const auditContext = {
+    userId: actor?.id ?? null, username: actor?.username ?? null,
+    originLabel: "报价参谋", queryBrief: parsed.instruction, ...quoteReference(parsed.quoteId), shortCode: config.shortCode,
+  };
   const reply = await callOpenJiuwenAgent(
     config,
     `${COPILOT_SYSTEM_PROMPT}
@@ -502,16 +551,25 @@ ${JSON.stringify(copilotUserPayload(parsed))}
 
 请只输出一个 JSON 对象（不要 Markdown 代码围栏、不要解释文字），并先输出 reply 字段。`,
     {
-      signal, operationTimeoutMs,
+      signal, operationTimeoutMs, targetKind: invocation?.target.kind,
       channel: "copilot_edit",
       // 边生成边把 reply 写进持久进度：浏览器轮询显示增量，关闭/刷新后仍从数据库恢复。
       progressFilter: createCopilotReplyProgressFilter(),
-      context: { userId: actor?.id ?? null, username: actor?.username ?? null, originLabel: "报价参谋", queryBrief: parsed.instruction, ...quoteReference(parsed.quoteId) },
+      context: auditContext,
+      deferAudit: true,
     },
   );
   const parsedJson = extractJsonObject(reply.text);
-  if (!parsedJson) return null;
-  return CopilotReplySchema.parse(parsedJson);
+  if (!parsedJson) {
+    auditRejectedReply(reply, "copilot_edit", auditContext, "参谋输出不是合法 JSON");
+    return null;
+  }
+  try {
+    return { result: CopilotReplySchema.parse(parsedJson), reply, auditContext };
+  } catch {
+    auditRejectedReply(reply, "copilot_edit", auditContext, "参谋输出未通过结构校验");
+    return null;
+  }
 }
 
 export async function parseCopilotInstruction(input: CopilotParseInput, opts: LlmOperationOptions = {}): Promise<CopilotProposal> {
@@ -522,28 +580,41 @@ export async function parseCopilotInstruction(input: CopilotParseInput, opts: Ll
   // 一级：中台 agent（openJiuwen FDE 报价专家）——开关开启且配置齐全时优先；解析失败自动回落商汤直连
   let result: z.infer<typeof CopilotReplySchema> | null = null;
   try {
-    const agentResult = await parseCopilotViaAgent(parsed, opts.signal, remaining() * 0.65, opts.actor);
-    if (agentResult) {
+    // 参谋正常 10-13s；0.65×30s=19.5s 遇到上游抖动就超时，给到 0.8（24s）。
+    const agentReply = await parseCopilotViaAgent(parsed, opts.signal, remaining() * 0.8, opts.actor);
+    if (agentReply) {
+      const model = agentReply.result;
       // consult 必须给出回复；edit 必须给出动作（详情页只读，允许只回「打开修订窗口」的说明）
-      const consultOk = agentResult.intent === "consult" && agentResult.reply.trim().length > 0;
-      const editOk = agentResult.intent === "edit"
-        && (isDetail ? agentResult.reply.trim().length > 0 : agentResult.actions.length > 0);
-      if (consultOk || editOk) {
+      const consultOk = model.intent === "consult" && model.reply.trim().length > 0;
+      const editOk = model.intent === "edit"
+        && (isDetail ? model.reply.trim().length > 0 : model.actions.length > 0);
+      if (!consultOk && !editOk) {
+        auditRejectedReply(agentReply.reply, "copilot_edit", agentReply.auditContext, "参谋回复未满足意图要求");
+      } else if (!isDetail && model.intent === "edit") {
         // 工作台/修订弹窗的 edit 动作必须先过同一套意图校验；不一致回落商汤，而不是把错误抛给用户
-        if (!isDetail && agentResult.intent === "edit") verifyActions(parsed, agentResult.actions);
-        result = agentResult;
+        try {
+          verifyActions(parsed, model.actions);
+          auditAcceptedReply(agentReply.reply, "copilot_edit", agentReply.auditContext);
+          result = model;
+        } catch {
+          auditRejectedReply(agentReply.reply, "copilot_edit", agentReply.auditContext, "参谋动作未通过意图校验");
+        }
+      } else {
+        auditAcceptedReply(agentReply.reply, "copilot_edit", agentReply.auditContext);
+        result = model;
       }
     }
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     auditOpenJiuwenFallback(error, "copilot_edit", {
-      shortCode: resolveOpenJiuwenConfig()?.shortCode ?? "",
+      shortCode: resolveContractQuoteInvocation("quoteRewrite")?.config.shortCode ?? "",
       userId: opts.actor?.id ?? null,
       username: opts.actor?.username ?? null,
       originLabel: "报价参谋",
       queryBrief: parsed.instruction,
       ...quoteReference(parsed.quoteId),
     });
+    requireAgentFallbackChoice(error);
     console.warn(JSON.stringify({
       event: "oj_agent_fallback",
       channel: "copilot_edit",

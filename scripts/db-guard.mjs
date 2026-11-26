@@ -3,7 +3,9 @@
  * fde_v2 数据库护栏（解决“生产库被旧库覆盖 / 迁移数回退”的事故）。
  *
  * 用法：
- *   node scripts/db-guard.mjs --db=fde_training.db --min-migrations=10 --min-tables=75 [--json]
+ *   node scripts/db-guard.mjs --db=fde_training.db --min-migrations=27 --min-tables=100 [--json]
+ *
+ * 默认阈值取 2026-11-22 仓库基线（27 迁移 / 100 表）；目标环境版本更新后必须显式抬高。
  *
  * 检查：integrity_check / quick_check、schema_migrations 数量与最近 ID、表数量、WAL 大小。
  * 任一不达标 → 退出码 1。生产/测试/本地库都适用；只读打开，不做修复。
@@ -20,8 +22,8 @@ for (const arg of args) {
 }
 
 const dbPath = String(opts.get("db") ?? process.env.DATABASE_PATH ?? "fde_training.db");
-const minMigrations = Number(opts.get("min-migrations") ?? 10);
-const minTables = Number(opts.get("min-tables") ?? 75);
+const minMigrations = Number(opts.get("min-migrations") ?? 27);
+const minTables = Number(opts.get("min-tables") ?? 100);
 
 if (!fs.existsSync(dbPath)) {
   console.error(`数据库不存在：${dbPath}`);

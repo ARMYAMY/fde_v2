@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { ChevronLeft, ChevronRight, FileSignature, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 import type { ContractStatus } from "@contracts/quoteContract";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -24,13 +26,13 @@ const STATUS_TABS: Array<{ key: ContractStatus | "all"; label: string }> = [
 /** 状态胶囊：与报价 v4 规范同族，补 ring 与状态点。 */
 const STATUS_CLASS: Record<string, string> = {
   draft: "bg-zinc-100 text-zinc-600 ring-zinc-200",
-  finalized: "bg-blue-50 text-blue-700 ring-blue-200",
+  finalized: "bg-red-50 text-red-700 ring-red-200",
   signed: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   void: "bg-red-50 text-red-600 ring-red-200",
 };
 const STATUS_DOT: Record<string, string> = {
   draft: "bg-zinc-400",
-  finalized: "bg-blue-500",
+  finalized: "bg-red-500",
   signed: "bg-emerald-500",
   void: "bg-red-500",
 };
@@ -136,7 +138,7 @@ export default function ContractList() {
           description="从报价单一键生成，定稿、签署与归档都收在同一处；打开任一合同可编辑条款并导出 Word / PDF。"
           actions={
             <Button variant="outline" className="gap-1.5" onClick={() => navigate("/quotes")}>
-              <FileSignature className="size-3.5" aria-hidden />
+              <GameIcon svg={presetIconSvg.contracts} size={14} />
               去报价单生成
             </Button>
           }

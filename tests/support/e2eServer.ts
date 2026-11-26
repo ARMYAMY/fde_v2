@@ -19,7 +19,7 @@ if(!providerAddress || typeof providerAddress==="string")throw Error("Fixture pr
 process.env.LLM_BASE_URL=`http://127.0.0.1:${providerAddress.port}`;
 process.env.LLM_API_KEY="test-only-browser-shared-provider";
 process.env.AI_CONFIG_ENCRYPTION_KEY=Buffer.alloc(32,11).toString("base64");
-const [{createApp},{serve},{serveStaticFiles},{getDb,getSqliteClient},schema,{hashPassword},kit,{ProjectAiCandidateSchema},{candidateDedupeKey}]=await Promise.all([
+const [{createApp},{serve},{serveStaticFiles},{getDb,getSqliteClient},schema,{hashPasswordSync},kit,{ProjectAiCandidateSchema},{candidateDedupeKey}]=await Promise.all([
   import("../../api/app"),import("@hono/node-server"),import("../../api/lib/vite"),
   import("../../api/queries/connection"),import("@db/schema"),import("../../api/services/passwords"),
   import("drizzle-kit/api"),import("@contracts/projectMemoryAi"),import("../../api/services/projectMemoryAi"),
@@ -27,13 +27,13 @@ const [{createApp},{serve},{serveStaticFiles},{getDb,getSqliteClient},schema,{ha
 const sqlite=getSqliteClient(),db=getDb();
 if(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length)throw Error("Browser fixture database must be new");
 for(const statement of await kit.generateSQLiteMigration(await kit.generateSQLiteDrizzleJson({}),await kit.generateSQLiteDrizzleJson(schema)))sqlite.exec(statement);
-const passwordHash=hashPassword("fixture-browser-password-123");
+const passwordHash=hashPasswordSync("fixture-browser-password-123");
 for(const [id,username,role,status] of [
   [1,"fixture-admin","admin","approved"],[2,"fixture-owner","user","approved"],
   [3,"fixture-member","user","approved"],[4,"fixture-viewer","user","approved"],
   [5,"fixture-disabled","user","disabled"],
 ] as const)db.insert(schema.users).values({id,username,displayName:username,role,status,passwordHash}).run();
-db.insert(schema.users).values({ username: "fixture-first-login", role: "user", status: "approved", passwordHash: hashPassword("1234") }).run();
+db.insert(schema.users).values({ username: "fixture-first-login", role: "user", status: "approved", passwordHash: hashPasswordSync("1234") }).run();
 db.insert(schema.stages).values([
   {name:"虚构商机阶段",stageType:"opportunity",isDefault:1},
   {name:"虚构项目阶段",stageType:"project",isDefault:1},

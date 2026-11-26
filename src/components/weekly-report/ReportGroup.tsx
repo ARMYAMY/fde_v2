@@ -30,7 +30,7 @@ export function ReportGroup({
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   return (
-    <div className="report-group rounded-xl border border-[#e5e5e0] overflow-hidden bg-white shadow-sm">
+    <div className="report-group rounded-xl border border-[#e4e4e7] overflow-hidden print:overflow-visible bg-white shadow-sm">
       {/* Header bar — tinted band */}
       <button
         onClick={() => setExpanded(!expanded)}
@@ -48,7 +48,7 @@ export function ReportGroup({
           {index}
         </div>
         {icon && <span className="flex-shrink-0">{icon}</span>}
-        <span className="text-base font-bold text-[#1a2332]">{title}</span>
+        <span className="text-base font-bold text-[#18181b]">{title}</span>
         {badge && (
           <span
             className="ml-2 text-xs px-2 py-0.5 rounded-full font-medium"
@@ -59,17 +59,17 @@ export function ReportGroup({
         )}
         <div className="ml-auto no-print">
           {expanded ? (
-            <ChevronDown className="w-4 h-4 text-[#9ca3af]" />
+            <ChevronDown className="w-4 h-4 text-[#a1a1aa]" />
           ) : (
-            <ChevronRight className="w-4 h-4 text-[#9ca3af]" />
+            <ChevronRight className="w-4 h-4 text-[#a1a1aa]" />
           )}
         </div>
       </button>
 
-      {/* Content */}
-      {expanded && (
-        <div className="px-5 pb-5 pt-4 space-y-5">{children}</div>
-      )}
+      {/* Content — 始终渲染，折叠时隐藏；打印时强制显示，不依赖用户展开状态 */}
+      <div className={expanded ? 'px-5 pb-5 pt-4 space-y-5' : 'hidden print:block px-5 pb-5 pt-4 space-y-5'}>
+        {children}
+      </div>
     </div>
   );
 }

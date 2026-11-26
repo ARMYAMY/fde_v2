@@ -1,7 +1,7 @@
 /**
  * ContractArtwork — 合同模块轻量 SVG 插画（纯 SVG，无位图）。
  * 2026-11-17 起与报价模块同一套红白灰视觉语言：点阵网格 + 淡红光晕 + 白纸柔影 + 星芒点缀；
- * 颜色严格取自报价主题（zinc / #dc2626 / 单据红 #d00018）。
+ * 颜色严格取自报价主题（zinc / #ed1c24 / 单据红 #d00018）。
  * 动画沿用 contract-* CSS 类（页面动效体系）：reduced-motion 与打印下自动关闭（见 index.css）。
  */
 
@@ -31,7 +31,7 @@ export function ContractHeaderArt({ className }: { className?: string }) {
       {/* 纸张：白纸 + 柔影 + 红色抬头线 */}
       <g className="contract-rise" filter="url(#contract-head-shadow)">
         <rect x="32" y="12" width="60" height="74" rx="7" fill="#FFFFFF" stroke="#D4D4D8" />
-        <rect x="42" y="24" width="26" height="3.5" rx="1.75" fill="#DC2626" opacity="0.85" />
+        <rect x="42" y="24" width="26" height="3.5" rx="1.75" fill="#ed1c24" opacity="0.85" />
         <rect x="42" y="34" width="40" height="2.5" rx="1.25" fill="#F1F1F3" />
         <rect x="42" y="42" width="34" height="2.5" rx="1.25" fill="#F1F1F3" />
         <rect x="42" y="50" width="38" height="2.5" rx="1.25" fill="#F1F1F3" />
@@ -105,7 +105,7 @@ export function ContractEmptyArt({ className }: { className?: string }) {
       {/* 前景主合同：白纸 + 柔影 + 抬头红线（进入动效） */}
       <g className="contract-rise" filter="url(#contract-empty-shadow)">
         <rect x="70" y="26" width="118" height="96" rx="12" fill="#FFFFFF" stroke="#D4D4D8" />
-        <rect x="86" y="42" width="30" height="4" rx="2" fill="#DC2626" opacity="0.85" />
+        <rect x="86" y="42" width="30" height="4" rx="2" fill="#ed1c24" opacity="0.85" />
         <rect x="86" y="54" width="78" height="3" rx="1.5" fill="#F1F1F3" />
         <rect x="86" y="63" width="64" height="3" rx="1.5" fill="#F1F1F3" />
         <rect x="86" y="72" width="72" height="3" rx="1.5" fill="#F1F1F3" />
@@ -121,7 +121,7 @@ export function ContractEmptyArt({ className }: { className?: string }) {
       {/* 签字笔：笔尖指向签字线 */}
       <g className="contract-rise" transform="rotate(38 176 96)">
         <rect x="170" y="70" width="7" height="30" rx="2.5" fill="#FFFFFF" stroke="#D4D4D8" />
-        <rect x="170" y="70" width="7" height="8" rx="2.5" fill="#DC2626" opacity="0.8" />
+        <rect x="170" y="70" width="7" height="8" rx="2.5" fill="#ed1c24" opacity="0.8" />
         <path d="M173.5 104 L171 99 L176 99 Z" fill="#71717A" />
       </g>
 
@@ -169,15 +169,15 @@ export function ContractSearchSpotArt({ className }: { className?: string }) {
 
       {/* 合同纸 + 红抬头 */}
       <rect x="58" y="24" width="78" height="76" rx="10" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#contract-spot-shadow)" />
-      <rect x="72" y="38" width="34" height="6" rx="3" fill="#DC2626" opacity="0.8" />
+      <rect x="72" y="38" width="34" height="6" rx="3" fill="#ed1c24" opacity="0.8" />
       <rect x="72" y="54" width="46" height="4" rx="2" fill="#E4E4E7" />
       <rect x="72" y="66" width="38" height="4" rx="2" fill="#F1F1F3" />
       <rect x="72" y="78" width="44" height="4" rx="2" fill="#F1F1F3" />
 
       {/* 放大镜：品牌红 */}
-      <circle cx="148" cy="78" r="20" fill="#FFFFFF" fillOpacity="0.7" stroke="#DC2626" strokeWidth="2.5" />
+      <circle cx="148" cy="78" r="20" fill="#FFFFFF" fillOpacity="0.7" stroke="#ed1c24" strokeWidth="2.5" />
       <circle cx="148" cy="78" r="12" stroke="#FCA5A5" strokeWidth="1.5" />
-      <path d="M162 92 L174 104" stroke="#DC2626" strokeWidth="3" strokeLinecap="round" />
+      <path d="M162 92 L174 104" stroke="#ed1c24" strokeWidth="3" strokeLinecap="round" />
 
       {/* 星芒 */}
       <path d="M118 28 L119.4 33 L124 34.4 L119.4 35.8 L118 41 L116.6 35.8 L112 34.4 L116.6 33 Z" fill="#FCA5A5" />

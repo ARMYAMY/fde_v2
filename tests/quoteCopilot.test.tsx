@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { ConfirmProvider } from "../src/components/common/AppConfirm";
 import { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -84,7 +85,7 @@ let host: HTMLDivElement;
 let root: Root;
 let rootMounted: boolean;
 let scrollIntoView: Mock<Element["scrollIntoView"]>;
-async function render(node: ReactNode) { await act(async () => root.render(node)); }
+async function render(node: ReactNode) { await act(async () => root.render(<ConfirmProvider>{node}</ConfirmProvider>)); }
 function button(name: string): HTMLButtonElement {
   const found = Array.from(document.querySelectorAll("button")).find(candidate => (candidate.getAttribute("aria-label") || candidate.textContent?.trim()) === name);
   if (!found) throw new Error(`Missing button: ${name}`);
@@ -363,6 +364,8 @@ describe("报价参谋：详情只读答疑与改单联动", () => {
     await detailSend("这单毛利和红线怎么样");
     await settle(() => expect(dialog().textContent).toContain("41.2%"));
     expect(dialog().textContent).not.toContain("确认本次修改");
+    // 答复已完成，输入框不再留着已发送的问题。
+    expect(detailInput().value).toBe("");
     expect(api.parse).toHaveBeenCalledWith(expect.objectContaining({ stage: "detail", instruction: "这单毛利和红线怎么样" }), expect.anything());
   });
 

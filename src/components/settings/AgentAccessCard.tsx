@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Check, Copy, KeyRound, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
+import { useConfirm } from "@/components/common/AppConfirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { quoteAgentSetup, type QuoteAgentClient } from "@/lib/quoteAgentConfig";
@@ -76,11 +77,12 @@ function FoldCard({ title, subtitle, children }: { title: string; subtitle?: str
 }
 
 /**
- * AI 中台「设置」Tab 的 Agent 接入分区：个人访问令牌 + MCP/REST 接入配置。
- * 从原「报价 → Agent 接入」整页迁入；功能不变，入口收口到 AI 中台。
+ * AI 中台「Agent 接入」Tab：个人访问令牌 + MCP/REST 接入配置。
+ * 从原「报价 → Agent 接入」整页迁入，再独立成一个 Tab。
  */
 export function AgentAccessCard() {
   const utils = trpc.useUtils();
+  const confirmDialog = useConfirm();
   const tokens = trpc.quote.agentTokens.list.useQuery(undefined, { retry: false });
   const createToken = trpc.quote.agentTokens.create.useMutation({
     onSuccess: async result => {
@@ -99,7 +101,9 @@ export function AgentAccessCard() {
   const [client, setClient] = useState<QuoteAgentClient>("codex");
   const [issued, setIssued] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
+  const [copyError, setCopyError] = useState("");
   const [showRevoked, setShowRevoked] = useState(false);
+  const [expanded, setExpanded] = useState(true);
 
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const mcpUrl = `${origin}/api/mcp/rpc`;
@@ -124,28 +128,35 @@ export function AgentAccessCard() {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(key);
+      setCopyError("");
       window.setTimeout(() => setCopied(""), 1800);
     } catch {
       setCopied("");
+      setCopyError("复制失败，请手动选择文本复制。");
     }
   }
 
-  function handleClearRevoked() {
+  async function handleClearRevoked() {
     const count = revokedTokens.length;
-    if (!window.confirm(`清空 ${count} 条已撤销记录？生效中的令牌不会被删除。`)) return;
-    clearRevoked.mutate();
+    const confirmed = await confirmDialog({
+      title: "清空已撤销记录？",
+      description: `将删除 ${count} 条已撤销记录，生效中的令牌不受影响。`,
+      confirmLabel: "确认清空",
+      tone: "danger",
+    });
+    if (confirmed) clearRevoked.mutate();
   }
 
   return (
     <section className="quote-v3-rise overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
-      <details>
+      <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
           <div className="flex min-w-0 items-start gap-2.5">
-            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
+            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-100">
               <KeyRound className="size-4" aria-hidden />
             </span>
             <div className="min-w-0">
-              <h3 className="text-[13px] font-semibold text-zinc-900">Agent 接入 · 外部客户端</h3>
+              <h2 className="text-sm font-semibold text-zinc-900">Agent 接入 · 外部客户端</h2>
               <p className="text-[11px] leading-4 text-zinc-500">Codex / Hermes / Claude Code 通过 MCP 读取公开价目表并创建报价草稿；导出与审批仍回 Web 端。</p>
             </div>
           </div>
@@ -153,15 +164,16 @@ export function AgentAccessCard() {
             <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-600 ring-1 ring-red-100">
               <ShieldCheck className="size-3.5" aria-hidden />仅限公开基线与草稿
             </span>
-            <span aria-hidden className="text-xs text-zinc-400">展开 ▾</span>
+            <span aria-hidden className="text-xs text-zinc-400">{expanded ? "收起 ▴" : "展开 ▾"}</span>
           </div>
         </summary>
 
         <div className="space-y-5 border-t border-zinc-100 bg-zinc-50/40 p-5">
+          {copyError && <p role="alert" className="rounded-lg border border-red-100 bg-red-50/60 px-3 py-2 text-[11px] text-red-700">{copyError}</p>}
           <section className="rounded-2xl border border-zinc-200 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
               <div>
-                <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-900"><KeyRound className="size-4 text-zinc-400" />1. 创建个人访问令牌</h2>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-900"><KeyRound className="size-4 text-zinc-400" />1. 创建个人访问令牌</h3>
                 <p className="mt-0.5 text-xs text-zinc-500">这是 FDE 个人访问令牌（PAT），不是模型 API Key。令牌绑定你的账号，明文只显示一次。</p>
               </div>
               <div className="flex items-end gap-2">
@@ -175,10 +187,10 @@ export function AgentAccessCard() {
             {createToken.error && <p role="alert" className="border-b border-zinc-100 px-5 py-3 text-sm text-red-600">{createToken.error.message}</p>}
 
             {issued && (
-              <div className="border-b border-zinc-100 bg-amber-50/70 px-5 py-4">
-                <p className="text-xs font-medium text-amber-900">令牌只显示这一次，已自动填入下方配置。请立即复制并妥善保存。</p>
+              <div className="border-b border-zinc-100 bg-red-50/60 px-5 py-4">
+                <p className="text-xs font-medium text-red-800">令牌只显示这一次，已自动填入下方配置。切换 Tab 会丢失，请立即复制并妥善保存。</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <code className="min-w-0 flex-1 break-all rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800">{issued}</code>
+                  <code className="min-w-0 flex-1 break-all rounded-lg border border-red-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800">{issued}</code>
                   <Button size="sm" variant="outline" onClick={() => copy(issued, "token")}>{copied === "token" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}复制</Button>
                 </div>
               </div>
@@ -187,6 +199,8 @@ export function AgentAccessCard() {
             <div className="divide-y divide-zinc-100">
               {tokens.isLoading ? (
                 <div role="status" className="flex items-center gap-2 px-5 py-4 text-sm text-zinc-500"><Loader2 className="size-4 animate-spin" />正在加载令牌…</div>
+              ) : tokens.isError ? (
+                <p role="alert" className="px-5 py-3 text-[11px] text-red-600">读取令牌失败：{tokens.error.message}</p>
               ) : activeTokens.length === 0 ? (
                 <p className="px-5 py-3 text-[11px] text-zinc-400">当前没有生效中的令牌。生成一个后即可在自己的 Agent 中连接报价系统。</p>
               ) : activeTokens.map(token => (
@@ -195,7 +209,15 @@ export function AgentAccessCard() {
                     <p className="text-sm font-medium text-zinc-800">{token.name}</p>
                     <p className="mt-0.5 text-[11px] text-zinc-400"><span className="font-mono">{token.prefix}</span> · 生效中 · 创建 {formatDateTime(token.createdAt)} · {token.lastUsedAt ? `最近使用 ${formatDateTime(token.lastUsedAt)}` : "未使用"}</p>
                   </div>
-                  <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={() => { if (window.confirm(`撤销令牌「${token.name}」？使用它的 Agent 会立即失效。`)) revokeToken.mutate({ id: token.id }); }}><Trash2 className="size-3.5" />撤销</Button>
+                  <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={async () => {
+                    const confirmed = await confirmDialog({
+                      title: "撤销访问令牌？",
+                      description: `令牌「${token.name}」使用后将立即失效，使用它的 Agent 需要重新配置。`,
+                      confirmLabel: "确认撤销",
+                      tone: "danger",
+                    });
+                    if (confirmed) revokeToken.mutate({ id: token.id });
+                  }}><Trash2 className="size-3.5" />撤销</Button>
                 </div>
               ))}
             </div>
@@ -236,7 +258,7 @@ export function AgentAccessCard() {
 
           <section className="rounded-2xl border border-zinc-200 bg-white">
             <div className="px-5 pt-5">
-              <h2 className="text-sm font-semibold text-zinc-900">2. 连接你的 Agent</h2>
+              <h3 className="text-sm font-semibold text-zinc-900">2. 连接你的 Agent</h3>
               <p className="mt-0.5 text-xs leading-5 text-zinc-500">服务端地址：<code>{mcpUrl}</code>。使用 MCP Streamable HTTP 和个人访问令牌。</p>
             </div>
             <div className="mt-4 border-y border-zinc-100 bg-white px-5 py-2.5">
@@ -272,7 +294,7 @@ export function AgentAccessCard() {
               <table className="w-full border-collapse text-left text-xs">
                 <thead><tr className="border-b border-zinc-200 text-zinc-500"><th className="py-2 pr-3 font-medium">方法</th><th className="py-2 px-3 font-medium">路径</th><th className="py-2 pl-3 font-medium">用途</th></tr></thead>
                 <tbody className="divide-y divide-zinc-100">
-                  {restRows.map(row => <tr key={`${row.method}-${row.path}`}><td className="py-2 pr-3"><span className={row.method === "GET" ? "rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700" : "rounded bg-red-50 px-1.5 py-0.5 font-mono text-[10px] text-red-700"}>{row.method}</span></td><td className="py-2 px-3 font-mono text-[11px] text-zinc-700">{row.path}</td><td className="py-2 pl-3 text-zinc-500">{row.description}</td></tr>)}
+                  {restRows.map(row => <tr key={`${row.method}-${row.path}`}><td className="py-2 pr-3"><span className={row.method === "GET" ? "rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700" : "rounded bg-red-50 px-1.5 py-0.5 font-mono text-[10px] text-red-700"}>{row.method}</span></td><td className="py-2 px-3 font-mono text-[11px] text-zinc-700">{row.path}</td><td className="py-2 pl-3 text-zinc-500">{row.description}</td></tr>)}
                 </tbody>
               </table>
             </div>

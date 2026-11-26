@@ -22,6 +22,12 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin \
 if [ "${FDE_VM_ROLLBACK_ONLY:-0}" != 1 ]; then
   env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
     node scripts/ci/run-foundation.mjs
+  # 前端组件回归此前不在 CI：单独配置运行 tests/**/*.test.tsx。
+  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+    ./node_modules/.bin/vitest run --config vitest.ui.config.ts
+  # Lint is a hard gate too: previously CI could be green with eslint errors.
+  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+    ./node_modules/.bin/eslint .
 fi
 
 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \

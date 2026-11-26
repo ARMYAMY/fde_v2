@@ -272,12 +272,12 @@ function Timeline({
               key={item.id}
               id={`progress-${item.id}`}
               className={
-                item.id === focusId ? "ring-2 ring-blue-400" : undefined
+                item.id === focusId ? "ring-2 ring-red-400" : undefined
               }
             >
               <CardContent className="p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-medium text-slate-900">{item.title}</h3>
+                  <h3 className="font-medium text-zinc-900">{item.title}</h3>
                   <div className="flex items-center gap-2">
                     <Badge variant="outline">
                       {item.origin === "ai_confirmed"
@@ -295,7 +295,7 @@ function Timeline({
                     )}
                   </div>
                 </div>
-                <div className="mt-3 space-y-1 text-sm text-slate-600">
+                <div className="mt-3 space-y-1 text-sm text-zinc-600">
                   {item.completedItems && (
                     <p>
                       <span className="font-medium text-emerald-700">
@@ -306,7 +306,7 @@ function Timeline({
                   )}
                   {item.inProgressItems && (
                     <p>
-                      <span className="font-medium text-blue-700">
+                      <span className="font-medium text-red-700">
                         进行中：
                       </span>
                       {item.inProgressItems}
@@ -327,7 +327,7 @@ function Timeline({
                     </p>
                   )}
                 </div>
-                <p className="mt-3 text-xs text-slate-400">
+                <p className="mt-3 text-xs text-zinc-400">
                   {new Date(item.occurredAt).toLocaleString("zh-CN")}
                 </p>
               </CardContent>
@@ -335,7 +335,7 @@ function Timeline({
           ))}
         </div>
       )}
-      <div className="inline-flex rounded-lg bg-slate-100 p-1">
+      <div className="inline-flex rounded-lg bg-zinc-100 p-1">
         {timelineDigestEnabled && (
           <Button
             size="sm"
@@ -422,7 +422,7 @@ function Timeline({
                 <div className="space-y-7">
                   {progressGroups.map(group => (
                     <section key={group.date} className="space-y-3">
-                      <h3 className="text-sm font-semibold text-slate-500">
+                      <h3 className="text-sm font-semibold text-zinc-500">
                         {group.date}
                       </h3>
                       {group.items.map(item => {
@@ -436,7 +436,7 @@ function Timeline({
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
                                   {timelineIcon(item.category)}
-                                  <h4 className="font-semibold text-slate-900">
+                                  <h4 className="font-semibold text-zinc-900">
                                     {item.title}
                                   </h4>
                                   <Badge variant="outline">
@@ -449,12 +449,12 @@ function Timeline({
                                   )}
                                 </div>
                                 {item.summary && (
-                                  <p className="mt-2 text-sm leading-6 text-slate-600">
+                                  <p className="mt-2 text-sm leading-6 text-zinc-600">
                                     {item.summary}
                                   </p>
                                 )}
                               </div>
-                              <time className="shrink-0 text-xs text-slate-400">
+                              <time className="shrink-0 text-xs text-zinc-400">
                                 {formatTime(item.occurredAt)}
                               </time>
                             </div>
@@ -470,13 +470,13 @@ function Timeline({
                                 </span>
                               )}
                               {item.counts.sources > 0 && (
-                                <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700">
+                                <span className="rounded-full bg-red-50 px-2.5 py-1 text-red-700">
                                   {item.counts.sources}份来源资料
                                 </span>
                               )}
                             </div>
                             <div className="mt-4 flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
-                              <p className="text-xs text-slate-500">
+                              <p className="text-xs text-zinc-500">
                                 操作人：{item.actor?.name ?? "系统"}
                               </p>
                               <div className="flex flex-wrap gap-2">
@@ -542,21 +542,21 @@ function Timeline({
                               </div>
                             </div>
                             {open && (
-                              <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3">
+                              <div className="mt-3 space-y-2 rounded-lg bg-zinc-50 p-3">
                                 {item.details.slice(0, 10).map(detail => (
                                   <div
                                     key={detail.id}
                                     className="flex gap-3 text-sm"
                                   >
-                                    <span className="shrink-0 text-xs text-slate-400">
+                                    <span className="shrink-0 text-xs text-zinc-400">
                                       {formatTime(detail.occurredAt)}
                                     </span>
                                     <div>
-                                      <p className="text-slate-700">
+                                      <p className="text-zinc-700">
                                         {detail.title}
                                       </p>
                                       {detail.summary && (
-                                        <p className="text-xs text-slate-500">
+                                        <p className="text-xs text-zinc-500">
                                           {detail.summary}
                                         </p>
                                       )}
@@ -565,7 +565,7 @@ function Timeline({
                                 ))}
                                 {item.details.length > 10 && (
                                   <button
-                                    className="text-xs text-blue-600"
+                                    className="text-xs text-red-600"
                                     onClick={() => setView("audit")}
                                   >
                                     还有{item.details.length - 10}
@@ -589,7 +589,7 @@ function Timeline({
           <CardHeader className="flex-row items-center justify-between gap-3">
             <div>
               <CardTitle>完整记录</CardTitle>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-zinc-500">
                 用于审计和追溯，保留每一条操作。
               </p>
             </div>
@@ -614,17 +614,17 @@ function Timeline({
               <div className="space-y-7">
                 {auditGroups.map(group => (
                   <section key={group.date} className="space-y-1">
-                    <h3 className="mb-2 text-sm font-semibold text-slate-500">
+                    <h3 className="mb-2 text-sm font-semibold text-zinc-500">
                       {group.date}
                     </h3>
                     {group.items.map(item => (
                       <div
                         key={item.id}
-                        className="relative border-l-2 border-slate-200 py-3 pl-5"
+                        className="relative border-l-2 border-zinc-200 py-3 pl-5"
                       >
-                        <span className="absolute -left-[5px] top-5 h-2 w-2 rounded-full bg-slate-400" />
+                        <span className="absolute -left-[5px] top-5 h-2 w-2 rounded-full bg-zinc-400" />
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-medium text-slate-900">
+                          <p className="font-medium text-zinc-900">
                             {item.title}
                           </p>
                           <Badge variant="outline">
@@ -632,11 +632,11 @@ function Timeline({
                           </Badge>
                         </div>
                         {item.summary && (
-                          <p className="mt-1 text-sm text-slate-600">
+                          <p className="mt-1 text-sm text-zinc-600">
                             {item.summary}
                           </p>
                         )}
-                        <p className="mt-1 text-xs text-slate-400">
+                        <p className="mt-1 text-xs text-zinc-400">
                           {formatTime(item.occurredAt)}
                         </p>
                       </div>
@@ -787,8 +787,8 @@ function Timeline({
 function TimelineMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border bg-white p-4">
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className="mt-1 text-lg font-semibold text-slate-900">{value}</p>
+      <p className="text-xs text-zinc-500">{label}</p>
+      <p className="mt-1 text-lg font-semibold text-zinc-900">{value}</p>
     </div>
   );
 }
@@ -826,8 +826,8 @@ function timelineColor(category: string, importance: string) {
   if (importance === "key") return "border-l-emerald-500";
   if (category === "decision") return "border-l-amber-500";
   if (category === "requirement") return "border-l-purple-500";
-  if (category === "source") return "border-l-blue-500";
-  return "border-l-slate-400";
+  if (category === "source") return "border-l-red-500";
+  return "border-l-zinc-400";
 }
 function timelineIcon(category: string) {
   if (category === "decision")
@@ -835,7 +835,7 @@ function timelineIcon(category: string) {
   if (category === "requirement")
     return <ListChecks className="h-4 w-4 text-purple-600" />;
   if (category === "source")
-    return <FileText className="h-4 w-4 text-blue-600" />;
+    return <FileText className="h-4 w-4 text-red-600" />;
   return <Activity className="h-4 w-4 text-emerald-600" />;
 }
 
@@ -978,11 +978,9 @@ function Sources({
           );
           body.append("summary", form.summary);
           body.append("occurredAt", new Date(form.occurredAt).toISOString());
-          const token = localStorage.getItem("ai_fde_token");
           const response = await fetch("/api/project-files/upload", {
             method: "POST",
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-            body,
+              body,
           });
           const result = await response.json();
           if (!response.ok)
@@ -1017,9 +1015,7 @@ function Sources({
     }
   };
   const download = async (id: number, name: string) => {
-    const token = localStorage.getItem("ai_fde_token");
     const response = await fetch(`/api/project-files/${id}/download`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!response.ok) {
       const result = await response.json();
@@ -1083,7 +1079,7 @@ function Sources({
                   <div
                     id={`source-${item.id}`}
                     key={item.id}
-                    className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ${focusId === item.id ? "ring-2 ring-blue-400" : ""}`}
+                    className={`rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm ${focusId === item.id ? "ring-2 ring-red-400" : ""}`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 gap-3">
@@ -1112,10 +1108,10 @@ function Sources({
                               {sourceText[item.sourceType] ?? item.sourceType}
                             </Badge>
                           </div>
-                          <p className="mt-1 text-sm text-slate-600">
+                          <p className="mt-1 text-sm text-zinc-600">
                             {item.summary || "未填写摘要"}
                           </p>
-                          <p className="mt-2 text-xs text-slate-400">
+                          <p className="mt-2 text-xs text-zinc-400">
                             发生于{" "}
                             {new Date(item.occurredAt).toLocaleString("zh-CN")}
                             {item.fileSize
@@ -1142,7 +1138,7 @@ function Sources({
                       <p className="text-sm font-medium text-violet-900">
                         已选择 {selectedSources.size} 份资料
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-zinc-500">
                         系统会自动解析，并对照当前项目生成增量建议。
                       </p>
                     </div>
@@ -1187,12 +1183,12 @@ function Sources({
             </SheetHeader>
             <div className="space-y-3">
               {!canEdit ? (
-                <p className="text-sm text-slate-500">
+                <p className="text-sm text-zinc-500">
                   你可以查看摘要；原文和新增资料仅对项目成员开放。
                 </p>
               ) : (
                 <>
-                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 p-1">
                     {(["text", "link", "file"] as const).map(value => (
                       <Button
                         key={value}
@@ -1222,7 +1218,7 @@ function Sources({
                       setForm(v => ({ ...v, summary: e.target.value }))
                     }
                   />
-                  <label className="block text-xs text-slate-500">
+                  <label className="block text-xs text-zinc-500">
                     发生时间
                     <Input
                       type="datetime-local"
@@ -1268,7 +1264,7 @@ function Sources({
                     />
                   )}{" "}
                   {kind === "file" && (
-                    <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-slate-500">
+                    <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-zinc-500">
                       <Upload />
                       <span>
                         {files.length
@@ -1319,7 +1315,7 @@ function Sources({
                       {organize.error?.message || organizeStatus.error?.message}
                     </p>
                   )}
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-zinc-400">
                     文件用量：
                     {((usage.data?.usedBytes ?? 0) / 1024 / 1024).toFixed(1)}MB
                     /
@@ -1344,7 +1340,7 @@ function Sources({
                     {sourceText[selectedSource.sourceType] ??
                       selectedSource.sourceType}
                   </Badge>
-                  <span className="text-xs text-slate-400">
+                  <span className="text-xs text-zinc-400">
                     {new Date(selectedSource.occurredAt).toLocaleString(
                       "zh-CN"
                     )}
@@ -1360,17 +1356,17 @@ function Sources({
               <div className="space-y-5 px-6 py-5">
                 {sources.data?.canReadRaw && selectedSource.contentText && (
                   <section>
-                    <h3 className="mb-2 text-sm font-semibold text-slate-900">
+                    <h3 className="mb-2 text-sm font-semibold text-zinc-900">
                       资料正文
                     </h3>
-                    <pre className="max-h-[42vh] overflow-auto whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                    <pre className="max-h-[42vh] overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-4 text-sm leading-6 text-zinc-700">
                       {selectedSource.contentText}
                     </pre>
                   </section>
                 )}
                 {sources.data?.canReadRaw && selectedSource.externalUrl && (
                   <a
-                    className="inline-flex items-center gap-2 text-sm font-medium text-blue-600"
+                    className="inline-flex items-center gap-2 text-sm font-medium text-red-600"
                     href={selectedSource.externalUrl}
                     target="_blank"
                     rel="noreferrer"
@@ -1432,7 +1428,7 @@ function Sources({
                       </Button>
                       <Button
                         variant="outline"
-                        className="text-slate-600 hover:text-red-600"
+                        className="text-zinc-600 hover:text-red-600"
                         onClick={async () => {
                           const confirmed = await confirmDialog({
                             title: `确认归档《${selectedSource.title}》？`,
@@ -1712,7 +1708,7 @@ function Facts({
         />
       )}
       {focusType !== "decision" && (
-        <div className="inline-flex rounded-lg bg-slate-100 p-1">
+        <div className="inline-flex rounded-lg bg-zinc-100 p-1">
           <Button
             size="sm"
             variant={visibleTab === "requirements" ? "default" : "ghost"}
@@ -1761,7 +1757,7 @@ function Facts({
                         <Badge variant="secondary">{item.priority}</Badge>
                       </div>
                       {item.customerStatement && (
-                        <p className="mt-2 text-sm text-slate-600">
+                        <p className="mt-2 text-sm text-zinc-600">
                           客户原话：{item.customerStatement}
                         </p>
                       )}
@@ -1916,7 +1912,7 @@ function Facts({
             </CardHeader>
             <CardContent className="space-y-3">
               {!canEdit ? (
-                <p className="text-sm text-slate-500">
+                <p className="text-sm text-zinc-500">
                   仅项目成员可以创建草稿。
                 </p>
               ) : (
@@ -1993,12 +1989,12 @@ function Facts({
                     <div
                       id={`decision-${item.id}`}
                       key={item.id}
-                      className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ${focusType === "decision" && focusId === item.id ? "ring-2 ring-amber-400" : ""}`}
+                      className={`rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm ${focusType === "decision" && focusId === item.id ? "ring-2 ring-amber-400" : ""}`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs text-slate-400">
+                            <span className="font-mono text-xs text-zinc-400">
                               {item.code}
                             </span>
                             <Badge variant="outline">
@@ -2016,12 +2012,12 @@ function Facts({
                         />
                       </div>
                       {item.finalChoice && (
-                        <p className="mt-3 text-sm leading-6 text-slate-700">
+                        <p className="mt-3 text-sm leading-6 text-zinc-700">
                           {item.finalChoice}
                         </p>
                       )}
                       {item.rationale && (
-                        <div className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-500">
+                        <div className="mt-3 rounded-xl bg-zinc-50 p-3 text-xs leading-5 text-zinc-500">
                           <strong>依据：</strong>
                           {item.rationale}
                         </div>
@@ -2095,7 +2091,7 @@ function Facts({
               </SheetHeader>
               <div className="space-y-4 px-6 py-5">
                 {!canEdit ? (
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm text-zinc-500">
                     仅项目成员可以创建草稿。
                   </p>
                 ) : (
@@ -2137,9 +2133,9 @@ function Facts({
                         setDec(v => ({ ...v, rationale: value }))
                       }
                     />
-                    <div className="rounded-xl border border-dashed border-slate-200 p-4">
-                      <p className="font-medium text-slate-800">候选方案</p>
-                      <p className="mt-1 text-xs leading-5 text-slate-500">
+                    <div className="rounded-xl border border-dashed border-zinc-200 p-4">
+                      <p className="font-medium text-zinc-800">候选方案</p>
+                      <p className="mt-1 text-xs leading-5 text-zinc-500">
                         先保存草稿，页面会自动进入编辑状态，再补充各方案的优点、缺点、成本、风险和未采用原因。
                       </p>
                     </div>
@@ -2279,7 +2275,7 @@ function Facts({
                 {canManage && (
                   <Button
                     variant="outline"
-                    className="mr-auto text-slate-600 hover:text-red-600"
+                    className="mr-auto text-zinc-600 hover:text-red-600"
                     onClick={() => {
                       const reason = window.prompt("请填写取消原因");
                       if (!reason) return;
@@ -2400,7 +2396,7 @@ function RequirementDetails({ requirementId }: { requirementId: number }) {
         {open ? "收起证据与修订" : "查看证据与修订"}
       </Button>
       {open && (
-        <div className="mt-2 space-y-2 text-xs text-slate-600">
+        <div className="mt-2 space-y-2 text-xs text-zinc-600">
           <p>
             来源资料：
             {detail.data?.sources.length
@@ -2408,8 +2404,8 @@ function RequirementDetails({ requirementId }: { requirementId: number }) {
               : "未关联（可能使用人工确认说明）"}
           </p>
           {history.data?.length ? (
-            <div className="rounded bg-slate-50 p-3">
-              <p className="font-medium text-slate-700">修订历史</p>
+            <div className="rounded bg-zinc-50 p-3">
+              <p className="font-medium text-zinc-700">修订历史</p>
               {history.data.map(revision => (
                 <p key={revision.id} className="mt-1">
                   第{revision.revision}版：{revision.changeReason} ·{" "}
@@ -2438,7 +2434,7 @@ function DecisionTextField({
   multiline?: boolean;
 }) {
   return (
-    <label className="block text-sm font-medium text-slate-700">
+    <label className="block text-sm font-medium text-zinc-700">
       {label}
       {multiline ? (
         <Textarea
@@ -2461,7 +2457,7 @@ function DecisionCardMeta({ decisionId }: { decisionId: number }) {
   const detail = trpc.decision.get.useQuery({ decisionId }, { retry: false });
   const sourceNames = detail.data?.sources.map(source => source.title) ?? [];
   return (
-    <p className="mt-3 text-xs leading-5 text-slate-400">
+    <p className="mt-3 text-xs leading-5 text-zinc-400">
       {detail.data?.options.length ?? 0}个候选方案 · 来源：
       {sourceNames.length ? sourceNames.join("、") : "人工录入"}
     </p>
@@ -2534,7 +2530,7 @@ function DecisionDetails({
   });
   const currentDecisionVersion = detail.data?.version ?? decisionVersion;
   const detailContent = (
-    <div className="space-y-3 text-xs text-slate-600">
+    <div className="space-y-3 text-xs text-zinc-600">
       <p>
         来源资料：
         {detail.data?.sources.length
@@ -2542,7 +2538,7 @@ function DecisionDetails({
           : "未关联（确认前需补充资料或人工确认说明）"}
       </p>
       <div className="flex items-center justify-between gap-3">
-        <p className="font-semibold text-slate-800">候选方案</p>
+        <p className="font-semibold text-zinc-800">候选方案</p>
         {canEdit && (
           <Button
             size="sm"
@@ -2557,8 +2553,8 @@ function DecisionDetails({
       {detail.data?.options.length ? (
         <div className="grid gap-2">
           {detail.data.options.map(option => (
-            <div key={option.id} className="rounded-xl bg-slate-50 p-3">
-              <p className="font-medium text-slate-800">
+            <div key={option.id} className="rounded-xl bg-zinc-50 p-3">
+              <p className="font-medium text-zinc-800">
                 {option.title}
                 {option.selected === 1 ? "（采用）" : ""}
               </p>
@@ -2622,7 +2618,7 @@ function DecisionDetails({
           ))}
         </div>
       ) : (
-        <p className="rounded-xl border border-dashed p-4 text-slate-500">
+        <p className="rounded-xl border border-dashed p-4 text-zinc-500">
           尚未记录候选方案。
         </p>
       )}
@@ -2787,8 +2783,8 @@ function DecisionDetails({
 
 function Empty({ text }: { text: string }) {
   return (
-    <div className="rounded-lg border border-dashed p-8 text-center text-sm text-slate-500">
-      <FileText className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+    <div className="rounded-lg border border-dashed p-8 text-center text-sm text-zinc-500">
+      <FileText className="mx-auto mb-2 h-8 w-8 text-zinc-300" />
       <p>{text}</p>
     </div>
   );

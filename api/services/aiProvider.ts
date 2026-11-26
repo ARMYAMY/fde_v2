@@ -6,8 +6,19 @@ export type AiSnapshot = {
   baseUrl: string;
   model: string;
   audioModel: string;
+  /** 商汤端点的「深度思考」开关，随 chat/completions 请求显式下发。 */
+  thinkingEnabled: boolean;
   version: number;
 };
+
+/**
+ * 深度思考参数：token.sensetime.com 实测 deepseek-v4.1 / qwen3.8 / glm-5.3
+ * 均识别 `thinking.type`；sensenova-6.8-flash 会忽略该参数（模型本身不提供关闭）。
+ * 开启与关闭都显式下发，避免依赖上游默认值。
+ */
+export function thinkingParams(config: Pick<AiSnapshot, "thinkingEnabled">) {
+  return { thinking: { type: config.thinkingEnabled ? "enabled" : "disabled" } };
+}
 export const aiTimeout = (name: string, fallback: number) => {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;

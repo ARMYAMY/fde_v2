@@ -2,7 +2,7 @@ import { SignJWT, decodeJwt } from "jose";
 import { describe, expect, it } from "vitest";
 import { getAppSecretBytes } from "../../api/lib/env";
 import { issueAccessToken, verifyAccessToken } from "../../api/services/authToken";
-import { hashPassword, verifyPassword } from "../../api/services/passwords";
+import { hashPasswordSync, verifyPasswordSync } from "../../api/services/passwords";
 
 describe("signed token boundary",()=>{
   it("keeps seven-day validity and rejects an expired signed token",async()=>{
@@ -30,12 +30,12 @@ describe("signed token boundary",()=>{
 describe("password verification",()=>{
   it("uses independent salts and rejects a different password",()=>{
     const password="synthetic-only-password";
-    const first=hashPassword(password), second=hashPassword(password);
+    const first=hashPasswordSync(password), second=hashPasswordSync(password);
     expect(first).not.toBe(second);expect(first).not.toContain(password);
-    expect(verifyPassword(password,first)).toEqual({ok:true,needUpgrade:false});
-    expect(verifyPassword("different-password",first)).toEqual({ok:false,needUpgrade:false});
+    expect(verifyPasswordSync(password,first)).toEqual({ok:true,needUpgrade:false});
+    expect(verifyPasswordSync("different-password",first)).toEqual({ok:false,needUpgrade:false});
   });
   it.each(["scrypt:","scrypt:salt:","scrypt::00","scrypt:salt:zz","scrypt:salt:00","not-a-hash"])("fails closed for malformed stored password %s",stored=>{
-    expect(verifyPassword("synthetic-password",stored)).toEqual({ok:false,needUpgrade:false});
+    expect(verifyPasswordSync("synthetic-password",stored)).toEqual({ok:false,needUpgrade:false});
   });
 });

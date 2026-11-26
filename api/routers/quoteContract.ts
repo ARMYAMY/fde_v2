@@ -15,6 +15,7 @@ import {
   UpdateContractDraftInputSchema,
 } from "@contracts/quoteContract";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
+import { ContractAiReviewFeedSchema } from "@contracts/quoteContractReview";
 import { buildContractPlainText } from "../services/quoteContractCopy";
 import {
   changeContractStatus,
@@ -35,6 +36,7 @@ import {
   ContractAiReviewResultSchema,
   reviewContractClauses,
 } from "../services/quoteContractAiService";
+import { loadContractAiReviewFeed, saveContractAiReview, updateContractAiReviewSuggestion } from "../services/quoteContractReviewStore";
 
 export const quoteContractRouter = createRouter({
   /** 报价详情页入口：从选定报价生成合同初稿。 */
@@ -52,12 +54,33 @@ export const quoteContractRouter = createRouter({
   aiReview: protectedQuery
     .input(ContractAiReviewInputSchema)
     .output(ContractAiReviewResultSchema)
-    .mutation(({ input, ctx }) => reviewContractClauses(ctx.user, input)),
+    .mutation(async ({ input, ctx }) => {
+      // 先固定本次审查对应的合同版本，避免审查期间正文被保存后把旧结果标成新版本。
+      const doc = await getQuoteContract(ctx.user, input.contractId);
+      const result = await reviewContractClauses(ctx.user, input, { document: doc });
+      try {
+        if (input.focus) {
+          const suggestion = result.source !== "rule" ? result.sections.annotations[0]?.suggestion : "";
+          if (suggestion) updateContractAiReviewSuggestion({ contractId: input.contractId, userId: ctx.user.id, focus: input.focus, suggestion });
+        } else {
+          saveContractAiReview({ contractId: input.contractId, actor: ctx.user, revisionNo: doc.revisionNo, editToken: doc.editToken, result });
+        }
+      } catch (error) {
+        console.warn("contract_ai_review_save_failed", error instanceof Error ? error.name : "unknown");
+      }
+      return result;
+    }),
+
+  /** 合同页共享批注：所有用户最新审查结果的合并视图。 */
+  reviewFeed: protectedQuery
+    .input(GetContractInputSchema)
+    .output(ContractAiReviewFeedSchema)
+    .query(({ input, ctx }) => loadContractAiReviewFeed(ctx.user, input.contractId)),
 
   list: protectedQuery
     .input(ListContractsInputSchema)
     .output(ListContractsResultSchema)
-    .query(({ input }) => listContracts(input)),
+    .query(({ input, ctx }) => listContracts(ctx.user, input)),
 
   saveDraft: protectedQuery
     .input(UpdateContractDraftInputSchema)
@@ -80,8 +103,8 @@ export const quoteContractRouter = createRouter({
       return { text: buildContractPlainText(doc) };
     }),
 
-  /** 当前生效的条款模板与公司抬头（登录可见，便于报价负责人预览）。 */
-  template: protectedQuery.query(() => ({
+  /** 当前生效的条款模板与公司抬头（含收款账户，仅管理员）。 */
+  template: adminQuery.query(() => ({
     template: loadContractTemplate(),
     company: loadCompanyProfile(),
   })),

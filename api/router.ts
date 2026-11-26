@@ -42,6 +42,7 @@ import { quoteConfirmationRouter } from "./routers/quoteConfirmation";
 import { quoteContractRouter } from "./routers/quoteContract";
 import { openjiuwenRouter } from "./routers/openjiuwen";
 import { openjiuwenKbRouter } from "./routers/openjiuwenKb";
+import { openjiuwenDataRouter } from "./routers/openjiuwenData";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -87,6 +88,7 @@ export const appRouter = createRouter({
   quoteContract: quoteContractRouter,
   openjiuwen: openjiuwenRouter,
   openjiuwenKb: openjiuwenKbRouter,
+  openjiuwenData: openjiuwenDataRouter,
 });
 
 export type AppRouter = typeof appRouter;

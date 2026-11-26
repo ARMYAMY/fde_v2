@@ -21,6 +21,10 @@ import {
   X,
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
+import {
+  validatePlanCoverage,
+  type PlanCoverageCandidate,
+} from "@contracts/projectPlanCoverage";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -73,7 +77,7 @@ const configs: Record<
   project_profile: {
     label: "项目概览",
     destination: "项目概览",
-    color: "border-slate-200 bg-slate-50 text-slate-700",
+    color: "border-zinc-200 bg-zinc-50 text-zinc-700",
     icon: ClipboardList,
   },
   requirement: {
@@ -91,7 +95,7 @@ const configs: Record<
   action_item: {
     label: "任务",
     destination: "项目计划",
-    color: "border-blue-200 bg-blue-50 text-blue-700",
+    color: "border-red-200 bg-red-50 text-red-700",
     icon: ListTodo,
   },
   plan_phase: {
@@ -190,9 +194,9 @@ function locatorLabel(locator: Record<string, unknown> | null | undefined) {
 
 function DetailRow({ label, value }: { label: string; value: unknown }) {
   return (
-    <div className="grid gap-1 border-b border-slate-100 py-2.5 last:border-0 sm:grid-cols-[120px_1fr]">
-      <span className="text-sm text-slate-500">{label}</span>
-      <span className="whitespace-pre-wrap text-sm leading-6 text-slate-800">
+    <div className="grid gap-1 border-b border-zinc-100 py-2.5 last:border-0 sm:grid-cols-[120px_1fr]">
+      <span className="text-sm text-zinc-500">{label}</span>
+      <span className="whitespace-pre-wrap text-sm leading-6 text-zinc-800">
         {text(value)}
       </span>
     </div>
@@ -332,12 +336,12 @@ function EvidencePanel({ candidateId }: { candidateId: number }) {
     { retry: false }
   );
   if (evidence.isLoading)
-    return <p className="py-3 text-sm text-slate-500">正在读取证据…</p>;
+    return <p className="py-3 text-sm text-zinc-500">正在读取证据…</p>;
   if (!evidence.data)
     return <p className="py-3 text-sm text-red-600">证据暂时无法读取。</p>;
   return (
-    <div className="mt-3 rounded-lg border border-blue-100 bg-blue-50/70 p-3">
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-blue-700">
+    <div className="mt-3 rounded-lg border border-red-100 bg-red-50/70 p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-red-700">
         <FileSearch className="h-4 w-4" />
         <span>{evidence.data.sourceTitle}</span>
         <span>·</span>
@@ -347,7 +351,7 @@ function EvidencePanel({ candidateId }: { candidateId: number }) {
           )}
         </span>
       </div>
-      <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">
+      <p className="whitespace-pre-wrap text-sm leading-6 text-zinc-700">
         {evidence.data.evidenceQuote}
       </p>
     </div>
@@ -797,11 +801,11 @@ function CandidateEditFields({
             onChange={v => update("knownIssues", v)}
             multiline
           />
-          <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <div className="space-y-3 rounded-lg border border-zinc-200 p-3">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <Label>交付物</Label>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-zinc-500">
                   只保留资料中有明确依据的Demo、文档、Prompt或代码说明。
                 </p>
               </div>
@@ -828,15 +832,15 @@ function CandidateEditFields({
               </Button>
             </div>
             {artifacts.length === 0 ? (
-              <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-500">
+              <p className="rounded-md bg-zinc-50 px-3 py-2 text-sm text-zinc-500">
                 暂无有证据支持的交付物，可确认草稿后在交付页人工补充。
               </p>
             ) : null}
             {artifacts.map((artifact, index) => (
-              <div key={index} className="space-y-2 rounded-lg bg-slate-50 p-3">
+              <div key={index} className="space-y-2 rounded-lg bg-zinc-50 p-3">
                 <div className="flex items-center gap-2">
                   <select
-                    className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    className="h-10 rounded-md border border-zinc-200 bg-white px-3 text-sm"
                     value={String(artifact.artifactType ?? "document")}
                     onChange={event =>
                       changeArtifact(index, "artifactType", event.target.value)
@@ -889,7 +893,7 @@ function CandidateEditFields({
               </div>
             ))}
           </div>
-          <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800">
+          <div className="rounded-lg border border-red-100 bg-red-50 p-3 text-sm text-red-800">
             AI只预填有证据的交付内容。测试结果、部署地址、客户反馈和验收结论需在交付页人工补充。
           </div>
         </>
@@ -1030,7 +1034,19 @@ export function ProjectAiInbox({
   const previewReview = trpc.projectMemory.previewAiReviewBatch.useMutation();
   const reject = trpc.projectMemory.rejectAiCandidate.useMutation();
   const queueData = queue.data?.pages[0];
-  const items = queue.data?.pages.flatMap(page => page.items) ?? [];
+  const items = useMemo(
+    () => queue.data?.pages.flatMap(page => page.items) ?? [],
+    [queue.data]
+  );
+  const planCoverage = useMemo(
+    () =>
+      validatePlanCoverage(
+        items.map(
+          item => item.payloadJson as Record<string, unknown>
+        ) as PlanCoverageCandidate[]
+      ),
+    [items]
+  );
   const selectedRun = queueData?.runs.find(
     run =>
       run.id ===
@@ -1071,6 +1087,8 @@ export function ProjectAiInbox({
       }),
       utils.projectMemory.aiInbox.invalidate(),
       utils.project.getOverview.invalidate({ projectId }),
+      utils.projectPlan.list.invalidate({ projectId }),
+      utils.projectPlan.myTasks.invalidate(),
       onChanged(),
     ]);
   };
@@ -1255,23 +1273,23 @@ export function ProjectAiInbox({
       data-testid="ai-review-queue"
     >
       <section
-        className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+        className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5"
         aria-label="AI审核说明"
       >
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-950">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-zinc-950">
           <Bot className="h-5 w-5" />
           AI审核中心
         </h2>
-        <p className="mt-1 hidden text-sm leading-6 text-slate-600 sm:block">
+        <p className="mt-1 hidden text-sm leading-6 text-zinc-600 sm:block">
           按分析批次核对建议，确认后写入对应项目板块。需求按业务能力归组，字段规则和验收条件保留在需求说明中。
         </p>
-        <p className="mt-1 text-sm text-slate-600 sm:hidden">
+        <p className="mt-1 text-sm text-zinc-600 sm:hidden">
           本次与历史分开审核，确认后再写入项目。
         </p>
       </section>
 
       {!canManage && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           你可以查看整理建议和原文。请{ownerLabel}或管理员审核，确认后写入项目。
         </div>
       )}
@@ -1351,7 +1369,7 @@ export function ProjectAiInbox({
           </Button>
         </div>
         {view === "pending" && !type && (
-          <span className="hidden text-xs text-slate-500 sm:inline">
+          <span className="hidden text-xs text-zinc-500 sm:inline">
             选择一个类型后，可一键确认同类建议
           </span>
         )}
@@ -1359,12 +1377,12 @@ export function ProjectAiInbox({
 
       {view === "pending" && (
         <section
-          className="space-y-2 rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700"
+          className="space-y-2 rounded-lg bg-zinc-100 px-4 py-3 text-sm text-zinc-700"
           aria-label="当前分析范围"
         >
           {pendingScope === "latest" ? (
             <>
-              <p className="font-medium text-slate-950">
+              <p className="font-medium text-zinc-950">
                 {selectedRun
                   ? `本次分析 · 第${selectedRun.id}批 · ${runDate(selectedRun.createdAt)}`
                   : "尚未发起项目分析"}
@@ -1391,14 +1409,14 @@ export function ProjectAiInbox({
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="font-medium text-slate-950">
+                <p className="font-medium text-zinc-950">
                   历史待审 · 不含最近一次分析
                 </p>
                 <label className="flex min-w-0 max-w-full items-center gap-2">
                   <span className="shrink-0">分析批次</span>
                   <select
                     aria-label="选择历史分析批次"
-                    className="h-10 min-w-0 max-w-full rounded-md border border-slate-300 bg-white px-2 text-sm sm:max-w-sm"
+                    className="h-10 min-w-0 max-w-full rounded-md border border-zinc-300 bg-white px-2 text-sm sm:max-w-sm"
                     value={historyRunId ?? ""}
                     onChange={event => {
                       setHistoryRunId(Number(event.target.value) || undefined);
@@ -1437,6 +1455,25 @@ export function ProjectAiInbox({
         </section>
       )}
 
+      {view === "pending" && !type && planCoverage.warnings.length > 0 && (
+        <div
+          role="status"
+          aria-label="项目计划覆盖检查"
+          className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="space-y-1">
+            <p className="font-medium">本次项目计划建议可能不完整</p>
+            {planCoverage.warnings.map(warning => (
+              <p key={warning}>{warning}</p>
+            ))}
+            <p className="text-xs text-amber-800">
+              请核对原文的一级阶段和子任务层级后再确认写入；系统不会自动补造缺失阶段。
+            </p>
+          </div>
+        </div>
+      )}
+
       <div
         className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible [&>button]:shrink-0"
         role="group"
@@ -1473,7 +1510,7 @@ export function ProjectAiInbox({
         !type &&
         organizerEnabled &&
         eligibleItems.length > 0 && (
-          <div className="sticky top-2 z-10 rounded-xl border border-slate-200 bg-white p-3">
+          <div className="sticky top-2 z-10 rounded-xl border border-zinc-200 bg-white p-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox
@@ -1502,14 +1539,14 @@ export function ProjectAiInbox({
                 <span className="hidden sm:inline">检查并写入已选择内容</span>
               </Button>
             </div>
-            <p className="mt-2 hidden text-xs text-slate-500 sm:block">
+            <p className="mt-2 hidden text-xs text-zinc-500 sm:block">
               冲突与可能重复项不会进入批量确认；整批写入失败时不会留下半套数据。
             </p>
           </div>
         )}
 
       {canManage && view === "pending" && type && eligibleItems.length > 0 && (
-        <div className="sticky top-2 z-10 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="sticky top-2 z-10 rounded-xl border border-zinc-200 bg-white p-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
@@ -1620,9 +1657,9 @@ export function ProjectAiInbox({
           <Loader2 className="animate-spin" />
         </div>
       ) : !items.length ? (
-        <Card className="overflow-hidden border-slate-200 shadow-none">
+        <Card className="overflow-hidden border-zinc-200 shadow-none">
           <CardContent className="p-6">
-            <h3 className="text-base font-semibold text-slate-900">
+            <h3 className="text-base font-semibold text-zinc-900">
               {queue.error
                 ? "审核列表暂时无法加载"
                 : view === "processed"
@@ -1645,7 +1682,7 @@ export function ProjectAiInbox({
                               ? "本次建议已处理完"
                               : "本次分析暂无对应的待审建议"}
             </h3>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
+            <p className="mt-2 text-sm leading-6 text-zinc-600">
               {queue.error
                 ? "请重试加载，已有建议不会被删除。"
                 : view === "processed"
@@ -1713,7 +1750,7 @@ export function ProjectAiInbox({
                 data-testid="ai-suggestion-card"
                 data-run-id={candidate.aiRunId}
                 data-candidate-id={candidate.id}
-                className="overflow-hidden border-slate-200 shadow-none"
+                className="overflow-hidden border-zinc-200 shadow-none"
               >
                 <CardContent className="p-0">
                   <div className="flex gap-3 p-4 sm:p-5">
@@ -1730,7 +1767,7 @@ export function ProjectAiInbox({
                         />
                       )}
                     <div className="min-w-0 flex-1">
-                      <p className="mb-2 text-xs text-slate-600">
+                      <p className="mb-2 text-xs text-zinc-600">
                         第{candidate.aiRunId}批分析 · {candidate.sourceTitle}
                       </p>
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1764,13 +1801,13 @@ export function ProjectAiInbox({
                               </Badge>
                             )}
                           </div>
-                          <h3 className="mt-3 text-base font-semibold leading-6 text-slate-950 sm:text-lg">
+                          <h3 className="mt-3 text-base font-semibold leading-6 text-zinc-950 sm:text-lg">
                             {payloadTitle(payload)}
                           </h3>
                         </div>
-                        <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                        <div className="rounded-lg bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
                           确认后写入：
-                          <strong className="text-slate-900">
+                          <strong className="text-zinc-900">
                             {config.destination}
                           </strong>
                         </div>
@@ -1781,7 +1818,7 @@ export function ProjectAiInbox({
                           <p className="text-xs font-semibold text-amber-800">
                             当前正式内容
                           </p>
-                          <p className="mt-1 text-sm font-medium text-slate-900">
+                          <p className="mt-1 text-sm font-medium text-zinc-900">
                             {payloadTitle(currentValue)}
                           </p>
                           <div className="mt-2">
@@ -1799,7 +1836,7 @@ export function ProjectAiInbox({
                           </div>
                         </div>
                       )}
-                      <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/60 px-4">
+                      <div className="mt-4 rounded-xl border border-zinc-100 bg-zinc-50/60 px-4">
                         {currentValue && (
                           <p className="pt-3 text-xs font-semibold text-violet-700">
                             AI建议修改为
@@ -1825,7 +1862,7 @@ export function ProjectAiInbox({
                         </div>
                       )}
 
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-xs text-slate-500">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-xs text-zinc-500">
                         <span>资料来源：{candidate.sourceTitle}</span>
                         <Button
                           size="sm"
@@ -1853,7 +1890,7 @@ export function ProjectAiInbox({
 
                       {processed ? (
                         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
-                          <span className="text-slate-500">
+                          <span className="text-zinc-500">
                             {candidate.reviewerName
                               ? `${candidate.reviewerName} · `
                               : ""}
@@ -2045,7 +2082,7 @@ export function ProjectAiInbox({
                           </div>
                         </div>
                       ) : (
-                        <div className="mt-4 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-700">
+                        <div className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
                           等待{ownerLabel}或管理员审核。
                         </div>
                       )}
@@ -2059,7 +2096,7 @@ export function ProjectAiInbox({
       )}
 
       {items.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-600">
           <span>
             已显示 {items.length} /{" "}
             {type ? (queueData?.counts[type] ?? 0) : (queueData?.total ?? 0)} 项
@@ -2097,12 +2134,12 @@ export function ProjectAiInbox({
                 return (
                   <div
                     key={item.type}
-                    className="rounded-lg border bg-slate-50 p-3 text-sm"
+                    className="rounded-lg border bg-zinc-50 p-3 text-sm"
                   >
                     <strong>
                       {configs[candidateType]?.label ?? item.type}
                     </strong>
-                    <p className="mt-1 text-slate-500">写入 {item.count} 条</p>
+                    <p className="mt-1 text-zinc-500">写入 {item.count} 条</p>
                   </div>
                 );
               })}
@@ -2114,7 +2151,7 @@ export function ProjectAiInbox({
                 ))}
               </div>
             )}
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-500">
               任意一项写入失败，本批内容会整体撤销，不会留下半套数据。
             </p>
           </div>

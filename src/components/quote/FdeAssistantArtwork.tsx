@@ -111,7 +111,7 @@ export function FdeAssistantBanner({ className }: { className?: string }) {
 
       <g transform="rotate(-3 177 44)" filter={`url(#fde-banner-shadow-${rawId})`}>
         <rect x="118" y="9" width="118" height="70" rx="14" fill="#FFFFFF" stroke="#E4E4E7" />
-        <rect x="134" y="23" width="44" height="7" rx="3.5" fill="#DC2626" opacity="0.85" />
+        <rect x="134" y="23" width="44" height="7" rx="3.5" fill="#ed1c24" opacity="0.85" />
         <rect x="184" y="23" width="36" height="7" rx="3.5" fill="#F4F4F5" />
         <rect x="134" y="40" width="80" height="4" rx="2" fill="#E4E4E7" />
         <rect x="134" y="49" width="64" height="4" rx="2" fill="#F1F1F3" />
@@ -124,7 +124,7 @@ export function FdeAssistantBanner({ className }: { className?: string }) {
 
       <path
         d="M286 14h68a15 15 0 0 1 15 15v20a15 15 0 0 1-15 15h-38l-15 13v-13h-15a15 15 0 0 1-15-15V29a15 15 0 0 1 15-15Z"
-        fill="#DC2626"
+        fill="#ed1c24"
       />
       <circle cx="306" cy="31" r="3.2" fill="#FFFFFF" />
       <circle cx="324" cy="31" r="3.2" fill="#FFFFFF" opacity="0.68" />
@@ -134,7 +134,7 @@ export function FdeAssistantBanner({ className }: { className?: string }) {
 
       <g transform="translate(402 26)">
         <rect width="54" height="30" rx="15" fill="#FFFFFF" stroke="#FECACA" />
-        <path d="M17 15.5l4 4 8-9" stroke="#DC2626" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M17 15.5l4 4 8-9" stroke="#ed1c24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         <circle cx="40" cy="15" r="3" fill="#FCA5A5" />
       </g>
 

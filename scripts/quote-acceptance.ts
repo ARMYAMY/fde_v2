@@ -23,7 +23,7 @@ const report: Record<string, unknown> = { checkedAt: new Date().toISOString(), d
 let server: ReturnType<typeof serve> | undefined;
 let db: Database.Database | undefined;
 try {
-  const [{ createApp }, { serveStaticFiles }, { getSqliteClient }, { hashPassword }, builder, quoteExports, { QuoteBreakdownView }, React, ReactDOM] = await Promise.all([
+  const [{ createApp }, { serveStaticFiles }, { getSqliteClient }, { hashPasswordSync }, builder, quoteExports, { QuoteBreakdownView }, React, ReactDOM] = await Promise.all([
     import("../api/app"), import("../api/lib/vite"), import("../api/queries/connection"),
     import("../api/services/passwords"), import("../contracts/builder"), import("../contracts/quoteExport"),
     import("../src/components/quote/QuoteBreakdownView"), import("react"), import("react-dom/server"),
@@ -32,7 +32,7 @@ try {
   const username = `quote-acceptance-${randomBytes(8).toString("hex")}`;
   const password = randomBytes(24).toString("base64url");
   db.prepare("INSERT INTO users (username, password_hash, display_name, role, status, must_change_password) VALUES (?, ?, ?, 'admin', 'approved', 0)")
-    .run(username, hashPassword(password), "隔离报价验收");
+    .run(username, hashPasswordSync(password), "隔离报价验收");
   const app = createApp();
   serveStaticFiles(app, path.join(repo, "dist/public"));
   server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });

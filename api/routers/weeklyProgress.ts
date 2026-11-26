@@ -3,6 +3,10 @@ import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { weeklyProgress } from "@db/schema";
 import { eq, and } from "drizzle-orm";
+import {
+  requireCustomerChildWrite,
+  requireCustomerWrite,
+} from "../services/customerPolicy";
 
 export const weeklyProgressRouter = createRouter({
   // ── Get progress for a customer in a specific week ──
@@ -53,8 +57,9 @@ export const weeklyProgressRouter = createRouter({
         resolution: z.string().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerWrite(ctx.user, input.customerId, "只能修改自己创建的客户的进展");
       const existing = await db
         .select()
         .from(weeklyProgress)
@@ -100,8 +105,9 @@ export const weeklyProgressRouter = createRouter({
   // ── Delete progress ─────────────────────────────
   delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = getDb();
+      await requireCustomerChildWrite(ctx.user, weeklyProgress, input.id, "只能删除自己创建的客户的进展");
       await db.delete(weeklyProgress).where(eq(weeklyProgress.id, input.id));
       return { success: true };
     }),

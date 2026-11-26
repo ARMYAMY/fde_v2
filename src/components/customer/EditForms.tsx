@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { FormField, FormInput, FormTextarea, FormSelect, FormActions } from '@/components/common/EditableList';
+import { normalizeRiskLevel } from '@/lib/riskLevel';
 import type { PocScenario, PainPoint, AiOpportunity, TalkTrack, FaqItem, RiskItem } from '@/types/customer';
 
 // ── POC Scenario Form ───────────────────────────────────
@@ -90,14 +91,18 @@ export function TalkEditForm({ item, onSave, onCancel }: { item: TalkTrack | nul
 // ── FAQ Form ────────────────────────────────────────────
 
 export function FaqEditForm({ item, onSave, onCancel }: { item: FaqItem | null; onSave: (item: FaqItem) => void; onCancel: () => void }) {
-  const [form, setForm] = useState<FaqItem>(item || { question: '', answer: '', risk: 'low' });
+  const [form, setForm] = useState<FaqItem>(() => {
+    if (!item) return { question: '', answer: '', risk: 'low' };
+    const risk = normalizeRiskLevel(item.risk);
+    return { ...item, risk: risk === 'unknown' ? 'low' : risk };
+  });
   return (
     <div className="space-y-3">
       <FormField label="问题" required><FormInput value={form.question} onChange={v => setForm({ ...form, question: v })} placeholder="客户问题" /></FormField>
       <FormField label="推荐回答" required><FormTextarea value={form.answer} onChange={v => setForm({ ...form, answer: v })} placeholder="推荐回答内容" rows={3} /></FormField>
       <div className="grid grid-cols-2 gap-3">
         <FormField label="风险等级">
-          <FormSelect value={form.risk || 'low'} onChange={v => setForm({ ...form, risk: v as FaqItem['risk'] })} options={[
+          <FormSelect value={normalizeRiskLevel(form.risk)} onChange={v => setForm({ ...form, risk: v as FaqItem['risk'] })} options={[
             { value: 'low', label: '低风险' }, { value: 'medium', label: '中风险' }, { value: 'high', label: '高风险' },
           ]} />
         </FormField>
@@ -109,9 +114,9 @@ export function FaqEditForm({ item, onSave, onCancel }: { item: FaqItem | null; 
             type="checkbox"
             checked={form.needs_internal_confirmation || false}
             onChange={e => setForm({ ...form, needs_internal_confirmation: e.target.checked })}
-            className="w-4 h-4 rounded border-gray-300 text-[#3b82f6] focus:ring-[#3b82f6]"
+            className="w-4 h-4 rounded border-zinc-300 text-[#ed1c24] focus:ring-[#ed1c24]"
           />
-          <span className="text-xs text-[#6b7280]">回答前需内部确认</span>
+          <span className="text-xs text-[#71717a]">回答前需内部确认</span>
         </label>
       </FormField>
       <FormActions onSave={() => onSave(form)} onCancel={onCancel} />

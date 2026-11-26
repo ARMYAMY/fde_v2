@@ -48,7 +48,7 @@ export function ProjectAiSummary({
       </CardHeader>
       <CardContent>
         {!data ? (
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-zinc-500">
             确认第一条AI候选后，系统会仅依据正式事实生成摘要。
           </p>
         ) : (
@@ -63,24 +63,24 @@ export function ProjectAiSummary({
                   ? "摘要已过期，等待更新"
                   : "与当前项目事实一致"}
               </span>
-              <span className="text-slate-400">
+              <span className="text-zinc-400">
                 修订 {summary.data?.item?.memoryRevision}
               </span>
             </div>
-            <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">
+            <p className="whitespace-pre-wrap text-sm leading-6 text-zinc-700">
               {String(data.objective ?? "")}
             </p>
             {["currentProgress", "risksAndBlockers", "nextActions"].map(key =>
               Array.isArray(data[key]) && (data[key] as unknown[]).length ? (
                 <section key={key}>
-                  <p className="text-xs font-semibold text-slate-500">
+                  <p className="text-xs font-semibold text-zinc-500">
                     {key === "currentProgress"
                       ? "当前进展"
                       : key === "risksAndBlockers"
                         ? "风险与阻塞"
                         : "下一步"}
                   </p>
-                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-zinc-700">
                     {(data[key] as unknown[]).map((item, i) => (
                       <li key={i}>{String(item)}</li>
                     ))}

@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 // Playwright's empty context, then reopens the page with its normal HTTP cache.
 for (const [name, url, selector] of [
   ["home", "/", "h1"],
-  ["login", "/#/login", 'input[placeholder="输入用户名"]'],
+  ["login", "/#/login", 'input[placeholder="请输入登录用户名"]'],
 ]) {
   for (const trial of [1, 2, 3]) {
     test(`open ${name} on a 2 Mbps link, trial ${trial}`, async ({ page }) => {

@@ -2,19 +2,28 @@ import { useState, useMemo } from 'react';
 import { Link } from 'react-router';
 import { Lightbulb, Search, TrendingUp, Target, Loader2 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
+import { useAuth } from '@/hooks/useAuth';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import PriorityBadge from '@/components/common/PriorityBadge';
 import EditableList from '@/components/common/EditableList';
 import { OppEditForm } from '@/components/customer/EditForms';
 import type { AiOpportunity } from '@/types/customer';
+import { customerPath } from '@/lib/customerPath';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 export default function Scenarios() {
   const utils = trpc.useUtils();
+  const { user, isAdmin } = useAuth();
   const { data: dbScenarios, isLoading } = trpc.aggregate.listAllScenarios.useQuery(undefined, {
     retry: false,
   });
   const { data: customers } = trpc.customer.list.useQuery(undefined, { retry: false });
+  const writableCustomers = useMemo(
+    () => (customers ?? []).filter(c => isAdmin || c.userId === user?.id),
+    [customers, isAdmin, user?.id]
+  );
 
   const createMut = trpc.aggregate.createScenario.useMutation({
     onSuccess: () => utils.aggregate.listAllScenarios.invalidate(),
@@ -49,6 +58,7 @@ export default function Scenarios() {
       industry: s.industry || '',
       customerId: s.customerSlug || '',
       customerName: s.customerName || '',
+      canWrite: s.canWrite,
     }));
   }, [dbScenarios]);
 
@@ -84,11 +94,11 @@ export default function Scenarios() {
   }));
 
   const handleAdd = (item: AiOpportunity) => {
-    if (!customers || customers.length === 0) return;
-    if (customers.length === 1) {
-      // Only one customer, add directly
+    if (writableCustomers.length === 0) return;
+    if (writableCustomers.length === 1) {
+      // Only one writable customer, add directly
       createMut.mutate({
-        customerId: customers[0].id,
+        customerId: writableCustomers[0].id,
         scenario: item.scenario,
         type: item.type,
         priority: item.priority,
@@ -97,9 +107,9 @@ export default function Scenarios() {
         risk: item.risk,
       });
     } else {
-      // Multiple customers, show selection
+      // Multiple writable customers, show selection
       setPendingAdd(item);
-      setSelectedCustomerId(customers[0].id);
+      setSelectedCustomerId(writableCustomers[0].id);
       setShowCustomerSelect(true);
     }
   };
@@ -142,8 +152,8 @@ export default function Scenarios() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <Loader2 className="w-8 h-8 text-[#3b82f6] animate-spin" />
-        <span className="ml-3 text-sm text-[#6b7280]">加载场景数据中...</span>
+        <Loader2 className="w-8 h-8 text-[#ed1c24] animate-spin" />
+        <span className="ml-3 text-sm text-[#71717a]">加载场景数据中...</span>
       </div>
     );
   }
@@ -151,19 +161,19 @@ export default function Scenarios() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#1a2332]">场景机会库</h1>
-        <p className="text-sm text-[#6b7280] mt-1">横向沉淀所有客户的AI场景，共 {stats.total} 个</p>
+        <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#18181b]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.scenarios} size={20} /></span>场景机会库</h1>
+        <p className="text-sm text-[#71717a] mt-1">横向沉淀所有客户的AI场景，共 {stats.total} 个</p>
       </div>
 
       <div className="grid grid-cols-3 gap-4">
         <Card>
           <CardContent className="p-4 flex items-center gap-3">
-            <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center">
-              <Lightbulb className="w-5 h-5 text-blue-600" />
+            <div className="w-10 h-10 bg-red-50 rounded-lg flex items-center justify-center">
+              <Lightbulb className="w-5 h-5 text-red-600" />
             </div>
             <div>
-              <p className="text-xl font-bold text-[#1a2332]">{stats.total}</p>
-              <p className="text-xs text-[#6b7280]">总场景</p>
+              <p className="text-xl font-bold text-[#18181b]">{stats.total}</p>
+              <p className="text-xs text-[#71717a]">总场景</p>
             </div>
           </CardContent>
         </Card>
@@ -173,8 +183,8 @@ export default function Scenarios() {
               <Target className="w-5 h-5 text-red-600" />
             </div>
             <div>
-              <p className="text-xl font-bold text-[#1a2332]">{stats.p0Count}</p>
-              <p className="text-xs text-[#6b7280]">P0场景</p>
+              <p className="text-xl font-bold text-[#18181b]">{stats.p0Count}</p>
+              <p className="text-xs text-[#71717a]">P0场景</p>
             </div>
           </CardContent>
         </Card>
@@ -184,8 +194,8 @@ export default function Scenarios() {
               <TrendingUp className="w-5 h-5 text-green-600" />
             </div>
             <div>
-              <p className="text-xl font-bold text-[#1a2332]">{stats.explicitCount}</p>
-              <p className="text-xs text-[#6b7280]">明确需求</p>
+              <p className="text-xl font-bold text-[#18181b]">{stats.explicitCount}</p>
+              <p className="text-xs text-[#71717a]">明确需求</p>
             </div>
           </CardContent>
         </Card>
@@ -193,7 +203,7 @@ export default function Scenarios() {
 
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9ca3af]" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#a1a1aa]" />
           <Input
             placeholder="搜索场景名称、行业、价值..."
             value={searchQuery}
@@ -205,7 +215,7 @@ export default function Scenarios() {
           <select
             value={priorityFilter}
             onChange={e => setPriorityFilter(e.target.value)}
-            className="px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+            className="px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
           >
             {priorities.map(p => (
               <option key={p} value={p}>{p === 'all' ? '全部优先级' : p}</option>
@@ -214,7 +224,7 @@ export default function Scenarios() {
           <select
             value={typeFilter}
             onChange={e => setTypeFilter(e.target.value)}
-            className="px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+            className="px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
           >
             <option value="all">全部类型</option>
             <option value="explicit">明确需求</option>
@@ -227,26 +237,26 @@ export default function Scenarios() {
       {showCustomerSelect && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-6 w-96 shadow-xl">
-            <h3 className="text-lg font-semibold text-[#1a2332] mb-3">选择要添加到的客户</h3>
+            <h3 className="text-lg font-semibold text-[#18181b] mb-3">选择要添加到的客户</h3>
             <select
               value={selectedCustomerId || ''}
               onChange={e => setSelectedCustomerId(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] mb-4 focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+              className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] mb-4 focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
             >
-              {customers?.map(c => (
+              {writableCustomers.map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
             <div className="flex gap-2 justify-end">
               <button
                 onClick={() => { setShowCustomerSelect(false); setPendingAdd(null); }}
-                className="px-4 py-2 rounded-lg border border-[#e5e5e0] text-sm text-[#6b7280] hover:bg-gray-50"
+                className="px-4 py-2 rounded-lg border border-[#e4e4e7] text-sm text-[#71717a] hover:bg-zinc-50"
               >
                 取消
               </button>
               <button
                 onClick={confirmAdd}
-                className="px-4 py-2 rounded-lg bg-[#3b82f6] text-white text-sm hover:bg-blue-600"
+                className="px-4 py-2 rounded-lg bg-[#ed1c24] text-white text-sm hover:bg-red-600"
               >
                 确认
               </button>
@@ -264,41 +274,45 @@ export default function Scenarios() {
         onDelete={handleDelete}
         createEmpty={() => ({ scenario: '', type: 'explicit', priority: 'P1', value: '', difficulty: '', risk: '' })}
         EditForm={OppEditForm}
+        readOnly={writableCustomers.length === 0 ? true : (_item, index) => !filtered[index]?.canWrite}
         renderItem={(item) => (
           <div className="flex items-center gap-2 flex-wrap">
             <PriorityBadge priority={item.priority} />
             <span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${
-              item.type === 'explicit' ? 'bg-blue-50 text-blue-600' : 'bg-purple-50 text-purple-600'
+              item.type === 'explicit' ? 'bg-red-50 text-red-600' : 'bg-purple-50 text-purple-600'
             }`}>
               {item.type === 'explicit' ? '明确需求' : '潜在需求'}
             </span>
-            <h3 className="text-sm font-semibold text-[#1a2332]">{item.scenario}</h3>
+            <h3 className="text-sm font-semibold text-[#18181b]">{item.scenario}</h3>
             {item.industry && (
-              <span className="text-[10px] text-[#9ca3af] ml-auto">{item.industry}</span>
+              <span className="text-[10px] text-[#a1a1aa] ml-auto">{item.industry}</span>
             )}
           </div>
         )}
-        renderExpand={(item) => (
-          <div className="space-y-2">
-            {item.value && <p className="text-sm text-[#6b7280]">{item.value}</p>}
-            <div className="flex flex-wrap gap-3 text-xs text-[#6b7280]">
-              {item.difficulty && (
-                <span className="px-2 py-0.5 bg-gray-100 rounded">难度: {item.difficulty}</span>
-              )}
-              {item.risk && (
-                <span className="text-orange-600">风险: {item.risk}</span>
+        renderExpand={(item) => {
+          const link = customerPath(item.customerName);
+          return (
+            <div className="space-y-2">
+              {item.value && <p className="text-sm text-[#71717a]">{item.value}</p>}
+              <div className="flex flex-wrap gap-3 text-xs text-[#71717a]">
+                {item.difficulty && (
+                  <span className="px-2 py-0.5 bg-zinc-100 rounded">难度: {item.difficulty}</span>
+                )}
+                {item.risk && (
+                  <span className="text-orange-600">风险: {item.risk}</span>
+                )}
+              </div>
+              {link && (
+                <Link
+                  to={link}
+                  className="text-xs text-[#ed1c24] hover:underline"
+                >
+                  查看客户: {item.customerName}
+                </Link>
               )}
             </div>
-            {item.customerName && (
-              <Link
-                to={`/customers/${item.customerId}`}
-                className="text-xs text-[#3b82f6] hover:underline"
-              >
-                查看客户: {item.customerName}
-              </Link>
-            )}
-          </div>
-        )}
+          );
+        }}
       />
     </div>
   );

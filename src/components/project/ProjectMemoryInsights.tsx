@@ -171,9 +171,9 @@ export function ProjectMemoryInsights({
                   0}
               </p>
             </div>
-            <div className="rounded-lg bg-blue-50 p-3">
-              <p className="text-xs text-blue-600">项目关键人</p>
-              <p className="mt-1 text-xl font-bold text-blue-800">
+            <div className="rounded-lg bg-red-50 p-3">
+              <p className="text-xs text-red-600">项目关键人</p>
+              <p className="mt-1 text-xl font-bold text-red-800">
                 {stakeholders.data?.length ?? 0}
               </p>
             </div>
@@ -188,7 +188,7 @@ export function ProjectMemoryInsights({
         {memoryEnabled && (
           <section>
             <div className="flex items-center justify-between">
-              <p className="flex items-center gap-1 text-xs font-semibold text-slate-500">
+              <p className="flex items-center gap-1 text-xs font-semibold text-zinc-500">
                 <ShieldAlert className="h-3 w-3" />
                 当前风险
               </p>
@@ -207,7 +207,7 @@ export function ProjectMemoryInsights({
                   .map(item => (
                     <button
                       key={item.id}
-                      className="flex w-full items-center justify-between rounded-lg border border-slate-200 p-3 text-left text-sm hover:bg-slate-50"
+                      className="flex w-full items-center justify-between rounded-lg border border-zinc-200 p-3 text-left text-sm hover:bg-zinc-50"
                       onClick={() => openRisk(item)}
                     >
                       <span>
@@ -215,12 +215,12 @@ export function ProjectMemoryInsights({
                         {item.description.slice(0, 60)}
                       </span>
                       {canEdit && (
-                        <Pencil className="h-3.5 w-3.5 text-slate-400" />
+                        <Pencil className="h-3.5 w-3.5 text-zinc-400" />
                       )}
                     </button>
                   ))
               ) : (
-                <p className="text-sm text-slate-400">暂无项目风险</p>
+                <p className="text-sm text-zinc-400">暂无项目风险</p>
               )}
             </div>
           </section>
@@ -228,7 +228,7 @@ export function ProjectMemoryInsights({
         {memoryEnabled && (
           <section>
             <div className="flex items-center justify-between">
-              <p className="flex items-center gap-1 text-xs font-semibold text-slate-500">
+              <p className="flex items-center gap-1 text-xs font-semibold text-zinc-500">
                 <UserRound className="h-3 w-3" />
                 关键人
               </p>
@@ -254,7 +254,7 @@ export function ProjectMemoryInsights({
                   </button>
                 ))
               ) : (
-                <p className="text-sm text-slate-400">暂无项目关键人</p>
+                <p className="text-sm text-zinc-400">暂无项目关键人</p>
               )}
             </div>
           </section>
@@ -262,7 +262,7 @@ export function ProjectMemoryInsights({
         {searchEnabled && (
           <section className="border-t pt-4">
             <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" />
               <Input
                 className="pl-9"
                 value={query}
@@ -279,13 +279,13 @@ export function ProjectMemoryInsights({
                         <p className="text-sm font-medium">{item.title}</p>
                         <Badge variant="secondary">{item.sourceType}</Badge>
                       </div>
-                      <p className="mt-1 line-clamp-3 text-xs text-slate-500">
+                      <p className="mt-1 line-clamp-3 text-xs text-zinc-500">
                         {item.excerpt}
                       </p>
                     </div>
                   ))
                 ) : (
-                  <p className="text-sm text-slate-400">
+                  <p className="text-sm text-zinc-400">
                     没有找到相关项目内容。
                   </p>
                 )}

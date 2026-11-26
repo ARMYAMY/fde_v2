@@ -48,11 +48,21 @@ export type BuilderCalibration = z.infer<typeof BuilderCalibrationSchema>;
 
 export const BUILDER_ESTIMATE_MAX_REQUIREMENT_LENGTH = 20_000;
 
+export const BuilderClarificationAnswerSchema = z.object({
+  question: z.string().trim().min(1).max(500),
+  answer: z.string().trim().min(1).max(500),
+}).strict();
+export type BuilderClarificationAnswer = z.infer<typeof BuilderClarificationAnswerSchema>;
+
 export const BuilderEstimateInputSchema = z.object({
   requirement: z.string().trim()
     .min(1, "请填写需要估算的功能与交付范围")
     .max(BUILDER_ESTIMATE_MAX_REQUIREMENT_LENGTH, "需求请控制在 20000 字以内"),
   priceBookId: z.number().int().positive(),
+  /** 客户已对追问作出答复：跳过再追问，按现有信息先出初版。 */
+  provisional: z.boolean().optional(),
+  /** 结构化澄清记录；不写回需求原文，避免重复追问时把问答段落越堆越长。 */
+  clarificationAnswers: z.array(BuilderClarificationAnswerSchema).max(12).optional(),
 }).strict();
 export type BuilderEstimateInput = z.infer<typeof BuilderEstimateInputSchema>;
 

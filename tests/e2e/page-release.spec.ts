@@ -12,7 +12,7 @@ test("a signed-in old page opens the project after its unused chunk is retired",
   switchRelease("/scratch/browser-previous");
   try {
     await page.goto("/#/login");
-    await page.getByPlaceholder("输入用户名").fill("fixture-owner");
+    await page.getByPlaceholder("请输入登录用户名").fill("fixture-owner");
     await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");
     await page.locator('form button[type="submit"]').click();
     const projects = page.getByRole("button", { name: "项目", exact: true });

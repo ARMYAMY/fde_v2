@@ -40,9 +40,15 @@ import { parseInChildProcess } from "./documentParserProcess";
 import { rebuildProjectMemorySearch } from "./projectMemorySearch";
 import {
   PROJECT_AI_PROMPT_VERSION,
+  PROJECT_PLAN_ORGANIZATION_RULES,
   PROJECT_REQUIREMENT_ORGANIZATION_RULES,
   pendingRequirementContext,
 } from "./projectAiPrompt";
+import {
+  validatePlanCoverage,
+  type PlanCoverage,
+  type PlanCoverageCandidate,
+} from "@contracts/projectPlanCoverage";
 import {
   PROJECT_SUMMARY_PROMPT_VERSION,
   projectSummaryMessages,
@@ -51,6 +57,8 @@ import {
 export { PROJECT_AI_PROMPT_VERSION };
 export { PROJECT_SUMMARY_PROMPT_VERSION };
 export { PARSER_VERSION };
+export { validatePlanCoverage };
+export type { PlanCoverage, PlanCoverageCandidate };
 
 const canonical = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -668,9 +676,11 @@ export async function handleCandidateExtractJob(
       [
         {
           role: "system",
-          content: `你是项目资料增量整理助手。只依据给定资料提取候选，并对照当前正式项目快照判断是新增、更新、完成、冲突或可能重复。每条必须逐字引用资料中真实存在的 evidenceQuote，并使用标题中 SOURCE 后的数字作为 sourceDocumentId。所有update、complete、conflict和possible_duplicate建议必须填写快照中真实存在且类型匹配的targetEntityId与targetEntityType；无法确定目标时只能输出create或不输出。讨论中的设想不能当作已确认决策；没有证据就不要输出。不得建议修改项目名称、客户、编号、负责人、权限、项目状态或正式项目阶段。资料没有明确人员和日期时必须返回null。
+          content: `你是项目资料增量整理助手。只依据给定资料提取候选，并对照当前正式项目快照判断是新增、更新、完成、冲突或可能重复。每条必须逐字引用资料中真实存在的 evidenceQuote，并使用标题中 SOURCE 后的数字作为 sourceDocumentId。所有update、complete、conflict和possible_duplicate建议必须填写快照中真实存在且类型匹配的targetEntityId与targetEntityType；无法确定目标时只能输出create或不输出。讨论中的设想不能当作已确认决策；没有证据就不要输出。不得建议修改项目名称、客户、编号、负责人、权限、项目状态或项目的业务阶段（projects.stageId）；但项目计划中的 plan_phase 与 action_item 必须按项目计划整理规则完整输出。资料没有明确人员和日期时必须返回null。
 
 ${PROJECT_REQUIREMENT_ORGANIZATION_RULES}
+
+${PROJECT_PLAN_ORGANIZATION_RULES}
 
 只输出以下严格JSON结构：
 {"candidates":[
@@ -678,7 +688,9 @@ ${PROJECT_REQUIREMENT_ORGANIZATION_RULES}
   {"type":"requirement","version":1,"operation":"create|update|complete|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"req-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","customerStatement":null,"businessValue":null,"priority":"high|medium|low"},
   {"type":"decision","version":1,"operation":"create|update|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"decision-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","problem":null,"finalChoice":null,"rationale":null,"options":[{"title":"...","pros":null,"cons":null,"rejectionReason":null}]},
   {"type":"plan_phase","version":1,"operation":"create|update|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"phase-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","description":null,"plannedStartDate":null,"plannedEndDate":null,"expectedOutcome":null},
+  {"type":"plan_phase","version":1,"operation":"create|update|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"phase-2","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","description":null,"plannedStartDate":null,"plannedEndDate":null,"expectedOutcome":null},
   {"type":"action_item","version":1,"operation":"create|update|complete|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"task-1","dependsOnKeys":["phase-1"],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","description":null,"suggestedOwnerName":null,"phaseCandidateKey":"phase-1","phaseId":null,"requirementCandidateKeys":["req-1"],"requirementIds":[],"plannedStartDate":null,"dueDate":null,"priority":"high|medium|low","expectedOutcome":null,"dependencyNote":null},
+  {"type":"action_item","version":1,"operation":"create|update|complete|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"task-2","dependsOnKeys":["phase-2"],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","description":null,"suggestedOwnerName":null,"phaseCandidateKey":"phase-2","phaseId":null,"requirementCandidateKeys":[],"requirementIds":[],"plannedStartDate":null,"dueDate":null,"priority":"high|medium|low","expectedOutcome":null,"dependencyNote":null},
   {"type":"progress_update","version":1,"operation":"create","targetEntityType":null,"targetEntityId":null,"candidateKey":"progress-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"title":"...","completedItems":null,"inProgressItems":null,"blockers":null,"nextSteps":null,"occurredAt":null},
   {"type":"risk","version":1,"operation":"create|update|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"risk-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"description":"...","impact":null,"likelihood":"high|medium|low","mitigation":null},
   {"type":"stakeholder","version":1,"operation":"create|update|conflict|possible_duplicate","targetEntityType":null,"targetEntityId":null,"candidateKey":"person-1","dependsOnKeys":[],"sourceDocumentId":1,"evidenceQuote":"逐字原文","evidenceLocator":{"kind":"text","start":0,"end":10},"name":"...","title":null,"projectRole":null,"concerns":null,"influence":"high|medium|low","attitude":"supportive|neutral|opposed|unknown"},

@@ -149,6 +149,9 @@ export type LoadedConfirmation = QuoteConfirmationDocument & {
   breakdown: QuoteBreakdown | null;
   presentation: QuotePresentation;
   ownerUserId: number;
+  deletedAt: Date | null;
+  /** 与报价单/合同导出同一口径的审批闸门：未批准/成本未知时禁止对客外发。 */
+  approvalGate: { canExport: boolean; reasons: string[] } | null;
 };
 
 export async function loadQuoteConfirmation(quoteId: number): Promise<LoadedConfirmation> {
@@ -222,6 +225,10 @@ export async function loadQuoteConfirmation(quoteId: number): Promise<LoadedConf
     breakdown,
     presentation,
     ownerUserId: quote.ownerUserId,
+    deletedAt: quote.deletedAt ?? null,
+    approvalGate: revision?.approvalGate
+      ? { canExport: revision.approvalGate.canExport, reasons: [...revision.approvalGate.reasons] }
+      : null,
   };
 }
 

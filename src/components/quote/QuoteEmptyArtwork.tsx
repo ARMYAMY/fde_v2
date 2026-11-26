@@ -54,13 +54,13 @@ export function QuoteEmptyArtwork({ className }: { className?: string }) {
       {/* 中间：需求流向报价单的虚线路径 + AI 节点 */}
       <path d="M456 152 C 472 152 484 152 498 152" stroke="#FCA5A5" strokeWidth="1.5" strokeDasharray="4 5" strokeLinecap="round" />
       <path d="M498 148 L506 152 L498 156" stroke="#F87171" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M492 126 L494.4 132.6 L501 135 L494.4 137.4 L492 144 L489.6 137.4 L483 135 L489.6 132.6 Z" fill="#DC2626" opacity="0.82" />
+      <path d="M492 126 L494.4 132.6 L501 135 L494.4 137.4 L492 144 L489.6 137.4 L483 135 L489.6 132.6 Z" fill="#ed1c24" opacity="0.82" />
 
       {/* 主报价单：抬头、明细行、合计条与印章 */}
       <text x="520" y="48" fill="#A1A1AA" fontSize="14" fontWeight="500">报价单</text>
       <g transform="rotate(-3 645 150)" filter="url(#quote-empty-shadow)">
         <rect x="520" y="58" width="250" height="180" rx="16" fill="#FFFFFF" stroke="#D4D4D8" />
-        <rect x="546" y="80" width="64" height="8" rx="4" fill="#DC2626" opacity="0.85" />
+        <rect x="546" y="80" width="64" height="8" rx="4" fill="#ed1c24" opacity="0.85" />
         <rect x="622" y="80" width="92" height="8" rx="4" fill="#E4E4E7" />
         <line x1="546" y1="102" x2="744" y2="102" stroke="#F4F4F5" strokeWidth="1.5" />
 
@@ -73,7 +73,7 @@ export function QuoteEmptyArtwork({ className }: { className?: string }) {
 
         <rect x="546" y="166" width="198" height="26" rx="7" fill="#FEF2F2" stroke="#FECACA" />
         <rect x="558" y="177" width="44" height="5" rx="2.5" fill="#F87171" />
-        <rect x="690" y="176" width="42" height="7" rx="3.5" fill="#DC2626" />
+        <rect x="690" y="176" width="42" height="7" rx="3.5" fill="#ed1c24" />
 
         <circle cx="738" cy="208" r="17" fill="#FFF1F2" stroke="#FCA5A5" strokeWidth="1.5" />
         <circle cx="738" cy="208" r="11" stroke="#FCA5A5" strokeDasharray="3 3" />
@@ -84,7 +84,7 @@ export function QuoteEmptyArtwork({ className }: { className?: string }) {
       <g>
         <path d="M790 140 C 816 118 820 96 838 95" stroke="#E4E4E7" strokeDasharray="3 5" strokeLinecap="round" />
         <rect x="838" y="82" width="104" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
-        <circle cx="852" cy="95" r="3" fill="#DC2626" opacity="0.7" />
+        <circle cx="852" cy="95" r="3" fill="#ed1c24" opacity="0.7" />
         <text x="862" y="99" fill="#71717A" fontSize="13" fontWeight="500">人天</text>
 
         <rect x="862" y="120" width="92" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
@@ -92,7 +92,7 @@ export function QuoteEmptyArtwork({ className }: { className?: string }) {
         <text x="886" y="137" fill="#71717A" fontSize="13" fontWeight="500">税率</text>
 
         <rect x="838" y="158" width="112" height="26" rx="13" fill="#FFFFFF" stroke="#E4E4E7" />
-        <circle cx="852" cy="171" r="3" fill="#DC2626" opacity="0.7" />
+        <circle cx="852" cy="171" r="3" fill="#ed1c24" opacity="0.7" />
         <text x="862" y="175" fill="#71717A" fontSize="13" fontWeight="500">毛利</text>
       </g>
 

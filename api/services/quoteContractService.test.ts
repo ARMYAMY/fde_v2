@@ -44,7 +44,7 @@ import {
 } from "./quoteContractTemplate";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { quoteSettings } from "@db/schema";
-import { getQuoteDetail } from "./quoteService";
+import { changeQuoteStatus, getQuoteDetail } from "./quoteService";
 import { loadQuoteConfirmation, saveQuoteConfirmationItems } from "./quoteConfirmationService";
 import { eq } from "drizzle-orm";
 import { migrateQuoteContractSchema, quoteContracts, MIGRATION_ID } from "./quoteContractSchema";
@@ -191,6 +191,28 @@ describe("生成与派生", () => {
     await expect(regenerateFromQuote(OTHER, { quoteId })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("需审批或待审批的报价不能生成合同，批准通过后才可生成", async () => {
+    insertUser(1, "admin", "admin"); insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    const revision = db.select().from(schema.quoteRevisions).where(eq(schema.quoteRevisions.quoteId, quoteId)).get()!;
+    // 折扣触发审批：未提交审批时也不能先出合同。
+    db.update(schema.quoteRevisions)
+      .set({ breakdownJson: { ...revision.breakdownJson, flags: { ...revision.breakdownJson.flags, requiresApproval: true, requiresApprovalFromDiscount: true } } })
+      .where(eq(schema.quoteRevisions.id, revision.id))
+      .run();
+    await expect(createContractFromQuote(OWNER, { quoteId })).rejects.toThrow(/尚未审批通过/);
+
+    await changeQuoteStatus(OWNER, { quoteId, expectedRevisionNo: 1, status: "pending_approval" });
+    await expect(createContractFromQuote(OWNER, { quoteId })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(regenerateFromQuote(OWNER, { quoteId })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // 两段式审批：管理员批准后再标记发送，审批记录绑定当前版本才允许生成合同。
+    await changeQuoteStatus(ADMIN, { quoteId, expectedRevisionNo: 1, status: "approved" });
+    await changeQuoteStatus(ADMIN, { quoteId, expectedRevisionNo: 1, status: "sent" });
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    expect(contractId).toBeGreaterThan(0);
+  });
+
   it("未审批报价不能借合同定稿绕过门禁；签署后金额绑定签署版本", async () => {
     insertUser(2, "user", "owner");
     const quoteId = insertQuote();
@@ -212,7 +234,7 @@ describe("生成与派生", () => {
     expect(reread.amounts).toEqual(signed.amounts);
     expect(reread.vendor).toEqual(signed.vendor);
     expect(reread.content).toEqual(signed.content);
-    expect((await listContracts({ limit: 30 })).items[0].totalText).toBe(signed.amounts.totalText);
+    expect((await listContracts(OWNER, { limit: 30 })).items[0].totalText).toBe(signed.amounts.totalText);
   });
 
   it("定稿固定资料和金额，报价更新不能换件签署，定稿正文须退回草稿后编辑", async () => {
@@ -253,6 +275,25 @@ describe("生成与派生", () => {
     const doc = await getQuoteContract(OWNER, contractId);
     for (const key of ["customerAddress", "customerContactText"] as const) {
       await expect(saveContractDraft(OWNER, { contractId, content: { ...doc.content, meta: { ...doc.content.meta, [key]: "毛利 35%" } } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+  });
+
+  it("采购订单行备注自动过滤内部敏感核算术语", async () => {
+    insertUser(2, "user", "owner");
+    const quoteId = insertQuote();
+    // 注入带有内部成本备注的明细
+    const rev = db.select().from(schema.quoteRevisions).where(eq(schema.quoteRevisions.quoteId, quoteId)).get()!;
+    const bd = rev.breakdownJson;
+    const modifiedLines = bd.lines.map(l => ({ ...l, note: "实施人天；内部成本率 35%，底价不向客户披露。" }));
+    db.update(schema.quoteRevisions).set({ breakdownJson: { ...bd, lines: modifiedLines } }).where(eq(schema.quoteRevisions.id, rev.id)).run();
+
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const contract = await getQuoteContract(OWNER, contractId);
+    const poRemarks = [...contract.purchaseOrder.annualLines, ...contract.purchaseOrder.customLines].map(l => l.remark);
+    for (const rem of poRemarks) {
+      expect(rem).not.toContain("成本");
+      expect(rem).not.toContain("底价");
+      expect(rem).not.toContain("毛利");
     }
   });
 
@@ -339,8 +380,10 @@ describe("生成与派生", () => {
     insertUser(3, "user", "other");
     const quoteId = insertQuote();
     const { contractId } = await createContractFromQuote(OWNER, { quoteId });
-    const doc = await getQuoteContract(OTHER, contractId);
-    expect(doc.editable).toBe(false);
+    const doc = await getQuoteContract(OWNER, contractId);
+    // 未挂项目的合同继承报价：登录用户可读，但改稿仍只属于负责人/管理员。
+    const otherView = await getQuoteContract(OTHER, contractId);
+    expect(otherView.content).toBeTruthy();
     await expect(
       saveContractDraft(OTHER, { contractId, content: doc.content }),
     ).rejects.toThrow(/只有报价负责人或管理员/);
@@ -351,6 +394,23 @@ describe("生成与派生", () => {
     expect(saved.savedAt).toBeTruthy();
     const reread = await getQuoteContract(OWNER, contractId);
     expect(reread.content.clauses.confidentialityCompliance).toBe("双方对商业秘密保密 5 年。");
+  });
+
+  it("授予合同定稿权后，非负责人可定稿但不能改稿", async () => {
+    insertUser(1, "admin", "admin");
+    insertUser(2, "user", "owner");
+    insertUser(3, "user", "approver");
+    const quoteId = insertQuote();
+    const { contractId } = await createContractFromQuote(OWNER, { quoteId });
+    const ownerDoc = await getQuoteContract(OWNER, contractId);
+    db.insert(schema.userPermissions).values({ userId: OTHER.id, permission: "contract:finalize", grantedBy: OWNER.id }).run();
+
+    const approverDoc = await getQuoteContract(OTHER, contractId);
+    expect(approverDoc.abilities).toMatchObject({ canFinalize: true, canSign: true, canManage: false });
+    await expect(saveContractDraft(OTHER, { contractId, content: ownerDoc.content }))
+      .rejects.toThrow(/只有报价负责人或管理员/);
+    await changeContractStatus(OTHER, { contractId, status: "finalized", editToken: ownerDoc.editToken });
+    expect((await getQuoteContract(OWNER, contractId)).status).toBe("finalized");
   });
 
   it("正文命中内部术语直接拒绝", async () => {
@@ -420,15 +480,15 @@ describe("生成与派生", () => {
     insertUser(2, "user", "owner");
     const quoteId = insertQuote();
     const { contractId } = await createContractFromQuote(OWNER, { quoteId });
-    const all = await listContracts({ limit: 30 });
+    const all = await listContracts(OWNER, { limit: 30 });
     expect(all.items.length).toBeGreaterThanOrEqual(1);
     const item = all.items.find(entry => entry.id === contractId)!;
     expect(item.ownerName).toBe("owner");
     expect(item.totalText).toMatch(/^¥/);
     expect(item.statusLabel).toBe("草稿");
-    const voidOnly = await listContracts({ status: "void", limit: 30 });
+    const voidOnly = await listContracts(OWNER, { status: "void", limit: 30 });
     expect(voidOnly.items.length).toBe(0);
-    const searchHit = await listContracts({ search: "某某", limit: 30 });
+    const searchHit = await listContracts(OWNER, { search: "某某", limit: 30 });
     expect(searchHit.items.length).toBe(1);
   });
 });

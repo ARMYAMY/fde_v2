@@ -8,7 +8,7 @@ import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken, verifyAccessToken } from "../../api/services/authToken";
-import { hashPassword } from "../../api/services/passwords";
+import { hashPasswordSync } from "../../api/services/passwords";
 
 // No mocked context, account service, JWT, database, or business API.
 // Requests go through Hono + tRPC HTTP serialization + createContext.
@@ -23,7 +23,7 @@ function api(token?:string) {
   })]});
 }
 function addUser(username:string,role="user",status="approved") {
-  return db.insert(schema.users).values({username,role,status,passwordHash:hashPassword(password)}).returning().get();
+  return db.insert(schema.users).values({username,role,status,passwordHash:hashPasswordSync(password)}).returning().get();
 }
 async function login(username:string) { return (await api().auth.login.mutate({username,password})).token; }
 
@@ -44,7 +44,7 @@ describe("real HTTP identity and token lifecycle",()=>{
     const user = addUser("试用管理员", "admin");
     const other = addUser("另一成员");
     const otherToken = await login(other.username);
-    db.update(schema.users).set({ passwordHash: hashPassword("1234") }).where(eq(schema.users.id, user.id)).run();
+    db.update(schema.users).set({ passwordHash: hashPasswordSync("1234") }).where(eq(schema.users.id, user.id)).run();
     const old = await issueAccessToken(user.id, user.tokenVersion);
     const limited = await api().auth.login.mutate({ username: user.username, password: "1234" });
     expect(limited.user.passwordChangeOnly).toBe(true);
@@ -56,10 +56,10 @@ describe("real HTTP identity and token lifecycle",()=>{
     for (const [method, url] of [["GET", "/api/project-files/1/download"], ["POST", "/api/project-files/upload"]]) {
       expect((await app.request(url, { method, headers: { Authorization: `Bearer ${limited.token}` } })).status).toBe(401);
     }
-    const newPassword = " 一个可以包含空格和汉字的较长测试口令 ";
+    const newPassword = " 一个可以包含空格和汉字的较长测试口令 2026! ";
     const change = (oldPassword: string, next: string) => api(limited.token).auth.changePassword.mutate({ oldPassword, newPassword: next });
     await expect(change("输错了", newPassword)).rejects.toThrow("原密码错误");
-    await expect(change("1234", "password123456789")).rejects.toThrow("太容易猜到");
+    await expect(change("1234", "P@ssw0rd123")).rejects.toThrow("太容易猜到");
     await change("1234", newPassword);
     await expect(api(old).auth.me.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
     await expect(api(limited.token).auth.me.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
@@ -78,7 +78,8 @@ describe("real HTTP identity and token lifecycle",()=>{
     const username = "林舟";
     const register = () => api().auth.register.mutate({ username, password });
     await expect(register()).resolves.toMatchObject({ success: true });
-    await expect(register()).rejects.toThrow("用户名已存在");
+    // 防枚举：重复注册同名账号返回与首次相同的成功文案，不再抛“用户名已存在”。
+    await expect(register()).resolves.toMatchObject({ success: true, message: expect.stringContaining("注册申请已提交") });
     await expect(login(username)).rejects.toThrow("待管理员审批");
 
     addUser("fixture-admin", "admin");
@@ -137,12 +138,14 @@ describe("real HTTP identity and token lifecycle",()=>{
     const admin=api(await login("admin"));let old=await login("member");
     await admin.userAdmin.setRole.mutate({id:user.id,role:"admin"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
-    old=await login("member");
-    await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"reset-fixture-password"});
+    await admin.userAdmin.setRole.mutate({id:user.id,role:"user"});
     await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
-    const changed=await api().auth.login.mutate({username:"member",password:"reset-fixture-password"});
+    old=await login("member");
+    await admin.userAdmin.resetPassword.mutate({id:user.id,newPassword:"ResetFixture2026!"});
+    await expect(api(old).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    const changed=await api().auth.login.mutate({username:"member",password:"ResetFixture2026!"});
     expect(changed.user.passwordChangeOnly).toBe(true);
-    await api(changed.token).auth.changePassword.mutate({oldPassword:"reset-fixture-password",newPassword:"changed-fixture-password"});
+    await api(changed.token).auth.changePassword.mutate({oldPassword:"ResetFixture2026!",newPassword:"ChangedFixture2026!"});
     await expect(api(changed.token).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
   });
   it("refuses admin-only operations from an approved ordinary member",async()=>{

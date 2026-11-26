@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseContractReview, reviewContractClauses, ruleContractReview } from "./quoteContractAiService";
 import type { QuoteContractDocument } from "@contracts/quoteContract";
 import { chatJson } from "../lib/llm";
+import { annotationAuthorColor } from "@contracts/quoteContractReview";
 
 vi.mock("../lib/llm", () => ({ chatJson: vi.fn() }));
 
@@ -29,8 +30,9 @@ const docFixture = {
 } as unknown as QuoteContractDocument;
 
 describe("focused contract suggestion", () => {
-  const actor = { id: 1, role: "admin" };
+  const actor = { id: 1, role: "admin", displayName: "验收人" };
   const focus = { clauseKey: "payment", clauseText: `${"别段".repeat(260)}电汇支付，电汇支付。`, quote: "电汇支付", occurrence: 1, advice: "请明确方式", severity: "must-fix" } as const;
+  const factFocus = { clauseKey: "serviceTerm", clauseText: "1. 服务期限：本合同项下服务期限为 ________ 起至 ________ 止。", quote: "________", occurrence: 0, advice: "服务期限未填写", severity: "must-fix" } as const;
   const run = (input = { ...focus } as unknown, editable = true) => reviewContractClauses(actor,
     { contractId: 1, focus: input as typeof focus }, { document: { ...docFixture, editable }, operationTimeoutMs: 60_000 });
   beforeEach(() => vi.mocked(chatJson).mockReset());
@@ -47,8 +49,35 @@ describe("focused contract suggestion", () => {
     expect(opts).toMatchObject({ operationTimeoutMs: 12_000, maxAttempts: 1 });
   });
 
-  it("does not call the model for missing facts, stale anchors or read-only contracts", async () => {
-    expect(await run({ ...focus, quote: "________" })).toMatchObject({ source: "rule" });
+  it("stamps the review trigger person on the result and each annotation", async () => {
+    vi.mocked(chatJson).mockResolvedValue({ suggestion: "以银行电汇方式支付" });
+    const result = await run();
+    expect(result.author).toMatchObject({ userId: 1, name: "验收人", colorKey: annotationAuthorColor(1) });
+    expect(result.sections.annotations[0].authors[0]).toMatchObject({ userId: 1, name: "验收人", colorKey: annotationAuthorColor(1) });
+  });
+
+  it("uses the local model to draft a blank placeholder without inventing a calendar date", async () => {
+    vi.mocked(chatJson).mockResolvedValue({ suggestion: "1. 服务期限：本合同项下服务期限自双方签署之日起算，具体起止日期以采购订单载明为准。" });
+    const result = await run(factFocus);
+    expect(result).toMatchObject({ source: "ai-model", sections: { annotations: [{ clauseKey: "serviceTerm",
+      quote: "________", occurrence: 0, suggestion: "1. 服务期限：本合同项下服务期限自双方签署之日起算，具体起止日期以采购订单载明为准。" }] } });
+    expect(chatJson).toHaveBeenCalledTimes(1);
+    const [messages, , opts] = vi.mocked(chatJson).mock.calls[0];
+    expect(messages[1].content).toContain("本合同项下服务期限为 ________ 起至 ________ 止");
+    expect(opts).toMatchObject({ maxAttempts: 1, maxTokens: 700 });
+  });
+
+  it("rejects AI-drafted calendar dates for a blank placeholder", async () => {
+    vi.mocked(chatJson).mockResolvedValue({ suggestion: "服务期限为 2026年11月20日 起至 2027年11月19日 止。" });
+    expect(await run(factFocus)).toMatchObject({ source: "rule" });
+  });
+
+  it("does not one-shot rewrite an over-long blank clause", async () => {
+    expect(await run({ ...factFocus, clauseText: `${"长".repeat(1300)} ________ 止。` })).toMatchObject({ source: "rule" });
+    expect(chatJson).not.toHaveBeenCalled();
+  });
+
+  it("does not call the model for stale anchors or read-only contracts", async () => {
     expect(await run({ ...focus, occurrence: 2 })).toMatchObject({ source: "rule" });
     await expect(run(focus, false)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(chatJson).not.toHaveBeenCalled();

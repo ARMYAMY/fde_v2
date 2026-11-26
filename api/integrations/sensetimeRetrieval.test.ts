@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resolveAiConfig = vi.hoisted(() => vi.fn());
-vi.mock("../services/aiServiceConfig", () => ({ resolveAiConfig }));
+const resolveAiChain = vi.hoisted(() => vi.fn());
+vi.mock("../services/aiServiceConfig", () => ({ resolveAiConfig, resolveAiChain }));
 
 import { cosineSimilarity, embedTexts, embedQuery, rerankDocuments, RetrievalError } from "./sensetimeRetrieval";
 
@@ -21,6 +22,7 @@ beforeEach(() => {
     baseUrl: "https://token.example.invalid/api",
     model: "qwen3.8-27b",
     audioModel: "seed-asr-2.0",
+    thinkingEnabled: true,
     version: 3,
   });
   globalThis.fetch = vi.fn();

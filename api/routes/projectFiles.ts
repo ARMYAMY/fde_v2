@@ -59,7 +59,7 @@ export function hasValidSignature(extension: string, bytes: Uint8Array) {
   const starts = (...values: number[]) =>
     values.every((value, index) => bytes[index] === value);
   if (extension === ".pdf") return starts(0x25, 0x50, 0x44, 0x46);
-  if ([".docx", ".xlsx"].includes(extension))
+  if ([".docx", ".xlsx", ".pptx"].includes(extension))
     return starts(0x50, 0x4b, 0x03, 0x04);
   if (extension === ".xls") return starts(0xd0, 0xcf, 0x11, 0xe0);
   if (extension === ".png") return starts(0x89, 0x50, 0x4e, 0x47);

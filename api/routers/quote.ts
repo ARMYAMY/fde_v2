@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { StartQuoteAiTaskSchema } from "@contracts/quoteAiTask";
-import { startQuoteAiTask, getQuoteAiTask, latestQuoteAiTask, cancelQuoteAiTask } from "../services/quoteEstimateJobs";
+import { startQuoteAiTask, getQuoteAiTask, latestQuoteAiTask, cancelQuoteAiTask, listQuoteEstimateStatuses, decideQuoteAgentFallback } from "../services/quoteEstimateJobs";
 import { startQuoteEstimate, getQuoteEstimate, cancelQuoteEstimate } from "../services/quoteEstimateJobs";
 import { PriceBookRulesSchema, QuoteConfigSchema, QuoteListStatusFilterSchema, QuotePresentationSchema, QuotePricingError, QuoteStatusSchema } from "@contracts/quote";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
@@ -21,9 +21,14 @@ import { estimateBuilderWithAi } from "../services/quoteBuilderEstimateService";
 import { addRetroSample, applyCalibration as applyRetroCalibration, confirmRetroSample, getCalibratedBoost, listCalibrationProfiles, listRetroSamples, QuoteRetroAddInputSchema, removeRetroSample } from "../services/quoteRetroService";
 import { activatePriceBook, changeQuoteStatus, countDeletedQuotes, createQuote, deleteQuote, duplicateQuote, ensureDefaultPriceBook, getQuoteDetail, listPriceBooks, listQuoteCustomerOptions, listQuotes, restoreQuote, updateQuoteMeta, updateQuotePresentation, previewQuote, recordQuoteExport, reviseQuote, savePriceBook } from "../services/quoteService";
 import { listQuotesByCustomerGroup } from "../services/customerLink";
+import { assertQuoteReadable } from "../services/quoteAccess";
+import { loadPermissionGrants } from "../services/permissionGrants";
+import { mayDecideQuoteApproval, quoteApprovalSettings, readQuoteApprovalAssignment, updateQuoteApprovalSettings } from "../services/quoteApprovalWorkflow";
+import { resolveContractQuoteInvocation } from "../services/openjiuwenRoutes";
 import { getCompanyProfile, writeCompanyProfilePatch } from "../services/companyProfile";
 import { reviewQuoteRules } from "../services/openjiuwenKbActions";
 import { buildQuoteReviewSnapshot } from "../services/quoteReviewSnapshot";
+import { redactInternalMetricsFor } from "../services/quoteInternalMetrics";
 
 const QuoteIdSchema = z.object({ quoteId: z.number().int().positive() });
 const CustomerRef = z.number().int().positive().nullable().optional();
@@ -56,6 +61,8 @@ function pricing<T>(run: () => T): T {
 }
 
 export const quoteRouter = createRouter({
+  decideAgentFallback: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128), accept: z.boolean() }))
+    .mutation(({ input, ctx }) => decideQuoteAgentFallback(ctx.user.id, input.requestId, input.accept)),
   aiTasks: createRouter({
     start: protectedQuery.input(StartQuoteAiTaskSchema).mutation(({ input, ctx }) => startQuoteAiTask(ctx.user.id, input.requestId, input.kind, input.scope, input.input)),
     get: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).query(({ input, ctx }) => getQuoteAiTask(ctx.user.id, input.requestId)),
@@ -65,9 +72,12 @@ export const quoteRouter = createRouter({
   estimateJobs: createRouter({
     start: protectedQuery.input(BuilderEstimateInputSchema.extend({ requestId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/) })).mutation(async ({ input, ctx }) => {
       await ensureDefaultPriceBook(ctx.user.id);
-      return startQuoteEstimate(ctx.user.id, input.requestId, { requirement: input.requirement, priceBookId: input.priceBookId });
+      return startQuoteEstimate(ctx.user.id, input.requestId, { requirement: input.requirement, priceBookId: input.priceBookId, provisional: input.provisional, clarificationAnswers: input.clarificationAnswers });
     }),
     get: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).query(({ input, ctx }) => getQuoteEstimate(ctx.user.id, input.requestId)),
+    statuses: protectedQuery
+      .input(z.object({ requestIds: z.array(z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/)).max(10) }))
+      .query(({ input, ctx }) => listQuoteEstimateStatuses(ctx.user.id, input.requestIds)),
     cancel: protectedQuery.input(z.object({ requestId: z.string().min(1).max(128) })).mutation(({ input, ctx }) => cancelQuoteEstimate(ctx.user.id, input.requestId)),
   }),
   catalogs: createRouter({
@@ -77,9 +87,9 @@ export const quoteRouter = createRouter({
     activate: adminQuery.input(z.object({ priceBookId: z.number().int().positive() })).mutation(({ input, ctx }) => activatePriceBook(ctx.user, input.priceBookId)),
   }),
 
-  /** 只有管理员维护已关联报价版本的复盘样本与学习系数。 */
+  /** 只有管理员维护并查看已关联报价版本的复盘样本与学习系数。 */
   retro: createRouter({
-    list: protectedQuery.query(async () => {
+    list: adminQuery.query(async () => {
       const [samples, boost, profiles] = await Promise.all([listRetroSamples(), getCalibratedBoost(), listCalibrationProfiles()]);
       return { samples, calibratedBoost: boost, profiles };
     }),
@@ -103,7 +113,7 @@ export const quoteRouter = createRouter({
   /** 客户维度报价列表：该客户（公司）主档下全部报价与状态。 */
   listByCustomer: protectedQuery
     .input(z.object({ customerGroupId: z.number().int().positive(), limit: z.number().int().min(1).max(200).default(100).optional() }))
-    .query(({ input }) => listQuotesByCustomerGroup(input.customerGroupId, input.limit ?? 100)),
+    .query(({ input, ctx }) => listQuotesByCustomerGroup(ctx.user, input.customerGroupId, input.limit ?? 100)),
 
   /** 系统级公司（乙方）单一事实来源：所有登录用户可读，管理员可改。 */
   companyProfile: createRouter({
@@ -120,7 +130,7 @@ export const quoteRouter = createRouter({
   estimateBuilderWithAi: protectedQuery.input(BuilderEstimateInputSchema).output(BuilderEstimateResultSchema).mutation(async ({ input, ctx }) => {
     await ensureDefaultPriceBook(ctx.user.id);
     // 输出已限制 ≤4000 token（实测约 40s 生成）；120s 预算留足首帧与网络余量，分片静默 60s 仍快速失败。
-    return estimateBuilderWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 120_000 });
+    return estimateBuilderWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 120_000, userId: ctx.user.id, actor: ctx.user });
   }),
 
   updateMeta: protectedQuery.input(z.object({
@@ -129,19 +139,20 @@ export const quoteRouter = createRouter({
   })).mutation(({ input, ctx }) => updateQuoteMeta(ctx.user, input)),
   updatePresentation: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), presentation: QuotePresentationSchema })).mutation(({ input, ctx }) => updateQuotePresentation(ctx.user, input)),
   rewriteText: protectedQuery.input(QuoteRewriteInputSchema).mutation(async ({ input, ctx }) => {
-    if (!LLM_CONFIG.mock) {
+    // 只有中台不可用时才强制要求默认模型；中台已接通时不应被 LLM 配置挡住。
+    if (!LLM_CONFIG.mock && !resolveContractQuoteInvocation("quotePolish")) {
       try { resolveAiConfig(); }
       catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "AI服务尚未配置或暂不可用，请管理员在设置中启用模型" }); }
     }
     return rewriteQuoteText(input, { signal: ctx.req.signal, operationTimeoutMs: 45_000 });
   }),
   draftWithAi: protectedQuery.input(QuoteDraftInputSchema).mutation(async ({ input, ctx }) => {
-    if (!LLM_CONFIG.mock) {
+    if (!LLM_CONFIG.mock && !resolveContractQuoteInvocation("quoteDraft")) {
       try { resolveAiConfig(); }
       catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "AI服务尚未配置或暂不可用，请管理员在设置中启用模型，或改用手动报价" }); }
     }
     const book = await ensureDefaultPriceBook(ctx.user.id);
-    const memory = await gatherDraftMemory({ customerName: input.customerName });
+    const memory = await gatherDraftMemory({ customerName: input.customerName, actor: ctx.user });
     const result = await draftQuote(input.requirement, book, input.mode, memory, { signal: ctx.req.signal, operationTimeoutMs: 75_000 });
     return { ...result, usedMemory: memory.length };
   }),
@@ -159,20 +170,42 @@ export const quoteRouter = createRouter({
   }),
   duplicate: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), title: z.string().trim().max(200).optional(), requestId: RequestId })).mutation(({ input, ctx }) => pricing(() => duplicateQuote(ctx.user, input))),
   revise: protectedQuery.input(QuoteReviseInput).mutation(({ input, ctx }) => pricing(() => reviseQuote(ctx.user, input))),
-  changeStatus: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), expectedRevisionNo: ExpectedRevision, status: QuoteStatusSchema, note: z.string().trim().max(500).optional() })).mutation(({ input, ctx }) => changeQuoteStatus(ctx.user, input)),
+  changeStatus: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), expectedRevisionNo: ExpectedRevision, status: QuoteStatusSchema, note: z.string().trim().max(500).optional(), returnApproval: z.literal(true).optional() })).mutation(({ input, ctx }) => changeQuoteStatus(ctx.user, input)),
+  approvalSettings: adminQuery.query(() => quoteApprovalSettings()),
+  updateApprovalSettings: adminQuery.input(z.object({ amountCents: z.number().int().positive().max(1_000_000_000_000).nullable(), approverId: z.number().int().positive().nullable(), version: z.number().int().nonnegative() }))
+    .mutation(({ input, ctx }) => updateQuoteApprovalSettings(input, ctx.user.id)),
   recordExport: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), revisionNo: z.number().int().min(0).optional(), note: z.string().trim().max(200).optional() })).mutation(({ input, ctx }) => recordQuoteExport(ctx.user, input)),
   list: protectedQuery.input(z.object({
     page: z.number().int().min(1).optional(), pageSize: z.number().int().min(1).max(50).default(20), status: QuoteListStatusFilterSchema.optional(),
-    search: z.string().trim().max(100).optional(), mode: z.enum(["product", "project"]).optional(), sort: z.enum(["updated", "amount"]).optional(),
-  })).query(({ input }) => listQuotes(input)),
+    search: z.string().trim().max(100).optional(), mode: z.enum(["product", "project"]).optional(), sort: z.enum(["updated", "amount"]).optional(), myApproval: z.boolean().optional(),
+  })).query(({ input, ctx }) => listQuotes(ctx.user, input)),
   // 软删除（回收站）：仅草稿/测算中可删，服务端强校验；恢复把状态还原成删除前的值。
   delete: protectedQuery.input(z.object({ quoteId: z.number().int().positive(), note: z.string().trim().max(200).optional() })).mutation(({ input, ctx }) => deleteQuote(ctx.user, input)),
   restore: protectedQuery.input(QuoteIdSchema).mutation(({ input, ctx }) => restoreQuote(ctx.user, input)),
-  // 「已删除」筛选的数量徽标（与列表同一口径，只数软删除记录）。
-  deletedCount: protectedQuery.query(() => countDeletedQuotes()),
-  get: protectedQuery.input(QuoteIdSchema).query(async ({ input }) => {
+  // 「已删除」筛选的数量徽标（与列表同一口径，只数当前账号可见的软删除记录）。
+  deletedCount: protectedQuery.query(({ ctx }) => countDeletedQuotes(ctx.user)),
+  get: protectedQuery.input(QuoteIdSchema).query(async ({ input, ctx }) => {
+    // 先按读权限校验：不可读统一 404，避免通过详情/审查推断报价是否存在。
+    await assertQuoteReadable(ctx.user, input.quoteId);
     const detail = await getQuoteDetail(input.quoteId);
-    return { ...detail, ruleFindings: reviewQuoteRules(buildQuoteReviewSnapshot(detail)) };
+    const grants = await loadPermissionGrants(ctx.user.id);
+    // 内部成本/毛利/红线只对负责人、管理员与审批授权人可见；其余可读用户置空（不改变客户侧金额）。
+    const internalVisible = ctx.user.role === "admin" || detail.quote.ownerUserId === ctx.user.id || grants.has("quote:approve") || grants.has("contract:finalize");
+    const redacted = internalVisible
+      ? detail
+      : {
+          ...detail,
+          currentRevision: detail.currentRevision && redactInternalMetricsFor([detail.currentRevision], false)[0],
+          revisions: redactInternalMetricsFor(detail.revisions, false),
+        };
+    const waiting = detail.quote.status === "pending_approval";
+    const assignment = waiting ? readQuoteApprovalAssignment(input.quoteId, detail.quote.currentRevisionNo) : null;
+    return {
+      ...redacted,
+      ruleFindings: reviewQuoteRules(buildQuoteReviewSnapshot(redacted)),
+      approvalAssigneeName: assignment?.name ?? null,
+      abilities: { canApprove: waiting && mayDecideQuoteApproval(ctx.user.id, detail.quote.ownerUserId, assignment) },
+    };
   }),
   optimizeWithAi: protectedQuery.input(BuilderOptimizeInputSchema).mutation(({ input, ctx }) => optimizeQuoteWithAi(input, { signal: ctx.req.signal, operationTimeoutMs: 75_000, actor: { id: ctx.user.id, username: ctx.user.username } })),
   copilotParse: protectedQuery.input(CopilotParseInputSchema).mutation(({ input, ctx }) => parseCopilotInstruction(input, { signal: ctx.req.signal, operationTimeoutMs: 45_000, actor: { id: ctx.user.id, username: ctx.user.username } })),

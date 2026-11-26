@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { BookOpen, Bot, ChevronLeft, ChevronRight, GraduationCap, Loader2, Plus, RotateCcw, Search, Server, Settings2, Trash2, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Loader2, Plus, RotateCcw, Search, Settings2, Sparkles, Trash2, X } from "lucide-react";
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 import { canDeleteQuoteStatus, QUOTE_DELETED_FILTER, QUOTE_STATUS_LABELS, priceBookCatalogEntries, type PriceBookRules, type QuotePresentation, type QuoteStatus } from "@contracts/quote";
 import type { BuilderRole } from "@contracts/builder";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../api/router";
 import { trpc } from "@/providers/trpc";
+import { QuoteApprovalSettings } from "@/components/quote/QuoteApprovalSettings";
 import { useAuth } from "@/hooks/useAuth";
 import { useNotify } from "@/components/common/AppNotifications";
 import { useConfirm } from "@/components/common/AppConfirm";
 import { createBusinessId } from "@/lib/businessId";
-import { quoteDraftKey, writeQuoteDraft } from "@/lib/quoteDraft";
+import { listQuoteDrafts, removeQuoteDraft, writeQuoteDraft, type QuoteLocalDraft } from "@/lib/quoteDraft";
 import { QUOTE_TEMPLATES, buildTemplateDraft, type QuoteTemplate } from "@/lib/quoteTemplates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,13 +33,13 @@ type QuoteRow = RouterOutputs["quote"]["list"]["items"][number];
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_PAGE_SIZE = 20;
-const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort"] as const;
+const QUOTE_LIST_FILTER_KEYS = ["search", "status", "sort", "approval"] as const;
 
-/** 模板卡左侧图标：与模板语义一一对应，统一用线性图标，不用 emoji。 */
-const TEMPLATE_ICONS: Record<QuoteTemplate["id"], LucideIcon> = {
-  "agent-software": Bot,
-  "ai-compute": Server,
-  "training-onsite": GraduationCap,
+/** 模板卡左侧图标：与模板语义一一对应，取自 game-icons 预设，不用 emoji。 */
+const TEMPLATE_ICONS: Record<QuoteTemplate["id"], string> = {
+  "agent-software": presetIconSvg.templateAgent,
+  "ai-compute": presetIconSvg.templateCompute,
+  "training-onsite": presetIconSvg.templateTraining,
 };
 
 /**
@@ -73,11 +76,34 @@ function pageWindow(current: number, totalPages: number): Array<number | "..."> 
 export default function QuoteList() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const draftKey = quoteDraftKey(user?.id);
+  const isAdmin = user?.role === 'admin';
+  const canManageRow = (row: QuoteRow) => isAdmin || row.ownerUserId === user?.id;
+  /** 未保存报价只在当前标签页可见；新建按钮不再恢复它们，列表这里是唯一继续入口。 */
+  const [drafts, setDrafts] = useState<QuoteLocalDraft[]>(() => listQuoteDrafts(sessionStorage, user?.id));
+  const draftJobIds = useMemo(
+    () => drafts.map(draft => draft.builder.requirement.estimateJob?.requestId).filter((requestId): requestId is string => Boolean(requestId)),
+    [drafts],
+  );
+  const draftStatuses = trpc.quote.estimateJobs.statuses.useQuery(
+    { requestIds: draftJobIds },
+    {
+      enabled: draftJobIds.length > 0,
+      retry: false,
+      refetchInterval: query => {
+        const rows = query.state.data;
+        return rows?.some(row => row.status === "queued" || row.status === "running") ? 3000 : false;
+      },
+    },
+  );
+  const estimateStatusById = useMemo(
+    () => new Map((draftStatuses.data ?? []).map(row => [row.requestId, row])),
+    [draftStatuses.data],
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get("search") ?? "";
   // "deleted" 是回收站筛选（不是业务状态）：列表默认口径永远不含已删除报价。
   const urlStatus = (searchParams.get("status") ?? "all") as QuoteStatus | "deleted" | "all";
+  const myApproval = searchParams.get("approval") === "mine";
   const urlSort = (searchParams.get("sort") ?? "updated") as "updated" | "amount";
   const urlPageSize = Number.parseInt(searchParams.get("pageSize") ?? "", 10);
   const pageSize = (PAGE_SIZE_OPTIONS as readonly number[]).includes(urlPageSize) ? urlPageSize : DEFAULT_PAGE_SIZE;
@@ -131,6 +157,7 @@ export default function QuoteList() {
       page: requestedPage,
       pageSize,
       status: urlStatus === "all" ? undefined : urlStatus,
+      myApproval: myApproval || undefined,
       sort: urlSort,
       search: appliedSearch || undefined,
     },
@@ -142,9 +169,30 @@ export default function QuoteList() {
   const utils = trpc.useUtils();
   const deletingQuote = trpc.quote.delete.useMutation();
   const restoringQuote = trpc.quote.restore.useMutation();
+  const cancellingDraftJob = trpc.quote.estimateJobs.cancel.useMutation();
   const deletedView = urlStatus === QUOTE_DELETED_FILTER;
   const deletedTotal = deletedCount.data ?? 0;
   const mutationPending = deletingQuote.isPending || restoringQuote.isPending;
+
+  /** 丢弃未保存报价：若估算还在后台跑，先取消任务，避免留下无人查看的模型调用。 */
+  async function discardDraft(draft: QuoteLocalDraft) {
+    const title = draft.title.trim() || "未命名报价";
+    const job = draft.builder.requirement.estimateJob;
+    const confirmed = await confirm({
+      title: "丢弃这份未保存的报价？",
+      description: `「${title}」的需求、材料和明细将从当前标签页清除${job ? "，正在生成的 AI 任务也会一并取消" : ""}。此操作不可恢复。`,
+      confirmLabel: "丢弃报价",
+      tone: "danger",
+      icon: Trash2,
+    });
+    if (!confirmed) return;
+    if (job) {
+      try { await cancellingDraftJob.mutateAsync({ requestId: job.requestId }); } catch { /* 任务可能已结束或过期，仍移除本地草稿。 */ }
+    }
+    try { removeQuoteDraft(sessionStorage, user?.id, draft.draftId); } catch { /* 存储不可用也先更新界面。 */ }
+    setDrafts(current => current.filter(item => item.draftId !== draft.draftId));
+    notify.success("已丢弃未保存的报价", job ? "后台生成任务已取消。" : "当前标签页中已清除。", { dedupeKey: "quote-draft-discarded" });
+  }
 
   /**
    * 删除/恢复成功后让全部列表查询失效（含其它筛选组合的缓存），再刷新当前列表与
@@ -218,6 +266,7 @@ export default function QuoteList() {
       const next = new URLSearchParams(previous);
       if (value === "all") next.delete("status");
       else next.set("status", value);
+      next.delete("approval");
       next.delete("page");
       return next;
     });
@@ -242,11 +291,11 @@ export default function QuoteList() {
   }
 
   /**
-   * 模板卡「套用」：把预置明细写进新建页既有的按账号隔离草稿暂存，再跳到报价工作台。
+   * 模板卡「套用」：新建一份独立草稿并直接载入，避免覆盖列表里已有的未保存报价。
    * 单价/成本取当前启用的价目表，金额与毛利由工作台按既有规则重算，这里不写死任何总计。
    */
   function applyTemplate(template: QuoteTemplate) {
-    if (!activeBook || !draftKey) {
+    if (!activeBook || !user?.id) {
       setTemplateError("价目表尚未就绪，暂时无法套用模板，请先确认「价目表」已启用。");
       return;
     }
@@ -255,8 +304,10 @@ export default function QuoteList() {
       setTemplateError("当前价目表缺少该模板需要的人力角色或标准价目，无法预填明细。");
       return;
     }
-    const ok = writeQuoteDraft(sessionStorage, draftKey, {
-      version: 1,
+    const draftId = createBusinessId();
+    const ok = writeQuoteDraft(sessionStorage, user.id, {
+      version: 2,
+      draftId,
       savedAt: nowTimestamp(),
       priceBookHash: activeBook.contentHash ?? "",
       title: built.title,
@@ -269,18 +320,37 @@ export default function QuoteList() {
       return;
     }
     setTemplateError("");
-    navigate("/quotes/builder");
+    setDrafts(listQuoteDrafts(sessionStorage, user.id));
+    navigate(`/quotes/builder?draft=${encodeURIComponent(draftId)}&from=template`);
   }
 
   const summary = list.data?.summary ?? null;
   const averageMargin = summary?.averageMarginPercent ?? null;
   const catalogCategoryCount = new Set(catalog.map(entry => entry.category)).size;
-  const templatesReady = Boolean(activeBook) && draftKey != null;
+  const templatesReady = Boolean(activeBook) && user?.id != null;
 
   const activeFilters = Boolean(appliedSearch) || urlStatus !== "all";
   const loading = list.isLoading;
   const refreshing = list.isFetching || list.isPlaceholderData || search.trim() !== appliedSearch;
   const pageNumbers = pageWindow(page, totalPages);
+
+  /** 列表入口只表达“这份未保存报价现在处于什么阶段”，不新增业务报价状态。 */
+  function draftBadge(draft: QuoteLocalDraft): { label: string; hint: string; tone: "running" | "complete" | "failed" | "neutral" } {
+    const job = draft.builder.requirement.estimateJob;
+    if (!job) return { label: "未保存草稿", hint: "需求和明细已暂存，可继续编辑或生成报价。", tone: "neutral" };
+    const status = estimateStatusById.get(job.requestId)?.status;
+    if (!status) {
+      return draftStatuses.isLoading
+        ? { label: "正在查询生成状态", hint: "正在确认这份报价的后台任务。", tone: "neutral" }
+        : { label: "待继续", hint: "后台任务已过期或已结束，需求与明细仍保留。", tone: "neutral" };
+    }
+    if (status === "queued" || status === "running") {
+      return { label: "AI 生成报价中", hint: "AI 在后台拆解需求、估算角色与人天；可以离开，回来继续查看。", tone: "running" };
+    }
+    if (status === "succeeded") return { label: "估算完成 · 待保存", hint: "打开后应用估算结果，核对明细并保存报价。", tone: "complete" };
+    if (status === "failed") return { label: "生成未完成", hint: "需求与已有明细已保留，打开后可用最新内容重试。", tone: "failed" };
+    return { label: "已取消", hint: "需求与已有明细已保留，打开后可重新估算。", tone: "neutral" };
+  }
 
   return (
     <div className="quote-theme -mx-4 -my-4 bg-zinc-100/80 px-6 py-8 lg:-mx-6 lg:-my-6">
@@ -302,6 +372,21 @@ export default function QuoteList() {
               </button>
             </>}
           />
+        </div>
+        <div className="mb-4 flex flex-wrap items-start gap-2">
+          <Button variant={myApproval ? "default" : "outline"} size="sm" aria-pressed={myApproval} onClick={() => setSearchParams(previous => {
+            const next = new URLSearchParams(previous);
+            if (myApproval) next.delete("approval");
+            else {
+              next.set("approval", "mine");
+              next.delete("status");
+            }
+            next.delete("page");
+            return next;
+          })}>
+            我的待审 <span className="tabular-nums">{summary?.myPendingApprovalCount ?? 0}</span>
+          </Button>
+          {isAdmin && <QuoteApprovalSettings />}
         </div>
 
         {!guideDismissed && (list.data?.items.length ?? 0) > 0 && (
@@ -334,6 +419,48 @@ export default function QuoteList() {
             <p className="mt-0.5 text-[11px] leading-4 text-zinc-400">平均毛利率 {averageMargin == null ? "—" : `${averageMargin.toFixed(1)}%`}</p>
           </div>
         </section>
+
+        {drafts.length > 0 && (
+          <section aria-label="进行中的报价" className="mb-4 overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 bg-zinc-50/50 px-5 py-3">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+                <Sparkles className="size-4 text-red-600" aria-hidden />
+                进行中的报价<span className="text-xs font-normal text-zinc-500">{drafts.length} 份</span>
+              </h2>
+              <p className="text-[11px] leading-4 text-zinc-500">未保存的报价只保留在当前标签页；AI 生成中可以离开，回来继续。</p>
+            </div>
+            <ul className="divide-y divide-zinc-100">
+              {drafts.map(draft => {
+                const badge = draftBadge(draft);
+                const title = draft.title.trim() || "未命名报价";
+                const running = badge.tone === "running";
+                return (
+                  <li key={draft.draftId} className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <p className="min-w-0 truncate text-sm font-medium text-zinc-900">{title}</p>
+                        <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${badge.tone === "running" || badge.tone === "failed" ? "border-red-100 bg-red-50 text-red-700" : "border-zinc-200 bg-zinc-100 text-zinc-600"}`}>
+                          {running && <span className="size-1.5 animate-pulse rounded-full bg-red-500 motion-reduce:animate-none" aria-hidden />}
+                          {badge.label}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-zinc-500">{draft.customerName.trim() || "尚未填写客户"} · 更新于 {formatDateTime(draft.savedAt)}</p>
+                      <p className="mt-1 text-[11px] leading-4 text-zinc-400">{badge.hint}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button size="sm" variant="outline" className="h-8" onClick={() => navigate(`/quotes/builder?draft=${encodeURIComponent(draft.draftId)}`)}>
+                        {running ? "查看进度" : "继续处理"}<ArrowRight className="size-3.5" />
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-8 px-2 text-zinc-500 hover:bg-red-50 hover:text-red-700" aria-label={`丢弃 ${title}`} onClick={() => void discardDraft(draft)}>
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         <section className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 bg-zinc-50/50 px-5 py-3.5">
@@ -379,15 +506,14 @@ export default function QuoteList() {
               {/* 空状态改为「文案在左、插画在右」的一行式布局：主操作与模板卡都留在首屏，插画不再单独占一张 300px 高的横幅。 */}
               <div className="flex flex-col-reverse items-center gap-4 md:flex-row md:items-center md:justify-between md:gap-8">
                 <div className="max-w-sm text-center md:text-left">
-                  <p className="text-lg font-semibold text-zinc-900">还没有报价</p>
-                  <p className="mt-1.5 text-sm leading-6 text-zinc-500">上传客户需求，AI 会帮你拆出工作量和报价，再逐项核对；也可以直接从下面的模板开始。</p>
+                  <p className="text-lg font-semibold text-zinc-900">{drafts.length > 0 ? "还没有已保存的报价" : "还没有报价"}</p>
+                  <p className="mt-1.5 text-sm leading-6 text-zinc-500">{drafts.length > 0 ? "上方「进行中的报价」还没保存；可以先继续处理，也可以从下面的模板开始一份新的。" : "上传客户需求，AI 会帮你拆出工作量和报价，再逐项核对；也可以直接从下面的模板开始。"}</p>
                   <Button className="mt-4" onClick={() => navigate("/quotes/builder")} disabled={!activeBook}><Plus className="size-4" />新建第一份报价</Button>
                 </div>
                 <QuoteEmptyArtwork className="quote-art-float w-full max-w-[320px] select-none md:w-auto md:min-w-0 md:max-w-[560px] md:flex-1" />
               </div>
               <div className="mt-5 grid grid-cols-1 gap-3 text-left md:grid-cols-3">
                 {QUOTE_TEMPLATES.map(template => {
-                  const TemplateIcon = TEMPLATE_ICONS[template.id];
                   return (
                     <button
                       key={template.id}
@@ -397,7 +523,7 @@ export default function QuoteList() {
                       className="cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50/40 p-3 text-left transition-all hover:border-red-200 hover:bg-red-50/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><TemplateIcon className="size-4" /></span>
+                        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><GameIcon svg={TEMPLATE_ICONS[template.id]} size={16} /></span>
                         <span className="text-[11px] font-medium text-red-600">套用 →</span>
                       </div>
                       <p className="mt-2 text-sm font-medium leading-5 text-zinc-900">{template.title}</p>
@@ -439,11 +565,11 @@ export default function QuoteList() {
                     )}
                     <div className="flex justify-end gap-1 border-t border-zinc-100 px-4 py-2">
                       {deletedView ? (
-                        <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={() => void restore(row)}><RotateCcw className="size-3.5" />恢复</Button>
+                        canManageRow(row) && <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={() => void restore(row)}><RotateCcw className="size-3.5" />恢复</Button>
                       ) : (
                         <>
                           <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setPreviewId(row.id)}>快速预览</Button>
-                          {canDeleteQuoteStatus(row.status) && (
+                          {canManageRow(row) && canDeleteQuoteStatus(row.status) && (
                             <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={() => void requestDelete(row)}><Trash2 className="size-3.5" />删除</Button>
                           )}
                         </>
@@ -479,11 +605,11 @@ export default function QuoteList() {
                         <TableCell className="text-xs text-zinc-500">{formatDateTime(row.updatedAt)}</TableCell>
                         <TableCell className="whitespace-nowrap text-right">
                           {deletedView ? (
-                            <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={event => { event.stopPropagation(); void restore(row); }}><RotateCcw className="size-3.5" />恢复</Button>
+                            canManageRow(row) && <Button variant="outline" size="sm" className="h-9 text-sm" disabled={mutationPending} onClick={event => { event.stopPropagation(); void restore(row); }}><RotateCcw className="size-3.5" />恢复</Button>
                           ) : (
                             <>
                               <Button variant="ghost" size="sm" className="h-9 text-sm text-zinc-600 hover:bg-zinc-100" onClick={event => { event.stopPropagation(); setPreviewId(row.id); }}>快速预览</Button>
-                              {canDeleteQuoteStatus(row.status) && (
+                              {canManageRow(row) && canDeleteQuoteStatus(row.status) && (
                                 <Button variant="ghost" size="sm" className="ml-1 h-9 text-sm text-zinc-600 hover:bg-red-50 hover:text-red-700" onClick={event => { event.stopPropagation(); void requestDelete(row); }}><Trash2 className="size-3.5" />删除</Button>
                               )}
                             </>

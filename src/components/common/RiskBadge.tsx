@@ -1,16 +1,17 @@
 import { cn } from '@/lib/utils';
-import { AlertTriangle, AlertCircle, CheckCircle } from 'lucide-react';
+import { normalizeRiskLevel, type NormalizedRiskLevel } from '@/lib/riskLevel';
+import { AlertTriangle, AlertCircle, CheckCircle, HelpCircle } from 'lucide-react';
 
 interface RiskBadgeProps {
-  level?: string;
+  level?: unknown;
   className?: string;
   showLabel?: boolean;
 }
 
 export default function RiskBadge({ level, className, showLabel = true }: RiskBadgeProps) {
-  const normalized = (level || 'low').toLowerCase();
+  const normalized = normalizeRiskLevel(level);
 
-  const config: Record<string, { bg: string; text: string; border: string; icon: typeof AlertTriangle; label: string }> = {
+  const config: Record<NormalizedRiskLevel, { bg: string; text: string; border: string; icon: typeof AlertTriangle; label: string }> = {
     high: {
       bg: 'bg-red-50',
       text: 'text-red-700',
@@ -32,9 +33,16 @@ export default function RiskBadge({ level, className, showLabel = true }: RiskBa
       icon: CheckCircle,
       label: '低风险',
     },
+    unknown: {
+      bg: 'bg-zinc-50',
+      text: 'text-zinc-600',
+      border: 'border-zinc-200',
+      icon: HelpCircle,
+      label: '未知风险',
+    },
   };
 
-  const c = config[normalized] || config.low;
+  const c = config[normalized];
   const Icon = c.icon;
 
   return (

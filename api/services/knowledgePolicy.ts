@@ -6,6 +6,22 @@ export type StructuredIntent =
   | "overview"
   | null;
 
+/** 与 knowledge_chunks.source_type 的写入值保持一致。 */
+export type KnowledgeSourceType =
+  | "pain_point"
+  | "risk"
+  | "ai_opportunity"
+  | "faq"
+  | "talk_track";
+
+export const KNOWLEDGE_SOURCE_TYPE_LABELS: Record<KnowledgeSourceType, string> = {
+  pain_point: "痛点",
+  risk: "风险",
+  ai_opportunity: "商机 / AI 场景",
+  faq: "FAQ",
+  talk_track: "话术",
+};
+
 const ANALYSIS_PATTERN = /为什么|原因|反馈|顾虑|担心|总结|分析|怎么看|问题是什么|阻碍|风险点/;
 
 export function detectStructuredIntent(query: string): StructuredIntent {
@@ -30,6 +46,24 @@ export function routeKnowledgeQuery(query: string): {
     routeType: ANALYSIS_PATTERN.test(query) ? "hybrid" : "sql",
     intent,
   };
+}
+
+/**
+ * 识别问题要查的知识类型。命中后检索只保留对应 source_type，
+ * 避免“问痛点却返回风险/商机”或跨客户混排。
+ */
+export function detectKnowledgeSourceTypes(query: string): KnowledgeSourceType[] {
+  const types: KnowledgeSourceType[] = [];
+  if (/痛点|难点|困扰|卡点/.test(query)) types.push("pain_point");
+  if (/风险|隐患/.test(query)) types.push("risk");
+  if (/商机|机会|ai\s*场景|应用场景|落地场景/i.test(query)) types.push("ai_opportunity");
+  if (/faq|常见问题|问答/i.test(query)) types.push("faq");
+  if (/话术|沟通脚本|开场白/.test(query)) types.push("talk_track");
+  return [...new Set(types)];
+}
+
+export function describeKnowledgeSourceTypes(types: KnowledgeSourceType[]): string {
+  return types.map((type) => KNOWLEDGE_SOURCE_TYPE_LABELS[type]).join("、");
 }
 
 export function parseStalledDays(query: string): number {
@@ -57,6 +91,12 @@ const DOMAIN_TERMS = [
   "反馈",
   "风险",
   "痛点",
+  "商机",
+  "机会",
+  "场景",
+  "话术",
+  "FAQ",
+  "常见问题",
   "需求",
   "采购",
   "审批",

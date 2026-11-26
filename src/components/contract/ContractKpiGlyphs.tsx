@@ -23,7 +23,7 @@ export function ContractKpiGlyph({
           </g>
           <g transform="rotate(6 40 40)">
             <rect x="26" y="16" width="34" height="44" rx="7" fill="#FFFFFF" stroke="#D4D4D8" />
-            <rect x="33" y="24" width="16" height="4" rx="2" fill="#DC2626" opacity="0.8" />
+            <rect x="33" y="24" width="16" height="4" rx="2" fill="#ed1c24" opacity="0.8" />
             <rect x="33" y="34" width="20" height="3" rx="1.5" fill="#E4E4E7" />
             <rect x="33" y="42" width="15" height="3" rx="1.5" fill="#E4E4E7" />
             <rect x="33" y="50" width="18" height="3" rx="1.5" fill="#E4E4E7" />
@@ -37,14 +37,14 @@ export function ContractKpiGlyph({
       {variant === "draft" && (
         <>
           <rect x="22" y="16" width="38" height="48" rx="8" fill="#FFFFFF" stroke="#D4D4D8" />
-          <rect x="30" y="24" width="18" height="4" rx="2" fill="#DC2626" opacity="0.8" />
+          <rect x="30" y="24" width="18" height="4" rx="2" fill="#ed1c24" opacity="0.8" />
           <rect x="30" y="34" width="22" height="3" rx="1.5" fill="#E4E4E7" />
           <rect x="30" y="42" width="16" height="3" rx="1.5" fill="#E4E4E7" />
           <path d="M30 54 L46 54" stroke="#A1A1AA" strokeWidth="1.25" strokeDasharray="3 3" strokeLinecap="round" />
           {/* 签字笔：指向签字线（合同草稿语义） */}
           <g transform="rotate(40 56 52)">
             <rect x="52" y="40" width="7" height="24" rx="2" fill="#FFFFFF" stroke="#D4D4D8" />
-            <rect x="52" y="40" width="7" height="6" rx="2" fill="#DC2626" opacity="0.8" />
+            <rect x="52" y="40" width="7" height="6" rx="2" fill="#ed1c24" opacity="0.8" />
             <path d="M55.5 67 L52.5 63 L58.5 63 Z" fill="#71717A" />
           </g>
           <path d="M64 20 L65.6 25.4 L71 27 L65.6 28.6 L64 34 L62.4 28.6 L57 27 L62.4 25.4 Z" fill="#F87171" opacity="0.85" />
@@ -54,7 +54,7 @@ export function ContractKpiGlyph({
       {variant === "signed" && (
         <>
           <rect x="22" y="18" width="36" height="44" rx="8" fill="#FFFFFF" stroke="#D4D4D8" />
-          <rect x="30" y="26" width="16" height="4" rx="2" fill="#DC2626" opacity="0.8" />
+          <rect x="30" y="26" width="16" height="4" rx="2" fill="#ed1c24" opacity="0.8" />
           <rect x="30" y="36" width="20" height="3" rx="1.5" fill="#E4E4E7" />
           <rect x="30" y="44" width="14" height="3" rx="1.5" fill="#E4E4E7" />
           {/* 已签章：轻描红双圈 + 五角星 */}
@@ -68,7 +68,7 @@ export function ContractKpiGlyph({
       {variant === "amount" && (
         <>
           <rect x="20" y="22" width="40" height="40" rx="8" fill="#FFFFFF" stroke="#D4D4D8" />
-          <rect x="27" y="30" width="16" height="4" rx="2" fill="#DC2626" opacity="0.8" />
+          <rect x="27" y="30" width="16" height="4" rx="2" fill="#ed1c24" opacity="0.8" />
           <rect x="27" y="40" width="24" height="3" rx="1.5" fill="#E4E4E7" />
           <rect x="27" y="48" width="18" height="3" rx="1.5" fill="#E4E4E7" />
           {/* 合计条：价税合计的视觉锚点 */}

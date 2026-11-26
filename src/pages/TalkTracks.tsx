@@ -2,11 +2,15 @@ import { useState, useMemo } from 'react';
 import { Link } from 'react-router';
 import { AlertTriangle, Search } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
+import { useAuth } from '@/hooks/useAuth';
 import { Input } from '@/components/ui/input';
 import EditableList from '@/components/common/EditableList';
 import { TalkEditForm } from '@/components/customer/EditForms';
 import CopyButton from '@/components/common/CopyButton';
 import type { TalkTrack } from '@/types/customer';
+import { customerPath } from '@/lib/customerPath';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
 
 const TYPE_LABELS: Record<string, string> = {
   value_guidance: '价值引导',
@@ -18,10 +22,15 @@ const TYPE_LABELS: Record<string, string> = {
 
 export default function TalkTracks() {
   const utils = trpc.useUtils();
+  const { user, isAdmin } = useAuth();
   const { data: dbTracks, isLoading } = trpc.aggregate.listAllTalkTracks.useQuery(undefined, {
     retry: false,
   });
   const { data: customers } = trpc.customer.list.useQuery(undefined, { retry: false });
+  const writableCustomers = useMemo(
+    () => (customers ?? []).filter(c => isAdmin || c.userId === user?.id),
+    [customers, isAdmin, user?.id]
+  );
 
   const createMut = trpc.aggregate.createTalkTrack.useMutation({
     onSuccess: () => utils.aggregate.listAllTalkTracks.invalidate(),
@@ -50,6 +59,7 @@ export default function TalkTracks() {
       risk: t.risk || '',
       customerId: t.customerSlug || '',
       customerName: t.customerName || '',
+      canWrite: t.canWrite,
     }));
   }, [dbTracks]);
 
@@ -70,10 +80,10 @@ export default function TalkTracks() {
   }, [tracks, searchQuery, customerFilter]);
 
   const handleAdd = (item: TalkTrack) => {
-    if (!customers || customers.length === 0) return;
-    if (customers.length === 1) {
+    if (writableCustomers.length === 0) return;
+    if (writableCustomers.length === 1) {
       createMut.mutate({
-        customerId: customers[0].id,
+        customerId: writableCustomers[0].id,
         scene: item.scene,
         script: item.script,
         type: item.type,
@@ -82,7 +92,7 @@ export default function TalkTracks() {
       });
     } else {
       setPendingAdd(item);
-      setSelectedCustomerId(customers[0].id);
+      setSelectedCustomerId(writableCustomers[0].id);
       setShowCustomerSelect(true);
     }
   };
@@ -123,7 +133,7 @@ export default function TalkTracks() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <span className="text-sm text-[#6b7280]">加载话术数据中...</span>
+        <span className="text-sm text-[#71717a]">加载话术数据中...</span>
       </div>
     );
   }
@@ -131,14 +141,14 @@ export default function TalkTracks() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#1a2332]">话术库</h1>
-        <p className="text-sm text-[#6b7280] mt-1">跨客户复用销售/FDE话术，支持按场景和类型筛选</p>
+        <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#18181b]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.talkTracks} size={20} /></span>话术库</h1>
+        <p className="text-sm text-[#71717a] mt-1">跨客户复用销售/FDE话术，支持按场景和类型筛选</p>
       </div>
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9ca3af]" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#a1a1aa]" />
           <Input
             placeholder="搜索话术内容、场景..."
             value={searchQuery}
@@ -149,7 +159,7 @@ export default function TalkTracks() {
         <select
           value={customerFilter}
           onChange={e => setCustomerFilter(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+          className="px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
         >
           {customers_list.map(c => (
             <option key={c} value={c}>{c === 'all' ? '全部客户' : c}</option>
@@ -162,13 +172,13 @@ export default function TalkTracks() {
         {Object.entries(TYPE_LABELS).map(([key, label]) => {
           const count = tracks.filter(t => t.type === key).length;
           return (
-            <span key={key} className="px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs text-[#6b7280]">
-              {label}: <span className="font-semibold text-[#1a2332]">{count}</span>
+            <span key={key} className="px-3 py-1.5 bg-white border border-[#e4e4e7] rounded-lg text-xs text-[#71717a]">
+              {label}: <span className="font-semibold text-[#18181b]">{count}</span>
             </span>
           );
         })}
-        <span className="px-3 py-1.5 bg-white border border-[#e5e5e0] rounded-lg text-xs text-[#6b7280]">
-          未分类: <span className="font-semibold text-[#1a2332]">{tracks.filter(t => !t.type).length}</span>
+        <span className="px-3 py-1.5 bg-white border border-[#e4e4e7] rounded-lg text-xs text-[#71717a]">
+          未分类: <span className="font-semibold text-[#18181b]">{tracks.filter(t => !t.type).length}</span>
         </span>
       </div>
 
@@ -176,26 +186,26 @@ export default function TalkTracks() {
       {showCustomerSelect && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-6 w-96 shadow-xl">
-            <h3 className="text-lg font-semibold text-[#1a2332] mb-3">选择要添加到的客户</h3>
+            <h3 className="text-lg font-semibold text-[#18181b] mb-3">选择要添加到的客户</h3>
             <select
               value={selectedCustomerId || ''}
               onChange={e => setSelectedCustomerId(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-lg border border-[#e5e5e0] bg-white text-sm text-[#374151] mb-4 focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+              className="w-full px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] mb-4 focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
             >
-              {customers?.map(c => (
+              {writableCustomers.map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
             <div className="flex gap-2 justify-end">
               <button
                 onClick={() => { setShowCustomerSelect(false); setPendingAdd(null); }}
-                className="px-4 py-2 rounded-lg border border-[#e5e5e0] text-sm text-[#6b7280] hover:bg-gray-50"
+                className="px-4 py-2 rounded-lg border border-[#e4e4e7] text-sm text-[#71717a] hover:bg-zinc-50"
               >
                 取消
               </button>
               <button
                 onClick={confirmAdd}
-                className="px-4 py-2 rounded-lg bg-[#3b82f6] text-white text-sm hover:bg-blue-600"
+                className="px-4 py-2 rounded-lg bg-[#ed1c24] text-white text-sm hover:bg-red-600"
               >
                 确认
               </button>
@@ -214,41 +224,47 @@ export default function TalkTracks() {
         onDelete={handleDelete}
         createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })}
         EditForm={TalkEditForm}
-        renderItem={(item) => (
-          <div>
-            <div className="flex items-center gap-2 flex-wrap mb-1.5">
-              {item.type && TYPE_LABELS[item.type] ? (
-                <span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${
-                  item.type === 'value_guidance' ? 'bg-blue-50 text-blue-600' :
-                  item.type === 'tech_explanation' ? 'bg-purple-50 text-purple-600' :
-                  item.type === 'risk_clarification' ? 'bg-orange-50 text-orange-600' :
-                  item.type === 'objection_handling' ? 'bg-red-50 text-red-600' :
-                  'bg-green-50 text-green-600'
-                }`}>
-                  {TYPE_LABELS[item.type]}
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 bg-gray-100 text-gray-400 text-[10px] rounded-full">未分类</span>
-              )}
-              {item.scene && (
-                <span className="text-xs font-medium text-[#374151] bg-amber-50 px-2 py-0.5 rounded">{item.scene}</span>
-              )}
-              <Link
-                to={`/customers/${item.customerId}`}
-                className="text-[10px] text-[#3b82f6] hover:underline ml-auto"
-              >
-                {item.customerName}
-              </Link>
+        readOnly={writableCustomers.length === 0 ? true : (_item, index) => !filtered[index]?.canWrite}
+        renderItem={(item) => {
+          const link = customerPath(item.customerName);
+          return (
+            <div>
+              <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                {item.type && TYPE_LABELS[item.type] ? (
+                  <span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${
+                    item.type === 'value_guidance' ? 'bg-red-50 text-red-600' :
+                    item.type === 'tech_explanation' ? 'bg-purple-50 text-purple-600' :
+                    item.type === 'risk_clarification' ? 'bg-orange-50 text-orange-600' :
+                    item.type === 'objection_handling' ? 'bg-red-50 text-red-600' :
+                    'bg-green-50 text-green-600'
+                  }`}>
+                    {TYPE_LABELS[item.type]}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 bg-zinc-100 text-zinc-400 text-[10px] rounded-full">未分类</span>
+                )}
+                {item.scene && (
+                  <span className="text-xs font-medium text-[#3f3f46] bg-amber-50 px-2 py-0.5 rounded">{item.scene}</span>
+                )}
+                {link && (
+                  <Link
+                    to={link}
+                    className="text-[10px] text-[#ed1c24] hover:underline ml-auto"
+                  >
+                    {item.customerName}
+                  </Link>
+                )}
+              </div>
+              <p className="text-sm text-[#3f3f46] leading-relaxed line-clamp-2">{item.script}</p>
             </div>
-            <p className="text-sm text-[#374151] leading-relaxed line-clamp-2">{item.script}</p>
-          </div>
-        )}
+          );
+        }}
         renderExpand={(item) => (
           <div className="space-y-2">
             <div className="flex items-start gap-2">
               <CopyButton text={item.script} />
             </div>
-            {item.intent && <p className="text-xs text-[#6b7280]">意图: {item.intent}</p>}
+            {item.intent && <p className="text-xs text-[#71717a]">意图: {item.intent}</p>}
             {item.risk && (
               <p className="flex items-start gap-1 text-xs text-orange-600">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

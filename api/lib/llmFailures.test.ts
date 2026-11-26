@@ -3,10 +3,14 @@ import {z} from "zod";
 import {chatJson,chatText} from "./llm";
 // Transport tests isolate credential resolution; the real DB/encryption path is
 // exercised through authenticated HTTP in aiServiceHttp.test.ts.
-vi.mock("../services/aiServiceConfig",()=>({resolveAiConfig:()=>{
-  if(!process.env.LLM_API_KEY)throw Error("No fixture key");
-  return {apiKey:process.env.LLM_API_KEY,baseUrl:process.env.LLM_BASE_URL,model:"fixture",audioModel:"fixture",version:0};
-}}));
+vi.mock("../services/aiServiceConfig",()=>{
+  const config=()=>{
+    if(!process.env.LLM_API_KEY)throw Error("No fixture key");
+    return {apiKey:process.env.LLM_API_KEY,baseUrl:process.env.LLM_BASE_URL,model:"fixture",audioModel:"fixture",thinkingEnabled:true,version:0};
+  };
+  // 链路只有一条 fixture 连接：这些用例验证的是单次传输边界，不能被隐式兜底放大调用次数。
+  return {resolveAiConfig:config,resolveAiChain:()=>[config()]};
+});
 const messages=[{role:"user" as const,content:"Synthetic facts only"}];
 const schema=z.object({value:z.string()});
 const valid=JSON.stringify({choices:[{message:{content:JSON.stringify({value:"fixture"})}}]});

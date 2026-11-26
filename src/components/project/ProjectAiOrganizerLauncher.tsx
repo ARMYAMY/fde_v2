@@ -16,6 +16,22 @@ import { spreadsheetMessages } from "@contracts/documentParsing";
 
 const ACCEPTED_FILE_TYPES = ".pdf,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
 
+/**
+ * AI主视觉：先给静态深色底（bg-violet-600），再叠加渐变。
+ * Edge/Windows 高对比(forced-colors)或任何丢弃 background-image 的环境下仍保留深色底，
+ * 避免白字落在白色卡片上（issue #74）。
+ */
+const AI_HERO_CLASS =
+  "rounded-2xl border border-violet-200 bg-violet-600 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm";
+
+/**
+ * 提示建议框：使用不透明的静态底色与纯白文字，不用半透明白色叠加 + 近白色文字。
+ * 实测旧写法在渐变右端只有约 4.04:1，Edge 下更显发白；静态底色为 7.1:1，并保留可见边框，
+ * forced-colors 下边框会被系统色接管，提示框仍有轮廓（issue #74）。
+ */
+const AI_HINT_CLASS =
+  "rounded-xl border border-violet-300 bg-violet-700 px-4 py-2 text-sm font-medium text-white";
+
 export function ProjectAiOrganizerHero({
   canUpload,
   enabled,
@@ -29,7 +45,7 @@ export function ProjectAiOrganizerHero({
 }) {
   return (
     <section
-      className={`rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm ${compact ? "p-4" : "p-5"}`}
+      className={`${AI_HERO_CLASS} ${compact ? "p-4" : "p-5"}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -53,7 +69,11 @@ export function ProjectAiOrganizerHero({
             上传资料并让AI整理项目
           </Button>
         ) : (
-          <span className="rounded-xl bg-white/15 px-4 py-2 text-sm text-violet-50">
+          <span
+            className={AI_HINT_CLASS}
+            data-testid="ai-organizer-hint"
+            data-variant={!enabled ? "unavailable" : "no-permission"}
+          >
             {!enabled ? "AI整理功能暂未向当前账号开放" : "你可以查看结果，上传整理需要项目成员权限"}
           </span>
         )}
@@ -133,10 +153,8 @@ export function ProjectAiUploadDialog({
         body.append("title", currentFile.name.replace(/\.[^.]+$/, ""));
         body.append("summary", summary);
         body.append("occurredAt", new Date().toISOString());
-        const token = localStorage.getItem("ai_fde_token");
         const response = await fetch("/api/project-files/upload", {
           method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
           body,
         });
         const result = await response.json();
@@ -208,13 +226,13 @@ export function ProjectAiUploadDialog({
 
         {!runId ? (
           <div className="space-y-4 py-2">
-            <label className="flex cursor-pointer flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/50 px-5 py-9 text-center hover:bg-violet-50">
+            <label className="flex cursor-pointer flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50 px-5 py-9 text-center hover:bg-violet-100">
               <Upload className="h-7 w-7 text-violet-600" />
               <div>
-                <p className="font-semibold text-slate-900">
+                <p className="font-semibold text-zinc-900">
                   {files.length ? `已选择 ${files.length} 份资料` : "选择项目资料"}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-zinc-500">
                   支持PDF、Word、Excel和图片，单份不超过10MB
                 </p>
               </div>
@@ -230,14 +248,14 @@ export function ProjectAiUploadDialog({
               />
             </label>
             {files.length > 0 && (
-              <div className="max-h-44 space-y-2 overflow-y-auto rounded-xl border border-slate-200 p-3">
+              <div className="max-h-44 space-y-2 overflow-y-auto rounded-xl border border-zinc-200 p-3">
                 {files.map(file => (
                   <div key={`${file.name}-${file.size}`} className="flex items-center justify-between gap-3 text-sm">
-                    <span className="flex min-w-0 items-center gap-2 text-slate-700">
+                    <span className="flex min-w-0 items-center gap-2 text-zinc-700">
                       <FileText className="h-4 w-4 shrink-0 text-violet-500" />
                       <span className="truncate">{file.name}</span>
                     </span>
-                    <span className="shrink-0 text-xs text-slate-400">
+                    <span className="shrink-0 text-xs text-zinc-400">
                       {(file.size / 1024 / 1024).toFixed(2)}MB
                     </span>
                   </div>
@@ -262,7 +280,7 @@ export function ProjectAiUploadDialog({
                   <Loader2 className="h-6 w-6 animate-spin text-violet-600" />
                 )}
                 <div>
-                  <p className="font-semibold text-slate-900">
+                  <p className="font-semibold text-zinc-900">
                     {finished
                       ? reviewHandoff(canManage, ownerLabel, runStatus.data?.pendingCount)
                       : waitingReview
@@ -271,7 +289,7 @@ export function ProjectAiUploadDialog({
                           ? (excelFailure ? "Excel 解析失败" : analysisFailure ? "资料已解析，AI 整理失败" : "AI整理失败")
                           : "正在解析并整理项目"}
                   </p>
-                  <p className="mt-1 text-sm text-slate-500">
+                  <p className="mt-1 text-sm text-zinc-500">
                     {failed
                       ? runStatus.data?.run.errorMessage || "请稍后重试"
                       : `${runStatus.data?.step || "准备资料"} · ${runStatus.data?.progress ?? 0}%`}
@@ -287,7 +305,7 @@ export function ProjectAiUploadDialog({
                 </div>
               )}
             </div>
-            <p className="text-sm leading-6 text-slate-600">
+            <p className="text-sm leading-6 text-zinc-600">
               已上传 {uploaded || files.length} 份资料。AI结果会按项目概览、需求、决策、阶段、任务、进展、风险、关键人和交付分别进入审核区。
             </p>
           </div>

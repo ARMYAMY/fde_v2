@@ -1,15 +1,37 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { aiServiceConfigs, auditLogs } from "@db/schema";
-import type { AiChecks, AiStatus, CapabilityCheck } from "@contracts/aiService";
-import { getDb } from "../queries/connection";
+import type {
+  AiChainStep,
+  AiChecks,
+  AiEndpointChecks,
+  AiEndpointView,
+  AiStatus,
+  CapabilityCheck,
+} from "@contracts/aiService";
+import { aiModelEndpoints, migrateAiEndpointSchema } from "@db/ai-endpoint-schema";
+import { getDb, getSqliteClient } from "../queries/connection";
 import { AiServiceError } from "./aiResources";
 import {
   aiTimeout,
   providerCall,
   providerJson,
+  thinkingParams,
   type AiSnapshot,
 } from "./aiProvider";
+
+/** 一条连接的提交形状（与 contracts 的 aiEndpointInputSchema 对齐）。 */
+type EndpointInput = {
+  id?: number;
+  label: string;
+  baseUrl: string;
+  apiKey?: string;
+  model?: string;
+  fallbackModel?: string;
+  enabled: boolean;
+};
+/** 连接行里的密文三元组永远非空：缺 Key 的连接根本不允许保存。 */
+type EndpointCipher = { encryptedKey: string; nonce: string; authTag: string };
 
 function row() {
   try {
@@ -45,7 +67,13 @@ function encrypt(apiKey: string) {
     authTag: cipher.getAuthTag().toString("base64"),
   };
 }
-function decrypt(record: NonNullable<ReturnType<typeof row>>) {
+/** 密文三元组：单例配置与每条连接行共用同一字段形状。 */
+type Cipher = {
+  encryptedKey: string | null;
+  nonce: string | null;
+  authTag: string | null;
+};
+function decrypt(record: Cipher) {
   try {
     if (!record.encryptedKey || !record.nonce || !record.authTag) throw Error();
     const nonce = Buffer.from(record.nonce, "base64"),
@@ -69,6 +97,8 @@ function decrypt(record: NonNullable<ReturnType<typeof row>>) {
   }
 }
 export function aiDefaults() {
+  // 环境兜底开关：LLM_THINKING=0/false/off/disabled 时关闭深度思考，其余默认开启。
+  const raw = (process.env.LLM_THINKING || "").trim().toLowerCase();
   return {
     baseUrl: (process.env.LLM_BASE_URL || "https://token.sensetime.com/api").replace(
       /\/$/,
@@ -76,39 +106,86 @@ export function aiDefaults() {
     ),
     model: process.env.LLM_MODEL || "qwen3.8-27b",
     audioModel: process.env.ASR_MODEL || "seed-asr-2.0",
+    thinkingEnabled: !["0", "false", "off", "disabled"].includes(raw),
   };
 }
 // Saved overrides win over env defaults; blank clears the override.
 function mergeOverrides(
-  record: { baseUrl: string | null; model: string | null } | undefined
+  record:
+    | {
+        baseUrl: string | null;
+        model: string | null;
+        thinkingEnabled?: boolean | null;
+      }
+    | undefined
 ) {
   const defaults = aiDefaults();
   return {
     baseUrl: record?.baseUrl?.trim() || defaults.baseUrl,
     model: record?.model?.trim() || defaults.model,
     audioModel: defaults.audioModel,
+    thinkingEnabled: record?.thinkingEnabled ?? defaults.thinkingEnabled,
   };
 }
-export function resolveAiConfig(): AiSnapshot {
+/** 调用时会依次尝试的「连接 × 模型」组合；第一项即首选连接的首选模型。 */
+function chainEntries(): { snapshot: AiSnapshot; step: AiChainStep }[] {
   const record = row();
   if (record && !record.enabled)
     throw new AiServiceError("disabled", "团队AI已停用，请联系管理员");
+  const rows = endpointRows();
+  const entries: { snapshot: AiSnapshot; step: AiChainStep }[] = [];
+  for (const endpoint of rows) {
+    if (!endpoint.enabled) continue;
+    const snapshot = endpointSnapshot(endpoint, record);
+    entries.push({
+      snapshot,
+      step: { endpointId: endpoint.id, label: endpoint.label, model: snapshot.model, role: "primary" },
+    });
+    const fallback = endpoint.fallbackModel?.trim();
+    // 兜底模型与首选相同就跳过：同连接同模型的第二次调用只会白等一轮。
+    if (fallback && fallback !== snapshot.model)
+      entries.push({
+        snapshot: { ...snapshot, model: fallback },
+        step: { endpointId: endpoint.id, label: endpoint.label, model: fallback, role: "fallback" },
+      });
+  }
+  if (rows.length > 0) {
+    // 有连接行就不再回退到单例/env：全部停用属于明确的配置缺失，不能偷偷用旧 Key。
+    if (!entries.length)
+      throw new AiServiceError("config", "没有启用的模型连接，请联系管理员");
+    return entries;
+  }
+  // 兼容旧单连接：库里的单例配置优先，其次 .env。
   const apiKey = record ? decrypt(record) : process.env.LLM_API_KEY?.trim();
   if (!apiKey)
     throw new AiServiceError("config", "AI服务尚未配置，请联系管理员");
-  return {
+  const snapshot: AiSnapshot = {
     ...mergeOverrides(record),
     apiKey,
     version: record?.version ?? 0,
   };
+  return [{
+    snapshot,
+    step: { endpointId: null, label: record ? "首选连接" : "环境变量", model: snapshot.model, role: "primary" },
+  }];
+}
+export function resolveAiChain(): AiSnapshot[] {
+  return chainEntries().map(entry => entry.snapshot);
+}
+export function resolveAiConfig(): AiSnapshot {
+  return resolveAiChain()[0];
 }
 export function aiServiceStatus(): AiStatus {
   try {
     const record = row();
     if (record && !record.enabled)
       return { state: "disabled", version: record.version };
-    if (!record && !process.env.LLM_API_KEY?.trim())
+    const rows = endpointRows();
+    // 旧单连接语义保持不变：有库记录（含 Key）或环境变量 Key 就算已配置。
+    if (!rows.length && !record && !process.env.LLM_API_KEY?.trim())
       return { state: "unconfigured", version: 0 };
+    if (rows.length && !rows.some(endpoint => endpoint.enabled))
+      return { state: "unconfigured", version: record?.version ?? 0 };
     resolveAiConfig();
     return { state: "configured", version: record?.version ?? 0 };
   } catch {
@@ -127,6 +204,8 @@ export function aiAdminSettings() {
     savedModel: record?.model ?? null,
     checks: record?.checksJson ?? null,
     checkedAt: record?.checkedAt?.toISOString() ?? null,
+    endpoints: endpointViews(),
+    chain: chainSteps(),
   };
 }
 export function aiWorkPaused() {
@@ -139,6 +218,7 @@ function draft(input: {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  thinkingEnabled?: boolean;
   expectedVersion: number;
 }): AiSnapshot {
   const record = row();
@@ -157,6 +237,10 @@ function draft(input: {
   const overrides = mergeOverrides({
     baseUrl: input.baseUrl !== undefined ? input.baseUrl : record?.baseUrl ?? null,
     model: input.model !== undefined ? input.model : record?.model ?? null,
+    thinkingEnabled:
+      input.thinkingEnabled !== undefined
+        ? input.thinkingEnabled
+        : record?.thinkingEnabled ?? null,
   });
   return { ...overrides, apiKey, version: input.expectedVersion };
 }
@@ -201,8 +285,11 @@ async function probe(
       : JSON.stringify({
           model: config.model,
           messages: [{ role: "user", content: "Reply OK" }],
-          max_tokens: 8,
+          // 深度思考开启时前几个 token 是 reasoning，上限 8 会把正文截空；
+          // 32 足够覆盖一次短思考并验证正文返回。
+          max_tokens: 32,
           stream: false,
+          ...thinkingParams(config),
         });
     const data = await providerJson(
       await call.fetch(
@@ -253,17 +340,15 @@ export async function testAiSettings(
     apiKey?: string;
     baseUrl?: string;
     model?: string;
+    thinkingEnabled?: boolean;
     expectedVersion: number;
   },
   userId: number
 ) {
   return check(draft(input), userId);
 }
-export async function listAiModels(
-  input: { apiKey?: string; baseUrl?: string; expectedVersion: number },
-  userId: number
-) {
-  const config = draft(input);
+/** 读远端模型目录：单连接旧接口与逐连接新接口共用同一段实现。 */
+async function fetchModelList(config: AiSnapshot, userId: number) {
   const call = providerCall(
     config,
     "settings_models",
@@ -295,11 +380,18 @@ export async function listAiModels(
     call.finish(state);
   }
 }
+export async function listAiModels(
+  input: { apiKey?: string; baseUrl?: string; expectedVersion: number },
+  userId: number
+) {
+  return fetchModelList(draft(input), userId);
+}
 export async function saveAiSettings(
   input: {
     apiKey?: string;
     baseUrl?: string;
     model?: string;
+    thinkingEnabled?: boolean;
     expectedVersion: number;
   },
   userId: number
@@ -319,11 +411,16 @@ export async function saveAiSettings(
     input.model === undefined
       ? row()?.model ?? null
       : input.model.trim() || null;
+  const thinkingToSave =
+    input.thinkingEnabled === undefined
+      ? row()?.thinkingEnabled ?? aiDefaults().thinkingEnabled
+      : input.thinkingEnabled;
   getDb().transaction(tx => {
     const values = {
       ...encrypted,
       baseUrl: baseUrlToSave,
       model: modelToSave,
+      thinkingEnabled: thinkingToSave,
       enabled: true,
       checksJson: checks,
       checkedAt: new Date(),
@@ -365,6 +462,7 @@ export async function saveAiSettings(
           enabled: true,
           baseUrl: values.baseUrl,
           model: values.model,
+          thinking: values.thinkingEnabled ? "enabled" : "disabled",
         },
       })
       .run();
@@ -412,6 +510,376 @@ export function disableAiSettings(expectedVersion: number, userId: number) {
         entityId: 1,
         action: "disable",
         afterJson: { version: values.version, enabled: false },
+      })
+      .run();
+  });
+  return aiAdminSettings();
+}
+
+// ── 多连接（接口连接池）：首选连接 → 兜底连接；连接内 首选模型 → 兜底模型 ──
+
+/**
+ * 连接表按需自建（幂等并记 schema_migrations），部署不需要单独跑迁移脚本。
+ * 每次按真实 schema 校验而不是信任进程内标记：库被旧备份覆盖或换库后能自愈。
+ */
+function ensureEndpointTable() {
+  const sqlite = getSqliteClient();
+  const exists = sqlite
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ai_model_endpoints'"
+    )
+    .get();
+  if (!exists) migrateAiEndpointSchema(sqlite);
+}
+function endpointRows() {
+  try {
+    ensureEndpointTable();
+    return getDb()
+      .select()
+      .from(aiModelEndpoints)
+      .orderBy(aiModelEndpoints.priority, aiModelEndpoints.id)
+      .all();
+  } catch (error) {
+    if (error instanceof AiServiceError) throw error;
+    throw new AiServiceError(
+      "config",
+      "AI连接配置读取异常，请联系管理员检查迁移与数据库"
+    );
+  }
+}
+type EndpointRow = ReturnType<typeof endpointRows>[number];
+type SingleRecord = ReturnType<typeof row>;
+
+function endpointBaseUrl(value: string | null | undefined) {
+  return (value ?? "").trim().replace(/\/$/, "") || aiDefaults().baseUrl;
+}
+
+/** 单条连接的可调用快照：地址、Key、首选模型都取该连接自己的值。 */
+function endpointSnapshot(
+  endpoint: EndpointRow,
+  record: SingleRecord,
+  thinkingEnabled?: boolean
+): AiSnapshot {
+  const defaults = aiDefaults();
+  return {
+    apiKey: decrypt(endpoint),
+    baseUrl: endpointBaseUrl(endpoint.baseUrl),
+    model: endpoint.model?.trim() || defaults.model,
+    audioModel: defaults.audioModel,
+    thinkingEnabled: thinkingEnabled ?? record?.thinkingEnabled ?? defaults.thinkingEnabled,
+    version: record?.version ?? 0,
+  };
+}
+
+/** 生效链路：界面展示与实际调用用同一份数据，避免两套真相。 */
+function chainSteps(): AiChainStep[] {
+  try {
+    return chainEntries().map(entry => entry.step);
+  } catch {
+    return [];
+  }
+}
+
+/** 管理端视图：表里没有连接时，把旧的单例/env 配置显示为一条「首选连接」。 */
+function endpointViews(): AiEndpointView[] {
+  const rows = endpointRows();
+  const record = row();
+  if (!rows.length) {
+    const effective = mergeOverrides(record);
+    const legacy = record?.checksJson;
+    const hasKey = !!(record ? record.encryptedKey : process.env.LLM_API_KEY?.trim());
+    return [{
+      id: null,
+      label: record ? "首选连接" : "环境变量",
+      baseUrl: effective.baseUrl,
+      hasKey,
+      model: effective.model,
+      fallbackModel: "",
+      enabled: record?.enabled ?? true,
+      checks: legacy ? { primary: legacy.text, fallback: null } : null,
+      checkedAt: record?.checkedAt?.toISOString() ?? null,
+    }];
+  }
+  return rows.map(endpoint => ({
+    id: endpoint.id,
+    label: endpoint.label,
+    baseUrl: endpointBaseUrl(endpoint.baseUrl),
+    hasKey: !!endpoint.encryptedKey,
+    model: endpoint.model?.trim() || aiDefaults().model,
+    fallbackModel: endpoint.fallbackModel?.trim() || "",
+    enabled: endpoint.enabled,
+    checks: endpoint.checksJson ?? null,
+    checkedAt: endpoint.checkedAt?.toISOString() ?? null,
+  }));
+}
+
+/** 提交前把每条连接归一成「密文 + 生效地址 + 首选/兜底模型」，缺 Key 的连接直接拒绝。 */
+type EndpointDraft = {
+  input: EndpointInput;
+  cipher: EndpointCipher;
+  baseUrl: string;
+  model: string;
+  fallbackModel: string;
+};
+function endpointDraft(item: EndpointInput, existing: EndpointRow[]): EndpointDraft {
+  const defaults = aiDefaults();
+  const name = item.label.trim() || "未命名连接";
+  const saved = item.id ? existing.find(endpoint => endpoint.id === item.id) : undefined;
+  if (item.id && !saved)
+    throw new AiServiceError(
+      "conflict",
+      `连接「${name}」已被其他管理员删除，请刷新后重试`,
+      409
+    );
+  const apiKey = item.apiKey?.trim();
+  // 旧单例（升级后首次打开页面）还没有连接行：沿用单例里已保存的 Key，
+  // 否则管理员只是点了保存就被要求重新填一遍 Key。
+  const legacy = !existing.length ? row() : undefined;
+  const legacyCipher: EndpointCipher | null =
+    legacy?.encryptedKey && legacy.nonce && legacy.authTag
+      ? { encryptedKey: legacy.encryptedKey, nonce: legacy.nonce, authTag: legacy.authTag }
+      : null;
+  const cipher: EndpointCipher | null = apiKey
+    ? encrypt(apiKey)
+    : saved
+      ? { encryptedKey: saved.encryptedKey, nonce: saved.nonce, authTag: saved.authTag }
+      : legacyCipher;
+  if (!cipher)
+    throw new AiServiceError("config", `连接「${name}」需要填写 API Key`, 400);
+  return {
+    input: item,
+    cipher,
+    baseUrl: endpointBaseUrl(item.baseUrl),
+    model: item.model?.trim() || defaults.model,
+    fallbackModel: item.fallbackModel?.trim() || "",
+  };
+}
+function draftSnapshot(
+  draft: EndpointDraft,
+  model: string,
+  record: SingleRecord,
+  thinkingEnabled?: boolean
+): AiSnapshot {
+  return {
+    apiKey: decrypt(draft.cipher),
+    baseUrl: draft.baseUrl,
+    model,
+    audioModel: aiDefaults().audioModel,
+    thinkingEnabled: thinkingEnabled ?? record?.thinkingEnabled ?? aiDefaults().thinkingEnabled,
+    version: record?.version ?? 0,
+  };
+}
+
+/** 一条连接的检测：首选模型必测；首选通过才测兜底模型（省一次真实调用）。 */
+async function probeEndpoint(
+  draft: EndpointDraft,
+  record: SingleRecord,
+  userId: number,
+  thinkingEnabled?: boolean
+): Promise<AiEndpointChecks> {
+  const primary = await probe(
+    draftSnapshot(draft, draft.model, record, thinkingEnabled),
+    false,
+    userId
+  );
+  const fallback =
+    primary.state === "passed" && draft.fallbackModel && draft.fallbackModel !== draft.model
+      ? await probe(
+          draftSnapshot(draft, draft.fallbackModel, record, thinkingEnabled),
+          false,
+          userId
+        )
+      : null;
+  return { primary, fallback };
+}
+
+export async function testAiEndpoint(
+  input: {
+    endpoint: EndpointInput;
+    thinkingEnabled?: boolean;
+    expectedVersion: number;
+  },
+  userId: number
+) {
+  const record = row();
+  if ((record?.version ?? 0) !== input.expectedVersion)
+    throw new AiServiceError(
+      "conflict",
+      "配置已被其他管理员修改，请刷新后重试",
+      409
+    );
+  return probeEndpoint(
+    endpointDraft(input.endpoint, endpointRows()),
+    record,
+    userId,
+    input.thinkingEnabled
+  );
+}
+
+/** 逐连接「获取模型列表」：只认这条连接的地址与 Key，可用已保存的 Key 免重填。 */
+export async function listEndpointModels(
+  input: {
+    endpoint: { id?: number; baseUrl: string; apiKey?: string };
+    expectedVersion: number;
+  },
+  userId: number
+) {
+  const record = row();
+  if ((record?.version ?? 0) !== input.expectedVersion)
+    throw new AiServiceError(
+      "conflict",
+      "配置已被其他管理员修改，请刷新后重试",
+      409
+    );
+  const saved = input.endpoint.id
+    ? endpointRows().find(endpoint => endpoint.id === input.endpoint.id)
+    : undefined;
+  const apiKey =
+    input.endpoint.apiKey?.trim() ||
+    (saved ? decrypt(saved) : process.env.LLM_API_KEY?.trim());
+  if (!apiKey)
+    throw new AiServiceError("config", "请先填写 API Key 再获取模型列表", 400);
+  return fetchModelList(
+    {
+      apiKey,
+      baseUrl: endpointBaseUrl(input.endpoint.baseUrl),
+      model: aiDefaults().model,
+      audioModel: aiDefaults().audioModel,
+      thinkingEnabled: record?.thinkingEnabled ?? aiDefaults().thinkingEnabled,
+      version: record?.version ?? 0,
+    },
+    userId
+  );
+}
+
+/**
+ * 保存连接池：顺序即优先级（提交顺序 = 首选 → 兜底），每条连接带上自己的首选/兜底模型。
+ * 保存前逐条真实检测启用连接的首选模型；全部不通才拒绝写入（原配置保留），
+ * 单条不通仍保存并在各自连接上标红，好让备用网关先配好、可用时再启用。
+ */
+export async function saveAiEndpoints(
+  input: {
+    expectedVersion: number;
+    thinkingEnabled?: boolean;
+    endpoints: EndpointInput[];
+  },
+  userId: number
+) {
+  const record = row();
+  if ((record?.version ?? 0) !== input.expectedVersion)
+    throw new AiServiceError(
+      "conflict",
+      "配置已被其他管理员修改，请刷新后重试",
+      409
+    );
+  const existing = endpointRows();
+  const drafts = input.endpoints.map(item => endpointDraft(item, existing));
+  if (!drafts.some(draft => draft.input.enabled))
+    throw new AiServiceError("config", "至少保留一条启用的连接", 400);
+
+  const checks: (AiEndpointChecks | null)[] = [];
+  for (const draft of drafts)
+    checks.push(
+      draft.input.enabled
+        ? await probeEndpoint(draft, record, userId, input.thinkingEnabled)
+        : null
+    );
+  if (!checks.some(check => check?.primary.state === "passed"))
+    throw new AiServiceError(
+      "provider",
+      "启用的连接都没有通过检测，原配置已保留",
+      400
+    );
+
+  const now = new Date();
+  const thinking = input.thinkingEnabled ?? record?.thinkingEnabled ?? aiDefaults().thinkingEnabled;
+  getDb().transaction(tx => {
+    const kept = new Set<number>();
+    drafts.forEach((draft, index) => {
+      const values = {
+        label: draft.input.label.trim() || `连接 ${index + 1}`,
+        baseUrl: draft.input.baseUrl.trim() ? draft.baseUrl : null,
+        ...draft.cipher,
+        model: draft.input.model?.trim() || null,
+        fallbackModel: draft.fallbackModel || null,
+        priority: index,
+        enabled: draft.input.enabled,
+        checksJson: checks[index],
+        checkedAt: checks[index] ? now : null,
+        updatedBy: userId,
+        updatedAt: now,
+      };
+      if (draft.input.id) {
+        kept.add(draft.input.id);
+        tx.update(aiModelEndpoints)
+          .set(values)
+          .where(eq(aiModelEndpoints.id, draft.input.id))
+          .run();
+      } else {
+        tx.insert(aiModelEndpoints).values(values).run();
+      }
+    });
+    for (const old of existing)
+      if (!kept.has(old.id))
+        tx.delete(aiModelEndpoints).where(eq(aiModelEndpoints.id, old.id)).run();
+
+    // 单例行只剩总开关/版本/深度思考；地址与模型清空，避免与连接表两份真相打架。
+    const single = {
+      enabled: true,
+      thinkingEnabled: thinking,
+      baseUrl: null,
+      model: null,
+      version: input.expectedVersion + 1,
+      updatedBy: userId,
+      updatedAt: now,
+    };
+    const changed = record
+      ? tx.update(aiServiceConfigs)
+          .set(single)
+          .where(
+            and(
+              eq(aiServiceConfigs.id, 1),
+              eq(aiServiceConfigs.version, input.expectedVersion)
+            )
+          )
+          .run().changes
+      : tx.insert(aiServiceConfigs)
+          .values({
+            id: 1,
+            encryptedKey: null,
+            nonce: null,
+            authTag: null,
+            checksJson: null,
+            checkedAt: null,
+            ...single,
+          })
+          .onConflictDoNothing()
+          .run().changes;
+    if (changed !== 1)
+      throw new AiServiceError(
+        "conflict",
+        "配置已变更，原提交未覆盖，请刷新后重试",
+        409
+      );
+    tx.insert(auditLogs)
+      .values({
+        actorUserId: userId,
+        entityType: "ai_service",
+        entityId: 1,
+        action: "configure",
+        afterJson: {
+          version: single.version,
+          enabled: true,
+          thinking: thinking ? "enabled" : "disabled",
+          endpoints: drafts.map((draft, index) => ({
+            label: draft.input.label,
+            baseUrl: draft.baseUrl,
+            model: draft.model,
+            fallbackModel: draft.fallbackModel || null,
+            enabled: draft.input.enabled,
+            priority: index,
+          })),
+        },
       })
       .run();
   });

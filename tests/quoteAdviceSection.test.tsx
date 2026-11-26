@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { ConfirmProvider } from "../src/components/common/AppConfirm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,7 +38,7 @@ let host: HTMLDivElement;
 let root: Root;
 const text = () => host.textContent ?? "";
 
-async function render(node: React.ReactNode) { await act(async () => { root.render(node); }); }
+async function render(node: React.ReactNode) { await act(async () => { root.render(<ConfirmProvider>{node}</ConfirmProvider>); }); }
 async function settle(assertion: () => void | Promise<void>) {
   for (let i = 0; i < 140; i += 1) {
     try { await assertion(); return; } catch { await new Promise(resolve => setTimeout(resolve, 25)); }

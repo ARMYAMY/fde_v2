@@ -117,6 +117,45 @@ function DraftNumber({ value, onCommit, ariaLabel, step = 1, min = 0, max = 10_0
   );
 }
 
+/** 单项应付比例：留空 = 跟随整单；输入期间保留原文，回车 / 失焦再提交，支持清空与小数。 */
+function LineDiscountInput({ value, onCommit, ariaLabel }: { value: number | null; onCommit: (value: number | null) => void; ariaLabel: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? (value == null ? "" : String(Math.round(value * 10) / 10));
+
+  function commit() {
+    if (draft == null) return;
+    const text = draft.trim();
+    if (!text) {
+      if (value != null) onCommit(null);
+    } else {
+      const parsed = Number(text);
+      if (Number.isFinite(parsed)) {
+        const next = clamp(parsed, 0, 100);
+        if (value == null || Math.abs(next - value) >= 0.05) onCommit(next);
+      }
+    }
+    setDraft(null);
+  }
+
+  return (
+    <input
+      aria-label={ariaLabel}
+      type="text"
+      inputMode="decimal"
+      value={shown}
+      placeholder="跟随整单"
+      onFocus={event => { setDraft(shown); event.currentTarget.select(); }}
+      onChange={event => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={event => {
+        if (event.key === "Enter") { event.preventDefault(); commit(); }
+        if (event.key === "Escape") setDraft(null);
+      }}
+      className="h-9 w-full rounded-lg border border-zinc-200 px-2 text-sm tabular-nums outline-none focus:border-zinc-400"
+    />
+  );
+}
+
 /** 分组表头：角色 + 项数 + 合计人天/金额/毛利，点整行展开子项。 */
 function GroupTotal({ label, lines, open, onToggle }: { label: string; lines: BuilderLineResult[]; open: boolean; onToggle: () => void }) {
   const days = lines.reduce((total, line) => total + line.effortDays, 0);
@@ -349,7 +388,7 @@ export function BuilderItemsEditor({ summary, roles, taxConfig, onUpdate, onAdd,
                 <textarea aria-label={`第 ${index + 1} 项完整交付说明`} value={item.note} maxLength={400} rows={3} onChange={event => onUpdate(item.id, { note: event.target.value }, "修改交付说明")} className={cn(inlineInput, "h-auto min-h-[4.5rem] resize-y text-xs leading-5 text-zinc-600")} />
               </Field>
               <Field label="本项应付比例（%）" hint="留空则跟随整单">
-                <input aria-label={`第 ${index + 1} 项应付比例`} type="number" min={0} max={100} step={0.1} value={item.discountPct ?? ""} placeholder="跟随整单" onChange={event => onUpdate(item.id, { discountPct: event.target.value === "" ? null : clamp(Number(event.target.value) || 0, 0, 100) }, "调整单项折扣")} className="h-9 w-full rounded-lg border border-zinc-200 px-2 text-sm tabular-nums outline-none focus:border-zinc-400" />
+                <LineDiscountInput ariaLabel={`第 ${index + 1} 项应付比例`} value={item.discountPct} onCommit={next => onUpdate(item.id, { discountPct: next }, "调整单项折扣")} />
               </Field>
             </div>
             <p className="mt-3 text-[11px] leading-5 text-zinc-500">

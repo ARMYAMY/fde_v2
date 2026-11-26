@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { trpc } from '@/providers/trpc';
 import { useConfirm } from '@/components/common/AppConfirm';
+import { useAuth } from '@/hooks/useAuth';
+import { useNotify } from '@/components/common/AppNotifications';
 import { useApiCustomers } from '@/hooks/useApiCustomers';
 import { useStages } from '@/hooks/useStages';
 import { useMilestones } from '@/hooks/useMilestones';
@@ -37,6 +39,7 @@ import {
 } from '@/components/customer/EditForms';
 import MethodologyEditForm from '@/components/customer/MethodologyEditForm';
 import ProfileEditForm from '@/components/customer/ProfileEditForm';
+import StakeholderCard from '@/components/customer/StakeholderCard';
 import type {
   PainPoint, AiOpportunity, TalkTrack,
   FaqItem, RiskItem, PocScenario,
@@ -75,17 +78,44 @@ const asArr = <T,>(v: unknown, fallback: T[] = []): T[] => {
 };
 
 export default function CustomerDetail() {
-  const { customerId: customerName } = useParams<{ customerId: string }>();
+  const { customerId: customerNameParam } = useParams<{ customerId: string }>();
+  const routeName = customerNameParam || '';
   const navigate = useNavigate();
+  const { user, isAdmin } = useAuth();
   const { deleteCustomer, isDeleting } = useApiCustomers();
   const utils = trpc.useUtils();
   const confirmDialog = useConfirm();
+  const notify = useNotify();
 
   // Fetch all visits for this customer name
-  const { data: allVisits, isLoading: visitsLoading } = trpc.customer.listByName.useQuery(
-    { name: customerName || '' },
-    { enabled: !!customerName, retry: false }
+  const primaryVisitsQuery = trpc.customer.listByName.useQuery(
+    { name: routeName },
+    { enabled: !!routeName, retry: false }
   );
+
+  // 历史链接可能把 slug 当路由参数：名称查不到时用 getBySlug 取回名称再按名称查询。
+  const needsSlugFallback =
+    !!routeName &&
+    primaryVisitsQuery.isSuccess &&
+    (primaryVisitsQuery.data?.length ?? 0) === 0;
+  const slugLookupQuery = trpc.customer.getBySlug.useQuery(
+    { slug: routeName },
+    { enabled: needsSlugFallback, retry: false }
+  );
+  const fallbackName = needsSlugFallback ? slugLookupQuery.data?.name || '' : '';
+  const fallbackVisitsQuery = trpc.customer.listByName.useQuery(
+    { name: fallbackName },
+    { enabled: !!fallbackName && fallbackName !== routeName, retry: false }
+  );
+
+  const allVisits = primaryVisitsQuery.data?.length
+    ? primaryVisitsQuery.data
+    : fallbackVisitsQuery.data;
+  const visitsLoading =
+    primaryVisitsQuery.isLoading ||
+    (needsSlugFallback && slugLookupQuery.isLoading) ||
+    (!!fallbackName && fallbackVisitsQuery.isLoading);
+  const customerName = fallbackName || routeName;
 
   // Sort visits by createdAt desc (newest first)
   const sortedVisits = useMemo(() => {
@@ -102,6 +132,20 @@ export default function CustomerDetail() {
   // 拜访列表变化后把选中项钳制到有效范围（派生值，不再在 useMemo 中 setState）
   const safeIndex = sortedVisits.length > 0 ? Math.min(selectedIndex, sortedVisits.length - 1) : 0;
   const customer = sortedVisits[safeIndex];
+
+  // ── 写权限：本人拜访可写、他人拜访只读、管理员全量 ──
+  const groupId = customer?.customerGroupId ?? 0;
+  const groupAccess = trpc.customerGroup.getBusinessState.useQuery(
+    { groupId },
+    { enabled: groupId > 0, retry: false }
+  );
+  const canWriteVisit = Boolean(
+    user && (isAdmin || (customer?.userId != null && customer.userId === user.id))
+  );
+  const canWriteGroup = Boolean(
+    user && (isAdmin || groupAccess.data?.canWrite === true)
+  );
+  const canDeleteVisit = Boolean(isAdmin);
 
   // ── Data from selected visit ──
   const numericId = customer?.id;
@@ -212,11 +256,11 @@ export default function CustomerDetail() {
   };
 
   if (visitsLoading) {
-    return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#3b82f6] animate-spin" /></div>;
+    return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#ed1c24] animate-spin" /></div>;
   }
 
   if (!customer) {
-    return <div className="flex items-center justify-center py-20"><p className="text-[#9ca3af]">未找到客户</p></div>;
+    return <div className="flex items-center justify-center py-20"><p className="text-[#a1a1aa]">未找到客户</p></div>;
   }
 
   const pocList = dbPocs;
@@ -228,7 +272,7 @@ export default function CustomerDetail() {
 
   const stats = [
     { label: '痛点', count: painList.length, icon: AlertTriangle, color: 'text-amber-600 bg-amber-50' },
-    { label: 'AI机会', count: oppList.length, icon: Zap, color: 'text-blue-600 bg-blue-50' },
+    { label: 'AI机会', count: oppList.length, icon: Zap, color: 'text-red-600 bg-red-50' },
     { label: '话术', count: talkList.length, icon: MessageSquareQuote, color: 'text-purple-600 bg-purple-50' },
     { label: 'FAQ', count: faqList.length, icon: HelpCircle, color: 'text-green-600 bg-green-50' },
   ];
@@ -237,13 +281,13 @@ export default function CustomerDetail() {
     <div className="space-y-6">
       {/* ── Breadcrumb ── */}
       <div className="flex items-center gap-2 text-sm">
-        <Link to="/customers" className="text-[#6b7280] hover:text-[#3b82f6] transition-colors">客户总览</Link>
-        <span className="text-[#d1d5db]">/</span>
-        <span className="text-[#374151] font-medium">{name}</span>
+        <Link to="/customers" className="text-[#71717a] hover:text-[#ed1c24] transition-colors">客户总览</Link>
+        <span className="text-[#d4d4d8]">/</span>
+        <span className="text-[#3f3f46] font-medium">{name}</span>
       </div>
 
       {/* ── Battle Card ── */}
-      <Card className="bg-[#1a2332] text-white border-0">
+      <Card className="bg-[#18181b] text-white border-0">
         <CardContent className="p-6">
           <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-4">
             <div className="flex-1">
@@ -260,19 +304,19 @@ export default function CustomerDetail() {
                     由 {customer.createdByName} 上传
                   </span>
                 )}
-                {customer?.customerGroupId != null && <BusinessStateBadge groupId={customer.customerGroupId} />}
-                <StageBadge customerId={numericId || 0} groupId={customer?.customerGroupId} stageId={customer?.stageId} />
+                {customer?.customerGroupId != null && <BusinessStateBadge groupId={customer.customerGroupId} canWrite={canWriteGroup} />}
+                <StageBadge customerId={numericId || 0} groupId={customer?.customerGroupId} stageId={customer?.stageId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
               </div>
               <p className="text-white/70 text-sm max-w-2xl">{oneMinuteBrief || summary || ''}</p>
             </div>
             <div className="flex gap-2">
               {customer?.customerGroupId != null && (
-                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} />
+                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canWriteGroup} />
               )}
               {customer?.customerGroupId != null && (
                 <LegacyRecordsDrawer customerGroupId={customer.customerGroupId} />
               )}
-              {sortedVisits.length > 1 && (
+              {canDeleteVisit && sortedVisits.length > 1 && (
                 <button
                   onClick={handleDeleteVisit}
                   disabled={isDeleting}
@@ -283,7 +327,7 @@ export default function CustomerDetail() {
                   删除本次
                 </button>
               )}
-              {sortedVisits.length === 1 && customer.source !== 'builtin' && (
+              {canDeleteVisit && sortedVisits.length === 1 && customer.source !== 'builtin' && (
                 <button
                   onClick={handleDeleteVisit}
                   disabled={isDeleting}
@@ -307,7 +351,7 @@ export default function CustomerDetail() {
                     onClick={() => setSelectedIndex(i)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                       i === safeIndex
-                        ? 'bg-[#3b82f6] text-white'
+                        ? 'bg-[#ed1c24] text-white'
                         : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white'
                     }`}
                   >
@@ -343,14 +387,14 @@ export default function CustomerDetail() {
             <button
               key={stat.label}
               onClick={() => setActiveTab({ '痛点': 'pains', 'AI机会': 'opportunities', '话术': 'talktracks', 'FAQ': 'faq' }[stat.label] || 'overview')}
-              className="flex items-center gap-3 p-4 bg-white rounded-xl border border-[#f0f0ec] hover:border-[#3b82f6] hover:shadow-md transition-all text-left"
+              className="flex items-center gap-3 p-4 bg-white rounded-xl border border-[#f4f4f5] hover:border-[#ed1c24] hover:shadow-md transition-all text-left"
             >
               <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${stat.color.split(' ')[1]}`}>
                 <Icon className={`w-5 h-5 ${stat.color.split(' ')[0]}`} />
               </div>
               <div>
-                <p className="text-xl font-bold text-[#1a2332]">{stat.count}</p>
-                <p className="text-xs text-[#6b7280]">{stat.label}</p>
+                <p className="text-xl font-bold text-[#18181b]">{stat.count}</p>
+                <p className="text-xs text-[#71717a]">{stat.label}</p>
               </div>
             </button>
           );
@@ -359,11 +403,11 @@ export default function CustomerDetail() {
 
       {/* ── Tabs ── */}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="bg-white border border-[#f0f0ec] p-1 flex flex-wrap h-auto gap-1">
+        <TabsList className="bg-white border border-[#f4f4f5] p-1 flex flex-wrap h-auto gap-1">
           {TAB_CONFIG.map(t => {
             const Icon = t.icon;
             return (
-              <TabsTrigger key={t.value} value={t.value} className="data-[state=active]:bg-[#1a2332] data-[state=active]:text-white flex items-center gap-1.5 px-3 py-2 text-xs">
+              <TabsTrigger key={t.value} value={t.value} className="data-[state=active]:bg-[#18181b] data-[state=active]:text-white flex items-center gap-1.5 px-3 py-2 text-xs">
                 <Icon className="w-3.5 h-3.5" />
                 {t.label}
               </TabsTrigger>
@@ -374,21 +418,21 @@ export default function CustomerDetail() {
         {/* Overview */}
         <TabsContent value="overview" className="space-y-4">
           <SectionCard title="一分钟速览"
-            action={!editingBrief ? (
-              <button onClick={() => { setEditBriefVal(oneMinuteBrief); setEditingBrief(true); }} className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
+            action={!editingBrief && canWriteVisit ? (
+              <button onClick={() => { setEditBriefVal(oneMinuteBrief); setEditingBrief(true); }} className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1">
                 <Pencil className="w-3 h-3" /> 编辑
               </button>
             ) : undefined}>
             {editingBrief ? (
               <div className="space-y-2">
                 <textarea value={editBriefVal} onChange={e => setEditBriefVal(e.target.value)} rows={6}
-                  className="w-full p-3 text-sm rounded-lg border border-[#e5e5e0] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]" />
+                  className="w-full p-3 text-sm rounded-lg border border-[#e4e4e7] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]" />
                 <div className="flex gap-2">
-                  <button onClick={async () => { setEditingBrief(false); const newData = { ...data, one_minute_brief: editBriefVal }; await customerUpdate.update({ slug, data: newData }); }} className="px-3 py-1.5 bg-[#3b82f6] text-white text-xs rounded-lg flex items-center gap-1"><Check className="w-3 h-3" /> 保存</button>
-                  <button onClick={() => { setEditBriefVal(oneMinuteBrief); setEditingBrief(false); }} className="px-3 py-1.5 border text-[#6b7280] text-xs rounded-lg flex items-center gap-1"><X className="w-3 h-3" /> 取消</button>
+                  <button onClick={async () => { setEditingBrief(false); const newData = { ...data, one_minute_brief: editBriefVal }; await customerUpdate.update({ slug, data: newData }); }} className="px-3 py-1.5 bg-[#ed1c24] text-white text-xs rounded-lg flex items-center gap-1"><Check className="w-3 h-3" /> 保存</button>
+                  <button onClick={() => { setEditBriefVal(oneMinuteBrief); setEditingBrief(false); }} className="px-3 py-1.5 border text-[#71717a] text-xs rounded-lg flex items-center gap-1"><X className="w-3 h-3" /> 取消</button>
                 </div>
               </div>
-            ) : (<p className="text-sm text-[#374151] leading-relaxed">{oneMinuteBrief}</p>)}
+            ) : (<p className="text-sm text-[#3f3f46] leading-relaxed">{oneMinuteBrief}</p>)}
           </SectionCard>
 
           <div className="grid md:grid-cols-2 gap-4">
@@ -407,31 +451,31 @@ export default function CustomerDetail() {
                     <>
                       {coreBusiness.length > 0 && (
                         <div>
-                          <span className="text-xs text-[#6b7280]">核心业务</span>
+                          <span className="text-xs text-[#71717a]">核心业务</span>
                           <div className="flex flex-wrap gap-1 mt-1">
-                            {coreBusiness.map(b => (<span key={b} className="px-2 py-0.5 bg-gray-100 text-gray-600 text-xs rounded">{b}</span>))}
+                            {coreBusiness.map(b => (<span key={b} className="px-2 py-0.5 bg-zinc-100 text-zinc-600 text-xs rounded">{b}</span>))}
                           </div>
                         </div>
                       )}
                       {knownProjects.length > 0 && (
                         <div className="mt-2">
-                          <span className="text-xs text-[#6b7280]">已知项目</span>
-                          <ul className="mt-1 space-y-1">{knownProjects.map(p => (<li key={p} className="text-xs text-[#374151] flex items-center gap-1"><Target className="w-3 h-3 text-[#3b82f6]" /> {p}</li>))}</ul>
+                          <span className="text-xs text-[#71717a]">已知项目</span>
+                          <ul className="mt-1 space-y-1">{knownProjects.map(p => (<li key={p} className="text-xs text-[#3f3f46] flex items-center gap-1"><Target className="w-3 h-3 text-[#ed1c24]" /> {p}</li>))}</ul>
                         </div>
                       )}
                       {keyConstraints.length > 0 && (
                         <div className="mt-2">
-                          <span className="text-xs text-[#6b7280]">关键约束</span>
+                          <span className="text-xs text-[#71717a]">关键约束</span>
                           <div className="flex flex-wrap gap-1 mt-1">{keyConstraints.map(c => (<span key={c} className="px-2 py-0.5 bg-orange-50 text-orange-600 text-xs rounded">{c}</span>))}</div>
                         </div>
                       )}
-                      {psize && <p className="text-xs text-[#6b7280]">规模: <span className="text-[#374151]">{psize}</span></p>}
-                      {plocation && <p className="text-xs text-[#6b7280]">地域: <span className="text-[#374151]">{plocation}</span></p>}
-                      {pregions && <p className="text-xs text-[#6b7280]">覆盖区域: <span className="text-[#374151]">{pregions}</span></p>}
+                      {psize && <p className="text-xs text-[#71717a]">规模: <span className="text-[#3f3f46]">{psize}</span></p>}
+                      {plocation && <p className="text-xs text-[#71717a]">地域: <span className="text-[#3f3f46]">{plocation}</span></p>}
+                      {pregions && <p className="text-xs text-[#71717a]">覆盖区域: <span className="text-[#3f3f46]">{pregions}</span></p>}
                       {currentTools.length > 0 && (
                         <div className="mt-2">
-                          <span className="text-xs text-[#6b7280]">现有工具</span>
-                          <div className="flex flex-wrap gap-1 mt-1">{currentTools.map(t => (<span key={t} className="px-2 py-0.5 bg-blue-50 text-blue-600 text-xs rounded">{t}</span>))}</div>
+                          <span className="text-xs text-[#71717a]">现有工具</span>
+                          <div className="flex flex-wrap gap-1 mt-1">{currentTools.map(t => (<span key={t} className="px-2 py-0.5 bg-red-50 text-red-600 text-xs rounded">{t}</span>))}</div>
                         </div>
                       )}
                     </>
@@ -442,23 +486,9 @@ export default function CustomerDetail() {
 
             <SectionCard title="关键人地图">
               <div className="space-y-3">
-                {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => {
-                  const stk = s;
-                  const concerns = asArr<string>(stk.concerns);
-                  return (
-                    <div key={i} className="p-3 rounded-lg bg-[#fafafa] border border-[#f0f0ec]">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-sm font-medium text-[#1a2332]">{String(stk.role || '')}</span>
-                        <div className="flex gap-1">
-                          <span className={`px-1.5 py-0.5 text-[10px] rounded ${stk.influence === 'high' ? 'bg-red-100 text-red-600' : stk.influence === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>影响力:{String(stk.influence || '')}</span>
-                          <span className={`px-1.5 py-0.5 text-[10px] rounded ${String(stk.attitude || '').includes('积极') ? 'bg-green-100 text-green-600' : String(stk.attitude || '').includes('谨慎') ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>{String(stk.attitude || '')}</span>
-                        </div>
-                      </div>
-                      {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#6b7280] bg-white px-1.5 py-0.5 rounded border border-[#e5e5e0]">{c}</span>))}</div>)}
-                      {Boolean(stk.evidence_quote) && <p className="text-xs text-[#94a3b8] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
-                    </div>
-                  );
-                })}
+                {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => (
+                  <StakeholderCard key={i} stakeholder={s} />
+                ))}
               </div>
             </SectionCard>
           </div>
@@ -468,7 +498,7 @@ export default function CustomerDetail() {
             if (questions.length === 0) return null;
             return (
               <SectionCard title="待确认问题">
-                <ul className="space-y-2">{questions.map((text, i) => (<li key={i} className="text-sm text-[#374151] flex items-start gap-2"><span className="text-[#9ca3af] mt-0.5">{i + 1}.</span>{text}</li>))}</ul>
+                <ul className="space-y-2">{questions.map((text, i) => (<li key={i} className="text-sm text-[#3f3f46] flex items-start gap-2"><span className="text-[#a1a1aa] mt-0.5">{i + 1}.</span>{text}</li>))}</ul>
               </SectionCard>
             );
           })()}
@@ -476,30 +506,30 @@ export default function CustomerDetail() {
 
         {/* POC */}
         <TabsContent value="poc" className="space-y-4">
-          <EditableList<PocScenario> items={pocList} addLabel="添加POC场景" emptyText="暂无POC场景，点击添加" onAdd={handleAddPoc} onUpdate={handleUpdatePoc} onDelete={handleDeletePoc} createEmpty={() => ({ name: '', goal: '', success_criteria: [], steps: [], key_points: [], likely_questions: [] })} EditForm={PocEditForm}
-            renderItem={(item) => (<div><p className="text-sm font-medium text-[#1a2332]">{item.name}</p><p className="text-xs text-[#6b7280] mt-0.5">{item.goal}</p></div>)}
-            renderExpand={(item) => (<div className="space-y-3"><div className="space-y-2">{item.success_criteria && item.success_criteria.length > 0 && (<div><label className="text-xs text-[#6b7280] block mb-1">成功标准</label><ul className="space-y-1">{item.success_criteria.map((c, i) => (<li key={i} className="text-sm text-[#374151] flex items-center gap-2"><span className="w-5 h-5 bg-green-100 text-green-600 rounded-full flex items-center justify-center text-[10px] flex-shrink-0">{i + 1}</span>{c}</li>))}</ul></div>)}</div></div>)} />
+          <EditableList<PocScenario> items={pocList} addLabel="添加POC场景" emptyText="暂无POC场景，点击添加" onAdd={handleAddPoc} onUpdate={handleUpdatePoc} onDelete={handleDeletePoc} createEmpty={() => ({ name: '', goal: '', success_criteria: [], steps: [], key_points: [], likely_questions: [] })} EditForm={PocEditForm} readOnly={!canWriteVisit}
+            renderItem={(item) => (<div><p className="text-sm font-medium text-[#18181b]">{item.name}</p><p className="text-xs text-[#71717a] mt-0.5">{item.goal}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-3"><div className="space-y-2">{item.success_criteria && item.success_criteria.length > 0 && (<div><label className="text-xs text-[#71717a] block mb-1">成功标准</label><ul className="space-y-1">{item.success_criteria.map((c, i) => (<li key={i} className="text-sm text-[#3f3f46] flex items-center gap-2"><span className="w-5 h-5 bg-green-100 text-green-600 rounded-full flex items-center justify-center text-[10px] flex-shrink-0">{i + 1}</span>{c}</li>))}</ul></div>)}</div></div>)} />
         </TabsContent>
 
         {/* Pains */}
         <TabsContent value="pains" className="space-y-4">
-          <EditableList<PainPoint> items={painList} addLabel="添加痛点" emptyText="暂无痛点，点击添加" onAdd={handleAddPain} onUpdate={handleUpdatePain} onDelete={handleDeletePain} createEmpty={() => ({ pain: '', impact: '', urgency: 'medium' })} EditForm={PainEditForm}
-            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${item.urgency === 'high' ? 'bg-red-100 text-red-600' : item.urgency === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-500'}`}>{item.urgency === 'high' ? '紧急' : item.urgency === 'medium' ? '中等' : '低'}</span><p className="text-sm font-medium text-[#1a2332]">{item.pain}</p></div><p className="text-xs text-[#6b7280]">{item.impact}</p></div>)}
-            renderExpand={(item) => (<div className="space-y-2">{item.evidence && (<div className="p-2 bg-[#fafafa] rounded-lg border border-[#f0f0ec]"><p className="text-xs text-[#94a3b8] italic">&ldquo;{item.evidence.quote}&rdquo;</p>{item.evidence.conclusion && <p className="text-xs text-[#6b7280] mt-1">→ {item.evidence.conclusion}</p>}</div>)}</div>)} />
+          <EditableList<PainPoint> items={painList} addLabel="添加痛点" emptyText="暂无痛点，点击添加" onAdd={handleAddPain} onUpdate={handleUpdatePain} onDelete={handleDeletePain} createEmpty={() => ({ pain: '', impact: '', urgency: 'medium' })} EditForm={PainEditForm} readOnly={!canWriteVisit}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${item.urgency === 'high' ? 'bg-red-100 text-red-600' : item.urgency === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-zinc-100 text-zinc-500'}`}>{item.urgency === 'high' ? '紧急' : item.urgency === 'medium' ? '中等' : '低'}</span><p className="text-sm font-medium text-[#18181b]">{item.pain}</p></div><p className="text-xs text-[#71717a]">{item.impact}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-2">{item.evidence && (<div className="p-2 bg-[#fafafa] rounded-lg border border-[#f4f4f5]"><p className="text-xs text-[#a1a1aa] italic">&ldquo;{item.evidence.quote}&rdquo;</p>{item.evidence.conclusion && <p className="text-xs text-[#71717a] mt-1">→ {item.evidence.conclusion}</p>}</div>)}</div>)} />
         </TabsContent>
 
         {/* Opportunities */}
         <TabsContent value="opportunities" className="space-y-4">
-          <EditableList<AiOpportunity> items={oppList} addLabel="添加AI机会" emptyText="暂无AI机会，点击添加" onAdd={handleAddOpp} onUpdate={handleUpdateOpp} onDelete={handleDeleteOpp} createEmpty={() => ({ scenario: '', type: 'explicit', priority: 'P2' })} EditForm={OppEditForm}
-            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><PriorityBadge priority={item.priority || 'P2'} /><span className={`px-2 py-0.5 text-[10px] rounded-full ${item.type === 'explicit' ? 'bg-blue-50 text-blue-600' : 'bg-purple-50 text-purple-600'}`}>{item.type === 'explicit' ? '明确需求' : '潜在需求'}</span></div><p className="text-sm font-medium text-[#1a2332]">{item.scenario}</p></div>)}
-            renderExpand={(item) => (<div className="space-y-2">{item.value && <p className="text-xs text-[#6b7280]"><span className="font-medium">价值:</span> {item.value}</p>}{item.difficulty && <p className="text-xs text-[#6b7280]"><span className="font-medium">难度:</span> {item.difficulty}</p>}</div>)} />
+          <EditableList<AiOpportunity> items={oppList} addLabel="添加AI机会" emptyText="暂无AI机会，点击添加" onAdd={handleAddOpp} onUpdate={handleUpdateOpp} onDelete={handleDeleteOpp} createEmpty={() => ({ scenario: '', type: 'explicit', priority: 'P2' })} EditForm={OppEditForm} readOnly={!canWriteVisit}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><PriorityBadge priority={item.priority || 'P2'} /><span className={`px-2 py-0.5 text-[10px] rounded-full ${item.type === 'explicit' ? 'bg-red-50 text-red-600' : 'bg-purple-50 text-purple-600'}`}>{item.type === 'explicit' ? '明确需求' : '潜在需求'}</span></div><p className="text-sm font-medium text-[#18181b]">{item.scenario}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-2">{item.value && <p className="text-xs text-[#71717a]"><span className="font-medium">价值:</span> {item.value}</p>}{item.difficulty && <p className="text-xs text-[#71717a]"><span className="font-medium">难度:</span> {item.difficulty}</p>}</div>)} />
         </TabsContent>
 
         {/* Methodology */}
         <TabsContent value="methodology" className="space-y-4">
           <SectionCard title="方法论"
-            action={!editingMethodology ? (
-              <button onClick={() => setEditingMethodology(true)} className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
+            action={!editingMethodology && canWriteVisit ? (
+              <button onClick={() => setEditingMethodology(true)} className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
             ) : undefined}>
             {editingMethodology ? (
               <MethodologyEditForm commStrategy={commStrategy as unknown as ComponentProps<typeof MethodologyEditForm>['commStrategy']} visitPlaybook={visitPlaybook as unknown as ComponentProps<typeof MethodologyEditForm>['visitPlaybook']} trainingPath={trainingPath as unknown as ComponentProps<typeof MethodologyEditForm>['trainingPath']} glossary={glossary as unknown as ComponentProps<typeof MethodologyEditForm>['glossary']}
@@ -509,17 +539,17 @@ export default function CustomerDetail() {
               <>
                 <SectionCard title="沟通策略">
                   <div className="space-y-4">
-                    <div><label className="text-xs text-[#6b7280] block mb-1">核心信息</label><p className="text-sm text-[#374151]">{String((commStrategy as Record<string, unknown>).core_message ?? (commStrategy as Record<string, unknown>).main_line ?? '未设置')}</p></div>
-                    {(() => { const kp = asArr<string>((commStrategy as Record<string, unknown>).key_points); return kp.length > 0 ? (<div><label className="text-xs text-[#6b7280] block mb-1">关键要点</label><div className="flex flex-wrap gap-1">{kp.map((p, i) => (<span key={i} className="px-2 py-1 bg-blue-50 text-blue-600 text-xs rounded-full">{p}</span>))}</div></div>) : null; })()}
+                    <div><label className="text-xs text-[#71717a] block mb-1">核心信息</label><p className="text-sm text-[#3f3f46]">{String((commStrategy as Record<string, unknown>).core_message ?? (commStrategy as Record<string, unknown>).main_line ?? '未设置')}</p></div>
+                    {(() => { const kp = asArr<string>((commStrategy as Record<string, unknown>).key_points); return kp.length > 0 ? (<div><label className="text-xs text-[#71717a] block mb-1">关键要点</label><div className="flex flex-wrap gap-1">{kp.map((p, i) => (<span key={i} className="px-2 py-1 bg-red-50 text-red-600 text-xs rounded-full">{p}</span>))}</div></div>) : null; })()}
                     {(() => { const at = asArr<string>((commStrategy as Record<string, unknown>).avoid_topics); return at.length > 0 ? (<div><label className="text-xs text-red-400 block mb-1">避免话题</label><ul className="space-y-1">{at.map((a, i) => (<li key={i} className="text-xs text-red-600 flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> {a}</li>))}</ul></div>) : null; })()}
-                    {Boolean((commStrategy as Record<string, unknown>).recommended_approach ?? (commStrategy as Record<string, unknown>).best_message) && (<div className="p-3 bg-blue-50 rounded-lg border border-blue-100"><label className="text-xs text-blue-600 font-medium block mb-1">最佳实践</label><p className="text-sm text-[#374151]">{String((commStrategy as Record<string, unknown>).recommended_approach ?? (commStrategy as Record<string, unknown>).best_message ?? '')}</p></div>)}
+                    {Boolean((commStrategy as Record<string, unknown>).recommended_approach ?? (commStrategy as Record<string, unknown>).best_message) && (<div className="p-3 bg-red-50 rounded-lg border border-red-100"><label className="text-xs text-red-600 font-medium block mb-1">最佳实践</label><p className="text-sm text-[#3f3f46]">{String((commStrategy as Record<string, unknown>).recommended_approach ?? (commStrategy as Record<string, unknown>).best_message ?? '')}</p></div>)}
                   </div>
                 </SectionCard>
 
                 {(() => { const vp = visitPlaybook; const openingScript = vp?.opening_script as string | undefined; const preMeeting = vp?.pre_meeting as Record<string, unknown> | undefined; const postMeeting = vp?.post_meeting as Record<string, unknown> | undefined; if (!openingScript && !preMeeting && !postMeeting) return null; return (
                   <SectionCard title="拜访指南概览">
                     <div className="space-y-4">
-                      {openingScript && (<div><label className="text-xs text-[#6b7280] block mb-1">开场话术</label><div className="p-3 bg-[#fafafa] rounded-lg border border-[#f0f0ec] flex items-start gap-2"><p className="text-sm text-[#374151] italic flex-1">&ldquo;{openingScript}&rdquo;</p><CopyButton text={openingScript} /></div></div>)}
+                      {openingScript && (<div><label className="text-xs text-[#71717a] block mb-1">开场话术</label><div className="p-3 bg-[#fafafa] rounded-lg border border-[#f4f4f5] flex items-start gap-2"><p className="text-sm text-[#3f3f46] italic flex-1">&ldquo;{openingScript}&rdquo;</p><CopyButton text={openingScript} /></div></div>)}
                     </div>
                   </SectionCard>
                 ); })()}
@@ -527,17 +557,17 @@ export default function CustomerDetail() {
                 {(() => { const tp = trainingPath; const quickStart = asArr<string>(tp?.quick_start); const learningGoals = asArr<string>(tp?.learning_goals); const deepDive = asArr<string>(tp?.deep_dive); const recommendedOrder = asArr<string>(tp?.recommended_order); const practiceScenarios = asArr<string>(tp?.practice_scenarios); const hasAny = quickStart.length > 0 || learningGoals.length > 0 || deepDive.length > 0 || recommendedOrder.length > 0 || practiceScenarios.length > 0; if (!hasAny) return null; return (
                   <SectionCard title="学习路径">
                     <div className="space-y-3">
-                      {(quickStart.length > 0 || learningGoals.length > 0) && (<div><label className="text-xs text-[#6b7280] block mb-1">快速入门</label><div className="flex flex-wrap gap-1">{(quickStart.length > 0 ? quickStart : learningGoals).map((item, i) => (<span key={i} className="px-2 py-1 bg-green-50 text-green-600 text-xs rounded-full">{item}</span>))}</div></div>)}
-                      {deepDive.length > 0 && (<div><label className="text-xs text-[#6b7280] block mb-1">深入学习</label><div className="flex flex-wrap gap-1">{deepDive.map((item, i) => (<span key={i} className="px-2 py-1 bg-purple-50 text-purple-600 text-xs rounded-full">{item}</span>))}</div></div>)}
-                      {recommendedOrder.length > 0 && (<div><label className="text-xs text-[#6b7280] block mb-1">推荐学习顺序</label><div className="space-y-1">{recommendedOrder.map((item, i) => (<div key={i} className="flex items-center gap-2 text-xs"><span className="w-5 h-5 bg-[#3b82f6] text-white rounded-full flex items-center justify-center text-[10px]">{i + 1}</span><span className="text-[#374151]">{item}</span></div>))}</div></div>)}
-                      {practiceScenarios.length > 0 && (<div><label className="text-xs text-[#6b7280] block mb-1">练习场景</label><div className="flex flex-wrap gap-1">{practiceScenarios.map((item, i) => (<span key={i} className="px-2 py-1 bg-orange-50 text-orange-600 text-xs rounded-full">{item}</span>))}</div></div>)}
+                      {(quickStart.length > 0 || learningGoals.length > 0) && (<div><label className="text-xs text-[#71717a] block mb-1">快速入门</label><div className="flex flex-wrap gap-1">{(quickStart.length > 0 ? quickStart : learningGoals).map((item, i) => (<span key={i} className="px-2 py-1 bg-green-50 text-green-600 text-xs rounded-full">{item}</span>))}</div></div>)}
+                      {deepDive.length > 0 && (<div><label className="text-xs text-[#71717a] block mb-1">深入学习</label><div className="flex flex-wrap gap-1">{deepDive.map((item, i) => (<span key={i} className="px-2 py-1 bg-purple-50 text-purple-600 text-xs rounded-full">{item}</span>))}</div></div>)}
+                      {recommendedOrder.length > 0 && (<div><label className="text-xs text-[#71717a] block mb-1">推荐学习顺序</label><div className="space-y-1">{recommendedOrder.map((item, i) => (<div key={i} className="flex items-center gap-2 text-xs"><span className="w-5 h-5 bg-[#ed1c24] text-white rounded-full flex items-center justify-center text-[10px]">{i + 1}</span><span className="text-[#3f3f46]">{item}</span></div>))}</div></div>)}
+                      {practiceScenarios.length > 0 && (<div><label className="text-xs text-[#71717a] block mb-1">练习场景</label><div className="flex flex-wrap gap-1">{practiceScenarios.map((item, i) => (<span key={i} className="px-2 py-1 bg-orange-50 text-orange-600 text-xs rounded-full">{item}</span>))}</div></div>)}
                     </div>
                   </SectionCard>
                 ); })()}
 
                 {glossary.length > 0 && (
                   <SectionCard title="术语表">
-                    <div className="space-y-2">{glossary.map((g, i) => { const entry = g as Record<string, unknown>; const term = String(entry.term || ''); const def = String(entry.definition || entry.meaning || ''); if (!term) return null; return (<div key={i} className="flex items-start gap-3 p-2 bg-[#fafafa] rounded-lg"><Tag className="w-4 h-4 text-[#3b82f6] flex-shrink-0 mt-0.5" /><div><span className="text-sm font-medium text-[#1a2332]">{term}</span>{def && <p className="text-xs text-[#6b7280]">{def}</p>}</div></div>); })}</div>
+                    <div className="space-y-2">{glossary.map((g, i) => { const entry = g as Record<string, unknown>; const term = String(entry.term || ''); const def = String(entry.definition || entry.meaning || ''); if (!term) return null; return (<div key={i} className="flex items-start gap-3 p-2 bg-[#fafafa] rounded-lg"><Tag className="w-4 h-4 text-[#ed1c24] flex-shrink-0 mt-0.5" /><div><span className="text-sm font-medium text-[#18181b]">{term}</span>{def && <p className="text-xs text-[#71717a]">{def}</p>}</div></div>); })}</div>
                   </SectionCard>
                 )}
               </>
@@ -547,20 +577,20 @@ export default function CustomerDetail() {
 
         {/* Talk Tracks */}
         <TabsContent value="talktracks" className="space-y-4">
-          <EditableList<TalkTrack> items={talkList} addLabel="添加话术" emptyText="暂无话术，点击添加" onAdd={handleAddTalk} onUpdate={handleUpdateTalk} onDelete={handleDeleteTalk} createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })} EditForm={TalkEditForm}
+          <EditableList<TalkTrack> items={talkList} addLabel="添加话术" emptyText="暂无话术，点击添加" onAdd={handleAddTalk} onUpdate={handleUpdateTalk} onDelete={handleDeleteTalk} createEmpty={() => ({ scene: '', script: '', type: 'value_guidance' })} EditForm={TalkEditForm} readOnly={!canWriteVisit}
             renderItem={(item) => (
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   {item.scene && <span className="px-2 py-0.5 bg-amber-50 text-amber-700 text-xs font-medium rounded">{item.scene}</span>}
-                  {item.type && (<span className={`px-2 py-0.5 text-[10px] rounded font-medium ${item.type === 'value_guidance' ? 'bg-blue-50 text-blue-600' : item.type === 'tech_explanation' ? 'bg-purple-50 text-purple-600' : item.type === 'risk_clarification' ? 'bg-orange-50 text-orange-600' : item.type === 'objection_handling' ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-600'}`}>{{ value_guidance: '价值引导', tech_explanation: '技术解释', risk_clarification: '风险澄清', objection_handling: '异议处理', next_step: '推进下一步' }[item.type] || item.type}</span>)}
+                  {item.type && (<span className={`px-2 py-0.5 text-[10px] rounded font-medium ${item.type === 'value_guidance' ? 'bg-red-50 text-red-600' : item.type === 'tech_explanation' ? 'bg-purple-50 text-purple-600' : item.type === 'risk_clarification' ? 'bg-orange-50 text-orange-600' : item.type === 'objection_handling' ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-600'}`}>{{ value_guidance: '价值引导', tech_explanation: '技术解释', risk_clarification: '风险澄清', objection_handling: '异议处理', next_step: '推进下一步' }[item.type] || item.type}</span>)}
                 </div>
-                <p className="text-sm text-[#374151] mt-1.5 leading-relaxed line-clamp-2">{item.script}</p>
+                <p className="text-sm text-[#3f3f46] mt-1.5 leading-relaxed line-clamp-2">{item.script}</p>
               </div>
             )}
             renderExpand={(item) => (
               <div className="space-y-2">
                 <div className="flex items-start gap-2"><CopyButton text={item.script} /></div>
-                {item.intent && <p className="text-xs text-[#6b7280]">意图: {item.intent}</p>}
+                {item.intent && <p className="text-xs text-[#71717a]">意图: {item.intent}</p>}
                 {item.risk && <p className="text-xs text-orange-600">&#9888; {item.risk}</p>}
               </div>
             )} />
@@ -568,27 +598,36 @@ export default function CustomerDetail() {
 
         {/* FAQ */}
         <TabsContent value="faq" className="space-y-4">
-          <EditableList<FaqItem> items={faqList} addLabel="添加FAQ" emptyText="暂无FAQ，点击添加" onAdd={handleAddFaq} onUpdate={handleUpdateFaq} onDelete={handleDeleteFaq} createEmpty={() => ({ question: '', answer: '', risk: 'low' })} EditForm={FaqEditForm}
-            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><p className="text-sm font-medium text-[#1a2332]">{item.question}</p>{item.risk && <RiskBadge level={item.risk} />}</div><p className="text-xs text-[#6b7280] line-clamp-2">{item.answer}</p></div>)}
-            renderExpand={(item) => (<div className="space-y-2"><div className="p-3 bg-[#fafafa] rounded-lg border border-[#f0f0ec] flex items-start gap-2"><p className="text-sm text-[#374151] leading-relaxed flex-1">{item.answer}</p><CopyButton text={item.answer} /></div>{item.needs_internal_confirmation && <p className="text-xs text-orange-600">&#9888; 需内部确认</p>}</div>)} />
+          <EditableList<FaqItem> items={faqList} addLabel="添加FAQ" emptyText="暂无FAQ，点击添加" onAdd={handleAddFaq} onUpdate={handleUpdateFaq} onDelete={handleDeleteFaq} createEmpty={() => ({ question: '', answer: '', risk: 'low' })} EditForm={FaqEditForm} readOnly={!canWriteVisit}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><p className="text-sm font-medium text-[#18181b]">{item.question}</p>{item.risk && <RiskBadge level={item.risk} />}</div><p className="text-xs text-[#71717a] line-clamp-2">{item.answer}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-2"><div className="p-3 bg-[#fafafa] rounded-lg border border-[#f4f4f5] flex items-start gap-2"><p className="text-sm text-[#3f3f46] leading-relaxed flex-1">{item.answer}</p><CopyButton text={item.answer} /></div>{item.needs_internal_confirmation && <p className="text-xs text-orange-600">&#9888; 需内部确认</p>}</div>)} />
         </TabsContent>
 
         {/* Risks */}
         <TabsContent value="risks" className="space-y-4">
-          <EditableList<RiskItem> items={riskList} addLabel="添加风险" emptyText="暂无风险项，点击添加" onAdd={handleAddRisk} onUpdate={handleUpdateRisk} onDelete={handleDeleteRisk} createEmpty={() => ({ risk: '', level: 'medium', category: 'general' })} EditForm={RiskEditForm}
-            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><RiskBadge level={item.level || 'medium'} />{item.category && <span className="px-2 py-0.5 bg-gray-100 text-gray-500 text-[10px] rounded">{RISK_CATEGORY_LABELS[item.category] ?? item.category}</span>}</div><p className="text-sm font-medium text-[#1a2332]">{item.risk}</p></div>)}
-            renderExpand={(item) => (<div className="space-y-2">{item.mitigation && <p className="text-xs text-[#6b7280]"><span className="font-medium">缓解措施:</span> {item.mitigation}</p>}</div>)} />
+          <EditableList<RiskItem> items={riskList} addLabel="添加风险" emptyText="暂无风险项，点击添加" onAdd={handleAddRisk} onUpdate={handleUpdateRisk} onDelete={handleDeleteRisk} createEmpty={() => ({ risk: '', level: 'medium', category: 'general' })} EditForm={RiskEditForm} readOnly={!canWriteVisit}
+            renderItem={(item) => (<div className="space-y-1"><div className="flex items-center gap-2"><RiskBadge level={item.level || 'medium'} />{item.category && <span className="px-2 py-0.5 bg-zinc-100 text-zinc-500 text-[10px] rounded">{RISK_CATEGORY_LABELS[item.category] ?? item.category}</span>}</div><p className="text-sm font-medium text-[#18181b]">{item.risk}</p></div>)}
+            renderExpand={(item) => (<div className="space-y-2">{item.mitigation && <p className="text-xs text-[#71717a]"><span className="font-medium">缓解措施:</span> {item.mitigation}</p>}</div>)} />
         </TabsContent>
 
         {/* Profile */}
         <TabsContent value="profile" className="space-y-4">
           <SectionCard title="画像与团队"
-            action={!editingProfile ? (
-              <button onClick={() => setEditingProfile(true)} className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
+            action={!editingProfile && canWriteVisit ? (
+              <button onClick={() => setEditingProfile(true)} className="text-xs text-[#ed1c24] hover:underline flex items-center gap-1"><Pencil className="w-3 h-3" /> 编辑</button>
             ) : undefined}>
             {editingProfile ? (
               <ProfileEditForm profile={customerProfile as unknown as ComponentProps<typeof ProfileEditForm>['profile']} stakeholders={asArr<Record<string, unknown>>(data.stakeholders) as unknown as ComponentProps<typeof ProfileEditForm>['stakeholders']}
-                onSave={async (savedProfile, savedStk) => { setEditingProfile(false); const newData = { ...data, customer_profile: savedProfile, stakeholders: savedStk }; await customerUpdate.update({ slug, data: newData }); }}
+                onSave={async (savedProfile, savedStk) => {
+                  const newData = { ...data, customer_profile: savedProfile, stakeholders: savedStk };
+                  try {
+                    await customerUpdate.update({ slug, data: newData });
+                    setEditingProfile(false);
+                    notify.success('画像与团队已保存');
+                  } catch (err) {
+                    notify.error('画像与团队保存失败', err instanceof Error ? err.message : '请稍后重试');
+                  }
+                }}
                 onCancel={() => setEditingProfile(false)} />
             ) : (
               <>
@@ -605,13 +644,13 @@ export default function CustomerDetail() {
                       const pregions = cp.regions as string | undefined;
                       return (
                         <>
-                          {coreBusiness.length > 0 && (<div><span className="text-xs text-[#6b7280]">核心业务</span><div className="flex flex-wrap gap-1 mt-1">{coreBusiness.map(b => (<span key={b} className="px-2 py-0.5 bg-gray-100 text-gray-600 text-xs rounded">{b}</span>))}</div></div>)}
-                          {knownProjects.length > 0 && (<div className="mt-2"><span className="text-xs text-[#6b7280]">已知项目</span><ul className="mt-1 space-y-1">{knownProjects.map(p => (<li key={p} className="text-xs text-[#374151] flex items-center gap-1"><Target className="w-3 h-3 text-[#3b82f6]" /> {p}</li>))}</ul></div>)}
-                          {keyConstraints.length > 0 && (<div className="mt-2"><span className="text-xs text-[#6b7280]">关键约束</span><div className="flex flex-wrap gap-1 mt-1">{keyConstraints.map(c => (<span key={c} className="px-2 py-0.5 bg-orange-50 text-orange-600 text-xs rounded">{c}</span>))}</div></div>)}
-                          {psize && <p className="text-xs text-[#6b7280]">规模: <span className="text-[#374151]">{psize}</span></p>}
-                          {plocation && <p className="text-xs text-[#6b7280]">地域: <span className="text-[#374151]">{plocation}</span></p>}
-                          {pregions && <p className="text-xs text-[#6b7280]">覆盖区域: <span className="text-[#374151]">{pregions}</span></p>}
-                          {currentTools.length > 0 && (<div className="mt-2"><span className="text-xs text-[#6b7280]">现有工具</span><div className="flex flex-wrap gap-1 mt-1">{currentTools.map(t => (<span key={t} className="px-2 py-0.5 bg-blue-50 text-blue-600 text-xs rounded">{t}</span>))}</div></div>)}
+                          {coreBusiness.length > 0 && (<div><span className="text-xs text-[#71717a]">核心业务</span><div className="flex flex-wrap gap-1 mt-1">{coreBusiness.map(b => (<span key={b} className="px-2 py-0.5 bg-zinc-100 text-zinc-600 text-xs rounded">{b}</span>))}</div></div>)}
+                          {knownProjects.length > 0 && (<div className="mt-2"><span className="text-xs text-[#71717a]">已知项目</span><ul className="mt-1 space-y-1">{knownProjects.map(p => (<li key={p} className="text-xs text-[#3f3f46] flex items-center gap-1"><Target className="w-3 h-3 text-[#ed1c24]" /> {p}</li>))}</ul></div>)}
+                          {keyConstraints.length > 0 && (<div className="mt-2"><span className="text-xs text-[#71717a]">关键约束</span><div className="flex flex-wrap gap-1 mt-1">{keyConstraints.map(c => (<span key={c} className="px-2 py-0.5 bg-orange-50 text-orange-600 text-xs rounded">{c}</span>))}</div></div>)}
+                          {psize && <p className="text-xs text-[#71717a]">规模: <span className="text-[#3f3f46]">{psize}</span></p>}
+                          {plocation && <p className="text-xs text-[#71717a]">地域: <span className="text-[#3f3f46]">{plocation}</span></p>}
+                          {pregions && <p className="text-xs text-[#71717a]">覆盖区域: <span className="text-[#3f3f46]">{pregions}</span></p>}
+                          {currentTools.length > 0 && (<div className="mt-2"><span className="text-xs text-[#71717a]">现有工具</span><div className="flex flex-wrap gap-1 mt-1">{currentTools.map(t => (<span key={t} className="px-2 py-0.5 bg-red-50 text-red-600 text-xs rounded">{t}</span>))}</div></div>)}
                         </>
                       );
                     })()}
@@ -620,23 +659,9 @@ export default function CustomerDetail() {
 
                 <SectionCard title="关键人地图">
                   <div className="space-y-3">
-                    {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => {
-                      const stk = s;
-                      const concerns = asArr<string>(stk.concerns);
-                      return (
-                        <div key={i} className="p-3 rounded-lg bg-[#fafafa] border border-[#f0f0ec]">
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-sm font-medium text-[#1a2332]">{String(stk.role || '')}</span>
-                            <div className="flex gap-1">
-                              <span className={`px-1.5 py-0.5 text-[10px] rounded ${stk.influence === 'high' ? 'bg-red-100 text-red-600' : stk.influence === 'medium' ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>影响力:{String(stk.influence || '')}</span>
-                              <span className={`px-1.5 py-0.5 text-[10px] rounded ${String(stk.attitude || '').includes('积极') ? 'bg-green-100 text-green-600' : String(stk.attitude || '').includes('谨慎') ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>{String(stk.attitude || '')}</span>
-                            </div>
-                          </div>
-                          {concerns.length > 0 && (<div className="flex flex-wrap gap-1 mt-1">{concerns.map(c => (<span key={c} className="text-[10px] text-[#6b7280] bg-white px-1.5 py-0.5 rounded border border-[#e5e5e0]">{c}</span>))}</div>)}
-                          {Boolean(stk.evidence_quote) && <p className="text-xs text-[#94a3b8] mt-1 italic">&ldquo;{String(stk.evidence_quote)}&rdquo;</p>}
-                        </div>
-                      );
-                    })}
+                    {asArr<Record<string, unknown>>(data.stakeholders).map((s, i) => (
+                      <StakeholderCard key={i} stakeholder={s} />
+                    ))}
                   </div>
                 </SectionCard>
               </>
@@ -649,7 +674,7 @@ export default function CustomerDetail() {
           {customer?.customerGroupId != null ? (
             <CustomerQuotes customerGroupId={customer.customerGroupId} customerName={name} />
           ) : (
-            <Card><CardContent className="p-8 text-center text-sm text-[#6b7280]">
+            <Card><CardContent className="p-8 text-center text-sm text-[#71717a]">
               该客户尚未建立客户主档（客户组），无法按客户维度汇总报价。可在报价系统中用同名客户保存一次报价以自动关联。
             </CardContent></Card>
           )}
@@ -657,12 +682,12 @@ export default function CustomerDetail() {
 
         {/* Weekly Progress */}
         <TabsContent value="progress" className="space-y-4">
-          <CustomerWeeklyProgress customerId={numericId || 0} />
+          <CustomerWeeklyProgress customerId={numericId || 0} canWrite={canWriteVisit} />
         </TabsContent>
 
         {/* Milestones */}
         <TabsContent value="milestones" className="space-y-4">
-          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} />
+          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
         </TabsContent>
       </Tabs>
     </div>
@@ -671,7 +696,7 @@ export default function CustomerDetail() {
 
 // ── Stage Badge Component ───────────────────────────
 
-function BusinessStateBadge({ groupId }: { groupId: number }) {
+function BusinessStateBadge({ groupId, canWrite }: { groupId: number; canWrite: boolean }) {
   const utils = trpc.useUtils();
   const stateQuery = trpc.customerGroup.getBusinessState.useQuery({ groupId });
   const mutation = trpc.customerGroup.setBusinessState.useMutation({
@@ -683,6 +708,13 @@ function BusinessStateBadge({ groupId }: { groupId: number }) {
     },
   });
   const value = stateQuery.data?.primaryBusinessState ?? 'opportunity';
+  if (!canWrite) {
+    return (
+      <span className="rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-xs text-white/80">
+        {value === 'project' ? '项目' : '商机'}
+      </span>
+    );
+  }
   return (
     <select
       value={value}
@@ -694,13 +726,13 @@ function BusinessStateBadge({ groupId }: { groupId: number }) {
       className="rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-xs text-white focus:outline-none"
       title="当前主要业务状态标签；切换后阶段会重置到该类型的第一阶段"
     >
-      <option value="opportunity" className="text-[#1a2332]">商机</option>
-      <option value="project" className="text-[#1a2332]">项目</option>
+      <option value="opportunity" className="text-[#18181b]">商机</option>
+      <option value="project" className="text-[#18181b]">项目</option>
     </select>
   );
 }
 
-function StageBadge({ customerId, groupId, stageId }: { customerId: number; groupId?: number | null; stageId?: number | null }) {
+function StageBadge({ customerId, groupId, stageId, canWrite }: { customerId: number; groupId?: number | null; stageId?: number | null; canWrite: boolean }) {
   const { list } = useStages();
   const utils = trpc.useUtils();
   const stateQuery = trpc.customerGroup.getBusinessState.useQuery(
@@ -745,11 +777,11 @@ function StageBadge({ customerId, groupId, stageId }: { customerId: number; grou
             else updateStage.mutate({ customerId, stageId: newStageId });
             setEditing(false);
           }}
-          className="px-2 py-1 bg-white/10 text-white text-xs rounded border border-white/20 focus:outline-none focus:ring-2 focus:ring-[#3b82f6]"
+          className="px-2 py-1 bg-white/10 text-white text-xs rounded border border-white/20 focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
         >
-          <option value="" className="text-[#1a2332]">未设置</option>
+          <option value="" className="text-[#18181b]">未设置</option>
           {stages.map(s => (
-            <option key={s.id} value={s.id} className="text-[#1a2332]">{s.name}</option>
+            <option key={s.id} value={s.id} className="text-[#18181b]">{s.name}</option>
           ))}
         </select>
         <button onClick={() => setEditing(false)} className="text-white/60 hover:text-white text-xs">
@@ -759,15 +791,23 @@ function StageBadge({ customerId, groupId, stageId }: { customerId: number; grou
     );
   }
 
+  const style = {
+    backgroundColor: currentStage ? currentStage.color + '40' : '#a1a1aa40',
+    color: currentStage ? currentStage.color : '#a1a1aa',
+    border: `1px solid ${currentStage ? currentStage.color + '60' : '#a1a1aa60'}`,
+  };
+  if (!canWrite) {
+    return (
+      <span className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-full" style={style}>
+        {currentStage ? currentStage.name : '未设置'}
+      </span>
+    );
+  }
   return (
     <button
       onClick={() => setEditing(true)}
       className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-full transition-colors"
-      style={{
-        backgroundColor: currentStage ? currentStage.color + '40' : '#94a3b840',
-        color: currentStage ? currentStage.color : '#94a3b8',
-        border: `1px solid ${currentStage ? currentStage.color + '60' : '#94a3b860'}`,
-      }}
+      style={style}
       title="点击编辑阶段"
     >
       {currentStage ? currentStage.name : '未设置'}
@@ -778,7 +818,7 @@ function StageBadge({ customerId, groupId, stageId }: { customerId: number; grou
 
 // ── Customer Weekly Progress Component ──────────────
 
-function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
+function CustomerWeeklyProgress({ customerId, canWrite }: { customerId: number; canWrite: boolean }) {
   const [weekStart, setWeekStart] = useState(() => {
     const d = new Date();
     const day = d.getDay();
@@ -843,7 +883,7 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
   return (
     <div className="space-y-4">
       {/* Week selector */}
-      <div className="flex items-center justify-between bg-white p-4 rounded-xl border border-[#e5e5e0]">
+      <div className="flex items-center justify-between bg-white p-4 rounded-xl border border-[#e4e4e7]">
         <div className="flex items-center gap-2">
           <button
             onClick={() => {
@@ -852,11 +892,11 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
               date.setDate(date.getDate() - 7);
               setWeekStart(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
             }}
-            className="p-1 text-[#6b7280] hover:text-[#1a2332] hover:bg-[#f5f5f0] rounded"
+            className="p-1 text-[#71717a] hover:text-[#18181b] hover:bg-[#fafafa] rounded"
           >
             ←
           </button>
-          <span className="text-sm font-medium text-[#1a2332]">{weekLabel}</span>
+          <span className="text-sm font-medium text-[#18181b]">{weekLabel}</span>
           <button
             onClick={() => {
               const [y, m, d] = weekStart.split('-').map(Number);
@@ -864,31 +904,33 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
               date.setDate(date.getDate() + 7);
               setWeekStart(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
             }}
-            className="p-1 text-[#6b7280] hover:text-[#1a2332] hover:bg-[#f5f5f0] rounded"
+            className="p-1 text-[#71717a] hover:text-[#18181b] hover:bg-[#fafafa] rounded"
           >
             →
           </button>
         </div>
         {!isEditing ? (
-          <button
-            onClick={handleEdit}
-            className="flex items-center gap-1 px-3 py-1.5 text-xs text-[#3b82f6] hover:bg-[#3b82f6]/10 rounded-lg transition-colors"
-          >
-            <Pencil className="w-3 h-3" />
-            {progress ? '编辑' : '填写'}
-          </button>
+          canWrite ? (
+            <button
+              onClick={handleEdit}
+              className="flex items-center gap-1 px-3 py-1.5 text-xs text-[#ed1c24] hover:bg-[#ed1c24]/10 rounded-lg transition-colors"
+            >
+              <Pencil className="w-3 h-3" />
+              {progress ? '编辑' : '填写'}
+            </button>
+          ) : null
         ) : (
           <div className="flex items-center gap-2">
             <button
               onClick={() => setIsEditing(false)}
-              className="px-3 py-1.5 text-xs text-[#6b7280] hover:bg-[#f5f5f0] rounded-lg"
+              className="px-3 py-1.5 text-xs text-[#71717a] hover:bg-[#fafafa] rounded-lg"
             >
               取消
             </button>
             <button
               onClick={handleSave}
               disabled={upsert.isPending}
-              className="px-3 py-1.5 bg-[#3b82f6] text-white text-xs rounded-lg hover:bg-[#2563eb] disabled:opacity-50"
+              className="px-3 py-1.5 bg-[#ed1c24] text-white text-xs rounded-lg hover:bg-[#d00018] disabled:opacity-50"
             >
               {upsert.isPending ? '保存中...' : '保存'}
             </button>
@@ -897,55 +939,55 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
       </div>
 
       {isEditing ? (
-        <div className="space-y-4 bg-white p-5 rounded-xl border border-[#e5e5e0]">
+        <div className="space-y-4 bg-white p-5 rounded-xl border border-[#e4e4e7]">
           <div>
-            <label className="block text-sm font-medium text-[#374151] mb-2">客户动态</label>
+            <label className="block text-sm font-medium text-[#3f3f46] mb-2">客户动态</label>
             <textarea
               value={editDynamic}
               onChange={e => setEditDynamic(e.target.value)}
               placeholder="客户侧发生了什么变化..."
               rows={4}
-              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+              className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20 resize-none"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-[#374151] mb-2">我方行动</label>
+            <label className="block text-sm font-medium text-[#3f3f46] mb-2">我方行动</label>
             <textarea
               value={editAction}
               onChange={e => setEditAction(e.target.value)}
               placeholder="我们本周做了什么..."
               rows={4}
-              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+              className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20 resize-none"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-[#374151] mb-2">下周计划</label>
+            <label className="block text-sm font-medium text-[#3f3f46] mb-2">下周计划</label>
             <textarea
               value={editPlan}
               onChange={e => setEditPlan(e.target.value)}
               placeholder="下周准备做什么..."
               rows={3}
-              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+              className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20 resize-none"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-[#374151] mb-2">卡点</label>
+            <label className="block text-sm font-medium text-[#3f3f46] mb-2">卡点</label>
             <textarea
               value={editBlockers}
               onChange={e => setEditBlockers(e.target.value)}
               placeholder="本周遇到的阻碍/卡点..."
               rows={3}
-              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+              className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20 resize-none"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-[#374151] mb-2">解决方案</label>
+            <label className="block text-sm font-medium text-[#3f3f46] mb-2">解决方案</label>
             <textarea
               value={editResolution}
               onChange={e => setEditResolution(e.target.value)}
               placeholder="针对卡点的解决措施/进展..."
               rows={3}
-              className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20 resize-none"
+              className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20 resize-none"
             />
           </div>
         </div>
@@ -953,39 +995,41 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
         <div className="space-y-4">
           {progress.customerDynamic && (
             <SectionCard title="客户动态">
-              <p className="text-sm text-[#374151] leading-relaxed">{progress.customerDynamic}</p>
+              <p className="text-sm text-[#3f3f46] leading-relaxed">{progress.customerDynamic}</p>
             </SectionCard>
           )}
           {progress.ourAction && (
             <SectionCard title="我方行动">
-              <p className="text-sm text-[#374151] leading-relaxed">{progress.ourAction}</p>
+              <p className="text-sm text-[#3f3f46] leading-relaxed">{progress.ourAction}</p>
             </SectionCard>
           )}
           {progress.nextPlan && (
             <SectionCard title="下周计划">
-              <p className="text-sm text-[#374151] leading-relaxed">{progress.nextPlan}</p>
+              <p className="text-sm text-[#3f3f46] leading-relaxed">{progress.nextPlan}</p>
             </SectionCard>
           )}
           {progress.blockers && (
             <SectionCard title="卡点">
-              <p className="text-sm text-[#374151] leading-relaxed">{progress.blockers}</p>
+              <p className="text-sm text-[#3f3f46] leading-relaxed">{progress.blockers}</p>
             </SectionCard>
           )}
           {progress.resolution && (
             <SectionCard title="解决方案">
-              <p className="text-sm text-[#374151] leading-relaxed">{progress.resolution}</p>
+              <p className="text-sm text-[#3f3f46] leading-relaxed">{progress.resolution}</p>
             </SectionCard>
           )}
         </div>
       ) : (
-        <div className="bg-white rounded-xl p-8 border border-[#e5e5e0] text-center">
-          <p className="text-sm text-[#9ca3af]">本周暂无进展记录</p>
-          <button
-            onClick={handleEdit}
-            className="mt-3 px-4 py-2 bg-[#3b82f6] text-white text-sm rounded-lg hover:bg-[#2563eb] transition-colors"
-          >
-            填写本周进展
-          </button>
+        <div className="bg-white rounded-xl p-8 border border-[#e4e4e7] text-center">
+          <p className="text-sm text-[#a1a1aa]">本周暂无进展记录</p>
+          {canWrite && (
+            <button
+              onClick={handleEdit}
+              className="mt-3 px-4 py-2 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors"
+            >
+              填写本周进展
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -994,7 +1038,7 @@ function CustomerWeeklyProgress({ customerId }: { customerId: number }) {
 
 // ── Customer Milestones Component ───────────────────
 
-function CustomerMilestones({ customerId, customerGroupId }: { customerId: number; customerGroupId?: number | null }) {
+export function CustomerMilestones({ customerId, customerGroupId, canWrite }: { customerId: number; customerGroupId?: number | null; canWrite: boolean }) {
   const { listByCustomer, create, toggleStatus, deleteMilestone, importTemplate } = useMilestones(customerId, customerGroupId);
   const [isAdding, setIsAdding] = useState(false);
   const [editTitle, setEditTitle] = useState('');
@@ -1028,7 +1072,7 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
 
   const typeIcon = (type: string) => {
     switch (type) {
-      case 'visit': return <Calendar className="w-4 h-4 text-[#3b82f6]" />;
+      case 'visit': return <Calendar className="w-4 h-4 text-[#ed1c24]" />;
       case 'deadline': return <Flag className="w-4 h-4 text-[#f97316]" />;
       default: return <Milestone className="w-4 h-4 text-[#22c55e]" />;
     }
@@ -1045,7 +1089,7 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
   return (
     <div className="space-y-4">
       {/* Add button */}
-      <div className="flex justify-end gap-2">
+      {canWrite && <div className="flex justify-end gap-2">
         <button
           onClick={() => {
             const today = new Date();
@@ -1053,7 +1097,7 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
             importTemplate.mutate({ customerId, customerGroupId: customerGroupId ?? undefined, template: 'poc_standard', startDate });
           }}
           disabled={importTemplate.isPending}
-          className="flex items-center gap-2 px-4 py-2 bg-white border border-[#e5e5e0] text-[#374151] text-sm rounded-lg hover:bg-[#f8fafc] disabled:opacity-50"
+          className="flex items-center gap-2 px-4 py-2 bg-white border border-[#e4e4e7] text-[#3f3f46] text-sm rounded-lg hover:bg-[#f8fafc] disabled:opacity-50"
         >
           <Flag className="w-4 h-4" />
           导入 POC 标准流程
@@ -1064,43 +1108,43 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
             const d = new Date();
             setEditDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
           }}
-          className="flex items-center gap-2 px-4 py-2 bg-[#3b82f6] text-white text-sm rounded-lg hover:bg-[#2563eb] transition-colors"
+          className="flex items-center gap-2 px-4 py-2 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors"
         >
           <Plus className="w-4 h-4" />
           新增节点
         </button>
-      </div>
+      </div>}
 
       {/* Add form */}
       {isAdding && (
-        <div className="bg-white p-5 rounded-xl border border-[#e5e5e0] space-y-3">
+        <div className="bg-white p-5 rounded-xl border border-[#e4e4e7] space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-[#6b7280] mb-1">标题</label>
+              <label className="block text-xs text-[#71717a] mb-1">标题</label>
               <input
                 value={editTitle}
                 onChange={e => setEditTitle(e.target.value)}
                 placeholder="如：POC启动"
-                className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20"
               />
             </div>
             <div>
-              <label className="block text-xs text-[#6b7280] mb-1">日期</label>
+              <label className="block text-xs text-[#71717a] mb-1">日期</label>
               <input
                 type="date"
                 value={editDate}
                 onChange={e => setEditDate(e.target.value)}
-                className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20"
               />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-[#6b7280] mb-1">类型</label>
+              <label className="block text-xs text-[#71717a] mb-1">类型</label>
               <select
                 value={editType}
                 onChange={e => setEditType(e.target.value as 'milestone' | 'visit' | 'deadline')}
-                className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20"
               >
                 <option value="milestone">里程碑</option>
                 <option value="visit">拜访</option>
@@ -1108,26 +1152,26 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
               </select>
             </div>
             <div>
-              <label className="block text-xs text-[#6b7280] mb-1">备注</label>
+              <label className="block text-xs text-[#71717a] mb-1">备注</label>
               <input
                 value={editNote}
                 onChange={e => setEditNote(e.target.value)}
                 placeholder="可选"
-                className="w-full px-3 py-2 border border-[#e5e5e0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                className="w-full px-3 py-2 border border-[#e4e4e7] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#ed1c24]/20"
               />
             </div>
           </div>
           <div className="flex justify-end gap-2">
             <button
               onClick={() => setIsAdding(false)}
-              className="px-3 py-1.5 text-xs text-[#6b7280] hover:bg-[#f5f5f0] rounded-lg"
+              className="px-3 py-1.5 text-xs text-[#71717a] hover:bg-[#fafafa] rounded-lg"
             >
               取消
             </button>
             <button
               onClick={handleAdd}
               disabled={!editTitle.trim() || !editDate || create.isPending}
-              className="px-3 py-1.5 bg-[#3b82f6] text-white text-xs rounded-lg hover:bg-[#2563eb] disabled:opacity-50"
+              className="px-3 py-1.5 bg-[#ed1c24] text-white text-xs rounded-lg hover:bg-[#d00018] disabled:opacity-50"
             >
               {create.isPending ? '添加中...' : '添加'}
             </button>
@@ -1138,36 +1182,43 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
       {/* Upcoming milestones */}
       {upcoming.length > 0 && (
         <div>
-          <h3 className="text-sm font-semibold text-[#1a2332] mb-3">待完成 ({upcoming.length})</h3>
+          <h3 className="text-sm font-semibold text-[#18181b] mb-3">待完成 ({upcoming.length})</h3>
           <div className="space-y-2">
             {upcoming.map(m => (
-              <div key={m.id} className={`bg-white p-4 rounded-xl border flex items-center gap-4 ${m.status === 'overdue' ? 'border-red-300 bg-red-50/40' : 'border-[#e5e5e0]'}`}>
-                <button
-                  onClick={() => toggleStatus.mutate({ id: m.id! })}
-                  className="flex-shrink-0 text-[#d1d5db] hover:text-[#22c55e] transition-colors"
-                  title="标记为完成"
-                >
-                  <Circle className="w-5 h-5" />
-                </button>
+              <div key={m.id} className={`bg-white p-4 rounded-xl border flex items-center gap-4 ${m.status === 'overdue' ? 'border-red-300 bg-red-50/40' : 'border-[#e4e4e7]'}`}>
+                {m.canWrite ? (
+                  <button
+                    onClick={() => toggleStatus.mutate({ id: m.id! })}
+                    className="flex-shrink-0 text-[#d4d4d8] hover:text-[#22c55e] transition-colors"
+                    title="标记为完成"
+                  >
+                    <Circle className="w-5 h-5" />
+                  </button>
+                ) : (
+                  <Circle className="w-5 h-5 flex-shrink-0 text-[#d4d4d8]" />
+                )}
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     {typeIcon(m.type)}
-                    <span className="text-sm font-medium text-[#1a2332]">{m.title}</span>
-                    <span className="px-1.5 py-0.5 bg-[#f5f5f0] text-[#6b7280] text-[10px] rounded">{typeLabel(m.type)}</span>
+                    <span className="text-sm font-medium text-[#18181b]">{m.title}</span>
+                    <span className="px-1.5 py-0.5 bg-[#fafafa] text-[#71717a] text-[10px] rounded">{typeLabel(m.type)}</span>
                     {m.status === 'overdue' && <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[10px] rounded">已逾期</span>}
-                    {m.status === 'in_progress' && <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] rounded">进行中</span>}
+                    {m.status === 'in_progress' && <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[10px] rounded">进行中</span>}
                   </div>
                   <div className="flex items-center gap-3 mt-1">
-                    <span className="text-xs text-[#6b7280]">{m.date}</span>
-                    {m.note && <span className="text-xs text-[#9ca3af]">{m.note}</span>}
+                    <span className="text-xs text-[#71717a]">{m.date}</span>
+                    {m.note && <span className="text-xs text-[#a1a1aa]">{m.note}</span>}
                   </div>
                 </div>
-                <button
-                  onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
-                  className="text-[#d1d5db] hover:text-red-500 transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                {m.canWrite && (
+                  <button
+                    onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
+                    className="text-[#d4d4d8] hover:text-red-500 transition-colors"
+                    title="删除节点"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -1177,31 +1228,38 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
       {/* Completed milestones */}
       {done.length > 0 && (
         <div>
-          <h3 className="text-sm font-semibold text-[#9ca3af] mb-3">已完成 ({done.length})</h3>
+          <h3 className="text-sm font-semibold text-[#a1a1aa] mb-3">已完成 ({done.length})</h3>
           <div className="space-y-2">
             {done.map(m => (
-              <div key={m.id} className="bg-white p-4 rounded-xl border border-[#f0f0ec] flex items-center gap-4 opacity-60">
-                <button
-                  onClick={() => toggleStatus.mutate({ id: m.id! })}
-                  className="flex-shrink-0 text-[#22c55e]"
-                  title="标记为未完成"
-                >
-                  <CheckCircle2 className="w-5 h-5" />
-                </button>
+              <div key={m.id} className="bg-white p-4 rounded-xl border border-[#f4f4f5] flex items-center gap-4 opacity-60">
+                {m.canWrite ? (
+                  <button
+                    onClick={() => toggleStatus.mutate({ id: m.id! })}
+                    className="flex-shrink-0 text-[#22c55e]"
+                    title="标记为未完成"
+                  >
+                    <CheckCircle2 className="w-5 h-5" />
+                  </button>
+                ) : (
+                  <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-[#22c55e]" />
+                )}
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     {typeIcon(m.type)}
-                    <span className="text-sm font-medium text-[#1a2332] line-through">{m.title}</span>
-                    <span className="px-1.5 py-0.5 bg-[#f5f5f0] text-[#9ca3af] text-[10px] rounded">{typeLabel(m.type)}</span>
+                    <span className="text-sm font-medium text-[#18181b] line-through">{m.title}</span>
+                    <span className="px-1.5 py-0.5 bg-[#fafafa] text-[#a1a1aa] text-[10px] rounded">{typeLabel(m.type)}</span>
                   </div>
-                  <span className="text-xs text-[#9ca3af]">{m.date}</span>
+                  <span className="text-xs text-[#a1a1aa]">{m.date}</span>
                 </div>
-                <button
-                  onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
-                  className="text-[#d1d5db] hover:text-red-500 transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                {m.canWrite && (
+                  <button
+                    onClick={() => m.id && deleteMilestone.mutate({ id: m.id })}
+                    className="text-[#d4d4d8] hover:text-red-500 transition-colors"
+                    title="删除节点"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -1209,9 +1267,9 @@ function CustomerMilestones({ customerId, customerGroupId }: { customerId: numbe
       )}
 
       {milestones.length === 0 && (
-        <div className="bg-white rounded-xl p-8 border border-[#e5e5e0] text-center">
-          <p className="text-sm text-[#9ca3af]">暂无关键节点</p>
-          <p className="text-xs text-[#d1d5db] mt-1">点击上方按钮添加第一个节点</p>
+        <div className="bg-white rounded-xl p-8 border border-[#e4e4e7] text-center">
+          <p className="text-sm text-[#a1a1aa]">暂无关键节点</p>
+          {canWrite && <p className="text-xs text-[#d4d4d8] mt-1">点击上方按钮添加第一个节点</p>}
         </div>
       )}
     </div>
@@ -1229,16 +1287,16 @@ function CustomerQuotes({ customerGroupId, customerName }: { customerGroupId: nu
   const items = query.data?.items ?? [];
   const totalCents = items.reduce((sum, row) => sum + (row.totalCents ?? 0), 0);
   const statusLabels: Record<string, string> = {
-    draft: '草稿', pending_approval: '待审批', sent: '已发出', accepted: '已成交', rejected: '落选', archived: '已归档',
+    draft: '草稿', pending_approval: '待审批', approved: '已批准待发送', sent: '已发出', accepted: '已成交', rejected: '落选', archived: '已归档',
   };
   const statusClass: Record<string, string> = {
     draft: 'bg-zinc-100 text-zinc-600', pending_approval: 'bg-amber-50 text-amber-700',
-    sent: 'bg-blue-50 text-blue-700', accepted: 'bg-emerald-50 text-emerald-700',
+    sent: 'bg-red-50 text-red-700', accepted: 'bg-emerald-50 text-emerald-700',
     rejected: 'bg-red-50 text-red-600', archived: 'bg-zinc-100 text-zinc-400',
   };
 
   if (query.isLoading) {
-    return <div className="flex items-center justify-center py-10"><Loader2 className="w-5 h-5 text-[#6b7280] animate-spin" /><span className="ml-2 text-sm text-[#6b7280]">正在加载该客户的报价…</span></div>;
+    return <div className="flex items-center justify-center py-10"><Loader2 className="w-5 h-5 text-[#71717a] animate-spin" /><span className="ml-2 text-sm text-[#71717a]">正在加载该客户的报价…</span></div>;
   }
   if (query.error) {
     return <Card><CardContent className="p-6 text-sm text-red-600">报价加载失败：{query.error.message}</CardContent></Card>;
@@ -1248,13 +1306,13 @@ function CustomerQuotes({ customerGroupId, customerName }: { customerGroupId: nu
       <CardContent className="p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
           <div>
-            <h3 className="font-semibold text-[#1a2332]">{customerName} · 报价记录</h3>
-            <p className="text-xs text-[#6b7280] mt-1">共 {items.length} 份报价 · 合计 {totalCents > 0 ? `¥${(totalCents / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}` : '¥0'}（含各状态）</p>
+            <h3 className="font-semibold text-[#18181b]">{customerName} · 报价记录</h3>
+            <p className="text-xs text-[#71717a] mt-1">共 {items.length} 份报价 · 合计 {totalCents > 0 ? `¥${(totalCents / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}` : '¥0'}（含各状态）</p>
           </div>
-          <button onClick={() => navigate(`/quotes/builder?customerGroupId=${customerGroupId}&customerName=${encodeURIComponent(customerName)}`)} className="text-xs text-[#3b82f6] hover:underline">去新建报价 →</button>
+          <button onClick={() => navigate(`/quotes/builder?customerGroupId=${customerGroupId}&customerName=${encodeURIComponent(customerName)}`)} className="text-xs text-[#ed1c24] hover:underline">去新建报价 →</button>
         </div>
         {items.length === 0 ? (
-          <div className="text-center py-8 text-sm text-[#9ca3af]">
+          <div className="text-center py-8 text-sm text-[#a1a1aa]">
             该客户还没有报价。报价系统中保存时选择「{customerName}」即可在这里看到全部报价与状态。
           </div>
         ) : (
@@ -1263,17 +1321,17 @@ function CustomerQuotes({ customerGroupId, customerName }: { customerGroupId: nu
               <button
                 key={row.id}
                 onClick={() => navigate(`/quotes/${row.id}`)}
-                className="w-full text-left p-3 bg-white rounded-lg border border-[#f0f0ec] hover:border-[#3b82f6] hover:shadow-sm transition-all"
+                className="w-full text-left p-3 bg-white rounded-lg border border-[#f4f4f5] hover:border-[#ed1c24] hover:shadow-sm transition-all"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#1a2332] truncate">{row.title}</p>
-                    <p className="text-xs text-[#6b7280] mt-0.5">
+                    <p className="text-sm font-medium text-[#18181b] truncate">{row.title}</p>
+                    <p className="text-xs text-[#71717a] mt-0.5">
                       <span className="font-mono">{row.quoteNo}</span> · v{row.currentRevisionNo} · 负责人 {row.ownerName || row.ownerUsername || '-'} · 更新于 {row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('zh-CN') : '-'}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0">
-                    <span className="text-sm font-semibold tabular-nums text-[#1a2332]">¥{((row.totalCents ?? 0) / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
+                    <span className="text-sm font-semibold tabular-nums text-[#18181b]">¥{((row.totalCents ?? 0) / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
                     <span className={`px-2 py-0.5 text-[10px] rounded-full font-medium ${statusClass[row.status] ?? 'bg-zinc-100 text-zinc-500'}`}>{statusLabels[row.status] ?? row.status}</span>
                   </div>
                 </div>

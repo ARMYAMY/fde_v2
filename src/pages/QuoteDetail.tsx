@@ -1,7 +1,7 @@
 import { createBusinessId } from "@/lib/businessId";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { AlertTriangle, ArrowLeft, BookOpen, ChevronDown, ChevronUp, ClipboardList, Clock, Copy, Download, FileSignature, FileSpreadsheet, FileText, FileType, History, Loader2, PencilLine, Printer } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpen, ChevronDown, ChevronUp, ClipboardList, Clock, Copy, Download, FileSignature, FileSpreadsheet, FileText, FileType, History, Loader2, PencilLine, Printer, ScanEye } from "lucide-react";
 import {
   QUOTE_STATUS_LABELS,
   builderTaxConfigFromRules,
@@ -16,7 +16,7 @@ import {
 import { builderItemsToProjectConfig, type FdeAssistantContext, type ProjectQuoteConfigLike } from "@contracts/builder";
 import { trpc } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
-import { getToken, useAuth } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -38,6 +38,7 @@ import { clientQuoteLines, type PresentationMode } from "@contracts/quoteExport"
 import { QuoteMemoryPanel } from "@/components/quote/QuoteMemoryPanel";
 import { OpenjiuwenKbActionsPanel, QuoteReviewSummary } from "@/components/quote/OpenjiuwenKbActionsPanel";
 import { QuotePresentationPanel } from "@/components/quote/QuotePresentationPanel";
+import { QuoteToolbarSelect, type QuoteToolbarSelectOption } from "@/components/quote/QuoteToolbarSelect";
 import { QuoteMetaDialog } from "@/components/quote/QuoteMetaDialog";
 import { QuoteSheetDocument } from "@/components/quote/QuoteSheetDocument";
 import { QuotePurchaseOrderDocument } from "@/components/quote/QuotePurchaseOrderDocument";
@@ -48,6 +49,15 @@ import { formatDateTime, quoteEventLabel, quoteStatusClass } from "@/lib/quote";
 import { formatQuoteMoney } from "@/components/quote/quoteMoney";
 import { cn } from "@/lib/utils";
 
+const DOC_FORMAT_OPTIONS: readonly QuoteToolbarSelectOption<"quotation" | "purchase_order">[] = [
+  { value: "quotation", label: "报价单（标准）" },
+  { value: "purchase_order", label: "采购订单（合同附件一）" },
+];
+
+const PRESENTATION_MODE_OPTIONS: readonly QuoteToolbarSelectOption<PresentationMode>[] = [
+  { value: "value_pack", label: "模式 A：按模块打包（不显示人天）" },
+  { value: "man_day", label: "模式 B：按人天明细（招投标审计）" },
+];
 
 export default function QuoteDetail() {
   const { quoteId } = useParams();
@@ -123,6 +133,14 @@ export default function QuoteDetail() {
   const retro = trpc.quote.retro.list.useQuery(undefined, { enabled: legacyEstimatorEnabled, retry: false });
   const [diffOpen, setDiffOpen] = useState(false);
   const [paperPreview, setPaperPreview] = useState<string | null>(null);
+  // A4 预览：生成对客单据快照并在弹窗中查看；入口收在页头「更多」，正文工具栏不再占用按钮位。
+  const openPaperPreview = useCallback(async () => {
+    try {
+      setPaperPreview(await quoteDocumentSnapshot());
+    } catch (error) {
+      notify.error("A4 预览失败", operationErrorMessage(error), { dedupeKey: "quote-preview-failed" });
+    }
+  }, [notify]);
   const [presentationMode, setPresentationMode] = useState<"value_pack" | "man_day">("value_pack");
   const [docFormat, setDocFormat] = useState<"quotation" | "purchase_order">("quotation");
   // —— 轻状态条 + 渐进呈现：抽屉与分组展开状态（默认全收起）——
@@ -226,14 +244,28 @@ export default function QuoteDetail() {
   const gate = revision?.approvalGate;
   const canExportRevision = Boolean(revision && canEdit && gate?.canExport && !gate.costUnknown && (!gate.requiresApproval || gate.approved));
   const exportBlockReason = !canEdit
-    ? "仅报价负责人或管理员可对外导出，团队成员仍可查看各历史版本。"
+    ? "仅报价负责人或管理员可对外导出或生成合同，团队成员仍可查看各历史版本。"
     : !gate
       ? "审批信息暂不可用，请刷新后核对，再导出。"
       : gate.costUnknown
         ? "成本待补全：本修订不能导出。请在新价目表补齐内部成本后创建新修订，管理员也不能跳过。"
         : !canExportRevision
-          ? `${gate.reasons.includes("below_redline") ? "真实毛利已跌破红线（红线一票否决）；" : gate.reasons.includes("discount") ? "折扣超过审批阈值；" : ""}${gate.belowMarginFloor && !gate.reasons.includes("below_redline") ? "预计毛利低于红线；" : ""}本修订尚未获批准，请先提交审批并等待管理员批准后导出。`
+          ? `${gate.reasons.includes("below_redline") ? "真实毛利已跌破红线（红线一票否决）；" : gate.reasons.includes("discount") ? "折扣超过审批阈值；" : ""}${gate.belowMarginFloor && !gate.reasons.includes("below_redline") ? "预计毛利低于红线；" : ""}本修订尚未获批准，请先提交审批并等待管理员批准后导出或生成合同。`
           : null;
+  // 合同始终基于当前主版本生成：审批门禁按当前版本判断，与页面正在查看的历史版本无关。
+  const currentGate = detail.data?.currentRevision?.approvalGate ?? null;
+  const contractBlockReason = !revision
+    ? "该报价还没有有效版本，不能生成合同。"
+    : !canEdit
+      ? "仅报价负责人或管理员可对外导出或生成合同，团队成员仍可查看各历史版本。"
+      : !currentGate
+        ? "审批信息暂不可用，请刷新后核对，再生成合同。"
+        : currentGate.costUnknown
+          ? "成本待补全：本报价不能生成合同。请在新价目表补齐内部成本后创建新修订。"
+          : quote?.status === "pending_approval" || (currentGate.requiresApproval && !currentGate.approved)
+            ? "报价尚未审批通过，暂不能生成合同；请等待管理员或指定审批人批准。"
+            : null;
+  const canGenerateContract = Boolean(revision && contractBlockReason === null);
   const projectSummary = revision?.breakdownJson.projectSummary;
   const costUnknown = Boolean(gate?.costUnknown || revision?.breakdownJson.flags.costUnknown || projectSummary?.missingCostRates || (projectSummary && projectSummary.marginPercent == null));
   const revisionBook = catalogs.data?.find(book => book.id === revision?.priceBookId);
@@ -428,8 +460,7 @@ export default function QuoteDetail() {
   async function downloadQuotePdf(revisionNo: number) {
     const query = new URLSearchParams({ revisionNo: String(revisionNo), mode: presentationMode });
     const response = await fetch(`/api/quote-document/${id}/pdf?${query.toString()}`, {
-      headers: { Authorization: `Bearer ${getToken()}` },
-    });
+      });
     if (!response.ok) {
       let message = `下载失败（HTTP ${response.status}）`;
       try {
@@ -596,7 +627,7 @@ export default function QuoteDetail() {
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-          <button type="button" onClick={() => void openContractPrompt()} disabled={createContract.isPending || !revision || exportBusy || savingRevision} className={SECONDARY_ACTION_CLASS}>
+          <button type="button" onClick={() => void openContractPrompt()} disabled={createContract.isPending || !canGenerateContract || exportBusy || savingRevision} title={contractBlockReason ?? undefined} className={SECONDARY_ACTION_CLASS}>
             {createContract.isPending ? <Loader2 className={`${ACTION_ICON_CLASS} animate-spin`} /> : <FileSignature className={ACTION_ICON_CLASS} />}
             生成服务销售合同
           </button>
@@ -610,6 +641,9 @@ export default function QuoteDetail() {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="w-48">
+                <DropdownMenuItem onSelect={() => void openPaperPreview()} disabled={!revision || exportBusy || savingRevision}>
+                  <ScanEye className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />A4 预览
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void exportRevision("print")} disabled={exportBusy || recordExport.isPending || !canExportRevision || savingRevision}>
                   <Printer className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-red-600" />打印
                 </DropdownMenuItem>
@@ -640,7 +674,8 @@ export default function QuoteDetail() {
         }}
         status={quote.status as QuoteStatus}
         approvalGate={detail.data?.currentRevision?.approvalGate ?? null}
-        isAdmin={isAdmin}
+        canApprove={detail.data?.abilities?.canApprove ?? isAdmin}
+        approvalAssigneeName={detail.data?.approvalAssigneeName}
         canEdit={canEdit && !savingRevision && !exportBusy}
         isPending={changeStatus.isPending}
         onPrepareChange={() => changeStatus.reset()}
@@ -659,7 +694,12 @@ export default function QuoteDetail() {
             from: metadata?.from,
           };
         })}
-        onChange={input => { if (!reviseInFlight.current && !exportInFlight.current && canEdit) changeStatus.mutate({ quoteId: id, expectedRevisionNo: latestRevisionNo, status: input.status, note: input.note }); }}
+        onChange={input => {
+          const deciding = input.status === "approved" || input.returnApproval;
+          if (!reviseInFlight.current && !exportInFlight.current && (deciding ? detail.data?.abilities?.canApprove : canEdit)) {
+            changeStatus.mutate({ quoteId: id, expectedRevisionNo: latestRevisionNo, ...input });
+          }
+        }}
       />
 
       {revision && revision.revisionNo !== latestRevisionNo && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 print:hidden">正在查看历史版本 v{revision.revisionNo}。导出使用此版本及其审批结果；修订会基于此历史内容创建新的主版本，并注明来源，仍须核对当前主版本 v{latestRevisionNo}。<button type="button" disabled={exportBusy || savingRevision} onClick={() => selectRevision(null)} className="ml-2 font-medium underline underline-offset-4 disabled:opacity-50">返回最新版本</button></p>}
@@ -677,39 +717,44 @@ export default function QuoteDetail() {
         {revision && (
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-200/80 bg-zinc-50/60 px-4 py-2.5 print:hidden">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-medium tracking-[0.08em] text-zinc-500">单据格式</span>
-              <select
+              <QuoteToolbarSelect
+                label="单据格式"
+                ariaLabel="单据格式"
                 value={docFormat}
+                options={DOC_FORMAT_OPTIONS}
+                onChange={setDocFormat}
                 disabled={exportBusy || savingRevision}
-                onChange={event => setDocFormat(event.target.value as "quotation" | "purchase_order")}
-                className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-800 focus:border-red-300 focus:outline-none"
-                aria-label="单据格式"
-              >
-                <option value="quotation">报价单（标准）</option>
-                <option value="purchase_order">采购订单（合同附件一）</option>
-              </select>
+                icon={
+                  <svg aria-hidden viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+                    <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+                    <path d="M10 9H8" />
+                    <path d="M16 13H8" />
+                    <path d="M16 17H8" />
+                  </svg>
+                }
+              />
               {docFormat === "quotation" && (
-                <>
-                  <span className="text-[11px] font-medium tracking-[0.08em] text-zinc-500">呈现方式</span>
-                  <select
-                    value={presentationMode}
-                    disabled={exportBusy || savingRevision}
-                    onChange={event => setPresentationMode(event.target.value as PresentationMode)}
-                    className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-800 focus:border-red-300 focus:outline-none"
-                    aria-label="呈现模式"
-                  >
-                    <option value="value_pack">模式 A：按模块打包（不显示人天）</option>
-                    <option value="man_day">模式 B：按人天明细（招投标审计）</option>
-                  </select>
-                </>
+                <QuoteToolbarSelect
+                  label="呈现方式"
+                  ariaLabel="呈现模式"
+                  value={presentationMode}
+                  options={PRESENTATION_MODE_OPTIONS}
+                  onChange={setPresentationMode}
+                  disabled={exportBusy || savingRevision}
+                  icon={
+                    <svg aria-hidden viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="2.4" y="2.4" width="11.2" height="4.2" rx="1.2" />
+                      <rect x="2.4" y="9.1" width="5.1" height="4.5" rx="1.2" />
+                      <rect x="8.5" y="9.1" width="5.1" height="4.5" rx="1.2" />
+                    </svg>
+                  }
+                />
               )}
-              <span className="rounded-full bg-white px-2 py-0.5 text-[11px] text-zinc-500 ring-1 ring-zinc-200">
-                v{revision.revisionNo}{revision.revisionNo === latestRevisionNo ? " · 当前版本" : ` · 最新 v${latestRevisionNo}`}
-              </span>
             </div>
             <div className="flex flex-wrap items-center gap-3">
+              <span aria-hidden className="hidden h-5 w-px bg-zinc-200 sm:block" />
               <p className="text-[11px] text-zinc-500">价税合计<span className="ml-1.5 text-[17px] font-semibold tracking-[-0.01em] tabular-nums text-zinc-900">{formatQuoteMoney(revision.breakdownJson.totals.totalCents)}</span></p>
-              <Button size="sm" variant="outline" onClick={async () => { try { setPaperPreview(await quoteDocumentSnapshot()); } catch (error) { notify.error("A4 预览失败", operationErrorMessage(error), { dedupeKey: "quote-preview-failed" }); } }}>A4 预览</Button>
               <QuoteAssistantLauncher onClick={() => setAssistantOpen(true)} className="h-8 rounded-lg" />
             </div>
           </div>
@@ -1187,7 +1232,7 @@ export default function QuoteDetail() {
             {contractPrompt && contractPrompt.existing.length > 0 && (
               <Button variant="outline" className="w-full sm:w-auto" onClick={() => { setContractPrompt(null); navigate(`/contracts/${contractPrompt.existing[0].id}`); }}>打开最新合同</Button>
             )}
-            <Button className="w-full sm:w-auto" onClick={() => { setContractPrompt(null); void createContractDraft(); }}>继续生成</Button>
+            <Button className="w-full sm:w-auto" disabled={!canGenerateContract} onClick={() => { setContractPrompt(null); void createContractDraft(); }}>继续生成</Button>
           </QuoteDialogFooter>
         </QuoteDialogContent>
       </Dialog>
@@ -1206,6 +1251,7 @@ export default function QuoteDetail() {
       {/* 报价参谋（详情页只读答疑）：识别到改单意图时关闭助手、打开修订弹窗并带上原话 */}
       <BuilderCopilot
         stage="detail"
+        assistantScope={`quote-${id}`}
         open={assistantOpen}
         onClose={() => setAssistantOpen(false)}
         context={assistantContext}

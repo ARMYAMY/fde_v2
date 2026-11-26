@@ -34,7 +34,7 @@ function NoticeMark({ running, className }: { running?: boolean; className?: str
       <rect x="0.5" y="0.5" width="39" height="39" rx="12.5" stroke="#FECACA" strokeOpacity="0.9" />
       <g transform="rotate(-5 17 19)">
         <rect x="9.6" y="8" width="16" height="21" rx="4" fill="#FFFFFF" stroke="#FCA5A5" strokeWidth="1.2" />
-        <rect x="13.2" y="13" width="7.4" height="2.2" rx="1.1" fill="#DC2626" opacity="0.72" />
+        <rect x="13.2" y="13" width="7.4" height="2.2" rx="1.1" fill="#ed1c24" opacity="0.72" />
         <rect x="13.2" y="17.6" width="9.6" height="1.6" rx="0.8" fill="#E4E4E7" />
         <rect x="13.2" y="21" width="6.4" height="1.6" rx="0.8" fill="#E4E4E7" />
       </g>
@@ -43,8 +43,8 @@ function NoticeMark({ running, className }: { running?: boolean; className?: str
         style={running ? { transformBox: "view-box", transformOrigin: "27px 26px" } : undefined}
       >
         <circle cx="27" cy="26" r="5.7" fill="#FFFFFF" stroke="#FECACA" strokeWidth="1.1" />
-        <path d="M25.4 23.3a4.4 4.4 0 1 1-1.5 4.4" stroke="#DC2626" strokeWidth="1.3" strokeLinecap="round" />
-        <path d="M25.3 21.4v2.2H23" stroke="#DC2626" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M25.4 23.3a4.4 4.4 0 1 1-1.5 4.4" stroke="#ed1c24" strokeWidth="1.3" strokeLinecap="round" />
+        <path d="M25.3 21.4v2.2H23" stroke="#ed1c24" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
       </g>
       <path d="M31 7.4l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8Z" fill="#F87171" opacity="0.75" />
     </svg>

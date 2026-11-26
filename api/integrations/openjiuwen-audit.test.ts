@@ -11,7 +11,7 @@ vi.mock("../queries/connection", async importOriginal => {
   return { ...actual, getSqliteClient: () => sqlite };
 });
 
-import { __setCachedToken, auditOpenJiuwenFallback, callOpenJiuwenAgent, OpenJiuwenError, type OpenJiuwenConfig } from "./openjiuwen";
+import { __setCachedToken, auditOpenJiuwenEstimateResult, auditOpenJiuwenFallback, auditOpenJiuwenFallbackOutcome, callOpenJiuwenAgent, OpenJiuwenError, type OpenJiuwenConfig } from "./openjiuwen";
 import { getSqliteClient } from "../queries/connection";
 import { openjiuwenRouter } from "../routers/openjiuwen";
 import { MIGRATION_ID_V3, migrateOpenJiuwenCalls } from "../../db/openjiuwen-call-schema";
@@ -150,9 +150,29 @@ describe("audit 落库", () => {
     expect(row.request_id).toBe("req-fallback-1");
     expect(row.channel).toBe("contract_review");
     expect(row.fallback_kind).toBe("network");
-    expect(row.error_brief).toBe("network");
+    expect(row.error_brief).toBe("network:connect");
     expect(row.latency_ms).toBe(420);
     expect(row.tool_count).toBe(0);
+    auditOpenJiuwenFallbackOutcome(error.requestId, "rules_ready");
+    expect(allRows().filter(call => call.request_id === error.requestId)).toMatchObject([
+      { status: "fallback", fallback_kind: "network", error_brief: "network:connect|rules_ready" },
+    ]);
+  });
+
+  it("细分降级原因（连接/超时/工作流输出）写入 error_brief", () => {
+    ensure();
+    const cases: Array<[string, string, OpenJiuwenError["kind"], string]> = [
+      ["req-timeout", "openJiuwen 请求超时(33000ms)", "network", "network:timeout"],
+      ["req-connect", "openJiuwen 认证服务连接失败或超时", "network", "network:connect"],
+      ["req-workflow", "工作流返回 INVALID_WORKFLOW_OUTPUT", "protocol", "protocol:workflow_output"],
+    ];
+    for (const [requestId, message, kind, brief] of cases) {
+      const error = new OpenJiuwenError(message, kind);
+      error.requestId = requestId;
+      auditOpenJiuwenFallback(error, "quoteEstimate", { shortCode: "Xq2J3QLR" });
+      const row = allRows().find(call => call.request_id === requestId);
+      expect(row?.error_brief).toBe(brief);
+    }
   });
 
   it("callOpenJiuwenAgent 失败时错误携带 requestId/latency（供降级审计）", async () => {
@@ -175,4 +195,16 @@ describe("audit 落库", () => {
       expect(rows[rows.length - 1].request_id).toBe(tagged.requestId);
     }
   });
+});
+
+it("报价工作流只在业务校验后落一条审计，记录待补信息而不记录正文", async () => {
+  ensure();
+  const finished = { event: "workflow_finished", data: { status: { code: 0 }, outputs: { responseContent: "模拟待补信息" } } };
+  const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(`data: ${JSON.stringify(finished)}\n\n`));
+  const reply = await callOpenJiuwenAgent(config, "模拟业务正文", { token: "tok", fetchImpl, targetKind: "workflow", deferAudit: true });
+  expect(allRows().filter(row => row.request_id === reply.requestId)).toHaveLength(0);
+  auditOpenJiuwenEstimateResult(reply, { shortCode: config.shortCode, userId: 17 }, "needs_clarification");
+  expect(allRows().filter(row => row.request_id === reply.requestId)).toMatchObject([
+    { status: "success", channel: "quoteEstimate", user_id: 17, error_brief: "needs_clarification", query_brief: null },
+  ]);
 });

@@ -105,6 +105,19 @@ export const env = {
     process.env.FEATURE_OPENJIUWEN_KB_SYNC,
     process.env.NODE_ENV === "production"
   ),
+  /** 中台知识库/记忆库数据目录（读写均走 openJiuwen 管理接口）：生产需显式开启。 */
+  featureOpenjiuwenData: resolveFeatureFlag(
+    process.env.FEATURE_OPENJIUWEN_DATA,
+    process.env.NODE_ENV === "production"
+  ),
+  /** 只读记忆桥接（平台记忆按用户隔离时，用于读取 testUser 空间）；未配置则走公开接口。 */
+  openjiuwenMemoryBridgeUrl: envVar("OPENJIUWEN_MEMORY_BRIDGE_URL"),
+  openjiuwenMemoryBridgeToken: envVar("OPENJIUWEN_MEMORY_BRIDGE_TOKEN"),
+  /** 状态变更自动写回中台记忆库：生产需显式开启，避免误沉淀。 */
+  featureOpenjiuwenMemoryAuto: resolveFeatureFlag(
+    process.env.FEATURE_OPENJIUWEN_MEMORY_AUTO,
+    process.env.NODE_ENV === "production"
+  ),
   projectFileRoot: envVar("PROJECT_FILE_ROOT"),
 };
 
@@ -127,7 +140,7 @@ export function resolveVisitAiAnalysisEnabled(
 }
 
 export function validateAppSecret(value: string | undefined): string {
-  const secret = value?.trim() ?? "";
+  const secret = (value ?? "").trim();
   if (!secret) {
     throw new Error("APP_SECRET is required");
   }
@@ -150,7 +163,7 @@ let appSecretBytes: Uint8Array | null = null;
 export function getAppSecretBytes(): Uint8Array {
   if (!appSecretBytes) {
     appSecretBytes = new TextEncoder().encode(
-      validateAppSecret(process.env.APP_SECRET)
+      validateAppSecret(process.env.APP_SECRET || process.env.JWT_SECRET)
     );
   }
   return appSecretBytes;

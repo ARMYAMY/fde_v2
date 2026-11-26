@@ -3,13 +3,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../lib/llm", () => ({ chatJson: vi.fn() }));
 const callOpenJiuwenAgent = vi.hoisted(() => vi.fn());
 const auditOpenJiuwenFallback = vi.hoisted(() => vi.fn());
+const auditOpenJiuwenValidatedResult = vi.hoisted(() => vi.fn());
 vi.mock("../integrations/openjiuwen", () => ({
   callOpenJiuwenAgent,
   auditOpenJiuwenFallback,
+  auditOpenJiuwenValidatedResult,
   OpenJiuwenError: class OpenJiuwenError extends Error { kind: string; constructor(message: string, kind: string) { super(message); this.kind = kind; } },
 }));
 const resolveOpenJiuwenConfig = vi.hoisted(() => vi.fn());
 vi.mock("./openjiuwenConfig", () => ({ resolveOpenJiuwenConfig }));
+vi.mock("./openjiuwenRoutes", () => ({
+  resolveContractQuoteInvocation: () => {
+    const config = resolveOpenJiuwenConfig();
+    return config ? { config, target: { kind: "agent" } } : null;
+  },
+}));
 import { chatJson } from "../lib/llm";
 import { env } from "../lib/env";
 import { QuoteRewriteValidationError, rewriteQuoteText } from "./quoteRewriteService";

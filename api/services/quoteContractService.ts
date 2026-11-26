@@ -30,18 +30,27 @@ import {
   type QuoteContractDocument,
 } from "@contracts/quoteContract";
 import { getDb, getSqliteClient } from "../queries/connection";
+import { env } from "../lib/env";
+import { enqueueMemoryJob } from "./openjiuwenMemoryJobs";
+import { resolveOpenJiuwenDataLink } from "./openjiuwenConfig";
 import { getQuoteDetail } from "./quoteService";
+import { contractReadScopeFor, loadQuoteAccess } from "./quoteAccess";
+import { canReadQuote } from "./quoteAccessPolicy";
 import { moneyText, docDate } from "./quoteConfirmationService";
-import { containsInternalTerm } from "./quoteConfirmationRules";
+import { containsInternalTerm, sanitizeCustomerText } from "./quoteConfirmationRules";
 import { contractClausesFromLegacy, loadCompanyProfile, loadContractTemplate } from "./quoteContractTemplate";
 import { migrateQuoteContractSchema, migrateSignedContractSnapshots, migrateFinalizedContractSnapshots, quoteContracts } from "./quoteContractSchema";
+import { migrateQuoteContractAiReviews } from "./quoteContractReviewSchema";
+import { loadPermissionGrants } from "./permissionGrants";
+import { PERMISSIONS, buildContractAbility } from "./quoteAccessPolicy";
 
-export type ContractActor = { id: number; role: string; username?: string | null; displayName?: string | null };
+export type ContractActor = { id: number; role: string; username?: string | null; displayName?: string | null; realName?: string | null };
 
 export function contractSchema(): void {
   migrateQuoteContractSchema(getSqliteClient());
   migrateSignedContractSnapshots(getSqliteClient());
   migrateFinalizedContractSnapshots(getSqliteClient());
+  migrateQuoteContractAiReviews(getSqliteClient());
 }
 
 type ContractRow = typeof quoteContracts.$inferSelect;
@@ -102,9 +111,12 @@ function amountsOf(breakdown: QuoteBreakdown | null): QuoteContractDocument["amo
 }
 
 function backgroundOf(title: string, presentation: QuotePresentation, customerName: string): string {
+  const safeTitle = sanitizeCustomerText(title, title);
   const delivery = presentation.deliveryScope?.trim();
-  const base = `甲方（${customerName}）拟就「${title}」项目向乙方采购软硬件一体交付服务，双方经协商一致，以双方确认的报价单为计价依据签订本合同。`;
-  return delivery ? `${base}项目范围口径：${delivery}`.slice(0, 2000) : base.slice(0, 2000);
+  const safeDelivery = delivery ? sanitizeCustomerText(delivery, "") : "";
+  const base = `甲方（${customerName}）拟就「${safeTitle}」项目向乙方采购软硬件一体交付服务，双方经协商一致，以双方确认的报价单为计价依据签订本合同。`;
+  const full = safeDelivery ? `${base}项目范围口径：${safeDelivery}` : base;
+  return full.slice(0, 2000);
 }
 
 /** 合同业务信息默认值：服务期限留空（文档保留占位），税率按报价税目汇总，甲方联系人取报价联系人。 */
@@ -129,6 +141,11 @@ function quantityTextOf(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
 }
 
+function sanitizeRemark(text: string): string {
+  if (!text) return "";
+  return containsInternalTerm(text) ? sanitizeCustomerText(text, "") : text;
+}
+
 function poLineOf(row: PurchaseOrderLineData): PurchaseOrderLine {
   return {
     key: row.key,
@@ -140,7 +157,7 @@ function poLineOf(row: PurchaseOrderLineData): PurchaseOrderLine {
     unitPriceText: moneyText(row.unitPriceCents),
     totalText: moneyText(row.amountCents),
     taxRateText: row.rateLabel,
-    remark: row.remark,
+    remark: sanitizeRemark(row.remark),
   };
 }
 
@@ -299,7 +316,7 @@ function loadContractDocument(row: ContractRow, actor: ContractActor, detail: Aw
 
 function getRow(contractId: number): ContractRow {
   const row = getDb().select().from(quoteContracts).where(eq(quoteContracts.id, contractId)).limit(1).get();
-  if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "合同不存在" });
+  if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "合同不存在或无权访问" });
   return row;
 }
 
@@ -322,6 +339,14 @@ export async function createContractFromQuote(
   }
   if (!detail.currentRevision) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "该报价还没有有效版本，不能生成合同" });
+  }
+  // 合同是对客承诺：报价未审批通过（含待审批、折扣/毛利触发审批）时不得生成合同，避免拿未批准的版本对外。
+  const gate = detail.currentRevision.approvalGate;
+  if (gate.costUnknown) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价内部成本未补齐，暂不能生成合同；请先补齐价目表成本后创建新修订" });
+  }
+  if (quote.status === "pending_approval" || (gate.requiresApproval && !gate.approved)) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "报价尚未审批通过，暂不能生成合同；请先由管理员或指定审批人批准" });
   }
   const presentation = QuotePresentationSchema.parse((quote.presentationJson ?? {}) as Record<string, unknown>);
   const breakdown = detail.currentRevision.breakdownJson as QuoteBreakdown;
@@ -364,30 +389,45 @@ export async function createContractFromQuote(
 export async function getQuoteContract(actor: ContractActor, contractId: number, requireApproval = false): Promise<QuoteContractDocument> {
   contractSchema();
   const row = getRow(contractId);
+  // 合同继承报价的读权限：不可读统一 404，避免通过合同号探测报价是否存在。
+  const access = await loadQuoteAccess(actor, row.quoteId);
+  if (!canReadQuote(actor, access.quote, access.projectContext, access.grants)) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "合同不存在或无权访问" });
+  }
+  const ability = buildContractAbility(actor, access.quote, access.projectContext, access.grants);
+  const abilities = {
+    canFinalize: ability.can("finalize", "Contract"),
+    canSign: ability.can("sign", "Contract"),
+    canManage: ability.can("update", "Contract"),
+  };
   if (requireApproval && row.status === "void") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "已作废合同不能正式导出" });
   if (row.status === "signed" || row.status === "finalized") {
     const snapshot = readContractSnapshot(row);
-    if (snapshot) return snapshot;
+    if (snapshot) return { ...snapshot, abilities };
     if (requireApproval && row.status === "finalized") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "旧合同缺少定稿快照，请退回草稿重新定稿" });
   }
   const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, revisionNo: row.status === "signed" ? row.revisionNo : undefined, allowDeleted: !requireApproval || row.status === "signed" });
-  return loadContractDocument(row, actor, detail, requireApproval);
+  const doc = loadContractDocument(row, actor, detail, requireApproval);
+  return { ...doc, abilities };
 }
 
-/** 列表：金额/负责人从 quotes/users 关联派生，主表分页。 */
-export async function listContracts(input: ListContractsInput): Promise<ListContractsResult> {
+/** 列表：金额/负责人从 quotes/users 关联派生，主表分页；只返回当前账号可读的报价对应合同。 */
+export async function listContracts(actor: ContractActor, input: ListContractsInput): Promise<ListContractsResult> {
   contractSchema();
   const conditions = [];
+  const scope = await contractReadScopeFor(actor);
+  if (scope) conditions.push(scope);
   if (input.status) conditions.push(eq(quoteContracts.status, input.status));
   if (input.search) {
-    const needle = `%${input.search.replace(/[%_]/g, "")}%`;
+    // 与报价列表同口径：保留用户输入的 %/_ 字面量并转义，避免通配符吞字或反斜杠改变语义。
+    const needle = `%${input.search.replace(/[\\%_]/g, "\\$&")}%`;
     conditions.push(
       or(
-        like(quoteContracts.contractNo, needle),
-        like(quoteContracts.customerName, needle),
-        like(quoteContracts.quoteNo, needle),
-        like(quoteContracts.title, needle),
-      ),
+        sql`${quoteContracts.contractNo} LIKE ${needle} ESCAPE '\\'`,
+        sql`${quoteContracts.customerName} LIKE ${needle} ESCAPE '\\'`,
+        sql`${quoteContracts.quoteNo} LIKE ${needle} ESCAPE '\\'`,
+        sql`${quoteContracts.title} LIKE ${needle} ESCAPE '\\'`,
+      )!,
     );
   }
   const cursorId = typeof input.cursor === "number" ? input.cursor : null;
@@ -401,7 +441,8 @@ export async function listContracts(input: ListContractsInput): Promise<ListCont
         status: quoteContracts.status, updatedAt: quoteContracts.updatedAt,
       },
       totalCents: sql<number | null>`case when ${quoteContracts.status} IN ('finalized','signed') then ${quoteRevisions.totalCents} else ${quotes.totalCents} end`,
-      ownerName: users.displayName,
+      ownerName: sql<string | null>`coalesce(${users.realName}, ${users.displayName})`,
+      ownerRealName: users.realName,
       ownerUsername: users.username,
     })
     .from(quoteContracts)
@@ -480,8 +521,11 @@ export async function changeContractStatus(
   const row = getRow(input.contractId);
   const advancing = input.status === "finalized" || input.status === "signed";
   const detail = await getQuoteDetail(row.quoteId, { currentOnly: true, allowDeleted: !advancing });
-  if (actor.role !== "admin" && detail.quote.ownerUserId !== actor.id) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人或管理员可以变更合同状态" });
+  const grants = await loadPermissionGrants(actor.id);
+  // 定稿/签署可授予“指定审批人”；退回草稿、作废仍只属于报价负责人/管理员。
+  const grantedAdvance = advancing && grants.has(PERMISSIONS.contractFinalize);
+  if (actor.role !== "admin" && detail.quote.ownerUserId !== actor.id && !grantedAdvance) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "只有报价负责人、管理员或指定审批人可以变更合同状态" });
   }
   assertEditToken(row.status === "draft" ? draftEditToken(row, detail.quote) : editTokenOf(row), input.editToken);
   const allowed = CONTRACT_STATUS_TRANSITIONS[row.status as ContractStatus] ?? [];
@@ -499,12 +543,14 @@ export async function changeContractStatus(
   if (input.status === "signed" && !signed) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "旧合同缺少定稿快照，请退回草稿重新定稿" });
   }
-  return getDb().transaction(tx => {
+  const result = getDb().transaction(tx => {
     const current = tx.select({ owner: quotes.ownerUserId, deleted: quotes.deletedAt, revision: quotes.currentRevisionNo, presentation: quotes.presentationJson })
       .from(quotes).where(eq(quotes.id, row.quoteId)).get();
-    if (!current || (actor.role !== "admin" && current.owner !== actor.id) || (advancing && current.deleted)
+    if (!current) throw new TRPCError({ code: "CONFLICT", message: "关联报价已变化，请刷新后重试" });
+    const canWrite = actor.role === "admin" || current.owner === actor.id || (advancing && grants.has(PERMISSIONS.contractFinalize));
+    if (!canWrite || (advancing && current.deleted)
       || (finalized && (current.revision !== detail.quote.currentRevisionNo || JSON.stringify(current.presentation) !== JSON.stringify(detail.quote.presentationJson)))) {
-      throw new TRPCError({ code: "CONFLICT", message: "关联报价已变化，请刷新后重试" });
+      throw new TRPCError({ code: "CONFLICT", message: "关联报价已变化或有新的并发修改，请刷新后重试" });
     }
     const snapshot = finalized ?? signed;
     const changedAt = new Date();
@@ -519,11 +565,21 @@ export async function changeContractStatus(
     if (snapshot) {
       const document = { ...snapshot, status: input.status, statusLabel: CONTRACT_STATUS_LABELS[input.status], statusNote, editable: false, editToken: editTokenOf({ ...row, status: input.status, revisionNo, statusNote }), updatedAt: changedAt.toISOString() };
       const table = signed ? "quote_contract_signed_snapshots" : "quote_contract_finalized_snapshots";
-      sqlite.prepare(`INSERT INTO ${table} (contract_id, document_json) VALUES (?, ?)`).run(row.id, JSON.stringify(document));
+      sqlite.prepare(`INSERT OR REPLACE INTO ${table} (contract_id, document_json) VALUES (?, ?)`).run(row.id, JSON.stringify(document));
     }
     if (row.status === "finalized") sqlite.prepare("DELETE FROM quote_contract_finalized_snapshots WHERE contract_id=?").run(row.id);
     return { status: input.status, changedAt: changedAt.toISOString() };
   }, { behavior: "immediate" });
+  // 合同定稿/签署后异步沉淀到中台记忆库；失败不影响业务事务。
+  const memoryLink = resolveOpenJiuwenDataLink();
+  if (env.featureOpenjiuwenMemoryAuto && memoryLink.memoryAgentShortCode && memoryLink.memoryRepositoryId && (input.status === "finalized" || input.status === "signed")) {
+    try {
+      enqueueMemoryJob({ sourceType: "contract", contractId: row.id, status: input.status });
+    } catch (error) {
+      console.warn("oj_memory_enqueue_failed", error instanceof Error ? error.message : "");
+    }
+  }
+  return result;
 }
 
 /** 从同一报价重新生成新版本（新记录，旧记录保留）。 */

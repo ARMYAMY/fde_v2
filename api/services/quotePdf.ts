@@ -31,7 +31,7 @@ const ZINC_200 = "#e4e4e7";
 const ZINC_100 = "#f4f4f5";
 const ZINC_50 = "#fafafa";
 const RED = "#d00018";
-const RED_SOFT = "#fdf0f2";
+const RED_DARK = "#a30c1c";
 
 export type QuotePdfInput = {
   quote: {
@@ -337,10 +337,11 @@ export async function buildQuotePdf(input: QuotePdfInput): Promise<Buffer> {
   const rightBoxWidth = CONTENT_W - leftBoxWidth - 8;
   ctx.fillStyle = ZINC_50;
   ctx.fillRect(MARGIN, y, leftBoxWidth, boxHeight);
-  ctx.strokeStyle = ZINC_200;
-  ctx.lineWidth = 0.6;
+  ctx.strokeStyle = ZINC_300;
+  ctx.lineWidth = 0.7;
   ctx.strokeRect(MARGIN, y, leftBoxWidth, boxHeight);
-  ctx.fillStyle = RED_SOFT;
+  // 合计卡保持白底，品牌红只落在关键数字上；大面积浅粉底会把视线从明细表抢走。
+  ctx.fillStyle = "#ffffff";
   ctx.fillRect(rightBoxX, y, rightBoxWidth, boxHeight);
   ctx.strokeRect(rightBoxX, y, rightBoxWidth, boxHeight);
 
@@ -364,10 +365,18 @@ export async function buildQuotePdf(input: QuotePdfInput): Promise<Buffer> {
     leftBaseline += 16;
   }
 
-  text(rightBoxX + 12, y + 18, "价税合计 / TOTAL", { size: 7.5, color: ZINC_500 });
-  text(rightBoxX + 12, y + 46, quoteMoney(totals.totalCents), { size: 20, bold: true, color: ZINC_900, align: "right", maxWidth: rightBoxWidth - 24 });
-  text(rightBoxX + 12, y + 66, `人民币大写：${formatCentsInChinese(totals.totalCents)}`, { size: 7.5, color: ZINC_700, align: "right", maxWidth: rightBoxWidth - 24 });
-  y += boxHeight + 18;
+  ctx.fillStyle = RED;
+  ctx.fillRect(rightBoxX + 12, y + 12, 3, 3);
+  text(rightBoxX + 20, y + 18, "价税合计 / TOTAL", { size: 7.5, color: ZINC_500 });
+  const totalNote = breakdown.config.taxMode === "inclusive" ? "含税价" : taxLabel ? `未税小计 + ${taxLabel} 增值税` : "";
+  if (totalNote) {
+    text(rightBoxX + 12, y + 18, totalNote, { size: 7, color: ZINC_400, align: "right", maxWidth: rightBoxWidth - 24 });
+  }
+  text(rightBoxX + 12, y + 48, quoteMoney(totals.totalCents), { size: 20, bold: true, color: RED_DARK, align: "right", maxWidth: rightBoxWidth - 24 });
+  ctx.fillStyle = ZINC_200;
+  ctx.fillRect(rightBoxX + 12, y + 56, rightBoxWidth - 24, 0.5);
+  text(rightBoxX + 12, y + 70, `人民币大写：${formatCentsInChinese(totals.totalCents)}`, { size: 7.5, color: ZINC_700, align: "right", maxWidth: rightBoxWidth - 24 });
+  y += boxHeight + 12;
 
   // ── 条款 ──
   const terms: Array<[string, string]> = [];
@@ -393,17 +402,17 @@ export async function buildQuotePdf(input: QuotePdfInput): Promise<Buffer> {
   }
 
   // ── 页脚（正文末）──
-  if (y + 34 > BOTTOM) {
-    endPage();
-    newPage();
+  // 末页溯源信息只占约 14pt；放不下就略过，绝不为它单独开一页（公司名和单号已由每页页脚承载）。
+  if (y + 18 <= BOTTOM) {
+    ctx.fillStyle = ZINC_200;
+    ctx.fillRect(MARGIN, y, CONTENT_W, 0.6);
+    y += 12;
+    // 末页脚只补溯源信息；公司名与单号已在每页页脚，重复出现会显得啰嗦。
+    text(MARGIN, y, "本报价单由报价系统按价目表自动计算生成", { size: 7, color: ZINC_400 });
+    if (doc.company.website) {
+      text(MARGIN, y, doc.company.website, { size: 7, color: ZINC_400, align: "right", maxWidth: CONTENT_W });
+    }
   }
-  ctx.fillStyle = ZINC_200;
-  ctx.fillRect(MARGIN, y, CONTENT_W, 0.6);
-  y += 12;
-  text(MARGIN, y, doc.company.fullName, { size: 7.5, color: ZINC_500 });
-  text(MARGIN, y, [doc.company.website, `${doc.quote.quoteNo} · 本报价单由报价系统按价目表自动计算生成`].filter(Boolean).join(" · "), {
-    size: 7, color: ZINC_400, align: "right", maxWidth: CONTENT_W,
-  });
 
   endPage();
   return buildPdf(pages, { title: `报价单 ${doc.quote.quoteNo}`, subject: doc.quote.title, author: "FDE 技术交付中心", creator: "FDE 报价系统" });

@@ -12,6 +12,7 @@ import { AiBusyRetryHint } from "@/components/quote/AiBusyRetryHint";
 const STATUS_LABELS: Record<string, string> = {
   draft: "草稿",
   pending_approval: "待审批",
+  approved: "已批准待发送",
   sent: "已发送",
   accepted: "已成交",
   rejected: "已丢单",
@@ -28,7 +29,7 @@ const STATUS_STYLES: Record<string, string> = {
   signed: "bg-emerald-50 text-emerald-700",
   rejected: "bg-red-50 text-red-700",
   expired: "bg-zinc-100 text-zinc-600",
-  sent: "bg-blue-50 text-blue-700",
+  sent: "bg-red-50 text-red-700",
   finalized: "bg-amber-50 text-amber-700",
 };
 
@@ -114,7 +115,7 @@ function CitationRow({ citation, showSnippet = false }: { citation: Citation; sh
 
 /**
  * 「历史参考」证据层：该客户历史记录、历史价位带与配置相近的历史报价。
- * 报价详情页把它并进「发送前检查」卡；合同页仍由 OpenjiuwenKbPanel 单独成卡。
+ * 报价详情页把它并进「发送前检查」卡；合同页 2026-11-20 起暂不挂载知识库面板。
  * 知识库为空时只留一行说明，不占一整块虚线空框；知识库开关关闭时整块不渲染。
  */
 export function OpenjiuwenHistorySection({
@@ -214,8 +215,9 @@ export function OpenjiuwenHistorySection({
 }
 
 /**
- * 合同页「历史报价参考」：历史参考 + 「问一问」问答（答案带引用溯源）。
- * 报价详情页不再使用本组件：问答统一走「报价参谋」，历史证据并入「发送前检查」卡。
+ * 「历史报价参考」卡片：历史参考 + 「问一问」问答（答案带引用溯源）。
+ * 报价详情页不使用本组件：问答统一走「报价参谋」，历史证据并入「发送前检查」卡。
+ * 合同页 2026-11-20 起也不再挂载（知识库尚未真正接入，避免常驻空白卡）；保留组件供接入后复用。
  */
 export function OpenjiuwenKbPanel({ quoteId, contractId }: { quoteId: number; contractId?: number }) {
   const [question, setQuestion] = useState("");

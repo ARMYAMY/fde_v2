@@ -8,6 +8,7 @@ import { customerGroups, quoteEvents, quotes, users } from "@db/schema";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { migrateQuoteDeleteSchema } from "@db/quote-delete-schema";
 import { TRPCError } from "@trpc/server";
+import { quoteReadScopeFor } from "./quoteAccess";
 
 /** 与 api/routers/customerGroup.ts normalizeName 同规则：去空格、小写、全角转半角。 */
 export function normalizeCustomerName(name: string): string {
@@ -89,14 +90,15 @@ export function backfillQuoteCustomerLinks(): { matched: number; updated: number
   return { matched: rows.length, updated: details.length, details };
 }
 
-/** 客户维度报价列表：该客户组下全部报价（含草稿/待审批/已成交/落选）。 */
-export async function listQuotesByCustomerGroup(customerGroupId: number, limit = 100) {
+/** 客户维度报价列表：该客户组下当前账号可见的报价（含草稿/待审批/已成交/落选）。 */
+export async function listQuotesByCustomerGroup(actor: { id: number; role: string }, customerGroupId: number, limit = 100) {
   if (!Number.isSafeInteger(customerGroupId) || customerGroupId <= 0) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "客户 ID 无效" });
   }
   // 旧库可能还没跑过软删除迁移；列表查询会引用 deleted_at，先补齐列。
   migrateQuoteDeleteSchema(getSqliteClient());
   const db = getDb();
+  const scope = await quoteReadScopeFor(actor);
   const group = db
     .select({ id: customerGroups.id, name: customerGroups.name })
     .from(customerGroups)
@@ -123,7 +125,7 @@ export async function listQuotesByCustomerGroup(customerGroupId: number, limit =
     .from(quotes)
     .leftJoin(users, eq(quotes.ownerUserId, users.id))
     // 报价软删除：客户维度列表同样默认不返回回收站里的报价。
-    .where(and(eq(quotes.customerGroupId, customerGroupId), isNull(quotes.deletedAt)))
+    .where(and(eq(quotes.customerGroupId, customerGroupId), isNull(quotes.deletedAt), ...(scope ? [scope] : [])))
     .orderBy(desc(sql`coalesce(${quotes.updatedAt}, 0)`), desc(quotes.id))
     .limit(Math.max(1, Math.min(200, limit)));
   return { customerGroup: group, items: rows };

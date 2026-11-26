@@ -36,42 +36,20 @@ import {
   StringListSection,
   ProjectDetailSection,
 } from '@/components/weekly-report/ReportSection';
+import { GameIcon } from "@/components/icons/GameIcon";
+import { presetIconSvg } from "@/components/icons/presetIcons";
+import {
+  classifyWeekStart,
+  formatWeekRangeLabel,
+  getBeijingWeekStart,
+  shiftWeekStart,
+  weekNumberForWeekStart,
+} from "@contracts/week";
 
 // ── Helpers ──────────────────────────────────────────────
 
-function getWeekStart(date: Date): string {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  d.setDate(diff);
-  d.setHours(0, 0, 0, 0);
-  return fmtLocalDate(d);
-}
-
-function fmtLocalDate(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function parseLocalDate(str: string): Date {
-  const [y, m, d] = str.split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
-
-function formatWeekLabel(weekStart: string): string {
-  const start = parseLocalDate(weekStart);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 6);
-  const startStr = `${start.getMonth() + 1}/${start.getDate()}`;
-  const endStr = `${end.getMonth() + 1}/${end.getDate()}`;
-  return `${startStr} - ${endStr}`;
-}
-
-function getWeekNumber(weekStart: string): number {
-  const d = parseLocalDate(weekStart);
-  const start = new Date(d.getFullYear(), 0, 1);
-  const diff = d.getTime() - start.getTime();
-  return Math.ceil((diff / 86400000 + start.getDay() + 1) / 7);
-}
+/** 未来周仅可浏览，不可生成；当前周与历史周保持可用。 */
+const FUTURE_WEEK_NOTICE = '该周期尚未开始，暂不可生成';
 
 // ── Default empty content ────────────────────────────────
 
@@ -114,9 +92,10 @@ export default function WeeklyReport() {
   const { user } = useAuth();
   const utils = trpc.useUtils();
 
-  const [currentWeek, setCurrentWeek] = useState(() =>
-    getWeekStart(new Date()),
-  );
+  const [currentWeek, setCurrentWeek] = useState(() => getBeijingWeekStart());
+  // 统一北京时间周一为周期起点；未来周不允许生成。
+  const weekStatus = classifyWeekStart(currentWeek);
+  const isFutureWeek = weekStatus === 'future';
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateSteps, setGenerateSteps] = useState<GenStep[]>([]);
   const [aiStreamChars, setAiStreamChars] = useState(0);
@@ -139,10 +118,10 @@ export default function WeeklyReport() {
     { enabled: !!currentWeek },
   );
 
-  // Fetch aggregated data (always available for display)
+  // 未来周没有实际进展数据，后端也拒绝聚合，前端不发起请求。
   const aggregateQuery = trpc.weeklyReport.aggregateData.useQuery(
     { weekStart: currentWeek, includeAll },
-    { enabled: !!currentWeek },
+    { enabled: !!currentWeek && !isFutureWeek },
   );
 
   // Mutations
@@ -167,31 +146,26 @@ export default function WeeklyReport() {
 
   // ── Navigation ──────────────────────────────────────
 
-  const goPrevWeek = () => {
-    const d = parseLocalDate(currentWeek);
-    d.setDate(d.getDate() - 7);
-    setCurrentWeek(getWeekStart(d));
+  const goToWeek = (weekStart: string | null) => {
+    if (!weekStart) return;
+    setCurrentWeek(weekStart);
     setIsEditing(false);
     setEditedContent(null);
+    setError('');
+    setCancelNotice('');
   };
 
-  const goNextWeek = () => {
-    const d = parseLocalDate(currentWeek);
-    d.setDate(d.getDate() + 7);
-    setCurrentWeek(getWeekStart(d));
-    setIsEditing(false);
-    setEditedContent(null);
-  };
-
-  const goThisWeek = () => {
-    setCurrentWeek(getWeekStart(new Date()));
-    setIsEditing(false);
-    setEditedContent(null);
-  };
+  const goPrevWeek = () => goToWeek(shiftWeekStart(currentWeek, -1));
+  const goNextWeek = () => goToWeek(shiftWeekStart(currentWeek, 1));
+  const goThisWeek = () => goToWeek(getBeijingWeekStart());
 
   // ── Generate weekly report via AI ───────────────────
 
   const handleGenerate = async () => {
+    if (isFutureWeek) {
+      setError(`${FUTURE_WEEK_NOTICE}。周报仅支持生成当前周与历史周。`);
+      return;
+    }
     if (!aggregateQuery.data) {
       setError('无法获取本周数据聚合。');
       return;
@@ -230,7 +204,7 @@ export default function WeeklyReport() {
       // Step 3: save
       await saveMutation.mutateAsync({
         weekStart: currentWeek,
-        title: `第${getWeekNumber(currentWeek)}周团队周报`,
+        title: `第${weekNumberForWeekStart(currentWeek)}周团队周报`,
         content: content as unknown as Record<string, unknown>,
         rawContent: content as unknown as Record<string, unknown>,
         aggregatedData: aggregatedData as unknown as Record<string, unknown>,
@@ -260,6 +234,10 @@ export default function WeeklyReport() {
   // ── Regenerate a single section ─────────────────────
 
   const handleRegenerateSection = async (sectionKey: string) => {
+    if (isFutureWeek) {
+      setError(`${FUTURE_WEEK_NOTICE}。周报仅支持生成当前周与历史周。`);
+      return;
+    }
     if (!aggregateQuery.data || !reportQuery.data) return;
 
     setRegeneratingSection(sectionKey);
@@ -314,9 +292,9 @@ export default function WeeklyReport() {
 
   // ── Derived state ───────────────────────────────────
 
-  const weekLabel = formatWeekLabel(currentWeek);
-  const weekNum = getWeekNumber(currentWeek);
-  const isThisWeek = currentWeek === getWeekStart(new Date());
+  const weekLabel = formatWeekRangeLabel(currentWeek) ?? currentWeek;
+  const weekNum = weekNumberForWeekStart(currentWeek);
+  const isThisWeek = weekStatus === 'current';
 
   const report = reportQuery.data;
   const hasReport = !!report;
@@ -377,23 +355,36 @@ export default function WeeklyReport() {
     <div className="max-w-5xl mx-auto">
       <style>{`
         @media print {
-          .report-group { break-inside: avoid; box-shadow: none !important; }
-          .report-project-card { break-inside: avoid; background: #ffffff !important; }
+          @page { size: A4; margin: 12mm 10mm; }
+          .report-group {
+            break-inside: auto !important;
+            page-break-inside: auto !important;
+            overflow: visible !important;
+            box-shadow: none !important;
+          }
+          .report-project-card {
+            break-inside: auto !important;
+            page-break-inside: auto !important;
+            background: #ffffff !important;
+          }
           .report-group-header, .report-banner {
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
           }
-          .report-banner { background: #1a2332 !important; }
+          .report-banner { background: #18181b !important; }
         }
       `}</style>
       {/* Header */}
       <div className="flex items-center justify-between mb-6 no-print">
         <div>
-          <h1 className="text-2xl font-bold text-[#1a2332]">团队周报</h1>
-          <p className="text-sm text-[#6b7280] mt-1">
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#18181b]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.weeklyReport} size={20} /></span>团队周报</h1>
+          <p className="text-sm text-[#71717a] mt-1">
             第{weekNum}周（{weekLabel}）
             {isThisWeek && (
-              <span className="text-[#3b82f6] font-medium ml-2">本周</span>
+              <span className="text-[#ed1c24] font-medium ml-2">本周</span>
+            )}
+            {isFutureWeek && (
+              <span className="text-amber-600 font-medium ml-2">未来周</span>
             )}
           </p>
         </div>
@@ -402,14 +393,14 @@ export default function WeeklyReport() {
             <>
               <button
                 onClick={startEditing}
-                className="flex items-center gap-2 px-4 py-2 border border-[#e5e5e0] text-[#374151] text-sm rounded-lg hover:bg-[#f5f5f0] transition-colors"
+                className="flex items-center gap-2 px-4 py-2 border border-[#e4e4e7] text-[#3f3f46] text-sm rounded-lg hover:bg-[#fafafa] transition-colors"
               >
                 <Edit3 className="w-4 h-4" />
                 编辑
               </button>
               <button
                 onClick={handlePrint}
-                className="flex items-center gap-2 px-4 py-2 bg-[#1a2332] text-white text-sm rounded-lg hover:bg-[#2a3342] transition-colors"
+                className="flex items-center gap-2 px-4 py-2 bg-[#18181b] text-white text-sm rounded-lg hover:bg-[#2a3342] transition-colors"
               >
                 <Printer className="w-4 h-4" />
                 导出PDF
@@ -420,7 +411,7 @@ export default function WeeklyReport() {
             <>
               <button
                 onClick={cancelEditing}
-                className="flex items-center gap-2 px-4 py-2 border border-[#e5e5e0] text-[#6b7280] text-sm rounded-lg hover:bg-[#f5f5f0] transition-colors"
+                className="flex items-center gap-2 px-4 py-2 border border-[#e4e4e7] text-[#71717a] text-sm rounded-lg hover:bg-[#fafafa] transition-colors"
               >
                 <X className="w-4 h-4" />
                 取消
@@ -428,7 +419,7 @@ export default function WeeklyReport() {
               <button
                 onClick={saveEdits}
                 disabled={updateMutation.isPending}
-                className="flex items-center gap-2 px-4 py-2 bg-[#3b82f6] text-white text-sm rounded-lg hover:bg-[#2563eb] transition-colors disabled:opacity-50"
+                className="flex items-center gap-2 px-4 py-2 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors disabled:opacity-50"
               >
                 {updateMutation.isPending ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -443,22 +434,25 @@ export default function WeeklyReport() {
       </div>
 
       {/* Week Navigation */}
-      <div className="flex items-center justify-between mb-6 bg-white rounded-xl p-4 border border-[#e5e5e0] no-print">
+      <div className="flex items-center justify-between mb-6 bg-white rounded-xl p-4 border border-[#e4e4e7] no-print">
         <button
           onClick={goPrevWeek}
-          className="flex items-center gap-1 px-3 py-2 text-sm text-[#6b7280] hover:text-[#1a2332] hover:bg-[#f5f5f0] rounded-lg transition-colors"
+          className="flex items-center gap-1 px-3 py-2 text-sm text-[#71717a] hover:text-[#18181b] hover:bg-[#fafafa] rounded-lg transition-colors"
         >
           <ChevronLeft className="w-4 h-4" />
           上周
         </button>
         <div className="text-center">
-          <div className="text-lg font-semibold text-[#1a2332]">
+          <div className="text-lg font-semibold text-[#18181b]">
             第{weekNum}周（{weekLabel}）
+            {isFutureWeek && (
+              <span className="text-xs font-medium text-amber-600 ml-2">未来周</span>
+            )}
           </div>
           {!isThisWeek && (
             <button
               onClick={goThisWeek}
-              className="text-xs text-[#3b82f6] hover:underline mt-1"
+              className="text-xs text-[#ed1c24] hover:underline mt-1"
             >
               回到本周
             </button>
@@ -466,12 +460,28 @@ export default function WeeklyReport() {
         </div>
         <button
           onClick={goNextWeek}
-          className="flex items-center gap-1 px-3 py-2 text-sm text-[#6b7280] hover:text-[#1a2332] hover:bg-[#f5f5f0] rounded-lg transition-colors"
+          className="flex items-center gap-1 px-3 py-2 text-sm text-[#71717a] hover:text-[#18181b] hover:bg-[#fafafa] rounded-lg transition-colors"
         >
           下周
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Future week notice */}
+      {isFutureWeek && (
+        <div
+          role="status"
+          className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3 no-print"
+        >
+          <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-amber-800">{FUTURE_WEEK_NOTICE}</p>
+            <p className="text-xs text-amber-700 mt-1">
+              周报仅支持生成当前周与历史周，周期以北京时间周一为起点。
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Error */}
       {error && (
@@ -483,13 +493,13 @@ export default function WeeklyReport() {
 
       {/* Cancel notice */}
       {cancelNotice && !error && (
-        <div className="mb-4 p-4 bg-gray-50 border border-gray-200 rounded-xl flex items-start gap-3 no-print">
-          <AlertTriangle className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
-          <p className="text-sm text-gray-600 flex-1">{cancelNotice}</p>
+        <div className="mb-4 p-4 bg-zinc-50 border border-zinc-200 rounded-xl flex items-start gap-3 no-print">
+          <AlertTriangle className="w-5 h-5 text-zinc-400 flex-shrink-0 mt-0.5" />
+          <p className="text-sm text-zinc-600 flex-1">{cancelNotice}</p>
           <button
             type="button"
             onClick={() => setCancelNotice('')}
-            className="text-gray-400 hover:text-gray-600"
+            className="text-zinc-400 hover:text-zinc-600"
           >
             <X className="w-4 h-4" />
           </button>
@@ -498,21 +508,21 @@ export default function WeeklyReport() {
 
       {/* Generating overlay with steps */}
       {isGenerating && (
-        <div className="mb-4 p-6 bg-blue-50 border border-blue-200 rounded-xl no-print">
+        <div className="mb-4 p-6 bg-red-50 border border-red-200 rounded-xl no-print">
           <div className="flex items-center gap-3 mb-4">
-            <Loader2 className="w-6 h-6 text-[#3b82f6] animate-spin flex-shrink-0" />
+            <Loader2 className="w-6 h-6 text-[#ed1c24] animate-spin flex-shrink-0" />
             <div className="flex-1">
-              <p className="text-sm font-medium text-[#1a2332]">
+              <p className="text-sm font-medium text-[#18181b]">
                 正在生成周报...
               </p>
-              <p className="text-xs text-[#6b7280] mt-0.5">
+              <p className="text-xs text-[#71717a] mt-0.5">
                 使用 qwen3.8-27b 模型分析本周数据
               </p>
             </div>
             <button
               type="button"
               onClick={handleCancelGenerate}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-blue-300 text-blue-600 text-xs rounded-lg hover:bg-blue-100 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-red-300 text-red-600 text-xs rounded-lg hover:bg-red-100 transition-colors"
             >
               取消生成
             </button>
@@ -529,12 +539,12 @@ export default function WeeklyReport() {
                   className={
                     step.done
                       ? 'text-sm text-green-600'
-                      : 'text-sm text-[#6b7280]'
+                      : 'text-sm text-[#71717a]'
                   }
                 >
                   {step.label}
                   {idx === 1 && !step.done && aiStreamChars > 0 && (
-                    <span className="text-xs text-[#3b82f6] ml-2">
+                    <span className="text-xs text-[#ed1c24] ml-2">
                       已生成 {aiStreamChars} 字…
                     </span>
                   )}
@@ -548,34 +558,36 @@ export default function WeeklyReport() {
       {/* Loading state */}
       {isLoading && (
         <div className="flex items-center justify-center h-64">
-          <Loader2 className="w-8 h-8 text-[#3b82f6] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#ed1c24] animate-spin" />
         </div>
       )}
 
       {/* No report — show generate button with preview */}
       {!isLoading && !hasReport && !isGenerating && (
-        <div className="bg-white rounded-2xl border border-[#e5e5e0] p-10 text-center">
-          <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
-            <FileText className="w-8 h-8 text-[#3b82f6]" />
+        <div className="bg-white rounded-2xl border border-[#e4e4e7] p-10 text-center">
+          <div className="w-16 h-16 bg-red-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
+            <FileText className="w-8 h-8 text-[#ed1c24]" />
           </div>
-          <h2 className="text-lg font-semibold text-[#1a2332] mb-2">
-            本周尚未生成周报
+          <h2 className="text-lg font-semibold text-[#18181b] mb-2">
+            {isFutureWeek ? '该周期尚未开始' : '本周尚未生成周报'}
           </h2>
-          <p className="text-sm text-[#6b7280] mb-4 max-w-md mx-auto">
-            点击下方按钮，AI 将聚合本周有新拜访或有项目进展的客户动态，生成一份结构化的全团队周报。
+          <p className="text-sm text-[#71717a] mb-4 max-w-md mx-auto">
+            {isFutureWeek
+              ? `${FUTURE_WEEK_NOTICE}。周报仅支持生成当前周与历史周，周期以北京时间周一为起点。`
+              : '点击下方按钮，AI 将聚合本周有新拜访或有项目进展的客户动态，生成一份结构化的全团队周报。'}
           </p>
 
           {/* Coverage scope */}
           {aggData && (
             <div className="mb-6 max-w-md mx-auto">
-              <div className="flex items-center justify-center gap-4 text-xs text-[#6b7280] mb-2">
+              <div className="flex items-center justify-center gap-4 text-xs text-[#71717a] mb-2">
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#3b82f6]" />
-                  本周新拜访 <b className="text-[#1a2332]">{aggData.newVisitCount ?? 0}</b> 个客户
+                  <span className="w-2 h-2 rounded-full bg-[#ed1c24]" />
+                  本周新拜访 <b className="text-[#18181b]">{aggData.newVisitCount ?? 0}</b> 个客户
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="w-2 h-2 rounded-full bg-[#10b981]" />
-                  本周有进展 <b className="text-[#1a2332]">{aggData.progressCount ?? 0}</b> 个客户
+                  本周有进展 <b className="text-[#18181b]">{aggData.progressCount ?? 0}</b> 个客户
                 </span>
               </div>
               {aggData.totalCustomers === 0 && !includeAll ? (
@@ -586,15 +598,15 @@ export default function WeeklyReport() {
                   </button>
                 </div>
               ) : includeAll ? (
-                <div className="text-xs text-[#6b7280]">
+                <div className="text-xs text-[#71717a]">
                   已切换为覆盖全部 {aggData.totalCustomers} 个客户 ·{' '}
-                  <button onClick={() => setIncludeAll(false)} className="underline text-[#3b82f6]">
+                  <button onClick={() => setIncludeAll(false)} className="underline text-[#ed1c24]">
                     恢复按本周范围
                   </button>
                 </div>
               ) : (
                 aggData.customers.length > 0 && (
-                  <p className="text-xs text-[#9ca3af]">
+                  <p className="text-xs text-[#a1a1aa]">
                     覆盖：{aggData.customers.map(c => c.name).join('、')}
                   </p>
                 )
@@ -606,40 +618,41 @@ export default function WeeklyReport() {
           {aggData && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6 max-w-2xl mx-auto">
               <div className="bg-[#eff6ff] rounded-lg p-3">
-                <Users className="w-4 h-4 text-[#3b82f6] mx-auto mb-1" />
-                <div className="text-lg font-bold text-[#1a2332]">
+                <Users className="w-4 h-4 text-[#ed1c24] mx-auto mb-1" />
+                <div className="text-lg font-bold text-[#18181b]">
                   {customerCount}
                 </div>
-                <div className="text-xs text-[#6b7280]">本周客户</div>
+                <div className="text-xs text-[#71717a]">本周客户</div>
               </div>
               <div className="bg-[#eef2ff] rounded-lg p-3">
                 <Briefcase className="w-4 h-4 text-[#6366f1] mx-auto mb-1" />
-                <div className="text-lg font-bold text-[#1a2332]">
+                <div className="text-lg font-bold text-[#18181b]">
                   {projectCount}
                 </div>
-                <div className="text-xs text-[#6b7280]">推进项目</div>
+                <div className="text-xs text-[#71717a]">推进项目</div>
               </div>
               <div className="bg-[#fef2f2] rounded-lg p-3">
                 <AlertTriangle className="w-4 h-4 text-[#ef4444] mx-auto mb-1" />
-                <div className="text-lg font-bold text-[#1a2332]">
+                <div className="text-lg font-bold text-[#18181b]">
                   {highRiskCount}
                 </div>
-                <div className="text-xs text-[#6b7280]">高风险项</div>
+                <div className="text-xs text-[#71717a]">高风险项</div>
               </div>
               <div className="bg-[#ecfdf5] rounded-lg p-3">
                 <MessageSquareQuote className="w-4 h-4 text-[#10b981] mx-auto mb-1" />
-                <div className="text-lg font-bold text-[#1a2332]">
+                <div className="text-lg font-bold text-[#18181b]">
                   {newTalkTrackCount}
                 </div>
-                <div className="text-xs text-[#6b7280]">新增话术</div>
+                <div className="text-xs text-[#71717a]">新增话术</div>
               </div>
             </div>
           )}
 
           <button
             onClick={handleGenerate}
-            disabled={!aggregateQuery.data || (aggregateQuery.data.totalCustomers === 0 && !includeAll)}
-            className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-[#3b82f6] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50"
+            disabled={isFutureWeek || !aggregateQuery.data || (aggregateQuery.data.totalCustomers === 0 && !includeAll)}
+            title={isFutureWeek ? FUTURE_WEEK_NOTICE : undefined}
+            className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-[#ed1c24] to-[#7c3aed] text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Sparkles className="w-4 h-4" />
             AI 生成本周周报
@@ -651,15 +664,15 @@ export default function WeeklyReport() {
       {!isLoading && hasReport && (
         <div className="space-y-4">
           {/* Title banner */}
-          <div className="report-banner bg-gradient-to-r from-[#1a2332] to-[#1e3a8a] text-white rounded-xl p-6">
-            <div className="flex items-center gap-2 text-blue-300 text-xs mb-2">
+          <div className="report-banner bg-gradient-to-r from-[#18181b] to-[#1e3a8a] text-white rounded-xl p-6">
+            <div className="flex items-center gap-2 text-red-300 text-xs mb-2">
               <Calendar className="w-3.5 h-3.5" />
               第{weekNum}周 · {weekLabel}
             </div>
             <h2 className="text-xl font-bold">
               {report.title || `第${weekNum}周团队周报`}
             </h2>
-            <div className="mt-3 flex items-center gap-2 flex-wrap text-xs text-blue-200/90">
+            <div className="mt-3 flex items-center gap-2 flex-wrap text-xs text-red-200/90">
               <span className="px-2 py-0.5 rounded-full bg-white/10">覆盖 {customerCount} 个客户</span>
               <span className="px-2 py-0.5 rounded-full bg-white/10">{projectCount} 个项目</span>
               <span className="px-2 py-0.5 rounded-full bg-white/10">{newTalkTrackCount} 条新话术</span>
@@ -667,7 +680,7 @@ export default function WeeklyReport() {
                 <span className="px-2 py-0.5 rounded-full bg-red-400/25 text-red-200">{highRiskCount} 项高风险</span>
               )}
               {report.createdAt && (
-                <span className="ml-auto text-blue-300/70">
+                <span className="ml-auto text-red-300/70">
                   生成于 {new Date(report.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                 </span>
               )}
@@ -686,13 +699,13 @@ export default function WeeklyReport() {
           <ReportGroup
             index="一"
             title="本周工作汇总"
-            icon={<ClipboardList className="w-5 h-5 text-[#3b82f6]" />}
-            accentColor="#3b82f6"
+            icon={<ClipboardList className="w-5 h-5 text-[#ed1c24]" />}
+            accentColor="#ed1c24"
             badge={`${countWorkSummary(content)} 条`}
           >
             <StringListSection
               title="客户拜访"
-              accentColor="#3b82f6"
+              accentColor="#ed1c24"
               items={content.workSummary.customerVisits}
               isEditing={isEditing}
               onItemsChange={(items) => {
@@ -711,7 +724,7 @@ export default function WeeklyReport() {
             />
             <StringListSection
               title="对接沟通"
-              accentColor="#3b82f6"
+              accentColor="#ed1c24"
               items={content.workSummary.communications}
               isEditing={isEditing}
               onItemsChange={(items) => {
@@ -730,7 +743,7 @@ export default function WeeklyReport() {
             />
             <StringListSection
               title="项目推进"
-              accentColor="#3b82f6"
+              accentColor="#ed1c24"
               items={content.workSummary.projectAdvancement}
               isEditing={isEditing}
               onItemsChange={(items) => {
@@ -749,7 +762,7 @@ export default function WeeklyReport() {
             />
             <StringListSection
               title="商机跟进"
-              accentColor="#3b82f6"
+              accentColor="#ed1c24"
               items={content.workSummary.opportunityTracking}
               isEditing={isEditing}
               onItemsChange={(items) => {
@@ -1015,8 +1028,8 @@ export default function WeeklyReport() {
           {/* Customer quick links */}
           {aggData &&
             aggData.customers.length > 0 && (
-              <div className="bg-white rounded-xl border border-[#e5e5e0] p-5">
-                <h3 className="text-sm font-semibold text-[#1a2332] mb-3">
+              <div className="bg-white rounded-xl border border-[#e4e4e7] p-5">
+                <h3 className="text-sm font-semibold text-[#18181b] mb-3">
                   本周涉及客户
                 </h3>
                 <div className="flex flex-wrap gap-2">
@@ -1024,7 +1037,7 @@ export default function WeeklyReport() {
                     <Link
                       key={c.id}
                       to={`/customers/${c.name}`}
-                      className="px-3 py-1.5 text-xs text-[#3b82f6] bg-blue-50 rounded-full hover:bg-blue-100 transition-colors"
+                      className="px-3 py-1.5 text-xs text-[#ed1c24] bg-red-50 rounded-full hover:bg-red-100 transition-colors"
                     >
                       {c.name}
                     </Link>
@@ -1040,8 +1053,9 @@ export default function WeeklyReport() {
         <div className="mt-6 flex justify-center no-print">
           <button
             onClick={handleGenerate}
-            disabled={isGenerating}
-            className="inline-flex items-center gap-2 px-4 py-2 border border-[#e5e5e0] text-[#6b7280] text-sm rounded-lg hover:bg-[#f5f5f0] transition-colors disabled:opacity-50"
+            disabled={isGenerating || isFutureWeek}
+            title={isFutureWeek ? FUTURE_WEEK_NOTICE : undefined}
+            className="inline-flex items-center gap-2 px-4 py-2 border border-[#e4e4e7] text-[#71717a] text-sm rounded-lg hover:bg-[#fafafa] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Sparkles className="w-4 h-4" />
             重新生成完整周报
