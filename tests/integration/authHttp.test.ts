@@ -668,6 +668,34 @@ describe("project update application compatibility through real HTTP",()=>{
     expect(projectWriteState()).toEqual(after);
   });
 
+  it("keeps a committed update unique when the adapter loses its success response before an old-version retry",async()=>{
+    const f=projectFixture(),token=await login(f.owner.username);
+    const input={projectId:f.project.id,expectedVersion:f.project.version,name:"Committed before response loss",accessLevel:"restricted" as const};
+    let observedStatus:number|undefined,discardedResponses=0;
+    // The real handler commits first. Only this client's returned adapter response is lost.
+    // This is not a TCP failure or browser recovery test.
+    const lossyClient=api(token,response=>{
+      observedStatus=response.status;
+      discardedResponses++;
+      throw new Error("Synthetic adapter response loss after commit");
+    });
+    await expect(lossyClient.project.update.mutate(input)).rejects.toThrow("Synthetic adapter response loss after commit");
+    expect(observedStatus).toBe(200);
+    expect(discardedResponses).toBe(1);
+    const committed=projectWriteState();
+    expect(committed.projects[0]).toMatchObject({id:f.project.id,name:input.name,accessLevel:input.accessLevel,version:f.project.version+1,memoryRevision:f.project.memoryRevision+1,summaryStatus:"stale"});
+    expect(committed.audits).toHaveLength(1);
+    expect(committed.audits[0]).toMatchObject({actorUserId:f.owner.id,entityId:f.project.id,action:"project.updated"});
+    expect(committed.history).toHaveLength(1);
+    expect(committed.history[0]).toMatchObject({projectId:f.project.id,changeType:"access_level_changed",changedBy:f.owner.id,afterJson:{accessLevel:input.accessLevel}});
+    expect(committed.events).toHaveLength(1);
+    expect(committed.events[0]).toMatchObject({projectId:f.project.id,actionType:"project.access_level_changed",uniqueKey:`project_state_history:${committed.history[0].id}`});
+    expect(committed.outbox).toHaveLength(1);
+    expect(committed.outbox[0]).toMatchObject({aggregateId:f.project.id,aggregateVersion:f.project.version+1,payloadJson:{projectId:f.project.id,changedFields:["name","accessLevel"]}});
+    await expect(api(token).project.update.mutate(input)).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect(projectWriteState()).toEqual(committed);
+  });
+
   it.each(["owner","admin"] as const)("records an access-level update and all transaction side records for %s",async(role)=>{
     const f=projectFixture(),actor=f[role];
     const saved=await api(await login(actor.username)).project.update.mutate({projectId:f.project.id,expectedVersion:f.project.version,accessLevel:"confidential"});
