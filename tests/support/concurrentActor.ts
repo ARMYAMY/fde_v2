@@ -145,6 +145,7 @@ async function execute():Promise<unknown> {
       const client=createTRPCProxyClient<import("../../api/router").AppRouter>({links:[httpBatchLink({url:"http://fixture.invalid/api/trpc",transformer:superjson,headers:{Authorization:`Bearer ${jwt}`},fetch:async(url,init)=>app.fetch(new Request(String(url),init))})]});
       if(input.procedure==="create_source")return client.projectMemory.createTextSource.mutate(input.payload as Parameters<typeof client.projectMemory.createTextSource.mutate>[0]);
       if(input.procedure==="update_requirement")return client.requirement.update.mutate(input.payload as Parameters<typeof client.requirement.update.mutate>[0]);
+      if(input.procedure==="project_update")return client.project.update.mutate(input.payload as Parameters<typeof client.project.update.mutate>[0]);
       if(input.procedure==="accept_candidate")return client.projectMemory.acceptAiCandidate.mutate(input.payload as Parameters<typeof client.projectMemory.acceptAiCandidate.mutate>[0]);
       throw Error("Unsupported HTTP fixture procedure");
     }

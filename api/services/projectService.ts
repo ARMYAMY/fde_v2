@@ -1,19 +1,15 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, like, sql } from "drizzle-orm";
 import {
-  auditLogs,
   customerGroups,
   projectMembers,
-  projectEvents,
   projects,
-  projectStateHistory,
   stages,
   users,
 } from "@db/schema";
 import { type z } from "zod";
 import {
   ProjectCreateSchema,
-  ProjectUpdateSchema,
   type ProjectMemberRole,
 } from "@contracts/project";
 import { getDb } from "../queries/connection";
@@ -22,27 +18,18 @@ import {
   getProjectRow,
 } from "../repositories/projectRepository";
 import {
-  canEditProject,
   canManageProject,
   type ProjectActor,
 } from "./projectPolicy";
 import { enqueueDomainEvent } from "./domainOutbox";
+import { conflict, editableProject, notFound } from "../application/project/writeAccess";
+import { writeAudit, writeStateHistory } from "../repositories/projectWriteRepository";
+import type { ProjectWriteTransaction } from "../repositories/projectWriteRepository";
+
+export { updateProject } from "../application/project/updateProject";
 
 type ProjectRow = typeof projects.$inferSelect;
-type ProjectTx = Parameters<
-  Parameters<ReturnType<typeof getDb>["transaction"]>[0]
->[0];
-
-function notFound(): never {
-  throw new TRPCError({ code: "NOT_FOUND", message: "项目不存在或无权访问" });
-}
-
-function conflict(): never {
-  throw new TRPCError({
-    code: "CONFLICT",
-    message: "项目已被其他人更新，请刷新后重试",
-  });
-}
+type ProjectTx = ProjectWriteTransaction;
 
 function projectCode(tx: ProjectTx) {
   const year = new Date().getFullYear();
@@ -58,68 +45,6 @@ function projectCode(tx: ProjectTx) {
     ? Number.parseInt(latest.code.slice(prefix.length), 10) + 1
     : 1;
   return `${prefix}${String(Number.isFinite(sequence) ? sequence : 1).padStart(4, "0")}`;
-}
-
-function writeAudit(
-  tx: ProjectTx,
-  actorId: number,
-  entityType: string,
-  entityId: number,
-  action: string,
-  beforeJson: Record<string, unknown> | null,
-  afterJson: Record<string, unknown> | null
-) {
-  tx.insert(auditLogs)
-    .values({
-      actorUserId: actorId,
-      entityType,
-      entityId,
-      action,
-      beforeJson,
-      afterJson,
-      source: "human",
-    })
-    .run();
-}
-
-function writeStateHistory(
-  tx: ProjectTx,
-  projectId: number,
-  changeType: string,
-  actorId: number,
-  beforeJson: Record<string, unknown> | null,
-  afterJson: Record<string, unknown> | null,
-  reason?: string | null
-) {
-  const history = tx
-    .insert(projectStateHistory)
-    .values({
-      projectId,
-      changeType,
-      changedBy: actorId,
-      beforeJson,
-      afterJson,
-      reason,
-    })
-    .returning()
-    .get();
-  tx.insert(projectEvents)
-    .values({
-      projectId,
-      eventType: "project_state",
-      title: `项目变化：${changeType}`,
-      summary: reason ?? null,
-      occurredAt: history.createdAt ?? new Date(),
-      sourceState: "human",
-      targetType: "project",
-      targetId: projectId,
-      actionType: `project.${changeType}`,
-      importance: "key",
-      uniqueKey: `project_state_history:${history.id}`,
-      createdBy: actorId,
-    })
-    .onConflictDoNothing()
-    .run();
 }
 
 async function approvedUserOrThrow(userId: number) {
@@ -150,19 +75,6 @@ async function validStageOrThrow(stageId: number, businessType: string) {
       message: "阶段类型与商机/项目类型不匹配",
     });
   }
-}
-
-async function editableProject(actor: ProjectActor, projectId: number) {
-  const project = await getProjectRow(actor, projectId);
-  if (!project) notFound();
-  const membership =
-    actor.role === "admin"
-      ? null
-      : await getActiveMembership(projectId, actor.id);
-  if (!canEditProject(actor, project, membership)) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "没有项目编辑权限" });
-  }
-  return { project, membership };
 }
 
 async function manageableProject(actor: ProjectActor, projectId: number) {
@@ -250,87 +162,6 @@ export async function createProject(
       },
     });
     return created;
-  });
-}
-
-export async function updateProject(
-  actor: ProjectActor,
-  input: z.infer<typeof ProjectUpdateSchema>
-) {
-  const { project } = await editableProject(actor, input.projectId);
-  const accessLevelChanged = input.accessLevel !== undefined && input.accessLevel !== project.accessLevel;
-  if (accessLevelChanged && !canManageProject(actor, project)) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "只有项目负责人或管理员可以修改访问级别",
-    });
-  }
-  const changes = {
-    ...(input.name !== undefined ? { name: input.name } : {}),
-    ...(input.background !== undefined ? { background: input.background } : {}),
-    ...(input.objective !== undefined ? { objective: input.objective } : {}),
-    ...(input.scope !== undefined ? { scope: input.scope } : {}),
-    ...(input.currentSituation !== undefined
-      ? { currentSituation: input.currentSituation }
-      : {}),
-    ...(accessLevelChanged
-      ? { accessLevel: input.accessLevel }
-      : {}),
-    ...(input.riskLevel !== undefined ? { riskLevel: input.riskLevel } : {}),
-    ...(input.startAt !== undefined ? { startAt: input.startAt } : {}),
-    ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {}),
-  };
-  if (Object.keys(changes).length === 0) return project;
-  const now = new Date();
-  return getDb().transaction(tx => {
-    const result = tx
-      .update(projects)
-      .set({
-        ...changes,
-        version: sql`${projects.version} + 1`,
-        memoryRevision: sql`${projects.memoryRevision} + 1`,
-        summaryStatus: "stale",
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(projects.id, project.id),
-          eq(projects.version, input.expectedVersion)
-        )
-      )
-      .run();
-    if (result.changes !== 1) conflict();
-    const after = { ...project, ...changes, version: project.version + 1 };
-    writeAudit(
-      tx,
-      actor.id,
-      "project",
-      project.id,
-      "project.updated",
-      project,
-      after
-    );
-    if (
-      input.accessLevel !== undefined &&
-      input.accessLevel !== project.accessLevel
-    ) {
-      writeStateHistory(
-        tx,
-        project.id,
-        "access_level_changed",
-        actor.id,
-        { accessLevel: project.accessLevel },
-        { accessLevel: input.accessLevel }
-      );
-    }
-    enqueueDomainEvent(tx, {
-      eventType: "project.updated",
-      aggregateType: "project",
-      aggregateId: project.id,
-      aggregateVersion: project.version + 1,
-      payload: { projectId: project.id, changedFields: Object.keys(changes) },
-    });
-    return after;
   });
 }
 

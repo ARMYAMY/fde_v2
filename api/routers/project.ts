@@ -15,6 +15,7 @@ import {
   readProjectOverview,
 } from "../application/project/readProject";
 import { assertProjectSpaceEnabled } from "../services/featureFlags";
+import { updateProject } from "../application/project/updateProject";
 import {
   addProjectMember,
   archiveProject,
@@ -23,7 +24,6 @@ import {
   convertProject,
   createProject,
   removeProjectMember,
-  updateProject,
   updateProjectMember,
 } from "../services/projectService";
 
