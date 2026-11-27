@@ -185,6 +185,118 @@ function projectFixture() {
   return {admin,owner,member,viewer,project,source,input};
 }
 
+describe("project read application compatibility through real HTTP", () => {
+  it.each(["internal", "restricted", "confidential"] as const)(
+    "keeps %s list/detail visibility, response fields and capabilities consistent",
+    async accessLevel => {
+      const f = projectFixture();
+      const observer = addUser("read-observer");
+      db.update(schema.projects).set({ accessLevel }).where(eq(schema.projects.id, f.project.id)).run();
+      db.insert(schema.projectMembers).values({
+        projectId: f.project.id, userId: observer.id, role: "observer",
+        canViewConfidential: 1, createdBy: f.admin.id,
+      }).run();
+      const businessState = () => ({
+        projects: db.select().from(schema.projects).all(),
+        members: db.select().from(schema.projectMembers).all(),
+        sources: db.select().from(schema.sourceDocuments).all(),
+        history: db.select().from(schema.projectStateHistory).all(),
+        audit: db.select().from(schema.auditLogs).all(),
+        events: db.select().from(schema.projectEvents).all(),
+        outbox: db.select().from(schema.domainOutbox).all(),
+      });
+      const before = businessState();
+
+      for (const user of [f.admin, f.owner, f.member, observer, f.viewer]) {
+        const client = api(await login(user.username));
+        const privileged = user.id === f.admin.id || user.id === f.owner.id;
+        const readable = privileged || user.id === observer.id ||
+          (user.id === f.member.id && accessLevel !== "confidential") ||
+          (user.id === f.viewer.id && accessLevel === "internal");
+        const listed = await client.project.list.query({ search: f.project.name });
+        expect(listed.items.some(item => item.id === f.project.id)).toBe(readable);
+
+        if (!readable) {
+          for (const read of [client.project.get, client.project.getOverview]) {
+            await expect(read.query({ projectId: f.project.id })).rejects.toMatchObject({
+              data: { code: "NOT_FOUND" }, message: "项目不存在或无权访问",
+            });
+          }
+          continue;
+        }
+
+        const detail = await client.project.get.query({ projectId: f.project.id });
+        expect(Object.keys(detail).sort()).toEqual([
+          "abilities", "customerName", "history", "members", "ownerName", "project", "stageColor", "stageName",
+        ]);
+        expect(detail).toMatchObject({
+          project: { id: f.project.id, accessLevel, version: 0 },
+          customerName: "Synthetic customer", ownerName: f.owner.username,
+          stageName: null, stageColor: null, history: [],
+          abilities: {
+            canEdit: privileged || user.id === f.member.id,
+            canManage: privileged,
+          },
+        });
+        expect(detail.members.map(member => member.userId)).toEqual([f.owner.id, f.member.id, observer.id]);
+        const overview = await client.project.getOverview.query({ projectId: f.project.id });
+        expect(overview).toMatchObject({
+          ...detail,
+          counts: {
+            actionItems: { total: 0, open: 0 },
+            projectTasks: { total: 0, open: 0, inProgress: 0, blocked: 0, unassigned: 0 },
+            milestones: { total: 0, upcoming: 0 }, weeklyProgress: 0,
+            pendingAiCandidates: 0, openRisks: 0,
+          },
+        });
+      }
+
+      // Authentication may write login logs; project reads must not write business records.
+      expect(businessState()).toEqual(before);
+    }
+  );
+
+  it("keeps project filters and cursor pagination while excluding unrelated matches", async () => {
+    const f = projectFixture();
+    const addProject = (code: string, extra: Partial<typeof schema.projects.$inferInsert> = {}) =>
+      db.insert(schema.projects).values({
+        code, name: `Read fixture ${code}`, customerGroupId: f.project.customerGroupId,
+        ownerUserId: f.owner.id, businessType: "project", status: "active", ...extra,
+      }).returning().get();
+    const first = addProject("READ-A"), second = addProject("READ-B");
+    addProject("READ-HOLD", { status: "on_hold" });
+    addProject("READ-OPPORTUNITY", { businessType: "opportunity" });
+    addProject("READ-OTHER-OWNER", { ownerUserId: f.admin.id });
+    const client = api(await login(f.owner.username));
+    const input = {
+      search: "Read fixture", businessType: "project" as const,
+      status: "active" as const, ownerUserId: f.owner.id, limit: 1,
+    };
+    const page1 = await client.project.list.query(input);
+    expect(page1.items.map(item => item.id)).toEqual([second.id]);
+    expect(page1.nextCursor).toBe(second.id);
+    const page2 = await client.project.list.query({ ...input, cursor: page1.nextCursor });
+    expect(page2.items.map(item => item.id)).toEqual([first.id]);
+    expect(page2.nextCursor).toBeUndefined();
+  });
+
+  it("preserves unauthenticated, invalid-id and missing-project error boundaries", async () => {
+    const f = projectFixture();
+    for (const read of [api().project.get, api().project.getOverview]) {
+      await expect(read.query({ projectId: f.project.id })).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    }
+    const client = api(await login(f.viewer.username));
+    for (const read of [client.project.get, client.project.getOverview]) {
+      for (const projectId of [0, -1, 1.5]) {
+        await expect(read.query({ projectId })).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+      }
+      await expect(read.query({ projectId: f.project.id + 9999 })).rejects.toMatchObject({
+        data: { code: "NOT_FOUND" }, message: "项目不存在或无权访问",
+      });
+    }
+  });
+});
+
 describe("real HTTP project data boundaries",()=>{
   it("allows admin, owner and member raw access while ordinary team members only receive summaries",async()=>{
     const f=projectFixture();
