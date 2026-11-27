@@ -2,9 +2,9 @@ name: Isolated test foundation
 
 on:
   pull_request:
-    branches: [main, codex/https-ip-gateway]
+    branches: [main, dev-architecture, codex/https-ip-gateway]
   push:
-    branches: [main]
+    branches: [main, dev-architecture]
   workflow_dispatch:
     inputs:
       rollback_only:
@@ -32,6 +32,20 @@ jobs:
         with:
           persist-credentials: false
           clean: false
+      - name: Record exact check context
+        env:
+          FDE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          FDE_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          context = {name: os.environ.get(name, "") for name in (
+              "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA", "GITHUB_RUN_ID",
+              "GITHUB_RUN_ATTEMPT", "FDE_PR_HEAD", "FDE_PR_BASE")}
+          context["sourceTree"] = subprocess.check_output(
+              ["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+          print("FDE_CHECK_CONTEXT " + json.dumps(context, sort_keys=True))
+          PY
       - name: Prepare dependencies without project lifecycle scripts
         run: docker build --file scripts/ci/Dockerfile --tag fde-test-tools .
       - name: Checkout approved frontend type baseline
@@ -81,6 +95,14 @@ jobs:
             timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh | tee "${RUNNER_TEMP}/fde-checks.log"
       - name: Rehearse two independent systemd services in an offline disposable VM
         run: bash scripts/ci/https-systemd-vm.sh
+      - name: Retain bounded offline VM failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-systemd-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fde-systemd-diagnostics/*.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Collect bounded synthetic reports after container exit
         if: always() && !inputs.rollback_only
         run: python3 scripts/ci/collect-reports.py
