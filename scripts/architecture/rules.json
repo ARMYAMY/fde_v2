@@ -3,6 +3,7 @@
   "version": "fde-boundaries-v1",
   "sourceRoots": ["src", "api", "contracts", "db", "domain"],
   "browserEntries": ["src/main.tsx", "src/prototype/main.tsx"],
+  "serverEntries": ["api/boot.ts", "api/workers/documentParserChild.ts"],
   "serverRoots": ["api", "db"],
   "domainForbiddenRoots": ["api", "db", "src"],
   "dataRoots": ["db", "api/queries", "api/repositories"],
