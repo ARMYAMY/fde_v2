@@ -738,6 +738,22 @@ describe("project update application compatibility through real HTTP",()=>{
     expect(state.projects[0]).toMatchObject({version,memoryRevision:3,accessLevel,name:"Updated by member"});
   });
 
+  it("hides confidential projects from zero-grant members and observers for updates and no-ops",async()=>{
+    const f=projectFixture(),observer=addUser("update-confidential-zero-grant");
+    db.update(schema.projects).set({accessLevel:"confidential"}).where(eq(schema.projects.id,f.project.id)).run();
+    db.update(schema.projectMembers).set({canViewConfidential:0}).where(eq(schema.projectMembers.projectId,f.project.id)).run();
+    db.insert(schema.projectMembers).values({projectId:f.project.id,userId:observer.id,role:"observer",canViewConfidential:0,createdBy:f.admin.id}).run();
+    const before=projectWriteState();
+    for(const user of [f.member,observer]) {
+      const client=api(await login(user.username));
+      for(const changes of [{},{name:"Hidden project overwrite"}]) {
+        await expect(client.project.update.mutate({projectId:f.project.id,expectedVersion:0,...changes}))
+          .rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+        expect(projectWriteState()).toEqual(before);
+      }
+    }
+  });
+
   it("keeps member access-level escalation and cross-project writes rejected without partial changes",async()=>{
     const f=projectFixture(),client=api(await login(f.member.username));
     const foreign=db.insert(schema.projects).values({code:"FIXTURE-FOREIGN",name:"Foreign restricted project",customerGroupId:f.project.customerGroupId,ownerUserId:f.viewer.id,accessLevel:"restricted"}).returning().get();
