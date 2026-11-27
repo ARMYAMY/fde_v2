@@ -280,7 +280,7 @@ describe("project read application compatibility through real HTTP", () => {
     const foreignSource = db.insert(schema.sourceDocuments).values({
       projectId: foreignProject.id, customerGroupId: foreignGroup.id,
       sourceType: "meeting", title: "Foreign source", contentText: "Foreign fixture evidence",
-      createdBy: f.admin.id,
+      occurredAt: new Date("2026-11-03T00:00:00Z"), createdBy: f.admin.id,
     }).returning().get();
     const seedOverview = (
       project: typeof schema.projects.$inferSelect,
