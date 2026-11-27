@@ -4,11 +4,11 @@
 
 ## 当前阶段与启用条件
 
-Issue #112 建立开发基础：长期集成规则、模块地图、双分支 CI 和第一版依赖检查。工程引导见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)，项目读取样板见 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114)；各项是否已合入及其验证结果，以对应 PR 和 Issue 的记录为准。这不表示全仓六层目录已经迁移完成，也不能代替业务验收。
+Issue #112 建立开发基础：长期集成规则、模块地图、双分支 CI 和第一版依赖检查。工程引导见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)，项目读取样板见 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114)，密码登录样板见 [Issue #115](https://github.com/ARMYAMY/fde_v2/issues/115) 和[身份模块卡](modules/identity.md)；各项合入与验证证据，以对应 PR 和 Issue 的记录为准。这不表示全仓六层目录已经迁移完成，也不能代替业务验收。
 
 规则启用须有 main 引导 PR、main → dev-architecture 回流 PR及对应 CI，完成后由维护者在 Issue #112 登记提交和启用时间。未登记时，按本次 Issue 明确的基线和依赖执行。启用后的普通任务从最新 dev-architecture 建个人任务分支，长期分支不作为多人共写目录。
 
-本文中的现有路径来自固定源码 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8` 的只读盘点。后续按模块 PR 更新实际迁移状态；日常新任务不固定从这个历史 SHA 开工。
+初始路径盘点来自固定源码 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`；模块卡随项目读取、密码登录等实际改动更新。日常任务以当前代码和模块卡定位，不固定从这个历史 SHA 开工。
 
 ## 六层各做什么
 
@@ -30,6 +30,8 @@ contracts 保留输入输出契约；测试和文档贯穿六层。简单模块�
 1. A：合成账号登录、项目列表与基础详情读取。保留真实身份链路、服务端授权、分页和必要关联；项目业务只读不代表登录日志、WAL 或结构自愈无写入。
 2. B：A 通过后，单独验证一个已有项目写入用例的事务、权限、版本冲突、审计和 Outbox。
 3. C：A、B 通过后，再验证一条 AI 生成、人工确认与正式记录链路；模型替身的工程验证不冒充真实模型验收。
+
+A 的密码登录编排入口是 [api/application/identity/login.ts](../../api/application/identity/login.ts)，账号状态纯规则是 [domain/identity/login.ts](../../domain/identity/login.ts)，数据访问是 [loginRepository](../../api/repositories/identity/loginRepository.ts)。路由保留协议、错误和 Cookie 边界，沿用现有安全服务；注册、OAuth、退出、当前用户查询和改密没有随此样板迁移。对照[身份模块卡](modules/identity.md)查看故障与部分成功边界，不将合成密码登录验收当作真实 GitHub OAuth 验收。
 
 只读、写入和 AI 阶段各自有 Issue、范围、非作者评审与 CI。暂不纳入首轮不等于取消原产品功能。原页面、接口、数据结构和权限在迁移中保持兼容，不以功能不完整的骨架替换可用基线。
 
