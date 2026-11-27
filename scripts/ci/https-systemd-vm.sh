@@ -3,6 +3,21 @@ set -euo pipefail
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test "$(uname -m)" = x86_64
 vm=$(mktemp -d "${RUNNER_TEMP}/fde-systemd-XXXXXX")
+retain_failure_diagnostics() {
+  local code=$1 name
+  if [ "$code" -eq 0 ]; then return; fi
+  mkdir -p "${RUNNER_TEMP}/fde-systemd-diagnostics"
+  # Only synthetic offline guest output; bound every file before host retention.
+  for name in first.log first.log.test second.log second.log.test third.log third.log.test; do
+    if [ -f "$vm/$name" ]; then
+      tail -c 2097152 "$vm/$name" > "${RUNNER_TEMP}/fde-systemd-diagnostics/$name.log"
+    fi
+  done
+  if [ -f "$vm/first.log" ]; then
+    grep -anE -A 18 -B 3 'FDE_VM_SETUP|Traceback|Error:|Exception|cloud-init.*failed' "$vm/first.log" | tail -150 | tail -c 262144 || true
+  fi
+}
+trap 'retain_failure_diagnostics "$?"' EXIT
 mkdir "$vm/payload" "$vm/seed"
 docker cp fde-checks:/vm-fixture/. "$vm/payload/"
 docker cp -L fde-checks:/usr/local/bin/node "$vm/payload/node"
@@ -22,7 +37,7 @@ cat >seed/user-data <<'EOF'
 runcmd:
   - [mkdir, -p, /mnt/fde-fixture]
   - [mount, -o, ro, /dev/disk/by-label/FDEPAYLOAD, /mnt/fde-fixture]
-  - [bash, -c, 'if ! test -e /var/lib/fde-ci-installed; then python3 /mnt/fde-fixture/systemd-guest.py install >/dev/ttyS0 2>&1 && touch /var/lib/fde-ci-installed && echo FDE_VM_SETUP_OK >/dev/ttyS0; systemctl poweroff --no-block; fi']
+  - [bash, -c, 'if ! test -e /var/lib/fde-ci-installed; then printf "\nFDE_VM_SETUP_START\n" >/dev/ttyS0; if python3 /mnt/fde-fixture/systemd-guest.py install >/dev/ttyS0 2>&1 && touch /var/lib/fde-ci-installed; then printf "\nFDE_VM_SETUP_OK\n" >/dev/ttyS0; else code=$?; printf "\nFDE_VM_SETUP_FAILED exit=%s\n" "$code" >/dev/ttyS0; fi; systemctl poweroff --no-block; fi']
 EOF
 echo 'instance-id: fde-isolated-systemd' >seed/meta-data
 echo 'version: 2
