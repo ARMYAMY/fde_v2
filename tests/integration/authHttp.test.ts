@@ -256,6 +256,114 @@ describe("project read application compatibility through real HTTP", () => {
     }
   );
 
+  it("scopes nonempty overview counts, history and members to the authorized project", async () => {
+    const f = projectFixture();
+    const foreignGroup = db.insert(schema.customerGroups).values({
+      name: "Foreign overview customer", normalizedName: "foreign-overview-customer",
+    }).returning().get();
+    const foreignProject = db.insert(schema.projects).values({
+      code: "OVERVIEW-FOREIGN", name: "Foreign overview project",
+      customerGroupId: foreignGroup.id, ownerUserId: f.admin.id, accessLevel: "restricted",
+    }).returning().get();
+    const extraMember = addUser("foreign-overview-observer");
+    for (const [user, role] of [[f.admin, "owner"], [f.viewer, "developer"], [extraMember, "observer"]] as const) {
+      db.insert(schema.projectMembers).values({
+        projectId: foreignProject.id, userId: user.id, role, createdBy: f.admin.id,
+      }).run();
+    }
+    const foreignSource = db.insert(schema.sourceDocuments).values({
+      projectId: foreignProject.id, customerGroupId: foreignGroup.id,
+      sourceType: "meeting", title: "Foreign source", contentText: "Foreign fixture evidence",
+      createdBy: f.admin.id,
+    }).returning().get();
+    const seedOverview = (
+      project: typeof schema.projects.$inferSelect,
+      sourceId: number,
+      label: string,
+      states: {
+        actions: string[]; plans: string[]; milestones: string[];
+        progress: number; candidates: string[]; risks: string[]; histories: number;
+      },
+    ) => {
+      const visit = db.insert(schema.customers).values({
+        slug: `overview-${project.id}`, name: `${label} visit`,
+        data: {}, customerGroupId: project.customerGroupId,
+      }).returning().get();
+      for (const [i, status] of states.actions.entries()) db.insert(schema.actionItems).values({
+        projectId: project.id, customerGroupId: project.customerGroupId, sourceVisitId: visit.id,
+        fingerprint: `${label}-action-${i}`, content: `${label} action ${i}`, owner: "us", status,
+      }).run();
+      for (const [i, status] of states.plans.entries()) db.insert(schema.projectPlanItems).values({
+        projectId: project.id, itemType: "task", code: `${label}-task-${i}`, title: `${label} task ${i}`,
+        status, ownerUserId: status === "in_progress" ? project.ownerUserId : null,
+        createdBy: project.ownerUserId,
+      }).run();
+      for (const [i, status] of states.milestones.entries()) db.insert(schema.milestones).values({
+        projectId: project.id, customerGroupId: project.customerGroupId, customerId: visit.id,
+        title: `${label} milestone ${i}`, date: "2026-11-30", status,
+      }).run();
+      for (let i = 0; i < states.progress; i++) db.insert(schema.weeklyProgress).values({
+        projectId: project.id, customerId: visit.id, weekStart: "2026-11-23", ourAction: `${label} progress ${i}`,
+      }).run();
+      const run = db.insert(schema.projectAiRuns).values({
+        projectId: project.id, sourceScopeJson: [sourceId], model: "offline-fixture",
+        promptVersion: "overview-v1", inputHash: `${label}-input`, createdBy: project.ownerUserId,
+      }).returning().get();
+      for (const [i, status] of states.candidates.entries()) db.insert(schema.projectAiCandidates).values({
+        projectId: project.id, aiRunId: run.id, candidateType: "requirement",
+        payloadJson: { title: `${label} candidate ${i}` }, sourceDocumentId: sourceId,
+        evidenceQuote: `${label} fixture evidence`, evidenceLocatorJson: {}, dedupeKey: `${label}-candidate-${i}`, status,
+      }).run();
+      for (const [i, status] of states.risks.entries()) db.insert(schema.projectRisks).values({
+        projectId: project.id, code: `${label}-risk-${i}`, description: `${label} risk ${i}`,
+        status, createdBy: project.ownerUserId,
+      }).run();
+      const historyIds: number[] = [];
+      for (let i = 0; i < states.histories; i++) historyIds.push(db.insert(schema.projectStateHistory).values({
+        projectId: project.id, changeType: "updated", reason: `${label}-history-${i}`,
+        changedBy: project.ownerUserId,
+      }).returning().get().id);
+      return historyIds.reverse();
+    };
+    const ownHistory = seedOverview(f.project, f.source.id, "own", {
+      actions: ["open", "in_progress", "done"], plans: ["in_progress", "blocked", "done"],
+      milestones: ["upcoming", "done"], progress: 1,
+      candidates: ["pending", "accepted"], risks: ["open", "closed"], histories: 1,
+    });
+    const foreignHistory = seedOverview(foreignProject, foreignSource.id, "foreign", {
+      actions: ["open", "open", "open", "in_progress", "done"],
+      plans: ["not_started", "not_started", "blocked", "blocked", "done"],
+      milestones: ["upcoming", "upcoming", "upcoming", "done"], progress: 2,
+      candidates: ["pending", "pending", "pending", "rejected"],
+      risks: ["open", "open", "in_progress", "closed"], histories: 2,
+    });
+    const member = api(await login(f.member.username));
+    const own = await member.project.getOverview.query({ projectId: f.project.id });
+    expect(own.customerName).toBe("Synthetic customer");
+    expect(own.ownerName).toBe(f.owner.username);
+    expect(own.members.map(row => row.userId)).toEqual([f.owner.id, f.member.id]);
+    expect(own.history.map(row => row.id)).toEqual(ownHistory);
+    expect(own.history.every(row => row.projectId === f.project.id)).toBe(true);
+    expect(own.counts).toEqual({
+      actionItems: { total: 3, open: 2 },
+      projectTasks: { total: 3, open: 2, inProgress: 1, blocked: 1, unassigned: 1 },
+      milestones: { total: 2, upcoming: 1 }, weeklyProgress: 1, pendingAiCandidates: 1, openRisks: 1,
+    });
+    const foreign = await api(await login(f.admin.username)).project.getOverview.query({ projectId: foreignProject.id });
+    expect(foreign.customerName).toBe("Foreign overview customer");
+    expect(foreign.ownerName).toBe(f.admin.username);
+    expect(foreign.members.map(row => row.userId)).toEqual([f.admin.id, f.viewer.id, extraMember.id]);
+    expect(foreign.history.map(row => row.id)).toEqual(foreignHistory);
+    expect(foreign.history.every(row => row.projectId === foreignProject.id)).toBe(true);
+    expect(foreign.counts).toEqual({
+      actionItems: { total: 5, open: 4 },
+      projectTasks: { total: 5, open: 4, inProgress: 0, blocked: 2, unassigned: 4 },
+      milestones: { total: 4, upcoming: 3 }, weeklyProgress: 2, pendingAiCandidates: 3, openRisks: 3,
+    });
+    await expect(member.project.getOverview.query({ projectId: foreignProject.id }))
+      .rejects.toMatchObject({ data: { code: "NOT_FOUND" }, message: "项目不存在或无权访问" });
+  });
+
   it("keeps project filters and cursor pagination while excluding unrelated matches", async () => {
     const f = projectFixture();
     const addProject = (code: string, extra: Partial<typeof schema.projects.$inferInsert> = {}) =>
