@@ -31,10 +31,10 @@ Issue 列表可按 Labels 筛选缺陷、需求或咨询。维护者在确认性
 
 ## 3. 建分支、开发与自测
 
-从核验后的最新 `origin/main` 建任务分支和独立工作树。命名、基线和逐步命令统一见[基线与任务](docs/team/GIT_WORKFLOW.md#基线与任务)及[创建工作树](scripts/local-ops/README.md#创建任务工作树)，不在有他人改动的目录切换 main。
+先核对[流程启用记录](docs/team/GIT_WORKFLOW.md#基线与任务)。启用后从核验后的最新 `origin/dev-architecture` 建 `codex/账号-Issue编号-描述` 任务分支和独立工作树，记录完整 SHA。命名、基线和逐步命令统一见[基线与任务](docs/team/GIT_WORKFLOW.md#基线与任务)及[创建工作树](scripts/local-ops/README.md#创建任务工作树)，不在有他人改动的目录切换分支，不直接修改两个长期分支。
 
 
-README 与代码地图仍在 PR #97 评审；当前可以先查 [页面路由](src/App.tsx) 和 [接口注册](api/router.ts)。优先复用项目里的组件、服务和校验。涉及公共布局、权限、接口契约、数据库或部署时，先在 Issue 说明可能受影响的模块。代码风格沿用仓库的 [ESLint 配置](eslint.config.js) 和现有文件写法。提交前只暂存本任务涉及的文件，格式化也只针对本次改动。
+[模块地图](docs/architecture/module-map.md)是业务入口导航，README／历史代码地图另在 PR #97 维护；当前也可查 [页面路由](src/App.tsx) 和 [接口注册](api/router.ts)。优先复用项目里的组件、服务和校验。涉及公共布局、权限、接口契约、数据库或部署时，先在 Issue 说明可能受影响的模块。代码风格沿用仓库的 [ESLint 配置](eslint.config.js) 和现有文件写法。提交前只暂存本任务涉及的文件，格式化也只针对本次改动。
 
 | 改动类型 | 至少要验证什么 |
 | --- | --- |
@@ -55,16 +55,16 @@ README 与代码地图仍在 PR #97 评审；当前可以先查 [页面路由](s
 
 ## 4. 提交 PR、评审与合并
 
-1. 向 `main` 提交 PR，按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md) 写明关联 Issue、修改和影响范围、验证证据、验收步骤。API 或 Agent 创建的 PR 也按同样结构填写。
+1. 普通任务向 `dev-architecture` 提交 PR，主动核对 base；晋级、main 回流和紧急修复按[开发流程](docs/team/GIT_WORKFLOW.md)分别处理。按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md) 写明关联 Issue、修改和影响范围、验证证据、验收步骤。API 或 Agent 创建的 PR 也按同样结构填写。
 2. 成员提交的 PR 由技术负责人审查。统筹负责人或技术负责人提交的 PR，由其他成员交叉审查。涉及公共模块时，请熟悉受影响部分的成员一起看。评审重点是需求是否完成、权限和数据是否正确，以及验证证据是否足够。
-3. 认领人处理评审意见并更新验证结果。适用检查通过、评审通过后，由有合并权限的成员合并。按团队发布节奏汇总已合并改动，发布执行人另取得本次具体授权后部署，纯文档不重启服务。
+3. 认领人处理评审意见并更新验证结果。维护者核对最新来源／目标组合、适用 CI 和非作者审批后合入集成；集成验收后经独立 PR 晋级 main。正式包只从固定 main 生成，实际部署另取本次具体授权；纯文档不重启服务。
 
-PR 完整解决 Bug 时用 `Fixes #123`，完整实现需求时用 `Closes #123`。两者会在合并到默认分支时自动关闭 Issue。PR 只完成一部分，或 Issue 需要留到发布验收时，用 `Refs #123` 并在原 Issue 写清剩余事项。[GitHub 关联说明](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)
+普通任务在集成／发布验收仍有事项时用 `Refs #123`，合入 dev-architecture 不自动关闭任务。`Fixes #123`／`Closes #123` 在合入默认分支时会关闭 Issue，只有原 Issue 验收已全部满足才使用；否则晋级 PR 也用 Refs 并写清剩余事项。[GitHub 关联说明](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)
 
 ## 5. 验收与计分
 
 - 应用改动按 [运维手册](scripts/local-ops/README.md)发布。需要上线复测的任务，由验收人在 Issue 记录操作结果。通过后关闭仍打开的 Issue。
-- 开发完成后，用复核 Agent 根据实际改动和验证证据复核难度，把结果和理由写回原 Issue。代码通过审查并合并后，按完整任务计入周统计。一个任务拆成多个 PR，仍按一个任务计分。多人协作时，由参与成员协商分值拆分并同步给统筹负责人。
+- 开发完成后，用复核 Agent 根据实际改动和验证证据复核难度，把结果和理由写回原 Issue。按既有“完整任务”标准计入周统计；仅合入集成分支但仍有原定验收时不伪称任务已完成，也不因流程调整擅自修改计分制度。一个任务拆成多个 PR，仍按一个任务计分。多人协作时，由参与成员协商分值拆分并同步给统筹负责人。
 - 发布记录按新增功能、功能优化、问题修复整理，关联相应 Issue 和 PR，例如“修复普通成员保存项目背景的问题（#123，PR #124）”。
 
 本指南参考了 [CordysCRM 的反馈模板分类](https://github.com/1Panel-dev/CordysCRM/tree/main/.github/ISSUE_TEMPLATE)。

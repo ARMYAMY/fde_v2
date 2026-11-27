@@ -1,6 +1,6 @@
 # 第一次协作试跑
 
-先等本 SOP PR #99 经非作者评审、检查通过后合入 `main`。这次只验证成员能否独立走通协作，不同时修改权限、初始化服务器或重新部署应用。
+先核对[流程启用记录](GIT_WORKFLOW.md#基线与任务)。本清单用于 Issue #112 引导和回流完成后的普通任务流程，尚未登记启用前先按任务记录的基线执行。只验证协作，不修改权限、初始化服务器或部署应用；下方 Issue #108 历史快照保持原样。
 
 ## 选一个小任务
 
@@ -19,9 +19,9 @@ $branch = "codex/armyamy-$issue-sop-trial"
 $tree = Join-Path (Split-Path $entry -Parent) "fde-worktrees/armyamy-$issue-sop-trial"
 git -C $entry status --short
 git -C $entry worktree list
-git -C $entry fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
-if ($LASTEXITCODE -ne 0) { throw '获取 main 失败，先处理原因' }
-$base = git -C $entry rev-parse --verify 'refs/remotes/origin/main^{commit}'
+git -C $entry fetch --no-tags origin refs/heads/dev-architecture:refs/remotes/origin/dev-architecture
+if ($LASTEXITCODE -ne 0) { throw '获取 dev-architecture 失败，先处理原因' }
+$base = git -C $entry rev-parse --verify 'refs/remotes/origin/dev-architecture^{commit}'
 if ($LASTEXITCODE -ne 0) { throw '无法确认基线' }
 if (Test-Path -LiteralPath $tree) { throw '目录已存在，先检查归属' }
 git -C $entry worktree add -b $branch $tree $base
@@ -46,9 +46,9 @@ git ls-remote origin "refs/heads/$branch"
 
 ## PR 与验收
 
-向 `main` 开 PR，正文用 `Refs #实际编号`，填写真实验证和剩余项。让非作者评审人核对最新提交及 CI；由维护者合并，再记录合入 SHA、验收结果后关闭 Issue。不要自行批准自己的 PR，也不要强推。
+向 `dev-architecture` 开 PR，正文用 `Refs #实际编号`，填写真实验证和剩余项。让非作者评审人核对最新提交及 CI；由维护者合并，再记录合入 SHA、验收结果后关闭 Issue。不要自行批准自己的 PR，也不要强推。
 
-文档合并后服务仍运行原应用包，这是正常结果。先用[运维手册](../../scripts/local-ops/README.md)只读核对入口、当前版本和恢复点，填写一份“未执行发布”的操作单即可。
+文档合并后服务仍运行原应用包，这是正常结果。本轮直接记录“未执行发布”，不为文档试跑连接服务器。运行历史资料仅从[运维手册](../../scripts/local-ops/README.md)查阅；不要把快照当作实时状态。集成验收和晋级 main 的记录分别填写，两个长期分支不清理。
 
 下一轮选低风险应用改动，才实际走“候选包 → 副本验证 → 新备份 → 获准切换主服务 → 线上验收”。不得为了完成演练而重启线上，后续发布另取对应授权。
 
