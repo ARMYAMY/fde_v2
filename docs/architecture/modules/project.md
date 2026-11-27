@@ -38,7 +38,7 @@
 
 - [projectPolicy.test.ts](../../../api/services/projectPolicy.test.ts)：继续通过旧兼容入口验证 domain 权威实现的访问级别、成员和观察者规则。
 - [authHttp.test.ts](../../../tests/integration/authHttp.test.ts)：保留原 HTTP 权限和事务用例，新增项目读取兼容场景；按三个访问级别展开，加上非零跨项目聚合、过滤分页和匿名／非法编号／缺失项目边界，共定义六项读取场景，不代表本轮已执行通过。
-- 同一 HTTP 文件的 update 兼容测试共定义 11 个实例，覆盖全部普通字段、负责人／管理员访问级别修改、三类访问级别权限、`canViewConfidential=0` 成员／观察者拒绝、匿名／非法／跨项目边界、重复版本、空变更旧版本、原响应快照与数据库新元数据，以及真实 Outbox 插入故障的整笔回滚。
+- 同一 HTTP 文件的 update 兼容测试共定义 12 个实例，覆盖全部普通字段、负责人／管理员访问级别修改、三类访问级别权限、`canViewConfidential=0` 成员／观察者拒绝、匿名／非法／跨项目边界、重复版本、空变更旧版本、原响应快照与数据库新元数据，以及真实 Outbox 插入故障的整笔回滚。另模拟事务提交后丢失适配器响应，确认客户端报错后按旧版本重试不会重复写入；这不等于 TCP 或浏览器故障恢复验收。
 - [projects.spec.ts](../../../tests/e2e/projects.spec.ts)、[project-create.spec.ts](../../../tests/e2e/project-create.spec.ts)：现有项目和创建浏览器路径。
 - [concurrencyRecovery](../../../tests/integration/concurrencyRecovery.test.ts)：update 双进程用例让两个独立 PID 同时提交同版本，只允许一胜一冲突；项目、审计、访问历史、事件与 Outbox 必须精确匹配胜者，不能只检查记录条数。恢复另见 [projectRecovery](../../../tests/integration/projectRecovery.test.ts) 的适用范围。
 
