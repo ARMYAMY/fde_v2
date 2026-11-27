@@ -624,6 +624,178 @@ describe("real HTTP project data boundaries",()=>{
   });
 });
 
+function projectWriteState() {
+  return {
+    projects: db.select().from(schema.projects).all(),
+    members: db.select().from(schema.projectMembers).all(),
+    sources: db.select().from(schema.sourceDocuments).all(),
+    audits: db.select().from(schema.auditLogs).all(),
+    history: db.select().from(schema.projectStateHistory).all(),
+    events: db.select().from(schema.projectEvents).all(),
+    outbox: db.select().from(schema.domainOutbox).all(),
+    jobs: db.select().from(schema.backgroundJobs).all(),
+  };
+}
+
+describe("project update application compatibility through real HTTP",()=>{
+  it("updates every ordinary field once while retaining the historical response metadata",async()=>{
+    const f=projectFixture();
+    db.update(schema.projects).set({memoryRevision:4,summaryStatus:"ready",updatedAt:new Date("2026-01-01T00:00:00Z")}).where(eq(schema.projects.id,f.project.id)).run();
+    const before=db.select().from(schema.projects).where(eq(schema.projects.id,f.project.id)).get()!;
+    const changes={
+      name:"Updated fixture project",background:"Updated background",objective:null,scope:"Explicit scope",currentSituation:null,
+      riskLevel:"high" as const,startAt:new Date("2026-11-01T00:00:00Z"),dueAt:null,
+    };
+    const client=api(await login(f.member.username));
+    const input={projectId:f.project.id,expectedVersion:before.version,...changes};
+    const saved=await client.project.update.mutate(input);
+    // The existing response advances version only; refreshed memory metadata is a DB concern.
+    expect(saved).toEqual({...before,...changes,version:before.version+1});
+    const stored=db.select().from(schema.projects).where(eq(schema.projects.id,f.project.id)).get()!;
+    expect(stored).toMatchObject({...changes,version:before.version+1,memoryRevision:before.memoryRevision+1,summaryStatus:"stale"});
+    expect(stored.updatedAt!.getTime()).toBeGreaterThan(before.updatedAt!.getTime());
+    const after=projectWriteState();
+    expect(after.audits).toHaveLength(1);
+    expect(after.audits[0]).toMatchObject({actorUserId:f.member.id,entityType:"project",entityId:f.project.id,action:"project.updated",source:"human"});
+    expect(after.audits[0].beforeJson).toEqual(JSON.parse(JSON.stringify(before)));
+    expect(after.audits[0].afterJson).toEqual(JSON.parse(JSON.stringify(saved)));
+    expect(after.outbox).toHaveLength(1);
+    expect(after.outbox[0]).toMatchObject({eventType:"project.updated",aggregateId:f.project.id,aggregateVersion:before.version+1,payloadJson:{projectId:f.project.id,changedFields:Object.keys(changes)}});
+    expect(after.history).toHaveLength(0);
+    expect(after.events).toHaveLength(0);
+    expect(after.jobs).toHaveLength(0);
+    await expect(client.project.update.mutate({...input,name:"Stale overwrite"})).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect(projectWriteState()).toEqual(after);
+  });
+
+  it("keeps a committed update unique when the adapter loses its success response before an old-version retry",async()=>{
+    const f=projectFixture(),token=await login(f.owner.username);
+    const input={projectId:f.project.id,expectedVersion:f.project.version,name:"Committed before response loss",accessLevel:"restricted" as const};
+    let observedStatus:number|undefined,discardedResponses=0;
+    // The real handler commits first. Only this client's returned adapter response is lost.
+    // This is not a TCP failure or browser recovery test.
+    const lossyClient=api(token,response=>{
+      observedStatus=response.status;
+      discardedResponses++;
+      throw new Error("Synthetic adapter response loss after commit");
+    });
+    await expect(lossyClient.project.update.mutate(input)).rejects.toThrow("Synthetic adapter response loss after commit");
+    expect(observedStatus).toBe(200);
+    expect(discardedResponses).toBe(1);
+    const committed=projectWriteState();
+    expect(committed.projects[0]).toMatchObject({id:f.project.id,name:input.name,accessLevel:input.accessLevel,version:f.project.version+1,memoryRevision:f.project.memoryRevision+1,summaryStatus:"stale"});
+    expect(committed.audits).toHaveLength(1);
+    expect(committed.audits[0]).toMatchObject({actorUserId:f.owner.id,entityId:f.project.id,action:"project.updated"});
+    expect(committed.history).toHaveLength(1);
+    expect(committed.history[0]).toMatchObject({projectId:f.project.id,changeType:"access_level_changed",changedBy:f.owner.id,afterJson:{accessLevel:input.accessLevel}});
+    expect(committed.events).toHaveLength(1);
+    expect(committed.events[0]).toMatchObject({projectId:f.project.id,actionType:"project.access_level_changed",uniqueKey:`project_state_history:${committed.history[0].id}`});
+    expect(committed.outbox).toHaveLength(1);
+    expect(committed.outbox[0]).toMatchObject({aggregateId:f.project.id,aggregateVersion:f.project.version+1,payloadJson:{projectId:f.project.id,changedFields:["name","accessLevel"]}});
+    await expect(api(token).project.update.mutate(input)).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect(projectWriteState()).toEqual(committed);
+  });
+
+  it.each(["owner","admin"] as const)("records an access-level update and all transaction side records for %s",async(role)=>{
+    const f=projectFixture(),actor=f[role];
+    const saved=await api(await login(actor.username)).project.update.mutate({projectId:f.project.id,expectedVersion:f.project.version,accessLevel:"confidential"});
+    expect(saved).toEqual({...f.project,accessLevel:"confidential",version:f.project.version+1});
+    const state=projectWriteState();
+    expect(state.projects[0]).toMatchObject({accessLevel:"confidential",version:f.project.version+1,memoryRevision:f.project.memoryRevision+1,summaryStatus:"stale"});
+    expect(state.audits).toHaveLength(1);
+    expect(state.audits[0]).toMatchObject({actorUserId:actor.id,entityId:f.project.id,action:"project.updated"});
+    expect(state.history).toHaveLength(1);
+    expect(state.history[0]).toMatchObject({projectId:f.project.id,changeType:"access_level_changed",changedBy:actor.id,beforeJson:{accessLevel:"internal"},afterJson:{accessLevel:"confidential"}});
+    expect(state.events).toHaveLength(1);
+    expect(state.events[0]).toMatchObject({projectId:f.project.id,createdBy:actor.id,actionType:"project.access_level_changed",uniqueKey:`project_state_history:${state.history[0].id}`});
+    expect(state.outbox).toHaveLength(1);
+    expect(state.outbox[0]).toMatchObject({aggregateId:f.project.id,aggregateVersion:f.project.version+1,payloadJson:{projectId:f.project.id,changedFields:["accessLevel"]}});
+  });
+
+  it.each([undefined,"internal"] as const)("keeps empty updates write-free even for a stale version (access level: %s)",async(accessLevel)=>{
+    const f=projectFixture();
+    db.update(schema.projects).set({version:2}).where(eq(schema.projects.id,f.project.id)).run();
+    const before=projectWriteState(),client=api(await login(f.member.username));
+    for(const expectedVersion of [0,2]) {
+      const result=await client.project.update.mutate({projectId:f.project.id,expectedVersion,...(accessLevel===undefined?{}:{accessLevel})});
+      expect(result).toEqual(before.projects[0]);
+      expect(projectWriteState()).toEqual(before);
+    }
+  });
+
+  it("rolls back fields, revision, audit and access history when the outbox write fails",async()=>{
+    const f=projectFixture(),client=api(await login(f.owner.username));
+    const before=projectWriteState();
+    // The fault belongs to the private fixture DB; every application statement stays real.
+    sqlite.exec("CREATE TRIGGER fixture_project_update_outbox_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'fixture project update outbox failure'); END");
+    await expect(client.project.update.mutate({projectId:f.project.id,expectedVersion:f.project.version,name:"Must roll back",accessLevel:"restricted"}))
+      .rejects.toMatchObject({data:{code:"INTERNAL_SERVER_ERROR"}});
+    expect(projectWriteState()).toEqual(before);
+    expect(sqlite.pragma("quick_check",{simple:true})).toBe("ok");
+    expect(sqlite.pragma("foreign_key_check")).toHaveLength(0);
+  });
+
+  it.each(["internal","restricted","confidential"] as const)("preserves the update permission matrix for %s projects",async(accessLevel)=>{
+    const f=projectFixture(),observer=addUser("update-observer");
+    db.update(schema.projects).set({accessLevel}).where(eq(schema.projects.id,f.project.id)).run();
+    db.update(schema.projectMembers).set({canViewConfidential:1}).where(eq(schema.projectMembers.projectId,f.project.id)).run();
+    db.insert(schema.projectMembers).values({projectId:f.project.id,userId:observer.id,role:"observer",canViewConfidential:1,createdBy:f.admin.id}).run();
+    const clients={
+      owner:api(await login(f.owner.username)),admin:api(await login(f.admin.username)),member:api(await login(f.member.username)),
+      observer:api(await login(observer.username)),viewer:api(await login(f.viewer.username)),
+    };
+    for(const role of ["observer","viewer"] as const) {
+      const before=projectWriteState();
+      const code=role==="viewer" && accessLevel!=="internal"?"NOT_FOUND":"FORBIDDEN";
+      // Authorization is required even for a no-op; it cannot bypass the resource boundary.
+      for(const changes of [{},{name:"Unauthorized update"}]) {
+        await expect(clients[role].project.update.mutate({projectId:f.project.id,expectedVersion:0,...changes})).rejects.toMatchObject({data:{code}});
+        expect(projectWriteState()).toEqual(before);
+      }
+    }
+    let version=f.project.version;
+    for(const role of ["owner","admin","member"] as const) {
+      const saved=await clients[role].project.update.mutate({projectId:f.project.id,expectedVersion:version,name:`Updated by ${role}`});
+      expect(saved).toMatchObject({name:`Updated by ${role}`,version:++version});
+    }
+    const state=projectWriteState();
+    expect(state.audits).toHaveLength(3);
+    expect(state.outbox).toHaveLength(3);
+    expect(state.history).toHaveLength(0);
+    expect(state.events).toHaveLength(0);
+    expect(state.projects[0]).toMatchObject({version,memoryRevision:3,accessLevel,name:"Updated by member"});
+  });
+
+  it("hides confidential projects from zero-grant members and observers for updates and no-ops",async()=>{
+    const f=projectFixture(),observer=addUser("update-confidential-zero-grant");
+    db.update(schema.projects).set({accessLevel:"confidential"}).where(eq(schema.projects.id,f.project.id)).run();
+    db.update(schema.projectMembers).set({canViewConfidential:0}).where(eq(schema.projectMembers.projectId,f.project.id)).run();
+    db.insert(schema.projectMembers).values({projectId:f.project.id,userId:observer.id,role:"observer",canViewConfidential:0,createdBy:f.admin.id}).run();
+    const before=projectWriteState();
+    for(const user of [f.member,observer]) {
+      const client=api(await login(user.username));
+      for(const changes of [{},{name:"Hidden project overwrite"}]) {
+        await expect(client.project.update.mutate({projectId:f.project.id,expectedVersion:0,...changes}))
+          .rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+        expect(projectWriteState()).toEqual(before);
+      }
+    }
+  });
+
+  it("keeps member access-level escalation and cross-project writes rejected without partial changes",async()=>{
+    const f=projectFixture(),client=api(await login(f.member.username));
+    const foreign=db.insert(schema.projects).values({code:"FIXTURE-FOREIGN",name:"Foreign restricted project",customerGroupId:f.project.customerGroupId,ownerUserId:f.viewer.id,accessLevel:"restricted"}).returning().get();
+    const before=projectWriteState();
+    await expect(client.project.update.mutate({projectId:f.project.id,expectedVersion:0,background:"Must not leak through",accessLevel:"restricted"}))
+      .rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    for(const projectId of [foreign.id,999999])await expect(client.project.update.mutate({projectId,expectedVersion:0,name:"Cross-project overwrite"}))
+      .rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    await expect(api().project.update.mutate({projectId:f.project.id,expectedVersion:0,name:"Unauthenticated overwrite"})).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    await expect(client.project.update.mutate({projectId:f.project.id,expectedVersion:-1,name:"Invalid version"})).rejects.toMatchObject({data:{code:"BAD_REQUEST"}});
+    expect(projectWriteState()).toEqual(before);
+  });
+});
+
 it("allows legacy member saves while protecting visibility and concurrent edits", async () => {
   const owner = addUser("settings-owner");
   const member = addUser("settings-member");

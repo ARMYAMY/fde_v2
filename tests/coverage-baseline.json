@@ -3,6 +3,7 @@
   "global": { "lines": 27, "branches": 25 },
   "files": {
     "api/application/identity/login.ts": { "lines": 100, "branches": 100 },
+    "api/application/project/updateProject.ts": { "lines": 100, "branches": 100 },
     "domain/identity/login.ts": { "lines": 100, "branches": 100 },
     "api/lib/llm.ts": { "lines": 85, "branches": 75 },
     "api/app.ts": { "lines": 100, "branches": 75 },

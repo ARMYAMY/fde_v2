@@ -119,6 +119,28 @@ describe("separate-process SQLite contention",()=>{
     expect(f.read("projects")[0]).toMatchObject({version:1,memory_revision:1});
     expect(f.read(procedure==="create_source"?"source_documents":"requirements")).toHaveLength(1);
   },40_000);
+  it("commits exactly one concurrent project update with matching audit, access history and outbox",async()=>{
+    const f=fixture();
+    const input=(name:string,accessLevel:"restricted"|"confidential")=>({operation:"http",procedure:"project_update",pauseTransaction:true,payload:{projectId:1,expectedVersion:0,name,accessLevel}});
+    const results=await race(f,input("First project writer","restricted"),input("Second project writer","confidential"));
+    expect(results.filter(result=>result.ok)).toHaveLength(1);
+    expect(results.find(result=>!result.ok)?.code).toBe("CONFLICT");
+    const winner=results.find(result=>result.ok)!.value as {name:string;accessLevel:string;version:number};
+    expect(winner.version).toBe(1);
+    expect(f.read("projects")[0]).toMatchObject({name:winner.name,access_level:winner.accessLevel,version:1,memory_revision:1,summary_status:"stale"});
+    for(const table of ["audit_logs","project_state_history","project_events","domain_outbox"])expect(f.read(table)).toHaveLength(1);
+    const audit=f.read("audit_logs")[0],history=f.read("project_state_history")[0],event=f.read("project_events")[0],outbox=f.read("domain_outbox")[0];
+    expect(audit).toMatchObject({actor_user_id:1,entity_type:"project",entity_id:1,action:"project.updated"});
+    expect(JSON.parse(String(audit.before_json))).toMatchObject({name:"Synthetic project",version:0,accessLevel:"internal"});
+    expect(JSON.parse(String(audit.after_json))).toMatchObject({name:winner.name,version:1,accessLevel:winner.accessLevel});
+    expect(history).toMatchObject({project_id:1,change_type:"access_level_changed",changed_by:1});
+    expect(JSON.parse(String(history.after_json))).toEqual({accessLevel:winner.accessLevel});
+    expect(event).toMatchObject({project_id:1,action_type:"project.access_level_changed",unique_key:`project_state_history:${history.id}`});
+    expect(outbox).toMatchObject({aggregate_id:1,aggregate_version:1,unique_key:"project:1:v1:project.updated"});
+    expect(JSON.parse(String(outbox.payload_json))).toEqual({projectId:1,changedFields:["name","accessLevel"]});
+    expect(f.read("project_members")).toHaveLength(1);
+    expect(f.read("background_jobs")).toHaveLength(0);
+  },40_000);
   it("accepts the same AI candidate once across processes without duplicating facts, evidence or summary jobs",async()=>{
     const f=fixture(),quote="合成会议原文：缺失信息必须留空。";
     const source=f.db.insert(schema.sourceDocuments).values({projectId:1,customerGroupId:1,sourceType:"meeting",title:"Synthetic evidence",contentText:quote,occurredAt:new Date(),createdBy:1}).returning().get();
