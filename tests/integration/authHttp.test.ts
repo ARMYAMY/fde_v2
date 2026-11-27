@@ -75,6 +75,25 @@ describe("real HTTP identity and token lifecycle",()=>{
     await expect(api(fresh.token).auth.changePassword.mutate({oldPassword: newPassword, newPassword})).rejects.toThrow("新密码不能与原密码相同");
     expect((await api(otherToken).auth.me.query()).user.id).toBe(other.id);
   });
+  it("requires a flagged account to change a non-default password before using project APIs",async()=>{
+    const user=addUser("forced-password-change");
+    db.update(schema.users).set({mustChangePassword:true}).where(eq(schema.users.id,user.id)).run();
+    const limited=await api().auth.login.mutate({username:user.username,password});
+    expect(limited.user.passwordChangeOnly).toBe(true);
+    expect(await verifyAccessToken(limited.token)).toBeNull();
+    expect(await verifyAccessToken(limited.token,true)).toMatchObject({userId:user.id,tokenVersion:user.tokenVersion,passwordChangeOnly:true});
+    expect((await api(limited.token).auth.me.query()).user).toMatchObject({id:user.id,passwordChangeOnly:true});
+    await expect(api(limited.token).project.list.query({})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    await expect(api(limited.token).project.getOverview.query({projectId:999999})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+
+    const newPassword="ChangedForcedFixture2026!";
+    await expect(api(limited.token).auth.changePassword.mutate({oldPassword:password,newPassword})).resolves.toMatchObject({success:true});
+    expect(db.select().from(schema.users).where(eq(schema.users.id,user.id)).get()).toMatchObject({mustChangePassword:false,tokenVersion:user.tokenVersion+1});
+    await expect(api(limited.token).auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+    const fresh=await api().auth.login.mutate({username:user.username,password:newPassword});
+    expect(fresh.user.passwordChangeOnly).toBe(false);
+    expect((await api(fresh.token).project.list.query({})).items).toEqual([]);
+  });
   it.each(["林", "林".repeat(51)])("rejects out-of-range registration names", async username => {
     await expect(api().auth.register.mutate({ username, password }))
       .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
