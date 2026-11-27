@@ -85,6 +85,7 @@ function check(name,args,env) {
 }
 fs.mkdirSync("/scratch/reports");
 const env=testEnvironment();
+check("architecture boundaries",["scripts/architecture/check.mjs"],env);
 check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
 try {
   check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
