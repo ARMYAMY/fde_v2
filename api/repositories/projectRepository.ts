@@ -14,7 +14,7 @@ import {
   weeklyProgress,
 } from "@db/schema";
 import { getDb } from "../queries/connection";
-import type { ProjectActor } from "../services/projectPolicy";
+import type { ProjectActor } from "../../domain/project/access";
 import { projectScope } from "./accessScope";
 
 export type ProjectListInput = {

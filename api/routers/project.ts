@@ -9,17 +9,12 @@ import {
 import { createRouter, protectedQuery } from "../middleware";
 import { env } from "../lib/env";
 import {
-  getActiveMembership,
-  getProjectOverviewCounts,
-  getProjectDisplay,
-  getProjectRow,
-  listProjectMembers,
-  listApprovedProjectUsers,
-  listProjects,
-  listProjectStateHistory,
-} from "../repositories/projectRepository";
+  listProjectMemberOptions,
+  listReadableProjects,
+  readProjectDetail,
+  readProjectOverview,
+} from "../application/project/readProject";
 import { assertProjectSpaceEnabled } from "../services/featureFlags";
-import { canEditProject, canManageProject } from "../services/projectPolicy";
 import {
   addProjectMember,
   archiveProject,
@@ -45,37 +40,11 @@ function actor(user: { id: number; role: string }) {
   return { id: user.id, role: user.role };
 }
 
-async function detailFor(
-  user: { id: number; role: string },
-  projectId: number
-) {
-  const currentActor = actor(user);
-  const project = await getProjectRow(currentActor, projectId);
-  if (!project) {
+function projectOrNotFound<T>(result: T | null): T {
+  if (result === null) {
     throw new TRPCError({ code: "NOT_FOUND", message: "项目不存在或无权访问" });
   }
-  const membership =
-    user.role === "admin"
-      ? null
-      : await getActiveMembership(projectId, user.id);
-  const [members, history, display] = await Promise.all([
-    listProjectMembers(projectId),
-    listProjectStateHistory(projectId),
-    getProjectDisplay(currentActor, projectId),
-  ]);
-  return {
-    project,
-    customerName: display?.customerName ?? "",
-    ownerName: display?.ownerName ?? "",
-    stageName: display?.stageName ?? null,
-    stageColor: display?.stageColor ?? null,
-    members,
-    history,
-    abilities: {
-      canEdit: canEditProject(currentActor, project, membership),
-      canManage: canManageProject(currentActor, project),
-    },
-  };
+  return result;
 }
 
 export const projectRouter = createRouter({
@@ -107,7 +76,7 @@ export const projectRouter = createRouter({
 
   availableMembers: protectedQuery.query(() => {
     assertProjectSpaceEnabled();
-    return listApprovedProjectUsers();
+    return listProjectMemberOptions();
   }),
   list: protectedQuery
     .input(
@@ -123,21 +92,19 @@ export const projectRouter = createRouter({
     )
     .query(({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      return listProjects(actor(ctx.user), input);
+      return listReadableProjects(actor(ctx.user), input);
     }),
 
-  get: protectedQuery.input(ProjectIdSchema).query(({ input, ctx }) => {
+  get: protectedQuery.input(ProjectIdSchema).query(async ({ input, ctx }) => {
     assertProjectSpaceEnabled();
-    return detailFor(ctx.user, input.projectId);
+    return projectOrNotFound(await readProjectDetail(actor(ctx.user), input.projectId));
   }),
 
   getOverview: protectedQuery
     .input(ProjectIdSchema)
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      const detail = await detailFor(ctx.user, input.projectId);
-      const counts = await getProjectOverviewCounts(input.projectId);
-      return { ...detail, counts };
+      return projectOrNotFound(await readProjectOverview(actor(ctx.user), input.projectId));
     }),
 
   create: protectedQuery
