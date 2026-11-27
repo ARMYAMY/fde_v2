@@ -31,6 +31,7 @@ function fixture(files: Record<string, string>, overrides: Partial<ArchitectureR
     schemaVersion: 1, version: "test-v1",
     sourceRoots: ["src", "api", "db", "contracts", "domain"],
     browserEntries: files["src/main.tsx"] ? ["src/main.tsx"] : [],
+    serverEntries: Object.keys(files).filter(name => name.startsWith("api/") && !/\.(test|spec)\./.test(name)),
     serverRoots: ["api", "db"], domainForbiddenRoots: ["api", "db", "src"],
     dataRoots: ["db", "api/queries", "api/repositories"], dataPackages: ["drizzle-orm", "better-sqlite3"],
     interfaceRoots: ["api/interfaces", "api/routers"], interfaceFiles: [],
@@ -195,6 +196,22 @@ describe("architecture boundaries without importing application modules", () => 
     expect(result.status).toBe("failed");
     expect(result.added.filter(item => item.rule === "module-runtime-cycle")).toHaveLength(2);
     expect(result.resolved.filter(item => item.rule === "module-runtime-cycle")).toHaveLength(2);
+  });
+
+  it("keeps browser-only contracts out of the server runtime module graph", () => {
+    const f = fixture({
+      "src/main.tsx": 'import { value } from "../contracts/b/client"; console.log(value);',
+      "contracts/b/client.ts": 'export { value } from "../a/client";',
+      "contracts/a/client.ts": "export const value = 1;",
+      "api/application/a/read.ts": 'import { value } from "../b/read"; export const result = value;',
+      "api/application/b/read.ts": "export const value = 1;",
+    }, { modules: [
+      { id: "a", prefixes: ["api/application/a/", "contracts/a/"] },
+      { id: "b", prefixes: ["api/application/b/", "contracts/b/"] },
+    ] });
+    expect(f.analyze().violations).toEqual([]);
+    expect(f.analyze().serverReachableFiles).toBe(2);
+    expect(f.analyze().browserReachableFiles).toBe(3);
   });
 
   it("resolves normal CSS assets and excludes actual test sources from product policy", () => {

@@ -3,6 +3,7 @@ export type ArchitectureRule = {
   version: string;
   sourceRoots: string[];
   browserEntries: string[];
+  serverEntries: string[];
   serverRoots: string[];
   domainForbiddenRoots: string[];
   dataRoots: string[];
@@ -31,6 +32,7 @@ export type ArchitectureAnalysis = {
   runtimeEdges: number;
   typeEdges: number;
   browserReachableFiles: number;
+  serverReachableFiles: number;
   violations: ArchitectureViolation[];
   dynamicReviews: ArchitectureViolation[];
   typeExceptionsObserved: { source: string; target: string; kind: string }[];

@@ -160,6 +160,15 @@ export function analyzeProject({ root, rules }) {
       if (fileSet.has(edge.target)) queue.push(edge.target);
     }
   }
+  const serverReachable = new Set();
+  for (const entry of rules.serverEntries) if (!fileSet.has(entry)) throw new Error(`Declared server entry is missing: ${entry}`);
+  const serverQueue = [...rules.serverEntries];
+  while (serverQueue.length) {
+    const file = serverQueue.shift();
+    if (serverReachable.has(file)) continue;
+    serverReachable.add(file);
+    for (const edge of adjacency.get(file) ?? []) if (fileSet.has(edge.target)) serverQueue.push(edge.target);
+  }
 
   function moduleOf(file) {
     const matches = rules.modules.filter(module => module.prefixes.some(prefix => file.startsWith(prefix)) || (module.files ?? []).includes(file));
@@ -173,7 +182,7 @@ export function analyzeProject({ root, rules }) {
   // Edge-level cycle detection prevents replacing one old cycle edge with a new one.
   // Browser and server are different runtimes; merging their graphs invents cycles.
   for (const context of ["browser", "server"]) {
-    const contextual = cross.filter(edge => context === "browser" ? reachable.has(edge.source) && !under(edge.source, "api") && !under(edge.source, "db") : !under(edge.source, "src"));
+    const contextual = cross.filter(edge => (context === "browser" ? reachable : serverReachable).has(edge.source));
     const moduleAdj = new Map(rules.modules.map(module => [module.id, new Set()]));
     for (const edge of contextual) moduleAdj.get(edge.from).add(edge.to);
     function canReach(from, to, seen = new Set()) {
@@ -207,7 +216,7 @@ export function analyzeProject({ root, rules }) {
     schemaVersion: 1, tool: { typescript: ts.version, node: process.versions.node },
     sourceFiles: files.length, internalEdges: edges.filter(edge => !edge.external).length,
     runtimeEdges: runtimeEdges.length, typeEdges: edges.length - runtimeEdges.length,
-    browserReachableFiles: reachable.size,
+    browserReachableFiles: reachable.size, serverReachableFiles: serverReachable.size,
     violations: [...violations.values()].sort((a, b) => violationKey(a).localeCompare(violationKey(b))),
     dynamicReviews: reviews, typeExceptionsObserved: allTypeEdges.filter(edge => rules.typeExceptions.some(item => item.source === edge.source && item.target === edge.target)),
     limitations: ["No application modules are executed", "Computed modules require explicit review", "External package conditional exports and indirect business side effects require build/test/review", "Standalone test/smoke files are excluded; product imports of excluded executable sources are rejected", "Domain enforcement covers imports, not full semantic purity or ambient process/fetch usage"],
