@@ -139,6 +139,7 @@ export function analyzeProject({ root, rules }) {
   const isBrowser = file => under(file, "src/");
   for (const edge of edges) {
     if (edge.unresolved || edge.escaped) report("unresolved-local-module", edge, "Local module could not be resolved within project boundary");
+    if (!edge.external && !edge.unresolved && !edge.escaped && !edge.asset && extensions.test(edge.target) && !/\.d\.[cm]?ts$/.test(edge.target) && !fileSet.has(edge.target)) report("unsupported-source-import", edge, "Product imports an executable local source outside the analyzed roots or excluded as test/smoke; review its ownership before allowing it");
     if (isDomain(edge.source) && (edge.builtin || edge.asset || externalData(edge.target) || (!edge.external && rules.domainForbiddenRoots.some(prefix => under(edge.target, prefix))))) report("domain-boundary", edge, "Pure business rules must not depend on runtime, persistence or presentation implementations");
     if (isBrowser(edge.source) && edge.kind === "runtime" && (edge.builtin || externalData(edge.target) || serverTarget(edge))) report("browser-server-runtime", edge, "Browser runtime must not load server or database modules");
     if (isInterface(edge.source) && (dataTarget(edge) || externalData(edge.target))) report("interface-data-access", edge, "Interface delegates data operations to application use cases; legacy direct dependencies are explicit exceptions");
@@ -209,7 +210,7 @@ export function analyzeProject({ root, rules }) {
     browserReachableFiles: reachable.size,
     violations: [...violations.values()].sort((a, b) => violationKey(a).localeCompare(violationKey(b))),
     dynamicReviews: reviews, typeExceptionsObserved: allTypeEdges.filter(edge => rules.typeExceptions.some(item => item.source === edge.source && item.target === edge.target)),
-    limitations: ["No application modules are executed", "Computed modules require explicit review", "External package conditional exports and indirect business side effects require build/test/review", "Test and smoke source files are excluded from product dependency policy"],
+    limitations: ["No application modules are executed", "Computed modules require explicit review", "External package conditional exports and indirect business side effects require build/test/review", "Standalone test/smoke files are excluded; product imports of excluded executable sources are rejected", "Domain enforcement covers imports, not full semantic purity or ambient process/fetch usage"],
   };
 }
 

@@ -101,6 +101,24 @@ describe("architecture boundaries without importing application modules", () => 
     expect(f.analyze().violations).toEqual(expect.arrayContaining([expect.objectContaining({ rule: "browser-runtime-closure", source: "contracts/bridge.ts", target: "db/schema.ts" })]));
   });
 
+  it("rejects a product import through executable code outside the analyzed roots", () => {
+    const f = fixture({
+      "src/main.tsx": 'import { value } from "../shared/bridge"; console.log(value);',
+      "shared/bridge.ts": 'export { value } from "../api/secret";',
+      "api/secret.ts": 'throw new Error("SERVER MUST NEVER EXECUTE"); export const value = 1;',
+    });
+    expect(f.analyze().violations).toEqual(expect.arrayContaining([expect.objectContaining({ rule: "unsupported-source-import", source: "src/main.tsx", target: "shared/bridge.ts", kind: "runtime" })]));
+  });
+
+  it("rejects using an excluded test file as a product dependency bridge", () => {
+    const f = fixture({
+      "src/main.tsx": 'import { value } from "./helper.test"; console.log(value);',
+      "src/helper.test.ts": 'export { value } from "../api/secret";',
+      "api/secret.ts": 'throw new Error("SERVER MUST NEVER EXECUTE"); export const value = 1;',
+    });
+    expect(f.analyze().violations).toEqual(expect.arrayContaining([expect.objectContaining({ rule: "unsupported-source-import", source: "src/main.tsx", target: "src/helper.test.ts", kind: "runtime" })]));
+  });
+
   it("checks literal dynamic import and CommonJS require without executing either", () => {
     const f = fixture({
       "src/main.tsx": 'void import("../api/secret"); const value = require("../db/schema"); console.log(value);',
