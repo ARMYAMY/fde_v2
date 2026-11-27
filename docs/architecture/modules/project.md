@@ -4,14 +4,14 @@
 
 ## 当前候选已实现的入口
 
-首次盘点基于 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`；下表已按本业务候选更新，不能继续把新路径当作尚不存在的设计。P1 是依赖工程基础 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113) 的独立后续变更，尚待其最新候选的远程 CI、非作者评审及合入。源码已实现不等于已经进入 main／dev-architecture 或完成业务验收。
+首次盘点基于 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`；下表记录 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114) 的实际实现范围，其工程基础依赖见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)。最新候选的远程 CI、评审、审批例外及合入状态统一查对应 PR，不在模块卡缓存临时状态。源码已实现不等于完成业务验收。
 
 | 职责 | 本候选实际路径 | 实现与验证状态 |
 | --- | --- | --- |
 | 页面 | [ProjectList](../../../src/pages/ProjectList.tsx)、[ProjectOverview](../../../src/pages/ProjectOverview.tsx) | 保留原页面与登录入口；本候选未重构登录、UI 或全部 Tab |
 | 接口 | [project router](../../../api/routers/project.ts)、[路由注册](../../../api/router.ts) | 读取委托应用用例；router 继续负责 schema、protectedQuery、特性开关及 NOT_FOUND 错误转换 |
 | 纯权限规则 | [domain/project/access.ts](../../../domain/project/access.ts) | 已提取为单一权威实现，角色与访问语义保持；旧 [projectPolicy](../../../api/services/projectPolicy.ts) 只兼容重导出 |
-| 读取用例 | [api/application/project/readProject.ts](../../../api/application/project/readProject.ts) | 已承接列表、可选成员、详情、概览四个读取用例，正式运行验证仍待 CI |
+| 读取用例 | [api/application/project/readProject.ts](../../../api/application/project/readProject.ts) | 承接列表、可选成员、详情、概览四个读取用例，正式运行验证记录见 PR #114 |
 | 数据读取 | [projectRepository](../../../api/repositories/projectRepository.ts)、[accessScope](../../../api/repositories/accessScope.ts) | SQL 范围、分页及关联保持；首轮不改表结构 |
 | 业务写入 | [projectService](../../../api/services/projectService.ts)、[Outbox](../../../api/services/domainOutbox.ts) | 保持事务、version、审计、历史和事件，写入重构另按 B 范围确认 |
 | 约定 | [contracts/project.ts](../../../contracts/project.ts) | schema 与业务规则分工，不改权限和公共协议 |
