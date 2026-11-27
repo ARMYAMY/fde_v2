@@ -183,15 +183,20 @@ describe("architecture boundaries without importing application modules", () => 
   });
 
   it("rejects replacing a known runtime module cycle with a different same-size cycle", () => {
+    // Keep entry rules fixed: only the application dependency edges may change.
+    const entry = { "api/entry.ts": 'import { a } from "./application/a/read"; export const result = a;' };
+    const rules = { serverEntries: ["api/entry.ts"] };
     const old = fixture({
+      ...entry,
       "api/application/a/read.ts": 'import { b } from "../b/read"; export const a = b;',
       "api/application/b/read.ts": 'import { a } from "../a/read"; export const b = a;',
-    });
+    }, rules);
     const baseline = frozen(old.analyze(), old.rules);
     const changed = fixture({
+      ...entry,
       "api/application/a/read.ts": 'import { c } from "../c/read"; export const a = c;',
       "api/application/c/read.ts": 'import { a } from "../a/read"; export const c = a;',
-    });
+    }, rules);
     const result = compareBaseline(changed.analyze(), baseline, changed.rules);
     expect(result.status).toBe("failed");
     expect(result.added.filter(item => item.rule === "module-runtime-cycle")).toHaveLength(2);
