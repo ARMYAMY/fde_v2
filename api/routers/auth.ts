@@ -2,14 +2,14 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createRouter, publicQuery, accountQuery } from "../middleware";
 import { getDb } from "../queries/connection";
-import { users, loginLogs } from "@db/schema";
+import { users } from "@db/schema";
 import { newPasswordSchema } from "../services/newPassword";
-import { and, eq } from "drizzle-orm";
-import { issueAccessToken } from "../services/authToken";
+import { eq } from "drizzle-orm";
+import { loginWithPassword, LoginRejectedError } from "../application/identity/login";
 import { changeOwnPassword } from "../services/accountLifecycle";
-import { hashPassword, verifyPassword } from "../services/passwords";
+import { hashPassword } from "../services/passwords";
 
-import { checkPasswordAttempts, clearAccountFailures, recordPasswordFailure, checkRegisterAttempts, recordRegisterAttempt } from "../services/passwordAttempts";
+import { checkRegisterAttempts, recordRegisterAttempt } from "../services/passwordAttempts";
 import { serializeAuthCookie, serializeLogoutCookie } from "../services/authCookie";
 
 export const authRouter = createRouter({
@@ -51,80 +51,17 @@ export const authRouter = createRouter({
   login: publicQuery
     .input(z.object({ username: z.string(), password: z.string() }))
     .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      const found = await db
-        .select()
-        .from(users)
-        .where(eq(users.username, input.username))
-        .limit(1);
-
-      const address = ctx.clientAddress || "";
-      checkPasswordAttempts(found[0]?.id, address);
-      const fail = async (msg: string) => {
-        await db.insert(loginLogs).values({
-          userId: found[0]?.id ?? null,
-          username: input.username,
-          ip: address,
-          success: 0,
-        });
-        throw new TRPCError({ code: "UNAUTHORIZED", message: msg });
-      };
-
-      if (found.length === 0) {
-        recordPasswordFailure(undefined, address);
-        await fail("用户名或密码错误");
+      try {
+        const result = await loginWithPassword(input, ctx.clientAddress || "");
+        // Set the browser session only after the complete login use case succeeds.
+        ctx.resHeaders.append("Set-Cookie", serializeAuthCookie(result.token, ctx.req));
+        return result;
+      } catch (error) {
+        if (error instanceof LoginRejectedError) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: error.message });
+        }
+        throw error;
       }
-      const u = found[0];
-      const check = await verifyPassword(input.password, u.passwordHash);
-      if (!check.ok) {
-        recordPasswordFailure(u.id, address);
-        await fail("用户名或密码错误");
-      }
-      if (u.status === "pending") {
-        await fail("账号待管理员审批，暂时无法登录");
-      }
-      if (u.status === "rejected") {
-        await fail("注册申请已被拒绝，请联系管理员");
-      }
-      if (u.status === "disabled") {
-        await fail("账号已被禁用，请联系管理员");
-      }
-      if (u.status !== "approved") {
-        await fail("账号当前不可登录，请联系管理员");
-      }
-
-      // 旧哈希无感升级为 scrypt
-      if (check.needUpgrade) {
-        await db
-          .update(users)
-          .set({ passwordHash: await hashPassword(input.password) })
-          .where(and(eq(users.id, u.id), eq(users.passwordHash, u.passwordHash)));
-      }
-
-      await db.insert(loginLogs).values({
-        userId: u.id,
-        username: u.username,
-        ip: address,
-        success: 1,
-      });
-
-      clearAccountFailures(u.id);
-      const passwordChangeOnly = u.mustChangePassword || input.password === "1234";
-      const token = await issueAccessToken(u.id, u.tokenVersion, passwordChangeOnly);
-      // 浏览器登录态放 HttpOnly Cookie（前端不再把长期 token 写 localStorage）。
-      ctx.resHeaders.append("Set-Cookie", serializeAuthCookie(token, ctx.req));
-      return {
-        token,
-        user: {
-          id: u.id,
-          username: u.username,
-          displayName: u.displayName,
-          realName: u.realName,
-          source: u.source,
-          role: u.role,
-          passwordChangeOnly,
-        },
-      };
     }),
 
   // ── 退出：清除 HttpOnly Cookie（token 本身仍由 tokenVersion 约束）──

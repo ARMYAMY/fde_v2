@@ -2,6 +2,8 @@
   "scope": "API, contracts and domain only; startup, parser workers and manual smoke scripts excluded",
   "global": { "lines": 27, "branches": 25 },
   "files": {
+    "api/application/identity/login.ts": { "lines": 100, "branches": 100 },
+    "domain/identity/login.ts": { "lines": 100, "branches": 100 },
     "api/lib/llm.ts": { "lines": 85, "branches": 75 },
     "api/app.ts": { "lines": 100, "branches": 75 },
     "api/context.ts": { "lines": 90, "branches": 95 },
