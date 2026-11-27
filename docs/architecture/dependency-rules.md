@@ -22,6 +22,7 @@
 | pure-contract-cycle | domain 与 contracts 中的文件依赖不能形成循环，包括类型循环 |
 | browser-server-type-boundary | 指向服务端类型的引用须有精确边界说明，不将所有类型引用一律放行 |
 | unresolved-local-module | 别名或相对模块解析失败时阻断，不能静默跳过 |
+| unsupported-source-import | 产品源码导入分析根目录之外、或被按测试／smoke 排除的仓库内可执行源码时阻断，防止借未扫描中转文件绕过闭包检查 |
 | computed-module-review | 非字面量 import／require 表达式进入人工复核清单，新项默认阻断 |
 
 静态 import、re-export、ImportType、import-equals、CommonJS require 与字面量 dynamic import 都被解析。路径按 tsconfig.app.json 或 tsconfig.server.json 解析。源码语法错误、越界路径、源码软链接、缺失的已声明浏览器入口和超量输入会拒绝分析。
@@ -29,6 +30,8 @@
 注意 TypeScript 的 verbatimModuleSyntax：`import { type X }` 或 `export { type X }` 可能保留空运行时导入，因此检查器依据实际配置分类；不能把行内 type 修饰符直接当成完全擦除。显式 import type／export type 才按对应纯类型处理。
 
 产品源码规则不限制测试为了验证真实 HTTP、权限和数据库而导入后端。测试、real 测试及 smoke 文件不计入产品图；测试环境的授权和数据隔离继续由原测试守卫负责。
+
+上述排除只适用于独立测试／smoke 入口，不允许产品反过来导入这些文件作为中转。仓库内未纳入 sourceRoots 的可执行源码也不能被产品静默引入；需要先明确模块归属、纳入检查范围并经评审，不增加通配豁免。
 
 ## 共享类型的精确例外
 
@@ -51,5 +54,7 @@
 业务模块映射先覆盖身份、项目、客户、报价和知识五组的明确入口，新模块在迁入时更新地图与规则。未声明模块不冒充已检查跨模块循环。模块循环表示业务模块依赖关系，不等于每个源文件在执行时都会递归。
 
 计算式路径、动态插件、第三方包的条件导出、SQL 权限范围、反射、任意字符串拼接、配置导致的副作用和事务顺序，仍需人工核对及对应测试。检查器不解析 CSS 内部导入，不执行动态表达式，不把静态文件图当作最终浏览器打包产物证明。
+
+domain 规则目前检查导入依赖边界，不是完整语义纯度证明。没有 import 的 ambient process、fetch 或其他全局能力使用仍需人工核对，不能仅凭门禁通过宣称业务规则完全纯净或无副作用。
 
 新增或迁入能力必须同时经过已有类型、功能、HTTP、浏览器、构建和数据检查。架构依赖检查是补充，不替代业务权限、运行隔离或人工评审。
