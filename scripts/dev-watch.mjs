@@ -11,7 +11,7 @@
  *   replacement: module-level state is reset to zero.
  *
  * Behaviour:
- *   - Watches api/, contracts/, db/ and .env/.env.local. On change it coalesces events for
+ *   - Watches api/, contracts/, domain/, db/ and .env/.env.local. On change it coalesces events for
  *     ~150ms, stops the vite child, waits for the port, and starts a new one.
  *   - If the child dies unexpectedly (crash / killed), it is respawned (backoff 0.5s..5s).
  *   - src/** and public/** are NOT watched: the frontend keeps using vite's own HMR.
@@ -53,7 +53,7 @@ function resolvePort() {
 const PORT = resolvePort();
 const PROBE_HOSTS = ["127.0.0.1", "::1"];
 
-const WATCH_DIRS = (process.env.DEV_WATCH_DIRS ?? "api,contracts,db")
+const WATCH_DIRS = (process.env.DEV_WATCH_DIRS ?? "api,contracts,domain,db")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
