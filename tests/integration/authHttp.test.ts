@@ -9,17 +9,23 @@ import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken, verifyAccessToken } from "../../api/services/authToken";
 import { hashPasswordSync } from "../../api/services/passwords";
+import { createHash } from "node:crypto";
+import { clearAccountFailures, recordPasswordFailure } from "../../api/services/passwordAttempts";
 
 // No mocked context, account service, JWT, database, or business API.
 // Requests go through Hono + tRPC HTTP serialization + createContext.
 // This in-process HTTP-adapter test is not a TCP or browser E2E test.
 const app=createApp(), db=getDb(), sqlite=getSqliteClient();
 const password="test-fixture-password-123";
-function api(token?:string) {
+function api(token?:string, observeResponse?:(response:Response)=>void) {
   return createTRPCProxyClient<AppRouter>({links:[httpBatchLink({
     url:"http://fixture.invalid/api/trpc",transformer:superjson,
     headers:token?{Authorization:`Bearer ${token}`}:{},
-    fetch:async (input,init)=>app.fetch(new Request(String(input),init)),
+    fetch:async (input,init)=>{
+      const response=await app.fetch(new Request(String(input),init));
+      observeResponse?.(response);
+      return response;
+    },
   })]});
 }
 function addUser(username:string,role="user",status="approved") {
@@ -117,10 +123,113 @@ describe("real HTTP identity and token lifecycle",()=>{
     await expect(api().auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
     await expect(api("not-a-token").auth.me.query()).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
   });
-  it.each(["pending","rejected","disabled"])("blocks login for %s accounts",async(status)=>{
-    addUser("blocked-account","user",status);
-    await expect(login("blocked-account")).rejects.toThrow();
-    expect(db.select().from(schema.loginLogs).get()?.success).toBe(0);
+  it.each([
+    ["pending","账号待管理员审批，暂时无法登录"],
+    ["rejected","注册申请已被拒绝，请联系管理员"],
+    ["disabled","账号已被禁用，请联系管理员"],
+    ["unexpected-status","账号当前不可登录，请联系管理员"],
+  ])("blocks login for %s accounts before upgrading a legacy hash",async(status,message)=>{
+    const legacyHash=createHash("sha256").update(password+"ai-fde-salt-2026").digest("hex");
+    const user=db.insert(schema.users).values({username:"blocked-account",status,passwordHash:legacyHash}).returning().get();
+    const responses:Response[]=[];
+    await expect(api(undefined,response=>responses.push(response)).auth.login.mutate({username:user.username,password}))
+      .rejects.toMatchObject({message,data:{code:"UNAUTHORIZED"}});
+    expect(responses).toHaveLength(1);
+    expect(responses[0].headers.get("set-cookie")).toBeNull();
+    expect(db.select().from(schema.loginLogs).get()).toMatchObject({userId:user.id,username:user.username,success:0});
+    expect(db.select().from(schema.users).where(eq(schema.users.id,user.id)).get()?.passwordHash).toBe(legacyHash);
+  });
+  it.each([false,true])("keeps bad credentials generic and cookie-free (account exists: %s)",async(exists)=>{
+    // A pending account must not reveal its status before password verification.
+    const user=exists?addUser("bad-credentials","user","pending"):undefined;
+    const responses:Response[]=[];
+    try {
+      await expect(api(undefined,response=>responses.push(response)).auth.login.mutate({username:"bad-credentials",password:"wrong-fixture-password"}))
+        .rejects.toMatchObject({message:"用户名或密码错误",data:{code:"UNAUTHORIZED"}});
+      expect(responses).toHaveLength(1);
+      expect(responses[0].headers.get("set-cookie")).toBeNull();
+      const logs=db.select().from(schema.loginLogs).all();
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({userId:user?.id ?? null,username:"bad-credentials",success:0});
+      expect(JSON.stringify(logs)).not.toContain("wrong-fixture-password");
+      if(user)expect(db.select().from(schema.users).get()?.passwordHash).toBe(user.passwordHash);
+    } finally {
+      if(user)clearAccountFailures(user.id);
+    }
+  });
+  it("upgrades a valid legacy hash and returns the existing login payload and browser cookie",async()=>{
+    const legacyHash=createHash("sha256").update(password+"ai-fde-salt-2026").digest("hex");
+    const user=db.insert(schema.users).values({username:"legacy-login",passwordHash:legacyHash,status:"approved",displayName:"Legacy fixture",realName:"Synthetic member",source:"local",role:"user",tokenVersion:3}).returning().get();
+    const responses:Response[]=[];
+    const signedIn=await api(undefined,response=>responses.push(response)).auth.login.mutate({username:user.username,password});
+    expect(signedIn.user).toEqual({id:user.id,username:user.username,displayName:user.displayName,realName:user.realName,source:user.source,role:user.role,passwordChangeOnly:false});
+    expect(Object.keys(signedIn).sort()).toEqual(["token","user"]);
+    expect(await verifyAccessToken(signedIn.token)).toMatchObject({userId:user.id,tokenVersion:3});
+    expect(responses).toHaveLength(1);
+    const cookie=responses[0].headers.get("set-cookie");
+    expect(cookie).toContain(`ai_fde_token=${encodeURIComponent(signedIn.token)}`);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Lax");
+    const upgraded=db.select().from(schema.users).get()!;
+    expect(upgraded.passwordHash).toMatch(/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/);
+    expect(upgraded.tokenVersion).toBe(user.tokenVersion);
+    expect(db.select().from(schema.loginLogs).get()).toMatchObject({userId:user.id,username:user.username,success:1});
+    const logs=JSON.stringify(db.select().from(schema.loginLogs).all());
+    expect(logs).not.toContain(password);
+    expect(logs).not.toContain(legacyHash);
+    expect(logs).not.toContain(upgraded.passwordHash);
+    // A second valid login uses scrypt without replacing the stored hash again.
+    expect((await api().auth.login.mutate({username:user.username,password})).user).toEqual(signedIn.user);
+    expect(db.select().from(schema.users).get()?.passwordHash).toBe(upgraded.passwordHash);
+    expect(db.select().from(schema.loginLogs).all()).toHaveLength(2);
+  });
+  it("keeps the attempt-limit error and emits neither a cookie nor another login log",async()=>{
+    const user=addUser("limited-login");
+    // Seed only the existing limiter state; password login still crosses real HTTP.
+    for(let attempt=0;attempt<8;attempt++)recordPasswordFailure(user.id,"");
+    const responses:Response[]=[];
+    try {
+      await expect(api(undefined,response=>responses.push(response)).auth.login.mutate({username:user.username,password}))
+        .rejects.toMatchObject({data:{code:"TOO_MANY_REQUESTS"}});
+      expect(responses).toHaveLength(1);
+      expect(responses[0].headers.get("set-cookie")).toBeNull();
+      expect(db.select().from(schema.loginLogs).all()).toHaveLength(0);
+      expect(db.select().from(schema.users).get()?.passwordHash).toBe(user.passwordHash);
+    } finally {
+      clearAccountFailures(user.id);
+    }
+  });
+  it("clears account failures after a successful password login",async()=>{
+    const user=addUser("clear-login-failures");
+    try {
+      for(let round=0;round<2;round++) {
+        for(let attempt=0;attempt<7;attempt++)recordPasswordFailure(user.id,"");
+        expect((await api().auth.login.mutate({username:user.username,password})).user.id).toBe(user.id);
+      }
+      expect(db.select().from(schema.loginLogs).all()).toHaveLength(2);
+    } finally {
+      clearAccountFailures(user.id);
+    }
+  });
+  it("keeps invalid login input at the HTTP boundary without logs or cookies",async()=>{
+    const responses:Response[]=[];
+    await expect(api(undefined,response=>responses.push(response)).auth.login.mutate({username:"invalid-login",password:123} as never))
+      .rejects.toMatchObject({data:{code:"BAD_REQUEST"}});
+    expect(responses).toHaveLength(1);
+    expect(responses[0].headers.get("set-cookie")).toBeNull();
+    expect(db.select().from(schema.loginLogs).all()).toHaveLength(0);
+  });
+  it("sets no cookie when success logging fails, preserving the existing earlier hash upgrade",async()=>{
+    const legacyHash=createHash("sha256").update(password+"ai-fde-salt-2026").digest("hex");
+    const user=db.insert(schema.users).values({username:"log-failure-login",passwordHash:legacyHash,status:"approved"}).returning().get();
+    sqlite.exec("CREATE TRIGGER fixture_login_log_failure BEFORE INSERT ON login_logs BEGIN SELECT RAISE(ABORT, 'fixture login log failure'); END");
+    const responses:Response[]=[];
+    await expect(api(undefined,response=>responses.push(response)).auth.login.mutate({username:user.username,password}))
+      .rejects.toMatchObject({data:{code:"INTERNAL_SERVER_ERROR"}});
+    expect(responses).toHaveLength(1);
+    expect(responses[0].headers.get("set-cookie")).toBeNull();
+    expect(db.select().from(schema.loginLogs).all()).toHaveLength(0);
+    expect(db.select().from(schema.users).get()).toMatchObject({tokenVersion:user.tokenVersion,passwordHash:expect.stringMatching(/^scrypt:/)});
   });
   it("revokes a disabled user's token permanently across re-enable",async()=>{
     addUser("admin","admin");const user=addUser("member");
