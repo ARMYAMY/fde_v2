@@ -201,6 +201,12 @@ describe("project read application compatibility through real HTTP", () => {
         members: db.select().from(schema.projectMembers).all(),
         sources: db.select().from(schema.sourceDocuments).all(),
         history: db.select().from(schema.projectStateHistory).all(),
+        actionItems: db.select().from(schema.actionItems).all(),
+        planItems: db.select().from(schema.projectPlanItems).all(),
+        milestones: db.select().from(schema.milestones).all(),
+        weeklyProgress: db.select().from(schema.weeklyProgress).all(),
+        aiCandidates: db.select().from(schema.projectAiCandidates).all(),
+        risks: db.select().from(schema.projectRisks).all(),
         audit: db.select().from(schema.auditLogs).all(),
         events: db.select().from(schema.projectEvents).all(),
         outbox: db.select().from(schema.domainOutbox).all(),
@@ -390,6 +396,8 @@ describe("project read application compatibility through real HTTP", () => {
 
   it("preserves unauthenticated, invalid-id and missing-project error boundaries", async () => {
     const f = projectFixture();
+    await expect(api().project.list.query({})).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    await expect(api().project.availableMembers.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
     for (const read of [api().project.get, api().project.getOverview]) {
       await expect(read.query({ projectId: f.project.id })).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
     }
