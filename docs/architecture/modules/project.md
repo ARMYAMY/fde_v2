@@ -15,6 +15,8 @@
 | 数据读取 | [projectRepository](../../../api/repositories/projectRepository.ts)、[accessScope](../../../api/repositories/accessScope.ts) | SQL 范围、分页及关联保持；首轮不改表结构 |
 | 更新用例 | [updateProject](../../../api/application/project/updateProject.ts)、[writeAccess](../../../api/application/project/writeAccess.ts) | 基础信息更新编排权限、字段、同步事务、审计、历史及 Outbox；共享可编辑项目检查、NOT_FOUND 与 CONFLICT 行为 |
 | 更新数据访问 | [projectWriteRepository](../../../api/repositories/projectWriteRepository.ts) | 共享 SQL、同步事务入口、审计与历史写入，供新用例与旧 service 复用；版本匹配后更新项目及记忆元数据 |
+| AI 分析请求编排 | [requestAnalysis](../../../api/application/project-ai/requestAnalysis.ts) | #120 本批仅提取资料选择、输入指纹、批次复用和入队；路由保留原鉴权、开关与模型检查顺序 |
+| AI 分析请求数据访问 | [projectAiAnalysisRepository](../../../api/repositories/projectAiAnalysisRepository.ts) | 原资料范围/版本查询和 run 持久化的单一实现；不改变表、唯一键或分步失败行为 |
 | 兼容与其他写入 | [projectService](../../../api/services/projectService.ts)、[Outbox](../../../api/services/domainOutbox.ts) | update 兼容重导出到新用例，其余 13 个函数主体保留；创建、成员、阶段及 AI 等不随此次迁移重写 |
 | 约定 | [contracts/project.ts](../../../contracts/project.ts) | schema 与业务规则分工，不改权限和公共协议 |
 
@@ -22,7 +24,11 @@
 
 更新路径为：project router → updateProject 应用用例 → writeAccess／domain 权限规则 → projectWriteRepository 同步事务。项目字段、version、memoryRevision、摘要状态、审计、访问级别历史及 Outbox 在同一事务中写入；版本不匹配返回原 CONFLICT，Outbox 写入故障使整笔事务回滚。不可见项目、无编辑权限与更改访问级别的管理权限仍按原行为区分。
 
-保留两项历史兼容边界：空变更在权限检查后直接返回，仍不校验传入的旧版本；有变更时返回原响应快照，数据库中的记忆元数据和更新时间另外推进。这是本次保持的旧行为，不是新功能应复制的推荐设计。旧 projectPolicy 不保存第二份规则，旧 projectService 的 update 仅兼容重导出；共享访问与数据辅助函数由新旧路径共同使用，不复制权威实现。创建、成员、阶段和 AI 等能力保留既有路径，本次仅迁移 update，不是全部项目写入或全模块六层迁移完成。
+保留两项历史兼容边界：空变更在权限检查后直接返回，仍不校验传入的旧版本；有变更时返回原响应快照，数据库中的记忆元数据和更新时间另外推进。这是本次保持的旧行为，不是新功能应复制的推荐设计。旧 projectPolicy 不保存第二份规则，旧 projectService 的 update 仅兼容重导出；共享访问与数据辅助函数由新旧路径共同使用，不复制权威实现。创建、成员、阶段和其余 AI 能力保留既有路径，不是全部项目写入或全模块六层迁移完成。
+
+Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema、特性开关、用户范围、项目 edit 权限与模型可用性检查，再委托 requestAnalysis 应用用例，经 projectAiAnalysisRepository 访问资料及批次，复用原 backgroundJobs 入队与重试。原生成 Worker 与九类人工确认共享事务引擎不迁移、不复制，公开接口与前端不变；避开 #121 项目前端及 #66 知识包导航。
+
+请求仍按规范化来源 ID、最新可用解析版本和内容计算原输入指纹，复用同项目/指纹/提示版本的 run 与业务键任务。保持原分步持久化：run 已创建但入队失败时，重复请求修复缺失任务；已失败 run 重置后，响应沿用原快照而仅显式覆盖 status。它不是将整个请求改为原子事务。采纳中的正式记录、证据、审计、事件、Outbox 和直接入队的摘要任务仍使用原共享事务。
 
 ## 数据、权限和调用方
 
@@ -41,6 +47,7 @@
 - 同一 HTTP 文件的 update 兼容测试共定义 12 个实例，覆盖全部普通字段、负责人／管理员访问级别修改、三类访问级别权限、`canViewConfidential=0` 成员／观察者拒绝、匿名／非法／跨项目边界、重复版本、空变更旧版本、原响应快照与数据库新元数据，以及真实 Outbox 插入故障的整笔回滚。另模拟事务提交后丢失适配器响应，确认客户端报错后按旧版本重试不会重复写入；这不等于 TCP 或浏览器故障恢复验收。
 - [projects.spec.ts](../../../tests/e2e/projects.spec.ts)、[project-create.spec.ts](../../../tests/e2e/project-create.spec.ts)：现有项目和创建浏览器路径。
 - [concurrencyRecovery](../../../tests/integration/concurrencyRecovery.test.ts)：update 双进程用例让两个独立 PID 同时提交同版本，只允许一胜一冲突；项目、审计、访问历史、事件与 Outbox 必须精确匹配胜者，不能只检查记录条数。恢复另见 [projectRecovery](../../../tests/integration/projectRecovery.test.ts) 的适用范围。
+- [projectAiPipeline](../../../tests/integration/projectAiPipeline.test.ts)：从 HTTP 请求经正式队列处理器生成非空 requirement 候选，再由负责人 HTTP 编辑确认；不预置候选，私有真实 SQLite/SQL/事务与受控模型响应验证重复、部分成功修复、有限重试、持久化及确认事务故障、角色和跨项目边界。连接绑定与特性配置是隔离夹具装配。测试先在旧实现验证，再对最小拆分验证，具体提交/结果见 [PR #122](https://github.com/ARMYAMY/fde_v2/pull/122)；不等于真实模型、TCP、前端、双进程生成、租约失效或来源变更的完整验收。
 
 新增读取场景检查响应字段、abilities、成员和历史归属，使用两个项目中不同的非零统计识别串项目或漏聚合，并比较项目业务记录前后状态；登录日志的既有写入单独允许。列表、可选成员、详情和概览均有匿名访问边界。它们是已提交的验证代码，实际结果仍以对应候选的远程 CI 为准。
 

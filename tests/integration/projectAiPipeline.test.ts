@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { readFileSync } from "node:fs";
 import * as schema from "@db/schema";
 import { ProjectAiOutputSchema } from "@contracts/projectMemoryAi";
@@ -230,6 +230,34 @@ describe("project AI HTTP → real queue/worker → generated candidate → huma
     assertAccepted(f, candidate.id);
   });
 
+  it("keys requests by the newest eligible extraction and ignores older or unconfirmed versions", async () => {
+    const f = await fixture();
+    const original = await f.ownerApi.projectMemory.requestAiAnalysis.mutate(f.input);
+    const newer = db.insert(schema.sourceDocumentExtractions).values({ sourceDocumentId: f.source.id,
+      version: 2, status: "confirmed", parserType: "text", parserVersion: "pipeline-fixture", contentText: sourceText })
+      .returning().get();
+    const current = await f.ownerApi.projectMemory.requestAiAnalysis.mutate(f.input);
+    expect(current.id).not.toBe(original.id);
+    expect(current.inputHash).not.toBe(original.inputHash);
+    db.update(schema.sourceDocumentExtractions).set({ contentText: "变更旧解析，不影响最新可用版本" })
+      .where(and(eq(schema.sourceDocumentExtractions.sourceDocumentId, f.source.id),
+        eq(schema.sourceDocumentExtractions.version, 1))).run();
+    const unconfirmed = db.insert(schema.sourceDocumentExtractions).values({ sourceDocumentId: f.source.id,
+      version: 3, status: "needs_review", parserType: "text", parserVersion: "pipeline-fixture", contentText: "未确认OCR" })
+      .returning().get();
+    expect((await f.ownerApi.projectMemory.requestAiAnalysis.mutate(f.input)).id).toBe(current.id);
+    db.update(schema.sourceDocumentExtractions).set({ contentText: `${sourceText}\n已确认的新信息` })
+      .where(eq(schema.sourceDocumentExtractions.id, newer.id)).run();
+    const changed = await f.ownerApi.projectMemory.requestAiAnalysis.mutate(f.input);
+    expect(changed.id).not.toBe(current.id);
+    expect(changed.inputHash).not.toBe(current.inputHash);
+    expect(db.select().from(schema.projectAiRuns).all()).toHaveLength(3);
+    expect(db.select().from(schema.backgroundJobs).all()).toHaveLength(3);
+    expect(candidates()).toHaveLength(0);
+    expect(db.select().from(schema.sourceDocumentExtractions).where(eq(schema.sourceDocumentExtractions.id, unconfirmed.id)).get())
+      .toMatchObject({ status: "needs_review" });
+  });
+
   it("recovers from a provider timeout through the real finite-retry queue without duplicating the result", async () => {
     const f = await fixture();
     const provider = model(f).mockRejectedValueOnce(new llm.LlmError("fixture timeout", "network", "timeout"));
@@ -279,7 +307,9 @@ describe("project AI HTTP → real queue/worker → generated candidate → huma
     expect(provider).toHaveBeenCalledTimes(3);
     expect(candidates()).toHaveLength(0);
     const retried = await f.ownerApi.projectMemory.requestAiAnalysis.mutate(f.input);
-    expect(retried).toMatchObject({ id: original.id, status: "pending" });
+    // Preserve the existing response snapshot; storage is reset separately.
+    expect(retried).toMatchObject({ id: original.id, status: "pending", errorMessage: "fixture timeout" });
+    expect(db.select().from(schema.projectAiRuns).get()).toMatchObject({ status: "pending", errorMessage: null });
     expect(db.select().from(schema.projectAiRuns).all()).toHaveLength(1);
     expect(extractionJob()).toMatchObject({ status: "pending", attempts: 0 });
     provider.mockResolvedValue(modelOutput(f));
