@@ -23,6 +23,8 @@ Issue #112 建立开发基础：长期集成规则、模块地图、双分支 CI
 
 contracts 保留输入输出契约；测试和文档贯穿六层。简单模块不为整齐强拆六份文件。前后端共享的 domain 仅存纯业务规则，不带 ORM、Node 文件操作、环境密钥或真实网络请求。
 
+数据访问最终按 v3 目标进入 `db/repositories/<业务模块>/`。本批 [Issue #125](https://github.com/ARMYAMY/fde_v2/issues/125) 将项目整理请求迁到 [requestOrganize](../../api/application/project-ai/requestOrganize.ts)，对应 SQL 进入 [db/repositories/project-ai/organizeRepository.ts](../../db/repositories/project-ai/organizeRepository.ts)。原路由保留受保护接口、开关、模型配置和修订检查，再调用应用用例；原生成/确认引擎不随请求迁移。已有 `api/repositories` 和 `api/queries/connection.ts` 暂留兼容位置，后续按模块另批迁移，不把过渡目录改称最终目标；接口物理路径也暂留原 routers/routes。本批既不移动表结构，也不重复实现数据库连接。
+
 依赖方向、存量例外和检查器范围见[依赖规则](dependency-rules.md)。新迁入的规则和接口按已验证的门禁约束；历史问题逐项登记，不按导入数量或“图中不可达”自动判定可删代码。检查器是否已实施、是否通过，以本次提交的实际 CI 结果为准。
 
 ## 首轮业务样板
