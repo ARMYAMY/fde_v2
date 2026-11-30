@@ -15,21 +15,38 @@ test("a signed-in old page opens the project after its unused chunk is retired",
     await page.getByPlaceholder("请输入登录用户名").fill("fixture-owner");
     await page.getByPlaceholder("输入密码").fill("fixture-browser-password-123");
     await page.locator('form button[type="submit"]').click();
-    const projects = page.getByRole("button", { name: "项目", exact: true });
+    await expect(page.getByRole("heading", { name: "客户总览", exact: true })).toBeVisible();
+    const projects = page.getByRole("navigation").getByRole("button", { name: "项目", exact: true });
     await expect(projects).toBeVisible();
-    let missing = 0;
+    const entry = page.locator('script[type="module"][src]');
+    const oldEntry = await entry.getAttribute("src");
+    expect(oldEntry).toBeTruthy();
+    const oldChunks = fs.readdirSync("/scratch/browser-previous/assets");
+    const currentChunks = new Set(fs.readdirSync("/scratch/browser-public/assets"));
+    const retired = new Set(oldChunks.filter(name => name.endsWith(".js") && !currentChunks.has(name)));
+    expect([...retired].filter(name => /^ProjectList-.*\.js$/.test(name))).toHaveLength(1);
+    const requestedRetired = new Set<string>();
     let navigations = 0;
-    page.on("response", response => {
-      if (response.status() === 404 && /\/assets\/ProjectList-/.test(response.url())) missing++;
+    page.on("request", request => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++;
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith("/assets/") && retired.has(pathname.slice("/assets/".length))) {
+        requestedRetired.add(pathname);
+      }
     });
-    page.on("request", request => { if (request.isNavigationRequest()) navigations++; });
     switchRelease("/scratch/browser-public");
     await projects.click();
-    const row = page.getByRole("row").filter({ hasText: "远程测试项目" });
+    const row = page.getByRole("row", { name: "查看项目 远程测试项目", exact: true });
     await expect(row).toBeVisible();
-    expect(missing).toBe(1);
+    // The old route can first request a shared chunk. The recovery reload may
+    // cancel another in-flight request before Chromium emits its response.
+    expect(requestedRetired.size).toBeGreaterThan(0);
+    for (const pathname of requestedRetired) {
+      expect((await page.request.get(pathname)).status()).toBe(404);
+    }
     expect(navigations).toBe(1);
-    await row.click();
+    await expect(entry).not.toHaveAttribute("src", oldEntry!);
+    await row.getByText("远程测试项目", {exact: true}).click();
     await expect(page.getByRole("heading", { name: "远程测试项目", exact: true })).toBeVisible();
   } finally {
     switchRelease("/scratch/browser-public");

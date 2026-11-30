@@ -77,7 +77,7 @@ function App() {
         <Route path="/weekly-report" element={<WeeklyReport />} />
         <Route path="/my-tasks" element={<MyTasks />} />
         <Route path="/projects" element={<ProjectList />} />
-        <Route path="/projects/:projectId" element={<ProjectOverview />} />
+        <Route path="/projects/:projectId/*" element={<ProjectOverview />} />
         <Route path="/quotes" element={<QuoteList />} />
         <Route path="/quotes/builder" element={<QuoteBuilder />} />
         <Route path="/quotes/price-book" element={<QuotePriceBook />} />

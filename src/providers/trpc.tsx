@@ -1,8 +1,14 @@
 import { createTRPCReact } from "@trpc/react-query";
-import { httpBatchLink } from "@trpc/client";
+import { browserProjectLink } from "@/components/project/fusion/demo/transport";
+import { browserSampleEnabled } from "@/components/project/fusion/demo/enabled";
+import { httpBatchLink, type TRPCLink } from "@trpc/client";
+import type { inferRouterOutputs } from "@trpc/server";
 import { QueryClient } from "@tanstack/react-query";
 import superjson from "superjson";
 import type { AppRouter } from "../../api/router";
+
+export type RouterOutputs = inferRouterOutputs<AppRouter>;
+export type AppTRPCLink = TRPCLink<AppRouter>;
 
 export const trpc = createTRPCReact<AppRouter>();
 
@@ -30,6 +36,7 @@ export const queryClient = new QueryClient({
 
 export const trpcClient = trpc.createClient({
   links: [
+    ...(browserSampleEnabled ? [browserProjectLink] : []),
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
@@ -85,4 +92,3 @@ export const trpcClient = trpc.createClient({
     }),
   ],
 });
-
