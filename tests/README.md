@@ -27,6 +27,8 @@ Issue #120 的 `tests/integration/projectAiPipeline.test.ts` 从真实 Hono/tRPC
 
 同一链路还覆盖请求丢响应后的重试、run 已持久化但入队失败后的恢复、模型超时退避与次数耗尽后显式重试、候选保存失败、Outbox/摘要入队失败的整笔回滚、同进程两个 HTTP 确认只成功一次，以及跨项目、零保密授权、只读身份与原文证据篡改。并发 HTTP 使用同一进程，不能替代下述双进程测试；抽取租约失效/迟到输出、来源在排队期间变更及九类候选全链路仍需另验。实际结果以本次 PR 对应提交的 CI 为准，新增测试定义不表示已经运行通过。
 
+[Issue #123](https://github.com/ARMYAMY/fde_v2/issues/123) 在同一私有 SQLite 文件中另定义 13 个 `requestProjectOrganize` 主入口测试实例，保留上述 requestAiAnalysis 的 13 项回归。启用的解析/整理开关仅属于该测试文件夹具；匹配正式解析版本的已解析文本直接复用，模型边界受控，不把格式解析/OCR 或真实模型质量算作本链路验收。真实 project_organize Worker 贯通非空需求候选、HTTP 人工编辑确认和正式记录；入队 SQL 触发器失败后，以两个同进程 HTTP 重试检查原 run/业务键任务恢复。另验丢响应、已有任务四种状态、其他 run 状态无任务时保留旧行为、真实低置信度等待确认及权限/来源/版本拒绝。原实现仅恢复断言失败的证据见 [首轮 CI](https://github.com/ARMYAMY/fde_v2/actions/runs/46367286234)；修复后及实际 dev push 的结果统一记录在 [PR #124](https://github.com/ARMYAMY/fde_v2/pull/124)。同进程交错不是双进程争抢或租约演练，HTTP 适配器也不是前端/TCP/服务器验收。
+
 本批最小拆分只将 `requestAiAnalysis` 的请求编排迁至 `api/application/project-ai/requestAnalysis.ts`，资料查询/run 写入迁至 `api/repositories/projectAiAnalysisRepository.ts`；原路由检查顺序、输入输出、生成及确认引擎不变。数据库连接由测试绑定到守卫目录中的独立真实 SQLite/WAL，SQL 与事务不模拟；未修改共享测试环境守卫、CI、覆盖率或类型基线。
 
 `concurrencyRecovery.test.ts`在同一隔离容器中启动两个独立Node进程，各自打开同一个临时WAL数据库。IPC和测试文件屏障控制“读完尚未写入”及“已完成副作用尚未确认”的交错，不依赖随机睡眠，也不替换业务服务或写入SQL。
