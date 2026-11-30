@@ -1,15 +1,12 @@
 import { fusionStages as stages } from "./stages";
 import { useMemo, useRef, useState } from "react";
-import type { inferRouterOutputs } from "@trpc/server";
-import type { AppRouter } from "../../../../api/router";
-import { trpc } from "@/providers/trpc";
+import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
 import { useProjectLocal } from "./localState";
 
-type Output = inferRouterOutputs<AppRouter>;
-export type Task = Output["projectPlan"]["list"]["unassignedTasks"][number];
-export type Requirement = Output["requirement"]["list"][number];
-export type Member = Output["projectPlan"]["list"]["members"][number];
+export type Task = RouterOutputs["projectPlan"]["list"]["unassignedTasks"][number];
+export type Requirement = RouterOutputs["requirement"]["list"][number];
+export type Member = RouterOutputs["projectPlan"]["list"]["members"][number];
 export type PlanProps = { projectId: number; canEdit: boolean };
 export { stages };
 export const stageColors = [
@@ -93,7 +90,7 @@ export function taskOverlap(task: Task, start: number, end: number) {
 }
 export function projectSchedule(
   requirements: Requirement[],
-  plan: Output["projectPlan"]["list"] | null | undefined,
+  plan: RouterOutputs["projectPlan"]["list"] | null | undefined,
   local: PlanningLocal
 ) {
   const hiddenReqs = new Set(local.hiddenRequirements);

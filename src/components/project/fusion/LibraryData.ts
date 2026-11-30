@@ -1,10 +1,9 @@
 import { fusionStages } from "./stages";
-import type { inferRouterOutputs } from "@trpc/server";
-import type { AppRouter } from "../../../../api/router";
+import type { RouterOutputs } from "@/providers/trpc";
 
 export const materialStages = [...fusionStages, "其他"];
 export type Source =
-  inferRouterOutputs<AppRouter>["projectMemory"]["listSources"]["items"][number];
+  RouterOutputs["projectMemory"]["listSources"]["items"][number];
 export type FileExtras = Record<
   string,
   { stage?: string; deletedAt?: string; purged?: boolean }

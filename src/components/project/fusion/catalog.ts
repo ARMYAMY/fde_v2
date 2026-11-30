@@ -1,13 +1,11 @@
 import { TRPCClientError } from "@trpc/client";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { inferRouterOutputs } from "@trpc/server";
-import type { AppRouter } from "../../../../api/router";
 import { browserProjectId, browserSampleEnabled } from "./demo/enabled";
 import { fusionStages } from "./stages";
-import { trpc } from "@/providers/trpc";
+import { trpc, type RouterOutputs } from "@/providers/trpc";
 
-export type ProjectDetail = inferRouterOutputs<AppRouter>["project"]["get"];
+export type ProjectDetail = RouterOutputs["project"]["get"];
 export const statusNames: Record<string, string> = {
   active: "进行中",
   on_hold: "暂停",

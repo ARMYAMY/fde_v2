@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { inferRouterOutputs } from "@trpc/server";
-import type { AppRouter } from "../../../../api/router";
 import { Plus, X } from "lucide-react";
-import { trpc } from "@/providers/trpc";
+import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { useConfirm } from "@/components/common/AppConfirm";
 import { useNotify } from "@/components/common/AppNotifications";
@@ -23,9 +21,8 @@ import {
 } from "./RisksMedia";
 import "./Risks.css";
 
-type Api = inferRouterOutputs<AppRouter>;
-type Risk = Api["projectRisk"]["list"][number];
-type Person = Api["project"]["get"]["members"][number];
+type Risk = RouterOutputs["projectRisk"]["list"][number];
+type Person = RouterOutputs["project"]["get"]["members"][number];
 type Props = { projectId: number; canEdit: boolean };
 type Level = "high" | "medium" | "low";
 type Status = "open" | "mitigating" | "closed";

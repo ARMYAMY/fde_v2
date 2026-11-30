@@ -1,7 +1,5 @@
 import { useRef, useState } from "react";
 import { ManualFields } from "./OrganizerFields";
-import type { inferRouterOutputs } from "@trpc/server";
-import type { AppRouter } from "../../../../api/router";
 import { Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useNotify } from "@/components/common/AppNotifications";
-import { trpc } from "@/providers/trpc";
+import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import {
   useManualTargets,
@@ -40,7 +38,7 @@ import {
 } from "./OrganizerData";
 
 type Candidate =
-  inferRouterOutputs<AppRouter>["projectMemory"]["aiReviewQueue"]["items"][number];
+  RouterOutputs["projectMemory"]["aiReviewQueue"]["items"][number];
 const box = "w-full rounded-md border bg-white px-3 py-2 text-sm";
 function Evidence({ id }: { id: number }) {
   const evidence = trpc.projectMemory.aiCandidateEvidence.useQuery(

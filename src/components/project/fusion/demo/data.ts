@@ -1,14 +1,12 @@
-import type { inferRouterOutputs } from "@trpc/server";
-import type { AppRouter } from "../../../../../api/router";
+import type { RouterOutputs } from "@/providers/trpc";
 import { browserProjectId, browserSampleEnabled } from "./enabled";
 import { readProjectLocal } from "../localState";
 
-type Output = inferRouterOutputs<AppRouter>;
 export type BrowserData = {
-  detail: Output["project"]["get"];
-  plan: Output["projectPlan"]["list"];
-  requirements: Output["requirement"]["list"];
-  risks: Output["projectRisk"]["list"];
+  detail: RouterOutputs["project"]["get"];
+  plan: RouterOutputs["projectPlan"]["list"];
+  requirements: RouterOutputs["requirement"]["list"];
+  risks: RouterOutputs["projectRisk"]["list"];
 };
 
 // Project API timestamps cross the browser storage boundary as ISO strings.

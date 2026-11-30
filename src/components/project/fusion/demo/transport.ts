@@ -1,12 +1,11 @@
-import type { TRPCLink } from "@trpc/client";
 import { TRPCClientError } from "@trpc/client";
 import { observable } from "@trpc/server/observable";
-import type { AppRouter } from "../../../../../api/router";
+import type { AppTRPCLink } from "@/providers/trpc";
 import { isBrowserProject } from "./enabled";
 
 // Only operations explicitly addressed to the local fixture are intercepted.
 // In particular, never infer a mutation's project from the current URL.
-export const browserProjectLink: TRPCLink<AppRouter> =
+export const browserProjectLink: AppTRPCLink =
   () =>
   ({ op, next }) => {
     const input = (op.input ?? {}) as Record<string, unknown>;
