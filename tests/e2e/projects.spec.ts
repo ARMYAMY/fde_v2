@@ -522,7 +522,7 @@ test("AI submission errors leave manual editing available", async ({
   ).toBeVisible();
   await project(page, "sources", 3);
   await expect(
-    page.getByRole("button", { name: /整理资料 · 会议记录/ })
+    page.getByRole("button", { name: "整理资料 · 会议记录：核对人工维护路径", exact: true })
   ).toBeVisible();
 });
 
