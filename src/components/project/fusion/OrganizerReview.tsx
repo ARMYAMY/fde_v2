@@ -111,6 +111,7 @@ export function OrganizerReview({
   );
   const preview = trpc.projectMemory.previewAiReviewBatch.useMutation();
   const commit = trpc.projectMemory.commitAiReviewBatch.useMutation();
+  const reject = trpc.projectMemory.rejectAiCandidate.useMutation();
   const utils = trpc.useUtils();
   const notify = useNotify();
   const [filter, setFilter] = useState("全部");
@@ -319,8 +320,9 @@ export function OrganizerReview({
       const accepted = rows.filter(row => row.accepted);
       if (online && (queue.data?.nextCursor || accepted.length > 100))
         throw Error("本批超过服务器单次核对上限，当前页面无法整批提交。");
-      if (!overview.reviews?.some(h => h.id === id)) {
+      if (online || !overview.reviews?.some(h => h.id === id)) {
         let snapshots: ReviewSnapshot["items"] = rows.map(r => ({
+          candidateId: r.item?.id,
           label: r.label,
           content: r.title,
           note: r.manual?.note ?? session.notes[r.id] ?? "",
@@ -329,43 +331,6 @@ export function OrganizerReview({
           excerpt: r.manual?.excerpt,
           fields: r.manual ? manualDetails(r.manual, targets) : undefined,
         }));
-        if (online && accepted.length) {
-          const project = await utils.project.get.fetch(
-            { projectId },
-            { staleTime: 0 }
-          );
-          const input = {
-            projectId,
-            aiRunId: session.runId!,
-            expectedMemoryRevision: project.project.memoryRevision,
-            items: accepted.map(r => ({
-              candidateId: r.item!.id,
-              expectedVersion: r.item!.version,
-              editedPayload: session.edits[r.id],
-              targetMode:
-                keyOf(r.item!) === "requirement" ||
-                keyOf(r.item!) === "decision"
-                  ? ("confirm" as const)
-                  : undefined,
-              phaseId: session.phases[r.id] || undefined,
-              ownerUserId: session.owners[r.id] || undefined,
-            })),
-          };
-          await preview.mutateAsync(input);
-          const sources = await Promise.all(
-            rows.map(r =>
-              utils.projectMemory.aiCandidateEvidence.fetch({
-                candidateId: r.item!.id,
-              })
-            )
-          );
-          snapshots = snapshots.map((r, i) => ({
-            ...r,
-            sourceName: sources[i].sourceTitle,
-            excerpt: sources[i].evidenceQuote,
-          }));
-          await commit.mutateAsync(input);
-        }
         const rec: ReviewSnapshot = {
           id,
           time: new Date().toISOString(),
@@ -379,7 +344,84 @@ export function OrganizerReview({
           ],
           items: snapshots,
         };
-        if (!online) {
+        if (online) {
+          const confirmed = new Set<number>();
+          const sources = await Promise.all(
+            rows.map(r =>
+              utils.projectMemory.aiCandidateEvidence.fetch({
+                candidateId: r.item!.id,
+              })
+            )
+          );
+          snapshots = snapshots.map((r, i) => ({
+            ...r,
+            sourceName: sources[i].sourceTitle,
+            excerpt: sources[i].evidenceQuote,
+          }));
+          try {
+            if (accepted.length) {
+              const project = await utils.project.get.fetch(
+                { projectId },
+                { staleTime: 0 }
+              );
+              const input = {
+                projectId,
+                aiRunId: session.runId!,
+                expectedMemoryRevision: project.project.memoryRevision,
+                items: accepted.map(r => ({
+                  candidateId: r.item!.id,
+                  expectedVersion: r.item!.version,
+                  editedPayload: session.edits[r.id],
+                  targetMode:
+                    keyOf(r.item!) === "requirement" ||
+                    keyOf(r.item!) === "decision"
+                      ? ("confirm" as const)
+                      : undefined,
+                  phaseId: session.phases[r.id] || undefined,
+                  ownerUserId: session.owners[r.id] || undefined,
+                })),
+              };
+              await preview.mutateAsync(input);
+              await commit.mutateAsync(input);
+              for (const row of accepted) confirmed.add(row.item!.id);
+            }
+            for (const row of rows.filter(r => !r.accepted)) {
+              await reject.mutateAsync({
+                candidateId: row.item!.id,
+                expectedVersion: row.item!.version,
+                reason: (session.notes[row.id]?.trim() || "本次不采用").slice(
+                  0,
+                  1000
+                ),
+              });
+              confirmed.add(row.item!.id);
+            }
+          } finally {
+            // A later rejection can fail after an earlier decision has reached the server.
+            // Keep only acknowledged outcomes; the shared pending queue supplies retries.
+            if (confirmed.size)
+              saveOverview(prev => {
+                const previous = prev.reviews?.find(h => h.id === id);
+                const retained =
+                  previous?.items.filter(item =>
+                    item.candidateId === undefined
+                      ? item.accepted
+                      : !confirmed.has(item.candidateId)
+                  ) ?? [];
+                const items = [
+                  ...retained,
+                  ...snapshots.filter(item => confirmed.has(item.candidateId!)),
+                ];
+                return {
+                  ...prev,
+                  reviews: [
+                    { ...rec, items },
+                    ...(prev.reviews ?? []).filter(h => h.id !== id),
+                  ],
+                };
+              });
+          }
+        } else {
           await commitManual(user?.id ?? 0, projectId, rec, session.manual);
           if (targets.sample)
             await Promise.all([
@@ -394,14 +436,14 @@ export function OrganizerReview({
           notify.success("核对已完成");
           return;
         }
-        saveOverview(prev => {
-          if (prev.reviews?.some(h => h.id === id)) return prev;
-          return { ...prev, reviews: [rec, ...(prev.reviews ?? [])] };
-        });
       }
       save({ ...initialOrganizer, step: 3, mode: session.mode, lastId: id });
+      notify.success("核对已完成");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "未完成核对");
+    } finally {
       if (online)
-        await Promise.all([
+        await Promise.allSettled([
           utils.project.getOverview.invalidate({ projectId }),
           utils.project.get.invalidate({ projectId }),
           utils.projectPlan.list.invalidate({ projectId }),
@@ -409,10 +451,6 @@ export function OrganizerReview({
           utils.projectRisk.list.invalidate({ projectId }),
           utils.projectMemory.aiReviewQueue.invalidate({ projectId }),
         ]);
-      notify.success("核对已完成");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "未完成核对");
-    } finally {
       lock.current = false;
       setBusy(false);
     }
@@ -651,6 +689,7 @@ export function OrganizerReview({
                   {fieldLabel[k] ?? "内容"}
                   <textarea
                     className={box}
+                    aria-label={fieldLabel[k] ?? "内容"}
                     rows={3}
                     value={String(draft.payload[k] ?? "")}
                     onChange={e =>

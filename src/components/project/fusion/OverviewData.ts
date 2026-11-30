@@ -19,6 +19,7 @@ export type ReviewSnapshot = {
   sources: string[];
   uploads?: { id: string; name: string; previewContent?: string }[];
   items: {
+    candidateId?: number;
     label: string;
     content: string;
     note: string;

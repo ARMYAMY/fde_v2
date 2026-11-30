@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import {
-  dayValue,
+  taskRange,
   dayLabel,
   fromDay,
   requirementStatus,
@@ -48,18 +48,23 @@ export function RequirementGantt({
     if (stage === "全部") result.push({ title: group.stage });
     for (const req of group.rows) {
       const tasks = model.byRequirement.get(req.id) ?? [];
-      const start = dayValue(tasks[0]?.plannedStartDate);
-      const ends = tasks
-        .map(task => dayValue(task.plannedEndDate))
-        .filter(day => day !== null);
-      const end = ends.length ? Math.max(...ends) : null;
-      const scheduled = start !== null && end !== null && end >= start;
+      const status = requirementStatus(tasks);
+      // A fully cancelled requirement keeps its last planned period for the dashed bar.
+      let start: number | undefined;
+      let end: number | undefined;
+      for (const task of tasks) {
+        if (task.status === "cancelled" && status !== "cancelled") continue;
+        const range = taskRange(task);
+        if (!range || range.end < range.start) continue;
+        start = Math.min(start ?? range.start, range.start);
+        end = Math.max(end ?? range.end, range.end);
+      }
       result.push({
         title: req.title,
         req,
-        start: scheduled ? start : undefined,
-        end: scheduled ? end : undefined,
-        status: requirementStatus(tasks),
+        start,
+        end,
+        status,
       });
     }
     return result;

@@ -44,6 +44,11 @@ import {
 } from "./LibraryData";
 import "./Organizer.css";
 import { MaterialPreview } from "./LibraryDocuments";
+import {
+  projectSourceAccept,
+  requireSourceUploadKind,
+  uploadProjectSource,
+} from "./sourceUpload";
 import type { Material } from "./LibraryData";
 import { OrganizerUploadPreview } from "./OrganizerPreview";
 import { OrganizerReview } from "./OrganizerReview";
@@ -166,12 +171,7 @@ export function FusionOrganizer({
   const sourceCount =
     session.sourceIds.length + uploads.length + (session.text.trim() ? 1 : 0);
   const completed = overview.reviews?.find(r => r.id === session.lastId);
-  const previous =
-    queue.data?.runs.filter(
-      r =>
-        r.pendingCount > 0 &&
-        !overview.reviews?.some(h => h.id === "server-" + r.id)
-    ) ?? [];
+  const previous = queue.data?.runs.filter(r => r.pendingCount > 0) ?? [];
   const status = progress.data?.run.status;
   const isProcessing =
     activeRun !== null &&
@@ -198,6 +198,7 @@ export function FusionOrganizer({
     await lockedAction(async () => {
       if (files.length + sourceCount > 20)
         throw Error("一次最多添加 20 份资料");
+      if (online) files.forEach(file => requireSourceUploadKind(file.name));
       const tagged = files.map(file => ({
         id: "organizer-" + crypto.randomUUID(),
         name: file.name,
@@ -253,6 +254,7 @@ export function FusionOrganizer({
       }
       if (!picked || existing) return;
       if (sourceCount >= 20) throw Error("一次最多选择 20 份资料");
+      if (online) requireSourceUploadKind(file.name);
       const blob = await readLibraryBlob(userId, projectId, file.id);
       if (!blob && !(sample && file.previewContent))
         throw Error("该资料文件无法读取，请重新添加。");
@@ -336,6 +338,7 @@ export function FusionOrganizer({
         throw Error("请选择 1 至 20 份可整理的资料。");
       if (session.sourceIds.some(id => !selected.some(s => s.id === id)))
         throw Error("部分已选资料无法读取，请重新选择。");
+      uploads.forEach(item => requireSourceUploadKind(item.name));
       const ids = [...session.sourceIds];
       const names = [
         ...selected.map(s => s.title),
@@ -349,26 +352,21 @@ export function FusionOrganizer({
           { projectId },
           { staleTime: 0 }
         );
-        const form = new FormData();
-        form.append("file", file, item.name);
-        form.append("title", item.name);
-        form.append("projectId", String(projectId));
-        form.append("expectedProjectVersion", String(current.project.version));
-        form.append("occurredAt", new Date().toISOString());
-        const response = await fetch("/api/project-files/upload", {
-          method: "POST",
-          body: form,
-        });
-        const data = await response.json();
-        if (!response.ok) throw Error(data.error || "上传失败");
-        ids.push(data.item.id);
+        const source = await uploadProjectSource(
+          file,
+          item.name,
+          projectId,
+          current.project.version,
+          createText.mutateAsync
+        );
+        ids.push(source.id);
         save(s => ({
           ...s,
-          sourceIds: [...new Set([...s.sourceIds, data.item.id])],
+          sourceIds: [...new Set([...s.sourceIds, source.id])],
           uploads: (s.uploads ?? []).filter(f => f.id !== item.id),
           archivedUploads: [
             ...(s.archivedUploads ?? []),
-            { id: item.id, name: item.name, sourceId: data.item.id },
+            { id: item.id, name: item.name, sourceId: source.id },
           ],
         }));
         await utils.projectMemory.listSources.invalidate({ projectId });
@@ -524,6 +522,7 @@ export function FusionOrganizer({
                 <input
                   type="file"
                   ref={input}
+                  accept={online ? projectSourceAccept : undefined}
                   multiple
                   hidden
                   aria-label="上传本次资料"
@@ -942,7 +941,13 @@ export function FusionOrganizer({
               .flatMap(p => p.items)
               .filter(
                 i =>
-                  !overview.reviews?.some(h => h.id === "server-" + i.aiRunId)
+                  !overview.reviews?.some(h =>
+                    h.id === "server-" + i.aiRunId &&
+                    h.items.some(item => item.candidateId === i.id ||
+                      (item.candidateId === undefined && item.accepted &&
+                        i.status === "accepted" &&
+                        item.content === contentText(i.candidateType as ReviewType, i.payloadJson)))
+                  )
               )
               .map(item => (
                 <article className="rounded border p-3 text-sm" key={item.id}>

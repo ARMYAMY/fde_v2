@@ -108,20 +108,27 @@ test("owner creates and assigns a task, follows its requirement from the plan, a
   const taskTitle = renamed.getByRole("textbox", { name: "任务名称" });
   await taskTitle.fill("浏览器执行任务");
   await taskTitle.press("Enter");
-  await renamed
-    .getByRole("button", { name: "编辑成员：浏览器执行任务" })
-    .click();
-  await renamed
-    .getByLabel("主负责人")
-    .selectOption({ label: "fixture-member" });
-  await renamed.getByRole("button", { name: "确定", exact: true }).click();
   await expect(
-    renamed.getByRole("button", { name: "编辑成员：浏览器执行任务" })
-  ).toContainText("fixture-member");
+    renamed.getByRole("button", { name: "编辑任务：浏览器执行任务" })
+  ).toBeVisible();
+  const members = renamed.getByRole("button", {
+    name: "编辑成员：浏览器执行任务",
+  });
+  await members.click();
+  const people = renamed.getByRole("group", { name: "选择任务成员" });
+  await people
+    .getByRole("combobox", { name: "主负责人" })
+    .selectOption({ label: "fixture-member" });
+  await members.click();
+  await expect(people).toBeHidden();
+  await expect(members).toContainText("fixture-member");
 
   await project(page, "plan");
-  await page.getByRole("button", { name: /^产品定位/ }).click();
-  await page
+  const stages = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "阶段与完成情况" }),
+  });
+  await stages.getByRole("button", { name: /^产品定位/ }).click();
+  await stages
     .getByRole("button", { name: "浏览器新增需求", exact: true })
     .click();
   const jump = page.getByRole("dialog", {
@@ -139,7 +146,7 @@ test("owner creates and assigns a task, follows its requirement from the plan, a
   ).toBeVisible();
 });
 
-test("active requirements accept multiple tasks and closed requirements cannot receive one", async ({
+test("active requirements accept and aggregate task schedules; closed requirements cannot receive tasks", async ({
   page,
 }) => {
   await login(page);
@@ -168,11 +175,46 @@ test("active requirements accept multiple tasks and closed requirements cannot r
     }
     for (let count = 1; count <= (name.startsWith("实现中") ? 2 : 1); count++) {
       await add.click();
-      await expect(req.locator('article[id^="fusion-task-"]')).toHaveCount(
-        count
-      );
+      await expect(req.locator("article[data-task-id]")).toHaveCount(count);
       await expect(req.getByPlaceholder("需求确认说明")).toHaveCount(0);
     }
+  }
+
+  // Schedule the second task first, then give the older task a later start.
+  const active = page.locator('article[id^="fusion-req-"]').filter({
+    has: page.getByRole("button", { name: "收起需求 实现中派单样例" }),
+  });
+  const tasks = active.locator("article[data-task-id]");
+  async function schedule(index: number, start: string, end: string) {
+    const task = tasks.nth(index);
+    const dates = task.getByRole("button", { name: "编辑计划时间：新任务" });
+    await dates.click();
+    await task.getByLabel("计划开始日期").fill(start);
+    await task.getByLabel("计划结束日期").fill(end);
+    await dates.click();
+    await expect(dates).toHaveAttribute("aria-expanded", "false");
+    await expect(dates).toContainText(end);
+  }
+  const bar = page.getByRole("button", { name: /^实现中派单样例，/ });
+  await schedule(1, "2026-11-03", "2026-11-05");
+  await expect(bar).toHaveAccessibleName(
+    "实现中派单样例，2026年11月3日 至 2026年11月5日，未开始"
+  );
+  await schedule(0, "2026-11-10", "2026-11-12");
+  await expect(bar).toHaveAccessibleName(
+    "实现中派单样例，2026年11月3日 至 2026年11月12日，未开始"
+  );
+  for (const index of [1, 0]) {
+    const task = tasks.nth(index);
+    await task.getByRole("button", { name: "编辑状态：新任务" }).click();
+    await task.getByLabel("任务状态").selectOption("cancelled");
+    await expect(task.getByRole("button", { name: "编辑状态：新任务" }))
+      .toHaveText("已取消");
+    await expect(bar).toHaveAccessibleName(
+      index === 1
+        ? "实现中派单样例，2026年11月10日 至 2026年11月12日，未开始"
+        : "实现中派单样例，2026年11月3日 至 2026年11月12日，已取消"
+    );
   }
 });
 
@@ -340,7 +382,9 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
   await login(page);
   await project(page, "ai", 2);
   await page.getByRole("button", { name: /^继续核对/ }).click();
-  await page.getByRole("button", { name: "编辑需求", exact: true }).click();
+  await page.getByRole("checkbox", { name: "采用暂不采用的测试需求", exact: true }).uncheck();
+  await page.locator("article").filter({ has: page.getByText("AI测试需求建议", {exact: true}) })
+    .getByRole("button", { name: "编辑需求", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "编辑整理项" });
   const name = "人工修改后的AI需求";
   const note = "仅保留在本批核对历史的说明";
@@ -356,9 +400,20 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
   const api = projectApi(page);
   const requirements = () => api.requirement.list.query({ projectId: 2 });
   expect((await requirements()).filter(r => r.title === name)).toHaveLength(0);
+  await page.route("**/api/trpc/projectMemory.rejectAiCandidate*", route =>
+    route.abort("failed"), { times: 1 }
+  );
+  await page.getByRole("button", { name: "确认采用" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: "采用暂不采用的测试需求" })).not.toBeChecked();
+  await expect(page.getByRole("checkbox")).toHaveCount(1);
   await page.getByRole("button", { name: "确认采用" }).click();
   await expect(page.getByRole("heading", { name: "整理完成" })).toBeVisible();
   expect((await requirements()).filter(r => r.title === name)).toHaveLength(1);
+  expect((await requirements()).filter(r => r.title === "暂不采用的测试需求")).toHaveLength(0);
+  await page.reload();
+  await expect(page.getByText("已采用 1 项 · 未采用 1 项")).toBeVisible();
   await page.getByRole("button", { name: "查看历史" }).click();
   const history = page.getByRole("dialog", { name: "整理历史" });
   await history
@@ -367,6 +422,7 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
     .first()
     .click();
   await expect(history.getByText(note, { exact: false })).toBeVisible();
+  await history.getByRole("button", {name: "关闭"}).click();
   await project(page, "requirements", 2);
   await expect(
     page
@@ -374,6 +430,16 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
       .getByRole("button", { name, exact: true })
   ).toBeVisible();
   await expect(page.getByText(note, { exact: false })).toHaveCount(0);
+  await logOut(page);
+  await login(page, "fixture-admin");
+  await project(page, "ai", 2);
+  const reviewerApi = projectApi(page).projectMemory;
+  expect((await reviewerApi.aiReviewQueue.query({ projectId: 2, view: "pending", scope: "all" })).total).toBe(0);
+  const processed = await reviewerApi.aiReviewQueue.query({ projectId: 2, view: "processed", scope: "all" });
+  expect(processed.items.map(i => i.status).sort()).toEqual(["accepted", "rejected"]);
+  await page.getByRole("button", {name:"历史记录",exact:true}).click();
+  const remoteHistory = page.getByRole("dialog", { name: "整理历史" });
+  await expect(remoteHistory.locator("article").filter({hasText:"暂不采用的测试需求"})).toContainText("未采用");
 });
 
 test("a failed evidence check writes no part of the selected batch", async ({
@@ -403,6 +469,15 @@ test("a failed evidence check writes no part of the selected batch", async ({
   expect(
     queue.items.filter(row => row.candidateType === "progress_update")
   ).toHaveLength(2);
+  await page.getByRole("checkbox", { name: /采用旧日期的进展/ }).uncheck();
+  await page.getByRole("checkbox", { name: /采用缺少来源的进展/ }).uncheck();
+  await page.getByRole("button", { name: "确认采用" }).click();
+  await expect(page.getByText("已采用 0 项 · 未采用 2 项")).toBeVisible();
+  expect(commits).toEqual([]);
+  const processed = await projectApi(page).projectMemory.aiReviewQueue.query({
+    projectId: 4, view: "processed", scope: "all"
+  });
+  expect(processed.items.map(row => row.status)).toEqual(["rejected", "rejected"]);
 });
 
 test("AI submission errors leave manual editing available", async ({
@@ -430,7 +505,7 @@ test("AI submission errors leave manual editing available", async ({
       ],
     })
   );
-  await page.getByRole("button", { name: "生成整理建议" }).click();
+  await page.getByRole("button", { name: "开始整理", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("AI暂时不可用");
   await project(page, "requirements", 3);
   await page.getByRole("button", { name: "添加需求" }).click();
@@ -606,7 +681,7 @@ for (const [username, pending] of [
       await page
         .getByRole("textbox", { name: "粘贴文字" })
         .fill("需核对的合成上传资料 " + username);
-      await page.getByRole("button", { name: "生成整理建议" }).click();
+      await page.getByRole("button", { name: "开始整理", exact: true }).click();
       const outcome = page.getByRole("status").filter({ hasText: "整理完成" });
       await outcome
         .getByRole("button", { name: pending ? "核对建议" : "查看完成结果" })

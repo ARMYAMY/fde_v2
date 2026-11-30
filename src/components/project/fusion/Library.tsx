@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { isBrowserProject } from "./demo/enabled";
+import { sourceUploadKind, uploadProjectSource } from "./sourceUpload";
 import { useProjectLocal } from "./localState";
 import {
   materialTime,
@@ -253,43 +254,26 @@ export function FusionLibrary({
       .version;
   async function uploadFile(file: File, stage: string) {
     if (!user || !editable) throw new Error("当前无权上传资料");
-    const ext = file.name.split(".").at(-1)?.toLowerCase() ?? "";
+    const kind = sourceUploadKind(file.name);
     let id: string;
-    if (
-      !isBrowserProject(projectId) &&
-      ["pdf", "docx", "xlsx", "xls", "png", "jpg", "jpeg", "webp"].includes(ext)
-    ) {
-      const body = new FormData();
-      body.append("projectId", String(projectId));
-      body.append("expectedProjectVersion", String(await latestVersion()));
-      body.append("file", file);
-      body.append("title", file.name);
-      body.append("occurredAt", new Date().toISOString());
-      const response = await fetch("/api/project-files/upload", {
-        method: "POST",
-        body,
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "上传失败");
+    if (!isBrowserProject(projectId) && kind) {
+      const result = await uploadProjectSource(
+        file,
+        file.name,
+        projectId,
+        await latestVersion(),
+        createText.mutateAsync
+      );
       if (result.duplicate)
         throw new Error("项目中已有相同内容的文件：" + file.name);
-      id = String(result.item.id);
-    } else if (!isBrowserProject(projectId) && ["txt", "md"].includes(ext)) {
-      const content = await file.text();
-      const row = await createText.mutateAsync({
-        projectId,
-        expectedProjectVersion: await latestVersion(),
-        sourceType: "note",
-        title: file.name,
-        contentText: content,
-        occurredAt: new Date(),
-      });
-      id = String(row.id);
+      id = String(result.id);
       // The source text is authoritative if this optional original copy cannot be stored.
-      try {
-        await storeLibraryBlob(user.id, projectId, id, file);
-      } catch {
-        notify.error("原文件副本未保存在浏览器，文本已保存到项目");
+      if (kind === "text") {
+        try {
+          await storeLibraryBlob(user.id, projectId, id, file);
+        } catch {
+          notify.error("原文件副本未保存在浏览器，文本已保存到项目");
+        }
       }
     } else {
       id = "local:" + crypto.randomUUID();
