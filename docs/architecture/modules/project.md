@@ -30,6 +30,8 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 请求仍按规范化来源 ID、最新可用解析版本和内容计算原输入指纹，复用同项目/指纹/提示版本的 run 与业务键任务。保持原分步持久化：run 已创建但入队失败时，重复请求修复缺失任务；已失败 run 重置后，响应沿用原快照而仅显式覆盖 status。它不是将整个请求改为原子事务。采纳中的正式记录、证据、审计、事件、Outbox 和直接入队的摘要任务仍使用原共享事务。
 
+[Issue #123](https://github.com/ARMYAMY/fde_v2/issues/123) 区分另一条项目页面主入口 `requestProjectOrganize`：它仍在 [projectMemoryAiProcedures](../../../api/routers/projectMemoryAiProcedures.ts) 编排，按记忆修订号、来源版本和文件摘要计算指纹，经 `project_organize` Worker 复用解析后再抽取候选，不是上述 requestAiAnalysis 应用用例。原实现的入队失败恢复缺陷已由 [PR #124 首轮 CI](https://github.com/ARMYAMY/fde_v2/actions/runs/46367286234) 复现；最小修复只让既存 `parsing` 批次在缺少原业务键任务时补建，唯一键处理重复入队。有任务的 parsing、done/pending/running/waiting_review 仍原样返回；failed 的原重试路径不变。不扩展协议、不迁移生成/确认引擎、不接触 #121/#66 前端。隔离测试覆盖本入口经真实队列、受控模型到人工确认正式需求的链路，以及同进程并发恢复、丢响应、任务/终态兼容和权限/版本边界；修复与合入后的通过证据查 [PR #124](https://github.com/ARMYAMY/fde_v2/pull/124)，不能以测试定义代替验收。
+
 ## 数据、权限和调用方
 
 项目读取至少关联 projects、projectMembers、customerGroups、users、stages；列表还展示 nextAction，概览计数关联需求、计划、资料、风险等板块。数据结构见 [db/schema.ts](../../../db/schema.ts)，连接见 [connection](../../../api/queries/connection.ts)。不能把“项目页面”理解成只依赖一个表。

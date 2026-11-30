@@ -519,13 +519,24 @@ export const projectMemoryAiProcedures = {
           code: "INTERNAL_SERVER_ERROR",
           message: "无法创建AI整理批次",
         });
+      const businessKey = `project-organize:${run.id}:${PROJECT_AI_PROMPT_VERSION}`;
       if (
         inserted.changes === 0 &&
         ["done", "pending", "running", "parsing", "waiting_review"].includes(
           run.status
         )
-      )
-        return run;
+      ) {
+        if (run.status !== "parsing") return run;
+        const existingJob = await database()
+          .select({ id: backgroundJobs.id })
+          .from(backgroundJobs)
+          .where(eq(backgroundJobs.businessKey, businessKey))
+          .limit(1)
+          .then(rows => rows[0]);
+        if (existingJob) return run;
+        // A previous request may have saved this run before enqueueing failed.
+        // Only repair its missing job; other run/job states retain their behavior.
+      }
       if (run.status === "failed")
         await database()
           .update(projectAiRuns)
@@ -538,7 +549,7 @@ export const projectMemoryAiProcedures = {
           .where(eq(projectAiRuns.id, run.id));
       const job = await enqueueBackgroundJob({
         jobType: "project_organize",
-        businessKey: `project-organize:${run.id}:${PROJECT_AI_PROMPT_VERSION}`,
+        businessKey,
         payload: { aiRunId: run.id },
         createdBy: ctx.user.id,
         maxAttempts: 3,
