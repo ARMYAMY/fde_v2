@@ -6,8 +6,12 @@ import type { AppRouter } from "../../api/router";
 export const fixturePassword = "fixture-browser-password-123";
 
 export async function loginProjectUser(page: Page, username = "fixture-owner") {
-  await page.goto("/#/login");
-  await page.getByPlaceholder("请输入登录用户名").fill(username);
+  if (new URL(page.url()).hash !== "#/login") {
+    await page.goto("/#/login");
+  }
+  const usernameInput = page.getByPlaceholder("请输入登录用户名");
+  await expect(usernameInput).toBeEditable();
+  await usernameInput.fill(username);
   await page.getByPlaceholder("输入密码").fill(fixturePassword);
   await page.locator('form button[type="submit"]').click();
   await expect(page).not.toHaveURL(/#\/login$/);

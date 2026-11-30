@@ -23,8 +23,11 @@ async function logOut(page: Page) {
     response.url().includes("auth.logout")
   );
   await page.getByRole("button", { name: "退出登录", exact: true }).click();
-  await finished;
+  const logoutResponse = await finished;
+  expect(logoutResponse.ok()).toBe(true);
+  expect(await logoutResponse.finished()).toBeNull();
   await expect(page).toHaveURL(/#\/login$/);
+  await expect(page.getByPlaceholder("请输入登录用户名")).toBeVisible();
 }
 
 test.beforeEach(async ({ page }) => {
