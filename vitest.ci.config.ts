@@ -13,7 +13,7 @@ export default mergeConfig(foundation, defineConfig({
       clean:false,
       reportOnFailure:true,
       reporter:["text", "json-summary", "html"],
-      include:["api/**/*.ts","contracts/**/*.ts","domain/**/*.ts"],
+      include:["api/**/*.ts","contracts/**/*.ts","domain/**/*.ts","db/repositories/**/*.ts"],
       exclude:["**/*.test.ts","**/*.spec.ts","api/smoke/**","api/boot.ts","api/workers/**"],
     },
   },
