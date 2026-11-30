@@ -10,6 +10,8 @@
 
 检查器单元验证位于 [architecture.test.ts](../../tests/unit/architecture.test.ts)，由现有隔离 Vitest CI 发现。虚构源码夹具只在 FDE_TEST_ROOT 中创建，测试不会导入夹具模块，也没有批量删除夹具的脚本。
 
+[Issue #125](https://github.com/ARMYAMY/fde_v2/issues/125) 为 `project` 模块补入 `db/repositories/project-ai/` 前缀，新仓储不能因离开 api 目录而漏掉业务模块循环检查。db 已在源码根、服务端根与数据边界内，类型配置也已包含 db；本次不新增边界例外、不改变禁止规则，仅同步已审查路径归属及规则摘要绑定，原 96 条例外保持逐项相同。覆盖统计同时增加 `db/repositories/**/*.ts`，不把 schema/迁移工具全部纳入，也不降低数字门槛；实际结果查关联 PR 的当前候选及合入 CI。
+
 ## 当前阻断规则
 
 | 规则 | 检查范围 |

@@ -17,6 +17,8 @@
 | 更新数据访问 | [projectWriteRepository](../../../api/repositories/projectWriteRepository.ts) | 共享 SQL、同步事务入口、审计与历史写入，供新用例与旧 service 复用；版本匹配后更新项目及记忆元数据 |
 | AI 分析请求编排 | [requestAnalysis](../../../api/application/project-ai/requestAnalysis.ts) | #120 本批仅提取资料选择、输入指纹、批次复用和入队；路由保留原鉴权、开关与模型检查顺序 |
 | AI 分析请求数据访问 | [projectAiAnalysisRepository](../../../api/repositories/projectAiAnalysisRepository.ts) | 原资料范围/版本查询和 run 持久化的单一实现；不改变表、唯一键或分步失败行为 |
+| 项目整理请求编排 | [requestOrganize](../../../api/application/project-ai/requestOrganize.ts) | 项目页面主入口的资料检查、指纹、批次复用、缺任务恢复与入队；原 route 保留鉴权、开关、模型配置及修订检查 |
+| 项目整理请求数据访问 | [organizeRepository](../../../db/repositories/project-ai/organizeRepository.ts) | 本批达到 v3 的 db/repositories 目标；资料查询、run 创建/查找、任务存在性与失败重置保留原 SQL |
 | 兼容与其他写入 | [projectService](../../../api/services/projectService.ts)、[Outbox](../../../api/services/domainOutbox.ts) | update 兼容重导出到新用例，其余 13 个函数主体保留；创建、成员、阶段及 AI 等不随此次迁移重写 |
 | 约定 | [contracts/project.ts](../../../contracts/project.ts) | schema 与业务规则分工，不改权限和公共协议 |
 
@@ -30,7 +32,18 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 请求仍按规范化来源 ID、最新可用解析版本和内容计算原输入指纹，复用同项目/指纹/提示版本的 run 与业务键任务。保持原分步持久化：run 已创建但入队失败时，重复请求修复缺失任务；已失败 run 重置后，响应沿用原快照而仅显式覆盖 status。它不是将整个请求改为原子事务。采纳中的正式记录、证据、审计、事件、Outbox 和直接入队的摘要任务仍使用原共享事务。
 
-[Issue #123](https://github.com/ARMYAMY/fde_v2/issues/123) 区分另一条项目页面主入口 `requestProjectOrganize`：它仍在 [projectMemoryAiProcedures](../../../api/routers/projectMemoryAiProcedures.ts) 编排，按记忆修订号、来源版本和文件摘要计算指纹，经 `project_organize` Worker 复用解析后再抽取候选，不是上述 requestAiAnalysis 应用用例。原实现的入队失败恢复缺陷已由 [PR #124 首轮 CI](https://github.com/ARMYAMY/fde_v2/actions/runs/46367286234) 复现；最小修复只让既存 `parsing` 批次在缺少原业务键任务时补建，唯一键处理重复入队。有任务的 parsing、done/pending/running/waiting_review 仍原样返回；failed 的原重试路径不变。不扩展协议、不迁移生成/确认引擎、不接触 #121/#66 前端。隔离测试覆盖本入口经真实队列、受控模型到人工确认正式需求的链路，以及同进程并发恢复、丢响应、任务/终态兼容和权限/版本边界；修复与合入后的通过证据查 [PR #124](https://github.com/ARMYAMY/fde_v2/pull/124)，不能以测试定义代替验收。
+[Issue #123](https://github.com/ARMYAMY/fde_v2/issues/123) 区分另一条项目页面主入口 `requestProjectOrganize`：它由 [projectMemoryAiProcedures](../../../api/routers/projectMemoryAiProcedures.ts) 保留接口检查，并委托 [requestOrganize](../../../api/application/project-ai/requestOrganize.ts) 编排，按记忆修订号、来源版本和文件摘要计算指纹，经 `project_organize` Worker 复用解析后再抽取候选，不是上述 requestAiAnalysis 应用用例。原实现的入队失败恢复缺陷已由 [PR #124 首轮 CI](https://github.com/ARMYAMY/fde_v2/actions/runs/46367286234) 复现；最小修复只让既存 `parsing` 批次在缺少原业务键任务时补建，唯一键处理重复入队。有任务的 parsing、done/pending/running/waiting_review 仍原样返回；failed 的原重试路径不变。不扩展协议、不迁移生成/确认引擎、不接触 #121/#66 前端。隔离测试覆盖本入口经真实队列、受控模型到人工确认正式需求的链路，以及同进程并发恢复、丢响应、任务/终态兼容和权限/版本边界；修复与合入后的通过证据查 [PR #124](https://github.com/ARMYAMY/fde_v2/pull/124)，不能以测试定义代替验收。
+
+## 本批迁移前后与剩余过渡
+
+[Issue #125](https://github.com/ARMYAMY/fde_v2/issues/125) 的调用链为：原页面 → `requestProjectOrganize` 路由 → requestOrganize 应用用例 → db 仓储及原队列；解析、候选生成和人工确认仍复用原服务。原路由本入口中的编排与 SQL 实质迁出，不保留第二份实现。失败 run 的旧返回快照、分步成功和 #123 恢复语义保持；两个分析入口的指纹不同，不强行合并。已有 26 项后端贯通用例及 Excel 失败重试等原回归保持，正式结果以本批 PR/实际 dev push CI 为准。
+
+| 职责 | 迁移前 | 本批后 | 剩余安排 |
+| --- | --- | --- | --- |
+| 整理请求编排 | AI 路由内 | api/application/project-ai/requestOrganize.ts | 已提取本用例；生成/确认另批 |
+| 整理资料与批次数据访问 | AI 路由内 | db/repositories/project-ai/organizeRepository.ts | 新仓储进入目标数据目录 |
+| 其他数据访问与连接 | api/repositories、api/queries | 本批保持 | 按模块另批迁至目标 db；不复制连接或算法 |
+| 交互接口 | api/routers、routes | 本批保留兼容 | 以后评估迁入 api/interfaces，不夹带本次 |
 
 ## 数据、权限和调用方
 

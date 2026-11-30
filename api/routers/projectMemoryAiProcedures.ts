@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -22,6 +21,7 @@ import { ProjectAiCandidateSchema } from "@contracts/projectMemoryAi";
 import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, displayParseError } from "@contracts/documentParsing";
 import { protectedQuery } from "../middleware";
 import { requestProjectAnalysis } from "../application/project-ai/requestAnalysis";
+import { requestProjectOrganize } from "../application/project-ai/requestOrganize";
 import { env } from "../lib/env";
 import { LLM_CONFIG } from "../lib/llm";
 import { resolveAiConfig } from "../services/aiServiceConfig";
@@ -450,112 +450,13 @@ export const projectMemoryAiProcedures = {
           code: "CONFLICT",
           message: "项目内容已更新，请刷新后重新发起整理",
         });
-      const sourceIds = [...new Set(input.sourceDocumentIds)].sort(
-        (a, b) => a - b
-      );
-      const sources = await database()
-        .select()
-        .from(sourceDocuments)
-        .where(
-          and(
-            eq(sourceDocuments.projectId, input.projectId),
-            inArray(sourceDocuments.id, sourceIds),
-            sql`${sourceDocuments.archivedAt} IS NULL`
-          )
-        );
-      if (sources.length !== sourceIds.length)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "部分资料不存在或不属于当前项目",
-        });
-      const unsupported = sources.find(
-        source =>
-          source.externalUrl && !source.contentText && !source.storageKey
-      );
-      if (unsupported)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `资料《${unsupported.title}》是外部链接，请先粘贴正文或上传文件`,
-        });
-      const inputHash = createHash("sha256")
-        .update(
-          `${input.expectedMemoryRevision}|${sources
-            .sort((a, b) => a.id - b.id)
-            .map(
-              source =>
-                `${source.id}:${source.version}:${source.fileSha256 ?? "text"}`
-            )
-            .join("|")}`
-        )
-        .digest("hex");
-      const inserted = await database()
-        .insert(projectAiRuns)
-        .values({
-          projectId: input.projectId,
-          status: "parsing",
-          sourceScopeJson: sourceIds,
-          model: LLM_CONFIG.model,
-          promptVersion: PROJECT_AI_PROMPT_VERSION,
-          inputHash,
-          baseMemoryRevision: input.expectedMemoryRevision,
-          createdBy: ctx.user.id,
-        })
-        .onConflictDoNothing()
-        .run();
-      const run = await database()
-        .select()
-        .from(projectAiRuns)
-        .where(
-          and(
-            eq(projectAiRuns.projectId, input.projectId),
-            eq(projectAiRuns.inputHash, inputHash),
-            eq(projectAiRuns.promptVersion, PROJECT_AI_PROMPT_VERSION)
-          )
-        )
-        .limit(1)
-        .then(rows => rows[0]);
-      if (!run)
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "无法创建AI整理批次",
-        });
-      const businessKey = `project-organize:${run.id}:${PROJECT_AI_PROMPT_VERSION}`;
-      if (
-        inserted.changes === 0 &&
-        ["done", "pending", "running", "parsing", "waiting_review"].includes(
-          run.status
-        )
-      ) {
-        if (run.status !== "parsing") return run;
-        const existingJob = await database()
-          .select({ id: backgroundJobs.id })
-          .from(backgroundJobs)
-          .where(eq(backgroundJobs.businessKey, businessKey))
-          .limit(1)
-          .then(rows => rows[0]);
-        if (existingJob) return run;
-        // A previous request may have saved this run before enqueueing failed.
-        // Only repair its missing job; other run/job states retain their behavior.
-      }
-      if (run.status === "failed")
-        await database()
-          .update(projectAiRuns)
-          .set({
-            status: "parsing",
-            errorMessage: null,
-            completedAt: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectAiRuns.id, run.id));
-      const job = await enqueueBackgroundJob({
-        jobType: "project_organize",
-        businessKey,
-        payload: { aiRunId: run.id },
+      return requestProjectOrganize({
+        projectId: input.projectId,
+        sourceDocumentIds: input.sourceDocumentIds,
+        expectedMemoryRevision: input.expectedMemoryRevision,
+        model: LLM_CONFIG.model,
         createdBy: ctx.user.id,
-        maxAttempts: 3,
       });
-      if (job.status === "failed") await retryFailedJob(job.id);
-      return { ...run, status: "parsing" as const };
     }),
 
   requestAiAnalysis: protectedQuery

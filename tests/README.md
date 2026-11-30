@@ -6,7 +6,7 @@
 
 1. `tsconfig.tests.json`：服务端与新增测试的类型检查；与 `tsconfig.server.json` 一并纳入 domain 全目录及同目录测试，避免纯规则迁出 api 后漏检。前端批准基线与依赖锁文件不因本次项目更新样板改变。
 2. `vitest.foundation.config.ts`：测试环境守卫，以及真实Hono/tRPC、身份上下文、JWT、SQLite和业务事务的集成检查。
-3. `vitest.ci.config.ts`将原有回归和新增用例合并运行，生成 API、契约与 domain 代码的 V8 覆盖率，并将 domain 内的测试纳入发现范围。保留旧`test`入口；统计明确排除启动器、独立解析 Worker 和手工 smoke 脚本，不包含前端、浏览器及独立子进程执行过程，不能称为整个应用的覆盖率。`tests/coverage-baseline.json`继续固定整体基线和逐项列出的关键文件最低值；项目权限原实现迁至 `domain/project/access.ts` 后，关键门槛等值转移，行与分支仍均要求 100，旧 `api/services/projectPolicy.ts` 只兼容重导出。密码登录的 `domain/identity/login.ts`、`api/application/identity/login.ts`，以及项目更新的 `api/application/project/updateProject.ts` 也分别要求行、分支覆盖率 100。不能通过只统计重导出空壳降低门槛，现有模型传输层等其他门槛也继续保留；关键文件缺失或指标下降会失败。上述是配置要求，不是本轮实测结果。账号生命周期分支当前门槛仍低于90%，不是最终目标。
+3. `vitest.ci.config.ts`将原有回归和新增用例合并运行，生成 API、契约、domain 与 db/repositories 代码的 V8 覆盖率，并将 domain 内的测试纳入发现范围。保留旧`test`入口；统计明确排除启动器、独立解析 Worker 和手工 smoke 脚本，不包含前端、浏览器及独立子进程执行过程，不能称为整个应用的覆盖率。`tests/coverage-baseline.json`继续固定整体基线和逐项列出的关键文件最低值；项目权限原实现迁至 `domain/project/access.ts` 后，关键门槛等值转移，行与分支仍均要求 100，旧 `api/services/projectPolicy.ts` 只兼容重导出。密码登录的 `domain/identity/login.ts`、`api/application/identity/login.ts`，以及项目更新的 `api/application/project/updateProject.ts` 也分别要求行、分支覆盖率 100。不能通过只统计重导出空壳降低门槛，现有模型传输层等其他门槛也继续保留；关键文件缺失或指标下降会失败。上述是配置要求，不是本轮实测结果。账号生命周期分支当前门槛仍低于90%，不是最终目标。
 4. `tests/integration/migrations.test.ts`：九个项目Expand迁移在虚构历史数据库上执行两次，检查业务记录、账号状态、事件幂等、完整性及外键。用正式备份工具备份运行中的WAL数据库，恢复到新路径后验证一致性，并检查拒绝覆盖已有备份。
 5. `playwright.config.ts`：在容器内构建真实前端，使用真实Hono/tRPC和独立SQLite启动仅监听回环地址的测试服务，再执行浏览器用例。原型入口必须不存在。浏览器重试次数为0。
 6. `frontend-type-gate.mjs`：以已批准提交`86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653`的只读源码快照为基线，在同一离线环境编译两份前端。比较文件、错误码、完整错误信息及源码行的指纹和重复次数，拒绝等量替换错误或新增重复错误。行号移动不影响比较。编译配置及锁文件不一致时失败，不能通过关掉检查放行。当前批准基线要求零类型错误；后续依赖或编译配置更新时显式升级基线，并继续要求零错误。
@@ -44,6 +44,8 @@ Issue #120 的 `tests/integration/projectAiPipeline.test.ts` 从真实 Hono/tRPC
 `workerLifecycle.test.ts`使用私有真实SQLite及正式队列服务，补充退避、最大尝试次数、手工重试、错误截断、进度边界、调度停止和单次轮询故障恢复。该文件用于覆盖率统计；独立进程场景不并入V8覆盖率数字。
 
 中断用例中的业务副作用使用有唯一键的虚构表，验证受控幂等处理器的重放，不代表所有真实AI、外部GitHub、文件或第三方副作用已保证恰好一次。进程SIGKILL也不等于整机掉电或磁盘损坏测试。
+
+[Issue #125](https://github.com/ARMYAMY/fde_v2/issues/125) 仅迁移整理请求：原路由保留接口检查，应用用例移至 api/application/project-ai/requestOrganize.ts，SQL 移至 db/repositories/project-ai/organizeRepository.ts。现有26项 pipeline 及 Excel 失败重试等测试不弱化；正式执行结果查关联 PR，不将路径迁移当作新功能验收。db 已被类型/源码检查纳入；项目模块增加新仓储归属，覆盖 include 增加 db/repositories/**/*.ts，原数字门槛不变，防止移动实现后漏统计。其他 api/repositories 与连接属于待迁过渡，不在本批全量搬动。
 
 ## 数据与隔离
 
