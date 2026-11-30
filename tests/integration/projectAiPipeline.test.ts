@@ -27,6 +27,7 @@ vi.mock("../../api/queries/connection", async importOriginal => {
 vi.mock("../../api/lib/env", async importOriginal => {
   const actual = await importOriginal<typeof import("../../api/lib/env")>();
   return { ...actual, env: { ...actual.env, featureProjectMemoryAi: true,
+    featureProjectDocumentParse: true, featureProjectAiOrganizer: true,
     projectMemoryAiAudience: "owners" } };
 });
 
@@ -35,7 +36,7 @@ import type { AppRouter } from "../../api/router";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken } from "../../api/services/authToken";
 import * as llm from "../../api/lib/llm";
-import { workspaceAiJobHandlers } from "../../api/services/projectMemoryAi";
+import { PARSER_VERSION, PROJECT_AI_PROMPT_VERSION, workspaceAiJobHandlers } from "../../api/services/projectMemoryAi";
 import { processJobBatch } from "../../api/services/workspaceWorker";
 
 // The existing foundation runner/OS sandbox provides the guarded fixture root.
@@ -44,6 +45,7 @@ const app = createApp(), db = getDb(), sqlite = getSqliteClient();
 const quote = "本期需求：客户资料缺失字段保持为空，确认后再写入正式需求。";
 const sourceText = `隔离会议资料\n${quote}\n以上内容尚需负责人核对。`;
 const handlers = { project_candidate_extract: workspaceAiJobHandlers.project_candidate_extract };
+const organizeHandlers = { project_organize: workspaceAiJobHandlers.project_organize };
 
 function api(token?: string, observe?: (response: Response) => void) {
   return createTRPCProxyClient<AppRouter>({ links: [httpBatchLink({
@@ -173,6 +175,165 @@ function assertAccepted(f: Fixture, candidateId: number) {
   expect(db.select().from(schema.backgroundJobs).where(eq(schema.backgroundJobs.jobType, "project_summary_generate")).all())
     .toEqual([expect.objectContaining({ payloadJson: { projectId: f.project.id, memoryRevision: 1 }, status: "pending" })]);
 }
+
+// The project page uses this organizer entry, rather than requestAiAnalysis.
+// Reuse an already parsed source; parsing formats/OCR remain separate tests.
+async function organizeFixture() {
+  const f = await fixture();
+  db.update(schema.sourceDocumentExtractions).set({ parserVersion: PARSER_VERSION,
+    fileSha256: f.source.fileSha256 ?? null })
+    .where(eq(schema.sourceDocumentExtractions.sourceDocumentId, f.source.id)).run();
+  return { ...f, organizeInput: { ...f.input, expectedMemoryRevision: f.project.memoryRevision } };
+}
+function organizeJobs() {
+  return db.select().from(schema.backgroundJobs).where(eq(schema.backgroundJobs.jobType, "project_organize")).all();
+}
+function organizeState() {
+  return { ...reviewState(), runs: db.select().from(schema.projectAiRuns).all(),
+    extractions: db.select().from(schema.sourceDocumentExtractions).all() };
+}
+
+describe("project organize main entry: queue recovery and HTTP pipeline", () => {
+  it("runs the organizer through the real worker to a nonempty candidate and human-confirmed requirement", async () => {
+    const f = await organizeFixture(), provider = model(f);
+    const run = await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput);
+    expect(run).toMatchObject({ status: "parsing", sourceScopeJson: [f.source.id],
+      baseMemoryRevision: f.project.memoryRevision, createdBy: f.owner.id });
+    expect(organizeJobs()).toEqual([expect.objectContaining({ status: "pending", attempts: 0,
+      businessKey: `project-organize:${run.id}:${PROJECT_AI_PROMPT_VERSION}`, payloadJson: { aiRunId: run.id } })]);
+    expect(candidates()).toHaveLength(0);
+    expect(await processJobBatch(organizeHandlers, 1)).toEqual({ processed: 1, failed: 0 });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(String(provider.mock.calls[0][0][1].content)).toContain(sourceText);
+    expect(db.select().from(schema.sourceDocumentExtractions).all()).toHaveLength(2);
+    expect(db.select().from(schema.projectAiRuns).get()).toMatchObject({ id: run.id, status: "done" });
+    expect(organizeJobs()[0]).toMatchObject({ status: "done", attempts: 1,
+      resultJson: { aiRunId: run.id, received: 1, accepted: 1, discardedWithoutEvidence: 0 } });
+    expect(candidates()).toHaveLength(1);
+    const candidate = candidates()[0];
+    expect(candidate).toMatchObject({ aiRunId: run.id, status: "pending", evidenceQuote: quote,
+      evidenceLocatorJson: { kind: "text", start: sourceText.indexOf(quote), end: sourceText.indexOf(quote) + quote.length } });
+    expect(await f.ownerApi.projectMemory.aiInbox.query({ projectId: f.project.id, status: "pending" })).toHaveLength(1);
+    await f.ownerApi.projectMemory.acceptAiCandidate.mutate(reviewInput(candidate));
+    assertAccepted(f, candidate.id);
+  });
+
+  it("repairs organizer enqueue failure on concurrent HTTP retries using the original run and business key", async () => {
+    const f = await organizeFixture(), provider = model(f);
+    sqlite.exec("CREATE TEMP TRIGGER organize_job_fault BEFORE INSERT ON background_jobs WHEN NEW.job_type='project_organize' BEGIN SELECT RAISE(ABORT, 'fixture organizer queue unavailable'); END");
+    try {
+      await expect(f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput))
+        .rejects.toMatchObject({ data: { code: "INTERNAL_SERVER_ERROR" } });
+      expect(db.select().from(schema.projectAiRuns).all()).toHaveLength(1);
+      expect(db.select().from(schema.projectAiRuns).get()).toMatchObject({ status: "parsing" });
+      expect(organizeJobs()).toHaveLength(0);
+      expect(provider).not.toHaveBeenCalled();
+    } finally { sqlite.exec("DROP TRIGGER organize_job_fault"); }
+    const original = db.select().from(schema.projectAiRuns).get()!;
+    const retries = await Promise.all([
+      f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput),
+      api(f.ownerToken).projectMemory.requestProjectOrganize.mutate({ ...f.organizeInput,
+        sourceDocumentIds: [f.source.id, f.source.id] }),
+    ]);
+    expect(retries.map(run => run.id)).toEqual([original.id, original.id]);
+    expect(db.select().from(schema.projectAiRuns).all()).toHaveLength(1);
+    expect(organizeJobs()).toEqual([expect.objectContaining({ status: "pending", attempts: 0,
+      businessKey: `project-organize:${original.id}:${PROJECT_AI_PROMPT_VERSION}`,
+      payloadJson: { aiRunId: original.id } })]);
+    expect(await processJobBatch(organizeHandlers, 1)).toEqual({ processed: 1, failed: 0 });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(candidates()).toHaveLength(1);
+    await f.ownerApi.projectMemory.acceptAiCandidate.mutate(reviewInput(candidates()[0]));
+    assertAccepted(f, candidates()[0].id);
+  });
+
+  it("deduplicates a lost-response retry and leaves a completed run unchanged without a second model call", async () => {
+    const f = await organizeFixture(), provider = model(f);
+    const lost = api(f.ownerToken, () => { throw new Error("fixture organizer response discarded after commit"); });
+    await expect(lost.projectMemory.requestProjectOrganize.mutate(f.organizeInput)).rejects.toThrow();
+    const original = db.select().from(schema.projectAiRuns).get()!, queued = organizeState();
+    expect(organizeJobs()).toHaveLength(1);
+    expect((await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput)).id).toBe(original.id);
+    expect(organizeState()).toEqual(queued);
+    expect(await processJobBatch(organizeHandlers, 1)).toEqual({ processed: 1, failed: 0 });
+    const done = organizeState();
+    expect(await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput))
+      .toMatchObject({ id: original.id, status: "done" });
+    expect(await processJobBatch(organizeHandlers, 1)).toEqual({ processed: 0, failed: 0 });
+    expect(organizeState()).toEqual(done);
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["pending", "running", "failed", "done"] as const)(
+    "preserves an existing %s job when the run is still parsing", async status => {
+      const f = await organizeFixture();
+      const run = await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput);
+      // Compatibility snapshots, not a lease/restart simulation.
+      db.update(schema.backgroundJobs).set({ status, attempts: 2, step: "fixture-existing-job" })
+        .where(eq(schema.backgroundJobs.id, organizeJobs()[0].id)).run();
+      const before = organizeState();
+      expect(await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput)).toEqual(run);
+      expect(organizeState()).toEqual(before);
+    });
+
+  it.each(["done", "pending", "running", "waiting_review"] as const)(
+    "does not invent an organizer task for an existing %s run without its original job", async status => {
+      const f = await organizeFixture();
+      sqlite.exec("CREATE TEMP TRIGGER organize_job_fault BEFORE INSERT ON background_jobs WHEN NEW.job_type='project_organize' BEGIN SELECT RAISE(ABORT, 'fixture organizer queue unavailable'); END");
+      try { await expect(f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput)).rejects.toThrow(); }
+      finally { sqlite.exec("DROP TRIGGER organize_job_fault"); }
+      const original = db.select().from(schema.projectAiRuns).get()!;
+      // These other statuses are intentionally outside parsing-without-job repair.
+      db.update(schema.projectAiRuns).set({ status }).where(eq(schema.projectAiRuns.id, original.id)).run();
+      const before = organizeState();
+      expect(await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput))
+        .toMatchObject({ id: original.id, status });
+      expect(organizeState()).toEqual(before);
+    });
+
+  it("keeps a real low-confidence source waiting for human review without requeueing or calling the model", async () => {
+    const f = await organizeFixture(), provider = model(f);
+    db.update(schema.sourceDocumentExtractions).set({ status: "needs_review" })
+      .where(eq(schema.sourceDocumentExtractions.sourceDocumentId, f.source.id)).run();
+    const run = await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput);
+    expect(await processJobBatch(organizeHandlers, 1)).toEqual({ processed: 1, failed: 0 });
+    expect(db.select().from(schema.projectAiRuns).get()).toMatchObject({ id: run.id, status: "waiting_review" });
+    expect(organizeJobs()[0]).toMatchObject({ status: "done", resultJson: {
+      aiRunId: run.id, status: "waiting_review", sourceDocumentId: f.source.id } });
+    const before = organizeState();
+    expect((await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput)).status).toBe("waiting_review");
+    expect(await processJobBatch(organizeHandlers, 1)).toEqual({ processed: 0, failed: 0 });
+    expect(organizeState()).toEqual(before);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("rejects forbidden identities, stale revisions, foreign/archived sources and invalid inputs before persistence", async () => {
+    const f = await organizeFixture(), before = organizeState();
+    for (const [client, code] of [[api(), "UNAUTHORIZED"], [f.viewerApi, "FORBIDDEN"],
+      [f.outsiderApi, "NOT_FOUND"], [f.zeroGrantApi, "NOT_FOUND"]] as const) {
+      await expect(client.projectMemory.requestProjectOrganize.mutate(f.organizeInput))
+        .rejects.toMatchObject({ data: { code } });
+      expect(organizeState()).toEqual(before);
+    }
+    const rejectedInputs: Array<[Partial<typeof f.organizeInput>, string]> = [
+      [{ expectedMemoryRevision: f.project.memoryRevision + 1 }, "CONFLICT"],
+      [{ sourceDocumentIds: [f.foreignSource.id] }, "BAD_REQUEST"], [{ sourceDocumentIds: [] }, "BAD_REQUEST"],
+      [{ expectedMemoryRevision: -1 }, "BAD_REQUEST"],
+    ];
+    for (const [patch, code] of rejectedInputs) {
+      await expect(f.ownerApi.projectMemory.requestProjectOrganize.mutate({ ...f.organizeInput, ...patch }))
+        .rejects.toMatchObject({ data: { code } });
+      expect(organizeState()).toEqual(before);
+    }
+    db.update(schema.sourceDocuments).set({ archivedAt: new Date() }).where(eq(schema.sourceDocuments.id, f.source.id)).run();
+    const archived = organizeState();
+    await expect(f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput))
+      .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    expect(organizeState()).toEqual(archived);
+    expect(db.select().from(schema.projectAiRuns).all()).toHaveLength(0);
+    expect(organizeJobs()).toHaveLength(0);
+  });
+});
 
 describe("project AI HTTP → real queue/worker → generated candidate → human acceptance", () => {
   it("generates a nonempty candidate, locates real evidence and commits human edits with all side effects", async () => {
