@@ -7,8 +7,23 @@ import { readFileSync } from "node:fs";
 import * as schema from "@db/schema";
 import { ProjectAiOutputSchema } from "@contracts/projectMemoryAi";
 
-// Only enable this fixture's features. Identity, HTTP, SQLite, queues, worker
-// handlers and acceptance transactions are real; no production service starts.
+// Bind the production query functions to a separate real SQLite connection so
+// this suite cannot reuse authHttp's fixture.sqlite. No SQL/results are mocked.
+vi.mock("../../api/queries/connection", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../api/queries/connection")>();
+  const { default: Database } = await import("better-sqlite3");
+  const { drizzle } = await import("drizzle-orm/better-sqlite3");
+  const { join } = await import("node:path");
+  const tables = await import("@db/schema");
+  const relations = await import("@db/relations");
+  const sqlite = new Database(join(process.env.FDE_TEST_ROOT!, "project-ai-pipeline.sqlite"));
+  actual.configureSqliteClient(sqlite);
+  const db = drizzle(sqlite, { schema: { ...tables, ...relations } });
+  return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
+});
+
+// Enable this fixture's features. Identity, HTTP, queues, worker handlers and
+// acceptance transactions are real; no production service/scheduler starts.
 vi.mock("../../api/lib/env", async importOriginal => {
   const actual = await importOriginal<typeof import("../../api/lib/env")>();
   return { ...actual, env: { ...actual.env, featureProjectMemoryAi: true,
@@ -23,7 +38,7 @@ import * as llm from "../../api/lib/llm";
 import { workspaceAiJobHandlers } from "../../api/services/projectMemoryAi";
 import { processJobBatch } from "../../api/services/workspaceWorker";
 
-// The existing foundation runner/OS sandbox must provide a private database.
+// The existing foundation runner/OS sandbox provides the guarded fixture root.
 // Calls dispatch via Hono's HTTP adapter, not a TCP listener or a browser.
 const app = createApp(), db = getDb(), sqlite = getSqliteClient();
 const quote = "本期需求：客户资料缺失字段保持为空，确认后再写入正式需求。";
