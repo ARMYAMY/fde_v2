@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Navigate, Outlet, useLocation, useNavigate } from 'react-router';
+import { createPath, matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 import { Briefcase, Loader2, LogOut, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { trpc } from '@/providers/trpc';
@@ -58,5 +58,13 @@ function WorkspaceShell() {
     <p className="text-[10px] text-zinc-400">内部资料 请勿外传</p>
   </div>;
 
-  return <WorkspaceFrame navItems={visibleNavItems} activePath={location.pathname} onNavigate={navigate} sidebarExtra={sidebarExtra} sidebarFooter={sidebarFooter}><Outlet /></WorkspaceFrame>;
+  function navigateFromSidebar(path: string) {
+    if (path !== '/process-recording') {
+      navigate(path);
+    } else if (!matchPath(path, location.pathname)) {
+      navigate(path, { state: { knowledgePackFrom: createPath(location) } });
+    }
+  }
+
+  return <WorkspaceFrame navItems={visibleNavItems} activePath={location.pathname} onNavigate={navigateFromSidebar} sidebarExtra={sidebarExtra} sidebarFooter={sidebarFooter}><Outlet /></WorkspaceFrame>;
 }
