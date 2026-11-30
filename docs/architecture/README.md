@@ -41,6 +41,8 @@ B 的更新编排是 [updateProject](../../api/application/project/updateProject
 
 ## 成员和 Agent 的使用顺序
 
+[Issue #128](https://github.com/ARMYAMY/fde_v2/issues/128) 将候选生成主体提取为 [extractCandidates](../../api/application/project-ai/extractCandidates.ts) 和 [candidateRepository](../../db/repositories/project-ai/candidateRepository.ts)：旧 Worker 函数保留适配，应用用例组织来源/快照、原提示词、模型与证据过滤，仓储保留原查询及候选/run 的同步保存事务。共享去重键和证据定位仍是一份既有实现，由适配器传入普通函数参数；新用例/仓储不反向导入旧服务，不复制规则或引入框架。生成路径之外的解析/整理/人工确认/摘要主体保持，不能据此宣布全 C 阶段完成。本批完成自检和 CI 后交用户的 PR 评审 Agent；其通过前不合并，实质变更后重新评审。
+
 先读根 AGENTS，按模块地图查上下文，再用 Issue 明确本次允许文件、验收和恢复方式。发现地图与代码不一致时核对当前代码，更新同批文档。公共配置、契约、权限和数据库明确唯一写入协调人；主要维护人与替补检查人由团队指定，不因本文自动授予服务器或合并权限。
 
 正式自动测试与构建在[隔离 CI](../../tests/README.md)进行；本机文档检查不启动应用或导入业务模块。提交、集成、晋级、发布与业务验收分别记录，未运行和未通过明确列出。
