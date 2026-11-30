@@ -93,7 +93,7 @@ async function fixture() {
   const otherProject = db.insert(schema.projects).values({ code: "PIPE-002", name: "另一隔离项目",
     customerGroupId: group.id, ownerUserId: outsider.id, accessLevel: "confidential" }).returning().get();
   for (const [user, role, grant] of [[owner, "developer", 1], [member, "developer", 1],
-    [viewer, "viewer", 1], [zeroGrant, "developer", 0]] as const) {
+    [viewer, "observer", 1], [zeroGrant, "developer", 0]] as const) {
     db.insert(schema.projectMembers).values({ projectId: project.id, userId: user.id, role,
       canViewConfidential: grant, createdBy: owner.id }).run();
   }
@@ -259,6 +259,32 @@ describe("project AI HTTP → real queue/worker → generated candidate → huma
     } finally { sqlite.exec("DROP TRIGGER pipeline_candidate_fault"); }
     db.update(schema.backgroundJobs).set({ availableAt: new Date(0) }).where(eq(schema.backgroundJobs.id, extractionJob().id)).run();
     expect(await processJobBatch(handlers, 1)).toEqual({ processed: 1, failed: 0 });
+    expect(candidates()).toHaveLength(1);
+    await f.ownerApi.projectMemory.acceptAiCandidate.mutate(reviewInput(candidates()[0]));
+    assertAccepted(f, candidates()[0].id);
+  });
+
+  it("stops at the configured attempt limit and reuses the failed run/job on an explicit retry", async () => {
+    const f = await fixture();
+    const provider = model(f).mockRejectedValue(new llm.LlmError("fixture timeout", "network", "timeout"));
+    const original = await f.ownerApi.projectMemory.requestAiAnalysis.mutate(f.input);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      db.update(schema.backgroundJobs).set({ availableAt: new Date(0) })
+        .where(eq(schema.backgroundJobs.id, extractionJob().id)).run();
+      expect(await processJobBatch(handlers, 1)).toEqual({ processed: 0, failed: 1 });
+      expect(extractionJob().attempts).toBe(attempt);
+    }
+    expect(extractionJob()).toMatchObject({ status: "failed", attempts: 3 });
+    expect(await processJobBatch(handlers, 1)).toEqual({ processed: 0, failed: 0 });
+    expect(provider).toHaveBeenCalledTimes(3);
+    expect(candidates()).toHaveLength(0);
+    const retried = await f.ownerApi.projectMemory.requestAiAnalysis.mutate(f.input);
+    expect(retried).toMatchObject({ id: original.id, status: "pending" });
+    expect(db.select().from(schema.projectAiRuns).all()).toHaveLength(1);
+    expect(extractionJob()).toMatchObject({ status: "pending", attempts: 0 });
+    provider.mockResolvedValue(modelOutput(f));
+    expect(await processJobBatch(handlers, 1)).toEqual({ processed: 1, failed: 0 });
+    expect(db.select().from(schema.backgroundJobs).all()).toHaveLength(1);
     expect(candidates()).toHaveLength(1);
     await f.ownerApi.projectMemory.acceptAiCandidate.mutate(reviewInput(candidates()[0]));
     assertAccepted(f, candidates()[0].id);
