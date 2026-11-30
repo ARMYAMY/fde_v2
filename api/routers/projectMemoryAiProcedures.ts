@@ -21,6 +21,7 @@ import {
 import { ProjectAiCandidateSchema } from "@contracts/projectMemoryAi";
 import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, displayParseError } from "@contracts/documentParsing";
 import { protectedQuery } from "../middleware";
+import { requestProjectAnalysis } from "../application/project-ai/requestAnalysis";
 import { env } from "../lib/env";
 import { LLM_CONFIG } from "../lib/llm";
 import { resolveAiConfig } from "../services/aiServiceConfig";
@@ -562,95 +563,13 @@ export const projectMemoryAiProcedures = {
         "edit"
       );
       assertModelConfigured();
-      const sourceIds = [...new Set(input.sourceDocumentIds)].sort(
-        (a, b) => a - b
-      );
-      const rows = await database()
-        .select({
-          sourceId: sourceDocuments.id,
-          status: sourceDocumentExtractions.status,
-          version: sourceDocumentExtractions.version,
-          content: sourceDocumentExtractions.contentText,
-        })
-        .from(sourceDocuments)
-        .innerJoin(
-          sourceDocumentExtractions,
-          eq(sourceDocumentExtractions.sourceDocumentId, sourceDocuments.id)
-        )
-        .where(
-          and(
-            eq(sourceDocuments.projectId, input.projectId),
-            inArray(sourceDocuments.id, sourceIds),
-            inArray(sourceDocumentExtractions.status, ["ready", "confirmed"])
-          )
-        )
-        .orderBy(desc(sourceDocumentExtractions.version));
-      const latest = new Map<number, (typeof rows)[number]>();
-      for (const row of rows)
-        if (!latest.has(row.sourceId)) latest.set(row.sourceId, row);
-      if (latest.size !== sourceIds.length)
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: "请先完成全部资料解析，并确认低置信度OCR结果",
-        });
-      const inputHash = createHash("sha256")
-        .update(
-          sourceIds
-            .map(
-              id =>
-                `${id}:${latest.get(id)!.version}:${createHash("sha256")
-                  .update(latest.get(id)!.content ?? "")
-                  .digest("hex")}`
-            )
-            .join("|")
-        )
-        .digest("hex");
-      await database()
-        .insert(projectAiRuns)
-        .values({
-          projectId: input.projectId,
-          sourceScopeJson: sourceIds,
-          model: LLM_CONFIG.model,
-          promptVersion: PROJECT_AI_PROMPT_VERSION,
-          inputHash,
-          baseMemoryRevision: access.project.memoryRevision,
-          createdBy: ctx.user.id,
-        })
-        .onConflictDoNothing();
-      const runs = await database()
-        .select()
-        .from(projectAiRuns)
-        .where(
-          and(
-            eq(projectAiRuns.projectId, input.projectId),
-            eq(projectAiRuns.inputHash, inputHash),
-            eq(projectAiRuns.promptVersion, PROJECT_AI_PROMPT_VERSION)
-          )
-        )
-        .limit(1);
-      const run = runs[0];
-      if (run.status === "failed")
-        await database()
-          .update(projectAiRuns)
-          .set({
-            status: "pending",
-            errorMessage: null,
-            completedAt: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectAiRuns.id, run.id));
-      const job = await enqueueBackgroundJob({
-        jobType: "project_candidate_extract",
-        businessKey: `project-candidates:${run.id}:${PROJECT_AI_PROMPT_VERSION}`,
-        payload: { aiRunId: run.id },
+      return requestProjectAnalysis({
+        projectId: input.projectId,
+        sourceDocumentIds: input.sourceDocumentIds,
+        model: LLM_CONFIG.model,
+        baseMemoryRevision: access.project.memoryRevision,
         createdBy: ctx.user.id,
-        maxAttempts: 3,
       });
-      if (job.status === "failed") await retryFailedJob(job.id);
-      return {
-        ...run,
-        status: run.status === "failed" ? "pending" : run.status,
-      };
     }),
 
   aiRunStatus: protectedQuery
