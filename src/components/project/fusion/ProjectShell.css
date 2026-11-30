@@ -1,0 +1,1162 @@
+/* Project list, people picker and tab styles from the approved fusion prototype. */
+:where(.fusion, .fusion-people-popover) .p1-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 6px 0px 1px;
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p1-heading > div:first-child {
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p1-heading h1 {
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+:where(.fusion, .fusion-people-popover) .p1-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: rgb(98, 105, 117);
+  font-size: 13px;
+  margin-bottom: 10px;
+  background: transparent;
+  border: 0px;
+  padding: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p1-back:hover {
+  color: rgb(207, 32, 43);
+}
+:where(.fusion, .fusion-people-popover) .p1-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+:where(.fusion, .fusion-people-popover) .p1-select {
+  height: 36px;
+  border: 1px solid rgb(205, 210, 217);
+  border-radius: 6px;
+  background: rgb(255, 255, 255);
+  padding: 0px 30px 0px 10px;
+  color: rgb(50, 58, 68);
+  max-width: 100%;
+  font-size: 13px;
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p1-select:disabled {
+  background: rgb(244, 245, 247);
+  color: rgb(105, 113, 125);
+}
+:where(.fusion, .fusion-people-popover) .p1-list-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: flex-start;
+  font-size: 13px;
+  color: rgb(102, 112, 125);
+}
+:where(.fusion, .fusion-people-popover) .p1-list-toolbar > span:last-child {
+  margin-left: auto;
+}
+:where(.fusion, .fusion-people-popover) .p1-search {
+  position: relative;
+  width: 330px;
+  max-width: 100%;
+}
+:where(.fusion, .fusion-people-popover) .p1-search > svg {
+  position: absolute;
+  top: 12px;
+  left: 11px;
+  color: rgb(115, 124, 135);
+}
+:where(.fusion, .fusion-people-popover) .p1-search input {
+  padding-left: 34px;
+  height: 37px;
+}
+:where(.fusion, .fusion-people-popover) .p1-danger-zone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  border-top: 1px solid rgb(225, 229, 235);
+  padding-top: 19px;
+  font-size: 12px;
+  color: rgb(105, 114, 126);
+  margin-top: 5px;
+}
+:where(.fusion, .fusion-people-popover) .p1-danger-zone > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0px;
+  background: transparent;
+  font-size: 13px;
+  color: rgb(165, 64, 57);
+  white-space: nowrap;
+}
+@media (max-width: 1250px) {
+  :where(.fusion, .fusion-people-popover) .p1-heading h1 {
+    font-size: 23px;
+  }
+}
+@media (max-width: 850px) {
+  :where(.fusion, .fusion-people-popover) .p1-heading {
+    flex-direction: column;
+    gap: 13px;
+  }
+  :where(.fusion, .fusion-people-popover) .p1-heading > .p1-actions {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 640px) {
+  :where(.fusion, .fusion-people-popover) .p1-heading h1 {
+    font-size: 22px;
+  }
+  :where(.fusion, .fusion-people-popover) .p1-list-toolbar {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  :where(.fusion, .fusion-people-popover) .p1-search {
+    width: 100%;
+  }
+  :where(.fusion, .fusion-people-popover) .p1-list-toolbar > span:last-child {
+    font-size: 12px;
+  }
+  :where(.fusion, .fusion-people-popover) .p1-danger-zone {
+    align-items: flex-start;
+    gap: 12px;
+  }
+  :where(.fusion, .fusion-people-popover) .p1-danger-zone > span {
+    font-size: 12px;
+    max-width: 65%;
+  }
+}
+:where(.fusion, .fusion-people-popover) .p2-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: nowrap;
+  background: rgb(240, 242, 245);
+  color: rgb(96, 112, 134);
+  font-weight: 500;
+}
+:where(.fusion, .fusion-people-popover) .p2-status.active {
+  color: rgb(32, 116, 76);
+  background: rgb(234, 246, 238);
+}
+:where(.fusion, .fusion-people-popover) .p2-status.blocked {
+  color: rgb(185, 34, 53);
+  background: rgb(255, 237, 240);
+}
+:where(.fusion, .fusion-people-popover) .p2-status.done,
+:where(.fusion, .fusion-people-popover) .p2-status.closed {
+  background: rgb(237, 242, 248);
+  color: rgb(71, 98, 125);
+}
+:where(.fusion, .fusion-people-popover) .p2-status.neutral {
+  color: rgb(115, 128, 147);
+  background: rgb(240, 242, 245);
+}
+:where(.fusion, .fusion-people-popover) .p2-status-point {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentcolor;
+  flex: 0 0 auto;
+}
+:where(.fusion, .fusion-people-popover) .p3-project-header-status {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 12px;
+  color: rgb(123, 135, 151);
+  margin-top: -6px;
+  flex-wrap: wrap;
+}
+:where(.fusion, .fusion-people-popover)
+  .p3-project-header-status
+  > span
+  strong {
+  font-weight: 500;
+  color: rgb(89, 105, 129);
+}
+:where(.fusion, .fusion-people-popover) .p3-project-tabs {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0px, 1fr));
+  padding: 6px;
+  border: 1px solid rgb(223, 229, 237);
+  border-radius: 10px;
+  background: white;
+  gap: 5px;
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p3-project-tabs > button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  border: 0px;
+  border-radius: 7px;
+  background: none;
+  color: rgb(83, 99, 122);
+  font-size: 14px;
+  min-height: 46px;
+  white-space: nowrap;
+  padding: 10px 8px;
+}
+:where(.fusion, .fusion-people-popover) .p3-project-tabs > button:hover {
+  background: rgb(245, 247, 250);
+  color: rgb(34, 53, 77);
+}
+:where(.fusion, .fusion-people-popover)
+  .p3-project-tabs
+  > button[aria-selected="true"] {
+  color: rgb(200, 34, 50);
+  background: rgb(255, 240, 242);
+  font-weight: 600;
+}
+:where(.fusion, .fusion-people-popover) .p3-project-tabs > button svg {
+  flex: 0 0 auto;
+}
+:where(.fusion, .fusion-people-popover) .p3-project-tabs small {
+  font-size: 11px;
+  background: rgb(247, 220, 225);
+  color: rgb(179, 35, 52);
+  border-radius: 8px;
+  padding: 1px 5px;
+  line-height: 1.5;
+}
+:where(.fusion, .fusion-people-popover) .p3-avatar {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgb(66, 99, 131);
+  background: rgb(233, 240, 248);
+}
+:where(.fusion, .fusion-people-popover) .p3-avatar.small {
+  width: 25px;
+  height: 25px;
+  font-size: 11px;
+}
+:where(.fusion, .fusion-people-popover) .p3-avatar.rose {
+  color: rgb(164, 83, 101);
+  background: rgb(248, 233, 237);
+}
+:where(.fusion, .fusion-people-popover) .p3-avatar.teal {
+  color: rgb(57, 123, 114);
+  background: rgb(229, 242, 239);
+}
+:where(.fusion, .fusion-people-popover) .p3-avatar.violet {
+  color: rgb(114, 97, 141);
+  background: rgb(238, 234, 246);
+}
+:where(.fusion, .fusion-people-popover) .p3-avatar.amber {
+  color: rgb(152, 115, 65);
+  background: rgb(246, 239, 223);
+}
+@media (max-width: 1250px) {
+  :where(.fusion, .fusion-people-popover) .p3-project-tabs > button {
+    gap: 6px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 760px) {
+  :where(.fusion, .fusion-people-popover) .p3-project-tabs {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    gap: 4px;
+  }
+  :where(.fusion, .fusion-people-popover) .p3-project-tabs > button {
+    min-width: 112px;
+    min-height: 43px;
+    flex: 0 0 auto;
+  }
+  :where(.fusion, .fusion-people-popover) .p3-project-header-status {
+    gap: 10px;
+    font-size: 12px;
+  }
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list {
+  width: 100%;
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list-head,
+:where(.fusion, .fusion-people-popover) .p5-project-list-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(120px, 0.9fr) minmax(
+      105px,
+      0.8fr
+    ) minmax(180px, 1.6fr);
+  gap: 20px;
+  align-items: center;
+  width: 100%;
+  min-width: 0px;
+  text-align: left;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list-head {
+  padding: 0px 6px 11px;
+  border-bottom: 1px solid rgb(228, 233, 239);
+  color: rgb(123, 136, 154);
+  font-size: 12px;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list-row {
+  border-width: 0px 0px 1px;
+  border-style: none none solid;
+  border-color: currentcolor currentcolor rgb(237, 240, 244);
+  border-image: none;
+  background: rgb(255, 255, 255);
+  padding: 13px 6px;
+  min-height: 74px;
+  color: rgb(69, 88, 114);
+  font-size: 13px;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list-row:last-child {
+  border-bottom: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list-row:hover {
+  background: rgb(250, 251, 253);
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list-row > div {
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-name strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgb(37, 56, 79);
+  line-height: 1.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-row:hover
+  .p5-project-name
+  strong {
+  color: rgb(181, 36, 53);
+}
+:where(.fusion, .fusion-people-popover) .p5-project-name > span {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: rgb(135, 147, 163);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 13px;
+  color: rgb(86, 107, 131);
+}
+:where(.fusion, .fusion-people-popover) .p5-project-stage .p2-status {
+  font-size: 12px;
+  padding: 2px 7px;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-owner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: rgb(82, 103, 128);
+  white-space: nowrap;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-owner .p3-avatar.small {
+  width: 25px;
+  height: 25px;
+  font-size: 11px;
+}
+@media (max-width: 1150px) {
+  :where(.fusion, .fusion-people-popover) .p5-project-list-head,
+  :where(.fusion, .fusion-people-popover) .p5-project-list-row {
+    grid-template-columns: minmax(190px, 1.8fr) minmax(105px, 0.8fr) minmax(
+        100px,
+        0.8fr
+      ) minmax(160px, 1.4fr);
+    gap: 14px;
+  }
+}
+@media (max-width: 760px) {
+  :where(.fusion, .fusion-people-popover) .p5-project-list-head {
+    display: none;
+  }
+  :where(.fusion, .fusion-people-popover) .p5-project-list-row {
+    grid-template-columns: 1fr auto;
+    gap: 11px 12px;
+    padding: 15px 1px;
+    min-height: 0px;
+  }
+  :where(.fusion, .fusion-people-popover) .p5-project-name {
+    grid-column: 1 / -1;
+  }
+  :where(.fusion, .fusion-people-popover) .p5-project-name strong {
+    font-size: 14px;
+    white-space: normal;
+  }
+  :where(.fusion, .fusion-people-popover) .p5-project-stage {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  :where(.fusion, .fusion-people-popover) .p5-project-owner {
+    justify-content: flex-end;
+    font-size: 12px;
+  }
+  :where(.fusion, .fusion-people-popover) .p5-project-owner .p3-avatar.small {
+    width: 22px;
+    height: 22px;
+    font-size: 10px;
+  }
+  :where(.fusion, .fusion-people-popover) .p5-project-stage {
+    font-size: 12px;
+  }
+  :where(.fusion, .fusion-people-popover) .p5-project-stage .p2-status {
+    font-size: 12px;
+    padding: 2px 6px;
+  }
+}
+:where(.fusion, .fusion-people-popover) .p7-module-tabs {
+  width: 100%;
+  scroll-padding-inline: 6px;
+}
+:where(.fusion, .fusion-people-popover) .p7-module-tabs > button {
+  touch-action: manipulation;
+}
+:where(.fusion, .fusion-people-popover) .p7-module-tabs > button > svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+:where(.fusion, .fusion-people-popover) .p7-module-tabs > button:focus-visible {
+  outline: rgb(200, 34, 50) solid 2px;
+  outline-offset: -2px;
+}
+:where(.fusion, .fusion-people-popover) .p7-module-tabs > button > span {
+  white-space: nowrap;
+}
+:where(.fusion, .fusion-people-popover)
+  .p7-module-tabs
+  > button[aria-selected="true"]:hover {
+  color: rgb(200, 34, 50);
+  background: rgb(255, 240, 242);
+}
+:where(.fusion, .fusion-people-popover)
+  .p7-module-tabs
+  > button:not([aria-selected="true"]):hover {
+  color: rgb(34, 53, 77);
+  background: rgb(245, 247, 250);
+}
+@media (max-width: 760px) {
+  :where(.fusion, .fusion-people-popover) .p7-module-tabs {
+    scrollbar-width: thin;
+    overscroll-behavior-x: contain;
+  }
+  :where(.fusion, .fusion-people-popover) .p7-module-tabs > button {
+    min-width: 112px;
+    padding-left: 13px;
+    padding-right: 13px;
+    font-size: 13px;
+    gap: 8px;
+  }
+  :where(.fusion, .fusion-people-popover) .p7-module-tabs > button > svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+:where(.fusion, .fusion-people-popover) .p3-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+}
+:where(.fusion, .fusion-people-popover) .p3-avatar:has(img) {
+  overflow: hidden;
+  padding: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list-three-columns {
+  --p5-card-height: 84px;
+  --p5-card-gap: 12px;
+  --p5-header-height: 34px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--p5-card-gap);
+  max-height: calc(
+    var(--p5-header-height) + 8 * var(--p5-card-height) + 8 *
+      var(--p5-card-gap) + 8px
+  );
+  padding: 0px 8px 8px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns::-webkit-scrollbar {
+  width: 8px;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns::-webkit-scrollbar-track {
+  background: rgb(241, 244, 248);
+  border-radius: 8px;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: rgb(195, 204, 217);
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns::-webkit-scrollbar-thumb:hover {
+  background: rgb(157, 170, 189);
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-list-head,
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-list-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0px, 1fr));
+  column-gap: 20px;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-list-head {
+  position: sticky;
+  top: 0px;
+  z-index: 2;
+  height: var(--p5-header-height);
+  padding: 0px 17px;
+  border: 0px;
+  background: rgb(255, 255, 255);
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-list-row {
+  position: relative;
+  height: var(--p5-card-height);
+  min-height: var(--p5-card-height);
+  padding: 14px 16px;
+  border: 1px solid rgb(227, 232, 240);
+  border-radius: 12px;
+  background: rgb(255, 255, 255);
+  box-shadow: rgba(40, 57, 82, 0.04) 0px 1px 3px;
+  cursor: pointer;
+  transition:
+    transform 180ms,
+    box-shadow 180ms,
+    border-color 180ms;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-list-row:hover,
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-list-row:focus-visible {
+  transform: translateY(-3px);
+  border-color: rgb(217, 174, 182);
+  background: rgb(255, 255, 255);
+  box-shadow: rgba(40, 57, 82, 0.12) 0px 5px 12px;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-list-row:focus-visible {
+  outline: rgb(181, 36, 53) solid 2px;
+  outline-offset: 2px;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-list-row:active {
+  transform: translateY(-1px);
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-name {
+  grid-column: auto;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-three-columns
+  .p5-project-owner {
+  justify-content: flex-start;
+}
+@media (max-width: 1150px) {
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-head,
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-row {
+    column-gap: 14px;
+  }
+}
+@media (max-width: 760px) {
+  :where(.fusion, .fusion-people-popover) .p5-project-list-three-columns {
+    --p5-card-height: 100px;
+    --p5-card-gap: 10px;
+    --p5-header-height: 38px;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-head,
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-row {
+    column-gap: 12px;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-head {
+    padding: 0px 13px;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-row {
+    padding: 12px;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-name
+    strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    line-height: 1.45;
+    font-size: 13px;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-name
+    > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-stage {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-owner {
+    gap: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-row {
+    transition: none;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-row:hover,
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-row:focus-visible,
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-three-columns
+    .p5-project-list-row:active {
+    transform: none;
+  }
+}
+:where(.fusion, .fusion-people-popover) .p18-project-list-row {
+  font-family: inherit;
+}
+:where(.fusion, .fusion-people-popover) .p18-project-stage-select,
+:where(.fusion, .fusion-people-popover) .p18-project-status-select {
+  max-width: 100%;
+  min-width: 0px;
+  margin: 0px;
+  border: 0px;
+  border-radius: 4px;
+  background-color: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: 1.5;
+  cursor: pointer;
+  outline: none;
+}
+:where(.fusion, .fusion-people-popover) .p18-project-stage-select {
+  padding: 1px 18px 1px 0px;
+  appearance: auto;
+}
+:where(.fusion, .fusion-people-popover) .p18-project-stage-select:hover {
+  background-color: rgb(247, 249, 252);
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-stage
+  .p18-project-status-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px 2px 7px;
+}
+:where(.fusion, .fusion-people-popover) .p18-project-status-select {
+  padding: 0px;
+  appearance: auto;
+}
+:where(.fusion, .fusion-people-popover) .p18-project-stage-select:focus-visible,
+:where(.fusion, .fusion-people-popover)
+  .p18-project-status-select:focus-visible {
+  outline: rgb(215, 122, 134) solid 2px;
+  outline-offset: 2px;
+}
+:where(.fusion, .fusion-people-popover) .p18-project-stage-select option,
+:where(.fusion, .fusion-people-popover) .p18-project-status-select option {
+  background: rgb(255, 255, 255);
+  color: rgb(49, 74, 104);
+}
+:where(.fusion, .fusion-people-popover) .p25-project-nav {
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover) .p25-project-nav .p3-project-tabs {
+  gap: 12px;
+  padding: 12px 2px;
+  border: 0px;
+  border-radius: 0px;
+  background: transparent;
+  overflow: visible;
+}
+:where(.fusion, .fusion-people-popover)
+  .p25-project-nav
+  .p3-project-tabs
+  > button {
+  position: relative;
+  min-height: 54px;
+  border: 1px solid rgb(223, 229, 237);
+  border-radius: 10px;
+  background: rgb(255, 255, 255);
+  box-shadow: rgba(40, 57, 82, 0.024) 0px 2px 4px;
+  transition:
+    transform 200ms,
+    box-shadow 200ms,
+    border-color 200ms,
+    background-color 200ms;
+}
+:where(.fusion, .fusion-people-popover)
+  .p25-project-nav
+  .p3-project-tabs
+  > button[aria-selected="true"] {
+  border-color: rgb(243, 212, 220);
+  background: rgb(255, 240, 242);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :where(.fusion, .fusion-people-popover)
+    .p25-project-nav
+    .p3-project-tabs
+    > button:hover {
+    transform: translateY(-9px);
+    box-shadow: rgba(40, 57, 82, 0.12) 0px 8px 18px;
+    z-index: 2;
+  }
+}
+@media (max-width: 980px) {
+  :where(.fusion, .fusion-people-popover) .p25-project-nav .p3-project-tabs {
+    display: flex;
+    gap: 10px;
+    overflow: auto hidden;
+    padding: 12px 2px 14px;
+    scrollbar-width: thin;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p25-project-nav
+    .p3-project-tabs
+    > button {
+    flex: 0 0 auto;
+    min-width: 112px;
+    padding: 10px 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.fusion, .fusion-people-popover)
+    .p25-project-nav
+    .p3-project-tabs
+    > button {
+    transition: none;
+    transform: none;
+  }
+}
+:where(.fusion, .fusion-people-popover) .p5-project-list-people {
+  --p5-card-height: 98px;
+  --p5-header-height: 38px;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-people
+  :is(.p5-project-list-head, .p5-project-list-row) {
+  grid-template-columns: minmax(185px, 1.6fr) minmax(135px, 0.95fr) 90px minmax(
+      195px,
+      1.1fr
+    );
+  column-gap: 14px;
+  font-size: 13px;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-people
+  .p5-project-list-row {
+  height: auto;
+  min-height: 98px;
+  align-items: center;
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-people
+  .p5-project-list-head,
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-people
+  .p5-project-name
+  > span {
+  color: rgb(96, 112, 134);
+}
+:where(.fusion, .fusion-people-popover)
+  .p5-project-list-people
+  .p5-project-name
+  > span {
+  font-size: 13px;
+}
+:where(.fusion, .fusion-people-popover) .merge-project-owner-cell {
+  display: block;
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover) .merge-project-owner-trigger,
+:where(.fusion, .fusion-people-popover) .merge-project-member-trigger,
+:where(.fusion, .fusion-people-popover) .merge-project-member-label {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0px;
+  max-width: 100%;
+  gap: 6px;
+  font-style: inherit;
+  font-variant: inherit;
+  font-weight: inherit;
+  font-stretch: inherit;
+  font-family: inherit;
+  font-optical-sizing: inherit;
+  font-size-adjust: inherit;
+  font-kerning: inherit;
+  font-feature-settings: inherit;
+  font-variation-settings: inherit;
+  font-language-override: inherit;
+  color: rgb(69, 88, 114);
+  font-size: 13px;
+  line-height: 1.5;
+}
+:where(.fusion, .fusion-people-popover) .merge-project-owner-trigger,
+:where(.fusion, .fusion-people-popover) .merge-project-member-trigger {
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color 160ms,
+    border-color 160ms,
+    box-shadow 160ms;
+}
+:where(.fusion, .fusion-people-popover) .merge-project-owner-trigger {
+  width: 100%;
+  gap: 4px;
+}
+:where(.fusion, .fusion-people-popover) .merge-project-owner-trigger > svg {
+  flex: 0 0 auto;
+  width: 10px;
+}
+:where(.fusion, .fusion-people-popover) .merge-person-name {
+  min-width: 0px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(.fusion, .fusion-people-popover)
+  .merge-project-owner-trigger
+  .p3-avatar.small {
+  width: 23px;
+  height: 23px;
+  flex: 0 0 auto;
+}
+:where(.fusion, .fusion-people-popover) .merge-project-member-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  min-width: 0px;
+}
+:where(.fusion, .fusion-people-popover)
+  .merge-project-member-trigger
+  .p3-avatar.small,
+:where(.fusion, .fusion-people-popover)
+  .merge-project-member-label
+  .p3-avatar.small {
+  width: 22px;
+  height: 22px;
+  font-size: 10px;
+  flex: 0 0 auto;
+}
+:where(.fusion, .fusion-people-popover) .merge-project-member-label {
+  padding: 4px 2px;
+}
+:where(.fusion, .fusion-people-popover)
+  .merge-project-owner-trigger[aria-expanded="true"],
+:where(.fusion, .fusion-people-popover)
+  .merge-project-member-trigger[aria-expanded="true"] {
+  background: rgb(255, 241, 243);
+  border-color: rgb(235, 195, 203);
+  color: rgb(184, 36, 54);
+}
+:where(.fusion, .fusion-people-popover)
+  :is(
+    .merge-project-owner-trigger,
+    .merge-project-member-trigger
+  ):focus-visible {
+  outline: rgb(201, 50, 68) solid 2px;
+  outline-offset: 2px;
+}
+.fusion-people-popover.merge-project-people-popover {
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0px;
+  max-width: calc(-32px + 100vw);
+  border: 1px solid rgb(223, 229, 238);
+  border-radius: 10px;
+  background: rgb(255, 255, 255);
+  box-shadow: rgba(24, 39, 61, 0.16) 0px 10px 32px;
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  color: rgb(51, 71, 95);
+  font-size: 14px;
+  overflow: hidden;
+}
+:where(.fusion-people-popover) .merge-people-picker-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid rgb(237, 240, 244);
+}
+:where(.fusion-people-popover) .merge-people-picker-heading strong {
+  font-size: 15px;
+  color: rgb(34, 52, 77);
+}
+:where(.fusion-people-popover) .merge-people-picker-heading > span {
+  color: rgb(104, 121, 144);
+  font-size: 12px;
+}
+:where(.fusion-people-popover) .merge-people-options {
+  padding: 6px 8px;
+  min-height: 0px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:where(.fusion-people-popover) .merge-people-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+:where(.fusion-people-popover) .merge-people-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0px;
+  flex: 0 0 auto;
+  accent-color: rgb(191, 38, 59);
+}
+:where(.fusion-people-popover) .merge-people-option .p3-avatar {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: rgb(238, 242, 247);
+  color: rgb(83, 105, 130);
+  flex: 0 0 auto;
+  font-size: 12px;
+  overflow: hidden;
+}
+:where(.fusion-people-popover) .merge-people-option .p3-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+:where(.fusion-people-popover) .merge-people-option:has(input:checked) {
+  background: rgb(255, 243, 245);
+}
+:where(.fusion-people-popover) .merge-people-option small {
+  margin-left: auto;
+  color: rgb(104, 121, 144);
+  font-size: 12px;
+  white-space: nowrap;
+}
+:where(.fusion-people-popover) .merge-people-option.is-disabled {
+  color: rgb(119, 134, 155);
+}
+:where(.fusion-people-popover) .merge-people-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid rgb(237, 240, 244);
+}
+:where(.fusion-people-popover)
+  .merge-people-picker-footer
+  [data-slot="button"] {
+  min-height: 34px;
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+:where(.fusion-people-popover) .merge-people-confirm-note {
+  color: rgb(93, 112, 135);
+  font-size: 13px;
+  line-height: 1.9;
+  margin: 0px;
+}
+:where(.fusion-people-popover) .merge-people-confirm-changes {
+  display: grid;
+  gap: 16px;
+  margin: 0px;
+}
+:where(.fusion-people-popover) .merge-people-confirm-changes > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+:where(.fusion-people-popover) .merge-people-confirm-changes dt {
+  color: rgb(101, 118, 139);
+  font-size: 13px;
+}
+:where(.fusion-people-popover) .merge-people-confirm-changes dd {
+  color: rgb(38, 59, 85);
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 0px;
+  overflow-wrap: anywhere;
+}
+:where(.fusion-people-popover) .merge-people-error {
+  margin: 0px;
+  border: 1px solid rgb(236, 192, 200);
+  border-radius: 7px;
+  background: rgb(255, 244, 246);
+  color: rgb(184, 36, 54);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.8;
+}
+:where(.fusion-people-popover) .merge-people-picker-error {
+  margin: 8px 12px;
+  flex-shrink: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.fusion, .fusion-people-popover)
+    :is(.merge-project-owner-trigger, .merge-project-member-trigger):hover {
+    background: rgb(246, 248, 252);
+    border-color: rgb(219, 226, 236);
+  }
+  :where(.fusion-people-popover) .merge-people-option:hover {
+    background: rgb(246, 248, 252);
+  }
+}
+@media (max-width: 1100px) {
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-people
+    :is(.p5-project-list-head, .p5-project-list-row) {
+    grid-template-columns: minmax(160px, 1.4fr) minmax(
+        120px,
+        0.95fr
+      ) 90px minmax(155px, 1fr);
+  }
+  :where(.fusion, .fusion-people-popover) .merge-project-member-names {
+    gap: 4px 6px;
+  }
+}
+@media (max-width: 760px) {
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-people
+    .p5-project-list-head {
+    display: none;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-people
+    .p5-project-list-row {
+    grid-template-columns: 90px minmax(0px, 1fr);
+    gap: 14px 24px;
+    height: auto;
+    padding: 16px;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-people
+    .p5-project-name,
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-people
+    .p5-project-stage {
+    grid-column: 1 / -1;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-people
+    .p5-project-stage {
+    flex-flow: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  :where(.fusion, .fusion-people-popover) .merge-project-owner-cell::before,
+  :where(.fusion, .fusion-people-popover) .merge-project-members-cell::before {
+    display: block;
+    margin-bottom: 7px;
+    color: rgb(104, 121, 144);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  :where(.fusion, .fusion-people-popover) .merge-project-owner-cell::before {
+    content: "项目负责人";
+  }
+  :where(.fusion, .fusion-people-popover) .merge-project-members-cell::before {
+    content: "项目成员";
+  }
+  :where(.fusion, .fusion-people-popover) .merge-project-member-trigger,
+  :where(.fusion, .fusion-people-popover) .merge-project-owner-trigger {
+    min-height: 36px;
+  }
+  :where(.fusion, .fusion-people-popover)
+    .p5-project-list-people
+    .merge-project-owner-cell {
+    align-self: start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.fusion, .fusion-people-popover) .merge-project-owner-trigger,
+  :where(.fusion, .fusion-people-popover) .merge-project-member-trigger {
+    transition: none;
+  }
+}

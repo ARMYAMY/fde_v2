@@ -1,305 +1,167 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
-import type { inferRouterOutputs } from '@trpc/server';
-import type { AppRouter } from '../../api/router';
+import { useState } from "react";
+import { Link } from "react-router";
+import { Plus, Loader2, Search } from "lucide-react";
+import { trpc } from "@/providers/trpc";
+import { useAuth } from "@/hooks/useAuth";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { PlanEntrance } from "@/components/project/fusion/PlanEntrance";
+import { CatalogRow } from "@/components/project/fusion/CatalogRow";
 import {
-  type ColumnDef,
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-} from '@tanstack/react-table';
-import { BriefcaseBusiness, ChevronLeft, ChevronRight, Loader2, Plus, Search } from 'lucide-react';
-import { trpc } from '@/providers/trpc';
-import { useAuth } from '@/hooks/useAuth';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Card, CardContent } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-
-type RouterOutputs = inferRouterOutputs<AppRouter>;
-type ProjectRow = RouterOutputs['project']['list']['items'][number];
-
-const statusText: Record<string, string> = {
-  active: '进行中',
-  on_hold: '暂停',
-  completed: '已完成',
-  archived: '已归档',
-};
-
-const riskClass: Record<string, string> = {
-  low: 'bg-emerald-50 text-emerald-700',
-  medium: 'bg-amber-50 text-amber-700',
-  high: 'bg-red-50 text-red-700',
-};
+  useProjectCatalog,
+  useProjectSessionSync,
+  presentationValues,
+  type Presentation,
+} from "@/components/project/fusion/catalog";
+import { readProjectLocal } from "@/components/project/fusion/localState";
+import "@/components/project/fusion/project.css";
+import "@/components/project/fusion/ProjectShell.css";
+import "@/components/project/fusion/ShellIntegration.css";
 
 export default function ProjectList() {
-  const navigate = useNavigate();
-  const { user, isAdmin } = useAuth();
-  const utils = trpc.useUtils();
-  const [cursorStack, setCursorStack] = useState<Array<number | undefined>>([undefined]);
-  const [businessType, setBusinessType] = useState<'opportunity' | 'project' | 'all'>('all');
-  const [status, setStatus] = useState<'active' | 'on_hold' | 'completed' | 'archived' | 'all'>('active');
-  const [customerGroupId, setCustomerGroupId] = useState<number | 'all'>('all');
-  const [search, setSearch] = useState('');
-  const [createOpen, setCreateOpen] = useState(false);
-  const [form, setForm] = useState({
-    customerGroupId: '',
-    name: '',
-    businessType: 'opportunity' as 'opportunity' | 'project',
-    ownerUserId: String(user?.id ?? ''),
-    ownerMemberRole: 'fde' as 'sales' | 'fde' | 'developer' | 'reviewer' | 'observer',
-    stageId: '',
-    riskLevel: 'low' as 'low' | 'medium' | 'high',
-    objective: '',
-  });
-
+  useProjectSessionSync();
+  const { user } = useAuth();
+  const [term, setTerm] = useState("");
+  const [scope, setScope] = useState("all");
+  const mine = scope === "mine";
   const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
-  const enabled = flags.data?.projectSpace === true;
-  const customers = trpc.customerGroup.list.useQuery(undefined, { enabled, retry: false });
-  const members = trpc.project.availableMembers.useQuery(undefined, { enabled, retry: false });
-  const stages = trpc.stage.list.useQuery(
-    { stageType: form.businessType },
-    { enabled, retry: false },
+  const catalog = useProjectCatalog(
+    user?.id,
+    flags.data?.projectSpace === true
   );
-  const projects = trpc.project.list.useQuery(
-    {
-      cursor: cursorStack.at(-1),
-      limit: 30,
-      businessType: businessType === 'all' ? undefined : businessType,
-      status: status === 'all' ? undefined : status,
-      customerGroupId: customerGroupId === 'all' ? undefined : customerGroupId,
-      search: search || undefined,
-    },
-    { enabled, retry: false, placeholderData: previous => previous },
-  );
-
-  useEffect(() => {
-    setCursorStack([undefined]);
-  }, [businessType, status, customerGroupId, search]);
-
-  useEffect(() => {
-    if (user?.id && !form.ownerUserId) {
-      setForm(current => ({ ...current, ownerUserId: String(user.id) }));
-    }
-  }, [form.ownerUserId, user?.id]);
-
-  useEffect(() => {
-    const rows = stages.data ?? [];
-    if (rows.length > 0 && !rows.some(stage => String(stage.id) === form.stageId)) {
-      const preferred = rows.find(stage => stage.isDefault === 1) ?? rows[0];
-      setForm(current => ({ ...current, stageId: String(preferred.id) }));
-    }
-  }, [form.stageId, stages.data]);
-
-  const creating = useRef(false);
-  const createProject = trpc.project.create.useMutation({
-    onSettled: () => { creating.current = false; },
-    onSuccess: async project => {
-      await utils.project.list.invalidate();
-      setCreateOpen(false);
-      navigate(`/projects/${project.id}`);
-    },
-  });
-
-  const canCreate = Boolean(form.customerGroupId && form.name.trim() && form.ownerUserId && form.stageId);
-  function handleCreate() {
-    // Two clicks can arrive before React renders the pending state.
-    if (!canCreate || creating.current) return;
-    creating.current = true;
-    createProject.mutate({
-      customerGroupId: Number(form.customerGroupId),
-      name: form.name,
-      businessType: form.businessType,
-      ownerUserId: Number(form.ownerUserId),
-      ownerMemberRole: form.ownerMemberRole,
-      stageId: Number(form.stageId),
-      objective: form.objective || null,
-      accessLevel: 'internal',
-      riskLevel: form.riskLevel,
-    });
-  }
-
-  const createError = createProject.error;
-  const rejectionCode = createError?.data?.code;
-  const explicitlyRejected = rejectionCode && ['BAD_REQUEST', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'PRECONDITION_FAILED'].includes(rejectionCode);
-  const createErrorMessage = explicitlyRejected
-    ? createError?.message
-    : '未收到创建结果。请先刷新项目列表，按名称和负责人核对，确认没有记录后再创建。';
-
-  function changeCreateOpen(open: boolean) {
-    if (!creating.current) setCreateOpen(open);
-  }
-
-  const columns = useMemo<ColumnDef<ProjectRow>[]>(() => [
-    {
-      accessorKey: 'code',
-      header: '项目编号',
-      cell: info => <span className="font-mono text-xs text-zinc-500">{String(info.getValue())}</span>,
-    },
-    {
-      accessorKey: 'name',
-      header: '项目',
-      cell: ({ row }) => (
-        <div>
-          <p className="font-medium text-zinc-900">{row.original.name}</p>
-          <p className="text-xs text-zinc-500">{row.original.customerName}</p>
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'businessType',
-      header: '类型',
-      cell: info => (
-        <span className="rounded-full bg-red-50 px-2 py-1 text-xs text-red-700">
-          {info.getValue() === 'project' ? '项目' : '商机'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'ownerName',
-      header: '负责人',
-      cell: info => String(info.getValue()),
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: info => statusText[String(info.getValue())] ?? String(info.getValue()),
-    },
-    {
-      accessorKey: 'nextAction',
-      header: '下一步',
-      cell: info => <span className="block max-w-56 truncate text-zinc-600">{String(info.getValue() || '尚未关联行动项')}</span>,
-    },
-    {
-      accessorKey: 'riskLevel',
-      header: '风险',
-      cell: info => {
-        const value = String(info.getValue());
-        return (
-          <span className={`rounded-full px-2 py-1 text-xs ${riskClass[value] ?? 'bg-zinc-50 text-zinc-600'}`}>
-            {value === 'high' ? '高' : value === 'medium' ? '中' : '低'}
-          </span>
-        );
-      },
-    },
-    {
-      accessorKey: 'updatedAt',
-      header: '最近更新',
-      cell: info => {
-        const value = info.getValue<Date | null>();
-        return value ? new Date(value).toLocaleDateString('zh-CN') : '-';
-      },
-    },
-  ], []);
-
-  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table is the selected table engine.
-  const table = useReactTable({
-    data: projects.data?.items ?? [],
-    columns,
-    getCoreRowModel: getCoreRowModel(),
-  });
-
-  if (flags.isLoading) {
-    return <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-red-600" /></div>;
-  }
-  if (!enabled) {
+  if (flags.isError)
     return (
-      <Card className="mx-auto mt-16 max-w-xl">
-        <CardContent className="p-8 text-center">
-          <BriefcaseBusiness className="mx-auto mb-3 h-10 w-10 text-zinc-300" />
-          <h1 className="text-lg font-semibold text-zinc-800">项目空间尚未开放</h1>
-          <p className="mt-2 text-sm text-zinc-500">当前仍可继续使用客户、任务和周报等原有功能。</p>
-        </CardContent>
-      </Card>
+      <p role="alert">
+        项目空间加载失败。
+        <Button variant="link" onClick={() => void flags.refetch()}>
+          重试
+        </Button>
+      </p>
     );
-  }
-
+  if (!flags.isLoading && !flags.data?.projectSpace)
+    return <h1 className="py-20 text-center">项目空间尚未开放</h1>;
+  const termLower = term.trim().toLocaleLowerCase();
+  const removed = (id: number) =>
+    user &&
+    readProjectLocal<Presentation>(user.id, id, "presentation", {}).removedAt;
+  const hasRemoved = catalog.data?.some(
+    row => row.abilities.canManage && removed(row.project.id)
+  );
+  const filtered = (catalog.data ?? []).filter(detail => {
+    const { project } = detail;
+    if (
+      !!removed(project.id) !== (scope === "removed") ||
+      (scope === "removed" && !detail.abilities.canManage)
+    )
+      return false;
+    if (
+      !project.name.toLocaleLowerCase().includes(termLower) &&
+      !project.code.toLocaleLowerCase().includes(termLower)
+    )
+      return false;
+    if (!mine) return true;
+    if (!user) return false;
+    const shown = presentationValues(
+      detail,
+      readProjectLocal<Presentation>(user.id, project.id, "presentation", {})
+    );
+    return (
+      shown.ownerId === user.id ||
+      project.ownerUserId === user.id ||
+      detail.members.some(member => member.userId === user.id)
+    );
+  });
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <section className="fusion fusion-catalog-page">
+      <header className="p1-heading">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">项目</h1>
-          <p className="mt-1 text-sm text-zinc-500">一个客户可以拥有多个商机和项目，历史资料不会被强制归入虚构项目。</p>
+          <h1>项目</h1>
         </div>
-        <Button onClick={() => setCreateOpen(true)}><Plus />新建商机或项目</Button>
+        <div className="p1-actions">
+          <Button asChild>
+            <Link to="/process-recording">
+              从知识包创建或关联 <Plus size={15} />
+            </Link>
+          </Button>
+        </div>
+      </header>
+      <div className="p1-list-toolbar">
+        <label className="p1-search">
+          <Search size={16} />
+          <Input
+            aria-label="搜索项目"
+            placeholder="搜索项目名称或编号"
+            value={term}
+            onChange={event => setTerm(event.target.value)}
+          />
+        </label>
+        <select
+          className="p1-select"
+          aria-label="项目列表范围"
+          value={scope}
+          onChange={event => setScope(event.target.value)}
+        >
+          <option value="all">全部项目</option>
+          <option value="mine">我的项目</option>
+          {hasRemoved && <option value="removed">本机已移除</option>}
+        </select>
+        {catalog.data && <span aria-live="polite">{filtered.length}项</span>}
       </div>
-
-      <Card>
-        <CardContent className="space-y-4 p-4">
-          <div className="grid gap-3 md:grid-cols-[1fr_160px_160px_200px]">
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" />
-              <Input value={search} onChange={event => setSearch(event.target.value)} placeholder="搜索项目编号、名称或客户" className="pl-9" />
-            </div>
-            <select value={businessType} onChange={event => setBusinessType(event.target.value as typeof businessType)} className="rounded-md border bg-white px-3 text-sm">
-              <option value="all">全部类型</option><option value="opportunity">商机</option><option value="project">项目</option>
-            </select>
-            <select value={status} onChange={event => setStatus(event.target.value as typeof status)} className="rounded-md border bg-white px-3 text-sm">
-              <option value="all">全部状态</option><option value="active">进行中</option><option value="on_hold">暂停</option><option value="completed">已完成</option><option value="archived">已归档</option>
-            </select>
-            <select value={customerGroupId} onChange={event => setCustomerGroupId(event.target.value === 'all' ? 'all' : Number(event.target.value))} className="rounded-md border bg-white px-3 text-sm">
-              <option value="all">全部客户</option>
-              {(customers.data ?? []).map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
-            </select>
-          </div>
-
-          {projects.isLoading ? (
-            <div className="flex justify-center py-16"><Loader2 className="h-7 w-7 animate-spin text-red-600" /></div>
-          ) : table.getRowModel().rows.length === 0 ? (
-            <div className="py-16 text-center text-sm text-zinc-500">暂无匹配项目。可以先创建一个最小项目空间。</div>
-          ) : (
-            <Table>
-              <TableHeader>{table.getHeaderGroups().map(group => <TableRow key={group.id}>{group.headers.map(header => <TableHead key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</TableHead>)}</TableRow>)}</TableHeader>
-              <TableBody>{table.getRowModel().rows.map(row => <TableRow key={row.id} className="cursor-pointer" onClick={() => navigate(`/projects/${row.original.id}`)}>{row.getVisibleCells().map(cell => <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>)}</TableRow>)}</TableBody>
-            </Table>
-          )}
-
-          <div className="flex items-center justify-between border-t pt-3">
-            <Button variant="outline" size="sm" disabled={cursorStack.length === 1} onClick={() => setCursorStack(current => current.slice(0, -1))}><ChevronLeft />上一页</Button>
-            <span className="text-xs text-zinc-500">第 {cursorStack.length} 页</span>
-            <Button variant="outline" size="sm" disabled={!projects.data?.nextCursor} onClick={() => projects.data?.nextCursor && setCursorStack(current => [...current, projects.data!.nextCursor])}>下一页<ChevronRight /></Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Dialog open={createOpen} onOpenChange={changeCreateOpen}>
-        <DialogContent showCloseButton={!createProject.isPending}>
-          <DialogHeader><DialogTitle>新建项目空间</DialogTitle><DialogDescription>先填写最少信息，后续再逐步补充。项目编号由系统自动生成。</DialogDescription></DialogHeader>
-          <fieldset className="space-y-3" disabled={createProject.isPending}
-            onChange={() => { if (explicitlyRejected) createProject.reset(); }}>
-            <label className="block text-sm">客户<select value={form.customerGroupId} onChange={event => setForm(current => ({ ...current, customerGroupId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="">请选择客户</option>{(customers.data ?? []).map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
-            <label className="block text-sm">名称<Input className="mt-1" value={form.name} onChange={event => setForm(current => ({ ...current, name: event.target.value }))} placeholder="例如：知识库培训试点" /></label>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm">类型<select value={form.businessType} onChange={event => setForm(current => ({ ...current, businessType: event.target.value as 'opportunity' | 'project' }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="opportunity">商机</option><option value="project">项目</option></select></label>
-              <label className="block text-sm">负责人<select value={form.ownerUserId} disabled={!isAdmin} onChange={event => setForm(current => ({ ...current, ownerUserId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3 disabled:bg-zinc-50">{(members.data ?? []).map(member => <option key={member.id} value={member.id}>{member.displayName || member.username}</option>)}</select></label>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <label className="block text-sm">阶段<select value={form.stageId} onChange={event => setForm(current => ({ ...current, stageId: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3">{(stages.data ?? []).map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label>
-              <label className="block text-sm">负责人职责<select value={form.ownerMemberRole} onChange={event => setForm(current => ({ ...current, ownerMemberRole: event.target.value as typeof current.ownerMemberRole }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="sales">销售</option><option value="fde">FDE</option><option value="developer">开发</option><option value="reviewer">审核人</option><option value="observer">观察者</option></select></label>
-              <label className="block text-sm">风险<select value={form.riskLevel} onChange={event => setForm(current => ({ ...current, riskLevel: event.target.value as typeof current.riskLevel }))} className="mt-1 h-10 w-full rounded-md border bg-white px-3"><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
-            </div>
-            <label className="block text-sm">目标<textarea value={form.objective} onChange={event => setForm(current => ({ ...current, objective: event.target.value }))} rows={3} className="mt-1 w-full rounded-md border p-3 text-sm" placeholder="客户希望解决什么问题？" /></label>
-            {createError && <p role="alert" className="text-sm text-red-600">{createErrorMessage}</p>}
-          </fieldset>
-          <DialogFooter>
-            <Button variant="outline" disabled={createProject.isPending} onClick={() => changeCreateOpen(false)}>取消</Button>
-            <Button disabled={!canCreate || createProject.isPending} onClick={handleCreate}>
-              <span aria-hidden="true" className="inline-flex items-center justify-center">
-                {createProject.isPending ? <Loader2 className="animate-spin" /> : <Plus />}
-              </span>
-              <span>{createProject.isPending ? '创建中…' : '创建'}</span>
+      <div className="p1-panel">
+        {flags.isLoading || catalog.isLoading ? (
+          <p className="fusion-empty" role="status">
+            <Loader2 className="inline animate-spin" size={18} /> 加载项目中…
+          </p>
+        ) : catalog.isError ? (
+          <p className="fusion-empty" role="alert">
+            项目列表未能加载。
+            <Button variant="link" onClick={() => void catalog.refetch()}>
+              重试
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+          </p>
+        ) : !filtered.length ? (
+          <p className="fusion-empty">暂无符合条件的项目</p>
+        ) : (
+          <PlanEntrance
+            role="table"
+            aria-label="项目总览列表"
+            className="p5-project-list p5-project-list-three-columns p5-project-list-people"
+            items=".p5-project-list-row"
+            motionKey={scope}
+          >
+            <div className="p5-project-list-head" role="row">
+              {["项目 / 客户", "当前阶段", "项目负责人", "项目成员"].map(
+                title => (
+                  <span role="columnheader" key={title}>
+                    {title}
+                  </span>
+                )
+              )}
+            </div>
+            {filtered.map(detail =>
+              scope === "removed" ? (
+                <div role="row" key={detail.project.id}>
+                  <div role="cell" className="p-3">
+                    <Link
+                      className="underline"
+                      to={"/projects/" + detail.project.id}
+                    >
+                      {detail.project.name} · 查看并恢复
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <CatalogRow
+                  key={detail.project.id}
+                  detail={detail}
+                  mine={mine}
+                  userId={user!.id}
+                />
+              )
+            )}
+          </PlanEntrance>
+        )}
+      </div>
+    </section>
   );
 }

@@ -1,0 +1,159 @@
+@import "./PlanPrototype.css";
+
+.fp-view {
+  --p1-border: #e1e4e9;
+  --p1-red: #cf202b;
+  --p1-text: #20252d;
+  --p1-rule: #eceef1;
+  --p1-muted: #626975;
+  --p1-surface: #fff;
+}
+.fp-view:not([data-slot="dialog-content"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+}
+.fp-timeline-scroll {
+  container-type: inline-size;
+  overflow-anchor: none;
+}
+.fp-timeline,
+.fp-weeks-track {
+  position: relative;
+}
+.fp-calendar-weeks {
+  height: var(--calendar-visible-height, 714px);
+}
+.fp-empty {
+  font-size: 13px;
+  color: #7b8ca3;
+  padding-block: 12px;
+}
+.fp-confirm-task {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.fp-confirm-task label,
+.fp-name-editor {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.fp-confirm-task input,
+.fp-name-editor input:not(.p15-inline-title-input),
+.fp-blocker {
+  border: 1px solid #dce3ed;
+  border-radius: 5px;
+  padding: 6px 8px;
+  width: 100%;
+  background: #fff;
+  font-size: 13px;
+}
+.fp-view .p37-daily-task-list > .p15-task-list {
+  gap: 12px;
+}
+.fp-view .p15-requirement-toggle svg {
+  transition: transform 160ms ease;
+}
+.fp-view .p18-calendar-weekdays {
+  padding-right: var(--fp-calendar-gutter, 15px);
+}
+.fp-view .p28-timeline-task,
+.fp-view .p19-calendar-task {
+  cursor: pointer;
+}
+.fp-view select:disabled {
+  opacity: 1;
+}
+.fp-view .p19-calendar-day {
+  pointer-events: none;
+}
+.fp-view [data-slot="button"] {
+  font-size: 13px;
+  font-weight: 500;
+  gap: 6px;
+}
+.fp-view .p15-requirement-card:has(.p15-popover) {
+  z-index: 41;
+}
+.fp-view .p15-task-card:has(.p15-popover) {
+  z-index: 42;
+}
+[data-slot="dialog-content"]:has(.fp-jump-name),
+[data-slot="dialog-content"]:has(.fp-delete-name) {
+  width: min(480px, calc(100vw - 32px));
+  max-width: 480px !important;
+  padding: 24px;
+  gap: 0;
+}
+[data-slot="dialog-content"]:has(.fp-jump-name, .fp-delete-name)
+  [data-slot="dialog-title"]
+  > span:first-child {
+  display: none;
+}
+[data-slot="dialog-content"]:has(.fp-jump-name, .fp-delete-name)
+  [data-slot="dialog-title"] {
+  font-size: 20px;
+  line-height: 1.5;
+  padding-right: 20px;
+}
+[data-slot="dialog-content"]:has(.fp-jump-name, .fp-delete-name)
+  [data-slot="dialog-description"] {
+  padding: 0;
+  font-size: 20px;
+  line-height: 1.25;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+[data-slot="dialog-content"]:has(.fp-jump-name) [data-slot="dialog-header"] {
+  gap: 12px;
+}
+[data-slot="dialog-content"]:has(.fp-delete-name) {
+  gap: 18px;
+}
+[data-slot="dialog-content"]:has(.fp-jump-name) [data-slot="dialog-footer"] {
+  margin-top: 0;
+}
+@media (max-width: 760px) {
+  [data-slot="dialog-content"]:has(.fp-jump-name) [data-slot="dialog-title"],
+  [data-slot="dialog-content"]:has(.fp-jump-name)
+    [data-slot="dialog-description"] {
+    font-size: 18px;
+  }
+}
+
+.fp-view {
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #20252d;
+}
+.fp-view [data-slot="button"] {
+  min-height: 34px;
+  box-shadow: none;
+}
+
+.fp-view .p1-panel.p28-timeline-panel,
+.fp-view .p1-panel.p28-calendar-panel {
+  padding: 16px 20px;
+}
+.fp-view .p22-is-dragging,
+.fp-view .p22-is-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+@media (max-width: 760px) {
+  .fp-view .p1-panel.p28-timeline-panel,
+  .fp-view .p1-panel.p28-calendar-panel {
+    padding: 14px 12px;
+  }
+}
+
+.fp-view[data-slot="dialog-content"] {
+  font-size: 16px;
+  line-height: 1.5;
+}

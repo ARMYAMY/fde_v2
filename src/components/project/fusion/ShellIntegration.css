@@ -1,0 +1,158 @@
+.fusion-catalog-page,
+.fusion-detail-page,
+.fusion-people-popover {
+  --p1-border: #e1e4e9;
+  --p1-red: #cf202b;
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #20252d;
+}
+.fusion-catalog-page,
+.fusion-detail-page {
+  max-width: 1370px;
+  width: 100%;
+  margin-inline: auto;
+  padding-bottom: 25px;
+  gap: 20px;
+}
+.fusion .p1-heading h1 {
+  color: inherit;
+  margin: 0;
+}
+.fusion .p1-heading [data-slot="button"],
+.fusion-people-popover [data-slot="button"] {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  height: 36px;
+  border-radius: 8px;
+  padding: 0 12px;
+  gap: 8px;
+}
+.fusion .p1-heading [data-slot="button"][data-variant="default"],
+.fusion .p1-heading a[data-slot="button"],
+.fusion .p1-actions button:last-child {
+  background: #cf202b;
+  color: #fafafa;
+}
+.fusion .p1-heading svg:not(.p1-back svg) {
+  width: 15px;
+  height: 15px;
+}
+.fusion .p1-panel {
+  background: white;
+  border: 1px solid var(--p1-border);
+  border-radius: 8px;
+  padding: 20px;
+  min-width: 0;
+}
+.fusion .p1-search input {
+  display: block;
+  width: 100%;
+  height: 39px;
+  padding: 8px 12px 8px 34px;
+  font: inherit;
+  font-size: 14px;
+  background: transparent;
+  color: inherit;
+  border: 1px solid #cdd2d9;
+  border-radius: 8px;
+  box-shadow: none;
+}
+.fusion .p1-list-toolbar .p1-select {
+  appearance: auto;
+}
+.fusion .p5-project-stage select {
+  appearance: auto;
+  outline-offset: 2px;
+}
+.fusion .p5-project-list-row {
+  font-family: inherit;
+}
+.fusion .fusion-member-trigger {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 10px;
+}
+.fusion-people-popover {
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(460px, var(--radix-popover-content-available-height));
+  z-index: 60;
+}
+.fusion-detail-page,
+.fusion .fusion-tab-layout {
+  gap: 24px;
+}
+.fusion .p25-project-nav [role="tablist"] {
+  display: grid;
+  grid-template-columns: repeat(var(--fusion-tab-count), minmax(0, 1fr));
+  width: 100%;
+  height: auto;
+  justify-content: stretch;
+}
+.fusion .p25-project-nav [role="tab"] {
+  height: auto;
+  font-family: inherit;
+  line-height: 1.6;
+}
+.fusion .p25-project-nav [role="tab"] svg {
+  width: 18px;
+  height: 18px;
+}
+.fusion .p25-project-content [role="tabpanel"] {
+  margin: 0;
+}
+body:has(.fusion) [role="alertdialog"],
+body:has(.fusion)
+  [role="dialog"]:has([data-slot="dialog-title"] > span[aria-hidden]) {
+  width: min(480px, calc(100vw - 32px));
+  max-width: 480px;
+  padding: 24px;
+  border-radius: 10px;
+  gap: 16px;
+}
+body:has(.fusion)
+  [role="dialog"]:has([data-slot="dialog-title"] > span[aria-hidden])
+  [data-slot="dialog-title"] {
+  font-size: 20px;
+  line-height: 1.4;
+}
+body:has(.fusion)
+  [role="dialog"]
+  [data-slot="dialog-title"]
+  > span[aria-hidden] {
+  display: none;
+}
+body:has(.fusion)
+  [role="dialog"]:has([data-slot="dialog-title"] > span[aria-hidden])
+  [data-slot="dialog-description"] {
+  font-size: 20px;
+  line-height: 1.4;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 980px) {
+  .fusion .p25-project-nav [role="tablist"] {
+    display: flex;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+  .fusion .p25-project-nav [role="tab"] {
+    flex: 1 0 112px;
+  }
+}
+@media (max-width: 640px) {
+  .fusion .p1-panel {
+    padding: 16px;
+  }
+}
+@media (max-width: 500px) {
+  .fusion .p1-heading {
+    flex-wrap: wrap;
+  }
+  .fusion .p1-list-toolbar .p1-search {
+    width: 100%;
+  }
+}

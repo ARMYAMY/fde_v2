@@ -1,0 +1,261 @@
+import { fusionStages as stages } from "./stages";
+import { useMemo, useRef, useState } from "react";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../../api/router";
+import { trpc } from "@/providers/trpc";
+import { useNotify } from "@/components/common/AppNotifications";
+import { useProjectLocal } from "./localState";
+
+type Output = inferRouterOutputs<AppRouter>;
+export type Task = Output["projectPlan"]["list"]["unassignedTasks"][number];
+export type Requirement = Output["requirement"]["list"][number];
+export type Member = Output["projectPlan"]["list"]["members"][number];
+export type PlanProps = { projectId: number; canEdit: boolean };
+export { stages };
+export const stageColors = [
+  "#176fe4",
+  "#bd5708",
+  "#da286f",
+  "#148346",
+  "#df3038",
+  "#008297",
+  "#967000",
+];
+export const statuses = {
+  not_started: "未开始",
+  in_progress: "进行中",
+  blocked: "受阻",
+  done: "已完成",
+  cancelled: "已取消",
+} as const;
+export type Status = keyof typeof statuses;
+export function statusText(value: string) {
+  return statuses[value as Status] ?? value;
+}
+export interface PlanningLocal {
+  stages: Record<number, string>;
+  collaborators: Record<number, number[]>;
+  calendarAnchor?: string;
+  memberColors?: Record<number, string>;
+  hiddenRequirements: number[];
+  hiddenTasks: number[];
+  order: "asc" | "desc";
+}
+export const emptyPlanning: PlanningLocal = {
+  stages: {},
+  collaborators: {},
+  hiddenRequirements: [],
+  hiddenTasks: [],
+  order: "desc",
+};
+
+export function civilDay(date: Date) {
+  return Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000
+  );
+}
+export function dayValue(value: string | null | undefined) {
+  if (!value) return null;
+  const day = Date.parse(value + "T00:00:00Z") / 86400000;
+  return Number.isFinite(day) ? day : null;
+}
+export function fromDay(day: number) {
+  return new Date(day * 86400000);
+}
+export function weekStart(day: number) {
+  return day - ((fromDay(day).getUTCDay() + 6) % 7);
+}
+export function monthDay(day: number, change = 0) {
+  const d = fromDay(day);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + change, 1) / 86400000;
+}
+export function dayLabel(day: number, mode: "short" | "long" = "short") {
+  const d = fromDay(day);
+  return mode === "long"
+    ? d.getUTCFullYear() +
+        "年" +
+        (d.getUTCMonth() + 1) +
+        "月" +
+        d.getUTCDate() +
+        "日"
+    : d.getUTCMonth() + 1 + "/" + d.getUTCDate();
+}
+export function taskRange(task: Task) {
+  const start = dayValue(task.plannedStartDate),
+    end = dayValue(task.plannedEndDate);
+  return start === null && end === null
+    ? null
+    : { start: start ?? end!, end: end ?? start! };
+}
+export function taskOverlap(task: Task, start: number, end: number) {
+  const range = taskRange(task);
+  return range !== null && range.start <= end && range.end >= start;
+}
+export function projectSchedule(
+  requirements: Requirement[],
+  plan: Output["projectPlan"]["list"] | null | undefined,
+  local: PlanningLocal
+) {
+  const hiddenReqs = new Set(local.hiddenRequirements);
+  const hiddenTasks = new Set(local.hiddenTasks);
+  const reqs = requirements
+    .filter(row => !hiddenReqs.has(row.id))
+    .sort((a, b) => a.id - b.id);
+  const tasks = [
+    ...(plan?.phases.flatMap(p => p.tasks) ?? []),
+    ...(plan?.unassignedTasks ?? []),
+  ]
+    .filter(
+      t =>
+        !hiddenTasks.has(t.id) &&
+        (!t.requirements.length ||
+          t.requirements.some(r => !hiddenReqs.has(r.id)))
+    )
+    .sort((a, b) => a.id - b.id);
+  const byRequirement = new Map<number, Task[]>();
+  for (const task of tasks) {
+    for (const req of task.requirements) {
+      const children = byRequirement.get(req.id) ?? [];
+      children.push(task);
+      byRequirement.set(req.id, children);
+    }
+  }
+  const groups = stages.map((stage, index) => {
+    const rows = reqs.filter(req => {
+      const firstTask = byRequirement.get(req.id)?.[0];
+      const phase = plan?.phases.find(p => p.id === firstTask?.parentId)?.title;
+      return (
+        (local.stages[req.id] ??
+          (phase && stages.includes(phase) ? phase : stages[0])) === stage
+      );
+    });
+    const done = rows.filter(
+      req => requirementStatus(byRequirement.get(req.id) ?? []) === "done"
+    ).length;
+    const firstTask = rows[0] && byRequirement.get(rows[0].id)?.[0];
+    return {
+      stage,
+      color: stageColors[index],
+      rows,
+      percent: rows.length ? Math.round((100 * done) / rows.length) : 0,
+      start: dayValue(firstTask?.plannedStartDate),
+    };
+  });
+  return { reqs, tasks, byRequirement, groups };
+}
+export function usePlanModel({ projectId, canEdit }: PlanProps) {
+  const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
+  const detail = trpc.project.get.useQuery({ projectId }, { retry: false });
+  const reqQuery = trpc.requirement.list.useQuery(
+    { projectId },
+    { retry: false }
+  );
+  const plan = trpc.projectPlan.list.useQuery(
+    { projectId },
+    { enabled: flags.data?.projectPlan === true, retry: false }
+  );
+  const [local, setLocal] = useProjectLocal(
+    projectId,
+    "planning",
+    emptyPlanning
+  );
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const notify = useNotify();
+  const utils = trpc.useUtils();
+  const { reqs, tasks, byRequirement, groups } = useMemo(
+    () => projectSchedule(reqQuery.data ?? [], plan.data, local),
+    [reqQuery.data, plan.data, local]
+  );
+  const refresh = () =>
+    Promise.all([
+      utils.requirement.list.invalidate({ projectId }),
+      utils.requirement.get.invalidate(),
+      utils.requirement.history.invalidate(),
+      utils.projectPlan.list.invalidate({ projectId }),
+      utils.projectPlan.myTasks.invalidate(),
+      utils.project.get.invalidate({ projectId }),
+      utils.project.getOverview.invalidate({ projectId }),
+      utils.project.list.invalidate(),
+      utils.projectMemory.timeline.invalidate(),
+      utils.projectMemory.progressTimeline.invalidate(),
+    ]);
+  async function run(work: () => Promise<unknown>, success = "已保存") {
+    if (!canEdit || lock.current) return false;
+    lock.current = true;
+    setBusy(true);
+    try {
+      await work();
+      await refresh();
+      notify.success(success);
+      return true;
+    } catch (e) {
+      notify.error(
+        "操作未完成",
+        e instanceof Error ? e.message : "请刷新后重试"
+      );
+      await refresh().catch(() => undefined);
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  return {
+    projectId,
+    reqs,
+    tasks,
+    byRequirement,
+    groups,
+    local,
+    setLocal,
+    busy,
+    run,
+    projectVersion: detail.data?.project.version ?? 0,
+    canManage: canEdit && detail.data?.abilities.canManage === true,
+    canWrite: canEdit && detail.data?.abilities.canEdit === true,
+    memoryWrite: flags.data?.projectMemoryWrite === true,
+    planEnabled: flags.data?.projectPlan === true,
+    members: detail.data?.members ?? [],
+    phases: plan.data?.phases ?? [],
+    loading:
+      reqQuery.isLoading ||
+      detail.isLoading ||
+      flags.isLoading ||
+      (flags.data?.projectPlan === true && plan.isLoading),
+    error: reqQuery.error ?? detail.error ?? flags.error ?? plan.error,
+  };
+}
+export type Model = ReturnType<typeof usePlanModel>;
+export function requirementStatus(tasks: Task[]): Status {
+  if (!tasks.length) return "not_started";
+  const active = tasks.filter(task => task.status !== "cancelled");
+  if (!active.length) return "cancelled";
+  if (active.every(task => task.status === "done")) return "done";
+  if (active.some(task => task.status === "blocked")) return "blocked";
+  return active.some(
+    task => task.status === "done" || task.status === "in_progress"
+  )
+    ? "in_progress"
+    : "not_started";
+}
+export function memberName(member: Member) {
+  return member.displayName || member.username;
+}
+export function taskPeople(task: Task, model: Model) {
+  const collab = model.local.collaborators[task.id] ?? [];
+  return [
+    ...(task.ownerUserId
+      ? [
+          {
+            id: task.ownerUserId,
+            name: task.ownerName || "负责人",
+            role: "主负责人",
+          },
+        ]
+      : []),
+    ...model.members
+      .filter(m => m.userId !== task.ownerUserId && collab.includes(m.userId))
+      .map(m => ({ id: m.userId, name: memberName(m), role: "协作" })),
+  ];
+}

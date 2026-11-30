@@ -29,7 +29,7 @@ test("a signed-in old page opens the project after its unused chunk is retired",
     await expect(row).toBeVisible();
     expect(missing).toBe(1);
     expect(navigations).toBe(1);
-    await row.click();
+    await row.getByText("远程测试项目", {exact: true}).click();
     await expect(page.getByRole("heading", { name: "远程测试项目", exact: true })).toBeVisible();
   } finally {
     switchRelease("/scratch/browser-public");

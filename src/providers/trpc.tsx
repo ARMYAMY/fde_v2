@@ -1,4 +1,6 @@
 import { createTRPCReact } from "@trpc/react-query";
+import { browserProjectLink } from "@/components/project/fusion/demo/transport";
+import { browserSampleEnabled } from "@/components/project/fusion/demo/enabled";
 import { httpBatchLink } from "@trpc/client";
 import { QueryClient } from "@tanstack/react-query";
 import superjson from "superjson";
@@ -30,6 +32,7 @@ export const queryClient = new QueryClient({
 
 export const trpcClient = trpc.createClient({
   links: [
+    ...(browserSampleEnabled ? [browserProjectLink] : []),
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
@@ -85,4 +88,3 @@ export const trpcClient = trpc.createClient({
     }),
   ],
 });
-
