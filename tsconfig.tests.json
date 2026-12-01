@@ -3,6 +3,8 @@
   "compilerOptions": {
     "incremental": false,
     "tsBuildInfoFile": "./.local/test-cache/tests.tsbuildinfo",
+    "types": ["node", "vite/client"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     // 测试文件含大量 .tsx，需与 tsconfig.app.json 对齐，否则 TS17004/TS6142 成片报错。
     "jsx": "react-jsx"
   },

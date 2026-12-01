@@ -49,6 +49,8 @@ Issue #120 的 `tests/integration/projectAiPipeline.test.ts` 从真实 Hono/tRPC
 
 ## 数据与隔离
 
+[Issue #128](https://github.com/ARMYAMY/fde_v2/issues/128) 迁移候选生成主体，旧 Worker 入口委托 api/application/project-ai/extractCandidates.ts，查询和候选/run 保存事务位于 db/repositories/project-ai/candidateRepository.ts。旧去重键/证据定位通过内部普通函数参数保持单一实现，生成专用去重 SQL 随事务迁到仓储。原26项 pipeline、生成工作流及文件故障回归不弱化；提示词/模型参数与 SQL/事务另作静态对照，不能用静态对照替代运行。db/project-ai 已被类型、模块和覆盖纳入，本批不修改配置或门槛；新文件是否实际覆盖以本 PR 的隔离报告核对。未运行实际 dev push 检查（PR 尚待用户评审 Agent，通过前不合并），不调用真实服务器、模型或数据。
+
 - 只用虚构用户和项目。不得加入真实密码、生产数据库、客户文档或模型凭证。
 - 真实 AI 联调用例（`*.real.test.ts`）通过指定文件手工运行，断网 CI 跳过这些用例，仍执行本地替身及回环 HTTP 测试。
 - 每次启动器生成独立`.local/test-runs/<UUID>`、SQLite、文件目录与匹配的标记。环境守卫在应用导入前运行；不要手工绕过守卫以运行本机测试。

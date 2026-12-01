@@ -19,6 +19,8 @@
 | AI 分析请求数据访问 | [projectAiAnalysisRepository](../../../api/repositories/projectAiAnalysisRepository.ts) | 原资料范围/版本查询和 run 持久化的单一实现；不改变表、唯一键或分步失败行为 |
 | 项目整理请求编排 | [requestOrganize](../../../api/application/project-ai/requestOrganize.ts) | 项目页面主入口的资料检查、指纹、批次复用、缺任务恢复与入队；原 route 保留鉴权、开关、模型配置及修订检查 |
 | 项目整理请求数据访问 | [organizeRepository](../../../db/repositories/project-ai/organizeRepository.ts) | 本批达到 v3 的 db/repositories 目标；资料查询、run 创建/查找、任务存在性与失败重置保留原 SQL |
+| 候选生成用例 | [extractCandidates](../../../api/application/project-ai/extractCandidates.ts) | 组织最新可用解析、项目快照、原模型提示词/参数、证据过滤和保存；旧 handleCandidateExtractJob 仅适配 |
+| 候选生成数据访问 | [candidateRepository](../../../db/repositories/project-ai/candidateRepository.ts) | 原批次/资料/上下文/待确认查询、生成专用去重查询；候选插入与 run 完成仍同一同步事务，失败状态沿原路径写回 |
 | 兼容与其他写入 | [projectService](../../../api/services/projectService.ts)、[Outbox](../../../api/services/domainOutbox.ts) | update 兼容重导出到新用例，其余 13 个函数主体保留；创建、成员、阶段及 AI 等不随此次迁移重写 |
 | 约定 | [contracts/project.ts](../../../contracts/project.ts) | schema 与业务规则分工，不改权限和公共协议 |
 
@@ -56,6 +58,16 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 现有 AppShell 会额外请求客户、待办、管理员计数和特性开关；ProjectOverview 会组合资料、AI、计划和交付组件。样板聚焦登录后列表／基础详情读取，以及一个基础信息更新用例，其他能力保留原实现，不通过删除既有接口来得到小骨架。
 
 ## 验证与禁止事项
+
+### 候选生成主体迁移（Issue #128）
+
+当前链路：原 API 请求 → 原队列/Worker 注册 → handleCandidateExtractJob 兼容适配 → extractProjectCandidates 应用用例 → db 仓储 + 原模型能力。旧生成函数主体与 findCandidateDuplicate SQL 已迁出，原入口没有保留第二份编排。提示词、schema、来源顺序、项目快照转换、模型参数、证据过滤、结果计数和保存事务保持。上文 #120/#125 中“生成引擎仍在原服务”描述的是其当批范围；当前生成主体以本节和新用例为准，旧服务仅保留生成适配入口及待迁的其他职责。
+
+candidateDedupeKey 和 resolveEvidenceLocator 暂留旧服务的单一实现，通过适配器的普通函数参数传入；不是来自 HTTP 的可配置策略。仓储在原事务的相同位置调用去重键函数，不反向依赖应用用例或旧服务。剩余共享规则、解析/整理与九类人工确认、摘要主体继续登记为后续迁移，不复制需求分支。
+
+既有26项 [pipeline](../../../tests/integration/projectAiPipeline.test.ts)、[生成/确认工作流](../../../api/services/projectAiWorkflow.test.ts) 和 [文件故障](../../../tests/integration/documentFailure.test.ts) 保留；本批不通过改测试、提示词或重试语义让迁移变绿。原执行权/迟到输出、来源变化等风险仍另验，不因代码搬迁视为已修复。PR #127 正在修改 module-map 与前端，本批不触碰这些文件，原模块地图可通过本卡导航新入口。
+
+本批来源、目标、CI 和未覆盖项见 [Issue #128](https://github.com/ARMYAMY/fde_v2/issues/128) 关联 PR。完成作者自检和 CI 后交用户指定 PR Agent 评审，通过前保持未合并；作者自检不代替该评审。源码迁移不等于 main 晋级、服务器部署或真实模型/客户业务验收。
 
 - [projectPolicy.test.ts](../../../api/services/projectPolicy.test.ts)：继续通过旧兼容入口验证 domain 权威实现的访问级别、成员和观察者规则。
 - [authHttp.test.ts](../../../tests/integration/authHttp.test.ts)：保留原 HTTP 权限和事务用例，新增项目读取兼容场景；按三个访问级别展开，加上非零跨项目聚合、过滤分页和匿名／非法编号／缺失项目边界，共定义六项读取场景，不代表本轮已执行通过。
