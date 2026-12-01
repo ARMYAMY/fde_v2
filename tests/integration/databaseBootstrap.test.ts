@@ -1,7 +1,50 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { createHash, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import Database from "better-sqlite3";
+import { build } from "esbuild";
+import { beforeAll, expect, it } from "vitest";
 import { generateBootstrapBaseline } from "../../db/bootstrap/generate";
+import { initializeDatabase, readBootstrapBundle, verifyDatabase } from "../../db/bootstrap/initialize";
+
+const root = path.join(process.env.FDE_TEST_ROOT!, "database-bootstrap");
+const tools = path.join(root, "tools");
+const password = "Synthetic-Bootstrap-Fixture2026!";
+const adminUsername = "bootstrap-admin";
+const source = path.resolve("db/bootstrap");
+const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+const fixture = () => {
+  const directory = path.join(root, randomUUID());
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return path.join(directory, "fixture.sqlite");
+};
+const bundle = () => readBootstrapBundle(source);
+const initialize = (filename: string) => initializeDatabase({ databasePath: filename, bundle: bundle(),
+  adminUsername, adminPassword: password });
+function read<T>(filename: string, fn: (db: Database.Database) => T): T {
+  const db = new Database(filename, { readonly: true, fileMustExist: true });
+  try { return fn(db); } finally { db.close(); }
+}
+function cli(filename: string, command = "init", extra: Record<string, string> = {}, entry = tools) {
+  const result = spawnSync(process.execPath, [path.join(entry, "cli.mjs"), command], {
+    env: { ...process.env, DATABASE_PATH: filename, FDE_BOOTSTRAP_ADMIN_NAME: adminUsername,
+      FDE_BOOTSTRAP_ADMIN_PASSWORD: password, ...extra },
+    encoding: "utf8", timeout: 30_000, maxBuffer: 512_000,
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+beforeAll(async () => {
+  fs.mkdirSync(tools, { recursive: true, mode: 0o700 });
+  await build({ entryPoints: { cli: "db/bootstrap/cli.ts", actor: "tests/support/databaseBootstrapActor.ts" },
+    outdir: tools, bundle: true, packages: "external", platform: "node", format: "esm",
+    outExtension: { ".js": ".mjs" }, logLevel: "silent",
+    banner: { js: 'import { createRequire as bootstrapRequire } from "node:module"; const require = bootstrapRequire(import.meta.url);' },
+  });
+  for (const name of ["manifest.json", "baseline.sql", "foundation.sql"])
+    if (fs.existsSync(path.join(source, name))) fs.copyFileSync(path.join(source, name), path.join(tools, name));
+});
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
@@ -18,4 +61,215 @@ it("keeps the reviewed SQL baseline synchronized with its declared schema inputs
     }));
   }
   expect(committed, "Generate the SQL in isolated CI, review it, then commit the baseline").toBe(generated.sql);
+  const manifest = bundle().manifest;
+  expect(manifest.initialSource).toBe(generated.source);
+  expect(manifest.schemaSha256).toBe(generated.schemaSha256);
+  expect(manifest.steps[0]).toMatchObject({ kind: "schema", file: "baseline.sql", sha256: generated.sqlSha256 });
 }, 30_000);
+
+it("creates a real empty database, all reviewed schema objects, controlled admin and no sample business data", async () => {
+  const filename = fixture();
+  expect(initialize(filename).status).toBe("initialized");
+  const expected = bundle();
+  const state = read(filename, db => ({
+    users: db.prepare("SELECT username,role,status,source,must_change_password,password_hash FROM users").all(),
+    counts: ["customers", "customer_groups", "projects"].map(table => db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()),
+    stages: db.prepare("SELECT name FROM stages WHERE stage_type='project' ORDER BY \"order\"").pluck().all(),
+    history: db.prepare("SELECT id,sha256 FROM fde_bootstrap_steps ORDER BY sequence").all(),
+    tables: db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").pluck().all(),
+    integrity: db.pragma("quick_check", { simple: true }), foreignKeys: db.pragma("foreign_key_check"),
+  }));
+  expect(state.users).toEqual([expect.objectContaining({ username: adminUsername, role: "admin", status: "approved",
+    source: "local", must_change_password: 1, password_hash: expect.not.stringContaining(password) })]);
+  expect(state.counts).toEqual([0, 0, 0]);
+  expect(state.stages).toEqual(["产品定位", "需求分析", "原型设计", "程序开发", "软件测试", "部署上线", "持续迭代"]);
+  expect(state.history).toEqual(expected.steps.map(({ id, sha256 }) => ({ id, sha256 })));
+  expect(state.integrity).toBe("ok");
+  expect(state.foreignKeys).toEqual([]);
+  expect(state.tables).toEqual([...(await generateBootstrapBaseline(process.cwd())).tables,
+    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps"].sort());
+  expect(verifyDatabase(filename, expected).status).toBe("verified");
+});
+
+it("does not reset changed passwords or erase business records on repeated initialization", () => {
+  const filename = fixture(); initialize(filename);
+  const db = new Database(filename);
+  try { db.exec("UPDATE users SET password_hash='synthetic-later-hash',must_change_password=0; INSERT INTO customer_groups(name,normalized_name) VALUES('Later customer','later customer')"); }
+  finally { db.close(); }
+  expect(initializeDatabase({ databasePath: filename, bundle: bundle() }).status).toBe("verified");
+  expect(read(filename, db => db.prepare("SELECT password_hash,must_change_password FROM users").get()))
+    .toEqual({ password_hash: "synthetic-later-hash", must_change_password: 0 });
+  expect(read(filename, db => db.prepare("SELECT COUNT(*) FROM customer_groups").pluck().get())).toBe(1);
+});
+
+it.each(["", "relative.sqlite"])("refuses a missing or relative database path: %j", filename => {
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_ABSOLUTE_PATH_REQUIRED");
+});
+it("rejects noncanonical paths without creating their target", () => {
+  const filename = fixture();
+  expect(() => initialize(path.dirname(filename) + "/../" + path.basename(path.dirname(filename)) + "/fixture.sqlite"))
+    .toThrow("BOOTSTRAP_NONCANONICAL_PATH");
+  expect(fs.existsSync(filename)).toBe(false);
+});
+it.each(["", "1234", "aaaaaaaaa"])("validates administrator credentials before reserving any files: %j", weak => {
+  const filename = fixture();
+  expect(() => initializeDatabase({ databasePath: filename, bundle: bundle(), adminUsername, adminPassword: weak }))
+    .toThrow("BOOTSTRAP_ADMIN_PASSWORD_POLICY");
+  expect(fs.readdirSync(path.dirname(filename))).toEqual([]);
+});
+it("rejects an invalid administrator name before reserving files", () => {
+  const filename = fixture();
+  expect(() => initializeDatabase({ databasePath: filename, bundle: bundle(), adminUsername: "bad/name", adminPassword: password }))
+    .toThrow("BOOTSTRAP_ADMIN_NAME_REQUIRED");
+  expect(fs.readdirSync(path.dirname(filename))).toEqual([]);
+});
+
+it("refuses an unknown existing business database before opening or writing SQLite sidecars", () => {
+  const filename = fixture();
+  const db = new Database(filename); db.exec("CREATE TABLE private_data(value TEXT); INSERT INTO private_data VALUES('synthetic')"); db.close();
+  const before = hash(fs.readFileSync(filename));
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_UNKNOWN_EXISTING_DATABASE");
+  expect(hash(fs.readFileSync(filename))).toBe(before);
+  expect(fs.readdirSync(path.dirname(filename))).toEqual(["fixture.sqlite"]);
+});
+it("refuses links in parent directories and database targets", () => {
+  const filename = fixture(), destination = fixture();
+  fs.writeFileSync(destination, "synthetic");
+  fs.symlinkSync(path.dirname(destination), path.join(path.dirname(filename), "redirect"), "dir");
+  expect(() => initialize(path.join(path.dirname(filename), "redirect", "another.sqlite"))).toThrow("BOOTSTRAP_REDIRECTED_PARENT");
+  fs.symlinkSync(destination, filename);
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_REDIRECTED_TARGET");
+});
+it("refuses a hardlinked database target", () => {
+  const filename = fixture(), other = fixture(); fs.writeFileSync(other, "synthetic"); fs.linkSync(other, filename);
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_REDIRECTED_TARGET");
+});
+it("refuses a group-writable target directory", () => {
+  const filename = fixture(); fs.chmodSync(path.dirname(filename), 0o770);
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_PARENT_NOT_PRIVATE");
+  expect(fs.existsSync(filename)).toBe(false);
+});
+it("does not reuse an incomplete reservation", () => {
+  const filename = fixture(); fs.writeFileSync(`${filename}.fde-bootstrap.json`, "{}", { mode: 0o600 });
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_INCOMPLETE_RESERVATION");
+  expect(fs.existsSync(filename)).toBe(false);
+});
+
+it("rolls back schema and admin together, preserves failure evidence and refuses automatic retry", () => {
+  const filename = fixture(), broken = bundle();
+  // Synthetic registered SQL fault after the schema: transaction must preserve no partial business tables.
+  broken.steps.push({ id: "fault-step", kind: "foundation", file: "fault.sql", sha256: hash("INVALID SQL"), sql: "INVALID SQL" });
+  expect(() => initializeDatabase({ databasePath: filename, bundle: broken, adminUsername, adminPassword: password })).toThrow();
+  expect(fs.existsSync(`${filename}.fde-bootstrap.json`)).toBe(true);
+  expect(read(filename, db => db.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all())).toEqual([]);
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_INCOMPLETE_DATABASE");
+});
+it("detects migration history tampering", () => {
+  const filename = fixture(); initialize(filename);
+  const db = new Database(filename); db.exec("UPDATE fde_bootstrap_steps SET sha256='modified'"); db.close();
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_HISTORY_MISMATCH");
+});
+it("rolls back all schema when the final administrator insert fails", () => {
+  const filename = fixture(), broken = bundle();
+  const sql = "CREATE TRIGGER synthetic_admin_fault BEFORE INSERT ON users BEGIN SELECT RAISE(ABORT,'synthetic admin failure'); END";
+  broken.steps.push({ id: "admin-fault", kind: "foundation", file: "fault.sql", sha256: hash(sql), sql });
+  expect(() => initializeDatabase({ databasePath: filename, bundle: broken, adminUsername, adminPassword: password }))
+    .toThrow("synthetic admin failure");
+  expect(read(filename, db => db.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all())).toEqual([]);
+  expect(fs.existsSync(`${filename}.fde-bootstrap.json`)).toBe(true);
+});
+it("rejects exposed marker permissions and malformed marker contents", () => {
+  const filename = fixture(); initialize(filename);
+  const marker = `${filename}.fde-bootstrap.json`;
+  fs.chmodSync(marker, 0o644);
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_MARKER_PERMISSIONS");
+  fs.chmodSync(marker, 0o600); fs.writeFileSync(marker, "null");
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_MARKER_MISMATCH");
+});
+it("detects unexpected schema changes without deleting them", () => {
+  const filename = fixture(); initialize(filename);
+  const db = new Database(filename); db.exec("CREATE TABLE unexpected(value TEXT)"); db.close();
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_STRUCTURE_DRIFT");
+  expect(read(filename, db => db.prepare("SELECT name FROM sqlite_master WHERE name='unexpected'").pluck().get())).toBe("unexpected");
+});
+it("detects a copied reservation from another initialized database", () => {
+  const filename = fixture(), other = fixture(); initialize(filename); initialize(other);
+  fs.copyFileSync(`${other}.fde-bootstrap.json`, `${filename}.fde-bootstrap.json`);
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_STATE_MISMATCH");
+});
+it("rejects invalid foreign keys even when the schema is unchanged", () => {
+  const filename = fixture(); initialize(filename);
+  const db = new Database(filename); db.pragma("foreign_keys=OFF");
+  db.exec("INSERT INTO projects(code,customer_group_id,name,owner_user_id) VALUES('bad-fk',999999,'Synthetic orphan',999999)"); db.close();
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_FOREIGN_KEY_FAILED");
+});
+
+function copiedBundle() {
+  const directory = path.dirname(fixture());
+  for (const name of ["manifest.json", "baseline.sql", "foundation.sql"])
+    fs.copyFileSync(path.join(source, name), path.join(directory, name));
+  return directory;
+}
+it("verifies shipped SQL checksums before reserving a database", () => {
+  const directory = copiedBundle(); fs.appendFileSync(path.join(directory, "foundation.sql"), "\n-- tampered");
+  expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
+});
+it.each([null, {}, { formatVersion: 1, baselineId: "good-id" }])("refuses malformed manifests: %j", value => {
+  const directory = copiedBundle(); fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(value));
+  expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_INVALID_MANIFEST");
+});
+it("refuses redirected migration files and path traversal in the manifest", () => {
+  const directory = copiedBundle(), parsed = bundle().manifest;
+  parsed.steps[0].file = "../baseline.sql";
+  fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(parsed));
+  expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_INVALID_STEP");
+});
+it("rejects duplicate migration identifiers", () => {
+  const directory = copiedBundle(), parsed = bundle().manifest;
+  parsed.steps.push(parsed.steps[0]); fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(parsed));
+  expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_INVALID_STEP");
+});
+it("runs the packaged CLI, refuses implicit paths, and never logs administrator credentials", () => {
+  const filename = fixture();
+  const missing = cli(""); expect(missing.status).toBe(1); expect(missing.stderr).toContain("BOOTSTRAP_ABSOLUTE_PATH_REQUIRED");
+  const result = cli(filename); expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).status).toBe("initialized");
+  const repeated = cli(filename); expect(repeated.status, repeated.stderr).toBe(0);
+  const verified = cli(filename, "verify"); expect(verified.status, verified.stderr).toBe(0);
+  const invalid = cli(filename, "push"); expect(invalid.status).toBe(1);
+  const logs = [missing, result, repeated, verified, invalid].map(r => r.stdout + r.stderr).join("\n");
+  expect(logs).not.toContain(password);
+  const passwordHash = read(filename, db => db.prepare("SELECT password_hash FROM users").pluck().get()) as string;
+  expect(logs).not.toContain(passwordHash);
+});
+it("serializes simultaneous first initializers without resetting the successful administrator", async () => {
+  // Separate OS processes start against the same private path. No shared connection or mocked lock.
+  const { spawn } = await import("node:child_process");
+  const filename = fixture();
+  const start = () => new Promise<number | null>((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(tools, "cli.mjs"), "init"], {
+      env: { ...process.env, DATABASE_PATH: filename, FDE_BOOTSTRAP_ADMIN_NAME: adminUsername,
+        FDE_BOOTSTRAP_ADMIN_PASSWORD: password }, stdio: "ignore", timeout: 30_000,
+    }); child.on("error", reject); child.on("exit", resolve);
+  });
+  const statuses = await Promise.all([start(), start()]);
+  expect(statuses).toContain(0);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+  expect(read(filename, db => db.prepare("SELECT COUNT(*) FROM users").pluck().get())).toBe(1);
+}, 40_000);
+
+it("logs in through actual Hono/tRPC, forces password change, then creates and reads a project on the bootstrapped database", () => {
+  const filename = fixture(); initialize(filename);
+  const result = spawnSync(process.execPath, [path.join(tools, "actor.mjs")], {
+    env: { ...process.env, FDE_BOOTSTRAP_FIXTURE_PATH: filename, FDE_BOOTSTRAP_FIXTURE_PASSWORD: password },
+    encoding: "utf8", timeout: 30_000, maxBuffer: 512_000,
+  });
+  if (result.error) throw result.error;
+  expect(result.status, result.stderr).toBe(0);
+  const line = result.stdout.split("\n").find(value => value.startsWith("FDE_BOOTSTRAP_HTTP "));
+  expect(line).toBeDefined();
+  expect(JSON.parse(line!.slice("FDE_BOOTSTRAP_HTTP ".length))).toEqual({ login: true, forcedPasswordChange: true,
+    revokedOldSession: true, customerCreated: true, projectCreated: true, acceptance: true, blockedFlag: true, overview: true });
+  expect(result.stdout + result.stderr).not.toContain(password);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+}, 40_000);

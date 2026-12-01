@@ -16,7 +16,7 @@ export async function generateBootstrapBaseline(workspace: string) {
     `-- Initial source: ${BASELINE_SOURCE}`,
     ...statements,
     "",
-  ].join("\n\n");
+  ].join("\n\n").trimEnd() + "\n";
   const schemaBytes = fs.readFileSync(path.join(workspace, "db/schema.ts"));
   return {
     sql,
