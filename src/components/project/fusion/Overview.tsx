@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import { TRPCClientError } from "@trpc/client";
-import { isBrowserProject } from "./demo/enabled";
 import { useNavigate } from "react-router";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
