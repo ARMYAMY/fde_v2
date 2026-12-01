@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SetStateAction } from "react";
 import { TRPCClientError } from "@trpc/client";
 import { Plus, X } from "lucide-react";
@@ -197,6 +197,14 @@ export function OverviewKeyItems({
     "pendingKeyItemCreate",
     emptyPending
   );
+  useEffect(() => {
+    if (
+      !mock &&
+      pending.key &&
+      query.data?.some(item => item.key === pending.key)
+    )
+      setPending(emptyPending);
+  }, [mock, pending.key, query.data, setPending]);
   const adding = useRef(false);
   const [busy, setBusy] = useState(false);
   function changed(row: Item) {
@@ -304,26 +312,31 @@ export function OverviewKeyItems({
               onChanged={changed}
             />
           ))}
-        {!mock && pending.key && (
-          <article className="fo-key-card">
-            <div className="min-w-0 flex-1 text-sm">
-              新关键事项
-              <span className="ml-2 text-zinc-500">
-                {busy ? "正在保存…" : "新增结果尚未确认"}
+        {!mock &&
+          pending.key &&
+          !query.data?.some(item => item.key === pending.key) && (
+            <article className="fo-key-card">
+              <span className="text-sm leading-6 text-zinc-400">
+                {(query.data?.length ?? 0) + 1}.
               </span>
-            </div>
-            {canEdit && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => void add()}
-              >
-                重试新增
-              </Button>
-            )}
-          </article>
-        )}
+              <div className="min-w-0 flex-1 text-sm">
+                新关键事项
+                <span className="ml-2 text-zinc-500">
+                  {busy ? "正在保存…" : "新增结果尚未确认"}
+                </span>
+              </div>
+              {canEdit && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void add()}
+                >
+                  重试新增
+                </Button>
+              )}
+            </article>
+          )}
         {mock &&
           model.keyItems.map((item, i) => (
             <article key={item.id} className="fo-key-card">
@@ -378,20 +391,22 @@ export function OverviewKeyItems({
           : query.isSuccess && !query.data.length && !pending.key) && (
           <p className="text-sm text-zinc-400">暂无关键事项</p>
         )}
+        {!mock && model.keyItems.length > 0 && (
+          <details className="mt-3 text-sm text-zinc-500">
+            <summary className="cursor-pointer">
+              本机旧关键事项（未同步）
+            </summary>
+            <p className="my-2">仅供人工核对和复制，不会自动写入共享事项。</p>
+            <ol className="space-y-2">
+              {model.keyItems.map((item, i) => (
+                <li className="whitespace-pre-wrap break-words" key={item.id}>
+                  {i + 1}. {item.text}
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
       </div>
-      {!mock && model.keyItems.length > 0 && (
-        <details className="mt-3 text-sm text-zinc-500">
-          <summary className="cursor-pointer">本机旧关键事项（未同步）</summary>
-          <p className="my-2">仅供人工核对和复制，不会自动写入共享事项。</p>
-          <ol className="space-y-2">
-            {model.keyItems.map((item, i) => (
-              <li className="whitespace-pre-wrap break-words" key={item.id}>
-                {i + 1}. {item.text}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
     </>
   );
 }

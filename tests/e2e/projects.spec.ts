@@ -780,6 +780,10 @@ test("key items share add/edit/delete between accounts and preserve old browser 
     await other.getByRole("textbox",{name:"关键事项 "+index,exact:true}).fill("成员更新后的关键事项");
     await other.getByRole("heading",{name:"关键事项",exact:true}).click();await expect(otherEdit).toHaveText("成员更新后的关键事项");
     await page.reload();await expect(edit).toHaveText("成员更新后的关键事项");
+    await logOut(other);await login(other,"fixture-viewer");await project(other);
+    await expect(other.getByRole("region",{name:"关键事项卡片",exact:true}).getByText("成员更新后的关键事项",{exact:true})).toBeVisible();
+    await expect(other.getByRole("button",{name:"添加关键事项",exact:true})).toHaveCount(0);
+    await expect(other.getByRole("button",{name:/^(编辑|删除)关键事项/})).toHaveCount(0);
     const user=(await api.auth.me.query()).user;
     await page.evaluate(userId=>{
       const key="fde:project-ui:v1:"+userId+":1",local=JSON.parse(localStorage.getItem(key)||"{}");
@@ -802,7 +806,8 @@ test("key items share add/edit/delete between accounts and preserve old browser 
     await expect(edit).toBeVisible();
     await page.getByRole("button",{name:"删除关键事项 "+index,exact:true}).click();
     dialog=page.getByRole("dialog",{name:"删除这条关键事项？"});await dialog.getByRole("button",{name:"删除",exact:true}).click();
-    await expect(edit).toHaveCount(0);await other.reload();await expect(otherEdit).toHaveCount(0);
+    await expect(page.getByRole("region",{name:"关键事项卡片",exact:true}).locator(".fo-key-card")).toHaveCount(current.length);
+    await other.reload();await expect(other.getByRole("region",{name:"关键事项卡片",exact:true}).getByText("成员更新后的关键事项",{exact:true})).toHaveCount(0);
   } finally {await context.close();}
 });
 
@@ -861,6 +866,7 @@ test("key item create survives refresh after failure and reconciles lost edit/de
   await page.unroute("**/api/trpc/project.getKeyItem*");
   // Retry the same operation: the server returns the original deletion receipt.
   await remove.click();await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();
-  await expect(edit).toHaveCount(0);expect(await api.project.listKeyItems.query({projectId:1})).toHaveLength(initial.length);
+  await expect(page.getByRole("region",{name:"关键事项卡片",exact:true}).locator(".fo-key-card")).toHaveCount(initial.length);
+  expect(await api.project.listKeyItems.query({projectId:1})).toHaveLength(initial.length);
   expect((await api.project.getKeyItem.query({projectId:1,key:row.key}))?.version).toBe(2);
 });
