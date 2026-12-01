@@ -750,7 +750,7 @@ test("legacy browser criteria never mask the server or upload themselves", async
   await page.evaluate(userId => {
     const key = "fde:project-ui:v1:" + userId + ":1";
     const local = JSON.parse(localStorage.getItem(key) || "{}");
-    local.overview = {...local.overview, acceptance:"旧浏览器草稿",keyItems:local.overview?.keyItems || []};
+    local.overview = {architecture:{system:[],business:[]}, stack:[], keyItems:[], ...local.overview, acceptance:"旧浏览器草稿"};
     localStorage.setItem(key,JSON.stringify(local));
   }, session.user.id);
   await page.reload();
