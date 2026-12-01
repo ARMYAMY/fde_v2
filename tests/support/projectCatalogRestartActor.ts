@@ -63,6 +63,12 @@ try {
       expectedVersion: 2,
       reason: "合成测试",
     });
+    for (const field of ["background", "objective", "scope", "acceptance"] as const) {
+      const current = await newOwner.project.get.query({projectId:1});
+      await newOwner.project.update.mutate({
+        projectId:1, expectedVersion:current.project.version, [field]:"重启验收-"+field,
+      });
+    }
   } else if (process.argv[2] !== "read") {
     throw Error("Unknown synthetic restart action");
   }
@@ -70,6 +76,7 @@ try {
   const previous = await oldOwner.project.get.query({ projectId: 1 });
   console.log(
     JSON.stringify({
+      overview: Object.fromEntries(["background", "objective", "scope", "acceptance"].map(field => [field, detail.project[field as "acceptance"]])),
       ownerUserId: detail.project.ownerUserId,
       stageId: detail.project.stageId,
       status: detail.project.status,

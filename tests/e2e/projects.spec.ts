@@ -275,7 +275,7 @@ test("completion criteria are shared across independent sessions and isolated by
   await project(page);
   const value = "共享完成标准：验收独立会话读取";
   const edit = page.getByRole("button", { name: "编辑完成标准" });
-  const context = await browser.newContext();
+  const context = await browser.newContext({baseURL:new URL(page.url()).origin});
   try {
     const other = await context.newPage();
     await login(other, "fixture-member");
