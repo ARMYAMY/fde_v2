@@ -37,6 +37,8 @@ db.insert(schema.users).values({ username: "fixture-first-login", role: "user", 
 db.insert(schema.stages).values([
   {name:"虚构商机阶段",stageType:"opportunity",isDefault:1},
   {name:"虚构项目阶段",stageType:"project",isDefault:1},
+  ...["产品定位","需求分析","原型设计","程序开发","软件测试","部署上线","持续迭代"]
+    .map((name, order) => ({name, order: order + 1, stageType:"project"})),
 ]).run();
 db.insert(schema.customerGroups).values({id:1,name:"远程测试客户",normalizedName:"browser-fixture"}).run();
 const quote="会议确认：资料中没有的信息保持为空，不推测、不编造。";

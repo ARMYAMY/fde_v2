@@ -1,16 +1,15 @@
-import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createRouter, publicQuery, accountQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { users } from "@db/schema";
 import { newPasswordSchema } from "../services/newPassword";
 import { eq } from "drizzle-orm";
-import { loginWithPassword, LoginRejectedError } from "../application/identity/login";
+import { passwordLoginProcedure } from "../interfaces/identity/passwordLogin";
 import { changeOwnPassword } from "../services/accountLifecycle";
 import { hashPassword } from "../services/passwords";
 
 import { checkRegisterAttempts, recordRegisterAttempt } from "../services/passwordAttempts";
-import { serializeAuthCookie, serializeLogoutCookie } from "../services/authCookie";
+import { serializeLogoutCookie } from "../services/authCookie";
 
 export const authRouter = createRouter({
   // ── 注册：默认 pending，待管理员审批 ──
@@ -48,21 +47,7 @@ export const authRouter = createRouter({
     }),
 
   // ── 登录：校验状态、签发 JWT、记日志、密码无感升级 ──
-  login: publicQuery
-    .input(z.object({ username: z.string(), password: z.string() }))
-    .mutation(async ({ input, ctx }) => {
-      try {
-        const result = await loginWithPassword(input, ctx.clientAddress || "");
-        // Set the browser session only after the complete login use case succeeds.
-        ctx.resHeaders.append("Set-Cookie", serializeAuthCookie(result.token, ctx.req));
-        return result;
-      } catch (error) {
-        if (error instanceof LoginRejectedError) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: error.message });
-        }
-        throw error;
-      }
-    }),
+  login: passwordLoginProcedure,
 
   // ── 退出：清除 HttpOnly Cookie（token 本身仍由 tokenVersion 约束）──
   logout: publicQuery.mutation(({ ctx }) => {

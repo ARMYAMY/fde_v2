@@ -162,10 +162,12 @@ export const projects = sqliteTable(
     businessType: text("business_type").notNull().default("opportunity"),
     stageId: integer("stage_id"),
     status: text("status").notNull().default("active"),
+    isBlocked: integer("is_blocked").notNull().default(0),
     accessLevel: text("access_level").notNull().default("internal"),
     background: text("background"),
     objective: text("objective"),
     scope: text("scope"),
+    acceptance: text("acceptance"),
     currentSituation: text("current_situation"),
     ownerUserId: integer("owner_user_id")
       .notNull()

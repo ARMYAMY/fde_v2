@@ -81,3 +81,14 @@ candidateDedupeKey 和 resolveEvidenceLocator 暂留旧服务的单一实现，�
 正式 CI 使用独立合成库，记录来源、目标和被测 SHA；[覆盖率配置](../../../tests/coverage-baseline.json)将原项目权限门槛等值迁至 domain/project/access.ts，并为 api/application/project/updateProject.ts 设定行与分支均 100 的门槛。不能把重导出空壳的覆盖当作实现覆盖；这些数字是配置要求，不是本文提供的实测成绩。domain 全目录及同目录测试纳入服务端／测试类型检查；前端批准基线和依赖锁文件保持不变。实际 CI、评审与合入结果查 Issue #118 关联 PR。真实 OAuth、全部项目写入及 C AI 重构不因此视为完成。
 
 禁止跳过服务端权限、仅隐藏按钮代替授权、删审计／Outbox 来降低依赖，或把当前主库用于“只读”验证。连接本身含 WAL 与结构自愈；调用 API 读取不等于数据库绝对无写入。业务写入、真实附件和模型副作用另按任务范围验证。
+
+
+## #133 项目总览保存补齐
+
+以 `bbf78118a6c5993681cf2bac4b3708a459760508` 为开发基线，完成标准增加 `projects.acceptance` 可空文本字段。既有读取仓储查询整行，详情和概览均返回该字段。更新继续走 `contracts/project.ts` → `api/application/project/updateProject.ts` → `api/repositories/projectWriteRepository.ts`，权限、版本条件、事务、审计和 Outbox 沿用原实现。
+
+四项编辑以 Unicode 码点计数（含空格和换行），新提交最多 500 字，然后按既有方式去除首尾空白。旧长文完整保留，更新其他字段不校验未提交的旧文本。创建接口保留原边界。真实项目页面与导出以服务端完成标准为准，本机旧草稿折叠保留供人工复制核对，不自动上传。独立开发浏览器样例保留本机存储。
+
+发布前用一致备份验证并运行 `migrate-project-acceptance`。该工具随 package.json 的构建清单交付，检查真实列并幂等追加，不按记账状态跳过结构校验。回退代码前保留新字段及新增数据，旧版不会展示新字段，不删除列或自动用旧备份覆盖新写入。
+
+回归覆盖 `tests/integration/authHttp.test.ts`、`tests/integration/migrations.test.ts` 和 `tests/e2e/projects.spec.ts`。正式检查按 tests/README.md 在隔离 CI 执行。此处是实现说明，不代表测试已通过或已部署。

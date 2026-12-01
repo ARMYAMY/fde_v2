@@ -29,6 +29,7 @@ export async function updateProject(
     ...(input.background !== undefined ? { background: input.background } : {}),
     ...(input.objective !== undefined ? { objective: input.objective } : {}),
     ...(input.scope !== undefined ? { scope: input.scope } : {}),
+    ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
     ...(input.currentSituation !== undefined
       ? { currentSituation: input.currentSituation }
       : {}),

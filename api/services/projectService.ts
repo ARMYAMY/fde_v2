@@ -258,6 +258,7 @@ export async function changeProjectStatus(
     input.reason,
     {
       status: input.status,
+      isBlocked: 0,
       completedAt: input.status === "completed" ? new Date() : null,
     }
   );

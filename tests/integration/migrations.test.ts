@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -75,6 +75,33 @@ function snapshot(filename: string, tables?: string[]) {
   } finally { db.close(); }
 }
 
+it("adds the blocked flag and seven stages without changing existing projects, and is repeatable", async () => {
+  const filename = path.join(root, "catalog-legacy.sqlite");
+  await legacyFixture(filename);
+  command(scripts[0], filename);
+  const db = new Database(filename);
+  try {
+    db.prepare(`INSERT INTO projects (id,code,customer_group_id,name,business_type,owner_user_id,status)
+      VALUES (1,'CAT-1',1,'Original project','project',1,'on_hold')`).run();
+    db.prepare(`INSERT INTO stages (name,"order",color,is_default,stage_type)
+      VALUES ('需求分析',1,'#111111',0,'project')`).run();
+    const before = db.prepare("SELECT * FROM projects WHERE id=1").get() as Record<string, unknown>;
+    command("migrate-project-catalog", filename);
+    const after = db.prepare("SELECT * FROM projects WHERE id=1").get() as Record<string, unknown>;
+    expect(after).toEqual({ ...before, is_blocked: 0 });
+    const stages = db.prepare("SELECT name FROM stages WHERE stage_type='project'").all() as {name:string}[];
+    expect(stages.filter(row => row.name === "需求分析")).toHaveLength(1);
+    expect(stages.map(row => row.name)).toEqual(expect.arrayContaining([
+      "产品定位", "需求分析", "原型设计", "程序开发", "软件测试", "部署上线", "持续迭代",
+    ]));
+    db.prepare("UPDATE projects SET is_blocked=1 WHERE id=1").run();
+    command("migrate-project-catalog", filename);
+    expect(db.prepare("SELECT is_blocked FROM projects WHERE id=1").pluck().get()).toBe(1);
+    expect(db.prepare("SELECT COUNT(*) FROM stages WHERE stage_type='project'").pluck().get()).toBe(stages.length);
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally { db.close(); }
+});
+
 it("runs all shipped project/config migrations twice without changing legacy records or duplicating events",async()=>{
   const filename=path.join(root,"legacy.sqlite"); await legacyFixture(filename);
   const original=snapshot(filename,legacyTables);
@@ -112,3 +139,23 @@ it("backs up a live WAL database with the shipped tool, restores it, and refuses
     expect(command("backup-sqlite",filename,{SOURCE_DATABASE_PATH:filename,BACKUP_DATABASE_PATH:filename},false).status).not.toBe(0);
   } finally {live.close();}
 },60_000);
+
+
+it("adds acceptance idempotently and preserves old long text and later writes", async () => {
+  const filename = path.join(root, "acceptance.sqlite");
+  const db = new Database(filename);
+  try {
+    db.exec("CREATE TABLE projects(id INTEGER PRIMARY KEY, background TEXT)");
+    const legacy = "旧".repeat(900);
+    db.prepare("INSERT INTO projects VALUES(1, ?)").run(legacy);
+    command("migrate-project-acceptance", filename);
+    expect(db.prepare("SELECT * FROM projects").get()).toEqual({id:1,background:legacy,acceptance:null});
+    db.prepare("UPDATE projects SET acceptance=?").run("已保存完成标准");
+    command("migrate-project-acceptance", filename);
+    expect(db.prepare("SELECT * FROM projects").get()).toEqual({id:1,background:legacy,acceptance:"已保存完成标准"});
+    expect(db.prepare("SELECT count(*) FROM schema_migrations").pluck().get()).toBe(1);
+  } finally { db.close(); }
+  const reopened = new Database(filename, {readonly:true});
+  try { expect(reopened.prepare("SELECT acceptance FROM projects").pluck().get()).toBe("已保存完成标准"); }
+  finally { reopened.close(); }
+});
