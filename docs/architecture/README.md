@@ -33,7 +33,7 @@ contracts 保留输入输出契约；测试和文档贯穿六层。简单模块�
 2. B：项目基础信息 update 用例，保持事务、权限、版本冲突、审计和 Outbox；不扩大为全部项目写入迁移。
 3. C：A、B 通过后，再验证一条 AI 生成、人工确认与正式记录链路；模型替身的工程验证不冒充真实模型验收。
 
-A 的密码登录编排入口是 [api/application/identity/login.ts](../../api/application/identity/login.ts)，账号状态纯规则是 [domain/identity/login.ts](../../domain/identity/login.ts)，数据访问是 [loginRepository](../../api/repositories/identity/loginRepository.ts)。路由保留协议、错误和 Cookie 边界，沿用现有安全服务；注册、OAuth、退出、当前用户查询和改密没有随此样板迁移。对照[身份模块卡](modules/identity.md)查看故障与部分成功边界，不将合成密码登录验收当作真实 GitHub OAuth 验收。
+A 的密码登录编排入口是 [api/application/identity/login.ts](../../api/application/identity/login.ts)，账号状态纯规则是 [domain/identity/login.ts](../../domain/identity/login.ts)。[Issue #135](https://github.com/ARMYAMY/fde_v2/issues/135) 在本提交中将原页面实质迁入 [LoginPage](../../src/features/auth/LoginPage.tsx)、密码procedure迁入 [interfaces/identity](../../api/interfaces/identity/passwordLogin.ts)、SQL迁入 [db身份仓储](../../db/repositories/identity/loginRepository.ts)，令牌和密码算法迁入api/core/security。原路径兼容，协议/错误/Cookie和原编排顺序保持；Cookie、限额、OAuth和生命周期不随本批重构。各阶段实际CI与评审查关联PR，不能将源码迁移或合成密码登录验收当作真实OAuth、集成合入或部署完成。边界详见[身份模块卡](modules/identity.md)。
 
 B 的更新编排是 [updateProject](../../api/application/project/updateProject.ts)，共享访问检查是 [writeAccess](../../api/application/project/writeAccess.ts)，权限规则复用 [domain/project/access.ts](../../domain/project/access.ts)，同步事务及数据写入是 [projectWriteRepository](../../api/repositories/projectWriteRepository.ts)。旧 projectService 仅将 update 兼容重导出，其他函数主体保留；router 只调整 update 的委托。空变更旧版本与原响应快照属于保留的兼容边界，具体行为和测试见[项目模块卡](modules/project.md)，不作为新设计范式。创建、成员、阶段和 AI 仍按原路径开发；最终验证查 Issue #118 关联 PR 的实际 CI。
 
