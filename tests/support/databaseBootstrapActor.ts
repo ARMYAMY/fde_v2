@@ -24,7 +24,7 @@ function api(token?: string) {
   return createTRPCProxyClient<import("../../api/router").AppRouter>({ links: [httpBatchLink({
     url: "http://fixture.invalid/api/trpc", transformer: superjson,
     headers: token ? { Authorization: `Bearer ${token}` } : {},
-    fetch: (input, init) => app.fetch(new Request(String(input), init)),
+    fetch: async (input, init) => app.fetch(new Request(String(input), init)),
   })] });
 }
 const username = "bootstrap-admin";
