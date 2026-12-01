@@ -3,14 +3,14 @@ import {
   findLoginAccount,
   recordLoginAttempt,
   upgradeLoginPasswordHash,
-} from "../../repositories/identity/loginRepository";
-import { issueAccessToken } from "../../services/authToken";
+} from "@db/repositories/identity/loginRepository";
+import { issueAccessToken } from "../../core/security/authToken";
 import {
   checkPasswordAttempts,
   clearAccountFailures,
   recordPasswordFailure,
 } from "../../services/passwordAttempts";
-import { hashPassword, verifyPassword } from "../../services/passwords";
+import { hashPassword, verifyPassword } from "../../core/security/passwords";
 
 /** A business rejection; the HTTP adapter keeps the existing error protocol. */
 export class LoginRejectedError extends Error {}

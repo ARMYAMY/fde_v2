@@ -6,7 +6,7 @@
 
 | 模块 | 优先阅读的现有路径 | 已有验证入口（本轮未运行） |
 | --- | --- | --- |
-| M01 登录、会话、注册审批与账号管理 | [src/pages/Login.tsx](../../src/pages/Login.tsx)、[api/context.ts](../../api/context.ts) | [tests/integration/authHttp.test.ts](../../tests/integration/authHttp.test.ts)、[api/services/authToken.test.ts](../../api/services/authToken.test.ts) |
+| M01 登录、会话、注册审批与账号管理 | [features/auth/LoginPage](../../src/features/auth/LoginPage.tsx)、[原页面兼容入口](../../src/pages/Login.tsx)、[密码登录接口](../../api/interfaces/identity/passwordLogin.ts)、[api/context.ts](../../api/context.ts)；应用/规则/db/core及保留边界见[身份卡](modules/identity.md) | [tests/integration/authHttp.test.ts](../../tests/integration/authHttp.test.ts)、[api/services/authToken.test.ts](../../api/services/authToken.test.ts) |
 | M02 基础 UI、提示、确认框与导航外壳 | [src/components/ui](../../src/components/ui) | [tests/adminRoute.test.tsx](../../tests/adminRoute.test.tsx)、[tests/staffNavigation.test.tsx](../../tests/staffNavigation.test.tsx) |
 | M03 项目列表、详情与可见范围 | [项目列表](../../src/pages/ProjectList.tsx)、[项目详情与六个页签](../../src/pages/ProjectOverview.tsx)、[融合版页面组件](../../src/components/project/fusion)、[项目接口](../../api/routers/project.ts) | [api/services/projectPolicy.test.ts](../../api/services/projectPolicy.test.ts)、[tests/e2e/projects.spec.ts](../../tests/e2e/projects.spec.ts) |
 | M04 项目创建、成员、阶段、状态与审计 | [api/services/projectService.ts](../../api/services/projectService.ts)、[contracts/project.ts](../../contracts/project.ts) | [api/services/projectPolicy.test.ts](../../api/services/projectPolicy.test.ts)、[tests/e2e/project-create.spec.ts](../../tests/e2e/project-create.spec.ts) |
