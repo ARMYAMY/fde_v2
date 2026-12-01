@@ -87,6 +87,7 @@ export function EditableText({
           }
         >
           {Array.from(draft).length}/{limit}
+          {busy && " · 正在保存…"}
           {Array.from(draft).length > limit && " · 超出字数，尚未保存"}
         </div>
       </div>

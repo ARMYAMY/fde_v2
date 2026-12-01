@@ -6,14 +6,13 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/common/AppConfirm";
 import { useNotify } from "@/components/common/AppNotifications";
 import { trpc } from "@/providers/trpc";
+import type { RouterOutputs } from "@/providers/trpc";
 import { EditableText } from "./EditableText";
 import type { OverviewExtras } from "./OverviewData";
 import { useProjectLocal } from "./localState";
 import { isBrowserProject } from "./demo/enabled";
 
-type Item = NonNullable<
-  ReturnType<typeof trpc.project.listKeyItems.useQuery>["data"]
->[number];
+type Item = RouterOutputs["project"]["listKeyItems"][number];
 const emptyPending: { key: string | null } = { key: null };
 const uncertain = (error: unknown) =>
   !(error instanceof TRPCClientError && error.data?.code);
@@ -40,6 +39,9 @@ function SharedCard({
     version: number;
     operationId: string;
   } | null>(null);
+  const pendingDelete = useRef<{ version: number; operationId: string } | null>(
+    null
+  );
   const deleting = useRef(false);
   const [busy, setBusy] = useState(false);
   return (
@@ -120,11 +122,19 @@ function SharedCard({
               )
                 return;
               setBusy(true);
+              if (
+                !pendingDelete.current ||
+                pendingDelete.current.version !== item.version
+              )
+                pendingDelete.current = {
+                  version: item.version,
+                  operationId: crypto.randomUUID(),
+                };
               const input = {
                 projectId: item.projectId,
                 key: item.key,
                 expectedVersion: item.version,
-                operationId: crypto.randomUUID(),
+                operationId: pendingDelete.current.operationId,
               };
               let result: Item;
               try {
@@ -172,7 +182,12 @@ export function OverviewKeyItems({
   const utils = trpc.useUtils();
   const query = trpc.project.listKeyItems.useQuery(
     { projectId },
-    { enabled: !mock, retry: false, refetchOnWindowFocus: false }
+    {
+      enabled: !mock,
+      retry: false,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    }
   );
   const create = trpc.project.createKeyItem.useMutation();
   const confirm = useConfirm();

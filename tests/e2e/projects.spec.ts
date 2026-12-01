@@ -854,6 +854,13 @@ test("key item create survives refresh after failure and reconciles lost edit/de
   await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();
   await expect(remove).toBeEnabled();await expect(edit).toBeVisible();
   await page.unroute("**/api/trpc/project.deleteKeyItem*");await page.route("**/api/trpc/project.deleteKeyItem*",dropAfterCommit);
+  // Lose both the delete response and its immediate reconciliation read.
+  await page.route("**/api/trpc/project.getKeyItem*",route=>route.abort());
+  await remove.click();await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();
+  await expect(remove).toBeEnabled();await expect(edit).toBeVisible();
+  await page.unroute("**/api/trpc/project.getKeyItem*");
+  // Retry the same operation: the server returns the original deletion receipt.
   await remove.click();await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();
   await expect(edit).toHaveCount(0);expect(await api.project.listKeyItems.query({projectId:1})).toHaveLength(initial.length);
+  expect((await api.project.getKeyItem.query({projectId:1,key:row.key}))?.version).toBe(2);
 });
