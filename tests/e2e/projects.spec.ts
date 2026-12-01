@@ -864,6 +864,7 @@ test("key item create survives refresh after failure and reconciles lost edit/de
   await page.route("**/api/trpc/project.getKeyItem*",route=>route.abort());
   await remove.click();await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();
   await expect(remove).toBeEnabled();await expect(edit).toBeVisible();
+  await expect(page.getByText("删除结果未确认",{exact:true})).toBeVisible();
   await page.unroute("**/api/trpc/project.getKeyItem*");
   // Retry the same operation: the server returns the original deletion receipt.
   await remove.click();await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();

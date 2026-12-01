@@ -151,8 +151,12 @@ function SharedCard({
               notify.success("已删除");
             } catch (error) {
               notify.error(
-                "删除失败",
-                error instanceof Error ? error.message : "请重试，原卡片已保留"
+                uncertain(error) ? "删除结果未确认" : "删除失败",
+                uncertain(error)
+                  ? "请恢复连接后重试，将核对同一条事项，原卡片暂时保留。"
+                  : error instanceof Error
+                    ? error.message
+                    : "请重试，原卡片已保留"
               );
             } finally {
               deleting.current = false;
