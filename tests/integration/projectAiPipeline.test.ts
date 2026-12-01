@@ -194,6 +194,28 @@ function organizeState() {
 }
 
 describe("project organize main entry: queue recovery and HTTP pipeline", () => {
+  it("allows the new owner to confirm an existing organizer batch after transfer", async () => {
+    const f = await organizeFixture();
+    model(f);
+    const run = await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput);
+    expect(await processJobBatch(handlers, 1)).toEqual({ processed: 1, failed: 0 });
+    const candidate = candidates()[0];
+    const project = await f.ownerApi.project.get.query({ projectId: f.project.id });
+    await f.ownerApi.project.transferOwner.mutate({
+      projectId: f.project.id, ownerUserId: f.member.id, expectedVersion: project.project.version,
+    });
+    const input = {
+      projectId: f.project.id,
+      aiRunId: run.id,
+      expectedMemoryRevision: f.project.memoryRevision,
+      items: [{ candidateId: candidate.id, expectedVersion: candidate.version, targetMode: "confirm" as const }],
+    };
+    await expect(f.ownerApi.projectMemory.commitAiReviewBatch.mutate(input))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await f.memberApi.projectMemory.commitAiReviewBatch.mutate(input);
+    expect(candidates()[0]).toMatchObject({ status: "accepted", reviewedBy: f.member.id });
+  });
+
   it("runs the organizer through the real worker to a nonempty candidate and human-confirmed requirement", async () => {
     const f = await organizeFixture(), provider = model(f);
     const run = await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput);
@@ -558,5 +580,24 @@ describe("project AI HTTP → real queue/worker → generated candidate → huma
     }
     await f.ownerApi.projectMemory.acceptAiCandidate.mutate(reviewInput(candidate));
     assertAccepted(f, candidate.id);
+  });
+
+  it("moves AI confirmation authority to the new project owner", async () => {
+    const f = await fixture();
+    const { candidate } = await generated(f);
+    const current = await f.ownerApi.project.get.query({ projectId: f.project.id });
+    await f.ownerApi.project.transferOwner.mutate({
+      projectId: f.project.id,
+      ownerUserId: f.member.id,
+      expectedVersion: current.project.version,
+    });
+    await expect(f.ownerApi.projectMemory.acceptAiCandidate.mutate(reviewInput(candidate)))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await f.memberApi.projectMemory.acceptAiCandidate.mutate(reviewInput(candidate));
+    expect(candidates()[0]).toMatchObject({
+      id: candidate.id,
+      status: "accepted",
+      reviewedBy: f.member.id,
+    });
   });
 });

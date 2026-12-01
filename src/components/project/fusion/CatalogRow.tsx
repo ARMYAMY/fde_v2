@@ -55,6 +55,8 @@ export function CatalogRow({
   });
   const stageMutation = trpc.project.changeStage.useMutation();
   const statusMutation = trpc.project.changeStatus.useMutation();
+  const blockedMutation = trpc.project.changeBlocked.useMutation();
+  const ownerMutation = trpc.project.transferOwner.useMutation();
   const addMember = trpc.project.addMember.useMutation();
   const removeMember = trpc.project.removeMember.useMutation();
   const team = members.filter(member => member.userId !== shown.ownerId);
@@ -73,7 +75,11 @@ export function CatalogRow({
       utils.project.list.invalidate(),
       cache.invalidateQueries({ queryKey: ["fusion-project-catalog", userId] }),
     ]);
-  async function commit(action: () => Promise<void>, local = false) {
+  async function commit(
+    action: () => Promise<void>,
+    local = false,
+    isApplied?: (current: ProjectDetail) => boolean
+  ) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -82,51 +88,98 @@ export function CatalogRow({
       await refresh();
       notify.success(local ? "已保存在当前浏览器" : "已保存");
     } catch (error) {
-      notify.error(
-        "保存失败",
-        error instanceof Error ? error.message : "请重试"
-      );
+      let actual: ProjectDetail | undefined;
+      if (isApplied) {
+        try {
+          actual = await utils.client.project.get.query({ projectId: id });
+        } catch {
+          // A lost response can follow either a commit or a failed write.
+        }
+      }
       await refresh();
+      if (actual && isApplied?.(actual)) notify.success("已保存");
+      else if (isApplied && !actual)
+        notify.error("无法确认保存结果", "请刷新后查看当前数据");
+      else
+        notify.error(
+          "保存失败",
+          error instanceof Error ? error.message : "请重试"
+        );
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
   function selectStage(name: string) {
-    const server =
-      !isBrowserProject(id) && stages.data?.find(stage => stage.name === name);
-    if (!stages.data && !isBrowserProject(id)) return;
-    void commit(async () => {
-      if (server) {
-        await stageMutation.mutateAsync({
-          projectId: id,
-          expectedVersion: project.version,
-          stageId: server.id,
-          reason: "从项目列表调整阶段",
-        });
-        saveExtra(old => ({ ...old, stage: undefined }));
-      } else {
-        saveExtra(old => ({
-          ...old,
-          stage: { baseStageId: project.stageId, name },
-        }));
-      }
-    }, !server);
+    const selectedStage = stages.data?.find(stage => stage.name === name);
+    void commit(
+      async () => {
+        if (!isBrowserProject(id)) {
+          if (!selectedStage) throw Error("该阶段尚未配置，请刷新后重试");
+          await stageMutation.mutateAsync({
+            projectId: id,
+            expectedVersion: project.version,
+            stageId: selectedStage.id,
+            reason: "从项目列表调整阶段",
+          });
+        } else {
+          saveExtra(old => ({
+            ...old,
+            stage: { baseStageId: project.stageId, name },
+          }));
+        }
+      },
+      isBrowserProject(id),
+      isBrowserProject(id)
+        ? undefined
+        : current => current.project.stageId === selectedStage?.id
+    );
   }
   function selectStatus(name: string) {
-    // “受阻” is independent of the server's paused state; preserve that distinction.
     const next =
       name === "已结项" ? "completed" : name === "暂停" ? "on_hold" : "active";
-    void commit(async () => {
-      if (next !== project.status)
-        await statusMutation.mutateAsync({
-          projectId: id,
-          expectedVersion: project.version,
-          status: next,
-          reason: "从项目列表调整状态",
-        });
-      saveExtra(old => ({ ...old, blocked: name === "受阻" }));
-    }, name === "受阻");
+    void commit(
+      async () => {
+        if (!isBrowserProject(id) && name === "受阻") {
+          await blockedMutation.mutateAsync({
+            projectId: id,
+            expectedVersion: project.version,
+            blocked: true,
+            reason: "从项目列表标记受阻",
+          });
+          return;
+        }
+        if (
+          !isBrowserProject(id) &&
+          next === "active" &&
+          project.status === "active" &&
+          project.isBlocked
+        ) {
+          await blockedMutation.mutateAsync({
+            projectId: id,
+            expectedVersion: project.version,
+            blocked: false,
+            reason: "从项目列表解除受阻",
+          });
+          return;
+        }
+        if (next !== project.status)
+          await statusMutation.mutateAsync({
+            projectId: id,
+            expectedVersion: project.version,
+            status: next,
+            reason: "从项目列表调整状态",
+          });
+        if (isBrowserProject(id))
+          saveExtra(old => ({ ...old, blocked: name === "受阻" }));
+      },
+      isBrowserProject(id),
+      isBrowserProject(id)
+        ? undefined
+        : current =>
+            current.project.status === next &&
+            current.project.isBlocked === (name === "受阻" ? 1 : 0)
+    );
   }
   const accounts = isBrowserProject(id) ? demoPeople : (people.data ?? []);
   const personLabel = (p: { displayName: string | null; username: string }) =>
@@ -160,42 +213,49 @@ export function CatalogRow({
       }))
     )
       return;
-    void commit(async () => {
-      if (isBrowserProject(id)) {
-        const { readBrowserData } = await import("./demo/data");
-        const state = readBrowserData(userId);
-        const sample = state.detail;
-        if (sample.project.version !== project.version)
-          throw Error("项目已更新，请重新选择负责人");
-        const chosen = demoPeople.find(m => m.id === personId);
-        if (!chosen) throw Error("找不到该成员");
-        const existing = sample.members.find(m => m.userId === personId);
-        sample.members.forEach(m => {
-          if (m.role === "owner") m.role = "fde";
-        });
-        if (existing) existing.role = "owner";
-        else
-          sample.members.push({
-            ...sample.members[0],
-            id: Math.max(0, ...sample.members.map(m => m.id)) + 1,
-            userId: personId,
-            username: chosen.username,
-            displayName: name,
-            role: "owner",
-            joinedAt: new Date(),
+    void commit(
+      async () => {
+        if (isBrowserProject(id)) {
+          const { readBrowserData } = await import("./demo/data");
+          const state = readBrowserData(userId);
+          const sample = state.detail;
+          if (sample.project.version !== project.version)
+            throw Error("项目已更新，请重新选择负责人");
+          const chosen = demoPeople.find(m => m.id === personId);
+          if (!chosen) throw Error("找不到该成员");
+          const existing = sample.members.find(m => m.userId === personId);
+          sample.members.forEach(m => {
+            if (m.role === "owner") m.role = "fde";
           });
-        sample.project.ownerUserId = personId;
-        sample.ownerName = name;
-        sample.project.version++;
-        sample.project.updatedAt = new Date();
-        mutateProjectLocalBatch(userId, id, { browserData: state });
-      } else {
-        saveExtra(old => ({
-          ...old,
-          owner: { id: personId, name, baseOwnerId: project.ownerUserId },
-        }));
-      }
-    }, true);
+          if (existing) existing.role = "owner";
+          else
+            sample.members.push({
+              ...sample.members[0],
+              id: Math.max(0, ...sample.members.map(m => m.id)) + 1,
+              userId: personId,
+              username: chosen.username,
+              displayName: name,
+              role: "owner",
+              joinedAt: new Date(),
+            });
+          sample.project.ownerUserId = personId;
+          sample.ownerName = name;
+          sample.project.version++;
+          sample.project.updatedAt = new Date();
+          mutateProjectLocalBatch(userId, id, { browserData: state });
+        } else {
+          await ownerMutation.mutateAsync({
+            projectId: id,
+            ownerUserId: personId,
+            expectedVersion: project.version,
+          });
+        }
+      },
+      isBrowserProject(id),
+      isBrowserProject(id)
+        ? undefined
+        : current => current.project.ownerUserId === personId
+    );
   }
   function saveMembers() {
     void commit(async () => {
@@ -253,6 +313,10 @@ export function CatalogRow({
         prev.includes(uid) ? prev.filter(n => n !== uid) : [...prev, uid]
       ),
   };
+  const stageNames =
+    project.businessType === "opportunity" && !isBrowserProject(id)
+      ? (stages.data ?? []).map(stage => stage.name)
+      : fusionStages;
   return (
     <div
       role="row"
@@ -286,14 +350,14 @@ export function CatalogRow({
           <select
             className="p18-project-stage-select"
             aria-label={"当前阶段 " + rowName}
-            disabled={busy}
+            disabled={busy || (!isBrowserProject(id) && !stages.data)}
             value={shown.stage}
             onChange={e => selectStage(e.target.value)}
           >
-            {!fusionStages.includes(shown.stage) && (
+            {!stageNames.includes(shown.stage) && (
               <option value={shown.stage}>{shown.stage} · 请选择</option>
             )}
-            {fusionStages.map(s => (
+            {stageNames.map(s => (
               <option key={s}>{s}</option>
             ))}
           </select>
@@ -304,7 +368,7 @@ export function CatalogRow({
           className={"p2-status " + statusClass + " p18-project-status-control"}
         >
           <i className="p2-status-point" />
-          {abilities.canEdit ? (
+          {abilities.canManage ? (
             <select
               className="p18-project-status-select"
               disabled={busy}
