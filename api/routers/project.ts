@@ -1,3 +1,5 @@
+import { KeyItemsProjectSchema, KeyItemIdentitySchema, KeyItemCreateSchema, KeyItemUpdateSchema, KeyItemDeleteSchema } from "@contracts/projectKeyItems";
+import { listProjectKeyItems, readProjectKeyItem, createProjectKeyItem, updateProjectKeyItem, deleteProjectKeyItem } from "../application/project/keyItems";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
@@ -52,6 +54,27 @@ function projectOrNotFound<T>(result: T | null): T {
 }
 
 export const projectRouter = createRouter({
+  listKeyItems: protectedQuery.input(KeyItemsProjectSchema).query(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return listProjectKeyItems(actor(ctx.user),input.projectId);
+  }),
+  getKeyItem: protectedQuery.input(KeyItemIdentitySchema).query(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return readProjectKeyItem(actor(ctx.user),input);
+  }),
+  createKeyItem: protectedQuery.input(KeyItemCreateSchema).mutation(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return createProjectKeyItem(actor(ctx.user),input);
+  }),
+  updateKeyItem: protectedQuery.input(KeyItemUpdateSchema).mutation(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return updateProjectKeyItem(actor(ctx.user),input);
+  }),
+  deleteKeyItem: protectedQuery.input(KeyItemDeleteSchema).mutation(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return deleteProjectKeyItem(actor(ctx.user),input);
+  }),
+
   featureFlags: protectedQuery.query(({ ctx }) => ({
     projectSpace: env.featureProjectSpace,
     legacyAssignment: env.featureLegacyAssignment,
