@@ -1,7 +1,11 @@
 import { TRPCClientError } from "@trpc/client";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { browserProjectId, browserSampleEnabled } from "./demo/enabled";
+import {
+  browserProjectId,
+  browserSampleEnabled,
+  isBrowserProject,
+} from "./demo/enabled";
 import { fusionStages } from "./stages";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 
@@ -20,17 +24,21 @@ export type Presentation = {
 };
 export function presentationValues(detail: ProjectDetail, extra: Presentation) {
   const project = detail.project;
+  const sample = isBrowserProject(project.id);
   const owner =
-    extra.owner?.baseOwnerId === project.ownerUserId ? extra.owner : null;
+    sample && extra.owner?.baseOwnerId === project.ownerUserId
+      ? extra.owner
+      : null;
   return {
     ownerId: owner?.id ?? project.ownerUserId,
     ownerName: owner?.name ?? detail.ownerName,
     stage:
-      extra.stage && extra.stage.baseStageId === project.stageId
+      sample && extra.stage && extra.stage.baseStageId === project.stageId
         ? extra.stage.name
-        : detail.stageName || fusionStages[0],
+        : detail.stageName || (sample ? fusionStages[0] : "未设置"),
     status:
-      extra.blocked && project.status === "active"
+      (sample ? extra.blocked : project.isBlocked === 1) &&
+      project.status === "active"
         ? "受阻"
         : (statusNames[project.status] ?? project.status),
   };

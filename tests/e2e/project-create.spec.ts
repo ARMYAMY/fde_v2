@@ -87,3 +87,93 @@ test("rejected project inputs leave the database unchanged", async ({
   ).rejects.toThrow();
   expect(rows(tooLong)).toHaveLength(0);
 });
+
+test("project owner, stages, blocked state and membership persist across two sessions", async ({
+  page, browser,
+}) => {
+  test.setTimeout(75_000);
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const name = "跨账号项目列表验收";
+  const created = await api.project.create.mutate({
+    customerGroupId: 1, ownerUserId: 2, name, businessType: "project",
+  });
+  await page.evaluate(({ id }) => {
+    localStorage.setItem(`fde:project-ui:v1:2:${id}`, JSON.stringify({
+      presentation: {
+        owner: { id: 3, name: "fixture-member", baseOwnerId: 2 },
+        stage: { name: "产品定位", baseStageId: null },
+        blocked: true,
+      },
+    }));
+  }, { id: created.id });
+  await page.goto("/#/projects");
+  const row = page.getByRole("row", { name: "查看项目 " + name });
+  await expect(row).toContainText("fixture-owner");
+  await expect(row).toContainText("进行中");
+  await row.getByRole("button", { name: "更换项目负责人 " + name }).click();
+  await page.getByRole("radio", { name: "设置项目负责人为 fixture-member" }).click();
+  await page.getByRole("dialog", { name: "确认更换项目负责人？" })
+    .getByRole("button", { name: "确认更换" }).click();
+  await expect(row).toContainText("fixture-member");
+
+  const second = await browser.newContext({ baseURL: "http://127.0.0.1:4197" });
+  try {
+    const memberPage = await second.newPage();
+    await loginProjectUser(memberPage, "fixture-member");
+    await memberPage.goto("/#/projects");
+    await memberPage.getByLabel("项目列表范围").selectOption("mine");
+    const memberRow = memberPage.getByRole("row", { name: "查看项目 " + name });
+    await expect(memberRow).toContainText("fixture-member");
+    await expect(memberRow).toContainText("fixture-owner");
+    const stage = memberRow.getByLabel("当前阶段 " + name);
+    for (const label of ["产品定位", "需求分析", "原型设计", "程序开发", "软件测试", "部署上线", "持续迭代"])
+      await expect(stage.getByRole("option", { name: label, exact: true })).toHaveCount(1);
+    await stage.selectOption({ label: "程序开发" });
+    await expect(stage).toHaveValue("程序开发");
+    const status = memberRow.getByLabel("项目状态 " + name);
+    await status.selectOption({ label: "受阻" });
+    await expect(status).toHaveValue("受阻");
+    await memberPage.reload();
+    await expect(memberPage.getByRole("row", { name: "查看项目 " + name })).toContainText("受阻");
+    await page.reload();
+    await expect(row).toContainText("程序开发");
+    await expect(row).toContainText("受阻");
+    await row.getByText(name, { exact: true }).click();
+    await expect(page.getByText("当前阶段：", { exact: false })).toContainText("程序开发");
+    await expect(page.getByText("受阻", { exact: true }).first()).toBeVisible();
+    await memberPage.getByRole("row", { name: "查看项目 " + name })
+      .getByLabel("项目状态 " + name).selectOption({ label: "进行中" });
+    await memberPage.reload();
+    const updatedRow = memberPage.getByRole("row", { name: "查看项目 " + name });
+    await expect(updatedRow).toContainText("进行中");
+    await memberPage.route("**/api/trpc/project.changeBlocked*", route => route.abort(), { times: 1 });
+    await updatedRow.getByLabel("项目状态 " + name).selectOption({ label: "受阻" });
+    await expect(memberPage.getByText("保存失败", { exact: true })).toBeVisible();
+    await expect(updatedRow).toContainText("进行中");
+
+    await updatedRow.getByRole("button", { name: "编辑项目成员 " + name }).click();
+    await memberPage.getByRole("checkbox", { name: "项目成员 fixture-viewer" }).check();
+    await memberPage.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(updatedRow).toContainText("fixture-viewer");
+    const third = await browser.newContext({ baseURL: "http://127.0.0.1:4197" });
+    try {
+      const viewerPage = await third.newPage();
+      await loginProjectUser(viewerPage, "fixture-viewer");
+      await viewerPage.goto("/#/projects");
+      await viewerPage.getByLabel("项目列表范围").selectOption("mine");
+      await expect(viewerPage.getByRole("row", { name: "查看项目 " + name })).toBeVisible();
+      await updatedRow.getByRole("button", { name: "编辑项目成员 " + name }).click();
+      await memberPage.getByRole("checkbox", { name: "项目成员 fixture-viewer" }).uncheck();
+      await memberPage.getByRole("button", { name: "确认", exact: true }).click();
+      await expect(updatedRow).not.toContainText("fixture-viewer");
+      await viewerPage.reload();
+      await viewerPage.getByLabel("项目列表范围").selectOption("mine");
+      await expect(viewerPage.getByRole("row", { name: "查看项目 " + name })).toHaveCount(0);
+    } finally {
+      await third.close();
+    }
+  } finally {
+    await second.close();
+  }
+});
