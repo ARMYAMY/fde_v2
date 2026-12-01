@@ -47,13 +47,18 @@ export function addCatalogMember(
     .run();
 }
 
-export function setCatalogMemberRole(
+export function updateCatalogMemberAccess(
   tx: Transaction,
   memberId: number,
+  role: string,
   now: Date
 ) {
   tx.update(projectMembers)
-    .set({ role: "fde", updatedAt: now })
+    .set({
+      role,
+      canViewConfidential: 1,
+      updatedAt: now,
+    })
     .where(eq(projectMembers.id, memberId))
     .run();
 }

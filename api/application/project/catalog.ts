@@ -7,7 +7,7 @@ import {
   addCatalogMember,
   getCatalogMember,
   getCatalogUser,
-  setCatalogMemberRole,
+  updateCatalogMemberAccess,
   updateCatalogProject,
 } from "../../../db/repositories/project/catalogRepository";
 import { getProjectRow } from "../../repositories/projectRepository";
@@ -113,11 +113,28 @@ export async function transferProjectOwner(
     const previous = getCatalogMember(tx, project.id, project.ownerUserId);
     if (!previous)
       addCatalogMember(tx, project.id, project.ownerUserId, actor.id);
-    else if (previous.role === "owner" || previous.role === "observer")
-      setCatalogMemberRole(tx, previous.id, now);
+    else if (
+      previous.role === "owner" ||
+      previous.role === "observer" ||
+      previous.canViewConfidential !== 1
+    )
+      updateCatalogMemberAccess(
+        tx,
+        previous.id,
+        previous.role === "owner" || previous.role === "observer"
+          ? "fde"
+          : previous.role,
+        now
+      );
     const next = getCatalogMember(tx, project.id, input.ownerUserId);
     if (!next) addCatalogMember(tx, project.id, input.ownerUserId, actor.id);
-    else if (next.role === "observer") setCatalogMemberRole(tx, next.id, now);
+    else if (next.role === "observer" || next.canViewConfidential !== 1)
+      updateCatalogMemberAccess(
+        tx,
+        next.id,
+        next.role === "observer" ? "fde" : next.role,
+        now
+      );
 
     const after = { ...project, ...changes, version: project.version + 1 };
     writeStateHistory(

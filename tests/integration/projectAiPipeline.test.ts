@@ -198,7 +198,7 @@ describe("project organize main entry: queue recovery and HTTP pipeline", () => 
     const f = await organizeFixture();
     model(f);
     const run = await f.ownerApi.projectMemory.requestProjectOrganize.mutate(f.organizeInput);
-    expect(await processJobBatch(handlers, 1)).toEqual({ processed: 1, failed: 0 });
+    expect(await processJobBatch(organizeHandlers, 1)).toEqual({ processed: 1, failed: 0 });
     const candidate = candidates()[0];
     const project = await f.ownerApi.project.get.query({ projectId: f.project.id });
     await f.ownerApi.project.transferOwner.mutate({

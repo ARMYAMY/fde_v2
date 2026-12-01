@@ -392,7 +392,12 @@ describe("project catalog persistence through real HTTP", () => {
     });
     const detail = await viewer.project.get.query({ projectId: f.project.id });
     expect(detail.abilities).toMatchObject({ canManage: true, canEdit: true });
-    expect(detail.members.find(m => m.userId === f.viewer.id)?.role).toBe("fde");
+    expect(detail.members.find(m => m.userId === f.viewer.id))
+      .toMatchObject({ role: "fde", canViewConfidential: 1 });
+    const former = await owner.project.get.query({ projectId: f.project.id });
+    expect(former.abilities).toMatchObject({ canManage: false, canEdit: true });
+    expect(former.members.find(m => m.userId === f.owner.id))
+      .toMatchObject({ role: "fde", canViewConfidential: 1 });
   });
 
   it("persists blocked separately from pause and validates project stages", async () => {
