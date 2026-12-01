@@ -24,7 +24,7 @@ type Marker = { format: "fde-new-db-v1"; token: string; manifestSha256: string }
 export class BootstrapRefused extends Error {
   constructor(readonly code: string) { super(code); }
 }
-const refuse = (code: string): never => { throw new BootstrapRefused(code); };
+function refuse(code: string): never { throw new BootstrapRefused(code); }
 const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 const hex = /^[a-f0-9]{64}$/;
 const id = /^[a-z0-9][a-z0-9_-]{2,79}$/;
