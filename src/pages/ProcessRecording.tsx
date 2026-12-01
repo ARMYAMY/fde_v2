@@ -32,6 +32,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
+import { findProjectDetailTab } from '@/components/project/projectDetailTabs';
 
  type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
  type Mode = 'audio' | 'text';
@@ -161,12 +162,14 @@ function restoreDraft(): RestoredDraft {
 function returnDestination(source: unknown) {
   if (typeof source === 'string') {
     const { pathname } = parsePath(source);
-    const detail = pathname?.match(/^\/(customers|projects)\/([^/\\]+)\/?$/);
-    if (detail && !/^(?:\.|%2e){1,2}$/i.test(detail[2])) {
-      return {
-        path: source,
-        label: detail[1] === 'customers' ? '返回客户详情' : '返回项目详情',
-      };
+    const customer = pathname?.match(/^\/customers\/([^/\\]+)\/?$/);
+    if (customer && !/^(?:\.|%2e){1,2}$/i.test(customer[1])) {
+      return { path: source, label: '返回客户详情' };
+    }
+    const project = pathname?.match(/^\/projects\/(\d+)(?:\/([^/]+))?\/?$/);
+    if (project && Number.isSafeInteger(Number(project[1])) && Number(project[1]) > 0
+        && (!project[2] || findProjectDetailTab(project[2]))) {
+      return { path: source, label: '返回项目详情' };
     }
   }
   return { path: '/customers', label: '返回客户总览' };

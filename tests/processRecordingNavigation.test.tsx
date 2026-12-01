@@ -60,7 +60,7 @@ async function open(entry: string | { pathname: string; state: { knowledgePackFr
           <Route element={<AppShell />}>
             <Route path="/customers" element={<CurrentRoute />} />
             <Route path="/customers/:customerId" element={<CurrentRoute />} />
-            <Route path="/projects/:projectId" element={<CurrentRoute />} />
+            <Route path="/projects/:projectId/*" element={<CurrentRoute />} />
             <Route path="/process-recording" element={<ProcessRecording />} />
           </Route>
         </Routes>
@@ -87,7 +87,10 @@ async function followReturnLink(label: string, destination: string) {
 describe("#66 知识包生成页返回来源", () => {
   it.each([
     [`/customers/${encodeURIComponent("测试客户甲")}`, "返回客户详情"],
-    ["/projects/42?tab=files#materials", "返回项目详情"],
+    ["/projects/42?tab=sources#materials", "返回项目详情"],
+    ["/projects/42/sources?view=stage#materials", "返回项目详情"],
+    ["/projects/42/plan", "返回项目详情"],
+    ["/projects/42/timeline/?view=week#milestones", "返回项目详情"],
   ])("从 %s 通过侧栏进入后可以返回", async (source, label) => {
     await open(source);
     await openKnowledgePackFromSidebar();
@@ -105,6 +108,10 @@ describe("#66 知识包生成页返回来源", () => {
     "//example.test/customers/42",
     "/settings",
     "/projects/42/other",
+    "/projects/42/sources/extra",
+    "/projects/42/%2e%2e",
+    "/projects/0/plan",
+    "/customers/acme/sources",
     "/projects/%2e%2e",
     42,
   ])("遇到不支持的来源 %s 时返回客户总览", async source => {
