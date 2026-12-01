@@ -17,6 +17,10 @@ import {
 import { assertProjectSpaceEnabled } from "../services/featureFlags";
 import { updateProject } from "../application/project/updateProject";
 import {
+  changeProjectBlocked,
+  transferProjectOwner,
+} from "../application/project/catalog";
+import {
   addProjectMember,
   archiveProject,
   changeProjectStage,
@@ -173,6 +177,33 @@ export const projectRouter = createRouter({
     .mutation(({ input, ctx }) => {
       assertProjectSpaceEnabled();
       return changeProjectStatus(actor(ctx.user), input);
+    }),
+
+  changeBlocked: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        blocked: z.boolean(),
+        expectedVersion: z.number().int().nonnegative(),
+        reason: z.string().trim().min(1).max(500),
+      })
+    )
+    .mutation(({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      return changeProjectBlocked(actor(ctx.user), input);
+    }),
+
+  transferOwner: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        ownerUserId: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+      })
+    )
+    .mutation(({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      return transferProjectOwner(actor(ctx.user), input);
     }),
 
   addMember: protectedQuery

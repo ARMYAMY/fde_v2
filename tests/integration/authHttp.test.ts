@@ -313,6 +313,124 @@ function projectFixture() {
   return {admin,owner,member,viewer,project,source,input};
 }
 
+describe("project catalog persistence through real HTTP", () => {
+  it("transfers to a non-member atomically and updates management and membership", async () => {
+    const f = projectFixture();
+    const owner = api(await login(f.owner.username));
+    const next = api(await login(f.viewer.username));
+    const member = api(await login(f.member.username));
+    const input = { projectId: f.project.id, ownerUserId: f.viewer.id, expectedVersion: 0 };
+    await expect(member.project.transferOwner.mutate(input))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await owner.project.transferOwner.mutate(input);
+    const detail = await next.project.get.query({ projectId: f.project.id });
+    expect(detail.project.ownerUserId).toBe(f.viewer.id);
+    expect(detail.abilities).toMatchObject({ canManage: true, canEdit: true });
+    expect(detail.members.find(m => m.userId === f.owner.id)?.role).toBe("fde");
+    expect(detail.members.find(m => m.userId === f.member.id)?.role).toBe("developer");
+    expect(detail.members.find(m => m.userId === f.viewer.id)?.role).toBe("fde");
+    expect((await owner.project.get.query({ projectId: f.project.id })).abilities.canManage).toBe(false);
+    expect((await next.project.list.query({ ownerUserId: f.viewer.id })).items.map(p => p.id))
+      .toContain(f.project.id);
+    await expect(owner.project.transferOwner.mutate({ ...input, ownerUserId: f.owner.id, expectedVersion: 1 }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+  });
+
+  it("keeps all writes rolled back on failure, rejects invalid users and stale versions", async () => {
+    const f = projectFixture();
+    const owner = api(await login(f.owner.username));
+    const disabled = addUser("disabled-next-owner", "user", "disabled");
+    const input = { projectId: f.project.id, ownerUserId: f.viewer.id, expectedVersion: 0 };
+    await expect(owner.project.transferOwner.mutate({ ...input, ownerUserId: disabled.id }))
+      .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    await expect(owner.project.transferOwner.mutate({ ...input, expectedVersion: 99 }))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    sqlite.exec(`CREATE TEMP TRIGGER fail_catalog_event BEFORE INSERT ON domain_outbox
+      WHEN NEW.event_type = 'project.owner_changed' BEGIN SELECT RAISE(ABORT, 'outbox failed'); END`);
+    await expect(owner.project.transferOwner.mutate(input)).rejects.toThrow();
+    expect(db.select().from(schema.projects).where(eq(schema.projects.id, f.project.id)).get())
+      .toMatchObject({ ownerUserId: f.owner.id, version: 0 });
+    expect(db.select().from(schema.projectMembers).all().map(m => [m.userId, m.role]))
+      .toEqual([[f.owner.id, "owner"], [f.member.id, "developer"]]);
+    expect(db.select().from(schema.projectStateHistory).all()).toHaveLength(0);
+    expect(db.select().from(schema.auditLogs).all().filter(a => a.action === "project.owner_changed")).toHaveLength(0);
+  });
+
+  it("recovers the committed owner after a lost response without repeating the change", async () => {
+    const f = projectFixture();
+    const adminToken = await login(f.admin.username);
+    const lost = api(adminToken, () => { throw Error("synthetic response lost"); });
+    const admin = api(adminToken);
+    const input = { projectId: f.project.id, ownerUserId: f.viewer.id, expectedVersion: 0 };
+    await expect(lost.project.transferOwner.mutate(input)).rejects.toThrow();
+    expect((await admin.project.get.query({ projectId: f.project.id })).project)
+      .toMatchObject({ ownerUserId: f.viewer.id, version: 1 });
+    await expect(admin.project.transferOwner.mutate(input))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(db.select().from(schema.projectStateHistory).all().filter(h => h.changeType === "owner_changed"))
+      .toHaveLength(1);
+  });
+
+  it("promotes an existing observer when ownership is transferred", async () => {
+    const f = projectFixture();
+    db.insert(schema.projectMembers).values({
+      projectId: f.project.id,
+      userId: f.viewer.id,
+      role: "observer",
+      canViewConfidential: 0,
+      createdBy: f.owner.id,
+    }).run();
+    db.update(schema.projects).set({ accessLevel: "confidential" })
+      .where(eq(schema.projects.id, f.project.id)).run();
+    const owner = api(await login(f.owner.username));
+    const viewer = api(await login(f.viewer.username));
+    await expect(viewer.project.transferOwner.mutate({
+      projectId: f.project.id, ownerUserId: f.viewer.id, expectedVersion: 0,
+    })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    await owner.project.transferOwner.mutate({
+      projectId: f.project.id, ownerUserId: f.viewer.id, expectedVersion: 0,
+    });
+    const detail = await viewer.project.get.query({ projectId: f.project.id });
+    expect(detail.abilities).toMatchObject({ canManage: true, canEdit: true });
+    expect(detail.members.find(m => m.userId === f.viewer.id))
+      .toMatchObject({ role: "fde", canViewConfidential: 1 });
+    const former = await owner.project.get.query({ projectId: f.project.id });
+    expect(former.abilities).toMatchObject({ canManage: false, canEdit: true });
+    expect(former.members.find(m => m.userId === f.owner.id))
+      .toMatchObject({ role: "fde", canViewConfidential: 1 });
+  });
+
+  it("persists blocked separately from pause and validates project stages", async () => {
+    const f = projectFixture();
+    db.update(schema.projects).set({ businessType: "project" })
+      .where(eq(schema.projects.id, f.project.id)).run();
+    const projectStage = db.insert(schema.stages).values({ name: "程序开发", stageType: "project" }).returning().get();
+    const opportunityStage = db.insert(schema.stages).values({ name: "商机阶段", stageType: "opportunity" }).returning().get();
+    const owner = api(await login(f.owner.username));
+    const member = api(await login(f.member.username));
+    const stage = { projectId: f.project.id, expectedVersion: 0, stageId: projectStage.id, reason: "测试阶段" };
+    await expect(owner.project.changeStage.mutate({ ...stage, stageId: opportunityStage.id }))
+      .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    await owner.project.changeStage.mutate(stage);
+    await expect(member.project.changeBlocked.mutate({ projectId: f.project.id, blocked: true, expectedVersion: 1, reason: "测试" }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await owner.project.changeBlocked.mutate({ projectId: f.project.id, blocked: true, expectedVersion: 1, reason: "测试" });
+    expect((await member.project.get.query({ projectId: f.project.id })).project)
+      .toMatchObject({ stageId: projectStage.id, status: "active", isBlocked: 1 });
+    await expect(owner.project.changeBlocked.mutate({ projectId: f.project.id, blocked: false, expectedVersion: 1, reason: "测试" }))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    await owner.project.changeBlocked.mutate({ projectId: f.project.id, blocked: false, expectedVersion: 2, reason: "解除" });
+    expect((await member.project.get.query({ projectId: f.project.id })).project)
+      .toMatchObject({ status: "active", isBlocked: 0 });
+    await owner.project.changeBlocked.mutate({ projectId: f.project.id, blocked: true, expectedVersion: 3, reason: "再次受阻" });
+    await owner.project.changeStatus.mutate({ projectId: f.project.id, status: "on_hold", expectedVersion: 4, reason: "暂停" });
+    expect((await member.project.getOverview.query({ projectId: f.project.id })).project)
+      .toMatchObject({ status: "on_hold", isBlocked: 0 });
+    await expect(owner.project.changeBlocked.mutate({ projectId: f.project.id, blocked: true, expectedVersion: 5, reason: "测试" }))
+      .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+  });
+});
+
 describe("project read application compatibility through real HTTP", () => {
   it.each(["internal", "restricted", "confidential"] as const)(
     "keeps %s list/detail visibility, response fields and capabilities consistent",

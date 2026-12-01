@@ -17,6 +17,7 @@ import type { Presentation } from "./catalog";
 import { emptyPlanning } from "./PlanModel";
 import { emptyOverview } from "./OverviewData";
 import { OverviewArchitecture } from "./OverviewArchitecture";
+import { isBrowserProject } from "./demo/enabled";
 
 const overviewFields = [
   ["background", "项目背景"],
@@ -166,6 +167,7 @@ export function FusionOverview({
     {}
   );
   const activeOwner =
+    isBrowserProject(projectId) &&
     presentation.owner?.baseOwnerId === overview.data?.project.ownerUserId &&
     presentation.owner
       ? presentation.owner.id
