@@ -796,9 +796,10 @@ test("key items share add/edit/delete between accounts and preserve old browser 
     expect((await api.project.listKeyItems.query({projectId:1})).map(i=>i.text)).not.toContain("本机旧事项不自动上传");
     for(const viewport of [{width:1440,height:900},{width:390,height:844}]) {
       await page.setViewportSize(viewport);
+      if(viewport.width<1024) await expect(page.locator("aside")).not.toBeInViewport();
       await page.getByRole("heading",{name:"关键事项",exact:true}).scrollIntoViewIfNeeded();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-      await info.attach("key-items-"+viewport.width,{body:await page.screenshot(),contentType:"image/png"});
+      await info.attach("key-items-"+viewport.width,{body:await page.screenshot({animations:"disabled"}),contentType:"image/png"});
     }
     expect(errors).toEqual([]);
     await page.getByRole("button",{name:"删除关键事项 "+index,exact:true}).click();
