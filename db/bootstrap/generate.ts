@@ -23,6 +23,10 @@ export async function generateBootstrapBaseline(workspace: string) {
     source: BASELINE_SOURCE,
     schemaSha256: createHash("sha256").update(schemaBytes).digest("hex"),
     sqlSha256: createHash("sha256").update(sql).digest("hex"),
-    tables: Object.values(snapshot.tables).map(table => table.name).sort(),
+    tables: Object.values(snapshot.tables).map(table => {
+      if (!table || typeof table !== "object" || !("name" in table) || typeof table.name !== "string")
+        throw Error("Invalid generated table metadata");
+      return table.name;
+    }).sort(),
   };
 }
