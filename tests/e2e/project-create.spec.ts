@@ -112,7 +112,7 @@ test("project owner, stages, blocked state and membership persist across two ses
   await expect(row).toContainText("fixture-owner");
   await expect(row).toContainText("进行中");
   await row.getByRole("button", { name: "更换项目负责人 " + name }).click();
-  await page.getByRole("radio", { name: "设置项目负责人为 fixture-member" }).check();
+  await page.getByRole("radio", { name: "设置项目负责人为 fixture-member" }).click();
   await page.getByRole("dialog", { name: "确认更换项目负责人？" })
     .getByRole("button", { name: "确认更换" }).click();
   await expect(row).toContainText("fixture-member");
