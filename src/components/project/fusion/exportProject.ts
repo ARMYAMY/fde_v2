@@ -1,3 +1,4 @@
+import { isBrowserProject } from "./demo/enabled";
 import { candidateKinds, contentText, type ReviewType } from "./OrganizerData";
 import { trpcClient as api } from "@/providers/trpc";
 import { createStoredZip, type ZipEntry } from "@/lib/xlsx/zipStore";
@@ -101,7 +102,7 @@ export async function collectProjectExport({
         ["项目背景", project.background],
         ["项目目标", project.objective],
         ["项目范围", project.scope],
-        ["完成标准", overview.acceptance],
+        ["完成标准", isBrowserProject(projectId) ? overview.acceptance : project.acceptance],
       ].map(([label, value]) => "### " + label + "\n" + (value || "—")),
       "### 关键事项",
       ...overview.keyItems.map((v, i) => i + 1 + ". " + v.text),

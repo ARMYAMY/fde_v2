@@ -8,7 +8,7 @@ export type ProjectWriteTransaction = Parameters<
 
 export type ProjectFieldChanges = Partial<Pick<
   typeof projects.$inferSelect,
-  "name" | "background" | "objective" | "scope" | "currentSituation" |
+  "name" | "background" | "objective" | "scope" | "acceptance" | "currentSituation" |
   "accessLevel" | "riskLevel" | "startAt" | "dueAt"
 >>;
 

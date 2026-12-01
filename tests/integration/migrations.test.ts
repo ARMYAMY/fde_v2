@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -112,3 +112,23 @@ it("backs up a live WAL database with the shipped tool, restores it, and refuses
     expect(command("backup-sqlite",filename,{SOURCE_DATABASE_PATH:filename,BACKUP_DATABASE_PATH:filename},false).status).not.toBe(0);
   } finally {live.close();}
 },60_000);
+
+
+it("adds acceptance idempotently and preserves old long text and later writes", async () => {
+  const filename = path.join(root, "acceptance.sqlite");
+  const db = new Database(filename);
+  try {
+    db.exec("CREATE TABLE projects(id INTEGER PRIMARY KEY, background TEXT)");
+    const legacy = "旧".repeat(900);
+    db.prepare("INSERT INTO projects VALUES(1, ?)").run(legacy);
+    command("migrate-project-acceptance", filename);
+    expect(db.prepare("SELECT * FROM projects").get()).toEqual({id:1,background:legacy,acceptance:null});
+    db.prepare("UPDATE projects SET acceptance=?").run("已保存完成标准");
+    command("migrate-project-acceptance", filename);
+    expect(db.prepare("SELECT * FROM projects").get()).toEqual({id:1,background:legacy,acceptance:"已保存完成标准"});
+    expect(db.prepare("SELECT count(*) FROM schema_migrations").pluck().get()).toBe(1);
+  } finally { db.close(); }
+  const reopened = new Database(filename, {readonly:true});
+  try { expect(reopened.prepare("SELECT acceptance FROM projects").pluck().get()).toBe("已保存完成标准"); }
+  finally { reopened.close(); }
+});

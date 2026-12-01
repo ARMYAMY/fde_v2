@@ -39,13 +39,20 @@ export const ProjectCreateSchema = z.object({
   dueAt: z.date().nullable().optional(),
 });
 
+// Count the input before trimming, matching the overview editor (Unicode code points).
+const OverviewTextSchema = z.string()
+  .refine(value => Array.from(value).length <= 500, "最多填写500字")
+  .transform(value => value.trim())
+  .nullable().optional();
+
 export const ProjectUpdateSchema = z.object({
   projectId: z.number().int().positive(),
   expectedVersion: z.number().int().nonnegative(),
   name: z.string().trim().min(1).max(200).optional(),
-  background: z.string().trim().max(5000).nullable().optional(),
-  objective: z.string().trim().max(4000).nullable().optional(),
-  scope: z.string().trim().max(5000).nullable().optional(),
+  background: OverviewTextSchema,
+  objective: OverviewTextSchema,
+  scope: OverviewTextSchema,
+  acceptance: OverviewTextSchema,
   currentSituation: z.string().trim().max(5000).nullable().optional(),
   accessLevel: ProjectAccessLevelSchema.optional(),
   riskLevel: ProjectRiskLevelSchema.optional(),

@@ -270,30 +270,59 @@ test("member saves only the edited project field through the backend", async ({
   await expect(open).toContainText("普通成员保存的项目背景");
 });
 
-test("local completion criteria survive reload and stay isolated by project and account", async ({
-  page,
-}) => {
+test("completion criteria are shared across independent sessions and isolated by project", async ({ page, browser }) => {
   await login(page);
   await project(page);
-  const value = "本地完成标准：验收浏览器内数据隔离";
+  const value = "共享完成标准：验收独立会话读取";
   const edit = page.getByRole("button", { name: "编辑完成标准" });
+  const context = await browser.newContext();
+  try {
+    const other = await context.newPage();
+    await login(other, "fixture-member");
+    await edit.click();
+    const input = page.getByRole("textbox", { name: "完成标准" });
+    await input.fill(value);
+    await input.press("Tab");
+    await expect(edit).toContainText(value);
+    await page.reload();
+    await expect(edit).toContainText(value);
+    await project(other);
+    await expect(other.getByRole("button", {name:"编辑完成标准"})).toContainText(value);
+    await project(other, "overview", 2);
+    await expect(other.getByRole("button", {name:"编辑完成标准"})).not.toContainText(value);
+  } finally { await context.close(); }
+});
+
+test("overview retains over-limit and failed drafts, then recovers a lost success response", async ({ page }) => {
+  await login(page);
+  await project(page);
+  const edit = page.getByRole("button", {name:"编辑完成标准"});
+  const input = page.getByRole("textbox", {name:"完成标准"});
   await edit.click();
-  const input = page.getByRole("textbox", { name: "完成标准" });
+  await input.fill("𠮷".repeat(501));
+  await input.press("Tab");
+  await expect(input).toHaveValue("𠮷".repeat(501));
+  await expect(page.getByText("501/500 · 超出字数，尚未保存")).toBeVisible();
+  const before = (await projectApi(page).project.get.query({projectId:1})).project;
+  await page.route("**/api/trpc/project.update*", route => route.abort());
+  await input.fill("离线草稿");
+  await input.press("Tab");
+  await expect(page.getByText("保存失败", {exact:true}).first()).toBeVisible();
+  await expect(input).toHaveValue("离线草稿");
+  expect((await projectApi(page).project.get.query({projectId:1})).project.acceptance).toBe(before.acceptance);
+  await page.unroute("**/api/trpc/project.update*");
+  await page.route("**/api/trpc/project.update*", async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort();
+  });
+  const value = "𠮷".repeat(500);
   await input.fill(value);
   await input.press("Tab");
   await expect(edit).toContainText(value);
-  await page.reload();
-  await expect(edit).toContainText(value);
-  await project(page, "overview", 2);
-  await expect(edit).not.toContainText(value);
-  await logOut(page);
-  await login(page, "fixture-member");
-  await project(page);
-  await expect(edit).not.toContainText(value);
-  await logOut(page);
-  await login(page);
-  await project(page);
-  await expect(edit).toContainText(value);
+  const after = (await projectApi(page).project.get.query({projectId:1})).project;
+  expect(after.acceptance).toBe(value);
+  expect(after.version).toBe(before.version+1);
 });
 
 test("uploads Markdown to the real library, restores its stage after recycling, and reopens the text after reload", async ({
@@ -709,3 +738,24 @@ for (const [username, pending] of [
     }
   );
 }
+
+
+test("legacy browser criteria never mask the server or upload themselves", async ({page}) => {
+  await login(page);
+  await project(page);
+  const api = projectApi(page);
+  const session = await api.auth.me.query();
+  const current = (await api.project.get.query({projectId:1})).project;
+  await api.project.update.mutate({projectId:1,expectedVersion:current.version,acceptance:"团队完成标准"});
+  await page.evaluate(userId => {
+    const key = "fde:project-ui:v1:" + userId + ":1";
+    const local = JSON.parse(localStorage.getItem(key) || "{}");
+    local.overview = {...local.overview, acceptance:"旧浏览器草稿",keyItems:local.overview?.keyItems || []};
+    localStorage.setItem(key,JSON.stringify(local));
+  }, session.user.id);
+  await page.reload();
+  await expect(page.getByRole("button", {name:"编辑完成标准"})).toContainText("团队完成标准");
+  await page.getByText("本机旧草稿（未同步）",{exact:true}).click();
+  await expect(page.getByText("旧浏览器草稿",{exact:true})).toBeVisible();
+  expect((await api.project.get.query({projectId:1})).project.acceptance).toBe("团队完成标准");
+});
