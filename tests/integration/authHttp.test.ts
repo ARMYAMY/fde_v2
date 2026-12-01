@@ -935,3 +935,40 @@ it("allows legacy member saves while protecting visibility and concurrent edits"
   });
   expect(await ownerApi.project.update.mutate({...current, accessLevel:"restricted"})).toMatchObject({accessLevel:"restricted"});
 });
+
+
+describe("shared project overview fields", () => {
+  const fields = ["background", "objective", "scope", "acceptance"] as const;
+  it.each(fields)("saves only %s, rejects over-limit input and preserves legacy long text", async field => {
+    const f = projectFixture();
+    const original = { background: "背".repeat(800), objective: "旧目标", scope: "旧范围", acceptance: "旧标准" };
+    db.update(schema.projects).set(original).where(eq(schema.projects.id, f.project.id)).run();
+    const writer = api(await login(f.member.username));
+    const reader = api(await login(f.owner.username));
+    const value = "𠮷".repeat(498) + "\n文";
+    await writer.project.update.mutate({ projectId: f.project.id, expectedVersion: 0, [field]: value });
+    expect((await reader.project.getOverview.query({projectId:f.project.id})).project)
+      .toMatchObject({...original, [field]:value, version:1});
+    const state = projectWriteState();
+    await expect(writer.project.update.mutate({projectId:f.project.id,expectedVersion:1,[field]:value+" "}))
+      .rejects.toMatchObject({data:{code:"BAD_REQUEST"}});
+    await expect(writer.project.update.mutate({projectId:f.project.id,expectedVersion:0,[field]:"stale"}))
+      .rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect(projectWriteState()).toEqual(state);
+    await writer.project.update.mutate({projectId:f.project.id,expectedVersion:1,[field]:null});
+    expect((await reader.project.get.query({projectId:f.project.id})).project[field]).toBeNull();
+  });
+
+  it("rejects read-only writes and rolls back acceptance with its audit and outbox", async () => {
+    const f = projectFixture();
+    const viewer = api(await login(f.viewer.username));
+    expect((await viewer.project.getOverview.query({projectId:f.project.id})).project.acceptance).toBeNull();
+    await expect(viewer.project.update.mutate({projectId:f.project.id,expectedVersion:0,acceptance:"forbidden"}))
+      .rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    const writer = api(await login(f.owner.username));
+    const before = projectWriteState();
+    sqlite.exec("CREATE TRIGGER acceptance_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'acceptance rollback'); END");
+    await expect(writer.project.update.mutate({projectId:f.project.id,expectedVersion:0,acceptance:"must roll back"})).rejects.toThrow();
+    expect(projectWriteState()).toEqual(before);
+  });
+});

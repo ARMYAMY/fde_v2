@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { TRPCClientError } from "@trpc/client";
 import { useNavigate } from "react-router";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -287,14 +288,14 @@ export function FusionOverview({
                 <EditableText
                   label={label}
                   value={
-                    key === "acceptance"
+                    key === "acceptance" && isBrowserProject(projectId)
                       ? model.acceptance
                       : data.project[key] || ""
                   }
                   limit={500}
                   editable={canEdit}
                   onSave={async (value, original) => {
-                    if (key === "acceptance") {
+                    if (key === "acceptance" && isBrowserProject(projectId)) {
                       save(prev => ({ ...prev, acceptance: value }));
                       return;
                     }
@@ -306,11 +307,22 @@ export function FusionOverview({
                       await overview.refetch();
                       throw Error(label + "已发生变化，请核对最新内容");
                     }
-                    await update.mutateAsync({
-                      projectId,
-                      expectedVersion: current.project.version,
-                      [key]: value.trim() || null,
-                    });
+                    try {
+                      await update.mutateAsync({
+                        projectId,
+                        expectedVersion: current.project.version,
+                        [key]: value.trim() ? value : null,
+                      });
+                    } catch (error) {
+                      // A definitive server rejection must retain the draft.
+                      if (error instanceof TRPCClientError && error.data?.code) throw error;
+                      // A lost response does not imply rollback. Read back once, never auto-retry a write.
+                      const actual = await utils.project.get.fetch({ projectId }, { staleTime: 0 })
+                        .catch(() => null);
+                      if (!actual) throw Error("未能确认保存结果，请恢复连接后核对，输入已保留");
+                      if (actual.project.version <= current.project.version ||
+                          (actual.project[key] || "") !== value.trim()) throw error;
+                    }
                     await Promise.all([
                       utils.project.getOverview.invalidate({ projectId }),
                       utils.project.get.invalidate({ projectId }),
@@ -318,6 +330,14 @@ export function FusionOverview({
                     ]);
                   }}
                 />
+                {key === "acceptance" && !isBrowserProject(projectId) &&
+                  model.acceptance && model.acceptance !== (data.project.acceptance || "") && (
+                    <details className="mt-2 text-xs text-zinc-500">
+                      <summary className="cursor-pointer">本机旧草稿（未同步）</summary>
+                      <p className="mt-2">核对后可复制到完成标准中编辑，离开输入框后保存。</p>
+                      <p className="mt-2 whitespace-pre-wrap break-words select-text">{model.acceptance}</p>
+                    </details>
+                  )}
               </section>
             ))}
           </div>

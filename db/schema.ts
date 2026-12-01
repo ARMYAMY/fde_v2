@@ -167,6 +167,7 @@ export const projects = sqliteTable(
     background: text("background"),
     objective: text("objective"),
     scope: text("scope"),
+    acceptance: text("acceptance"),
     currentSituation: text("current_situation"),
     ownerUserId: integer("owner_user_id")
       .notNull()
