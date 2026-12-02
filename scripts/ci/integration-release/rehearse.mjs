@@ -83,7 +83,7 @@ let bootstrap = { status: "pending-B", reason: "B is absent from this fixed sour
 if (manifest.bootstrap.available) {
   const tool = path.join(root, "tools/bootstrap/cli.mjs");
   // Read the B tool contract from this exact package; no source dependencies.
-  const initEnv = { ...env, FDE_BOOTSTRAP_ADMIN_NAME: "integration-admin", FDE_BOOTSTRAP_ADMIN_PASSWORD: randomBytes(24).toString("hex") };
+  const initEnv = { ...env, FDE_BOOTSTRAP_ADMIN_NAME: "integration-admin", FDE_BOOTSTRAP_ADMIN_PASSWORD: `Fde!8-${randomBytes(24).toString("hex")}` };
   for (const command of ["init", "verify", "init", "verify"]) {
     const result = spawnSync(node, [tool, command], { cwd: data, env: initEnv, encoding: "utf8", timeout: 30_000 });
     if (result.status !== 0) throw Error(`Packaged bootstrap ${command} failed: ${result.stderr.slice(-1000)}`);
