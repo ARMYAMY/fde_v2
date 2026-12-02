@@ -1,0 +1,8 @@
+{
+  "nodeVersion": "24.23.0",
+  "nodeArchive": "node-v24.23.0-linux-x64.tar.xz",
+  "nodeArchiveSha256": "2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369",
+  "ubuntuImage": "ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a",
+  "platform": "linux/x64",
+  "pnpmVersion": "9.15.9"
+}

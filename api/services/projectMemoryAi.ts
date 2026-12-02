@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { resolveEvidenceLocator } from "../../domain/project-ai/candidateRules";
+import { candidateDedupeKey } from "../core/project-ai/candidateDedupeKey";
 import path from "node:path";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
@@ -55,85 +56,8 @@ export { PARSER_VERSION };
 export { validatePlanCoverage };
 export type { PlanCoverage, PlanCoverageCandidate };
 
-const canonical = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.entries(value as Record<string, unknown>)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)
-      .join(",")}}`;
-  return JSON.stringify(value);
-};
-const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-const normalize = (value: string) =>
-  value.normalize("NFKC").trim().replace(/\s+/g, " ");
-
-export function candidateReviewPayload(payload: Record<string, unknown>) {
-  const display = { ...payload };
-  delete display.evidenceQuote;
-  delete display.evidenceLocator;
-  return display;
-}
-
-export function candidateDedupeKey(
-  projectId: number,
-  candidate: ProjectAiCandidate
-) {
-  const stableCandidate = { ...candidate } as Record<string, unknown>;
-  delete stableCandidate.candidateKey;
-  delete stableCandidate.dependsOnKeys;
-  const material = {
-    ...stableCandidate,
-    ...(candidate.type === "action_item" ? { phaseCandidateKey: null } : {}),
-    evidenceQuote: normalize(candidate.evidenceQuote),
-  };
-  return hash(`${projectId}|${candidate.type}|${canonical(material)}`);
-}
-
-export function quoteExists(text: string, quote: string) {
-  return normalize(text).includes(normalize(quote));
-}
-
-function resolveEvidenceLocator(
-  extraction: typeof sourceDocumentExtractions.$inferSelect,
-  quote: string
-) {
-  const text = extraction.contentText ?? "";
-  const exactStart = text.indexOf(quote);
-  const items =
-    (
-      extraction.locatorJson as {
-        items?: Array<Record<string, unknown>>;
-      } | null
-    )?.items ?? [];
-  if (extraction.parserType === "spreadsheet") {
-    const needle = normalize(quote);
-    if (!needle) return null;
-    const lines = text.split("\n");
-    const matches = items.filter((item, index) => {
-      const row = typeof item.start === "number" && typeof item.end === "number"
-        ? text.slice(item.start, item.end)
-        : lines.length === items.length ? lines[index] : "";
-      return normalize(row).includes(needle);
-    });
-    return matches.length === 1 ? matches[0] : null;
-  }
-  if (exactStart >= 0) {
-    const exactEnd = exactStart + quote.length;
-    const located = items.find(
-      item =>
-        typeof item.start === "number" &&
-        typeof item.end === "number" &&
-        exactStart >= item.start &&
-        exactEnd <= item.end
-    );
-    return located ?? { kind: "text", start: exactStart, end: exactEnd };
-  }
-  if (extraction.parserType === "image_ocr" && quoteExists(text, quote))
-    return items[0] ?? { kind: "image", block: 0 };
-  return null;
-}
+export { candidateReviewPayload, quoteExists } from "../../domain/project-ai/candidateRules";
+export { candidateDedupeKey };
 
 export async function handleDocumentParseJob(
   payload: Record<string, unknown>,
