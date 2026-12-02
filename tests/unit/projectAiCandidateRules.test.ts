@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { candidateDedupeMaterial } from "../../domain/project-ai/candidateRules";
 import { candidateDedupeKey } from "../../api/services/projectMemoryAi";
 import { candidateGoldens } from "../support/projectAiCandidateGoldens";
 
 describe("persisted project AI candidate keys", () => {
   it.each(candidateGoldens)("$name keeps the stored SHA-256 key", ({ projectId, candidate, material, hash }) => {
+    expect(candidateDedupeMaterial(projectId, candidate)).toBe(material);
     expect(createHash("sha256").update(material, "utf8").digest("hex")).toBe(hash);
     expect(candidateDedupeKey(projectId, candidate)).toBe(hash);
   });

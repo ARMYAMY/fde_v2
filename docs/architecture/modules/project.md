@@ -63,7 +63,7 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 当前链路：原 API 请求 → 原队列/Worker 注册 → handleCandidateExtractJob 兼容适配 → extractProjectCandidates 应用用例 → db 仓储 + 原模型能力。旧生成函数主体与 findCandidateDuplicate SQL 已迁出，原入口没有保留第二份编排。提示词、schema、来源顺序、项目快照转换、模型参数、证据过滤、结果计数和保存事务保持。上文 #120/#125 中“生成引擎仍在原服务”描述的是其当批范围；当前生成主体以本节和新用例为准，旧服务仅保留生成适配入口及待迁的其他职责。
 
-candidateDedupeKey 和 resolveEvidenceLocator 暂留旧服务的单一实现，通过适配器的普通函数参数传入；不是来自 HTTP 的可配置策略。仓储在原事务的相同位置调用去重键函数，不反向依赖应用用例或旧服务。剩余共享规则、解析/整理与九类人工确认、摘要主体继续登记为后续迁移，不复制需求分支。
+[Issue #179](https://github.com/ARMYAMY/fde_v2/issues/179) 将展示、引用匹配、定位及去重材料构造提取至 [candidateRules](../../../domain/project-ai/candidateRules.ts)。[candidateDedupeKey](../../../api/core/project-ai/candidateDedupeKey.ts) 对材料计算 SHA-256。旧服务保留调用方使用的导出，并把同一定位函数和去重函数传给生成用例。仓储在保存候选的同步事务内计算键，单条审核沿旧入口校验已有键。九类人工确认事务、拒绝和只附证据路径仍由原路由与服务负责。
 
 既有26项 [pipeline](../../../tests/integration/projectAiPipeline.test.ts)、[生成/确认工作流](../../../api/services/projectAiWorkflow.test.ts) 和 [文件故障](../../../tests/integration/documentFailure.test.ts) 保留；本批不通过改测试、提示词或重试语义让迁移变绿。原执行权/迟到输出、来源变化等风险仍另验，不因代码搬迁视为已修复。PR #127 正在修改 module-map 与前端，本批不触碰这些文件，原模块地图可通过本卡导航新入口。
 
