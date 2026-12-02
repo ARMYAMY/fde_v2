@@ -92,3 +92,16 @@ candidateDedupeKey 和 resolveEvidenceLocator 暂留旧服务的单一实现，�
 发布前用一致备份验证并运行 `migrate-project-acceptance`。该工具随 package.json 的构建清单交付，检查真实列并幂等追加，不按记账状态跳过结构校验。回退代码前保留新字段及新增数据，旧版不会展示新字段，不删除列或自动用旧备份覆盖新写入。
 
 回归覆盖 `tests/integration/authHttp.test.ts`、`tests/integration/migrations.test.ts` 和 `tests/e2e/projects.spec.ts`。正式检查按 tests/README.md 在隔离 CI 执行。此处是实现说明，不代表测试已通过或已部署。
+
+
+## #139 关键事项共享保存
+
+从包含 #138 的 `92d7fc1ec2e741c9cf591a4c379ebaa514161e8c` 开发。接口 `project.listKeyItems/getKeyItem/createKeyItem/updateKeyItem/deleteKeyItem` 通过 [projectKeyItems 契约](../../../contracts/projectKeyItems.ts) 校验，委托 [keyItems 应用用例](../../../api/application/project/keyItems.ts)，SQL 位于 [keyItemsRepository](../../../db/repositories/project/keyItemsRepository.ts)。沿用既有项目查看/编辑权限和同步写事务；不增加权限体系、连接或事务框架。
+
+新增 `project_key_items`，每条独立版本，按服务端创建时间、数值 ID 升序。内容最多 200 Unicode 码点（含空白/换行，先计数再 trim）。创建使用客户端预先持久化的 UUID key，并核验创建人及原始文本；同请求只形成一条记录，后续已编辑/删除也不重新创建。编辑/删除携带 expectedVersion 和 operationId，版本冲突保留输入；事项、项目版本/更新时间/记忆修订、审计与 Outbox 原子写入。删除标记用于可靠核对，不新增用户回收站能力。不同事项使用各自版本，避免整集合覆盖他人内容。
+
+[OverviewKeyItems](../../../src/components/project/fusion/OverviewKeyItems.tsx) 保留卡片和失焦编辑。已知服务端错误直接展示；响应不明时创建按 key、编辑按 operationId/版本、删除按该 key 的删除标记查询实际结果，不能仅按文本猜成功。新增身份在当前账号/项目的本地 pendingKeyItemCreate 中先保存；刷新后显式重试仍使用同一个 key。读取失败不回退成旧本机集合。旧 overview.keyItems 在折叠区供人工核对，不自动上传；开发 mock 保持本机模式。导出概览从同一共享接口读取关键事项。AI 引擎本单不修改或接入。
+
+部署前通过一致备份验证并运行 [migrate-project-key-items](../../../db/migrate-project-key-items.ts)，工具在 package.json 构建清单登记。新库 schema 与旧库追加结构一致；重复执行保留记录及删除标记。旧程序可忽略新表；回退保留新表与数据，禁止用旧备份直接覆盖后续业务写入。此任务不执行部署。
+
+测试定义覆盖真实 HTTP 的双账号读写、码点边界、越权与跨项目、逐条版本及删除交错、三类响应丢失、重复创建和事务回滚；迁移覆盖旧库/新库/重复执行，独立进程重启核对顺序和内容，浏览器覆盖卡片保存、失败草稿、恢复、旧本机内容及桌面/手机。正式结果以 #139 对应提交的隔离 CI 为准，同进程请求交错不冒充双进程压力测试，页面刷新同步不代表实时推送。

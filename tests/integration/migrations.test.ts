@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -158,4 +158,30 @@ it("adds acceptance idempotently and preserves old long text and later writes", 
   const reopened = new Database(filename, {readonly:true});
   try { expect(reopened.prepare("SELECT acceptance FROM projects").pluck().get()).toBe("已保存完成标准"); }
   finally { reopened.close(); }
+});
+
+
+it("adds key items to an old project database, preserves tombstones and is repeatable on fresh schemas", async()=>{
+  const filename=path.join(root,"key-items-legacy.sqlite");
+  await legacyFixture(filename);command(scripts[0],filename);
+  const db=new Database(filename);
+  try {
+    db.exec("INSERT INTO projects(id,code,customer_group_id,name,owner_user_id) VALUES(1,'KEY-MIG',1,'Preserve project',1)");
+    const before=db.prepare("SELECT * FROM projects").all();
+    command("migrate-project-key-items",filename);
+    db.exec("INSERT INTO project_key_items(project_id,key,text,initial_text,last_operation,created_by,updated_by,created_at,updated_at,deleted_at,version) VALUES(1,'fixture-key','Preserve item','Initial','op',1,1,1,2,2,1)");
+    const item=db.prepare("SELECT * FROM project_key_items").get();
+    command("migrate-project-key-items",filename);
+    expect(db.prepare("SELECT * FROM projects").all()).toEqual(before);
+    expect(db.prepare("SELECT * FROM project_key_items").get()).toEqual(item);
+    expect(db.prepare("SELECT count(*) FROM schema_migrations WHERE id='20261201_project_key_items_v1'").pluck().get()).toBe(1);
+    expect(()=>db.exec("INSERT INTO project_key_items(project_id,key,text,initial_text,last_operation,created_by,updated_by,created_at,updated_at) VALUES(1,'fixture-key','','','op',1,1,3,3)")).toThrow();
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally {db.close();}
+  const fresh=path.join(root,"key-items-fresh.sqlite"), current=new Database(fresh);
+  try {
+    for(const sql of await generateSQLiteMigration(await generateSQLiteDrizzleJson({}),await generateSQLiteDrizzleJson(schema)))current.exec(sql);
+    command("migrate-project-key-items",fresh);command("migrate-project-key-items",fresh);
+    expect(current.prepare("SELECT * FROM project_key_items").all()).toEqual([]);
+  } finally {current.close();}
 });

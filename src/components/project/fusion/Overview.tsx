@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { EditableText } from "./EditableText";
+import { OverviewKeyItems } from "./OverviewKeyItems";
+import { useState } from "react";
 import { TRPCClientError } from "@trpc/client";
 import { useNavigate } from "react-router";
-import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,8 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useConfirm } from "@/components/common/AppConfirm";
-import { useNotify } from "@/components/common/AppNotifications";
 import { trpc } from "@/providers/trpc";
 import { useProjectLocal } from "./localState";
 import type { Presentation } from "./catalog";
@@ -27,123 +26,6 @@ const overviewFields = [
   ["acceptance", "完成标准"],
 ] as const;
 const panel = "min-w-0 rounded-xl border bg-white p-4 sm:p-5";
-
-function EditableText({
-  value,
-  label,
-  limit,
-  editable,
-  compact = false,
-  onSave,
-}: {
-  value: string;
-  label: string;
-  limit: number;
-  editable: boolean;
-  compact?: boolean;
-  onSave: (value: string, original: string) => Promise<void> | void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const original = useRef("");
-  const saving = useRef(false);
-  const notify = useNotify();
-  const active = draft !== null && editable;
-  async function commit() {
-    if (saving.current || draft === null || !editable) return;
-    if (draft === original.current) {
-      setDraft(null);
-      return;
-    }
-    if (Array.from(draft).length > limit) return;
-    saving.current = true;
-    setBusy(true);
-    try {
-      await onSave(draft, original.current);
-      setDraft(null);
-      notify.success("已保存", undefined, {
-        dedupeKey: "project-overview-saved",
-      });
-    } catch (error) {
-      notify.error(
-        "保存失败",
-        error instanceof Error ? error.message : "请重新尝试"
-      );
-    } finally {
-      saving.current = false;
-      setBusy(false);
-    }
-  }
-  const floor = compact ? null : (
-    <span
-      aria-hidden
-      className="invisible pointer-events-none col-start-1 row-start-1 select-none"
-    >
-      {"字".repeat(150)}
-    </span>
-  );
-  const base =
-    "fo-text w-full whitespace-pre-wrap break-words rounded-md text-left text-sm leading-6";
-  if (active)
-    return (
-      <div>
-        <textarea
-          autoFocus
-          aria-label={label}
-          disabled={busy}
-          value={draft}
-          rows={compact ? 2 : 4}
-          className={base + " border bg-zinc-50 p-2 focus:outline-red-400"}
-          onBlur={() => void commit()}
-          onKeyDown={e => {
-            if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              setDraft(null);
-            }
-          }}
-          onChange={e => setDraft(e.target.value)}
-        />
-        <div
-          className={
-            "text-right text-xs " +
-            (Array.from(draft).length > limit
-              ? "text-red-600"
-              : "text-zinc-500")
-          }
-        >
-          {Array.from(draft).length}/{limit}
-          {Array.from(draft).length > limit && " · 超出字数，尚未保存"}
-        </div>
-      </div>
-    );
-  if (!editable)
-    return (
-      <div className={base + " grid"}>
-        {floor}
-        <p className="col-start-1 row-start-1 self-start">{value || "—"}</p>
-      </div>
-    );
-  return (
-    <button
-      type="button"
-      className={base + " grid focus-visible:ring-2"}
-      aria-label={"编辑" + label}
-      onClick={() => {
-        original.current = value;
-        setDraft(value);
-      }}
-    >
-      {floor}
-      <span className="fo-editable-value col-start-1 row-start-1 self-start">
-        {value || (
-          <span className="text-zinc-400">
-            点击填写{compact ? "关键事项" : label}
-          </span>
-        )}
-      </span>
-    </button>
-  );
-}
 
 export function FusionOverview({
   projectId,
@@ -174,7 +56,6 @@ export function FusionOverview({
       ? presentation.owner.id
       : overview.data?.project.ownerUserId;
   const [peopleOpen, setPeopleOpen] = useState(false);
-  const confirm = useConfirm();
   const data = overview.data;
   if (!data)
     return (
@@ -353,89 +234,7 @@ export function FusionOverview({
             )}
           </section>
           <section className={panel + " fo-key-panel"}>
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-semibold">关键事项</h2>
-              {canEdit && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    save(prev => ({
-                      ...prev,
-                      keyItems: [
-                        ...prev.keyItems,
-                        { id: crypto.randomUUID(), text: "新关键事项" },
-                      ],
-                    }))
-                  }
-                >
-                  <Plus />
-                  添加关键事项
-                </Button>
-              )}
-            </div>
-            <div
-              className="fo-key-list"
-              role="region"
-              aria-label="关键事项卡片"
-              tabIndex={0}
-            >
-              {model.keyItems.map((item, i) => (
-                <article key={item.id} className="fo-key-card">
-                  <span className="text-sm leading-6 text-zinc-400">
-                    {i + 1}.
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <EditableText
-                      label={"关键事项 " + (i + 1)}
-                      value={item.text}
-                      compact
-                      limit={200}
-                      editable={canEdit}
-                      onSave={text =>
-                        save(prev => ({
-                          ...prev,
-                          keyItems: prev.keyItems.map(r =>
-                            r.id === item.id ? { ...r, text } : r
-                          ),
-                        }))
-                      }
-                    />
-                  </div>
-                  {canEdit && (
-                    <button
-                      aria-label={"删除关键事项 " + (i + 1)}
-                      className="text-zinc-400 hover:text-red-600"
-                      onClick={async () => {
-                        if (
-                          await confirm({
-                            title: "删除这条关键事项？",
-                            details: (
-                              <p className="break-words text-base leading-6">
-                                {item.text}
-                              </p>
-                            ),
-                            confirmLabel: "删除",
-                            tone: "danger",
-                          })
-                        )
-                          save(prev => ({
-                            ...prev,
-                            keyItems: prev.keyItems.filter(
-                              r => r.id !== item.id
-                            ),
-                          }));
-                      }}
-                    >
-                      <X className="size-4" />
-                    </button>
-                  )}
-                </article>
-              ))}
-              {!model.keyItems.length && (
-                <p className="text-sm text-zinc-400">暂无关键事项</p>
-              )}
-            </div>
+            <OverviewKeyItems {...{ projectId, canEdit, model, save }} />
           </section>
         </div>
       </div>

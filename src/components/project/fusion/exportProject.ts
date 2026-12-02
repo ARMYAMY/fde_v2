@@ -97,6 +97,7 @@ export async function collectProjectExport({
     return path;
   }
   if (has("overview")) {
+    const keyItems = isBrowserProject(projectId) ? overview.keyItems : await api.project.listKeyItems.query(input, call);
     const lines = [
       ...[
         ["项目背景", project.background],
@@ -105,7 +106,7 @@ export async function collectProjectExport({
         ["完成标准", isBrowserProject(projectId) ? overview.acceptance : project.acceptance],
       ].map(([label, value]) => "### " + label + "\n" + (value || "—")),
       "### 关键事项",
-      ...overview.keyItems.map((v, i) => i + 1 + ". " + v.text),
+      ...keyItems.map((v, i) => i + 1 + ". " + v.text),
       "### 项目成员",
       ...detail.members.map(
         m =>
