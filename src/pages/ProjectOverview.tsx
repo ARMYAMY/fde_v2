@@ -9,12 +9,6 @@ import {
 import {
   ArrowLeft,
   Trash2,
-  LayoutDashboard,
-  ListTree,
-  ListChecks,
-  ShieldAlert,
-  FolderOpen,
-  Sparkles,
   Download,
   Upload,
   Loader2,
@@ -25,6 +19,7 @@ import { useConfirm } from "@/components/common/AppConfirm";
 import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { findProjectDetailTab, projectDetailTabs } from "@/components/project/projectDetailTabs";
 import { useProjectLocal } from "@/components/project/fusion/localState";
 import {
   presentationValues,
@@ -45,25 +40,6 @@ import { ProjectExport } from "@/components/project/fusion/ProjectExport";
 import "@/components/project/fusion/project.css";
 import "@/components/project/fusion/ProjectShell.css";
 import "@/components/project/fusion/ShellIntegration.css";
-
-const tabs = [
-  { id: "overview", label: "项目概览", icon: LayoutDashboard },
-  { id: "plan", label: "项目计划", icon: ListTree },
-  { id: "requirements", label: "需求", icon: ListChecks },
-  { id: "risks", label: "风险", icon: ShieldAlert },
-  { id: "sources", label: "资料库", icon: FolderOpen },
-  { id: "ai", label: "AI整理", icon: Sparkles },
-];
-const legacyTabs: Record<string, string> = {
-  timeline: "plan",
-  facts: "requirements",
-  tasks: "requirements",
-  legacy: "requirements",
-  decisions: "sources",
-  delivery: "sources",
-  repository: "sources",
-  "ai-inbox": "ai",
-};
 
 export default function ProjectOverview() {
   useProjectSessionSync();
@@ -148,10 +124,8 @@ function ProjectContent({ detail }: { detail: ProjectDetail }) {
   );
   const rawTab =
     params.get("tab") || location.pathname.split("/")[3] || "overview";
-  const allowed = tabs.filter(tab => tab.id !== "ai" || abilities.canEdit);
-  const active =
-    allowed.find(tab => tab.id === (legacyTabs[rawTab] ?? rawTab))?.id ??
-    "overview";
+  const allowed = projectDetailTabs.filter(tab => tab.id !== "ai" || abilities.canEdit);
+  const active = findProjectDetailTab(rawTab, allowed)?.id ?? "overview";
   const common = { projectId: id, canEdit: abilities.canEdit };
   const values = presentationValues(detail, extra);
   const riskCount = risks.data?.filter(

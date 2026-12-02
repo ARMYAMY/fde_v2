@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("react-router", () => ({
+  useLocation: () => ({ state: null }),
   Link: ({ to, children, ...rest }: { to: string; children?: ReactNode }) => <a href={to} {...rest}>{children}</a>,
 }));
 vi.mock("mammoth", () => ({ default: { extractRawText: vi.fn(async () => ({ value: "" })) } }));
