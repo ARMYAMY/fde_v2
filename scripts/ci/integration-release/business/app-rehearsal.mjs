@@ -4,9 +4,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 
+// The runner forwards only this marker. A raw exception can contain SQL data,
+// a config value or a full child command, so never include messages or stacks.
+let stage = "isolation";
+process.on("uncaughtException", error => {
+  const code = /^(?:BOOTSTRAP_[A-Z_]+|SQLITE_[A-Z_]+|ERR_ASSERTION|EACCES|ENOENT|EEXIST|EROFS|ETIMEDOUT)$/.test(error?.code ?? "")
+    ? error.code : "FAILED";
+  console.error(`FDE_BUSINESS_ERROR ${stage}-${code}`);
+  process.exitCode = 1;
+});
 const mode = process.argv.slice(2).join(" ");
 assert.ok(["serve first", "backup", "serve restored"].includes(mode));
 assert.ok(process.platform === "linux" && process.getuid() === 65534 && process.env.FDE_INTEGRATION_CI === "1");
@@ -55,11 +64,18 @@ function digest(file) {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 function bootstrap(command, extraEnv = {}) {
-  execFileSync(node, [path.join(release, "tools/bootstrap/cli.mjs"), command], {
-    env: { ...env, ...extraEnv }, stdio: ["ignore", "ignore", "inherit"], timeout: 30_000,
+  stage = "bootstrap-" + command;
+  const result = spawnSync(node, [path.join(release, "tools/bootstrap/cli.mjs"), command], {
+    env: { ...env, ...extraEnv }, encoding: "utf8", timeout: 30_000,
   });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const refused = result.stderr.match(/"code":"(BOOTSTRAP_[A-Z_]+)"/);
+    throw Object.assign(new Error("Bootstrap failed"), { code: refused?.[1] });
+  }
 }
 function initDirs() {
+  stage = "fresh-data";
   assert.deepEqual(fs.readdirSync(data), [], "Data mount must be fresh");
   for (const name of ["database", "files", "tmp"]) fs.mkdirSync(path.join(data, name), { mode: 0o700 });
 }
@@ -68,9 +84,27 @@ function serve() {
   // Replace the harness process. Docker's init delivers SIGTERM to the
   // packaged entrypoint and reaps children on container shutdown.
   const launcher = path.join(release, "bin/fde");
+  stage = "launch";
   process.execve("/bin/sh", ["sh", launcher], env);
 }
 const Database = createRequire(path.join(release, "package.json"))("better-sqlite3");
+// Record only DDL fingerprints on the synthetic live volume. If normal use
+// adds or modifies a schema object, distinguish it from damage during backup.
+function schemaObjects(db) {
+  return Object.fromEntries(db.prepare(`SELECT name,sql FROM sqlite_master
+    WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name`).all()
+    .map(({ name, sql }) => [name, createHash("sha256").update(sql).digest("hex")]));
+}
+function compareSchema(db) {
+  const before = JSON.parse(fs.readFileSync(path.join(data, "initial-schema.json"), "utf8"));
+  const after = schemaObjects(db);
+  for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (before[name] === after[name]) continue;
+    const kind = !Object.hasOwn(before, name) ? "added" : !Object.hasOwn(after, name) ? "removed" : "changed";
+    const identifier = /^[a-z_][a-z0-9_]{0,79}$/i.test(name) ? name : "nonstandard_identifier";
+    console.log(`FDE_BUSINESS_SCHEMA_CHANGE ${kind} ${identifier}`);
+  }
+}
 function readAttachments(db) {
   assert.equal(db.pragma("integrity_check", { simple: true }), "ok");
   assert.deepEqual(db.pragma("foreign_key_check"), []);
@@ -94,8 +128,14 @@ if (mode === "serve first") {
     "FEATURE_PROJECT_SPACE=true", "FEATURE_PROJECT_MEMORY_WRITE=true", ""].join("\n");
   fs.writeFileSync(env.DOTENV_CONFIG_PATH, config, { flag: "wx", mode: 0o600 });
   bootstrap("init", { FDE_BOOTSTRAP_ADMIN_NAME: username, FDE_BOOTSTRAP_ADMIN_PASSWORD: password });
+  stage = "initial-schema";
+  const initialDb = new Database(env.DATABASE_PATH, { readonly: true, fileMustExist: true });
+  try {
+    fs.writeFileSync(path.join(data, "initial-schema.json"), JSON.stringify(schemaObjects(initialDb)), { flag: "wx", mode: 0o600 });
+  } finally { initialDb.close(); }
   serve();
 } else if (mode === "backup") {
+  stage = "cold-backup";
   assert.deepEqual(fs.readdirSync(checkpoint), [], "Checkpoint mount must be fresh");
   // Source is already stopped and mounted read-only. Copy its cold database
   // and any outstanding WAL together. SQLite can rebuild its transient shared
@@ -109,6 +149,7 @@ if (mode === "serve first") {
   const db = new Database(working, { fileMustExist: true });
   let refs;
   try {
+    compareSchema(db);
     refs = readAttachments(db);
     await db.backup(snapshotDb);
   } finally { db.close(); }
@@ -130,6 +171,7 @@ if (mode === "serve first") {
   console.log("FDE_BUSINESS_CHECKPOINT complete");
 } else {
   initDirs();
+  stage = "restore-manifest";
   const manifest = JSON.parse(fs.readFileSync(path.join(checkpoint, "checkpoint.json"), "utf8"));
   assert.equal(manifest.format, 1);
   assert.equal(manifest.commit, commit);
@@ -138,10 +180,13 @@ if (mode === "serve first") {
   const names = [dbName, markerName, configName, ...manifest.refs.map(attachmentName)];
   assert.deepEqual(Object.keys(manifest.hashes).sort(), [...names].sort());
   for (const name of names) {
+    stage = name === dbName ? "restore-db" : name === markerName ? "restore-marker" :
+      name === configName ? "restore-config" : "restore-attachment";
     const target = path.join(data, name);
     copyFile(path.join(checkpoint, name), target);
     assert.equal(digest(target), manifest.hashes[name], "Restore checksum mismatch");
   }
+  stage = "restore-integrity";
   const db = new Database(env.DATABASE_PATH, { readonly: true, fileMustExist: true });
   try { assert.deepEqual(readAttachments(db), manifest.refs); } finally { db.close(); }
   console.log("FDE_BUSINESS_RESTORE verified");
