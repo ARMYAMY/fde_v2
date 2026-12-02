@@ -203,6 +203,25 @@ export const projects = sqliteTable(
   ]
 );
 
+// Stable keys and tombstones make ambiguous create/delete responses recoverable.
+export const projectKeyItems = sqliteTable("project_key_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  key: text("key").notNull(),
+  text: text("text").notNull(),
+  initialText: text("initial_text").notNull(),
+  version: integer("version").notNull().default(0),
+  lastOperation: text("last_operation").notNull(),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  updatedBy: integer("updated_by").notNull().references(() => users.id),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+  deletedAt: integer("deleted_at", { mode: "timestamp" }),
+}, table => [
+  uniqueIndex("idx_project_key_items_key").on(table.projectId, table.key),
+  index("idx_project_key_items_order").on(table.projectId, table.createdAt, table.id),
+]);
+
 export const projectMembers = sqliteTable(
   "project_members",
   {

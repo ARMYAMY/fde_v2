@@ -69,6 +69,8 @@ try {
         projectId:1, expectedVersion:current.project.version, [field]:"重启验收-"+field,
       });
     }
+    await newOwner.project.createKeyItem.mutate({projectId:1,key:"13900000-0000-4000-8000-000000000001",text:"重启事项一"});
+    await newOwner.project.createKeyItem.mutate({projectId:1,key:"13900000-0000-4000-8000-000000000002",text:"重启事项二"});
   } else if (process.argv[2] !== "read") {
     throw Error("Unknown synthetic restart action");
   }
@@ -76,6 +78,7 @@ try {
   const previous = await oldOwner.project.get.query({ projectId: 1 });
   console.log(
     JSON.stringify({
+      keyItems: (await oldOwner.project.listKeyItems.query({projectId:1})).map(item=>item.text),
       overview: Object.fromEntries(["background", "objective", "scope", "acceptance"].map(field => [field, detail.project[field as "acceptance"]])),
       ownerUserId: detail.project.ownerUserId,
       stageId: detail.project.stageId,
