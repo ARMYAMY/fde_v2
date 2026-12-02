@@ -1624,8 +1624,18 @@ describe("AI project review workflow on isolated SQLite", () => {
       (await f.ownerApi.projectMemory.previewAiReviewBatch(input)).valid
     ).toBe(true);
     const before = snapshot();
+    // Enqueueing early must not trigger the fault: the success would fail the
+    // rejects assertion below. Check the candidate and dependent writes first.
     sqlite.exec(`CREATE TRIGGER fail_review_summary BEFORE INSERT ON background_jobs
       WHEN NEW.job_type = 'project_summary_generate'
+        AND (SELECT COUNT(*) FROM project_ai_candidates
+             WHERE project_id = json_extract(NEW.payload_json, '$.projectId') AND status = 'accepted') = 6
+        AND (SELECT COUNT(*) FROM delivery_requirement_links
+             WHERE project_id = json_extract(NEW.payload_json, '$.projectId')) = 2
+        AND EXISTS (SELECT 1 FROM requirement_revisions)
+        AND EXISTS (SELECT 1 FROM decision_options)
+        AND EXISTS (SELECT 1 FROM project_task_requirement_links)
+        AND EXISTS (SELECT 1 FROM delivery_artifacts)
       BEGIN SELECT RAISE(ABORT, 'synthetic final summary failure'); END`);
     await expect(
       f.ownerApi.projectMemory.commitAiReviewBatch(input)
