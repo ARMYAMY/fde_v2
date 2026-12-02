@@ -47,6 +47,10 @@ Issue #120 的 `tests/integration/projectAiPipeline.test.ts` 从真实 Hono/tRPC
 
 [Issue #125](https://github.com/ARMYAMY/fde_v2/issues/125) 仅迁移整理请求：原路由保留接口检查，应用用例移至 api/application/project-ai/requestOrganize.ts，SQL 移至 db/repositories/project-ai/organizeRepository.ts。现有26项 pipeline 及 Excel 失败重试等测试不弱化；正式执行结果查关联 PR，不将路径迁移当作新功能验收。db 已被类型/源码检查纳入；项目模块增加新仓储归属，覆盖 include 增加 db/repositories/**/*.ts，原数字门槛不变，防止移动实现后漏统计。其他 api/repositories 与连接属于待迁过渡，不在本批全量搬动。
 
+## 候选规则兼容验证
+
+[#179](https://github.com/ARMYAMY/fde_v2/issues/179) 的[去重测试](unit/projectAiCandidateRules.test.ts)对照[合成夹具](support/projectAiCandidateGoldens.ts)中 12 组固定材料和 SHA-256，涵盖九类候选、缺省字段、显式 undefined/null 与项目变化。[证据测试](unit/projectAiCandidateEvidence.test.ts)从 Worker 传入生成用例的回调检查原文 UTF-16 偏移、表格歧义及 OCR 回退，同时检查旧公开入口的展示和引用匹配。生成、真实 SQLite 保存与人工确认由原 projectAiPipeline 和 projectAiWorkflow 测试覆盖。
+
 ## 数据与隔离
 
 [Issue #128](https://github.com/ARMYAMY/fde_v2/issues/128) 迁移候选生成主体，旧 Worker 入口委托 api/application/project-ai/extractCandidates.ts，查询和候选/run 保存事务位于 db/repositories/project-ai/candidateRepository.ts。旧去重键/证据定位通过内部普通函数参数保持单一实现，生成专用去重 SQL 随事务迁到仓储。原26项 pipeline、生成工作流及文件故障回归不弱化；提示词/模型参数与 SQL/事务另作静态对照，不能用静态对照替代运行。db/project-ai 已被类型、模块和覆盖纳入，本批不修改配置或门槛；新文件是否实际覆盖以本 PR 的隔离报告核对。未运行实际 dev push 检查（PR 尚待用户评审 Agent，通过前不合并），不调用真实服务器、模型或数据。
