@@ -1,11 +1,15 @@
 /** Add architecture collections without changing project or source-document data. */
 import Database from "better-sqlite3";
 import path from "node:path";
-const db = new Database(process.env.DATABASE_PATH || path.join(process.cwd(), "fde_training.db"), { fileMustExist: true });
+const db = new Database(
+  process.env.DATABASE_PATH || path.join(process.cwd(), "fde_training.db"),
+  { fileMustExist: true }
+);
 try {
   db.pragma("foreign_keys = ON");
   db.transaction(() => {
-    if (!(db.pragma("table_info(projects)") as unknown[]).length) throw Error("Run project foundation migrations first");
+    if (!(db.pragma("table_info(projects)") as unknown[]).length)
+      throw Error("Run project foundation migrations first");
     db.exec(`
       CREATE TABLE IF NOT EXISTS project_architecture_files (
         id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
@@ -27,9 +31,16 @@ try {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_project_architecture_operation ON project_architecture_revisions(project_id,operation_id);
       CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL DEFAULT (unixepoch()));
     `);
-    db.prepare("INSERT OR IGNORE INTO schema_migrations(id) VALUES (?)").run("20261202_project_architecture_v1");
-    if (db.pragma("quick_check", { simple: true }) !== "ok" || (db.pragma("foreign_key_check") as unknown[]).length)
+    db.prepare("INSERT OR IGNORE INTO schema_migrations(id) VALUES (?)").run(
+      "20261202_project_architecture_v1"
+    );
+    if (
+      db.pragma("quick_check", { simple: true }) !== "ok" ||
+      (db.pragma("foreign_key_check") as unknown[]).length
+    )
       throw Error("Architecture migration integrity check failed");
   })();
   console.log("project architecture migration complete");
-} finally { db.close(); }
+} finally {
+  db.close();
+}
