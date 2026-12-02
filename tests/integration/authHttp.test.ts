@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import * as schema from "@db/schema";
 import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
@@ -1144,27 +1144,29 @@ describe("project technology stack through HTTP", () => {
 
   it("recovers a lost response by actor, project, operation and payload even after another save", async () => {
     const f = projectFixture();
-    const token = await login(f.owner.username);
-    const owner = api(token).project;
-    const member = api(await login(f.member.username)).project;
+    const token = await login(f.member.username);
+    const author = api(token).project;
+    const otherEditor = api(await login(f.owner.username)).project;
     const lost = api(token, () => { throw Error("synthetic response lost after commit"); }).project;
     const input = { projectId: f.project.id, expectedVersion: 0, operationId: randomUUID(), rows: [row("框架")] };
     await expect(lost.saveTechStack.mutate(input)).rejects.toThrow();
-    expect(await member.getTechStack.query({ projectId: f.project.id })).toEqual({ version: 1, rows: input.rows });
-    await expect(member.saveTechStack.mutate(input)).rejects.toMatchObject({ data: { code: "CONFLICT" } });
-    const newest = await member.saveTechStack.mutate({
+    expect(await otherEditor.getTechStack.query({ projectId: f.project.id })).toEqual({ version: 1, rows: input.rows });
+    await expect(otherEditor.saveTechStack.mutate(input)).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    const newest = await otherEditor.saveTechStack.mutate({
       ...input, operationId: randomUUID(), expectedVersion: 1, rows: [row("数据库")],
     });
     const committed = state();
-    expect(await owner.saveTechStack.mutate(input)).toEqual(newest);
-    await expect(owner.saveTechStack.mutate({ ...input, rows: [row("other")] }))
+    expect(await author.saveTechStack.mutate(input)).toEqual(newest);
+    await expect(author.saveTechStack.mutate({ ...input, rows: [row("other")] }))
       .rejects.toMatchObject({ data: { code: "CONFLICT" } });
-    await expect(owner.saveTechStack.mutate({ ...input, expectedVersion: 2 }))
+    await expect(author.saveTechStack.mutate({ ...input, expectedVersion: 2 }))
       .rejects.toMatchObject({ data: { code: "CONFLICT" } });
     expect(state()).toEqual(committed);
     db.update(schema.projectMembers).set({ leftAt: new Date() })
-      .where(eq(schema.projectMembers.userId, f.owner.id)).run();
-    await expect(owner.saveTechStack.mutate(input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      .where(and(eq(schema.projectMembers.projectId, f.project.id), eq(schema.projectMembers.userId, f.member.id))).run();
+    const revoked = state();
+    await expect(author.saveTechStack.mutate(input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    expect(state()).toEqual(revoked);
   });
 
   it("accepts just one writer from a shared version", async () => {
