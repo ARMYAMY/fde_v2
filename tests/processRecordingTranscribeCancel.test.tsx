@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transcribeAudio } from "../src/lib/senseaudio";
 import ProcessRecording from "../src/pages/ProcessRecording";
 
-vi.mock("react-router", () => ({ Link: () => null }));
+vi.mock("react-router", () => ({ Link: () => null, useLocation: () => ({ state: null }) }));
 vi.mock("mammoth", () => ({
   default: { extractRawText: vi.fn(async () => ({ value: "" })) },
 }));

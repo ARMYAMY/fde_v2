@@ -759,3 +759,116 @@ test("legacy browser criteria never mask the server or upload themselves", async
   await expect(page.getByText("旧浏览器草稿",{exact:true})).toBeVisible();
   expect((await api.project.get.query({projectId:1})).project.acceptance).toBe("团队完成标准");
 });
+
+
+test("key items share add/edit/delete between accounts and preserve old browser drafts",async({page,browser},info)=>{
+  const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));
+  await login(page);await project(page);
+  const api=projectApi(page), current=await api.project.listKeyItems.query({projectId:1});
+  const index=current.length+1;
+  await page.getByRole("button",{name:"添加关键事项",exact:true}).click();
+  const edit=page.getByRole("button",{name:"编辑关键事项 "+index,exact:true});
+  await expect(edit).toHaveText("新关键事项");await edit.click();
+  await page.getByRole("textbox",{name:"关键事项 "+index,exact:true}).fill("两名成员共享的关键事项");
+  await page.getByRole("heading",{name:"关键事项",exact:true}).click();
+  await expect(edit).toHaveText("两名成员共享的关键事项");
+  const context=await browser.newContext({baseURL:new URL(page.url()).origin});
+  try {
+    const other=await context.newPage();await login(other,"fixture-member");await project(other);
+    const otherEdit=other.getByRole("button",{name:"编辑关键事项 "+index,exact:true});
+    await expect(otherEdit).toHaveText("两名成员共享的关键事项");await otherEdit.click();
+    await other.getByRole("textbox",{name:"关键事项 "+index,exact:true}).fill("成员更新后的关键事项");
+    await other.getByRole("heading",{name:"关键事项",exact:true}).click();await expect(otherEdit).toHaveText("成员更新后的关键事项");
+    await page.reload();await expect(edit).toHaveText("成员更新后的关键事项");
+    await logOut(other);await login(other,"fixture-viewer");await project(other);
+    await expect(other.getByRole("region",{name:"关键事项卡片",exact:true}).getByText("成员更新后的关键事项",{exact:true})).toBeVisible();
+    await expect(other.getByRole("button",{name:"添加关键事项",exact:true})).toHaveCount(0);
+    await expect(other.getByRole("button",{name:/^(编辑|删除)关键事项/})).toHaveCount(0);
+    const user=(await api.auth.me.query()).user;
+    await page.evaluate(userId=>{
+      const key="fde:project-ui:v1:"+userId+":1",local=JSON.parse(localStorage.getItem(key)||"{}");
+      local.overview={architecture:{system:[],business:[]},stack:[],acceptance:"",...local.overview,keyItems:[{id:"old-key-item",text:"本机旧事项不自动上传"}]};
+      localStorage.setItem(key,JSON.stringify(local));
+    },user.id);
+    await page.reload();await expect(edit).toHaveText("成员更新后的关键事项");
+    await page.getByText("本机旧关键事项（未同步）",{exact:true}).click();
+    await expect(page.getByText("1. 本机旧事项不自动上传",{exact:true})).toBeVisible();
+    expect((await api.project.listKeyItems.query({projectId:1})).map(i=>i.text)).not.toContain("本机旧事项不自动上传");
+    for(const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+      await page.setViewportSize(viewport);
+      if(viewport.width<1024) await expect(page.locator("aside")).not.toBeInViewport();
+      await page.getByRole("heading",{name:"关键事项",exact:true}).scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+      await info.attach("key-items-"+viewport.width,{body:await page.screenshot({animations:"disabled"}),contentType:"image/png"});
+    }
+    expect(errors).toEqual([]);
+    await page.getByRole("button",{name:"删除关键事项 "+index,exact:true}).click();
+    let dialog=page.getByRole("dialog",{name:"删除这条关键事项？"});await dialog.getByRole("button",{name:"取消",exact:true}).click();
+    await expect(edit).toBeVisible();
+    await page.getByRole("button",{name:"删除关键事项 "+index,exact:true}).click();
+    dialog=page.getByRole("dialog",{name:"删除这条关键事项？"});await dialog.getByRole("button",{name:"删除",exact:true}).click();
+    await expect(page.getByRole("region",{name:"关键事项卡片",exact:true}).locator(".fo-key-card")).toHaveCount(current.length);
+    await other.reload();await expect(other.getByRole("region",{name:"关键事项卡片",exact:true}).getByText("成员更新后的关键事项",{exact:true})).toHaveCount(0);
+  } finally {await context.close();}
+});
+
+test("key item drafts retain 201 characters, failed edits and version conflicts",async({page})=>{
+  await login(page);const api=projectApi(page);
+  const row=await api.project.createKeyItem.mutate({projectId:1,key:crypto.randomUUID(),text:"关键事项异常测试"});
+  await project(page);
+  const index=(await api.project.listKeyItems.query({projectId:1})).findIndex(i=>i.key===row.key);
+  const card=page.getByRole("region",{name:"关键事项卡片",exact:true}).locator(".fo-key-card").nth(index);
+  await card.getByRole("button",{name:/^编辑关键事项/}).click();
+  const field=card.getByRole("textbox");await field.fill("字".repeat(201));await page.getByRole("heading",{name:"关键事项",exact:true}).click();
+  await expect(field).toHaveValue("字".repeat(201));await expect(card).toContainText("201/200");
+  await page.route("**/api/trpc/project.updateKeyItem*",route=>route.abort());
+  await field.fill("请求失败保留的输入");await page.getByRole("heading",{name:"关键事项",exact:true}).click();
+  await expect(field).toBeEnabled();await expect(field).toHaveValue("请求失败保留的输入");
+  expect((await api.project.getKeyItem.query({projectId:1,key:row.key}))?.text).toBe("关键事项异常测试");
+  await page.unroute("**/api/trpc/project.updateKeyItem*");
+  await api.project.updateKeyItem.mutate({projectId:1,key:row.key,text:"他人更新",expectedVersion:0,operationId:crypto.randomUUID()});
+  await field.fill("本人的过期输入");await page.getByRole("heading",{name:"关键事项",exact:true}).click();
+  await expect(field).toBeEnabled();await expect(field).toHaveValue("本人的过期输入");
+  expect((await api.project.getKeyItem.query({projectId:1,key:row.key}))?.text).toBe("他人更新");
+  await page.reload();const fresh=page.getByRole("region",{name:"关键事项卡片",exact:true}).locator(".fo-key-card").nth(index);
+  await fresh.getByRole("button",{name:/^编辑关键事项/}).click();await fresh.getByRole("textbox").fill("𠮷".repeat(200));
+  await page.getByRole("heading",{name:"关键事项",exact:true}).click();await expect(fresh.getByRole("textbox")).toHaveCount(0);
+  expect((await api.project.getKeyItem.query({projectId:1,key:row.key}))?.text).toBe("𠮷".repeat(200));
+});
+
+test("key item create survives refresh after failure and reconciles lost edit/delete responses",async({page})=>{
+  await login(page);await project(page);const api=projectApi(page);
+  const initial=await api.project.listKeyItems.query({projectId:1});
+  await page.route("**/api/trpc/project.createKeyItem*",route=>route.abort());
+  await page.getByRole("button",{name:"添加关键事项",exact:true}).click();
+  await expect(page.getByRole("button",{name:"重试新增",exact:true})).toBeEnabled();
+  await page.reload();await expect(page.getByRole("button",{name:"重试新增",exact:true})).toBeEnabled();
+  expect(await api.project.listKeyItems.query({projectId:1})).toHaveLength(initial.length);
+  await page.unroute("**/api/trpc/project.createKeyItem*");
+  const dropAfterCommit=async(route:import("@playwright/test").Route)=>{const response=await route.fetch();expect(response.ok()).toBe(true);await route.abort();};
+  await page.route("**/api/trpc/project.createKeyItem*",dropAfterCommit);
+  await page.getByRole("button",{name:"重试新增",exact:true}).click();
+  await expect(page.getByRole("button",{name:"重试新增",exact:true})).toHaveCount(0);
+  const list=await api.project.listKeyItems.query({projectId:1});expect(list).toHaveLength(initial.length+1);const row=list.at(-1)!;
+  const index=list.length, edit=page.getByRole("button",{name:"编辑关键事项 "+index,exact:true});
+  await page.route("**/api/trpc/project.updateKeyItem*",dropAfterCommit);
+  await edit.click();await page.getByRole("textbox",{name:"关键事项 "+index,exact:true}).fill("丢响应仍确认保存");
+  await page.getByRole("heading",{name:"关键事项",exact:true}).click();await expect(edit).toHaveText("丢响应仍确认保存");
+  expect((await api.project.getKeyItem.query({projectId:1,key:row.key}))?.version).toBe(1);
+  await page.route("**/api/trpc/project.deleteKeyItem*",route=>route.abort());
+  const remove=page.getByRole("button",{name:"删除关键事项 "+index,exact:true});await remove.click();
+  await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();
+  await expect(remove).toBeEnabled();await expect(edit).toBeVisible();
+  await page.unroute("**/api/trpc/project.deleteKeyItem*");await page.route("**/api/trpc/project.deleteKeyItem*",dropAfterCommit);
+  // Lose both the delete response and its immediate reconciliation read.
+  await page.route("**/api/trpc/project.getKeyItem*",route=>route.abort());
+  await remove.click();await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();
+  await expect(remove).toBeEnabled();await expect(edit).toBeVisible();
+  await expect(page.getByText("删除结果未确认",{exact:true})).toBeVisible();
+  await page.unroute("**/api/trpc/project.getKeyItem*");
+  // Retry the same operation: the server returns the original deletion receipt.
+  await remove.click();await page.getByRole("dialog",{name:"删除这条关键事项？"}).getByRole("button",{name:"删除",exact:true}).click();
+  await expect(page.getByRole("region",{name:"关键事项卡片",exact:true}).locator(".fo-key-card")).toHaveCount(initial.length);
+  expect(await api.project.listKeyItems.query({projectId:1})).toHaveLength(initial.length);
+  expect((await api.project.getKeyItem.query({projectId:1,key:row.key}))?.version).toBe(2);
+});

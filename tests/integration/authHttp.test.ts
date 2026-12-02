@@ -9,7 +9,7 @@ import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken, verifyAccessToken } from "../../api/services/authToken";
 import { hashPasswordSync } from "../../api/services/passwords";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { clearAccountFailures, recordPasswordFailure } from "../../api/services/passwordAttempts";
 
 // No mocked context, account service, JWT, database, or business API.
@@ -970,5 +970,108 @@ describe("shared project overview fields", () => {
     sqlite.exec("CREATE TRIGGER acceptance_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'acceptance rollback'); END");
     await expect(writer.project.update.mutate({projectId:f.project.id,expectedVersion:0,acceptance:"must roll back"})).rejects.toThrow();
     expect(projectWriteState()).toEqual(before);
+  });
+});
+
+
+describe("shared project key items through real HTTP", () => {
+  const state = () => ({...projectWriteState(), keyItems:db.select().from(schema.projectKeyItems).all()});
+  it("shares per-item edits, stable order and tombstoned deletion between independent accounts",async()=>{
+    const f=projectFixture(), a=api(await login(f.owner.username)), b=api(await login(f.member.username));
+    const input={projectId:f.project.id,key:randomUUID(),text:"First"};
+    const first=await a.project.createKeyItem.mutate(input);
+    const second=await b.project.createKeyItem.mutate({...input,key:randomUUID(),text:"Second"});
+    expect(await b.project.listKeyItems.query({projectId:f.project.id})).toEqual([first,second]);
+    const edit={...input,text:"Member edit",expectedVersion:0,operationId:randomUUID()};
+    const edited=await b.project.updateKeyItem.mutate(edit);
+    await expect(a.project.updateKeyItem.mutate({...edit,text:"stale",operationId:randomUUID()})).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    // Another item can still use its own v0 although project metadata has advanced.
+    const editedSecond=await a.project.updateKeyItem.mutate({...edit,key:second.key,text:"Other item",operationId:randomUUID()});
+    expect(await a.project.listKeyItems.query({projectId:f.project.id})).toEqual([edited,editedSecond]);
+    const deleted=await a.project.deleteKeyItem.mutate({...input,expectedVersion:1,operationId:randomUUID()});
+    expect(deleted.deletedAt).toBeInstanceOf(Date);
+    expect(await b.project.listKeyItems.query({projectId:f.project.id})).toEqual([editedSecond]);
+    await expect(b.project.updateKeyItem.mutate({...edit,expectedVersion:2,operationId:randomUUID()})).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect((await a.project.createKeyItem.mutate(input)).deletedAt).toBeInstanceOf(Date);
+    expect(db.select().from(schema.projectKeyItems).all()).toHaveLength(2);
+    expect((await a.project.get.query({projectId:f.project.id})).project).toMatchObject({version:5,memoryRevision:5});
+  });
+  it("validates 200 Unicode codepoints including whitespace before trimming, and isolates writes",async()=>{
+    const f=projectFixture(), a=api(await login(f.owner.username));
+    const input={projectId:f.project.id,key:randomUUID(),text:"𠮷".repeat(200)};
+    await a.project.createKeyItem.mutate(input);
+    await expect(a.project.createKeyItem.mutate({...input,key:randomUUID(),text:input.text+" "})).rejects.toMatchObject({data:{code:"BAD_REQUEST"}});
+    await expect(a.project.updateKeyItem.mutate({...input,text:input.text+"\n",expectedVersion:0,operationId:randomUUID()})).rejects.toMatchObject({data:{code:"BAD_REQUEST"}});
+    const item=await a.project.updateKeyItem.mutate({...input,text:" 保留 ",expectedVersion:0,operationId:randomUUID()});
+    expect(item.text).toBe("保留");
+    expect((await a.project.listKeyItems.query({projectId:f.project.id}))).toHaveLength(1);
+    const other=db.insert(schema.projects).values({code:"KEY-OTHER",name:"Other",customerGroupId:f.project.customerGroupId,ownerUserId:f.owner.id}).returning().get();
+    expect(await a.project.getKeyItem.query({projectId:other.id,key:input.key})).toBeNull();
+    await expect(a.project.updateKeyItem.mutate({...input,projectId:other.id,expectedVersion:0,operationId:randomUUID()})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    await expect(a.project.deleteKeyItem.mutate({...input,projectId:other.id,expectedVersion:0,operationId:randomUUID()})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    expect(await a.project.listKeyItems.query({projectId:other.id})).toEqual([]);
+  });
+  it("checks read and edit permissions on every operation including retries",async()=>{
+    const f=projectFixture(), a=api(await login(f.owner.username)), viewer=api(await login(f.viewer.username));
+    const input={projectId:f.project.id,key:randomUUID(),text:"Permission protected"};
+    await a.project.createKeyItem.mutate(input);
+    expect(await viewer.project.listKeyItems.query({projectId:f.project.id})).toHaveLength(1);
+    const writes={...input,expectedVersion:0,operationId:randomUUID()};
+    await expect(viewer.project.createKeyItem.mutate({...input,key:randomUUID()})).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    await expect(viewer.project.updateKeyItem.mutate(writes)).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    await expect(viewer.project.deleteKeyItem.mutate(writes)).rejects.toMatchObject({data:{code:"FORBIDDEN"}});
+    db.update(schema.projects).set({accessLevel:"confidential"}).where(eq(schema.projects.id,f.project.id)).run();
+    await expect(viewer.project.listKeyItems.query({projectId:f.project.id})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    await expect(viewer.project.getKeyItem.query(input)).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    await expect(viewer.project.createKeyItem.mutate(input)).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
+    await expect(api().project.listKeyItems.query({projectId:f.project.id})).rejects.toMatchObject({data:{code:"UNAUTHORIZED"}});
+  });
+  it("rejects key reuse with another payload or creator and resolves simultaneous creation once",async()=>{
+    const f=projectFixture(), a=api(await login(f.owner.username)), b=api(await login(f.member.username));
+    const input={projectId:f.project.id,key:randomUUID(),text:"Unique create"};
+    const [one,two]=await Promise.all([a.project.createKeyItem.mutate(input),a.project.createKeyItem.mutate(input)]);
+    expect(one).toEqual(two);
+    const before=state();
+    await expect(a.project.createKeyItem.mutate({...input,text:"Another payload"})).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    await expect(b.project.createKeyItem.mutate(input)).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect(state()).toEqual(before);
+  });
+  it("recovers all three lost responses by identity and operation without repeating side effects",async()=>{
+    const f=projectFixture(), token=await login(f.owner.username), a=api(token);
+    const lost=api(token,()=>{throw Error("synthetic response lost after commit");});
+    const input={projectId:f.project.id,key:randomUUID(),text:"Response recovery"};
+    await expect(lost.project.createKeyItem.mutate(input)).rejects.toThrow();
+    expect(await a.project.getKeyItem.query(input)).toMatchObject({key:input.key,version:0});
+    let before=state();await a.project.createKeyItem.mutate(input);expect(state()).toEqual(before);
+    const update={...input,text:"Edited",expectedVersion:0,operationId:randomUUID()};
+    await expect(lost.project.updateKeyItem.mutate(update)).rejects.toThrow();
+    expect(await a.project.getKeyItem.query(input)).toMatchObject({text:"Edited",lastOperation:update.operationId,version:1});
+    before=state();await a.project.updateKeyItem.mutate(update);expect(state()).toEqual(before);
+    const remove={...input,expectedVersion:1,operationId:randomUUID()};
+    await expect(lost.project.deleteKeyItem.mutate(remove)).rejects.toThrow();
+    expect((await a.project.getKeyItem.query(input))?.deletedAt).toBeInstanceOf(Date);
+    before=state();await a.project.deleteKeyItem.mutate(remove);expect(state()).toEqual(before);
+    expect(await a.project.listKeyItems.query({projectId:f.project.id})).toEqual([]);
+  });
+  for(const action of ["create","update","delete"] as const) it("rolls back item, project revision, audit and event on "+action+" failure",async()=>{
+    const f=projectFixture(), a=api(await login(f.owner.username));
+    const input={projectId:f.project.id,key:randomUUID(),text:"Rollback"};
+    if(action!=="create") await a.project.createKeyItem.mutate(input);
+    const before=state();
+    sqlite.exec("CREATE TEMP TRIGGER key_items_outbox_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT,'key item transaction failure'); END");
+    try {
+      const writes={...input,text:"Changed",expectedVersion:0,operationId:randomUUID()};
+      await expect(action==="create" ? a.project.createKeyItem.mutate(input) : action==="update" ? a.project.updateKeyItem.mutate(writes) : a.project.deleteKeyItem.mutate(writes)).rejects.toThrow();
+      expect(state()).toEqual(before);
+    } finally { sqlite.exec("DROP TRIGGER key_items_outbox_failure"); }
+  });
+  it("rejects delete after another edit and accepts exactly one same-version writer",async()=>{
+    const f=projectFixture(), a=api(await login(f.owner.username)), b=api(await login(f.member.username));
+    const input={projectId:f.project.id,key:randomUUID(),text:"Race"};await a.project.createKeyItem.mutate(input);
+    const writes={...input,expectedVersion:0,operationId:randomUUID()};
+    const results=await Promise.allSettled([a.project.updateKeyItem.mutate({...writes,text:"A"}),b.project.updateKeyItem.mutate({...writes,operationId:randomUUID(),text:"B"})]);
+    expect(results.filter(r=>r.status==="fulfilled")).toHaveLength(1);
+    await expect(a.project.deleteKeyItem.mutate({...writes,operationId:randomUUID()})).rejects.toMatchObject({data:{code:"CONFLICT"}});
+    expect(await a.project.listKeyItems.query({projectId:f.project.id})).toHaveLength(1);
   });
 });

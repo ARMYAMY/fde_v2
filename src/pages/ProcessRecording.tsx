@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Link } from 'react-router';
+import { Link, parsePath, useLocation } from 'react-router';
 import {
   ArrowLeft,
   Upload,
@@ -32,6 +32,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
+import { findProjectDetailTab } from '@/components/project/projectDetailTabs';
 
  type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
  type Mode = 'audio' | 'text';
@@ -158,7 +159,25 @@ function restoreDraft(): RestoredDraft {
   return { state: merged, interrupted: null };
 }
 
+function returnDestination(source: unknown) {
+  if (typeof source === 'string') {
+    const { pathname } = parsePath(source);
+    const customer = pathname?.match(/^\/customers\/([^/\\]+)\/?$/);
+    if (customer && !/^(?:\.|%2e){1,2}$/i.test(customer[1])) {
+      return { path: source, label: '返回客户详情' };
+    }
+    const project = pathname?.match(/^\/projects\/(\d+)(?:\/([^/]+))?\/?$/);
+    if (project && Number.isSafeInteger(Number(project[1])) && Number(project[1]) > 0
+        && (!project[2] || findProjectDetailTab(project[2]))) {
+      return { path: source, label: '返回项目详情' };
+    }
+  }
+  return { path: '/customers', label: '返回客户总览' };
+}
+
 export default function ProcessRecording() {
+  const { state: navigationState } = useLocation();
+  const back = returnDestination(navigationState?.knowledgePackFrom);
   const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();
   // Try to restore saved state on mount
   const [bootState] = useState<RestoredDraft>(restoreDraft);
@@ -482,9 +501,10 @@ export default function ProcessRecording() {
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
       {/* Header */}
-      <div className="flex items-center gap-3">
-        <Link to="/customers" className="p-2 rounded-lg hover:bg-black/5 text-[#71717a]">
-          <ArrowLeft className="w-5 h-5" />
+      <div className="space-y-2">
+        <Link to={back.path} replace className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-600 hover:bg-black/5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed1c24]">
+          <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+          {back.label}
         </Link>
         <div>
           <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#18181b]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>录音处理</h1>
