@@ -16,6 +16,10 @@ for (const absent of ["/source", "/scratch/workspace", "/dependencies", "/opt/no
 assert.throws(() => fs.writeFileSync(path.join(root, "app/unexpected-write"), "synthetic"));
 assert.throws(() => fs.writeFileSync(path.join(root, "runtime/node"), "synthetic"));
 fs.mkdirSync(path.join(data, "files")); fs.mkdirSync(path.join(data, "tmp"));
+// B refuses group/world-writable database parents. The shared CI mount is
+// writable for UID 65534, but the actual database lives in its own private dir.
+fs.mkdirSync(path.join(data, "database"), { mode: 0o700 });
+assert.equal(fs.statSync(path.join(data, "database")).mode & 0o077, 0);
 fs.writeFileSync(path.join(data, "test.env"), "# synthetic integration rehearsal only\n");
 const req = createRequire(path.join(root, "package.json"));
 const Database = req("better-sqlite3");
@@ -64,7 +68,7 @@ function pdf() {
 fs.writeFileSync(path.join(data, "synthetic.pdf"), pdf());
 const env = { PATH: "/usr/bin:/bin", HOME: data, TMPDIR: path.join(data, "tmp"), XDG_CACHE_HOME: path.join(data, "tmp/cache"),
   PROJECT_DOCUMENT_PARSER_PATH: path.join(root, "app/document-parser-child.js"),
-  DATABASE_PATH: path.join(data, "fixture.sqlite"), PROJECT_FILE_ROOT: path.join(data, "files"), DOTENV_CONFIG_PATH: path.join(data, "test.env"),
+  DATABASE_PATH: path.join(data, "database/fixture.sqlite"), PROJECT_FILE_ROOT: path.join(data, "files"), DOTENV_CONFIG_PATH: path.join(data, "test.env"),
   APP_SECRET: randomBytes(32).toString("hex"), VISIT_AI_ANALYSIS_ENABLED: "false", FEATURE_PROJECT_MEMORY_WORKER: "false", FEATURE_OPENJIUWEN_MEMORY_AUTO: "false" };
 const parsed = [];
 for (const [name, kind, expected] of [["synthetic.docx", "docx", "FDE portable"], ["synthetic.xlsx", "spreadsheet", "FDE"], ["synthetic.pdf", "pdf_text", "FDE portable"], ["synthetic.png", "image_ocr", "FDE"]]) {
