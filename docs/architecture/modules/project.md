@@ -65,7 +65,7 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 [Issue #179](https://github.com/ARMYAMY/fde_v2/issues/179) 将展示、引用匹配、定位及去重材料构造提取至 [candidateRules](../../../domain/project-ai/candidateRules.ts)。[candidateDedupeKey](../../../api/core/project-ai/candidateDedupeKey.ts) 对材料计算 SHA-256。旧服务保留调用方使用的导出，并把同一定位函数和去重函数传给生成用例。仓储在保存候选的同步事务内计算键，单条审核沿旧入口校验已有键。九类人工确认事务、拒绝和只附证据路径仍由原路由与服务负责。
 
-既有26项 [pipeline](../../../tests/integration/projectAiPipeline.test.ts)、[生成/确认工作流](../../../api/services/projectAiWorkflow.test.ts) 和 [文件故障](../../../tests/integration/documentFailure.test.ts) 保留；本批不通过改测试、提示词或重试语义让迁移变绿。原执行权/迟到输出、来源变化等风险仍另验，不因代码搬迁视为已修复。PR #127 正在修改 module-map 与前端，本批不触碰这些文件，原模块地图可通过本卡导航新入口。
+既有26项 [pipeline](../../../tests/integration/projectAiPipeline.test.ts)、[生成/确认工作流](../../../api/services/projectAiWorkflow.test.ts) 和 [文件故障](../../../tests/integration/documentFailure.test.ts) 保留；本批不通过改测试、提示词或重试语义让迁移变绿。原执行权/迟到输出、来源变化等风险仍另验，不因代码搬迁视为已修复。实施 #128 时，PR #127 正在修改模块地图与前端，#128 通过本卡登记了生成用例的入口。
 
 本批来源、目标、CI 和未覆盖项见 [Issue #128](https://github.com/ARMYAMY/fde_v2/issues/128) 关联 PR。完成作者自检和 CI 后交用户指定 PR Agent 评审，通过前保持未合并；作者自检不代替该评审。源码迁移不等于 main 晋级、服务器部署或真实模型/客户业务验收。
 
