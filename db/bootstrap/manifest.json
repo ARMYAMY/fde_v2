@@ -1,14 +1,14 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261201-v1",
-  "initialSource": "4186721f27fd0f02387857dc857c9f34f61df9ec",
-  "schemaSha256": "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855",
+  "baselineId": "fde-core-20261202-v2",
+  "initialSource": "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
+  "schemaSha256": "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c",
   "steps": [
     {
-      "id": "20261201-core-schema-v1",
+      "id": "20261202-core-schema-v2",
       "kind": "schema",
       "file": "baseline.sql",
-      "sha256": "b965dbaa05d989b39eb71bd97b2b08a9133871c4ee69f324892a870e8e85d0ec"
+      "sha256": "57469eb4656f41c11a78ff4ff973c4125ce4f3ada040ab5c0325764ff6418356"
     },
     {
       "id": "20261201-core-foundation-v1",

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "../schema";
 
-export const BASELINE_SOURCE = "4186721f27fd0f02387857dc857c9f34f61df9ec";
+export const BASELINE_SOURCE = "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b";
 
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
