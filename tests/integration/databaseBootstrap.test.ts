@@ -102,6 +102,33 @@ it("does not reset changed passwords or erase business records on repeated initi
   expect(read(filename, db => db.prepare("SELECT COUNT(*) FROM customer_groups").pluck().get())).toBe(1);
 });
 
+it("creates key-item indexes, foreign keys and required recovery columns from the reviewed baseline", () => {
+  const filename = fixture(); initialize(filename);
+  read(filename, db => {
+    expect(db.pragma("index_list(project_key_items)")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "idx_project_key_items_key", unique: 1 }),
+      expect.objectContaining({ name: "idx_project_key_items_order", unique: 0 }),
+    ]));
+    for (const [index, columns] of [
+      ["idx_project_key_items_key", ["project_id", "key"]],
+      ["idx_project_key_items_order", ["project_id", "created_at", "id"]],
+    ] as const) {
+      expect((db.pragma(`index_info(${index})`) as { name: string }[]).map(row => row.name)).toEqual([...columns]);
+    }
+    const foreignKeys = db.pragma("foreign_key_list(project_key_items)") as { from: string; table: string; to: string }[];
+    expect(foreignKeys.map(row => `${row.from}:${row.table}:${row.to}`).sort()).toEqual([
+      "created_by:users:id", "project_id:projects:id", "updated_by:users:id",
+    ]);
+    const columns = db.pragma("table_info(project_key_items)");
+    expect(columns).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "initial_text", notnull: 1 }),
+      expect.objectContaining({ name: "last_operation", notnull: 1 }),
+      expect.objectContaining({ name: "version", notnull: 1, dflt_value: "0" }),
+      expect.objectContaining({ name: "deleted_at", notnull: 0 }),
+    ]));
+  });
+});
+
 it.each(["", "relative.sqlite"])("refuses a missing or relative database path: %j", filename => {
   expect(() => initialize(filename)).toThrow("BOOTSTRAP_ABSOLUTE_PATH_REQUIRED");
 });
@@ -258,18 +285,44 @@ it("serializes simultaneous first initializers without resetting the successful 
   expect(read(filename, db => db.prepare("SELECT COUNT(*) FROM users").pluck().get())).toBe(1);
 }, 40_000);
 
-it("logs in through actual Hono/tRPC, forces password change, then creates and reads a project on the bootstrapped database", () => {
-  const filename = fixture(); initialize(filename);
+function actor(filename: string, phase: "write" | "readback") {
   const result = spawnSync(process.execPath, [path.join(tools, "actor.mjs")], {
-    env: { ...process.env, FDE_BOOTSTRAP_FIXTURE_PATH: filename, FDE_BOOTSTRAP_FIXTURE_PASSWORD: password },
+    env: { ...process.env, FDE_BOOTSTRAP_FIXTURE_PATH: filename, FDE_BOOTSTRAP_FIXTURE_PASSWORD: password,
+      FDE_BOOTSTRAP_FIXTURE_PHASE: phase },
     encoding: "utf8", timeout: 30_000, maxBuffer: 512_000,
   });
   if (result.error) throw result.error;
   expect(result.status, result.stderr).toBe(0);
   const line = result.stdout.split("\n").find(value => value.startsWith("FDE_BOOTSTRAP_HTTP "));
   expect(line).toBeDefined();
-  expect(JSON.parse(line!.slice("FDE_BOOTSTRAP_HTTP ".length))).toEqual({ login: true, forcedPasswordChange: true,
-    revokedOldSession: true, customerCreated: true, projectCreated: true, acceptance: true, blockedFlag: true, overview: true });
   expect(result.stdout + result.stderr).not.toContain(password);
+  return JSON.parse(line!.slice("FDE_BOOTSTRAP_HTTP ".length)) as unknown;
+}
+
+it("uses actual HTTP auth/project/key-item CRUD on a new database and preserves them across repeated init/verify", () => {
+  const filename = fixture(); initialize(filename);
+  expect(actor(filename, "write")).toEqual({ login: true, forcedPasswordChange: true,
+    revokedOldSession: true, customerCreated: true, projectCreated: true, acceptance: true, blockedFlag: true, overview: true,
+    keyItems: { empty: true, created: true, updated: true, deleted: true, retained: true } });
+  const snapshot = () => read(filename, db => {
+    const user = db.prepare("SELECT password_hash,must_change_password,token_version FROM users").get() as
+      { password_hash: string; must_change_password: number; token_version: number };
+    return { passwordDigest: hash(user.password_hash), mustChangePassword: user.must_change_password,
+      tokenVersion: user.token_version, items: db.prepare("SELECT * FROM project_key_items ORDER BY id").all() as { deleted_at: number | null }[] };
+  });
+  const before = snapshot();
+  expect(before.mustChangePassword).toBe(0);
+  expect(before.tokenVersion).toBe(1);
+  expect(before.items).toHaveLength(2);
+  expect(before.items.filter(row => row.deleted_at === null)).toHaveLength(1);
+  for (const command of ["init", "verify", "init", "verify"]) {
+    const repeated = cli(filename, command);
+    expect(repeated.status, repeated.stderr).toBe(0);
+    expect(JSON.parse(repeated.stdout).status).toBe("verified");
+    expect(snapshot()).toEqual(before);
+  }
+  expect(actor(filename, "readback")).toEqual({ phase: "readback", passwordPreserved: true,
+    projectPreserved: true, keyItemsPreserved: true });
+  expect(snapshot()).toEqual(before);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
 }, 40_000);
