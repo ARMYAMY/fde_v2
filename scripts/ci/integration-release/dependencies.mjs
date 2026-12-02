@@ -14,7 +14,9 @@ export function copyRuntimeDependencies(source, output) {
   function locate(name, parent) {
     if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name)) throw Error("Invalid dependency name");
     const req = createRequire(path.join(parent, "package.json"));
-    for (const base of req.resolve.paths(name) ?? []) {
+    // A declared npm dependency can share a builtin name (string_decoder,
+    // events, buffer). Ask for ordinary package lookup paths, not builtin paths.
+    for (const base of req.resolve.paths("__fde_runtime_lookup__") ?? []) {
       const candidate = path.join(base, name);
       if (fs.existsSync(path.join(candidate, "package.json"))) {
         const real = fs.realpathSync(candidate);

@@ -76,9 +76,10 @@ const nodeLibraries = execFileSync("ldd", [path.join(output, "runtime/node")], {
 if (nodeLibraries.includes("not found")) throw Error("Unresolved Node runtime library");
 for (const line of nodeLibraries.split("\n")) { const found = line.match(/(?:=>\s*)?(\/\S+)/); if (found) libraries.add(found[1]); }
 const systemLibraries = [...libraries].sort().map(filename => {
-  // Record the actual shared object digest; target image/library versions are
-  // also retained in meta/os-prerequisites.txt and the CI provenance.
-  return { name: path.basename(filename), path: filename, sha256: sha256(fs.readFileSync(filename)) };
+  const real = fs.realpathSync(filename);
+  const owner = execFileSync("dpkg-query", ["--search", real], { encoding: "utf8" }).split("\n")[0].split(": ")[0];
+  const version = execFileSync("dpkg-query", ["-W", "-f=${Version}", owner], { encoding: "utf8" }).trim();
+  return { name: path.basename(filename), path: filename, package: owner, version, sha256: sha256(fs.readFileSync(filename)) };
 });
 function seal(dir) {
   for (const item of fs.readdirSync(dir, { withFileTypes: true })) {

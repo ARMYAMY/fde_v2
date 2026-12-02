@@ -39,15 +39,15 @@ test("verification rejects tampering, missing files, extra files and wrong sourc
 test("runtime closure retains nested versions, peer context and internal relative links", () => {
   const root = fixture(), dest = fixture();
   fs.mkdirSync(path.join(root, "node_modules/.pnpm/a/node_modules/a"), { recursive: true });
-  fs.mkdirSync(path.join(root, "node_modules/.pnpm/b/node_modules/b"), { recursive: true });
+  fs.mkdirSync(path.join(root, "node_modules/.pnpm/b/node_modules/string_decoder"), { recursive: true });
   fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { a: "1" } }));
-  fs.writeFileSync(path.join(root, "node_modules/.pnpm/a/node_modules/a/package.json"), JSON.stringify({ name: "a", version: "1", dependencies: { b: "2" } }));
-  fs.writeFileSync(path.join(root, "node_modules/.pnpm/b/node_modules/b/package.json"), JSON.stringify({ name: "b", version: "2" }));
+  fs.writeFileSync(path.join(root, "node_modules/.pnpm/a/node_modules/a/package.json"), JSON.stringify({ name: "a", version: "1", dependencies: { string_decoder: "2" } }));
+  fs.writeFileSync(path.join(root, "node_modules/.pnpm/b/node_modules/string_decoder/package.json"), JSON.stringify({ name: "string_decoder", version: "2" }));
   fs.symlinkSync(".pnpm/a/node_modules/a", path.join(root, "node_modules/a"));
-  fs.symlinkSync("../../b/node_modules/b", path.join(root, "node_modules/.pnpm/a/node_modules/b"));
+  fs.symlinkSync("../../b/node_modules/string_decoder", path.join(root, "node_modules/.pnpm/a/node_modules/string_decoder"));
   const result = copyRuntimeDependencies(root, dest); assert.equal(result.length, 2);
   const a = fs.realpathSync(path.join(dest, "node_modules/a"));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(a, "node_modules/b/package.json"))).version, "2");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(a, "node_modules/string_decoder/package.json"))).version, "2");
   inventory(dest);
   const missing = fixture(); fs.mkdirSync(path.join(missing, "node_modules"));
   fs.writeFileSync(path.join(missing, "package.json"), JSON.stringify({ dependencies: { missing: "1" } }));

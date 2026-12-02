@@ -68,7 +68,7 @@ const env = { PATH: "/usr/bin:/bin", HOME: data, TMPDIR: path.join(data, "tmp"),
   APP_SECRET: randomBytes(32).toString("hex"), VISIT_AI_ANALYSIS_ENABLED: "false", FEATURE_PROJECT_MEMORY_WORKER: "false", FEATURE_OPENJIUWEN_MEMORY_AUTO: "false" };
 const parsed = [];
 for (const [name, kind, expected] of [["synthetic.docx", "docx", "FDE portable"], ["synthetic.xlsx", "spreadsheet", "FDE"], ["synthetic.pdf", "pdf_text", "FDE portable"], ["synthetic.png", "image_ocr", "FDE"]]) {
-  const result = spawnSync(node, [path.join(root, "tools/parser-probe.mjs"), path.join(data, name)], { cwd: data, env, encoding: "utf8", timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+  const result = spawnSync(node, [path.join(root, "tools/parser-probe.mjs"), path.join(data, name)], { cwd: env.TMPDIR, env, encoding: "utf8", timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
   if (result.status !== 0) throw Error(`Production parser child failed (${name}): ${result.stderr.slice(-2500)}`);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.parserType, kind); assert.ok(payload.text.includes(expected), `Missing parsed fixture text: ${name}`);
@@ -87,6 +87,7 @@ if (manifest.bootstrap.available) {
   bootstrap = { status: "initialized", login: "pending-C-full-business-acceptance" };
 }
 const app = spawn(path.join(root, "bin/fde"), [], { cwd: data, env: { ...env, PORT: "18080" }, stdio: ["ignore", "pipe", "pipe"] });
+const closed = new Promise(resolve => app.once("close", resolve));
 let logs = "";
 app.stdout.on("data", b => { logs = (logs + b).slice(-6000); });
 app.stderr.on("data", b => { logs = (logs + b).slice(-6000); });
@@ -103,7 +104,6 @@ try {
   assert.equal((await fetch(`http://127.0.0.1:18080${asset}`)).status, 200);
   assert.equal((await fetch("http://127.0.0.1:18080/api/nonexistent")).status, 404);
 } finally {
-  const closed = new Promise(resolve => app.once("close", resolve));
   app.kill("SIGTERM");
   const timer = setTimeout(() => app.kill("SIGKILL"), 5000);
   await closed; clearTimeout(timer);
