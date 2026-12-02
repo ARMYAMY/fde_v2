@@ -93,8 +93,8 @@ function client(token: string, drop = false) {
 async function upload(
   token = owner,
   projectId = 1,
-  draftId = randomUUID(),
-  key = randomUUID(),
+  draftId: string = randomUUID(),
+  key: string = randomUUID(),
   bytes: Uint8Array = png,
   name = "system.png",
   type = "image/png"
@@ -185,6 +185,9 @@ beforeEach(async () => {
     db.insert(schema.projectMembers)
       .values({ projectId: 1, userId, role, createdBy: 1 })
       .run();
+  db.insert(schema.projectMembers)
+    .values({ projectId: 2, userId: 1, role: "owner", createdBy: 1 })
+    .run();
   [owner, member, viewer, outsider] = await Promise.all(
     [1, 2, 3, 4].map(id => issueAccessToken(id, 0))
   );

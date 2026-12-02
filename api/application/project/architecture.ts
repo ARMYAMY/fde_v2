@@ -5,7 +5,10 @@ import {
   type ArchitectureCommit,
   type ArchitectureSnapshot,
 } from "../../../contracts/projectArchitecture";
-import type { ProjectActor } from "../../../domain/project/access";
+import {
+  canEditProject,
+  type ProjectActor,
+} from "../../../domain/project/access";
 import * as repo from "../../../db/repositories/project/architectureRepository";
 import { getProjectRow } from "../../repositories/projectRepository";
 import {
@@ -13,6 +16,7 @@ import {
   updateProjectFields,
   writeAudit,
 } from "../../repositories/projectWriteRepository";
+import type { ProjectWriteTransaction } from "../../repositories/projectWriteRepository";
 import { enqueueDomainEvent } from "../../services/domainOutbox";
 import { assertProjectSpaceEnabled } from "../../services/featureFlags";
 import { env } from "../../lib/env";
@@ -25,6 +29,23 @@ import {
 import { editableProject, notFound, conflict } from "./writeAccess";
 
 type FileRow = NonNullable<ReturnType<typeof repo.architectureFile>>;
+function authorizeWrite(
+  tx: ProjectWriteTransaction,
+  actor: ProjectActor,
+  projectId: number
+) {
+  const project = repo.architectureProject(tx, projectId);
+  if (!project) notFound();
+  if (
+    !canEditProject(
+      actor,
+      project,
+      repo.architectureMembership(tx, projectId, actor.id)
+    )
+  )
+    throw new TRPCError({ code: "FORBIDDEN", message: "没有项目编辑权限" });
+  return project;
+}
 function activeDraft(
   row: ReturnType<typeof repo.architectureDraft>,
   actorId: number
@@ -167,6 +188,7 @@ export async function stageArchitectureImage(
   try {
     await editable(actor, input.projectId);
     const result = withProjectWriteTransaction(tx => {
+      authorizeWrite(tx, actor, input.projectId);
       activeDraft(
         repo.ensureArchitectureDraft(
           tx,
@@ -241,6 +263,7 @@ export async function commitArchitecture(
   }
   await editable(actor, input.projectId);
   const revision = withProjectWriteTransaction(tx => {
+    const project = authorizeWrite(tx, actor, input.projectId);
     const replay = repo.architectureOperation(
       input.projectId,
       input.operationId,
@@ -293,8 +316,6 @@ export async function commitArchitecture(
       keys
     );
     if (!after) collision();
-    const project = repo.architectureProject(tx, input.projectId);
-    if (!project) notFound();
     if (
       updateProjectFields(tx, project.id, project.version, {}, now).changes !==
       1
@@ -330,6 +351,7 @@ export async function discardArchitectureDraft(
 ) {
   await editable(actor, input.projectId);
   withProjectWriteTransaction(tx => {
+    authorizeWrite(tx, actor, input.projectId);
     const draft = repo.ensureArchitectureDraft(
       tx,
       input.projectId,

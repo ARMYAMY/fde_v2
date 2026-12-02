@@ -7,6 +7,7 @@ import {
   projectArchitectureRevisions as revisions,
   projectArchitectureDrafts as drafts,
   projects,
+  projectMembers,
 } from "../../schema";
 
 type Tx = ProjectWriteTransaction;
@@ -108,6 +109,25 @@ export function insertArchitectureFile(tx: Tx, row: typeof files.$inferInsert) {
 }
 export function architectureProject(tx: Tx, id: number) {
   return tx.select().from(projects).where(eq(projects.id, id)).get();
+}
+export function architectureMembership(
+  tx: Tx,
+  projectId: number,
+  userId: number
+) {
+  return (
+    tx
+      .select()
+      .from(projectMembers)
+      .where(
+        and(
+          eq(projectMembers.projectId, projectId),
+          eq(projectMembers.userId, userId),
+          isNull(projectMembers.leftAt)
+        )
+      )
+      .get() ?? null
+  );
 }
 export function publishArchitecture(
   tx: Tx,
