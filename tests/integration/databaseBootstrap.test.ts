@@ -6,7 +6,7 @@ import Database from "better-sqlite3";
 import { build } from "esbuild";
 import { beforeAll, expect, it } from "vitest";
 import { generateBootstrapBaseline } from "../../db/bootstrap/generate";
-import { initializeDatabase, readBootstrapBundle, verifyDatabase } from "../../db/bootstrap/initialize";
+import { initializeDatabase, readBootstrapBundle, structureFingerprint, verifyDatabase } from "../../db/bootstrap/initialize";
 
 const root = path.join(process.env.FDE_TEST_ROOT!, "database-bootstrap");
 const tools = path.join(root, "tools");
@@ -20,6 +20,10 @@ const fixture = () => {
   return path.join(directory, "fixture.sqlite");
 };
 const bundle = () => readBootstrapBundle(source);
+function copyBundleTo(directory: string) {
+  for (const name of ["manifest.json", ...bundle().steps.map(step => step.file)])
+    fs.copyFileSync(path.join(source, name), path.join(directory, name));
+}
 const initialize = (filename: string) => initializeDatabase({ databasePath: filename, bundle: bundle(),
   adminUsername, adminPassword: password });
 function read<T>(filename: string, fn: (db: Database.Database) => T): T {
@@ -42,17 +46,19 @@ beforeAll(async () => {
     outExtension: { ".js": ".mjs" }, logLevel: "silent",
     banner: { js: 'import { createRequire as bootstrapRequire } from "node:module"; const require = bootstrapRequire(import.meta.url);' },
   });
-  for (const name of ["manifest.json", "baseline.sql", "foundation.sql", "project-tech-stack.sql"])
-    if (fs.existsSync(path.join(source, name))) fs.copyFileSync(path.join(source, name), path.join(tools, name));
+  copyBundleTo(tools);
 });
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
   const reviewed = bundle();
-  // Drizzle emits a blank line after CREATE TABLE. Reassemble the ordered
-  // schema steps so CI checks the complete DDL while the original step stays immutable.
-  const schemaSteps = reviewed.steps.filter(step => step.kind === "schema");
-  const committed = schemaSteps.map(step => step.sql.trimEnd()).join("\n\n\n") + "\n";
+  // Only these steps are generated from db/schema.ts. The quote worker owns its separate SQL.
+  const generatedSteps = ["baseline.sql", "project-tech-stack.sql"].map(file => {
+    const step = reviewed.steps.find(entry => entry.file === file);
+    if (!step || step.kind !== "schema") throw Error("Missing Drizzle schema step: " + file);
+    return step.sql.trimEnd();
+  });
+  const committed = generatedSteps.join("\n\n\n") + "\n";
   if (committed !== generated.sql) {
     // Synthetic DDL only. Bounded transport makes the CI-generated candidate reviewable.
     const bytes = Buffer.from(generated.sql);
@@ -90,7 +96,7 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   expect(state.integrity).toBe("ok");
   expect(state.foreignKeys).toEqual([]);
   expect(state.tables).toEqual([...(await generateBootstrapBaseline(process.cwd())).tables,
-    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps"].sort());
+    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs"].sort());
   expect(verifyDatabase(filename, expected).status).toBe("verified");
 });
 
@@ -236,13 +242,33 @@ it("rejects invalid foreign keys even when the schema is unchanged", () => {
 
 function copiedBundle() {
   const directory = path.dirname(fixture());
-  for (const name of ["manifest.json", "baseline.sql", "foundation.sql", "project-tech-stack.sql"])
-    fs.copyFileSync(path.join(source, name), path.join(directory, name));
+  copyBundleTo(directory);
   return directory;
 }
-it("verifies shipped SQL checksums before reserving a database", () => {
-  const directory = copiedBundle(); fs.appendFileSync(path.join(directory, "foundation.sql"), "\n-- tampered");
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-tech-stack.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+  const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
+});
+
+it("refuses to verify or reinitialize a v1 database with the current bundle and preserves its files", () => {
+  const directory = copiedBundle();
+  const manifest = bundle().manifest;
+  manifest.baselineId = "fde-core-20261201-v1";
+  manifest.schemaSha256 = "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855";
+  manifest.steps = manifest.steps.slice(0, 2);
+  fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  const original = readBootstrapBundle(directory);
+  // Hash of the historical v1 manifest, including its two original SQL checksums.
+  expect(original.manifestSha256).toBe("5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7");
+  const filename = fixture();
+  initializeDatabase({ databasePath: filename, bundle: original, adminUsername, adminPassword: password });
+  const fixtureDir = path.dirname(filename);
+  const files = () => fs.readdirSync(fixtureDir).sort().map(name => [name, hash(fs.readFileSync(path.join(fixtureDir, name)))]);
+  const before = files();
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_MARKER_MISMATCH");
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_MARKER_MISMATCH");
+  expect(files()).toEqual(before);
+  expect(verifyDatabase(filename, original).status).toBe("verified");
 });
 it.each([null, {}, { formatVersion: 1, baselineId: "good-id" }])("refuses malformed manifests: %j", value => {
   const directory = copiedBundle(); fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(value));
@@ -288,7 +314,7 @@ it("serializes simultaneous first initializers without resetting the successful 
   expect(read(filename, db => db.prepare("SELECT COUNT(*) FROM users").pluck().get())).toBe(1);
 }, 40_000);
 
-function actor(filename: string, phase: "write" | "readback") {
+function actor(filename: string, phase: "write" | "readback" | "quote-status") {
   const result = spawnSync(process.execPath, [path.join(tools, "actor.mjs")], {
     env: { ...process.env, FDE_BOOTSTRAP_FIXTURE_PATH: filename, FDE_BOOTSTRAP_FIXTURE_PASSWORD: password,
       FDE_BOOTSTRAP_FIXTURE_PHASE: phase },
@@ -301,6 +327,39 @@ function actor(filename: string, phase: "write" | "readback") {
   expect(result.stdout + result.stderr).not.toContain(password);
   return JSON.parse(line!.slice("FDE_BOOTSTRAP_HTTP ".length)) as unknown;
 }
+
+function quoteJobsSchema(db: Database.Database) {
+  const indexes = db.prepare(`SELECT name, "unique", origin, partial FROM pragma_index_list('quote_estimate_jobs')
+    ORDER BY name`).all() as Array<{ name: string; unique: number; origin: string; partial: number }>;
+  const definition = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name=?").pluck();
+  const indexColumns = db.prepare("SELECT seqno, name, desc, coll, key FROM pragma_index_xinfo(?) ORDER BY seqno");
+  return {
+    columns: db.pragma("table_xinfo(quote_estimate_jobs)"),
+    indexes: indexes.map(index => {
+      const sql = definition.get(index.name) as string | null;
+      const predicate = sql?.match(/\bWHERE\s+([\s\S]+)$/i)?.[1].trim() ?? null;
+      return { ...index, columns: indexColumns.all(index.name), predicate };
+    }),
+  };
+}
+
+it("ships the schema created by the quote service and keeps the bootstrap fingerprint after its first status read", () => {
+  const legacy = fixture();
+  new Database(legacy).close();
+  expect(actor(legacy, "quote-status")).toEqual([]);
+  const runtime = read(legacy, quoteJobsSchema);
+  expect(runtime.indexes.filter(index => index.origin === "c").map(index => index.name)).toEqual([
+    "idx_quote_estimate_jobs_active", "idx_quote_jobs_lane_queue", "idx_quote_jobs_retention", "idx_quote_jobs_scope",
+  ]);
+
+  const filename = fixture();
+  initialize(filename);
+  expect(read(filename, quoteJobsSchema)).toEqual(runtime);
+  const before = read(filename, structureFingerprint);
+  expect(actor(filename, "quote-status")).toEqual([]);
+  expect(read(filename, structureFingerprint)).toBe(before);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+}, 30_000);
 
 it("uses actual HTTP auth/project/key-item CRUD on a new database and preserves them across repeated init/verify", () => {
   const filename = fixture(); initialize(filename);
