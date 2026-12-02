@@ -9,15 +9,17 @@ const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
   "base64"
 );
+let projectId: number;
+const projectName = "架构图片独立验收项目";
 const picture = (name: string) => ({
   name,
   mimeType: "image/png",
   buffer: png,
 });
 async function open(page: Page) {
-  await page.goto("/#/projects/2");
+  await page.goto("/#/projects/" + projectId);
   await expect(
-    page.getByRole("heading", { name: "AI审核测试项目", exact: true })
+    page.getByRole("heading", { name: projectName, exact: true })
   ).toBeVisible();
   await page.locator("details.fo-arch > summary").click();
 }
@@ -41,6 +43,24 @@ test.beforeEach(async ({ page }) => {
       ? route.continue()
       : route.abort()
   );
+  // Architecture publications advance the project revision. Use a fresh project per
+  // case so existing AI candidates and other feature fixtures keep their own baseline.
+  await login(page);
+  const api = projectApi(page);
+  const created = await api.project.create.mutate({
+    customerGroupId: 1,
+    ownerUserId: 2,
+    name: projectName,
+    businessType: "project",
+  });
+  projectId = created.id;
+  const { project } = await api.project.get.query({ projectId });
+  await api.project.addMember.mutate({
+    projectId,
+    userId: 4,
+    role: "observer",
+    expectedProjectVersion: project.version,
+  });
 });
 
 for (const viewport of [
@@ -57,13 +77,12 @@ for (const viewport of [
     page.on("console", m => {
       if (m.type() === "error") errors.push(m.text());
     });
-    await login(page);
     await open(page);
     const before = await projectApi(page).project.getArchitecture.query({
-      projectId: 2,
+      projectId,
     });
     await projectApi(page).project.saveArchitecture.mutate({
-      projectId: 2,
+      projectId,
       draftId: crypto.randomUUID(),
       operationId: crypto.randomUUID(),
       expectedVersion: before.version,
@@ -102,7 +121,7 @@ for (const viewport of [
       .getByRole("button", { name: "取消", exact: true })
       .click();
     expect(
-      (await projectApi(page).project.getArchitecture.query({ projectId: 2 }))
+      (await projectApi(page).project.getArchitecture.query({ projectId }))
         .system
     ).toHaveLength(2);
     const other = await browser.newContext({ viewport });
@@ -136,7 +155,6 @@ for (const viewport of [
 test("architecture keeps partial-upload drafts, recovers a lost publication response and exports shared images", async ({
   page,
 }) => {
-  await login(page);
   await open(page);
   await edit(page);
   await add(page, "总体系统架构图", ["重试一.png", "重试二.png"]);
@@ -144,7 +162,7 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
     .locator(".p3-project-header-status")
     .innerText();
   let uploaded = 0;
-  await page.route("**/api/project-architecture/2/uploads", async route => {
+  await page.route(`**/api/project-architecture/${projectId}/uploads`, async route => {
     uploaded++;
     if (uploaded === 2)
       await route.fulfill({
@@ -163,7 +181,7 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
   expect(await page.locator(".p3-project-header-status").innerText()).toBe(
     updatedBefore
   );
-  await page.unroute("**/api/project-architecture/2/uploads");
+  await page.unroute(`**/api/project-architecture/${projectId}/uploads`);
   await page.reload();
   await page.locator("details.fo-arch > summary").click();
   await edit(page);
@@ -178,7 +196,7 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
   await expect(dialog).toBeHidden();
   await page.unroute("**/api/trpc/project.saveArchitecture*");
   const saved = await projectApi(page).project.getArchitecture.query({
-    projectId: 2,
+    projectId,
   });
   expect(saved.system.filter(p => p.name === "重试一.png")).toHaveLength(1);
   // Verify export's source and bytes, including shared originals after a fresh browser session.
@@ -224,15 +242,14 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
 test("architecture rejects stale drafts without altering the winning set", async ({
   page,
 }) => {
-  await login(page);
   await open(page);
   await edit(page);
   await add(page, "总体系统架构图", ["冲突草稿.png"]);
   const before = await projectApi(page).project.getArchitecture.query({
-    projectId: 2,
+    projectId,
   });
   await projectApi(page).project.saveArchitecture.mutate({
-    projectId: 2,
+    projectId,
     draftId: crypto.randomUUID(),
     operationId: crypto.randomUUID(),
     expectedVersion: before.version,
@@ -248,7 +265,7 @@ test("architecture rejects stale drafts without altering the winning set", async
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   expect(
     (
-      await projectApi(page).project.getArchitecture.query({ projectId: 2 })
+      await projectApi(page).project.getArchitecture.query({ projectId })
     ).system.some(i => i.name === "冲突草稿.png")
   ).toBe(false);
 });
