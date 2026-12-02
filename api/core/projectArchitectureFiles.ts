@@ -1,13 +1,5 @@
 import { constants } from "node:fs";
-import {
-  mkdir,
-  lstat,
-  open,
-  realpath,
-  statfs,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, lstat, open, realpath, statfs, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { architectureLimits } from "../../contracts/projectArchitecture";
@@ -86,10 +78,18 @@ export async function storeArchitectureImage(
   if (disk.bavail * disk.bsize - bytes.length < 1024 * 1024 * 1024)
     throw Error("可用磁盘低于1GB，已停止上传");
   const storageKey = `architecture/${projectId}/${randomUUID()}${extension}`;
-  await writeFile(await safeFile(storageKey), bytes, {
-    flag: "wx",
-    mode: 0o600,
-  });
+  // Only a successful exclusive open makes this upload responsible for cleanup.
+  const file = await open(await safeFile(storageKey), "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(bytes);
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    await removeStagedArchitectureImage(storageKey);
+    throw error;
+  }
   return storageKey;
 }
 export async function loadArchitectureImage(row: {

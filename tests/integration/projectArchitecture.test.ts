@@ -52,6 +52,7 @@ import {
 } from "drizzle-kit/api";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import * as schema from "@db/schema";
@@ -60,6 +61,11 @@ import { createApp } from "../../api/app";
 import type { AppRouter } from "../../api/router";
 import { issueAccessToken } from "../../api/services/authToken";
 import { architectureLimits } from "@contracts/projectArchitecture";
+
+vi.mock("node:fs/promises", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
 
 const app = createApp(),
   db = getDb(),
@@ -505,6 +511,63 @@ describe("architecture files and atomic shared collections", () => {
       db.select().from(schema.projectArchitectureFiles).all()
     ).toHaveLength(1);
     expect(fs.readdirSync(directory).sort()).toEqual(filesBefore);
+  });
+  it.each(["write", "close"] as const)(
+    "removes only the newly created image after a %s failure",
+    async failure => {
+      let filename = "";
+      let opened!: FileHandle;
+      const fault = new Error(`Synthetic architecture ${failure} failure`);
+      vi.mocked(open).mockImplementationOnce(async (file, flags, mode) => {
+        filename = String(file);
+        const handle = await fs.promises.open(file, flags, mode);
+        opened = handle;
+        if (failure === "write") {
+          vi.spyOn(handle, "writeFile").mockImplementationOnce(async () => {
+            const prefix = png.subarray(0, 8);
+            await handle.write(prefix);
+            expect(fs.readFileSync(filename)).toEqual(prefix);
+            throw fault;
+          });
+        } else {
+          const close = handle.close.bind(handle);
+          vi.spyOn(handle, "close").mockImplementationOnce(async () => {
+            await close();
+            expect(fs.readFileSync(filename)).toEqual(png);
+            throw fault;
+          });
+        }
+        return handle;
+      });
+
+      const { response } = await upload();
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: fault.message });
+      expect(opened.fd).toBe(-1);
+      expect(fs.existsSync(filename)).toBe(false);
+      expect(
+        db.select().from(schema.projectArchitectureFiles).all()
+      ).toHaveLength(0);
+    }
+  );
+  it("preserves the original bytes when an exclusive upload path already exists", async () => {
+    let filename = "";
+    const original = Buffer.from("Existing architecture file");
+    vi.mocked(open).mockImplementationOnce(async (file, flags, mode) => {
+      filename = String(file);
+      fs.writeFileSync(filename, original, { flag: "wx" });
+      return fs.promises.open(file, flags, mode);
+    });
+
+    const { response } = await upload();
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: expect.stringContaining("EEXIST"),
+    });
+    expect(fs.readFileSync(filename)).toEqual(original);
+    expect(
+      db.select().from(schema.projectArchitectureFiles).all()
+    ).toHaveLength(0);
   });
   it("rejects symlink originals instead of following them outside this resource", async () => {
     const item = await upload();
