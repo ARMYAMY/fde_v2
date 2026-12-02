@@ -3,37 +3,38 @@ import type { Diagram } from "./OverviewData";
 import { readArchitectureImage } from "./OverviewMedia";
 import { architectureImageUrl } from "./useArchitecture";
 
-export function ArchitectureImage({
-  item,
-  file,
-  projectId,
-  userId,
-  remote = false,
-}: {
+type PictureProps = {
   item: Diagram;
   file?: File;
   projectId: number;
   userId: number;
   remote?: boolean;
-}) {
-  const [source, setSource] = useState("");
+};
+
+export function ArchitectureImage(props: PictureProps) {
+  // Each immutable image/draft owns its resource state. Changing the resource
+  // remounts the loader instead of resetting React state inside an effect.
+  const identity = `${props.userId}:${props.projectId}:${props.item.id}:${props.remote && !props.file ? "remote" : "local"}:${props.file?.lastModified ?? ""}`;
+  return <Picture key={identity} {...props} />;
+}
+
+function Picture({ item, file, projectId, userId, remote = false }: PictureProps) {
+  const [localSource, setLocalSource] = useState("");
   const [failed, setFailed] = useState(false);
+  const source = remote && !file
+    ? architectureImageUrl(projectId, item.id)
+    : localSource;
   useEffect(() => {
+    if (remote && !file) return;
     let active = true;
     let objectUrl = "";
-    setSource("");
-    setFailed(false);
-    if (remote && !file) {
-      setSource(architectureImageUrl(projectId, item.id));
-      return;
-    }
     void (async () => {
       try {
         const blob =
           file ?? (await readArchitectureImage(userId, projectId, item.id));
         if (active && blob) {
           objectUrl = URL.createObjectURL(blob);
-          setSource(objectUrl);
+          setLocalSource(objectUrl);
         }
       } catch {
         if (active) setFailed(true);

@@ -36,9 +36,9 @@ export function inspectArchitectureImage(file: File, bytes: Uint8Array) {
           String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
   if (!mimeType || file.type !== mimeType || !valid)
     throw Error("仅支持内容、格式一致的 PNG、JPEG 和 WebP 图片");
-  const name = path
-    .basename(file.name.replaceAll("\\", "/"))
-    .replace(/[\u0000-\u001f]/g, "");
+  const name = Array.from(path.basename(file.name.replaceAll("\\", "/")))
+    .filter(character => character.codePointAt(0)! >= 32)
+    .join("");
   if (!name || Array.from(name).length > 255)
     throw Error("图片名称不能超过255字");
   return {
