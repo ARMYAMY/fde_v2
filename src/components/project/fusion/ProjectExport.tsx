@@ -14,6 +14,7 @@ import { trpc } from "@/providers/trpc";
 import { useProjectLocal } from "./localState";
 import { usePlanModel } from "./PlanModel";
 import { emptyOverview, diagramSections } from "./OverviewData";
+import { isBrowserProject } from "./demo/enabled";
 import type { FileExtras, LocalFile, RepositoryRecord } from "./LibraryData";
 import type { RiskExtras } from "./RisksMedia";
 import "./PlanViews.css";
@@ -73,6 +74,8 @@ function useExportInventory(detail: ProjectDetail) {
     []
   );
   const [overview] = useProjectLocal(projectId, "overview", emptyOverview);
+  const sharedArchitecture = trpc.project.getArchitecture.useQuery({ projectId }, { enabled: !isBrowserProject(projectId), retry: false });
+  const diagrams = isBrowserProject(projectId) ? overview.architecture : sharedArchitecture.data;
   const fields = [
     detail.project.background,
     detail.project.objective,
@@ -80,7 +83,7 @@ function useExportInventory(detail: ProjectDetail) {
     overview.acceptance,
   ].filter(value => value?.trim()).length;
   const architecture = diagramSections.reduce(
-    (count, [key]) => count + overview.architecture[key].length,
+    (count, [key]) => count + (diagrams?.[key].length ?? 0),
     0
   );
   const activeRisks = risks.data?.filter(row => !riskExtras[row.id]?.hidden);
