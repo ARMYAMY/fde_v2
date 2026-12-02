@@ -6,7 +6,7 @@ import Database from "better-sqlite3";
 import { build } from "esbuild";
 import { beforeAll, expect, it } from "vitest";
 import { generateBootstrapBaseline } from "../../db/bootstrap/generate";
-import { initializeDatabase, readBootstrapBundle, verifyDatabase } from "../../db/bootstrap/initialize";
+import { initializeDatabase, readBootstrapBundle, structureFingerprint, verifyDatabase } from "../../db/bootstrap/initialize";
 
 const root = path.join(process.env.FDE_TEST_ROOT!, "database-bootstrap");
 const tools = path.join(root, "tools");
@@ -20,6 +20,10 @@ const fixture = () => {
   return path.join(directory, "fixture.sqlite");
 };
 const bundle = () => readBootstrapBundle(source);
+function copyBundleTo(directory: string) {
+  for (const name of ["manifest.json", ...bundle().steps.map(step => step.file)])
+    fs.copyFileSync(path.join(source, name), path.join(directory, name));
+}
 const initialize = (filename: string) => initializeDatabase({ databasePath: filename, bundle: bundle(),
   adminUsername, adminPassword: password });
 function read<T>(filename: string, fn: (db: Database.Database) => T): T {
@@ -42,29 +46,30 @@ beforeAll(async () => {
     outExtension: { ".js": ".mjs" }, logLevel: "silent",
     banner: { js: 'import { createRequire as bootstrapRequire } from "node:module"; const require = bootstrapRequire(import.meta.url);' },
   });
-  for (const name of ["manifest.json", "baseline.sql", "foundation.sql"])
-    if (fs.existsSync(path.join(source, name))) fs.copyFileSync(path.join(source, name), path.join(tools, name));
+  copyBundleTo(tools);
 });
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
-  const filename = path.resolve("db/bootstrap/baseline.sql");
-  const committed = fs.existsSync(filename) ? fs.readFileSync(filename, "utf8") : "";
-  if (committed !== generated.sql) {
-    // Synthetic DDL only. Bounded transport makes the CI-generated candidate reviewable.
-    const bytes = Buffer.from(generated.sql);
-    if (bytes.length > 256_000) throw Error("Baseline generation output exceeds review bound");
-    console.log("FDE_BOOTSTRAP_SQL " + bytes.toString("base64"));
-    console.log("FDE_BOOTSTRAP_INPUT " + JSON.stringify({
-      source: generated.source, schemaSha256: generated.schemaSha256,
-      sqlSha256: generated.sqlSha256, tables: generated.tables,
-    }));
+  for (const { file, sql } of generated.steps) {
+    const filename = path.join(source, file);
+    const committed = fs.existsSync(filename) ? fs.readFileSync(filename, "utf8") : "";
+    if (committed !== sql) {
+      // Synthetic DDL only. Identify the exact step to review when schemas change.
+      const bytes = Buffer.from(sql);
+      if (bytes.length > 256_000) throw Error("Baseline generation output exceeds review bound");
+      console.log("FDE_BOOTSTRAP_INPUT " + JSON.stringify({ file, source: generated.source,
+        schemaSha256: generated.schemaSha256, sqlSha256: hash(bytes), tables: generated.tables }));
+      console.log("FDE_BOOTSTRAP_SQL " + bytes.toString("base64"));
+    }
+    expect(committed, `Review the CI-generated SQL for ${file}`).toBe(sql);
   }
-  expect(committed, "Generate the SQL in isolated CI, review it, then commit the baseline").toBe(generated.sql);
   const manifest = bundle().manifest;
   expect(manifest.initialSource).toBe(generated.source);
   expect(manifest.schemaSha256).toBe(generated.schemaSha256);
-  expect(manifest.steps[0]).toMatchObject({ kind: "schema", file: "baseline.sql", sha256: generated.sqlSha256 });
+  for (const { file, sql } of generated.steps) {
+    expect(manifest.steps).toContainEqual(expect.objectContaining({ kind: "schema", file, sha256: hash(sql) }));
+  }
 }, 30_000);
 
 it("creates a real empty database, all reviewed schema objects, controlled admin and no sample business data", async () => {
@@ -87,7 +92,7 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   expect(state.integrity).toBe("ok");
   expect(state.foreignKeys).toEqual([]);
   expect(state.tables).toEqual([...(await generateBootstrapBaseline(process.cwd())).tables,
-    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps"].sort());
+    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs"].sort());
   expect(verifyDatabase(filename, expected).status).toBe("verified");
 });
 
@@ -233,13 +238,52 @@ it("rejects invalid foreign keys even when the schema is unchanged", () => {
 
 function copiedBundle() {
   const directory = path.dirname(fixture());
-  for (const name of ["manifest.json", "baseline.sql", "foundation.sql"])
-    fs.copyFileSync(path.join(source, name), path.join(directory, name));
+  copyBundleTo(directory);
   return directory;
 }
-it("verifies shipped SQL checksums before reserving a database", () => {
-  const directory = copiedBundle(); fs.appendFileSync(path.join(directory, "foundation.sql"), "\n-- tampered");
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+  const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
+});
+
+it.each([
+  { baselineId: "fde-core-20261201-v1", steps: 2, sha256: "5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7" },
+  { baselineId: "fde-core-20261202-v2", steps: 3, sha256: "7ceec426c3ea7e086ee5a5ae84a8d640cfb45c2802616caaf4d0095cb331a7b2" },
+])("refuses to verify or reinitialize a $baselineId database with the current bundle and preserves its files", historical => {
+  const directory = copiedBundle();
+  const manifest = bundle().manifest;
+  manifest.baselineId = historical.baselineId;
+  manifest.initialSource = "4186721f27fd0f02387857dc857c9f34f61df9ec";
+  manifest.schemaSha256 = "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855";
+  manifest.steps = manifest.steps.slice(0, historical.steps);
+  fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  const original = readBootstrapBundle(directory);
+  expect(original.manifestSha256).toBe(historical.sha256);
+  const filename = fixture();
+  initializeDatabase({ databasePath: filename, bundle: original, adminUsername, adminPassword: password });
+  const fixtureDir = path.dirname(filename);
+  const files = () => fs.readdirSync(fixtureDir).sort().map(name => [name, hash(fs.readFileSync(path.join(fixtureDir, name)))]);
+  const before = files();
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_MARKER_MISMATCH");
+  expect(files()).toEqual(before);
+  expect(() => initialize(filename)).toThrow("BOOTSTRAP_MARKER_MISMATCH");
+  expect(files()).toEqual(before);
+  expect(verifyDatabase(filename, original).status).toBe("verified");
+});
+it("initializes the quote jobs and architecture image tables together in a fresh v3 database", () => {
+  const filename = fixture();
+  expect(initialize(filename).baselineId).toBe("fde-core-20261202-v3");
+  read(filename, db => {
+    const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
+      AND (name GLOB 'project_architecture_*' OR name='quote_estimate_jobs') ORDER BY name`).pluck().all();
+    expect(tables).toEqual(["project_architecture_collections", "project_architecture_drafts",
+      "project_architecture_files", "project_architecture_revisions", "quote_estimate_jobs"]);
+    const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
+      WHERE tbl.type='table' AND tbl.name GLOB 'project_architecture_*' AND idx."unique"=1 AND idx.origin='c'
+      ORDER BY idx.name`).pluck().all();
+    expect(uniqueIndexes).toEqual(["idx_project_architecture_draft", "idx_project_architecture_file_key",
+      "idx_project_architecture_operation", "idx_project_architecture_revision"]);
+  });
 });
 it.each([null, {}, { formatVersion: 1, baselineId: "good-id" }])("refuses malformed manifests: %j", value => {
   const directory = copiedBundle(); fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(value));
@@ -285,7 +329,7 @@ it("serializes simultaneous first initializers without resetting the successful 
   expect(read(filename, db => db.prepare("SELECT COUNT(*) FROM users").pluck().get())).toBe(1);
 }, 40_000);
 
-function actor(filename: string, phase: "write" | "readback") {
+function actor(filename: string, phase: "write" | "readback" | "quote-status") {
   const result = spawnSync(process.execPath, [path.join(tools, "actor.mjs")], {
     env: { ...process.env, FDE_BOOTSTRAP_FIXTURE_PATH: filename, FDE_BOOTSTRAP_FIXTURE_PASSWORD: password,
       FDE_BOOTSTRAP_FIXTURE_PHASE: phase },
@@ -298,6 +342,39 @@ function actor(filename: string, phase: "write" | "readback") {
   expect(result.stdout + result.stderr).not.toContain(password);
   return JSON.parse(line!.slice("FDE_BOOTSTRAP_HTTP ".length)) as unknown;
 }
+
+function quoteJobsSchema(db: Database.Database) {
+  const indexes = db.prepare(`SELECT name, "unique", origin, partial FROM pragma_index_list('quote_estimate_jobs')
+    ORDER BY name`).all() as Array<{ name: string; unique: number; origin: string; partial: number }>;
+  const definition = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name=?").pluck();
+  const indexColumns = db.prepare("SELECT seqno, name, desc, coll, key FROM pragma_index_xinfo(?) ORDER BY seqno");
+  return {
+    columns: db.pragma("table_xinfo(quote_estimate_jobs)"),
+    indexes: indexes.map(index => {
+      const sql = definition.get(index.name) as string | null;
+      const predicate = sql?.match(/\bWHERE\s+([\s\S]+)$/i)?.[1].trim() ?? null;
+      return { ...index, columns: indexColumns.all(index.name), predicate };
+    }),
+  };
+}
+
+it("ships the schema created by the quote service and keeps the bootstrap fingerprint after its first status read", () => {
+  const legacy = fixture();
+  new Database(legacy).close();
+  expect(actor(legacy, "quote-status")).toEqual([]);
+  const runtime = read(legacy, quoteJobsSchema);
+  expect(runtime.indexes.filter(index => index.origin === "c").map(index => index.name)).toEqual([
+    "idx_quote_estimate_jobs_active", "idx_quote_jobs_lane_queue", "idx_quote_jobs_retention", "idx_quote_jobs_scope",
+  ]);
+
+  const filename = fixture();
+  initialize(filename);
+  expect(read(filename, quoteJobsSchema)).toEqual(runtime);
+  const before = read(filename, structureFingerprint);
+  expect(actor(filename, "quote-status")).toEqual([]);
+  expect(read(filename, structureFingerprint)).toBe(before);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+}, 30_000);
 
 it("uses actual HTTP auth/project/key-item CRUD on a new database and preserves them across repeated init/verify", () => {
   const filename = fixture(); initialize(filename);
