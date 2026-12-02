@@ -6,7 +6,44 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
+const architectureFixture = await vi.hoisted(async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { randomUUID } = await import("node:crypto");
+  const runId = randomUUID(),
+    root = path.resolve(".local/test-runs", runId);
+  for (const dir of [root, path.join(root, "files"), path.join(root, "tmp")])
+    fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "run.json"),
+    JSON.stringify({ runId, purpose: "fde-test-fixtures-only" }),
+    { flag: "wx" }
+  );
+  fs.writeFileSync(
+    path.join(root, "test.env"),
+    "# FDE fixture environment only",
+    { flag: "wx" }
+  );
+  const next = {
+    FDE_TEST_RUN_ID: runId,
+    FDE_TEST_ROOT: root,
+    DATABASE_PATH: path.join(root, "fixture.sqlite"),
+    PROJECT_FILE_ROOT: path.join(root, "files"),
+    DOTENV_CONFIG_PATH: path.join(root, "test.env"),
+    TEMP: path.join(root, "tmp"),
+    TMP: path.join(root, "tmp"),
+    TMPDIR: path.join(root, "tmp"),
+  };
+  const previous = Object.fromEntries(
+    Object.keys(next).map(key => [key, process.env[key]])
+  );
+  Object.assign(process.env, next);
+  const { assertTestEnvironment } = await import("../support/environment");
+  assertTestEnvironment(process.env, process.cwd());
+  return { previous };
+});
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import {
@@ -155,7 +192,13 @@ beforeEach(async () => {
 afterEach(() =>
   sqlite.exec("ROLLBACK TO architecture_fixture; RELEASE architecture_fixture")
 );
-afterAll(() => sqlite.close());
+afterAll(() => {
+  sqlite.close();
+  for (const [key, value] of Object.entries(architectureFixture.previous)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
 
 describe("architecture files and atomic shared collections", () => {
   it("stages without publishing, atomically orders both sections, shares by project view permission and retains historical originals", async () => {

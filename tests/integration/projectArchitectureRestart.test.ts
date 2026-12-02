@@ -23,7 +23,7 @@ it("keeps the published architecture and immutable original across application p
   );
   fs.writeFileSync(
     path.join(root, "test.env"),
-    "# Synthetic architecture fixture only",
+    "# FDE fixture environment only",
     { flag: "wx" }
   );
   const database = path.join(root, "fixture.sqlite"),
