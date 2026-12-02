@@ -1,0 +1,113 @@
+name: Isolated integration runtime package
+
+on:
+  pull_request:
+    branches: [dev-architecture]
+    paths:
+      - 'scripts/ci/integration-release/**'
+      - '.github/workflows/integration-release.yml'
+      - 'docs/deployment/integration-release.md'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'db/bootstrap/**'
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact reviewed 40-character commit reachable from dev-architecture (integration only)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact candidate without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+          persist-credentials: false
+          clean: false
+          fetch-depth: 0
+      - name: Verify source and record provenance
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os,re,subprocess
+          commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip()
+          if os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch':
+              requested=os.environ['REQUESTED_SHA']
+              assert re.fullmatch('[a-f0-9]{40}',requested) and requested==commit, 'Exact source SHA required'
+              subprocess.run(['git','merge-base','--is-ancestor',commit,'origin/dev-architecture'],check=True)
+          else:
+              assert commit==os.environ['GITHUB_SHA'], 'Candidate SHA mismatch'
+          context={'commit':commit,'sourceTree':tree,'event':os.environ['GITHUB_EVENT_NAME'],'head':os.environ['PR_HEAD'],'base':os.environ['PR_BASE'],'runId':os.environ['GITHUB_RUN_ID'],'attempt':os.environ['GITHUB_RUN_ATTEMPT']}
+          print('FDE_INTEGRATION_CONTEXT '+json.dumps(context,sort_keys=True))
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('FDE_RELEASE_COMMIT='+commit+'\nFDE_SOURCE_TREE='+tree+'\n')
+          PY
+      - name: Prepare pinned Ubuntu and dependencies without lifecycle scripts
+        run: |
+          set -euo pipefail
+          docker build --file scripts/ci/integration-release/Dockerfile --target runtime --tag fde-integration-clean .
+          docker build --file scripts/ci/integration-release/Dockerfile --target prepare --tag fde-integration-prepare .
+          echo "FDE_BUILD_IMAGE_ID=$(docker image inspect fde-integration-prepare --format '{{.Id}}')" >> "$GITHUB_ENV"
+          echo "FDE_RUNTIME_IMAGE_ID=$(docker image inspect fde-integration-clean --format '{{.Id}}')" >> "$GITHUB_ENV"
+      - name: Build offline with bounded resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/integration-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          package_dir="$RUNNER_TEMP/integration-package-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$source_dir" "$package_dir"
+          git archive HEAD | tar -x -C "$source_dir"
+          docker run --init --network none --read-only --user "$(id -u):$(id -g)" \
+            --cpus 2 --memory 6g --memory-swap 6g --pids-limit 512 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /scratch:rw,exec,nosuid,nodev,size=5g,mode=1777 \
+            --mount "type=bind,src=$source_dir,dst=/source,readonly" \
+            --mount "type=bind,src=$package_dir,dst=/release-output" \
+            --env FDE_INTEGRATION_CI=1 --env FDE_RELEASE_COMMIT --env FDE_SOURCE_TREE \
+            --env FDE_RUN_ID="$GITHUB_RUN_ID" --env FDE_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" --env FDE_BUILD_IMAGE_ID \
+            fde-integration-prepare timeout --kill-after=10s 900s bash /source/scripts/ci/integration-release/container-build.sh
+      - name: Verify archive and move into a clean runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_dir="$RUNNER_TEMP/integration-package-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          relocated="$RUNNER_TEMP/integration-relocated-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          data_dir="$RUNNER_TEMP/integration-data-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          python3 scripts/ci/integration-release/extract.py "$package_dir" "$relocated"
+          mkdir "$data_dir"
+          chmod 777 "$data_dir"
+          docker run --init --network none --read-only --user 65534:65534 \
+            --cpus 2 --memory 3g --memory-swap 3g --pids-limit 128 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
+            --mount "type=bind,src=$relocated,dst=/relocated/fde,readonly" \
+            --mount "type=bind,src=$data_dir,dst=/data" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/ci/integration-release,dst=/harness,readonly" \
+            --env FDE_INTEGRATION_CI=1 --env FDE_RELEASE_COMMIT --env FDE_SOURCE_TREE --env FDE_RUNTIME_IMAGE_ID \
+            --workdir /data fde-integration-clean timeout --kill-after=10s 360s \
+            /relocated/fde/runtime/node /harness/rehearse.mjs
+          cp "$data_dir/rehearsal-report.json" "$package_dir/rehearsal-report.json"
+      - name: Retain verified integration candidate and evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-candidate-${{ env.FDE_RELEASE_COMMIT }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/integration-package-${{ github.run_id }}-${{ github.run_attempt }}/*
+          if-no-files-found: error
+          retention-days: 7
