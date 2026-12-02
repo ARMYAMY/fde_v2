@@ -18,6 +18,27 @@ const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const positiveId = id => Number.isSafeInteger(id) && id > 0;
 let step = "arguments";
 const httpFailures = [];
+const browserSignals = new Set();
+let lastRoute = "before-navigation";
+
+// Keep only known route shapes, resource categories and status codes (no URL query or form content).
+function observe(page) {
+  page.on("framenavigated", frame => {
+    if (frame !== page.mainFrame()) return;
+    const url = new URL(frame.url());
+    const route = url.hash.split("?")[0];
+    lastRoute = url.origin === origin && url.pathname === "/" && /^#\/(?:login|account|customers|projects(?:\/\d+)?)$/.test(route)
+      ? "/" + route : url.origin === origin ? "other-local-route" : "before-or-outside-app";
+  });
+  page.on("pageerror", error => {
+    const kind = ["ReferenceError", "TypeError", "SyntaxError", "RangeError"].includes(error.name) ? error.name : "Error";
+    browserSignals.add("pageerror:" + kind);
+  });
+  page.on("requestfailed", request => {
+    if (new URL(request.url()).origin === origin && browserSignals.size < 12)
+      browserSignals.add("requestfailed:" + request.resourceType());
+  });
+}
 
 class ProbeFailure extends Error {}
 function check(value, message) {
@@ -25,10 +46,16 @@ function check(value, message) {
 }
 
 async function login(page, secret, destination) {
+  const flow = destination === "#/account" ? "initial login" : "login with changed password";
+  step = flow + ": open login page";
   await page.goto("/#/login");
-  await page.getByPlaceholder("请输入登录用户名", { exact: true }).fill(username);
-  await page.getByPlaceholder("输入密码", { exact: true }).fill(secret);
+  step = flow + ": enter username";
+  await page.locator("#auth-username").fill(username);
+  step = flow + ": enter password";
+  await page.locator("#auth-password").fill(secret);
+  step = flow + ": submit form";
   await page.getByRole("button", { name: "进入系统", exact: true }).click();
+  step = flow + ": wait for account route";
   await page.waitForURL(url => url.origin === origin && url.hash === destination);
 }
 
@@ -111,6 +138,7 @@ async function run() {
     });
     context.setDefaultTimeout(20_000);
     const page = await context.newPage();
+    observe(page);
     page.on("response", res => {
       const url = new URL(res.url());
       if (url.origin === origin && res.status() >= 400 && httpFailures.length < 10)
@@ -161,6 +189,7 @@ async function run() {
 // Playwright's call log can contain the value passed to fill(). Report only curated diagnostics.
 run().catch(error => {
   console.error("FDE_BUSINESS_BROWSER_FAILED " + JSON.stringify({ phase, step, httpFailures,
+    lastRoute, browserSignals: [...browserSignals],
     reason: error instanceof ProbeFailure ? error.message : error.name }));
   process.exitCode = 1;
 });
