@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261201-v1",
+  "baselineId": "fde-core-20261202-v2",
   "initialSource": "4186721f27fd0f02387857dc857c9f34f61df9ec",
   "schemaSha256": "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855",
   "steps": [
@@ -15,6 +15,12 @@
       "kind": "foundation",
       "file": "foundation.sql",
       "sha256": "ce97791b98558f3db84a43518b1964e1b2a25ea4bab99e3ae25da2faff72c231"
+    },
+    {
+      "id": "20261202-quote-estimate-jobs-v1",
+      "kind": "schema",
+      "file": "quote-estimate-jobs.sql",
+      "sha256": "04ad643e831e579309bebb03c95b8930563cbf62c13529e87556a52638128c9b"
     }
   ]
 }
