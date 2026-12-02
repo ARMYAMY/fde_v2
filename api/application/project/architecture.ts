@@ -117,7 +117,7 @@ export async function commitArchitecture(actor: ProjectActor, input: Architectur
     const project = repo.architectureProject(tx, input.projectId);
     if (!project) notFound();
     if (updateProjectFields(tx, project.id, project.version, {}, now).changes !== 1) conflict();
-    writeAudit(tx, actor.id, "project_architecture", after.id, "project.architecture_published", before, after);
+    writeAudit(tx, actor.id, "project_architecture", after.id, "project.architecture_published", before ?? null, after);
     enqueueDomainEvent(tx, { eventType: "project.updated", aggregateType: "project", aggregateId: project.id,
       aggregateVersion: project.version + 1, payload: { projectId: project.id, changedFields: ["architectureImages"], architectureVersion: after.version } });
     return after;
