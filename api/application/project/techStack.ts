@@ -29,7 +29,7 @@ export function saveProjectTechStack(actor: ProjectActor, input: SaveTechStackIn
   return withStackWriteTransaction(tx => {
     const current = getReadableTechStack(actor, projectId, tx);
     if (!current) notFound();
-    const membership = actor.role === "admin" ? null : getCatalogMember(tx, projectId, actor.id);
+    const membership = actor.role === "admin" ? null : (getCatalogMember(tx, projectId, actor.id) ?? null);
     if (!canEditProject(actor, current.project, membership)) {
       throw new TRPCError({ code: "FORBIDDEN", message: "没有项目编辑权限" });
     }
