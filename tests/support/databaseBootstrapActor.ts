@@ -15,7 +15,7 @@ if (!path.isAbsolute(filename) || relative.startsWith("..") || path.isAbsolute(r
 process.env.DATABASE_PATH = filename;
 process.env.FEATURE_PROJECT_SPACE = "true";
 const phase = process.env.FDE_BOOTSTRAP_FIXTURE_PHASE || "write";
-if (phase !== "write" && phase !== "readback") throw Error("Invalid bootstrap actor phase");
+if (phase !== "write" && phase !== "readback" && phase !== "quote-status") throw Error("Invalid bootstrap actor phase");
 globalThis.fetch = async () => { throw Error("External fetch disabled in bootstrap actor"); };
 
 const [{ createApp }, { createTRPCProxyClient, httpBatchLink }, { default: superjson }, { getSqliteClient }] =
@@ -34,7 +34,7 @@ const username = "bootstrap-admin";
 const password = process.env.FDE_BOOTSTRAP_FIXTURE_PASSWORD || "";
 delete process.env.FDE_BOOTSTRAP_FIXTURE_PASSWORD;
 const changedPassword = "Changed-Bootstrap-Fixture2026!";
-try {
+async function exerciseHttp() {
   if (phase === "write") {
     const limited = await api().auth.login.mutate({ username, password });
     assert.equal(limited.user.passwordChangeOnly, true);
@@ -99,5 +99,15 @@ try {
       revokedOldSession: true, customerCreated: true, projectCreated: true,
       acceptance: true, blockedFlag: true, overview: true,
       keyItems: { empty: true, created: true, updated: true, deleted: true, retained: true } }));
+  }
+}
+
+try {
+  if (phase === "quote-status") {
+    const { listQuoteEstimateStatuses } = await import("../../api/services/quoteEstimateJobs");
+    const statuses = listQuoteEstimateStatuses(1, ["synthetic-missing-estimate"]);
+    console.log("FDE_BOOTSTRAP_HTTP " + JSON.stringify(statuses));
+  } else {
+    await exerciseHttp();
   }
 } finally { getSqliteClient().close(); }
