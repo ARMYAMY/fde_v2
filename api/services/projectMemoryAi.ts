@@ -1,14 +1,10 @@
 import { resolveEvidenceLocator } from "../../domain/project-ai/candidateRules";
 import { candidateDedupeKey } from "../core/project-ai/candidateDedupeKey";
 import path from "node:path";
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   backgroundJobs,
-  decisionOptions,
   decisions,
-  deliveryArtifacts,
-  deliveryRequirementLinks,
-  deliveryVersions,
   evidenceLinks,
   projectAiCandidates,
   projectAiRuns,
@@ -16,10 +12,8 @@ import {
   projectProgressUpdates,
   projectRisks,
   projectStakeholders,
-  projectTaskRequirementLinks,
   projectSummaries,
   projects,
-  requirementRevisions,
   requirements,
   sourceDocumentExtractions,
   sourceDocuments,
@@ -28,6 +22,15 @@ import {
   ProjectSummarySchema,
   type ProjectAiCandidate,
 } from "@contracts/projectMemoryAi";
+import {
+  acceptCandidate,
+  acceptCandidatesBatch,
+  commitReviewBatch,
+} from "../application/project-ai/reviewCandidates";
+import {
+  reviewTransactionFor,
+  validateStoredReviewDependencies,
+} from "../../db/repositories/project-ai/reviewRepository";
 import { extractProjectCandidates } from "../application/project-ai/extractCandidates";
 import { env } from "../lib/env";
 import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, spreadsheetFailure } from "@contracts/documentParsing";
@@ -288,29 +291,6 @@ export async function handleCandidateExtractJob(
   });
 }
 
-function nextCode(
-  tx: AppTransaction,
-  table:
-    | typeof requirements
-    | typeof decisions
-    | typeof projectRisks
-    | typeof projectPlanItems,
-  projectId: number,
-  prefix: string
-) {
-  const row = tx
-    .select({ code: table.code })
-    .from(table)
-    .where(and(eq(table.projectId, projectId), like(table.code, `${prefix}-%`)))
-    .orderBy(desc(table.code))
-    .limit(1)
-    .get() as { code: string } | undefined;
-  const value = row
-    ? Number.parseInt(row.code.slice(prefix.length + 1), 10) + 1
-    : 1;
-  return `${prefix}-${String(Number.isFinite(value) ? value : 1).padStart(3, "0")}`;
-}
-
 type AcceptProjectCandidateInput = {
   candidate: typeof projectAiCandidates.$inferSelect;
   project: typeof projects.$inferSelect;
@@ -323,580 +303,20 @@ type AcceptProjectCandidateInput = {
   batchKey?: string | null;
 };
 
-function acceptProjectCandidateInTransaction(
-  tx: AppTransaction,
-  input: AcceptProjectCandidateInput
-) {
-  let entityType: string = input.payload.type;
-  let entityId = 0;
-  let title = "";
-  let projectPatch:
-    | Partial<
-        Pick<
-          typeof projects.$inferInsert,
-          "background" | "objective" | "scope" | "currentSituation"
-        >
-      >
-    | undefined;
-  if (input.payload.type === "project_profile") {
-    entityType = "project";
-    entityId = input.project.id;
-    projectPatch = {
-      background: input.payload.background,
-      objective: input.payload.objective,
-      scope: input.payload.scope,
-      currentSituation: input.payload.currentSituation,
-    };
-    title = "更新项目概览";
-  } else if (input.payload.type === "requirement") {
-    const confirmed = input.targetMode === "confirm";
-    const existing =
-      (input.payload.operation ?? "create") !== "create" &&
-      input.payload.targetEntityId
-        ? tx
-            .select()
-            .from(requirements)
-            .where(
-              and(
-                eq(requirements.id, input.payload.targetEntityId),
-                eq(requirements.projectId, input.project.id)
-              )
-            )
-            .get()
-        : undefined;
-    if ((input.payload.operation ?? "create") !== "create" && !existing)
-      throw new Error("要更新的需求不存在，请重新分析或改为新建");
-    const row = existing
-      ? tx
-          .update(requirements)
-          .set({
-            title: input.payload.title,
-            customerStatement: input.payload.customerStatement,
-            businessValue: input.payload.businessValue,
-            priority: input.payload.priority,
-            version: sql`${requirements.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(requirements.id, existing.id))
-          .returning()
-          .get()
-      : tx
-          .insert(requirements)
-          .values({
-            projectId: input.project.id,
-            code: nextCode(tx, requirements, input.project.id, "REQ"),
-            title: input.payload.title,
-            customerStatement: input.payload.customerStatement,
-            businessValue: input.payload.businessValue,
-            priority: input.payload.priority,
-            status: confirmed ? "confirmed" : "proposed",
-            confirmationNote: confirmed ? "由项目负责人确认AI候选" : null,
-            confirmedBy: confirmed ? input.actorId : null,
-            confirmedAt: confirmed ? new Date() : null,
-            createdBy: input.actorId,
-          })
-          .returning()
-          .get();
-    if (existing)
-      tx.insert(requirementRevisions)
-        .values({
-          requirementId: existing.id,
-          revision: existing.version + 1,
-          beforeJson: {
-            title: existing.title,
-            customerStatement: existing.customerStatement,
-            businessValue: existing.businessValue,
-            priority: existing.priority,
-          },
-          afterJson: {
-            title: row.title,
-            customerStatement: row.customerStatement,
-            businessValue: row.businessValue,
-            priority: row.priority,
-          },
-          changeReason: "负责人确认AI增量更新",
-          changedBy: input.actorId,
-        })
-        .run();
-    entityId = row.id;
-    title = `${existing ? "更新" : confirmed ? "确认" : "保存"}需求：${row.code} ${row.title}`;
-  } else if (input.payload.type === "decision") {
-    const confirmed = input.targetMode === "confirm";
-    const existing =
-      (input.payload.operation ?? "create") !== "create" &&
-      input.payload.targetEntityId
-        ? tx
-            .select()
-            .from(decisions)
-            .where(
-              and(
-                eq(decisions.id, input.payload.targetEntityId),
-                eq(decisions.projectId, input.project.id)
-              )
-            )
-            .get()
-        : undefined;
-    if ((input.payload.operation ?? "create") !== "create" && !existing)
-      throw new Error("要更新的决策不存在，请重新分析或改为新建");
-    if (existing && existing.status !== "proposed")
-      throw new Error("已确认决策不能被AI直接覆盖，请新建替代决策或补充证据");
-    const row = existing
-      ? tx
-          .update(decisions)
-          .set({
-            title: input.payload.title,
-            problem: input.payload.problem,
-            finalChoice: input.payload.finalChoice,
-            rationale: input.payload.rationale,
-            version: sql`${decisions.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(decisions.id, existing.id))
-          .returning()
-          .get()
-      : tx
-          .insert(decisions)
-          .values({
-            projectId: input.project.id,
-            code: nextCode(tx, decisions, input.project.id, "DEC"),
-            title: input.payload.title,
-            problem: input.payload.problem,
-            finalChoice: input.payload.finalChoice,
-            rationale: input.payload.rationale,
-            status: confirmed ? "confirmed" : "proposed",
-            confirmationNote: confirmed ? "由项目负责人确认AI候选" : null,
-            confirmedBy: confirmed ? input.actorId : null,
-            confirmedAt: confirmed ? new Date() : null,
-            createdBy: input.actorId,
-          })
-          .returning()
-          .get();
-    if (existing)
-      tx.delete(decisionOptions)
-        .where(eq(decisionOptions.decisionId, existing.id))
-        .run();
-    for (const option of input.payload.options)
-      tx.insert(decisionOptions)
-        .values({
-          decisionId: row.id,
-          title: option.title,
-          pros: option.pros,
-          cons: option.cons,
-          rejectionReason: option.rejectionReason,
-        })
-        .run();
-    entityId = row.id;
-    title = `${existing ? "更新" : confirmed ? "确认" : "保存"}决策：${row.code} ${row.title}`;
-  } else if (input.payload.type === "plan_phase") {
-    const existing =
-      (input.payload.operation ?? "create") !== "create" &&
-      input.payload.targetEntityId
-        ? tx
-            .select()
-            .from(projectPlanItems)
-            .where(
-              and(
-                eq(projectPlanItems.id, input.payload.targetEntityId),
-                eq(projectPlanItems.projectId, input.project.id),
-                eq(projectPlanItems.itemType, "phase")
-              )
-            )
-            .get()
-        : undefined;
-    if ((input.payload.operation ?? "create") !== "create" && !existing)
-      throw new Error("要更新的项目阶段不存在，请重新分析或改为新建");
-    const row = existing
-      ? tx
-          .update(projectPlanItems)
-          .set({
-            title: input.payload.title,
-            description: input.payload.description,
-            plannedStartDate: input.payload.plannedStartDate,
-            plannedEndDate: input.payload.plannedEndDate,
-            expectedOutcome: input.payload.expectedOutcome,
-            version: sql`${projectPlanItems.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectPlanItems.id, existing.id))
-          .returning()
-          .get()
-      : tx
-          .insert(projectPlanItems)
-          .values({
-            projectId: input.project.id,
-            itemType: "phase",
-            code: nextCode(tx, projectPlanItems, input.project.id, "PHASE"),
-            title: input.payload.title,
-            description: input.payload.description,
-            plannedStartDate: input.payload.plannedStartDate,
-            plannedEndDate: input.payload.plannedEndDate,
-            expectedOutcome: input.payload.expectedOutcome,
-            createdBy: input.actorId,
-          })
-          .returning()
-          .get();
-    entityType = "project_phase";
-    entityId = row.id;
-    title = `${existing ? "更新" : "创建"}项目阶段：${row.code} ${row.title}`;
-  } else if (input.payload.type === "action_item") {
-    const existing =
-      (input.payload.operation ?? "create") !== "create" &&
-      input.payload.targetEntityId
-        ? tx
-            .select()
-            .from(projectPlanItems)
-            .where(
-              and(
-                eq(projectPlanItems.id, input.payload.targetEntityId),
-                eq(projectPlanItems.projectId, input.project.id),
-                eq(projectPlanItems.itemType, "task")
-              )
-            )
-            .get()
-        : undefined;
-    if ((input.payload.operation ?? "create") !== "create" && !existing)
-      throw new Error("要更新的项目任务不存在，请重新分析或改为新建");
-    const resolvedPhaseId = input.phaseId ?? existing?.parentId ?? undefined;
-    if (!resolvedPhaseId) throw new Error("行动项确认时必须选择项目阶段");
-    const phase = tx
-      .select()
-      .from(projectPlanItems)
-      .where(
-        and(
-          eq(projectPlanItems.id, resolvedPhaseId),
-          eq(projectPlanItems.projectId, input.project.id),
-          eq(projectPlanItems.itemType, "phase")
-        )
-      )
-      .get();
-    if (!phase) throw new Error("所选项目阶段不存在");
-    const row = existing
-      ? tx
-          .update(projectPlanItems)
-          .set({
-            parentId: resolvedPhaseId,
-            title: input.payload.title,
-            description: input.payload.description,
-            ownerUserId: input.ownerUserId ?? existing.ownerUserId,
-            assignedBy: input.ownerUserId ? input.actorId : existing.assignedBy,
-            assignedAt: input.ownerUserId ? new Date() : existing.assignedAt,
-            priority: input.payload.priority,
-            plannedStartDate: input.payload.plannedStartDate ?? null,
-            plannedEndDate: input.payload.dueDate,
-            expectedOutcome: input.payload.expectedOutcome ?? null,
-            dependencyNote: input.payload.dependencyNote ?? null,
-            version: sql`${projectPlanItems.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectPlanItems.id, existing.id))
-          .returning()
-          .get()
-      : tx
-          .insert(projectPlanItems)
-          .values({
-            projectId: input.project.id,
-            parentId: resolvedPhaseId,
-            itemType: "task",
-            code: nextCode(tx, projectPlanItems, input.project.id, "TASK"),
-            title: input.payload.title,
-            description: input.payload.description,
-            ownerUserId: input.ownerUserId ?? null,
-            assignedBy: input.ownerUserId ? input.actorId : null,
-            assignedAt: input.ownerUserId ? new Date() : null,
-            priority: input.payload.priority,
-            plannedStartDate: input.payload.plannedStartDate ?? null,
-            plannedEndDate: input.payload.dueDate,
-            expectedOutcome: input.payload.expectedOutcome ?? null,
-            dependencyNote: input.payload.dependencyNote ?? null,
-            createdBy: input.actorId,
-          })
-          .returning()
-          .get();
-    entityType = "project_task";
-    entityId = row.id;
-    title = `${existing ? "更新" : "创建"}任务：${row.code} ${row.title}`;
-  } else if (input.payload.type === "progress_update") {
-    const row = tx
-      .insert(projectProgressUpdates)
-      .values({
-        projectId: input.project.id,
-        title: input.payload.title,
-        completedItems: input.payload.completedItems,
-        inProgressItems: input.payload.inProgressItems,
-        blockers: input.payload.blockers,
-        nextSteps: input.payload.nextSteps,
-        occurredAt: input.payload.occurredAt
-          ? new Date(input.payload.occurredAt)
-          : new Date(),
-        sourceDocumentId: input.payload.sourceDocumentId,
-        origin: "ai_confirmed",
-        createdBy: input.actorId,
-      })
-      .returning()
-      .get();
-    entityType = "project_progress";
-    entityId = row.id;
-    title = `记录项目进展：${row.title}`;
-  } else if (input.payload.type === "risk") {
-    const existing =
-      (input.payload.operation ?? "create") !== "create" &&
-      input.payload.targetEntityId
-        ? tx
-            .select()
-            .from(projectRisks)
-            .where(
-              and(
-                eq(projectRisks.id, input.payload.targetEntityId),
-                eq(projectRisks.projectId, input.project.id)
-              )
-            )
-            .get()
-        : undefined;
-    if ((input.payload.operation ?? "create") !== "create" && !existing)
-      throw new Error("要更新的风险不存在，请重新分析或改为新建");
-    const row = existing
-      ? tx
-          .update(projectRisks)
-          .set({
-            description: input.payload.description,
-            impact: input.payload.impact,
-            likelihood: input.payload.likelihood,
-            mitigation: input.payload.mitigation,
-            ownerUserId: input.ownerUserId ?? existing.ownerUserId,
-            sourceDocumentId: input.payload.sourceDocumentId,
-            version: sql`${projectRisks.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectRisks.id, existing.id))
-          .returning()
-          .get()
-      : tx
-          .insert(projectRisks)
-          .values({
-            projectId: input.project.id,
-            code: nextCode(tx, projectRisks, input.project.id, "RISK"),
-            description: input.payload.description,
-            impact: input.payload.impact,
-            likelihood: input.payload.likelihood,
-            mitigation: input.payload.mitigation,
-            ownerUserId: input.ownerUserId ?? null,
-            sourceDocumentId: input.payload.sourceDocumentId,
-            createdBy: input.actorId,
-          })
-          .returning()
-          .get();
-    entityId = row.id;
-    title = `${existing ? "更新" : "确认"}风险：${row.code} ${row.description.slice(0, 80)}`;
-  } else if (input.payload.type === "stakeholder") {
-    const existing =
-      (input.payload.operation ?? "create") !== "create" &&
-      input.payload.targetEntityId
-        ? tx
-            .select()
-            .from(projectStakeholders)
-            .where(
-              and(
-                eq(projectStakeholders.id, input.payload.targetEntityId),
-                eq(projectStakeholders.projectId, input.project.id)
-              )
-            )
-            .get()
-        : undefined;
-    if ((input.payload.operation ?? "create") !== "create" && !existing)
-      throw new Error("要更新的关键人不存在，请重新分析或改为新建");
-    const row = existing
-      ? tx
-          .update(projectStakeholders)
-          .set({
-            name: input.payload.name,
-            title: input.payload.title,
-            projectRole: input.payload.projectRole,
-            concerns: input.payload.concerns,
-            influence: input.payload.influence,
-            attitude: input.payload.attitude,
-            sourceDocumentId: input.payload.sourceDocumentId,
-            version: sql`${projectStakeholders.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectStakeholders.id, existing.id))
-          .returning()
-          .get()
-      : tx
-          .insert(projectStakeholders)
-          .values({
-            projectId: input.project.id,
-            name: input.payload.name,
-            title: input.payload.title,
-            projectRole: input.payload.projectRole,
-            concerns: input.payload.concerns,
-            influence: input.payload.influence,
-            attitude: input.payload.attitude,
-            sourceDocumentId: input.payload.sourceDocumentId,
-            createdBy: input.actorId,
-          })
-          .returning()
-          .get();
-    entityId = row.id;
-    title = `${existing ? "更新" : "确认"}关键人：${row.name}`;
-  } else {
-    if (!env.featureProjectDelivery)
-      throw new Error("项目交付版本功能当前未启用");
-    if ((input.payload.operation ?? "create") !== "create")
-      throw new Error("AI交付草稿暂不直接覆盖已有版本，请改为新建或手工合并");
-    const row = tx
-      .insert(deliveryVersions)
-      .values({
-        projectId: input.project.id,
-        versionNo: input.payload.versionNo,
-        name: input.payload.name,
-        scope: input.payload.scope,
-        status: "draft",
-        plannedReleaseDate: input.payload.plannedReleaseDate,
-        knownIssues: input.payload.knownIssues,
-        createdBy: input.actorId,
-      })
-      .returning()
-      .get();
-    for (const artifact of input.payload.artifacts)
-      tx.insert(deliveryArtifacts)
-        .values({
-          deliveryVersionId: row.id,
-          artifactType: artifact.artifactType,
-          name: artifact.name,
-          externalUrl: artifact.externalUrl,
-          description: artifact.description,
-          createdBy: input.actorId,
-        })
-        .run();
-    const requirementIds = [
-      ...new Set(
-        input.deliveryRequirementIds ?? input.payload.requirementIds ?? []
-      ),
-    ];
-    if (requirementIds.length) {
-      const validRequirements = tx
-        .select({ id: requirements.id })
-        .from(requirements)
-        .where(
-          and(
-            eq(requirements.projectId, input.project.id),
-            inArray(requirements.id, requirementIds)
-          )
-        )
-        .all();
-      if (validRequirements.length !== requirementIds.length)
-        throw new Error("部分交付需求不存在或不属于当前项目");
-      for (const requirementId of requirementIds)
-        tx.insert(deliveryRequirementLinks)
-          .values({
-            projectId: input.project.id,
-            deliveryVersionId: row.id,
-            requirementId,
-            createdBy: input.actorId,
-          })
-          .onConflictDoNothing()
-          .run();
-    }
-    entityType = "delivery_version";
-    entityId = row.id;
-    title = `创建AI交付草稿：${row.versionNo} ${row.name}`;
-  }
-  // The shipped evidence_links table only supports requirements and decisions.
-  // Other types keep their source, quote and accepted-object relation in the
-  // accepted project_ai_candidates row below, in the same transaction.
-  if (entityType === "requirement" || entityType === "decision") {
-    tx.insert(evidenceLinks)
-      .values({
-        projectId: input.project.id,
-        entityType,
-        entityId,
-        sourceDocumentId: input.payload.sourceDocumentId,
-        createdBy: input.actorId,
-      })
-      .onConflictDoNothing()
-      .run();
-  }
-  const nextRevision = writeMemoryChange(tx, {
-    project: input.project,
-    actorId: input.actorId,
-    entityType,
-    entityId,
-    action: `${entityType}.ai_candidate_accepted`,
-    eventType: ["requirement", "decision"].includes(entityType)
-      ? entityType
-      : "project_state",
-    title,
-    summary: "AI建议已经审核，原文证据请在来源资料中查看。",
-    batchKey: input.batchKey,
-    uniqueKey: `project-ai-candidate:${input.candidate.id}:accepted`,
-    beforeJson: { candidateId: input.candidate.id },
-    afterJson: { sourceDocumentId: input.payload.sourceDocumentId },
-    auditSource: "ai_accept",
-    projectPatch,
-  });
-  const updated = tx
-    .update(projectAiCandidates)
-    .set({
-      status: "accepted",
-      targetMode: input.targetMode ?? "confirm",
-      payloadJson: input.payload as unknown as Record<string, unknown>,
-      evidenceQuote: input.payload.evidenceQuote,
-      evidenceLocatorJson: input.payload.evidenceLocator as Record<
-        string,
-        unknown
-      >,
-      acceptedEntityType: entityType,
-      acceptedEntityId: entityId,
-      operationType: input.payload.operation ?? "create",
-      targetEntityType: input.payload.targetEntityType ?? null,
-      targetEntityId: input.payload.targetEntityId ?? null,
-      candidateKey: input.payload.candidateKey ?? null,
-      dependencyKeysJson: input.payload.dependsOnKeys ?? [],
-      reviewedBy: input.actorId,
-      reviewedAt: new Date(),
-      version: sql`${projectAiCandidates.version} + 1`,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(projectAiCandidates.id, input.candidate.id),
-        eq(projectAiCandidates.status, "pending"),
-        eq(projectAiCandidates.version, input.candidate.version)
-      )
-    )
-    .run();
-  if (updated.changes !== 1) throw new Error("候选已被其他人处理");
-  return { entityType, entityId, nextRevision };
-}
-
-function enqueueSummaryAfterReview(
-  tx: AppTransaction,
-  projectId: number,
-  memoryRevision: number,
-  actorId: number
-) {
-  tx.insert(backgroundJobs)
-    .values({
-      jobType: "project_summary_generate",
-      businessKey: `project-summary:${projectId}:${memoryRevision}:${PROJECT_SUMMARY_PROMPT_VERSION}`,
-      payloadJson: { projectId, memoryRevision },
-      createdBy: actorId,
-    })
-    .onConflictDoNothing()
-    .run();
+function reviewTransactions(project: typeof projects.$inferSelect) {
+  return reviewTransactionFor(
+    project,
+    writeMemoryChange,
+    PROJECT_SUMMARY_PROMPT_VERSION
+  );
 }
 
 export function acceptProjectCandidate(input: AcceptProjectCandidateInput) {
-  return database().transaction(tx => {
-    const result = acceptProjectCandidateInTransaction(tx, input);
-    enqueueSummaryAfterReview(
-      tx,
-      input.project.id,
-      result.nextRevision,
-      input.actorId
-    );
-    return result;
-  });
+  return acceptCandidate(
+    input,
+    reviewTransactions(input.project),
+    env.featureProjectDelivery
+  );
 }
 
 export function acceptProjectCandidatesBatch(input: {
@@ -911,33 +331,11 @@ export function acceptProjectCandidatesBatch(input: {
   ownerUserId?: number | null;
   batchKey?: string | null;
 }) {
-  if (!input.items.length) throw new Error("请至少选择一条AI建议");
-  return database().transaction(tx => {
-    const results = input.items.map((item, index) =>
-      acceptProjectCandidateInTransaction(tx, {
-        candidate: item.candidate,
-        payload: item.payload,
-        project: {
-          ...input.project,
-          version: input.project.version + index,
-          memoryRevision: input.project.memoryRevision + index,
-        },
-        actorId: input.actorId,
-        targetMode: input.targetMode,
-        phaseId: input.phaseId,
-        ownerUserId: input.ownerUserId,
-        batchKey: input.batchKey,
-      })
-    );
-    const finalRevision = results.at(-1)!.nextRevision;
-    enqueueSummaryAfterReview(
-      tx,
-      input.project.id,
-      finalRevision,
-      input.actorId
-    );
-    return { results, nextRevision: finalRevision };
-  });
+  return acceptCandidatesBatch(
+    input,
+    reviewTransactions(input.project),
+    env.featureProjectDelivery
+  );
 }
 
 export function commitProjectReviewBatch(input: {
@@ -952,209 +350,24 @@ export function commitProjectReviewBatch(input: {
     ownerUserId?: number | null;
   }>;
 }) {
-  if (!input.items.length) throw new Error("请至少选择一条AI建议");
-  if (input.items.some(item => item.candidate.aiRunId !== input.aiRunId))
-    throw new Error("只能提交同一次AI分析产生的建议");
-  if (
-    input.items.some(item =>
-      ["conflict", "possible_duplicate"].includes(
-        item.payload.operation ?? "create"
-      )
-    )
-  )
-    throw new Error("冲突或可能重复的建议必须逐条处理");
-
-  const priority: Record<ProjectAiCandidate["type"], number> = {
-    project_profile: 0,
-    requirement: 1,
-    decision: 2,
-    plan_phase: 3,
-    action_item: 4,
-    progress_update: 5,
-    risk: 6,
-    stakeholder: 7,
-    delivery_draft: 8,
-  };
-  const ordered = [...input.items].sort(
-    (a, b) => priority[a.payload.type] - priority[b.payload.type]
+  return commitReviewBatch(
+    input,
+    reviewTransactions(input.project),
+    env.featureProjectDelivery
   );
-  const batchKey = `${input.project.id}:${input.actorId}:ai-run-${input.aiRunId}`;
-
-  return database().transaction(tx => {
-    validateProjectReviewDependencies(tx, input.project.id, input.items);
-    const acceptedByKey = new Map<
-      string,
-      { entityType: string; entityId: number }
-    >();
-    const results: Array<{
-      candidateId: number;
-      candidateType: ProjectAiCandidate["type"];
-      entityType: string;
-      entityId: number;
-    }> = [];
-    for (const [index, item] of ordered.entries()) {
-      let phaseId = item.phaseId;
-      let deliveryRequirementIds: number[] | undefined;
-      if (item.payload.type === "action_item") {
-        phaseId =
-          phaseId ??
-          item.payload.phaseId ??
-          (item.payload.phaseCandidateKey
-            ? acceptedByKey.get(item.payload.phaseCandidateKey)?.entityId
-            : undefined);
-      }
-      if (item.payload.type === "delivery_draft") {
-        const requirementIds = new Set(item.payload.requirementIds ?? []);
-        for (const key of item.payload.requirementCandidateKeys ?? []) {
-          const dependency = acceptedByKey.get(key);
-          if (dependency?.entityType === "requirement")
-            requirementIds.add(dependency.entityId);
-        }
-        deliveryRequirementIds = [...requirementIds];
-      }
-      const accepted = acceptProjectCandidateInTransaction(tx, {
-        candidate: item.candidate,
-        payload: item.payload,
-        project: {
-          ...input.project,
-          version: input.project.version + index,
-          memoryRevision: input.project.memoryRevision + index,
-        },
-        actorId: input.actorId,
-        targetMode: item.targetMode,
-        phaseId,
-        ownerUserId: item.ownerUserId,
-        deliveryRequirementIds,
-        batchKey,
-      });
-      if (item.payload.candidateKey)
-        acceptedByKey.set(item.payload.candidateKey, accepted);
-      if (item.payload.type === "action_item") {
-        const requirementIds = new Set(item.payload.requirementIds ?? []);
-        for (const key of item.payload.requirementCandidateKeys ?? []) {
-          const dependency = acceptedByKey.get(key);
-          if (dependency?.entityType === "requirement")
-            requirementIds.add(dependency.entityId);
-        }
-        for (const requirementId of requirementIds)
-          tx.insert(projectTaskRequirementLinks)
-            .values({
-              projectId: input.project.id,
-              taskId: accepted.entityId,
-              requirementId,
-              createdBy: input.actorId,
-            })
-            .onConflictDoNothing()
-            .run();
-      }
-      results.push({
-        candidateId: item.candidate.id,
-        candidateType: item.payload.type,
-        entityType: accepted.entityType,
-        entityId: accepted.entityId,
-      });
-    }
-    const finalRevision = input.project.memoryRevision + results.length;
-    enqueueSummaryAfterReview(
-      tx,
-      input.project.id,
-      finalRevision,
-      input.actorId
-    );
-    return { results, nextRevision: finalRevision };
-  });
 }
 
-// Preview and commit share these checks; commit repeats them inside its transaction.
 export function validateProjectReviewDependencies(
   tx: AppTransaction,
   projectId: number,
   items: Array<{ payload: ProjectAiCandidate; phaseId?: number }>
 ) {
-  const byKey = new Map<string, ProjectAiCandidate>();
-  for (const { payload } of items) {
-    if (!payload.candidateKey) continue;
-    if (byKey.has(payload.candidateKey))
-      throw new Error("建议的依赖标识重复，请重新分析");
-    byKey.set(payload.candidateKey, payload);
-  }
-  const requireDependency = (
-    key: string,
-    type?: ProjectAiCandidate["type"]
-  ) => {
-    const dependency = byKey.get(key);
-    if (!dependency || (type && dependency.type !== type))
-      throw new Error(
-        `缺少所需的依赖建议：${key}，请一并勾选或改为关联现有内容`
-      );
-  };
-  for (const { payload, phaseId } of items) {
-    for (const key of payload.dependsOnKeys ?? []) requireDependency(key);
-    if (payload.type === "action_item") {
-      let resolvedPhaseId = phaseId ?? payload.phaseId;
-      if (!resolvedPhaseId && payload.phaseCandidateKey) {
-        requireDependency(payload.phaseCandidateKey, "plan_phase");
-      } else {
-        if (
-          !resolvedPhaseId &&
-          payload.targetEntityId &&
-          payload.operation !== "create"
-        ) {
-          resolvedPhaseId = tx
-            .select({ parentId: projectPlanItems.parentId })
-            .from(projectPlanItems)
-            .where(
-              and(
-                eq(projectPlanItems.id, payload.targetEntityId),
-                eq(projectPlanItems.projectId, projectId),
-                eq(projectPlanItems.itemType, "task")
-              )
-            )
-            .get()?.parentId;
-        }
-        const phase =
-          resolvedPhaseId &&
-          tx
-            .select({ id: projectPlanItems.id })
-            .from(projectPlanItems)
-            .where(
-              and(
-                eq(projectPlanItems.id, resolvedPhaseId),
-                eq(projectPlanItems.projectId, projectId),
-                eq(projectPlanItems.itemType, "phase")
-              )
-            )
-            .get();
-        if (!phase)
-          throw new Error("任务必须关联当前项目的有效阶段，或同时勾选阶段建议");
-      }
-    }
-    if (payload.type === "action_item" || payload.type === "delivery_draft") {
-      for (const key of payload.requirementCandidateKeys ?? [])
-        requireDependency(key, "requirement");
-      const ids = [...new Set(payload.requirementIds ?? [])];
-      if (ids.length) {
-        const valid = tx
-          .select({ id: requirements.id })
-          .from(requirements)
-          .where(
-            and(
-              eq(requirements.projectId, projectId),
-              inArray(requirements.id, ids)
-            )
-          )
-          .all();
-        if (valid.length !== ids.length)
-          throw new Error("部分关联需求不存在或不属于当前项目");
-      }
-    }
-    if (payload.type === "delivery_draft") {
-      if (!env.featureProjectDelivery)
-        throw new Error("项目交付版本功能当前未启用");
-      if ((payload.operation ?? "create") !== "create")
-        throw new Error("AI交付草稿暂不直接覆盖已有版本，请改为新建或手工合并");
-    }
-  }
+  validateStoredReviewDependencies(
+    tx,
+    projectId,
+    items,
+    env.featureProjectDelivery
+  );
 }
 
 export function attachProjectCandidateEvidence(input: {
