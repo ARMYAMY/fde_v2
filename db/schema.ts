@@ -243,6 +243,14 @@ export const projectArchitectureCollections = sqliteTable("project_architecture_
   projectId: integer("project_id").primaryKey().references(() => projects.id),
   version: integer("version").notNull().default(0),
 });
+export const projectArchitectureDrafts = sqliteTable("project_architecture_drafts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  draftId: text("draft_id").notNull(),
+  actorId: integer("actor_id").notNull().references(() => users.id),
+  cancelled: integer("cancelled").notNull().default(0),
+  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+}, table => [uniqueIndex("idx_project_architecture_draft").on(table.projectId, table.draftId)]);
 export const projectArchitectureRevisions = sqliteTable("project_architecture_revisions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   projectId: integer("project_id").notNull().references(() => projects.id),

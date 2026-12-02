@@ -484,4 +484,30 @@ describe("architecture files and atomic shared collections", () => {
     expect((await image(item.key)).status).not.toBe(200);
     expect(fs.readFileSync(target)).toEqual(png);
   });
+  it("blocks a late publish after cancellation even when the draft only removes already published images", async () => {
+    const item = await upload();
+    await client(owner).project.saveArchitecture.mutate(
+      commit(item.draftId, [item.key])
+    );
+    const delayed = commit(randomUUID(), [], [], 1);
+    await client(owner).project.discardArchitectureDraft.mutate({
+      projectId: 1,
+      draftId: delayed.draftId,
+    });
+    await expect(
+      client(owner).project.saveArchitecture.mutate(delayed)
+    ).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(
+      (await client(owner).project.getArchitecture.query({ projectId: 1 }))
+        .system
+    ).toHaveLength(1);
+    expect((await image(item.key)).status).toBe(200);
+    expect((await upload(owner, 1, delayed.draftId)).response.status).toBe(409);
+    await expect(
+      client(member).project.discardArchitectureDraft.mutate({
+        projectId: 1,
+        draftId: item.draftId,
+      })
+    ).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+  });
 });

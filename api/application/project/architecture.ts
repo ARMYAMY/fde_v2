@@ -25,6 +25,19 @@ import {
 import { editableProject, notFound, conflict } from "./writeAccess";
 
 type FileRow = NonNullable<ReturnType<typeof repo.architectureFile>>;
+function activeDraft(
+  row: ReturnType<typeof repo.architectureDraft>,
+  actorId: number
+) {
+  if (
+    row &&
+    (row.actorId !== actorId || row.cancelled || row.expiresAt <= new Date())
+  )
+    collision();
+}
+function draftExpiry() {
+  return new Date(Date.now() + architectureLimits.stagedHours * 3600000);
+}
 function collision(): never {
   throw new TRPCError({
     code: "CONFLICT",
@@ -114,6 +127,7 @@ export async function stageArchitectureImage(
     });
   const bytes = new Uint8Array(await file.arrayBuffer());
   const metadata = inspectArchitectureImage(file, bytes);
+  activeDraft(repo.architectureDraft(input.projectId, input.draftId), actor.id);
   function existing(row: FileRow) {
     if (
       row.uploadedBy !== actor.id ||
@@ -153,6 +167,16 @@ export async function stageArchitectureImage(
   try {
     await editable(actor, input.projectId);
     const result = withProjectWriteTransaction(tx => {
+      activeDraft(
+        repo.ensureArchitectureDraft(
+          tx,
+          input.projectId,
+          input.draftId,
+          actor.id,
+          draftExpiry()
+        ),
+        actor.id
+      );
       const replay = repo.architectureFile(input.projectId, input.key, tx);
       if (replay) return existing(replay);
       if (
@@ -227,6 +251,16 @@ export async function commitArchitecture(
         collision();
       return replay;
     }
+    activeDraft(
+      repo.ensureArchitectureDraft(
+        tx,
+        input.projectId,
+        input.draftId,
+        actor.id,
+        draftExpiry()
+      ),
+      actor.id
+    );
     if (repo.architectureVersion(input.projectId, tx) !== input.expectedVersion)
       collision();
     for (const key of keys) {
@@ -295,9 +329,18 @@ export async function discardArchitectureDraft(
   input: { projectId: number; draftId: string }
 ) {
   await editable(actor, input.projectId);
-  withProjectWriteTransaction(tx =>
-    repo.abandonArchitectureDraft(tx, input.projectId, input.draftId, actor.id)
-  );
+  withProjectWriteTransaction(tx => {
+    const draft = repo.ensureArchitectureDraft(
+      tx,
+      input.projectId,
+      input.draftId,
+      actor.id,
+      draftExpiry()
+    );
+    if (draft.actorId !== actor.id) collision();
+    repo.cancelArchitectureDraft(tx, input.projectId, input.draftId);
+    repo.abandonArchitectureDraft(tx, input.projectId, input.draftId, actor.id);
+  });
   // One explicit candidate per request. Remaining discarded files are retried by later uploads/discards.
   await clearOneArchitectureTemporary(input.projectId);
   return { discarded: true };

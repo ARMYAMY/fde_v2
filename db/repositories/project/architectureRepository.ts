@@ -5,11 +5,46 @@ import {
   projectArchitectureFiles as files,
   projectArchitectureCollections as collections,
   projectArchitectureRevisions as revisions,
+  projectArchitectureDrafts as drafts,
   projects,
 } from "../../schema";
 
 type Tx = ProjectWriteTransaction;
 type Read = Pick<Tx, "select">;
+export function architectureDraft(
+  projectId: number,
+  draftId: string,
+  tx: Read = getDb()
+) {
+  return tx
+    .select()
+    .from(drafts)
+    .where(and(eq(drafts.projectId, projectId), eq(drafts.draftId, draftId)))
+    .get();
+}
+export function ensureArchitectureDraft(
+  tx: Tx,
+  projectId: number,
+  draftId: string,
+  actorId: number,
+  expiresAt: Date
+) {
+  tx.insert(drafts)
+    .values({ projectId, draftId, actorId, expiresAt })
+    .onConflictDoNothing()
+    .run();
+  return architectureDraft(projectId, draftId, tx)!;
+}
+export function cancelArchitectureDraft(
+  tx: Tx,
+  projectId: number,
+  draftId: string
+) {
+  tx.update(drafts)
+    .set({ cancelled: 1 })
+    .where(and(eq(drafts.projectId, projectId), eq(drafts.draftId, draftId)))
+    .run();
+}
 export function architectureFile(
   projectId: number,
   key: string,

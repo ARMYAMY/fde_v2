@@ -146,7 +146,7 @@ export function OverviewArchitecture({
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true);
     try {
-      if (shared.server) await shared.cancel();
+      if (shared.server && await shared.cancel()) notify.success("上次保存已成功，已刷新当前图片");
       setFiles(new Map()); setEdit(null); setProblem("");
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "未能取消，请恢复连接后重试");

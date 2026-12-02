@@ -22,6 +22,11 @@ try {
       CREATE TABLE IF NOT EXISTS project_architecture_collections (
         project_id INTEGER PRIMARY KEY REFERENCES projects(id), version INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS project_architecture_drafts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
+        draft_id TEXT NOT NULL, actor_id INTEGER NOT NULL REFERENCES users(id), cancelled INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_project_architecture_draft ON project_architecture_drafts(project_id,draft_id);
       CREATE TABLE IF NOT EXISTS project_architecture_revisions (
         id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
         version INTEGER NOT NULL, operation_id TEXT NOT NULL, request_hash TEXT NOT NULL, snapshot TEXT NOT NULL,

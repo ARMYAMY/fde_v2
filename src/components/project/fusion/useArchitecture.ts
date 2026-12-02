@@ -209,11 +209,12 @@ export function useArchitecture(projectId: number) {
   async function cancel() {
     if (pending) {
       // Confirm a possibly applied publication before abandoning its staging session.
-      await operation(pending.request);
+      const before = await operation(pending.request);
       await discard.mutateAsync({
         projectId,
         draftId: pending.request.draftId,
       });
+      const applied = before ?? (await operation(pending.request));
       setPending(null);
       setUnconfirmed(false);
       await refresh();
@@ -223,6 +224,7 @@ export function useArchitecture(projectId: number) {
         new Map(),
         pending.uploads
       ).catch(() => undefined);
+      return !!applied;
     }
   }
   return { query, begin, save, cancel, pending, unconfirmed, server };
