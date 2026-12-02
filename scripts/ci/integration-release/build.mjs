@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { build as buildClient } from "vite";
 import { copyRuntimeDependencies } from "./dependencies.mjs";
 import { exactSha, inventory, sha256, verifyRelease } from "./policy.mjs";
+import { nodeBanner } from "./bundle-banner.mjs";
 
 if (process.env.FDE_INTEGRATION_CI !== "1" || process.platform !== "linux" || process.cwd() !== "/scratch/workspace")
   throw Error("Build only in the isolated integration CI container");
@@ -20,8 +21,7 @@ fs.copyFileSync("/opt/node/LICENSE", path.join(output, "meta/Node-LICENSE"));
 fs.copyFileSync("/fde-os-packages.txt", path.join(output, "meta/os-prerequisites.txt"));
 fs.copyFileSync("scripts/ci/integration-release/runtime-lock.json", path.join(output, "meta/runtime-lock.json"));
 const packages = copyRuntimeDependencies(process.cwd(), output);
-const banner = "import{createRequire}from'node:module';const require=createRequire(import.meta.url);import{fileURLToPath}from'node:url';import{dirname}from'node:path';const __filename=fileURLToPath(import.meta.url);const __dirname=dirname(__filename);";
-const options = { bundle: true, platform: "node", target: "node24", format: "esm", packages: "external", banner: { js: banner },
+const options = { bundle: true, platform: "node", target: "node24", format: "esm", packages: "external", banner: { js: nodeBanner },
   alias: { "@db": path.resolve("db"), "@contracts": path.resolve("contracts"), "@": path.resolve("src") } };
 await buildClient({ build: { outDir: path.join(output, "app/public"), emptyOutDir: false } });
 if (fs.existsSync(path.join(output, "app/public/prototype.html"))) throw Error("Prototype must not be published");
@@ -52,6 +52,17 @@ if (bootstrap.available) {
 for (const name of ["verify.mjs", "policy.mjs"]) fs.copyFileSync(path.join("scripts/ci/integration-release", name), path.join(output, "tools", name));
 fs.copyFileSync("scripts/ci/integration-release/launch.sh", path.join(output, "bin/fde"));
 
+// Syntax-check every generated entry, including dormant legacy/B tools. A
+// successful esbuild invocation alone cannot detect raw-banner name collisions.
+function checkEntries(dir) {
+  for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, item.name);
+    if (item.isDirectory()) checkEntries(full);
+    else if (item.isFile() && /\.(?:mjs|js)$/.test(item.name)) execFileSync(process.execPath, ["--check", full]);
+  }
+}
+for (const dir of ["app", "tools"]) checkEntries(path.join(output, dir));
+
 const binaries = [];
 function findNative(dir) {
   for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -70,7 +81,8 @@ const nativeModules = binaries.map(binary => {
     const found = line.match(/(?:=>\s*)?(\/\S+)/); if (found) libraries.add(found[1]);
   }
   return { name: owner?.name, version: owner?.version, binary: path.relative(output, binary), platform: lock.platform,
-    abi: owner?.name === "better-sqlite3" ? `node-${process.versions.modules}` : `napi-${process.versions.napi}` };
+    abi: owner?.name === "better-sqlite3" ? `node-${process.versions.modules}` : "N-API",
+    runtimeNodeModuleVersion: process.versions.modules, runtimeNapiVersion: process.versions.napi };
 });
 const nodeLibraries = execFileSync("ldd", [path.join(output, "runtime/node")], { encoding: "utf8" });
 if (nodeLibraries.includes("not found")) throw Error("Unresolved Node runtime library");

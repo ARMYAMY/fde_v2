@@ -4,8 +4,27 @@ import fs from "node:fs";
 import path from "node:path";
 import { exactSha, safeRelative, inventory, verifyRelease } from "./policy.mjs";
 import { copyRuntimeDependencies } from "./dependencies.mjs";
+import { build } from "esbuild";
+import { spawnSync } from "node:child_process";
+import { nodeBanner } from "./bundle-banner.mjs";
 if (process.env.FDE_INTEGRATION_CI !== "1" || process.platform !== "linux") throw Error("Isolated CI only");
 const fixture = () => fs.mkdtempSync("/scratch/policy-");
+test("raw banner preserves CLI named imports and catches the previous collision", async () => {
+  const root = fixture();
+  const source = "import {fileURLToPath} from 'node:url'; import {dirname} from 'node:path'; import {createRequire} from 'node:module'; console.log(dirname(fileURLToPath(import.meta.url)), typeof createRequire(import.meta.url));";
+  const old = "import{createRequire}from'node:module';const require=createRequire(import.meta.url);import{fileURLToPath}from'node:url';import{dirname}from'node:path';const __filename=fileURLToPath(import.meta.url);const __dirname=dirname(__filename);";
+  for (const [name, banner] of [["old", old], ["current", nodeBanner]]) {
+    const file = path.join(root, name + ".mjs");
+    await build({ stdin: { contents: source, resolveDir: root }, bundle: true, platform: "node", target: "node24", format: "esm", banner: { js: banner }, outfile: file });
+    const parsed = spawnSync(process.execPath, ["--check", file], { encoding: "utf8", timeout: 10_000 });
+    if (name === "old") { assert.notEqual(parsed.status, 0); assert.match(parsed.stderr, /already been declared/); }
+    else {
+      assert.equal(parsed.status, 0, parsed.stderr);
+      const run = spawnSync(process.execPath, [file], { encoding: "utf8", timeout: 10_000 });
+      assert.equal(run.status, 0, run.stderr); assert.ok(run.stdout.includes(root + " function"));
+    }
+  }
+});
 test("fixed source IDs and member paths reject ambiguous input", () => {
   assert.equal(exactSha("a".repeat(40)), "a".repeat(40));
   for (const value of ["main", "abc1234", "", undefined, "A".repeat(40)]) assert.throws(() => exactSha(value));
