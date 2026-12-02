@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261201-v1",
+  "baselineId": "fde-core-20261202-stack-v1",
   "initialSource": "4186721f27fd0f02387857dc857c9f34f61df9ec",
-  "schemaSha256": "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855",
+  "schemaSha256": "18108fa2fa40c49721b20ebc51c19685a971be6b5c6752efd119a05e48158dd4",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -15,6 +15,12 @@
       "kind": "foundation",
       "file": "foundation.sql",
       "sha256": "ce97791b98558f3db84a43518b1964e1b2a25ea4bab99e3ae25da2faff72c231"
+    },
+    {
+      "id": "20261202-project-tech-stack-v1",
+      "kind": "schema",
+      "file": "project-tech-stack.sql",
+      "sha256": "a381c9c3dbbcdf061f2588aec2605804d599ab931df67e0a668bf732adc6fb7f"
     }
   ]
 }

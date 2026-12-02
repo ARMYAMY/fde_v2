@@ -1,3 +1,5 @@
+import { TechStackProjectSchema, SaveTechStackSchema } from "@contracts/projectTechStack";
+import { readProjectTechStack, saveProjectTechStack } from "../application/project/techStack";
 import { KeyItemsProjectSchema, KeyItemIdentitySchema, KeyItemCreateSchema, KeyItemUpdateSchema, KeyItemDeleteSchema } from "@contracts/projectKeyItems";
 import { listProjectKeyItems, readProjectKeyItem, createProjectKeyItem, updateProjectKeyItem, deleteProjectKeyItem } from "../application/project/keyItems";
 import { TRPCError } from "@trpc/server";
@@ -54,6 +56,15 @@ function projectOrNotFound<T>(result: T | null): T {
 }
 
 export const projectRouter = createRouter({
+  getTechStack: protectedQuery.input(TechStackProjectSchema).query(({ input, ctx }) => {
+    assertProjectSpaceEnabled();
+    return readProjectTechStack(actor(ctx.user), input.projectId);
+  }),
+  saveTechStack: protectedQuery.input(SaveTechStackSchema).mutation(({ input, ctx }) => {
+    assertProjectSpaceEnabled();
+    return saveProjectTechStack(actor(ctx.user), input);
+  }),
+
   listKeyItems: protectedQuery.input(KeyItemsProjectSchema).query(({input,ctx}) => {
     assertProjectSpaceEnabled();
     return listProjectKeyItems(actor(ctx.user),input.projectId);

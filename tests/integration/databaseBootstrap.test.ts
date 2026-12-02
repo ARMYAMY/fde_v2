@@ -42,14 +42,17 @@ beforeAll(async () => {
     outExtension: { ".js": ".mjs" }, logLevel: "silent",
     banner: { js: 'import { createRequire as bootstrapRequire } from "node:module"; const require = bootstrapRequire(import.meta.url);' },
   });
-  for (const name of ["manifest.json", "baseline.sql", "foundation.sql"])
+  for (const name of ["manifest.json", "baseline.sql", "foundation.sql", "project-tech-stack.sql"])
     if (fs.existsSync(path.join(source, name))) fs.copyFileSync(path.join(source, name), path.join(tools, name));
 });
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
-  const filename = path.resolve("db/bootstrap/baseline.sql");
-  const committed = fs.existsSync(filename) ? fs.readFileSync(filename, "utf8") : "";
+  const reviewed = bundle();
+  // Drizzle emits a blank line after CREATE TABLE. Reassemble the ordered
+  // schema steps so CI checks the complete DDL while the original step stays immutable.
+  const schemaSteps = reviewed.steps.filter(step => step.kind === "schema");
+  const committed = schemaSteps.map(step => step.sql.trimEnd()).join("\n\n\n") + "\n";
   if (committed !== generated.sql) {
     // Synthetic DDL only. Bounded transport makes the CI-generated candidate reviewable.
     const bytes = Buffer.from(generated.sql);
@@ -61,10 +64,10 @@ it("keeps the reviewed SQL baseline synchronized with its declared schema inputs
     }));
   }
   expect(committed, "Generate the SQL in isolated CI, review it, then commit the baseline").toBe(generated.sql);
-  const manifest = bundle().manifest;
+  const manifest = reviewed.manifest;
   expect(manifest.initialSource).toBe(generated.source);
   expect(manifest.schemaSha256).toBe(generated.schemaSha256);
-  expect(manifest.steps[0]).toMatchObject({ kind: "schema", file: "baseline.sql", sha256: generated.sqlSha256 });
+  expect(hash(committed)).toBe(generated.sqlSha256);
 }, 30_000);
 
 it("creates a real empty database, all reviewed schema objects, controlled admin and no sample business data", async () => {
@@ -233,7 +236,7 @@ it("rejects invalid foreign keys even when the schema is unchanged", () => {
 
 function copiedBundle() {
   const directory = path.dirname(fixture());
-  for (const name of ["manifest.json", "baseline.sql", "foundation.sql"])
+  for (const name of ["manifest.json", "baseline.sql", "foundation.sql", "project-tech-stack.sql"])
     fs.copyFileSync(path.join(source, name), path.join(directory, name));
   return directory;
 }
