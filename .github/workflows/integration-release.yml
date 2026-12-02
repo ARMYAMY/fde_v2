@@ -5,6 +5,7 @@ on:
     branches: [dev-architecture]
     paths:
       - 'scripts/ci/integration-release/**'
+      - 'scripts/ci/Dockerfile'
       - '.github/workflows/integration-release.yml'
       - 'docs/deployment/integration-release.md'
       - 'package.json'
@@ -104,6 +105,17 @@ jobs:
             --workdir /data fde-integration-clean timeout --kill-after=10s 360s \
             /relocated/fde/runtime/node /harness/rehearse.mjs
           cp "$data_dir/rehearsal-report.json" "$package_dir/rehearsal-report.json"
+      - name: Exercise packaged business flows and restore synthetic data
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Earlier fixed releases do not contain this test harness.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && git merge-base --is-ancestor "$FDE_RELEASE_COMMIT" c262a70b03a5304bda7b776ea6d7b8dcea694546; then
+            echo "Historical build: predates packaged business rehearsal."
+            exit 0
+          fi
+          docker build --file scripts/ci/Dockerfile --tag fde-business-browser .
+          bash scripts/ci/integration-release/business/run.sh
       - name: Retain verified integration candidate and evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
