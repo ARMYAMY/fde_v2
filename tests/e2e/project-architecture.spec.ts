@@ -1,7 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
+import fs from "node:fs/promises";
 import { loginProjectUser as login, projectApi } from "../support/projectBrowser";
 
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
 const picture = (name: string) => ({ name, mimeType: "image/png", buffer: png });
 async function open(page: Page) {
   await page.goto('/#/projects/2');
@@ -87,6 +88,26 @@ test('architecture keeps partial-upload drafts, recovers a lost publication resp
   const exporter = page.getByRole('dialog', { name: '导出项目资料' });
   await expect(exporter).toBeVisible();
   await expect(exporter.getByText(new RegExp(saved.system.length + saved.business.length + ' 张架构图'))).toBeVisible();
+  const selected = exporter.locator('.p57-export-module input:checked');
+  while (await selected.count()) await selected.first().uncheck();
+  await exporter.getByRole('checkbox', { name: /^项目概览/ }).check();
+  await exporter.getByRole('radio', { name: 'ZIP 资料包', exact: true }).check();
+  const download = page.waitForEvent('download');
+  await exporter.getByRole('button', { name: '导出所选内容', exact: true }).click();
+  const file = await download;
+  const binary = await fs.readFile((await file.path())!);
+  const images: { name: string; bytes: Buffer }[] = [];
+  for (let offset = 0; binary.readUInt32LE(offset) === 0x04034b50;) {
+    expect(binary.readUInt16LE(offset + 8)).toBe(0);
+    const size = binary.readUInt32LE(offset + 18), names = binary.readUInt16LE(offset + 26), extra = binary.readUInt16LE(offset + 28);
+    const name = binary.subarray(offset + 30, offset + 30 + names).toString('utf8');
+    const start = offset + 30 + names + extra;
+    if (name.startsWith('架构图片/')) images.push({ name, bytes: binary.subarray(start, start + size) });
+    offset = start + size;
+  }
+  expect(images).toHaveLength(saved.system.length + saved.business.length);
+  expect(images.some(i => i.name.includes('重试一.png'))).toBe(true);
+  for (const image of images) expect(image.bytes).toEqual(png);
 });
 
 test('architecture rejects stale drafts without altering the winning set', async ({ page }) => {

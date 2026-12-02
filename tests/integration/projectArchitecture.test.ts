@@ -14,7 +14,7 @@ import { issueAccessToken } from "../../api/services/authToken";
 import { architectureLimits } from "@contracts/projectArchitecture";
 
 const app = createApp(), db = getDb(), sqlite = getSqliteClient();
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
 let owner: string, member: string, viewer: string, outsider: string;
 function client(token: string, drop = false) {
   return createTRPCProxyClient<AppRouter>({ links: [httpBatchLink({ url: "http://fixture.invalid/api/trpc", transformer: superjson,
