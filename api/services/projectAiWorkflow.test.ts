@@ -270,12 +270,17 @@ function snapshot() {
     [
       "projects",
       "requirements",
+      "requirement_revisions",
       "decisions",
+      "decision_options",
       "project_plan_items",
+      "project_task_requirement_links",
       "project_progress_updates",
       "project_risks",
       "project_stakeholders",
       "delivery_versions",
+      "delivery_artifacts",
+      "delivery_requirement_links",
       "evidence_links",
       "project_events",
       "audit_logs",
@@ -522,6 +527,203 @@ describe("AI project review workflow on isolated SQLite", () => {
     expect(snapshot()).toEqual(staleBefore);
   });
 
+  describe("same-type bulk acceptance", () => {
+    function twoRequirements(f: ReturnType<typeof fixture>) {
+      const first = f.add({
+        ...requirement,
+        candidateKey: "req-a",
+        title: "需求甲",
+      });
+      const second = f.add({
+        ...requirement,
+        candidateKey: "req-b",
+        title: "需求乙",
+      });
+      return {
+        projectId: f.project.id,
+        type: "requirement" as const,
+        targetMode: "confirm" as const,
+        items: [second, first],
+      };
+    }
+
+    it("writes facts, revisions and side effects in request order and queues only the final summary", async () => {
+      const f = fixture();
+      const input = twoRequirements(f);
+      const result =
+        await f.ownerApi.projectMemory.batchAcceptAiCandidates(input);
+      const facts = db
+        .select()
+        .from(schema.requirements)
+        .orderBy(schema.requirements.id)
+        .all();
+      expect(facts.map(row => row.title)).toEqual(["需求乙", "需求甲"]);
+      expect(result).toEqual({
+        results: facts.map((row, index) => ({
+          entityType: "requirement",
+          entityId: row.id,
+          nextRevision: index + 1,
+        })),
+        nextRevision: 2,
+      });
+      expect(db.select().from(schema.projects).get()).toMatchObject({
+        id: f.project.id,
+        version: f.project.version + 2,
+        memoryRevision: 2,
+        summaryStatus: "stale",
+      });
+
+      const audit = db
+        .select()
+        .from(schema.auditLogs)
+        .orderBy(schema.auditLogs.id)
+        .all();
+      const events = db
+        .select()
+        .from(schema.projectEvents)
+        .orderBy(schema.projectEvents.id)
+        .all();
+      const outbox = db
+        .select()
+        .from(schema.domainOutbox)
+        .orderBy(schema.domainOutbox.id)
+        .all();
+      expect(audit).toHaveLength(2);
+      expect(events).toHaveLength(2);
+      expect(outbox).toHaveLength(2);
+      for (const [index, { candidateId }] of input.items.entries()) {
+        const entityId = facts[index].id;
+        const key = `project-ai-candidate:${candidateId}:accepted`;
+        expect(
+          db
+            .select()
+            .from(schema.projectAiCandidates)
+            .where(eq(schema.projectAiCandidates.id, candidateId))
+            .get()
+        ).toMatchObject({
+          status: "accepted",
+          acceptedEntityId: entityId,
+          version: 1,
+          reviewedBy: f.owner.id,
+        });
+        expect(audit[index]).toMatchObject({
+          actorUserId: f.owner.id,
+          entityId,
+          action: "requirement.ai_candidate_accepted",
+          beforeJson: { candidateId },
+          source: "ai_accept",
+        });
+        expect(events[index]).toMatchObject({
+          targetId: entityId,
+          uniqueKey: key,
+        });
+        expect(outbox[index]).toMatchObject({
+          aggregateId: entityId,
+          aggregateVersion: index + 1,
+          uniqueKey: `memory:${key}`,
+          payloadJson: {
+            projectId: f.project.id,
+            entityId,
+            memoryRevision: index + 1,
+          },
+        });
+      }
+      expect(db.select().from(schema.backgroundJobs).all()).toMatchObject([
+        {
+          jobType: "project_summary_generate",
+          businessKey: `project-summary:${f.project.id}:2:${PROJECT_SUMMARY_PROMPT_VERSION}`,
+          payloadJson: { projectId: f.project.id, memoryRevision: 2 },
+        },
+      ]);
+    });
+
+    it("rolls back the first accepted item if storage rejects the second, then retries the same batch", async () => {
+      const f = fixture();
+      const input = twoRequirements(f);
+      const before = snapshot();
+      sqlite.exec(`CREATE TEMP TRIGGER fail_second_bulk_requirement BEFORE INSERT ON requirements
+        WHEN NEW.title = '需求甲' AND EXISTS (
+          SELECT 1 FROM project_ai_candidates WHERE candidate_key = 'req-b' AND status = 'accepted'
+        )
+        BEGIN SELECT RAISE(ABORT, 'second bulk requirement failed'); END`);
+      try {
+        await expect(
+          f.ownerApi.projectMemory.batchAcceptAiCandidates(input)
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(snapshot()).toEqual(before);
+      } finally {
+        sqlite.exec("DROP TRIGGER fail_second_bulk_requirement");
+      }
+      const retry =
+        await f.ownerApi.projectMemory.batchAcceptAiCandidates(input);
+      expect(retry.nextRevision).toBe(2);
+      expect(db.select().from(schema.requirements).all()).toHaveLength(2);
+      expect(db.select().from(schema.backgroundJobs).all()).toHaveLength(1);
+    });
+
+    it("refuses non-managers and candidates outside the requested project without business writes", async () => {
+      const f = fixture();
+      const input = twoRequirements(f);
+      const other = db
+        .insert(schema.projects)
+        .values({
+          code: "BULK-OTHER",
+          name: "另一个隔离项目",
+          customerGroupId: f.group.id,
+          ownerUserId: f.owner.id,
+        })
+        .returning()
+        .get();
+      const before = snapshot();
+      for (const api of [f.memberApi, f.viewerApi]) {
+        await expect(
+          api.projectMemory.batchAcceptAiCandidates(input)
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(snapshot()).toEqual(before);
+      }
+      await expect(
+        f.ownerApi.projectMemory.batchAcceptAiCandidates({
+          ...input,
+          projectId: other.id,
+        })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(snapshot()).toEqual(before);
+    });
+
+    it("rejects a partially overlapping batch and preserves both the accepted and pending candidates", async () => {
+      const f = fixture();
+      const input = twoRequirements(f);
+      const third = f.add({
+        ...requirement,
+        candidateKey: "req-c",
+        title: "需求丙",
+      });
+      await f.ownerApi.projectMemory.batchAcceptAiCandidates(input);
+      const afterFirst = snapshot();
+      await expect(
+        f.ownerApi.projectMemory.batchAcceptAiCandidates({
+          ...input,
+          items: [input.items[0], third],
+        })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: "部分候选已被其他人处理，请刷新后重试",
+      });
+      expect(snapshot()).toEqual(afterFirst);
+      expect(
+        db
+          .select()
+          .from(schema.projectAiCandidates)
+          .where(eq(schema.projectAiCandidates.id, third.candidateId))
+          .get()
+      ).toMatchObject({
+        status: "pending",
+        acceptedEntityId: null,
+        version: 0,
+      });
+    });
+  });
+
   it("supplies pending requirements as non-formal comparison context during extraction", async () => {
     const f = fixture();
     const old = f.add(requirement);
@@ -701,6 +903,367 @@ describe("AI project review workflow on isolated SQLite", () => {
     expect(sqlite.pragma("foreign_key_check")).toEqual([]);
   });
 
+  it.each([
+    { mode: undefined, formal: "proposed", recorded: "confirm" },
+    { mode: "draft", formal: "proposed", recorded: "draft" },
+    { mode: "confirm", formal: "confirmed", recorded: "confirm" },
+  ] as const)(
+    "records single requirement mode $mode as $recorded and creates a $formal requirement",
+    async ({ mode, formal, recorded }) => {
+      const f = fixture();
+      const { candidateId, expectedVersion } = f.add(requirement);
+      const result = await f.ownerApi.projectMemory.acceptAiCandidate({
+        candidateId,
+        expectedVersion,
+        ...(mode === undefined ? {} : { targetMode: mode }),
+      });
+      expect(db.select().from(schema.requirements).get()).toMatchObject({
+        id: result.entityId,
+        status: formal,
+        confirmedBy: formal === "confirmed" ? f.owner.id : null,
+        confirmedAt: formal === "confirmed" ? expect.any(Date) : null,
+      });
+      expect(db.select().from(schema.projectAiCandidates).get()).toMatchObject({
+        id: candidateId,
+        status: "accepted",
+        version: 1,
+        targetMode: recorded,
+        acceptedEntityType: "requirement",
+        acceptedEntityId: result.entityId,
+      });
+    }
+  );
+
+  it("updates the same requirement and records the exact before and after fields in its revision", async () => {
+    const f = fixture();
+    const accept = f.ownerApi.projectMemory.acceptAiCandidate;
+    const original = await accept({
+      ...f.add(requirement),
+      targetMode: "draft",
+    });
+    const oldFields = {
+      title: requirement.title,
+      customerStatement: requirement.customerStatement,
+      businessValue: requirement.businessValue,
+      priority: requirement.priority,
+    };
+    const newFields = {
+      title: "复核后的需求",
+      customerStatement: null,
+      businessValue: "减少返工",
+      priority: "low",
+    };
+    const update = f.add({
+      ...requirement,
+      ...newFields,
+      operation: "update",
+      targetEntityId: original.entityId,
+    });
+    const result = await accept(update);
+    expect(result).toEqual({
+      entityType: "requirement",
+      entityId: original.entityId,
+      nextRevision: 2,
+    });
+    expect(db.select().from(schema.requirements).all()).toMatchObject([
+      {
+        ...newFields,
+        id: original.entityId,
+        status: "proposed",
+        confirmedBy: null,
+        version: 1,
+      },
+    ]);
+    const revisions = db.select().from(schema.requirementRevisions).all();
+    expect(revisions).toHaveLength(1);
+    expect(revisions[0]).toMatchObject({
+      requirementId: original.entityId,
+      revision: 1,
+      changedBy: f.owner.id,
+    });
+    expect(revisions[0].beforeJson).toEqual(oldFields);
+    expect(revisions[0].afterJson).toEqual(newFields);
+    expect(db.select().from(schema.evidenceLinks).all()).toHaveLength(1);
+  });
+
+  it.each([undefined, "draft", "confirm"] as const)(
+    "replaces proposed decision options but protects confirmed ones (%s)",
+    async mode => {
+      const f = fixture();
+      const accept = f.ownerApi.projectMemory.acceptAiCandidate;
+      const decision = {
+        type: "decision",
+        title: "方案选择",
+        problem: null,
+        finalChoice: null,
+        rationale: null,
+        options: [
+          {
+            title: "原方案",
+            pros: "已验证",
+            cons: null,
+            rejectionReason: null,
+          },
+        ],
+      };
+      const { candidateId, expectedVersion } = f.add(decision);
+      const original = await accept({
+        candidateId,
+        expectedVersion,
+        ...(mode === undefined ? {} : { targetMode: mode }),
+      });
+      expect(db.select().from(schema.decisions).get()).toMatchObject({
+        id: original.entityId,
+        status: mode === "confirm" ? "confirmed" : "proposed",
+      });
+      expect(db.select().from(schema.projectAiCandidates).get()).toMatchObject({
+        id: candidateId,
+        targetMode: mode ?? "confirm",
+      });
+      const options = [
+        { title: "方案乙", pros: "较快", cons: null, rejectionReason: null },
+        { title: "方案甲", pros: null, cons: "较慢", rejectionReason: "延期" },
+      ];
+      const update = f.add({
+        ...decision,
+        operation: "update",
+        targetEntityId: original.entityId,
+        title: "复核后的选择",
+        finalChoice: "方案乙",
+        options,
+      });
+      const readOptions = () =>
+        db
+          .select()
+          .from(schema.decisionOptions)
+          .where(eq(schema.decisionOptions.decisionId, original.entityId))
+          .orderBy(schema.decisionOptions.id)
+          .all();
+      if (mode === "confirm") {
+        const before = snapshot();
+        const beforeOptions = readOptions();
+        await expect(accept(update)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: expect.stringContaining("已确认决策"),
+        });
+        expect(snapshot()).toEqual(before);
+        expect(readOptions()).toEqual(beforeOptions);
+        return;
+      }
+      expect(await accept(update)).toEqual({
+        entityType: "decision",
+        entityId: original.entityId,
+        nextRevision: 2,
+      });
+      expect(db.select().from(schema.decisions).all()).toMatchObject([
+        {
+          id: original.entityId,
+          title: "复核后的选择",
+          finalChoice: "方案乙",
+          status: "proposed",
+          version: 1,
+        },
+      ]);
+      expect(readOptions()).toMatchObject(options);
+      expect(db.select().from(schema.evidenceLinks).all()).toHaveLength(1);
+    }
+  );
+
+  it("updates a phase and its task in place and preserves the existing assignment on a complete suggestion", async () => {
+    const f = fixture();
+    const accept = f.ownerApi.projectMemory.acceptAiCandidate;
+    const parent = await accept(f.add(phase));
+    const created = await accept({
+      ...f.add(task),
+      phaseId: parent.entityId,
+      ownerUserId: f.member.id,
+    });
+    const planItem = (id: number) =>
+      db
+        .select()
+        .from(schema.projectPlanItems)
+        .where(eq(schema.projectPlanItems.id, id))
+        .get()!;
+    const originalTask = planItem(created.entityId);
+    expect(originalTask).toMatchObject({
+      ownerUserId: f.member.id,
+      assignedBy: f.owner.id,
+      assignedAt: expect.any(Date),
+    });
+    await accept(
+      f.add({
+        ...phase,
+        operation: "update",
+        targetEntityId: parent.entityId,
+        title: "第二阶段",
+        plannedEndDate: "2026-03-01",
+      })
+    );
+    await accept({
+      ...f.add({
+        ...task,
+        operation: "complete",
+        targetEntityId: created.entityId,
+        title: "已复核",
+      }),
+      ownerUserId: null,
+    });
+    expect(planItem(parent.entityId)).toMatchObject({
+      itemType: "phase",
+      title: "第二阶段",
+      plannedEndDate: "2026-03-01",
+      version: 1,
+    });
+    expect(planItem(created.entityId)).toMatchObject({
+      itemType: "task",
+      parentId: parent.entityId,
+      title: "已复核",
+      status: originalTask.status,
+      version: 1,
+      ownerUserId: f.member.id,
+      assignedBy: f.owner.id,
+      assignedAt: originalTask.assignedAt,
+    });
+    expect(
+      db.select().from(schema.projectTaskRequirementLinks).all()
+    ).toHaveLength(0);
+  });
+
+  it("updates risk and stakeholder records in place and only appends progress", async () => {
+    const f = fixture();
+    const accept = f.ownerApi.projectMemory.acceptAiCandidate;
+    const risk = {
+      type: "risk",
+      description: "延期",
+      impact: "里程碑",
+      likelihood: "medium",
+      mitigation: null,
+    };
+    const stakeholder = {
+      type: "stakeholder",
+      name: "测试甲",
+      title: null,
+      projectRole: null,
+      concerns: null,
+      influence: "low",
+      attitude: "neutral",
+    };
+    const progress = {
+      type: "progress_update",
+      title: "首轮进展",
+      completedItems: "已复核",
+      inProgressItems: null,
+      blockers: null,
+      nextSteps: null,
+      occurredAt: when.toISOString(),
+    };
+    const riskRow = await accept({ ...f.add(risk), ownerUserId: f.member.id });
+    const person = await accept(f.add(stakeholder));
+    const firstUpdate = await accept(f.add(progress));
+    await accept({
+      ...f.add({
+        ...risk,
+        operation: "update",
+        targetEntityId: riskRow.entityId,
+        mitigation: "补排期",
+      }),
+      ownerUserId: null,
+    });
+    await accept(
+      f.add({
+        ...stakeholder,
+        operation: "update",
+        targetEntityId: person.entityId,
+        attitude: "supportive",
+      })
+    );
+    const secondUpdate = await accept(
+      f.add({
+        ...progress,
+        title: "后续进展",
+        operation: "update",
+        targetEntityId: firstUpdate.entityId,
+      })
+    );
+    expect(db.select().from(schema.projectRisks).all()).toMatchObject([
+      {
+        id: riskRow.entityId,
+        mitigation: "补排期",
+        ownerUserId: f.member.id,
+        sourceDocumentId: f.source.id,
+        version: 1,
+      },
+    ]);
+    expect(db.select().from(schema.projectStakeholders).all()).toMatchObject([
+      {
+        id: person.entityId,
+        attitude: "supportive",
+        sourceDocumentId: f.source.id,
+        version: 1,
+      },
+    ]);
+    expect(secondUpdate.entityId).not.toBe(firstUpdate.entityId);
+    expect(
+      db
+        .select()
+        .from(schema.projectProgressUpdates)
+        .orderBy(schema.projectProgressUpdates.id)
+        .all()
+    ).toMatchObject([
+      {
+        id: firstUpdate.entityId,
+        title: progress.title,
+        origin: "ai_confirmed",
+        occurredAt: when,
+      },
+      {
+        id: secondUpdate.entityId,
+        title: "后续进展",
+        origin: "ai_confirmed",
+        occurredAt: when,
+      },
+    ]);
+  });
+
+  it("refuses an update suggestion for an existing delivery draft and preserves its artifacts", async () => {
+    const f = fixture();
+    const accept = f.ownerApi.projectMemory.acceptAiCandidate;
+    const draft = {
+      type: "delivery_draft",
+      versionNo: "V0.1",
+      name: "交付说明",
+      scope: "复核",
+      plannedReleaseDate: null,
+      knownIssues: null,
+      artifacts: [
+        {
+          artifactType: "document",
+          name: "初稿",
+          externalUrl: null,
+          description: null,
+        },
+      ],
+    };
+    const original = await accept(f.add(draft));
+    const update = f.add({
+      ...draft,
+      operation: "update",
+      targetEntityId: original.entityId,
+      artifacts: [],
+    });
+    const before = snapshot();
+    const artifacts = db.select().from(schema.deliveryArtifacts).all();
+    expect(artifacts).toMatchObject([
+      { deliveryVersionId: original.entityId, name: "初稿" },
+    ]);
+    await expect(accept(update)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("AI交付草稿"),
+    });
+    expect(snapshot()).toEqual(before);
+    expect(db.select().from(schema.deliveryArtifacts).all()).toEqual(artifacts);
+  });
+
   it("writes five numbered phases and keeps all eighteen task parents", async () => {
     const f = fixture();
     const phaseItems = Array.from({ length: 5 }, (_, index) =>
@@ -804,6 +1367,112 @@ describe("AI project review workflow on isolated SQLite", () => {
     ).toThrow(/依赖建议/);
   });
 
+  it("rechecks the linked requirement's project at commit after a successful preview", async () => {
+    const f = fixture();
+    const other = db
+      .insert(schema.projects)
+      .values({
+        code: "TEST-TRANSFER",
+        name: "另一个合成项目",
+        customerGroupId: f.group.id,
+        ownerUserId: f.owner.id,
+      })
+      .returning()
+      .get();
+    const linked = db
+      .insert(schema.requirements)
+      .values({
+        projectId: f.project.id,
+        code: "REQ-001",
+        title: "任务关联的已有需求",
+        createdBy: f.owner.id,
+      })
+      .returning()
+      .get();
+    const input = f.batch([
+      f.add(phase),
+      f.add({
+        ...task,
+        requirementIds: [linked.id],
+        requirementCandidateKeys: [],
+        dependsOnKeys: ["phase"],
+      }),
+    ]);
+    const api = f.ownerApi.projectMemory;
+    await expect(api.previewAiReviewBatch(input)).resolves.toMatchObject({
+      valid: true,
+      selectedCount: 2,
+      memoryRevision: f.project.memoryRevision,
+    });
+
+    // Change only the dependency so the project's revision still passes the batch guard.
+    db.update(schema.requirements)
+      .set({ projectId: other.id })
+      .where(eq(schema.requirements.id, linked.id))
+      .run();
+    const beforeCommit = snapshot();
+    await expect(api.commitAiReviewBatch(input)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("关联需求"),
+    });
+    expect(snapshot()).toEqual(beforeCommit);
+  });
+
+  it("rejects stale batches after a project update but lets the owner review the candidate individually", async () => {
+    const f = fixture();
+    const item = f.add(requirement);
+    const mixed = f.batch([item, f.add(phase)]);
+    const api = f.ownerApi.projectMemory;
+    await expect(api.previewAiReviewBatch(mixed)).resolves.toMatchObject({
+      valid: true,
+      memoryRevision: f.project.memoryRevision,
+    });
+
+    const name = "人工更新后的项目";
+    await f.ownerApi.project.update({
+      projectId: f.project.id,
+      expectedVersion: f.project.version,
+      name,
+    });
+    const readProject = () =>
+      db
+        .select()
+        .from(schema.projects)
+        .where(eq(schema.projects.id, f.project.id))
+        .get();
+    expect(readProject()).toMatchObject({
+      name,
+      version: f.project.version + 1,
+      memoryRevision: f.project.memoryRevision + 1,
+    });
+    const afterUpdate = snapshot();
+    await expect(api.commitAiReviewBatch(mixed)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(snapshot()).toEqual(afterUpdate);
+    await expect(
+      api.batchAcceptAiCandidates({
+        projectId: f.project.id,
+        type: "requirement",
+        items: [item],
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(snapshot()).toEqual(afterUpdate);
+
+    await expect(api.acceptAiCandidate(item)).resolves.toMatchObject({
+      entityType: "requirement",
+      nextRevision: f.project.memoryRevision + 2,
+    });
+    expect(db.select().from(schema.requirements).all()).toMatchObject([
+      { projectId: f.project.id, title: requirement.title },
+    ]);
+    expect(readProject()).toMatchObject({
+      name,
+      version: f.project.version + 2,
+      memoryRevision: f.project.memoryRevision + 2,
+    });
+  });
+
   it("rejects repeated and stale submissions without additional writes", async () => {
     const f = fixture();
     const input = f.batch([f.add(requirement)]);
@@ -813,6 +1482,38 @@ describe("AI project review workflow on isolated SQLite", () => {
       f.ownerApi.projectMemory.commitAiReviewBatch(input)
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(snapshot()).toEqual(before);
+  });
+
+  it("accepts a valid revised quotation and locator on an individually edited candidate", async () => {
+    const f = fixture();
+    const item = f.add(requirement);
+    const revisedQuote = "缺失字段保持为空";
+    const start = evidenceQuote.indexOf(revisedQuote);
+    const revisedLocator = {
+      kind: "text",
+      start,
+      end: start + revisedQuote.length,
+    };
+    await f.ownerApi.projectMemory.acceptAiCandidate({
+      ...item,
+      editedPayload: {
+        ...requirement,
+        version: 1,
+        sourceDocumentId: f.source.id,
+        evidenceQuote: revisedQuote,
+        evidenceLocator: revisedLocator,
+      },
+    });
+    expect(db.select().from(schema.projectAiCandidates).get()).toMatchObject({
+      id: item.candidateId,
+      status: "accepted",
+      evidenceQuote: revisedQuote,
+      evidenceLocatorJson: revisedLocator,
+      payloadJson: {
+        evidenceQuote: revisedQuote,
+        evidenceLocator: revisedLocator,
+      },
+    });
   });
 
   it("writes the reviewed title and fields while preserving the original source evidence", async () => {
@@ -826,6 +1527,7 @@ describe("AI project review workflow on isolated SQLite", () => {
           businessValue: "审核人补充的价值",
           sourceDocumentId: 999,
           evidenceQuote: "伪造证据",
+          evidenceLocator: { kind: "text", start: 999, end: 1000 },
         },
       },
     ]);
@@ -837,6 +1539,11 @@ describe("AI project review workflow on isolated SQLite", () => {
     const accepted = db.select().from(schema.projectAiCandidates).get()!;
     expect(accepted.sourceDocumentId).toBe(f.source.id);
     expect(accepted.evidenceQuote).toBe(evidenceQuote);
+    const originalLocator = { kind: "text", start: 0, end: evidenceQuote.length };
+    expect(accepted.evidenceLocatorJson).toEqual(originalLocator);
+    expect(accepted.payloadJson).toMatchObject({
+      sourceDocumentId: f.source.id, evidenceQuote, evidenceLocator: originalLocator,
+    });
   });
 
   it("rolls back every write when a later candidate cannot be accepted", async () => {
@@ -861,6 +1568,117 @@ describe("AI project review workflow on isolated SQLite", () => {
       f.ownerApi.projectMemory.commitAiReviewBatch(input)
     ).rejects.toThrow();
     expect(snapshot()).toEqual(before);
+  });
+
+  it("restores updated requirements, options, artifacts and links after a final summary failure", async () => {
+    const f = fixture();
+    const original = db
+      .insert(schema.requirements)
+      .values({
+        projectId: f.project.id,
+        code: "REQ-001",
+        title: "Original title",
+        createdBy: f.owner.id,
+      })
+      .returning()
+      .get();
+    const updated = f.add({
+      ...requirement,
+      candidateKey: "updated",
+      operation: "update",
+      targetEntityId: original.id,
+    });
+    const created = f.add({ ...requirement, title: "New requirement" });
+    const choice = f.add({
+      type: "decision",
+      title: "Choose a format",
+      problem: null,
+      finalChoice: null,
+      rationale: null,
+      options: [
+        { title: "PDF", pros: null, cons: null, rejectionReason: null },
+      ],
+    });
+    const stage = f.add(phase);
+    const action = f.add(task);
+    const delivery = f.add({
+      type: "delivery_draft",
+      versionNo: "V1",
+      name: "Review",
+      scope: "Synthetic",
+      plannedReleaseDate: null,
+      knownIssues: null,
+      requirementCandidateKeys: ["updated", "req"],
+      artifacts: [
+        {
+          artifactType: "document",
+          name: "Report",
+          externalUrl: null,
+          description: null,
+        },
+      ],
+    });
+    // Create the update first but submit it after the new requirement.
+    const input = f.batch([delivery, action, choice, created, stage, updated]);
+    expect(
+      (await f.ownerApi.projectMemory.previewAiReviewBatch(input)).valid
+    ).toBe(true);
+    const before = snapshot();
+    // Enqueueing early must not trigger the fault: the success would fail the
+    // rejects assertion below. Check the candidate and dependent writes first.
+    sqlite.exec(`CREATE TRIGGER fail_review_summary BEFORE INSERT ON background_jobs
+      WHEN NEW.job_type = 'project_summary_generate'
+        AND (SELECT COUNT(*) FROM project_ai_candidates
+             WHERE project_id = json_extract(NEW.payload_json, '$.projectId') AND status = 'accepted') = 6
+        AND (SELECT COUNT(*) FROM delivery_requirement_links
+             WHERE project_id = json_extract(NEW.payload_json, '$.projectId')) = 2
+        AND EXISTS (SELECT 1 FROM requirement_revisions)
+        AND EXISTS (SELECT 1 FROM decision_options)
+        AND EXISTS (SELECT 1 FROM project_task_requirement_links)
+        AND EXISTS (SELECT 1 FROM delivery_artifacts)
+      BEGIN SELECT RAISE(ABORT, 'synthetic final summary failure'); END`);
+    await expect(
+      f.ownerApi.projectMemory.commitAiReviewBatch(input)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(snapshot()).toEqual(before);
+
+    sqlite.exec("DROP TRIGGER fail_review_summary");
+    const { results, nextRevision } =
+      await f.ownerApi.projectMemory.commitAiReviewBatch(input);
+    expect(results.map(row => row.candidateId)).toEqual(
+      [created, updated, choice, stage, action, delivery].map(
+        item => item.candidateId
+      )
+    );
+    expect(nextRevision).toBe(f.project.memoryRevision + results.length);
+    expect(results[1].entityId).toBe(original.id);
+    expect(db.select().from(schema.requirementRevisions).all()).toMatchObject([
+      { requirementId: original.id, beforeJson: { title: original.title } },
+    ]);
+    expect(db.select().from(schema.decisionOptions).all()).toMatchObject([
+      { decisionId: results[2].entityId, title: "PDF" },
+    ]);
+    expect(
+      db.select().from(schema.projectTaskRequirementLinks).all()
+    ).toMatchObject([
+      { taskId: results[4].entityId, requirementId: results[0].entityId },
+    ]);
+    expect(db.select().from(schema.deliveryArtifacts).all()).toMatchObject([
+      { deliveryVersionId: results[5].entityId, name: "Report" },
+    ]);
+    const links = db.select().from(schema.deliveryRequirementLinks).all();
+    expect(links).toHaveLength(2);
+    expect(
+      links.every(row => row.deliveryVersionId === results[5].entityId)
+    ).toBe(true);
+    expect(new Set(links.map(row => row.requirementId))).toEqual(
+      new Set([original.id, results[0].entityId])
+    );
+    expect(db.select().from(schema.backgroundJobs).all()).toMatchObject([
+      {
+        payloadJson: { projectId: f.project.id, memoryRevision: nextRevision },
+      },
+    ]);
   });
 
   it("does not allow a project member or viewer to confirm a batch", async () => {
