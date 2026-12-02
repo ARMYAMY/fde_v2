@@ -1,6 +1,6 @@
 -- FDE SQLite new-database baseline. Generated in isolated CI; review before committing.
 
--- Initial source: 92d7fc1ec2e741c9cf591a4c379ebaa514161e8c
+-- Initial source: 4186721f27fd0f02387857dc857c9f34f61df9ec
 
 CREATE TABLE `ai_service_configs` (
 	`id` integer PRIMARY KEY NOT NULL,
@@ -142,6 +142,29 @@ CREATE INDEX `idx_projects_customer_status` ON `projects` (`customer_group_id`,`
 CREATE INDEX `idx_projects_owner_status` ON `projects` (`owner_user_id`,`status`,`id`);
 
 CREATE INDEX `idx_projects_updated` ON `projects` (`updated_at`,`id`);
+
+CREATE TABLE `project_key_items` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`project_id` integer NOT NULL,
+	`key` text NOT NULL,
+	`text` text NOT NULL,
+	`initial_text` text NOT NULL,
+	`version` integer DEFAULT 0 NOT NULL,
+	`last_operation` text NOT NULL,
+	`created_by` integer NOT NULL,
+	`updated_by` integer NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer,
+	FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action
+);
+
+
+CREATE UNIQUE INDEX `idx_project_key_items_key` ON `project_key_items` (`project_id`,`key`);
+
+CREATE INDEX `idx_project_key_items_order` ON `project_key_items` (`project_id`,`created_at`,`id`);
 
 CREATE TABLE `project_members` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
