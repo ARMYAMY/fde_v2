@@ -5,6 +5,8 @@ on:
     branches: [dev-architecture]
     paths:
       - 'scripts/ci/integration-release/**'
+      - 'deploy/integration-systemd/**'
+      - 'docs/deployment/integration-systemd.md'
       - 'scripts/ci/Dockerfile'
       - '.github/workflows/integration-release.yml'
       - 'docs/deployment/integration-release.md'
@@ -116,6 +118,18 @@ jobs:
           fi
           docker build --file scripts/ci/Dockerfile --tag fde-business-browser .
           bash scripts/ci/integration-release/business/run.sh
+      - name: Exercise service restart and data mount guards on the hosted Ubuntu VM
+        shell: bash
+        env:
+          FDE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] &&
+             ! grep -Fq 'bash scripts/ci/integration-release/systemd-vm/run.sh' .github/workflows/integration-release.yml; then
+            echo "Historical build: its workflow predates the service and mount rehearsal."
+            exit 0
+          fi
+          bash scripts/ci/integration-release/systemd-vm/run.sh
       - name: Retain verified integration candidate and evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
