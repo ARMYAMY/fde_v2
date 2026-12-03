@@ -118,8 +118,8 @@ for (const viewport of [
         )
       ).toBe(true);
       await testInfo.attach("重新确认删除范围-" + viewport.width, {
-        body: await page.screenshot({ animations: "disabled" }),
-        contentType: "image/png",
+        body: await dialog.screenshot({ animations: "disabled", type: "jpeg", quality: 70 }),
+        contentType: "image/jpeg",
       });
       await dialog.getByRole("button", { name: "确认删除" }).click();
       await expect(remove).toHaveCount(0);
