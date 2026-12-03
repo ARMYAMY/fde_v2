@@ -58,7 +58,7 @@ for (const { width, upload } of [{ width: 1440, upload: false }, { width: 390, u
     expect(visits).toHaveLength(1);
     expect(visits[0].visitAt === null).toBe(!upload);
     await record.click();
-    await expect(page.getByRole("button", { name: /已保存，待整理/, pressed: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /材料已登记/, pressed: true })).toBeVisible();
     await page.close();
 
     const second = await browser.newContext({ baseURL, viewport: { width, height: 900 } });
@@ -67,14 +67,14 @@ for (const { width, upload } of [{ width: 1440, upload: false }, { width: 390, u
       await loginProjectUser(otherPage);
       await otherPage.goto("/#/customers");
       await otherPage.getByRole("link", { name: new RegExp(name) }).click();
-      await expect(otherPage.getByRole("button", { name: /已保存，待整理/ })).toBeVisible();
-      await expect(otherPage.getByText("客户甲、FDE 乙", { exact: true })).toBeVisible();
-      await expect(otherPage.getByText(/第 1 版/)).toHaveText(upload ? "第 1 版 · 拜访纪要.txt" : "第 1 版");
+      const batch = otherPage.getByRole("listitem").filter({ hasText: "已保存，待整理" });
+      await expect(batch.getByText(/第 1 版/)).toHaveText(upload ? "第 1 版 · 拜访纪要.txt" : "第 1 版");
+      await batch.getByRole("button", { name: "继续整理（第 1 版）" }).click();
+      await expect(batch.getByText("客户甲、FDE 乙", { exact: true })).toBeVisible();
       await expect(otherPage.locator("dl > div").filter({ hasText: "拜访时间" }).locator("dd"))
         .toHaveText(upload ? /2025.*4.*3/ : "—");
       await expect(otherPage.locator("dl > div").filter({ hasText: "拜访目的" }).locator("dd")).toHaveText("技术交流");
-      await otherPage.getByText("查看原文", { exact: true }).click();
-      await expect(otherPage.getByText(original, { exact: true })).toBeVisible();
+      await expect(batch.getByRole("region", { name: "登记原文" })).toHaveText(original);
     } finally {
       await second.close();
     }

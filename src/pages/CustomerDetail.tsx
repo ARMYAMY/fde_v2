@@ -1,6 +1,7 @@
 import { useState, useMemo, type ComponentProps } from 'react';
 import { useParams, Link, useNavigate } from 'react-router';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
+import VisitMaterialBatches from '@/components/customer/VisitMaterialBatches';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
 import {
@@ -360,7 +361,7 @@ export default function CustomerDetail() {
                   >
                     {v.visitNumber ? `第${v.visitNumber}次拜访${v.visitPurpose ? ` - ${v.visitPurpose}` : ''}` : (v.meetingContext || `拜访 #${sortedVisits.length - i}`)}
                     {v.source === PENDING_VISIT_MATERIALS ? (
-                      <span className="ml-2">已保存，待整理</span>
+                      <span className="ml-2">材料已登记</span>
                     ) : v.createdAt && (
                       <span className="ml-1 opacity-60">{new Date(v.createdAt).toLocaleDateString('zh-CN')}</span>
                     )}
@@ -380,8 +381,15 @@ export default function CustomerDetail() {
       </Card>
 
       {/* ── AI 拜访总结 + 环比（v2.1）── */}
-      {isPendingVisit && customer && (
-        <PendingVisitMaterials visitId={customer.id} purpose={customer.visitPurpose} visitAt={customer.visitAt} />
+      {customer?.customerGroupId != null && (
+        <VisitMaterialBatches
+          key={customer.id}
+          customerGroupId={customer.customerGroupId}
+          visitId={customer.id}
+          purpose={customer.visitPurpose}
+          visitAt={customer.visitAt}
+          isRegisteredVisit={isPendingVisit}
+        />
       )}
       {!isPendingVisit && numericId != null && (
         <VisitAiSummaryCard visitId={numericId} customerGroupId={customer?.customerGroupId} />
@@ -701,38 +709,6 @@ export default function CustomerDetail() {
       </Tabs>
       </>}
     </div>
-  );
-}
-
-function PendingVisitMaterials({ visitId, purpose, visitAt }: {
-  visitId: number;
-  purpose: string | null;
-  visitAt: Date | null;
-}) {
-  const materials = trpc.customer.getVisitMaterials.useQuery({ visitId }, { retry: false });
-  return (
-    <SectionCard title="拜访资料">
-      <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        <div><dt className="text-zinc-500">拜访时间</dt><dd>{visitAt ? new Date(visitAt).toLocaleString('zh-CN') : '—'}</dd></div>
-        <div><dt className="text-zinc-500">拜访目的</dt><dd>{purpose || '—'}</dd></div>
-        {materials.data && <>
-          <div><dt className="text-zinc-500">参与人</dt><dd>{materials.data.participants || '—'}</dd></div>
-          <div>
-            <dt className="text-zinc-500">材料版本</dt>
-            <dd>第 {materials.data.version} 版{materials.data.fileName ? ` · ${materials.data.fileName}` : ''}</dd>
-          </div>
-        </>}
-      </dl>
-      {materials.isLoading && <p role="status" className="mt-4 text-sm text-zinc-500">正在读取材料…</p>}
-      {materials.error && <p role="alert" className="mt-4 text-sm text-red-700">{materials.error.message}</p>}
-      {materials.isSuccess && !materials.data && <p className="mt-4 text-sm text-zinc-500">未找到本次拜访的原文。</p>}
-      {materials.data && (
-        <details className="mt-4">
-          <summary className="cursor-pointer text-sm font-medium">查看原文</summary>
-          <p className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-zinc-50 p-4 text-sm">{materials.data.content}</p>
-        </details>
-      )}
-    </SectionCard>
   );
 }
 

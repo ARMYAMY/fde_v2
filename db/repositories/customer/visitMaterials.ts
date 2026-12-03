@@ -48,6 +48,12 @@ export function findInitialVisitMaterials(tx: AppTransaction, visitId: number) {
     .get();
 }
 
+export function listVisitMaterials(visitId: number) {
+  if (!visitMaterialsTableExists()) return [];
+  return getDb().select({ version: visitMaterials.version, fileName: visitMaterials.fileName })
+    .from(visitMaterials).where(eq(visitMaterials.visitId, visitId)).orderBy(visitMaterials.version).all();
+}
+
 export function readVisitMaterials(visitId: number, version: number) {
   if (!visitMaterialsTableExists()) return null;
   return getDb().select({

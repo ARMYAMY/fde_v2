@@ -11,8 +11,31 @@ import {
   assertCanUseLegacyAnalysis,
 } from "../services/visitAccessPolicy";
 import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
+import {
+  assertCanReadMaterialRun,
+  getMaterialBatch,
+  listMaterialBatches,
+  organizeMaterialBatch,
+} from "../services/visitMaterialOrganization";
+
+const positiveId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const visitRef = z.object({ customerGroupId: positiveId, visitId: positiveId });
+const materialRef = visitRef.extend({ version: positiveId });
 
 export const visitAnalysisRouter = createRouter({
+  listMaterialBatches: protectedQuery.input(visitRef)
+    .query(({ input, ctx }) => listMaterialBatches(ctx.user, input)),
+
+  getMaterialBatch: protectedQuery.input(materialRef)
+    .query(({ input, ctx }) => getMaterialBatch(ctx.user, input)),
+
+  organizeMaterialBatch: protectedQuery.input(materialRef)
+    .mutation(async ({ input, ctx }) => {
+      const run = await organizeMaterialBatch(ctx.user, input);
+      if (run.enqueue) enqueueAnalysis(run.taskId);
+      return { taskId: run.taskId };
+    }),
+
   // ── 手动触发分析（幂等：已有 current 版本需 force）──
   analyze: protectedQuery
     .input(z.object({ customerId: z.number().int(), force: z.boolean().optional() }))
@@ -53,6 +76,7 @@ export const visitAnalysisRouter = createRouter({
         .limit(1);
       if (rows.length === 0) throw new Error("任务不存在");
       const t = rows[0];
+      await assertCanReadMaterialRun(ctx.user, t.id);
       return {
         id: t.id,
         status: t.status,
@@ -75,13 +99,16 @@ export const visitAnalysisRouter = createRouter({
 
   // ── 某次拜访的当前总结 + 环比 ──
   latest: protectedQuery
-    .input(z.object({ customerId: z.number().int() }))
-    .query(async ({ input }) => {
+    .input(z.object({ customerId: z.number().int(), summaryId: positiveId.optional() }))
+    .query(async ({ input, ctx }) => {
+      if (input.summaryId != null) await assertCanReadVisitRawData(ctx.user, input.customerId);
       const db = getDb();
       const rows = await db
         .select()
         .from(visitSummaries)
-        .where(and(eq(visitSummaries.customerId, input.customerId), eq(visitSummaries.isCurrent, 1)))
+        .where(and(eq(visitSummaries.customerId, input.customerId), input.summaryId == null
+          ? eq(visitSummaries.isCurrent, 1)
+          : eq(visitSummaries.id, input.summaryId)))
         .limit(1);
       const s = rows[0];
       if (!s) return { found: false as const };

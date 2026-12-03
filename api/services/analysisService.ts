@@ -5,7 +5,8 @@
  * 所有 AI 产物版本化、可追溯；AI 建议与事实状态物理分离。
  */
 import { createHash } from "crypto";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "../queries/connection";
 import {
   actionItems,
@@ -13,6 +14,7 @@ import {
   customers,
   extractionCandidates,
   transcripts,
+  users,
   visitSummaries,
 } from "@db/schema";
 import {
@@ -28,6 +30,11 @@ import { getCompensationAction, handleTaskFailure } from "./analysisTaskLifecycl
 import { updateAnalysisTask } from "./analysisTaskStore";
 import { makeActionItemFingerprint, makeCandidateDedupeKey } from "./candidateDedupe";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
+import { readVisitMaterials } from "@db/repositories/customer/visitMaterials";
+import { getVisitMaterialRunForTask } from "@db/repositories/customer/visitMaterialRuns";
+import { withAiActor } from "./aiResources";
+import { assertVisitAiAnalysisEnabled } from "./featureFlags";
+import { assertCanOrganizeVisitMaterials } from "./visitMaterialOrganization";
 
 // ── 工具 ──────────────────────────────────────────────────
 
@@ -85,23 +92,59 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
   if (!task || task.type !== "visit_analysis" || !task.customerId) return;
 
   const customerId = task.customerId;
+  let materialRun: ReturnType<typeof getVisitMaterialRunForTask>;
 
   try {
     await updateAnalysisTask(taskId, { step: "loading", progress: 5 });
 
     // 1. 加载拜访与原稿
+    materialRun = getVisitMaterialRunForTask(taskId);
     const custRows = await db.select().from(customers).where(eq(customers.id, customerId)).limit(1);
     const customer = custRows[0];
+    if (materialRun && (!customer?.customerGroupId || customer.source === "deleted")) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "拜访记录不存在" });
+    }
     if (!customer) throw new Error(`拜访记录不存在：customerId=${customerId}`);
     if (!customer.customerGroupId) throw new Error("该拜访未关联客户分组，请先运行迁移脚本");
 
-    const trRows = await db
-      .select()
-      .from(transcripts)
-      .where(eq(transcripts.customerId, customerId))
-      .limit(1);
-    const transcript = trRows[0]?.content || "";
-    if (!transcript.trim()) throw new Error("该拜访没有文字稿，无法分析");
+    let transcript: string;
+    let visitContext = customer.meetingContext;
+    if (materialRun) {
+      if (materialRun.visitId !== customerId || task.customerGroupId !== customer.customerGroupId) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "整理任务与拜访资料不匹配" });
+      }
+      assertVisitAiAnalysisEnabled();
+      const actor = task.createdBy == null ? undefined : db
+        .select({ id: users.id, role: users.role, status: users.status, mustChangePassword: users.mustChangePassword })
+        .from(users)
+        .where(eq(users.id, task.createdBy))
+        .get();
+      if (!actor || actor.status !== "approved" || actor.mustChangePassword) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "发起人已无权整理该拜访资料" });
+      }
+      await assertCanOrganizeVisitMaterials(actor, customerId);
+      const material = readVisitMaterials(customerId, materialRun.version);
+      if (!material || !material.content.trim()) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该批次缺少原文，无法整理" });
+      }
+      transcript = material.content;
+      visitContext = [customer.visitPurpose, material.participants].filter(Boolean).join(" · ") || visitContext;
+    } else {
+      if (task.customerGroupId != null || customer.source === PENDING_VISIT_MATERIALS) {
+        await updateAnalysisTask(taskId, {
+          status: "failed",
+          progress: 0,
+          step: "failed",
+          errorMsg: "整理任务缺少已登记的原文版本",
+          completedAt: new Date(),
+        });
+        return;
+      }
+      const raw = db.select({ content: transcripts.content }).from(transcripts)
+        .where(eq(transcripts.customerId, customerId)).get();
+      transcript = raw?.content || "";
+      if (!transcript.trim()) throw new Error("该拜访没有文字稿，无法分析");
+    }
 
     // 2. 读取该客户分组的未关闭承诺（用于判重 + 环比）
     const openItems = await db
@@ -117,13 +160,16 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
 
     await updateAnalysisTask(taskId, { step: "summary", progress: 20 });
 
+    const runAsInitiator = <T>(work: () => Promise<T>) =>
+      materialRun && task.createdBy != null ? withAiActor(task.createdBy, work) : work();
+
     // 3. Step A：生成总结
-    const summary = await chatJson(
+    const summary = await runAsInitiator(() => chatJson(
       buildSummaryPrompt({
         transcript,
         customerName: customer.name,
         industry: customer.industry,
-        visitContext: customer.meetingContext,
+        visitContext,
         existingOpenItems: openItems.map((i) => ({
           id: i.id,
           content: i.content,
@@ -132,7 +178,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       }),
       VisitSummarySchema,
       { maxAttempts: 2 }
-    );
+    ));
 
     await updateAnalysisTask(taskId, { step: "action_items", progress: 55 });
 
@@ -235,7 +281,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
         if (!prev || prev.status !== "done") continue;
 
         prevSummaryKey = `${prev.id}@v${prev.version}:${prev.confirmState}`;
-        const deltaResult = await chatJson(
+        const deltaResult = await runAsInitiator(() => chatJson(
           buildDeltaPrompt({
             customerName: customer.name,
             previousSummary: JSON.stringify(prev.summaryJson),
@@ -250,7 +296,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
           }),
           VisitDeltaSchema,
           { maxAttempts: 2 }
-        );
+        ));
         delta = deltaResult as Record<string, unknown>;
 
         break;
@@ -268,25 +314,28 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       promptVersion: `${PROMPT_VERSIONS.visitSummary}+${PROMPT_VERSIONS.visitDelta}`,
     });
 
-    const versionRows = await db
-      .select({ version: visitSummaries.version })
-      .from(visitSummaries)
-      .where(eq(visitSummaries.customerId, customerId))
-      .orderBy(desc(visitSummaries.version))
-      .limit(1);
-    const nextVersion = (versionRows[0]?.version ?? 0) + 1;
-
     const inserted = db.transaction((tx) => {
-      tx.update(visitSummaries)
-        .set({ isCurrent: 0 })
-        .where(and(eq(visitSummaries.customerId, customerId), eq(visitSummaries.isCurrent, 1)))
-        .run();
+      const latestVersion = tx.select({ version: visitSummaries.version })
+        .from(visitSummaries)
+        .where(eq(visitSummaries.customerId, customerId))
+        .orderBy(desc(visitSummaries.version))
+        .get();
+      if (materialRun) {
+        const currentTask = tx.select({ status: analysisTasks.status }).from(analysisTasks)
+          .where(eq(analysisTasks.id, taskId)).get();
+        if (currentTask?.status !== "running") return null;
+      } else {
+        tx.update(visitSummaries)
+          .set({ isCurrent: 0 })
+          .where(and(eq(visitSummaries.customerId, customerId), eq(visitSummaries.isCurrent, 1)))
+          .run();
+      }
       const saved = tx
         .insert(visitSummaries)
         .values({
           customerId,
-          version: nextVersion,
-          isCurrent: 1,
+          version: (latestVersion?.version ?? 0) + 1,
+          isCurrent: materialRun ? 0 : 1,
           summaryJson: summary as Record<string, unknown>,
           deltaJson: delta,
           promptVersion: `${PROMPT_VERSIONS.visitSummary}+${PROMPT_VERSIONS.visitDelta}`,
@@ -311,7 +360,9 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
             evidenceQuote: candidate.evidenceQuote,
             evidenceStart: candidate.evidenceStart,
             evidenceEnd: candidate.evidenceEnd,
-            dedupeKey: candidate.dedupeKey,
+            dedupeKey: materialRun
+              ? sha256(`material:${materialRun.version}:${candidate.dedupeKey}`)
+              : candidate.dedupeKey,
             status: "pending",
             model: LLM_CONFIG.model,
             promptVersion: PROMPT_VERSIONS.visitSummary,
@@ -319,8 +370,22 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
           .onConflictDoNothing({ target: extractionCandidates.dedupeKey })
           .run();
       }
+      if (materialRun) {
+        tx.update(analysisTasks).set({
+          status: "done",
+          progress: 100,
+          step: "done",
+          resultId: saved.id,
+          errorMsg: null,
+          completedAt: new Date(),
+          version: sql`${analysisTasks.version} + 1`,
+          updatedAt: new Date(),
+        }).where(eq(analysisTasks.id, taskId)).run();
+      }
       return saved;
-    });
+    }, { behavior: "immediate" });
+
+    if (materialRun || !inserted) return;
 
     // 7. stale 标记：本组内后续拜访的 current 总结输入已过期
     await markLaterSummariesStale(customer.customerGroupId, currentVisit);
@@ -334,9 +399,26 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (materialRun) {
+      const currentTask = db.select({ status: analysisTasks.status }).from(analysisTasks)
+        .where(eq(analysisTasks.id, taskId)).get();
+      if (currentTask?.status !== "running") return;
+      if (err instanceof TRPCError && (
+        err.code === "FORBIDDEN" || err.code === "PRECONDITION_FAILED" || err.code === "NOT_FOUND"
+      )) {
+        await updateAnalysisTask(taskId, {
+          status: "failed",
+          progress: 0,
+          step: "failed",
+          errorMsg: msg,
+          completedAt: new Date(),
+        });
+        return;
+      }
+    }
     const transition = await handleTaskFailure(taskId, err);
-    // 只在最终失败时落失败记录；中间重试不制造重复失败版本。
-    if (transition?.status === "failed") {
+    // 旧流程保留失败总结；登记批次通过绑定的任务记录失败状态。
+    if (!materialRun && transition?.status === "failed") {
       await db
         .insert(visitSummaries)
         .values({

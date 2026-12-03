@@ -26,6 +26,7 @@ export const candidateRouter = createRouter({
       z.object({
         customerGroupId: z.number().int().optional(),
         sourceVisitId: z.number().int().optional(),
+        sourceSummaryId: z.number().int().positive().optional(),
         status: StatusSchema.optional().default("pending"),
         cursor: z.number().int().optional(),
         limit: z.number().int().min(1).max(50).optional().default(20),
@@ -41,6 +42,9 @@ export const candidateRouter = createRouter({
       }
       if (input.sourceVisitId != null) {
         filters.push(eq(extractionCandidates.sourceVisitId, input.sourceVisitId));
+      }
+      if (input.sourceSummaryId != null) {
+        filters.push(eq(extractionCandidates.sourceSummaryId, input.sourceSummaryId));
       }
       if (input.cursor != null) filters.push(lt(extractionCandidates.id, input.cursor));
       const rows = await getDb()

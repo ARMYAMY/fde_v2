@@ -2,7 +2,7 @@
  * VisitAiSummaryCard — 拜访 AI 总结 + 环比 + 承诺跟踪卡片（v2.1）
  * 挂载在客户详情页，每次拜访切换时跟随当前拜访显示
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent } from '@/components/ui/card';
 import { AlertTriangle, BarChart3, Check, CheckCircle2, ClipboardList, FileText, RefreshCw, Sparkles, Target, XCircle } from 'lucide-react';
@@ -42,36 +42,55 @@ const DIM_LABELS: Record<string, string> = {
   '↓': 'text-red-500',
 };
 
-export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visitId: number; customerGroupId?: number | null }) {
+export default function VisitAiSummaryCard({ visitId, customerGroupId, summaryId, canConfirm = true }: {
+  visitId: number;
+  customerGroupId?: number | null;
+  summaryId?: number;
+  canConfirm?: boolean;
+}) {
   const utils = trpc.useUtils();
   const { isAdmin } = useAuth();
-  const [confirming, setConfirming] = useState(false);
-
-  const { data: latest, isLoading } = trpc.visitAnalysis.latest.useQuery(
-    { customerId: visitId },
-    { refetchInterval: (q) => (q.state.data && !q.state.data.found ? 5000 : false) }
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const exactReview = summaryId != null;
+  const summaryInput = exactReview ? { customerId: visitId, summaryId } : { customerId: visitId };
+  const candidateInput = {
+    sourceVisitId: visitId,
+    ...(exactReview ? { sourceSummaryId: summaryId } : {}),
+    status: 'pending' as const,
+    limit: 20,
+  };
+  const { data: latest, isLoading, error } = trpc.visitAnalysis.latest.useQuery(
+    summaryInput,
+    {
+      retry: exactReview ? false : undefined,
+      refetchInterval: (q) => (!exactReview && q.state.data && !q.state.data.found ? 5000 : false),
+    }
   );
+  const found = latest?.found;
+  useEffect(() => {
+    if (exactReview && found) reviewHeading.current?.focus();
+  }, [exactReview, found, summaryId]);
   const { data: running } = trpc.visitAnalysis.runningTask.useQuery(
     { customerId: visitId },
     // 只有确实有任务在跑时才轮询；无任务时保持静态，避免客户详情页常驻 3 秒打库。
-    { refetchInterval: (q) => (q.state.data ? 3000 : false) }
+    { enabled: !exactReview, refetchInterval: (q) => (q.state.data ? 3000 : false) }
   );
   const { data: items } = trpc.actionItem.listByVisit.useQuery(
     { visitId },
-    { enabled: !!customerGroupId }
+    { enabled: !exactReview && !!customerGroupId }
   );
-  const { data: assignableUsers } = trpc.actionItem.listAssignableUsers.useQuery();
+  const { data: assignableUsers } = trpc.actionItem.listAssignableUsers.useQuery(undefined, { enabled: !exactReview });
   const { data: groupRoles } = trpc.actionItem.listGroupRoles.useQuery(
     { customerGroupId: customerGroupId ?? 0 },
-    { enabled: !!customerGroupId }
+    { enabled: !exactReview && !!customerGroupId }
   );
-  const { data: candidateInbox } = trpc.candidate.inbox.useQuery(
-    { sourceVisitId: visitId, status: 'pending', limit: 20 },
-    { retry: false }
+  const { data: candidateInbox, error: candidateError } = trpc.candidate.inbox.useQuery(
+    candidateInput,
+    { retry: false, enabled: canConfirm }
   );
 
   const confirmMut = trpc.visitAnalysis.confirm.useMutation({
-    onSuccess: () => utils.visitAnalysis.latest.invalidate({ customerId: visitId }),
+    onSuccess: () => utils.visitAnalysis.latest.invalidate(summaryInput),
   });
   const regenerateMut = trpc.visitAnalysis.regenerate.useMutation({
     onSuccess: () => {
@@ -119,7 +138,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
     },
   });
   const refreshCandidates = async () => {
-    await utils.candidate.inbox.invalidate({ sourceVisitId: visitId, status: 'pending', limit: 20 });
+    await utils.candidate.inbox.invalidate(candidateInput);
     await utils.actionItem.listByVisit.invalidate({ visitId });
     await utils.actionItem.myStats.invalidate();
     await utils.actionItem.listMyTasks.invalidate();
@@ -127,13 +146,16 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
   const acceptCandidateMut = trpc.candidate.accept.useMutation({ onSuccess: refreshCandidates });
   const rejectCandidateMut = trpc.candidate.reject.useMutation({ onSuccess: refreshCandidates });
 
-  const isRunning = !!running;
+  const isRunning = !exactReview && !!running;
+
+  if (exactReview) {
+    if (isLoading) return <p role="status" className="text-sm text-zinc-500">正在读取本批核对结果…</p>;
+    if (error) return <p role="alert" className="text-sm text-red-700">{error.message}</p>;
+    if (!found) return <p className="text-sm text-zinc-500">未找到本批核对结果。</p>;
+  }
 
   // 无分析且不在跑 → 不渲染卡片（老数据无原稿时保持页面干净）
-  if (!isRunning && (!latest || !latest.found)) {
-    if (isLoading) return null;
-    return null;
-  }
+  if (!isRunning && !found) return null;
 
   const summary = (latest?.found ? latest.summary : null) as SummaryJson | null;
   const delta = (latest?.found ? latest.delta : null) as DeltaJson | null;
@@ -147,7 +169,9 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-[#ed1c24]" />
-            <h3 className="text-sm font-semibold text-[#18181b]">AI 拜访总结</h3>
+            <h3 ref={reviewHeading} tabIndex={exactReview ? -1 : undefined} className="text-sm font-semibold text-[#18181b]">
+              {exactReview ? '核对本批整理结果' : 'AI 拜访总结'}
+            </h3>
             {confirmState === 'human_confirmed' && (
               <span className="text-xs px-2 py-0.5 bg-green-50 text-green-700 rounded-full">已人工确认</span>
             )}
@@ -161,24 +185,29 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
             )}
           </div>
           <div className="flex gap-2">
-            {confirmState === 'ai_generated' && latest?.found && !isRunning && (
+            {canConfirm && confirmState === 'ai_generated' && latest?.found && !isRunning && (
               <button
-                onClick={async () => { setConfirming(true); await confirmMut.mutateAsync({ summaryId: latest.id, action: 'confirm' }); setConfirming(false); }}
-                disabled={confirming}
+                onClick={() => confirmMut.mutate({ summaryId: latest.id, action: 'confirm' })}
+                disabled={confirmMut.isPending}
                 className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50"
               >
                 <Check className="w-3 h-3" /> 确认
               </button>
             )}
-            <button
-              onClick={() => regenerateMut.mutate({ customerId: visitId })}
-              disabled={isRunning || regenerateMut.isPending}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-white border border-[#e4e4e7] text-[#3f3f46] rounded-lg hover:bg-black/5 disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3 h-3 ${isRunning ? 'animate-spin' : ''}`} /> 重新分析
-            </button>
+            {!exactReview && (
+              <button
+                onClick={() => regenerateMut.mutate({ customerId: visitId })}
+                disabled={isRunning || regenerateMut.isPending}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-white border border-[#e4e4e7] text-[#3f3f46] rounded-lg hover:bg-black/5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${isRunning ? 'animate-spin' : ''}`} /> 重新分析
+              </button>
+            )}
           </div>
         </div>
+
+        {exactReview && !canConfirm && <p className="text-sm text-zinc-600">当前账号可以查看整理结果。确认操作需要核对权限。</p>}
+        {exactReview && confirmMut.error && <p role="alert" className="text-sm text-red-700">{confirmMut.error.message}</p>}
 
         {/* 进行中 */}
         {isRunning && (
@@ -263,7 +292,8 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
         )}
 
         {/* AI只生成候选；授权人员核对原文后才会进入正式行动项 */}
-        {(candidateInbox?.items.length ?? 0) > 0 && !isRunning && (
+        {exactReview && canConfirm && candidateError && <p role="alert" className="text-sm text-red-700">{candidateError.message}</p>}
+        {canConfirm && (candidateInbox?.items.length ?? 0) > 0 && !isRunning && !(exactReview && candidateError) && (
           <div className="border-t border-[#f4f4f5] pt-4 space-y-3">
             <div>
               <p className="text-xs font-medium text-amber-700">待确认行动项候选</p>
@@ -338,7 +368,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
         )}
 
         {/* 承诺跟踪 */}
-        {items && items.length > 0 && !isRunning && (
+        {!exactReview && items && items.length > 0 && !isRunning && (
           <div className="border-t border-[#f4f4f5] pt-4 space-y-2">
             <p className="flex items-center gap-1.5 text-xs font-medium text-[#71717a]"><ClipboardList className="h-3.5 w-3.5" />本次拜访提取的承诺</p>
             {isAdmin && customerGroupId && (

@@ -92,7 +92,7 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   expect(state.integrity).toBe("ok");
   expect(state.foreignKeys).toEqual([]);
   expect(state.tables).toEqual([...(await generateBootstrapBaseline(process.cwd())).tables,
-    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs", "customer_visit_materials"].sort());
+    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs", "customer_visit_materials", "customer_visit_material_runs"].sort());
   expect(verifyDatabase(filename, expected).status).toBe("verified");
 });
 
@@ -241,7 +241,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "customer-visit-materials.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "customer-visit-materials.sql", "customer-visit-material-runs.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
@@ -273,9 +273,9 @@ it.each([
   expect(files()).toEqual(before);
   expect(verifyDatabase(filename, original).status).toBe("verified");
 });
-it("keeps the quote jobs and architecture image tables in the v4 database", () => {
+it("keeps the quote jobs and architecture image tables in the v5 database", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261203-v4");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261203-v5");
   read(filename, db => {
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
       AND (name GLOB 'project_architecture_*' OR name='quote_estimate_jobs') ORDER BY name`).pluck().all();

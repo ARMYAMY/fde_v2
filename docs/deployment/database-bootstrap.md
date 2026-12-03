@@ -11,9 +11,11 @@
 
 首版清单为 `fde-core-20261201-v1`。其两份 SQL、步骤编号和摘要保持原样。新库清单 `fde-core-20261202-v2` 追加 `quote-estimate-jobs.sql`，先建好报价任务表和四个索引，再记录结构指纹。此前普通业务操作触发报价模块建表，导致恢复后 `verify` 发现结构多于初次登记值，拒绝启动。
 
-新库清单 `fde-core-20261202-v3` 在 v2 后追加 `project-architecture-images.sql`，创建图片文件、集合、草稿及修订四张表和四个唯一索引。当前清单 `fde-core-20261203-v4` 保留上述步骤，追加 `customer-visit-materials.sql`，使拜访材料版本表在首次登记结构指纹前就绪。没有初始化标记的存量业务库首次登记拜访资料时按需建表。由旧清单初始化的实例须在发布前单独安排数据迁移及恢复演练。应用保留旧结构指纹，资料登记会提示需升级。
+新库清单 `fde-core-20261202-v3` 在 v2 后追加 `project-architecture-images.sql`，创建图片文件、集合、草稿及修订四张表和四个唯一索引。清单 `fde-core-20261203-v4` 保留上述步骤，追加 `customer-visit-materials.sql`，使拜访材料版本表在首次登记结构指纹前就绪。没有初始化标记的存量业务库首次登记拜访资料时按需建表。由旧清单初始化的实例须在发布前单独安排数据迁移及恢复演练。应用保留旧结构指纹，资料登记会提示需升级。
 
-核查或恢复 v1、v2 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。v3 初始化入口仅接受空库或由同一清单创建的库。
+当前清单 `fde-core-20261203-v5` 追加 `customer-visit-material-runs.sql`，保存材料批次和整理任务的关联。没有初始化标记的存量业务库首次发起整理时按需建表。由旧清单初始化的数据库须先完成相应升级。
+
+核查或恢复 v1、v2 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。初始化入口仅接受空库或由同一清单创建的库。
 
 ## 新库创建与版本登记
 
@@ -37,7 +39,8 @@ tools/bootstrap/
 ├── foundation.sql
 ├── quote-estimate-jobs.sql
 ├── project-architecture-images.sql
-└── customer-visit-materials.sql
+├── customer-visit-materials.sql
+└── customer-visit-material-runs.sql
 ```
 
 A 在与目标一致的 Node 环境打包 `db/bootstrap/cli.ts` 为 ESM，运行依赖中提供匹配的 `better-sqlite3`；运行工具不包含 Drizzle 生成器、dotenv、应用入口或后台 Worker。不能只复制 TypeScript 源码就称为可执行运行包。发布清单还要记录本初始化清单的摘要。
@@ -74,7 +77,7 @@ A 在与目标一致的 Node 环境打包 `db/bootstrap/cli.ts` 为 ESM，运行
 
 HTTP 请求使用适配器，不是 TCP、浏览器或真实服务器验收；子进程禁止外部 fetch，模型与后台任务保持关闭。这些测试定义不是实测通过结论，最终结果须核对当前 PR 的 CI。
 
-当前基线收录 `db/schema.ts` 声明的核心结构，以及报价任务表 `quote_estimate_jobs` 和它的索引。启用 AI 中台、知识库扩展或其他自行建表的功能前，先核对所需结构并登记，再用对应业务路径验证初始化与恢复。
+当前基线收录 `db/schema.ts` 声明的核心结构，以及报价任务、拜访材料版本和材料批次整理任务关系。启用 AI 中台、知识库扩展或其他自行建表的功能前，先核对所需结构并登记，再用对应业务路径验证初始化与恢复。
 
 ## 边界
 
