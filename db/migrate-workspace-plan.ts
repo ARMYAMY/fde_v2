@@ -85,6 +85,16 @@ const migrate = db.transaction(() => {
 
     INSERT OR IGNORE INTO schema_migrations (id) VALUES ('${MIGRATION_ID}');
   `);
+  // Existing projects keep their original task links, including ambiguous legacy links.
+  for (const table of ["requirements", "project_plan_items"]) {
+    const columns = db.pragma(`table_info(${table})`) as { name: string }[];
+    if (!columns.some(column => column.name === "deleted_at"))
+      db.exec(`ALTER TABLE ${table} ADD COLUMN deleted_at INTEGER`);
+    if (!columns.some(column => column.name === "deleted_by"))
+      db.exec(`ALTER TABLE ${table} ADD COLUMN deleted_by INTEGER REFERENCES users(id)`);
+  }
+  db.prepare("INSERT OR IGNORE INTO schema_migrations (id) VALUES (?)")
+    .run("20261203_requirement_task_deletion_v1");
 });
 
 try {

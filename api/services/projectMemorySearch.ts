@@ -18,9 +18,9 @@ export function rebuildProjectMemorySearch(projectId: number) {
     .prepare(
       `
     SELECT 'project' source_type,p.id source_id,p.name title,coalesce(p.background,'')||' '||coalesce(p.objective,'')||' '||coalesce(p.scope,'')||' '||coalesce(p.current_situation,'') content,0 raw_only FROM projects p WHERE p.id=?
-    UNION ALL SELECT 'requirement',id,code||' '||title,coalesce(customer_statement,'')||' '||coalesce(business_value,''),0 FROM requirements WHERE project_id=? AND status IN ('confirmed','in_progress','delivered')
+    UNION ALL SELECT 'requirement',id,code||' '||title,coalesce(customer_statement,'')||' '||coalesce(business_value,''),0 FROM requirements WHERE project_id=? AND deleted_at IS NULL AND status IN ('confirmed','in_progress','delivered')
     UNION ALL SELECT 'decision',id,code||' '||title,coalesce(problem,'')||' '||coalesce(final_choice,'')||' '||coalesce(rationale,''),0 FROM decisions WHERE project_id=? AND status='confirmed'
-    UNION ALL SELECT 'project_task',id,code||' '||title,coalesce(description,'')||' '||coalesce(expected_outcome,''),0 FROM project_plan_items WHERE project_id=? AND item_type='task'
+    UNION ALL SELECT 'project_task',id,code||' '||title,coalesce(description,'')||' '||coalesce(expected_outcome,''),0 FROM project_plan_items WHERE project_id=? AND deleted_at IS NULL AND item_type='task'
     UNION ALL SELECT 'risk',id,code||' '||description,coalesce(impact,'')||' '||coalesce(mitigation,''),0 FROM project_risks WHERE project_id=? AND status!='closed'
     UNION ALL SELECT 'stakeholder',id,name,coalesce(title,'')||' '||coalesce(project_role,'')||' '||coalesce(concerns,''),0 FROM project_stakeholders WHERE project_id=? AND archived_at IS NULL
     UNION ALL SELECT 'project_progress',id,title,coalesce(completed_items,'')||' '||coalesce(in_progress_items,'')||' '||coalesce(blockers,'')||' '||coalesce(next_steps,''),0 FROM project_progress_updates WHERE project_id=?

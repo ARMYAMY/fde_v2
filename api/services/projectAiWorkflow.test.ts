@@ -1073,8 +1073,10 @@ describe("AI project review workflow on isolated SQLite", () => {
     const f = fixture();
     const accept = f.ownerApi.projectMemory.acceptAiCandidate;
     const parent = await accept(f.add(phase));
+    const ownerRequirement = await accept(f.add(requirement));
+    const singleTask = { ...task, requirementCandidateKeys: [], dependsOnKeys: [], requirementIds: [ownerRequirement.entityId] };
     const created = await accept({
-      ...f.add(task),
+      ...f.add(singleTask),
       phaseId: parent.entityId,
       ownerUserId: f.member.id,
     });
@@ -1101,7 +1103,7 @@ describe("AI project review workflow on isolated SQLite", () => {
     );
     await accept({
       ...f.add({
-        ...task,
+        ...singleTask,
         operation: "complete",
         targetEntityId: created.entityId,
         title: "已复核",
@@ -1285,15 +1287,15 @@ describe("AI project review workflow on isolated SQLite", () => {
             title: `子任务${taskIndex}`,
             candidateKey: `task-${taskIndex}`,
             phaseCandidateKey: `phase-${phaseIndex + 1}`,
-            requirementCandidateKeys: [],
+            requirementCandidateKeys: ["req"],
             dependsOnKeys: [`phase-${phaseIndex + 1}`],
           })
         );
       }
     const accepted = await f.ownerApi.projectMemory.commitAiReviewBatch(
-      f.batch([...phaseItems, ...taskItems])
+      f.batch([f.add(requirement), ...phaseItems, ...taskItems])
     );
-    expect(accepted.results).toHaveLength(23);
+    expect(accepted.results).toHaveLength(24);
     const byCandidate = new Map(
       accepted.results.map(result => [result.candidateId, result])
     );
