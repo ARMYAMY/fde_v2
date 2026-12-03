@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture", "migrate-requirement-stage"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -215,4 +215,48 @@ it("adds architecture metadata idempotently and retains history across database 
     command("migrate-project-architecture", fresh.name); command("migrate-project-architecture", fresh.name);
     expect(fresh.prepare("SELECT * FROM project_architecture_files").all()).toEqual([]);
   } finally { fresh.close(); }
+});
+
+it("backfills the first same-project task's phase once and preserves subsequent edits after reopening", () => {
+  const filename = path.join(root, "requirements-stage.sqlite");
+  const db = new Database(filename);
+  try {
+    db.exec(`
+      CREATE TABLE requirements(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL);
+      CREATE TABLE project_plan_items(id INTEGER PRIMARY KEY, project_id INTEGER, item_type TEXT, parent_id INTEGER, title TEXT);
+      CREATE TABLE project_task_requirement_links(project_id INTEGER, task_id INTEGER, requirement_id INTEGER);
+      INSERT INTO requirements VALUES(1,1),(2,1),(3,1),(4,1),(5,1);
+      INSERT INTO project_plan_items VALUES
+        (1,1,'phase',NULL,'部署上线'),(2,1,'phase',NULL,'软件测试'),(3,1,'phase',NULL,'旧自定义阶段'),
+        (4,2,'phase',NULL,'程序开发'),(10,1,'task',1,'A'),(11,1,'task',2,'B'),
+        (12,1,'task',3,'C'),(13,1,'task',1,'D'),(14,1,'task',4,'E'),(15,2,'task',4,'F');
+      INSERT INTO project_task_requirement_links VALUES (1,11,1),(1,10,1),(1,12,2),(1,13,2),(1,14,3),(2,15,4);
+    `);
+    command("migrate-requirement-stage", filename);
+    expect(db.prepare("SELECT stage FROM requirements ORDER BY id").pluck().all()).toEqual([
+      "部署上线", "产品定位", "产品定位", "产品定位", "产品定位",
+    ]);
+    db.exec("UPDATE requirements SET stage='持续迭代' WHERE id=1; INSERT INTO requirements(id, project_id) VALUES(6,1)");
+  } finally { db.close(); }
+  command("migrate-requirement-stage", filename);
+  const reopened = new Database(filename, { readonly: true });
+  try {
+    expect(reopened.prepare("SELECT stage FROM requirements WHERE id IN (1,6) ORDER BY id").pluck().all())
+      .toEqual(["持续迭代", "产品定位"]);
+    expect(reopened.prepare("SELECT count(*) FROM schema_migrations WHERE id='20261203_requirement_stage_v1'").pluck().get()).toBe(1);
+  } finally { reopened.close(); }
+});
+
+it("rolls back an incomplete historical plan schema and allows a pre-plan database to migrate", () => {
+  const filename = path.join(root, "requirements-stage-before-plan.sqlite");
+  const db = new Database(filename);
+  try {
+    db.exec("CREATE TABLE requirements(id INTEGER PRIMARY KEY); INSERT INTO requirements VALUES(1); CREATE TABLE project_plan_items(id INTEGER)");
+    expect(command("migrate-requirement-stage", filename, {}, false).status).not.toBe(0);
+    expect(db.prepare("SELECT * FROM requirements").all()).toEqual([{ id: 1 }]);
+    // The failed DDL did not consume the one-time backfill.
+    db.exec("DROP TABLE project_plan_items");
+    command("migrate-requirement-stage", filename);
+    expect(db.prepare("SELECT stage FROM requirements").pluck().get()).toBe("产品定位");
+  } finally { db.close(); }
 });
