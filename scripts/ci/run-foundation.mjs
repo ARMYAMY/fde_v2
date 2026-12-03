@@ -74,9 +74,9 @@ function testEnvironment(extra = {}) {
   ...extra,
   };
 }
-function check(name,args,env) {
+function check(name,args,env,timeoutMs = 240_000) {
   console.log(`CHECK_START ${name}`);
-  const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:240_000});
+  const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:timeoutMs});
   if(result.error || result.status!==0) {
     console.error(`CHECK_FAILED ${name}`);
     throw result.error ?? Error(`${name} exited ${result.status ?? result.signal}`);
@@ -89,7 +89,14 @@ check("architecture boundaries",["scripts/architecture/check.mjs"],env);
 check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
 try {
   check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
-  check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env);
+  // This serial suite covers the entire backend plus V8 instrumentation.
+  // Allow hosted-runner variation while keeping individual test deadlines.
+  check(
+    "unit HTTP migrations and coverage",
+    ["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],
+    env,
+    480_000
+  );
   check("critical coverage baseline",["scripts/ci/coverage-gate.mjs"],env);
 } finally {
   const summary=path.join(env.FDE_TEST_ROOT,"coverage","coverage-summary.json");
