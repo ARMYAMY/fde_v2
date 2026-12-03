@@ -130,6 +130,8 @@ session_probe() {
 sudo systemctl start "$unit"
 await_app
 first_pid=$app_pid
+service_group=$(systemctl show "$unit" -p ControlGroup --value)
+[[ "$service_group" == "/system.slice/$unit" ]] || fail unexpected-control-group
 session_probe create
 unset FDE_PROBE_PASSWORD_INITIAL
 echo 'FDE_SYSTEMD_VM correct-mount authenticated-create'
@@ -138,7 +140,7 @@ await_app
 [[ "$app_pid" != "$first_pid" ]] || fail restart-same-pid
 second_pid=$app_pid
 session_probe read
-echo 'FDE_SYSTEMD_VM service-restart authenticated-read'
+echo "FDE_SYSTEMD_VM service-restart authenticated-read pid=$first_pid->$second_pid"
 sudo systemctl stop "$unit"
 sudo umount /data
 
@@ -160,9 +162,14 @@ refusal() {
     fail "missing-refusal-$reason"
   [[ $(systemctl show "$unit" -p MainPID --value) == 0 ]] || fail lingering-pid
   systemctl is-failed --quiet "$unit" || fail missing-failed-state
+  # PrivateNetwork isolates the listener from the host. Check that the unit
+  # has no processes left anywhere in its cgroup and its dedicated UID is idle.
+  if [[ -e "/sys/fs/cgroup$service_group/cgroup.events" ]]; then
+    grep -Fxq 'populated 0' "/sys/fs/cgroup$service_group/cgroup.events" || fail lingering-service-process
+  fi
   if pgrep -u fde >/dev/null; then fail lingering-account-process; fi
-  [[ -z $(ss -Hltn 'sport = :18080') ]] || fail lingering-listener
   [[ "$before" == "$(snapshot)" ]] || fail "unexpected-write-$reason"
+  printf '%s\n' "$before" >"$work/$reason.sha256"
   sudo systemctl reset-failed "$unit"
   echo "FDE_SYSTEMD_VM rejected-$reason no-process no-data-write"
 }
@@ -187,13 +194,17 @@ session_probe read
 echo 'FDE_SYSTEMD_VM correct-remount authenticated-read'
 sudo systemctl stop "$unit"
 
-python3 - "$output" <<'PY'
+python3 - "$output" "$work" "$first_pid" "$second_pid" "$app_pid" <<'PY'
 import json, os, pathlib, sys
 out = pathlib.Path(sys.argv[1])
+work = pathlib.Path(sys.argv[2])
 checks = json.loads((out / "release-checksums.json").read_text())
 assert checks["commit"] == os.environ["FDE_RELEASE_COMMIT"] and checks["sourceTree"] == os.environ["FDE_SOURCE_TREE"]
 report = {key: checks[key] for key in ("commit", "sourceTree", "archiveSha256")}
 report.update(status="passed", vm="github-hosted Ubuntu 24.04", unit="fde-integration.service",
+              mainPids=dict(zip(("initial", "restart", "remount"), map(int, sys.argv[3:]))),
+              unchangedDirectorySha256={reason: (work / (reason + ".sha256")).read_text().strip()
+                                        for reason in ("missing", "identity")},
               cases=["authorized-mount-create", "restart-fresh-login-read", "missing-mount-no-write",
                      "wrong-filesystem-no-write", "correct-remount-fresh-login-read"])
 with (out / "systemd-vm-report.json").open("x") as stream:
