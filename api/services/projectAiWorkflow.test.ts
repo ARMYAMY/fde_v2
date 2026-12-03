@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import { eq } from "drizzle-orm";
 import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import {
   generateSQLiteDrizzleJson,
   generateSQLiteMigration,
@@ -18,7 +19,7 @@ import * as schema from "@db/schema";
 import { ProjectAiCandidateSchema } from "@contracts/projectMemoryAi";
 
 // Exercise real routers and transactions against a private in-memory database.
-// No model, file upload, production connection or background worker is started.
+// The image-publication regression also uses the guarded CI file root.
 vi.mock("../queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../queries/connection")>();
   const { default: Database } = await import("better-sqlite3");
@@ -49,6 +50,10 @@ vi.mock("../lib/env", async importOriginal => {
 });
 
 import { appRouter } from "../router";
+import { createApp } from "../app";
+import { env } from "../lib/env";
+import { issueAccessToken } from "./authToken";
+import { assertTestEnvironment } from "../../tests/support/environment";
 import { getDb, getSqliteClient } from "../queries/connection";
 import {
   candidateDedupeKey,
@@ -1471,6 +1476,104 @@ describe("AI project review workflow on isolated SQLite", () => {
       version: f.project.version + 2,
       memoryRevision: f.project.memoryRevision + 2,
     });
+  });
+
+  it("rejects stale AI batches after a member publishes an image and preserves the image through individual review", async () => {
+    const { fileRoot } = assertTestEnvironment(process.env, process.cwd());
+    expect(env.projectFileRoot).toBe(fileRoot);
+    const f = fixture();
+    const projectId = f.project.id;
+    const item = f.add(requirement);
+    const mixed = f.batch([item, f.add(phase)]);
+    const review = f.ownerApi.projectMemory;
+    const readProject = () =>
+      db
+        .select()
+        .from(schema.projects)
+        .where(eq(schema.projects.id, projectId))
+        .get();
+    expect(await review.previewAiReviewBatch(mixed)).toMatchObject({
+      valid: true,
+      memoryRevision: f.project.memoryRevision,
+    });
+
+    const app = createApp();
+    const token = await issueAccessToken(f.member.id, f.member.tokenVersion);
+    const headers = { Authorization: `Bearer ${token}` };
+    const draftId = randomUUID();
+    const key = randomUUID();
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
+      "base64"
+    );
+    const form = new FormData();
+    form.set("draftId", draftId);
+    form.set("key", key);
+    form.set(
+      "file",
+      new File([new Uint8Array(png)], "diagram.png", { type: "image/png" })
+    );
+    const route = `/api/project-architecture/${projectId}`;
+    const uploaded = await app.request(`${route}/uploads`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    expect(uploaded.status).toBe(200);
+    expect(readProject()).toMatchObject({
+      version: f.project.version,
+      memoryRevision: f.project.memoryRevision,
+    });
+    const published = await f.memberApi.project.saveArchitecture({
+      projectId,
+      draftId,
+      operationId: randomUUID(),
+      expectedVersion: 0,
+      system: [key],
+      business: [],
+    });
+    expect(published).toMatchObject({ version: 1, system: [{ id: key }] });
+    expect(readProject()).toMatchObject({
+      version: f.project.version + 1,
+      memoryRevision: f.project.memoryRevision + 1,
+    });
+
+    const afterPublication = snapshot();
+    await expect(review.commitAiReviewBatch(mixed)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(snapshot()).toEqual(afterPublication);
+    await expect(
+      review.batchAcceptAiCandidates({
+        projectId,
+        type: "requirement",
+        items: [item],
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(snapshot()).toEqual(afterPublication);
+
+    const accepted = await review.acceptAiCandidate(item);
+    expect(accepted).toMatchObject({
+      entityType: "requirement",
+      nextRevision: f.project.memoryRevision + 2,
+    });
+    expect(db.select().from(schema.requirements).all()).toMatchObject([
+      { id: accepted.entityId, projectId, title: requirement.title },
+    ]);
+    expect(readProject()).toMatchObject({
+      version: f.project.version + 2,
+      memoryRevision: f.project.memoryRevision + 2,
+    });
+    expect(
+      await f.ownerApi.project.getArchitecture({ projectId })
+    ).toMatchObject({
+      version: 1,
+      system: [{ id: key }],
+      business: [],
+    });
+    const original = await app.request(`${route}/images/${key}`, { headers });
+    expect(original.status).toBe(200);
+    expect(Buffer.from(await original.arrayBuffer())).toEqual(png);
   });
 
   it("rejects repeated and stale submissions without additional writes", async () => {
