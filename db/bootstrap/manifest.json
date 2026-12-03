@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261202-v3",
-  "initialSource": "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
-  "schemaSha256": "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c",
+  "baselineId": "fde-core-20261203-v4",
+  "initialSource": "dc091a5ff59a8cbfa109c9ec5e78012f2aca3e8c",
+  "schemaSha256": "35b8dda2805ee39dc26d01ddc7ae213cc238ef233cc90ee8f31280e3455af9d2",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -27,6 +27,12 @@
       "kind": "schema",
       "file": "project-architecture-images.sql",
       "sha256": "95e23f6b110b3a3e7be5d744566cf1b609a8407d804b09b65fd66ddec13ea1e1"
+    },
+    {
+      "id": "20261203-requirement-task-deletion-v1",
+      "kind": "schema",
+      "file": "requirement-task-deletion.sql",
+      "sha256": "99cd17ef7033dd25a19595305cbb8e79e772178f4b2367636a6bc95a56da1aa1"
     }
   ]
 }

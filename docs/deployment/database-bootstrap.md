@@ -11,9 +11,11 @@
 
 首版清单为 `fde-core-20261201-v1`。其两份 SQL、步骤编号和摘要保持原样。新库清单 `fde-core-20261202-v2` 追加 `quote-estimate-jobs.sql`，先建好报价任务表和四个索引，再记录结构指纹。此前普通业务操作触发报价模块建表，导致恢复后 `verify` 发现结构多于初次登记值，拒绝启动。
 
-当前新库清单 `fde-core-20261202-v3` 保留 v2 的全部三个步骤、文件内容及 SHA-256。第四步执行 `project-architecture-images.sql`，创建图片文件、集合、草稿及修订四张表和四个唯一索引。报价任务和图片结构均在首次登记结构指纹前就绪。
+新库清单 `fde-core-20261202-v3` 保留 v2 的全部三个步骤、文件内容及 SHA-256。第四步执行 `project-architecture-images.sql`，创建图片文件、集合、草稿及修订四张表和四个唯一索引。
 
-核查或恢复 v1、v2 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。v3 初始化入口仅接受空库或由同一清单创建的库。
+当前清单 `fde-core-20261203-v4` 的第五步执行 `requirement-task-deletion.sql`，给需求和计划事项各增加删除时间及操作者字段。已有业务库使用打包的 `migrate-workspace-plan.js` 增量迁移，先在匹配的备份副本上演练。若已经写过删除标记，回退应用时应同步恢复匹配的数据库备份，旧版本会将已撤回的记录再次列为活动数据。
+
+核查或恢复 v1、v2、v3 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。初始化入口仅接受空库或由同一清单创建的库。
 
 ## 新库创建与版本登记
 
@@ -36,7 +38,8 @@ tools/bootstrap/
 ├── baseline.sql
 ├── foundation.sql
 ├── quote-estimate-jobs.sql
-└── project-architecture-images.sql
+├── project-architecture-images.sql
+└── requirement-task-deletion.sql
 ```
 
 A 在与目标一致的 Node 环境打包 `db/bootstrap/cli.ts` 为 ESM，运行依赖中提供匹配的 `better-sqlite3`；运行工具不包含 Drizzle 生成器、dotenv、应用入口或后台 Worker。不能只复制 TypeScript 源码就称为可执行运行包。发布清单还要记录本初始化清单的摘要。

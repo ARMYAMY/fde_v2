@@ -53,11 +53,15 @@ beforeAll(async () => {
   ))
     sqlite.exec(sql);
 });
-beforeEach(() => sqlite.exec("SAVEPOINT deletion_test"));
-afterEach(() =>
-  sqlite.exec("ROLLBACK TO deletion_test; RELEASE deletion_test")
-);
-afterAll(() => sqlite.close());
+beforeEach(() => {
+  sqlite.exec("SAVEPOINT deletion_test");
+});
+afterEach(() => {
+  sqlite.exec("ROLLBACK TO deletion_test; RELEASE deletion_test");
+});
+afterAll(() => {
+  sqlite.close();
+});
 
 function fixture() {
   const user = (username: string) =>

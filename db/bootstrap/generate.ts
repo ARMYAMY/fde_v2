@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "../schema";
 
-export const BASELINE_SOURCE = "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b";
+export const BASELINE_SOURCE = "dc091a5ff59a8cbfa109c9ec5e78012f2aca3e8c";
 const originalSource = "4186721f27fd0f02387857dc857c9f34f61df9ec";
 const architectureTables = new Set<unknown>([
   schema.projectArchitectureFiles, schema.projectArchitectureCollections,
@@ -14,13 +14,25 @@ const architectureTables = new Set<unknown>([
 
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
-  // v1 and v2 share a frozen core step. Generate the v3 delta against that schema.
   const core = await generateSQLiteDrizzleJson(Object.fromEntries(
     Object.entries(schema).filter(([, value]) => !architectureTables.has(value)),
   ));
   const snapshot = await generateSQLiteDrizzleJson(schema);
+  const v3 = structuredClone(snapshot);
+  // Regenerate the frozen core and image steps from their original table shapes.
+  for (const previous of [core, v3]) {
+    for (const name of ["requirements", "project_plan_items"]) {
+      const table = previous.tables[name];
+      delete table.columns.deleted_at;
+      delete table.columns.deleted_by;
+      for (const key of Object.keys(table.foreignKeys)) {
+        if (table.foreignKeys[key].columnsFrom.includes("deleted_by")) delete table.foreignKeys[key];
+      }
+    }
+  }
   const coreStatements = await generateSQLiteMigration(empty, core);
-  const architectureStatements = await generateSQLiteMigration(core, snapshot);
+  const architectureStatements = await generateSQLiteMigration(core, v3);
+  const deletionStatements = await generateSQLiteMigration(v3, snapshot);
   const coreSql = [
     "-- FDE SQLite new-database baseline. Generated in isolated CI; review before committing.",
     `-- Initial source: ${originalSource}`,
@@ -32,6 +44,7 @@ export async function generateBootstrapBaseline(workspace: string) {
     steps: [
       { file: "baseline.sql", sql: coreSql },
       { file: "project-architecture-images.sql", sql: architectureSql },
+      { file: "requirement-task-deletion.sql", sql: deletionStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,
     schemaSha256: createHash("sha256").update(schemaBytes).digest("hex"),
