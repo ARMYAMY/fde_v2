@@ -79,6 +79,7 @@ jobs:
           test "$(git -C .ci-https-rollback rev-parse HEAD)" = 8621c85919bcb648353be4f448ab0f9b2ccb53fc
           git -C .ci-https-rollback archive HEAD | tar -x -C "$rollback_dir"
           docker image inspect fde-test-tools --format '{{.Id}}'
+          # Save full report frames for artifact collection and stream ordinary test output to Actions.
           docker run --name fde-checks --init --network none --read-only \
             --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 --shm-size 256m \
             --cap-drop ALL --security-opt no-new-privileges \
@@ -92,7 +93,9 @@ jobs:
             --mount "type=bind,src=${baseline_dir},dst=/type-baseline-source,readonly" \
             --workdir /scratch \
             fde-test-tools \
-            timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh | tee "${RUNNER_TEMP}/fde-checks.log"
+            timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh |
+            tee "${RUNNER_TEMP}/fde-checks.log" |
+            LC_ALL=C awk '!/^FDE_REPORT / { print; fflush() }'
       - name: Rehearse two independent systemd services in an offline disposable VM
         run: bash scripts/ci/https-systemd-vm.sh
       - name: Retain bounded offline VM failure diagnostics
