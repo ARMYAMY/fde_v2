@@ -272,9 +272,9 @@ it.each([
   expect(files()).toEqual(before);
   expect(verifyDatabase(filename, original).status).toBe("verified");
 });
-it("initializes quote jobs, architecture images and requirement/task deletion markers in a fresh v4 database", () => {
+it("initializes quote jobs, architecture images and requirement/task deletion markers in a fresh requirement-deletion database", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261203-v4");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261203-v4-req197");
   read(filename, db => {
     for (const table of ["requirements", "project_plan_items"]) {
       expect(db.pragma(`table_info(${table})`)).toEqual(expect.arrayContaining([
