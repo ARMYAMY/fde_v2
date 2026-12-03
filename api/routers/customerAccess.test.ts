@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
+import { randomUUID } from "node:crypto";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 
 vi.mock("../queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../queries/connection")>();
@@ -17,6 +19,7 @@ vi.mock("../queries/connection", async importOriginal => {
 import { appRouter } from "../router";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { isVisitAtInFuture } from "../services/customerPolicy";
+import { compensateMissingAnalyses } from "../services/analysisService";
 
 const db = getDb();
 const sqlite = getSqliteClient();
@@ -237,6 +240,90 @@ function seed() {
 }
 
 type Seed = ReturnType<typeof seed>;
+
+describe("visit material registration", () => {
+  it("replays a submission without writing a second visit or changing confirmed customer fields", async () => {
+    const f = seed();
+    const input = {
+      submissionId: randomUUID(),
+      customerGroupId: f.groupB.id,
+      visitPurpose: "技术交流",
+      participants: "客户甲、FDE 乙",
+      content: "  脱敏的拜访纪要\n",
+      fileName: "拜访纪要.txt",
+    };
+    const before = await f.bobApi.customerGroup.getBusinessState({ groupId: f.groupB.id });
+    const [saved, retry] = await Promise.all([
+      f.bobApi.customer.saveVisitMaterials(input),
+      f.bobApi.customer.saveVisitMaterials(input),
+    ]);
+    expect(retry).toEqual(saved);
+    expect(await f.bobApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).toEqual(before);
+    const visits = await f.bobApi.customer.listByName({ name: f.groupB.name });
+    expect(visits.filter(visit => visit.source === PENDING_VISIT_MATERIALS)).toEqual([
+      expect.objectContaining({ id: saved.visitId, visitAt: null, visitPurpose: input.visitPurpose, data: {} }),
+    ]);
+    expect(visits).toContainEqual(f.customerB);
+    await expect(f.bobApi.customer.getVisitMaterials({ visitId: saved.visitId })).resolves.toEqual({
+      version: 1, participants: input.participants, content: input.content, fileName: input.fileName,
+    });
+    await expect(f.aliceApi.customer.getVisitMaterials({ visitId: saved.visitId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.bobApi.customer.saveVisitMaterials({ ...input, content: "本次提交改了正文" }))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(f.bobApi.visitAnalysis.uploadTranscript({ customerId: saved.visitId, content: "旧入口不能覆盖待整理材料" }))
+      .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await compensateMissingAnalyses()).toBe(0);
+    expect(db.select().from(schema.analysisTasks).all()).toEqual([]);
+  });
+
+  it("rejects empty and unauthorized saves and rolls back a new customer if material storage fails", async () => {
+    const f = seed();
+    const input = { submissionId: randomUUID(), content: "脱敏拜访记录" };
+    const initial = db.select().from(schema.customers).all();
+    await expect(f.aliceApi.customer.saveVisitMaterials({ ...input, customerGroupId: f.groupB.id }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.aliceApi.customer.saveVisitMaterials({ ...input, newCustomerName: f.groupB.name }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.aliceApi.customer.saveVisitMaterials({ ...input, newCustomerName: "空白客户", content: " \n " }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.select().from(schema.customers).all()).toEqual(initial);
+
+    await f.aliceApi.customer.saveVisitMaterials({ ...input, customerGroupId: f.groupA.id });
+    sqlite.exec(`CREATE TRIGGER reject_fixture_material BEFORE INSERT ON customer_visit_materials
+      WHEN NEW.content = '回滚夹具' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;`);
+    await expect(f.aliceApi.customer.saveVisitMaterials({
+      submissionId: randomUUID(), newCustomerName: "失败后应回滚的客户", content: "回滚夹具",
+    })).rejects.toThrow();
+    expect((await f.aliceApi.customerGroup.list()).map(group => group.name)).not.toContain("失败后应回滚的客户");
+    expect(await f.aliceApi.customer.listByName({ name: "失败后应回滚的客户" })).toEqual([]);
+  });
+
+  it("keeps renamed group visits reachable through the current customer directory", async () => {
+    const f = seed();
+    await f.aliceApi.customerGroup.rename({ id: f.groupA.id, name: "客户A新名称" });
+    const saved = await f.aliceApi.customer.saveVisitMaterials({
+      submissionId: randomUUID(),
+      customerGroupId: f.groupA.id,
+      content: "改名后的拜访",
+      visitAt: 1_700_000_000,
+    });
+    expect((await f.aliceApi.customer.listByName({ name: f.customerA.name })).map(visit => visit.id).sort((a, b) => a - b))
+      .toEqual([f.customerA.id, saved.visitId]);
+    expect(await f.aliceApi.customer.getBySlug({ slug: saved.slug })).toMatchObject({
+      customerGroupId: f.groupA.id, visitAt: new Date(1_700_000_000_000),
+    });
+  });
+
+  it("does not add untracked schema to a database managed by an older bootstrap bundle", async () => {
+    const actor = callerFor(createUser("user", "member-legacy-bootstrap"));
+    sqlite.exec("CREATE TABLE fde_bootstrap_state (id INTEGER PRIMARY KEY)");
+    await expect(actor.customer.saveVisitMaterials({
+      submissionId: randomUUID(), newCustomerName: "待升级数据库", content: "脱敏纪要",
+    })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_materials'").get()).toBeUndefined();
+    expect(await actor.customerGroup.list()).toEqual([]);
+  });
+});
 
 describe("customer read/write matrix (A, B, admin)", () => {
   it("lets ordinary members read other members' customers but keeps writes owner/admin only", async () => {

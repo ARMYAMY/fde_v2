@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { Link } from 'react-router';
 import { Users, Search, ArrowRight, Building2, Loader2 } from 'lucide-react';
 import { useApiCustomers } from '@/hooks/useApiCustomers';
+import { PENDING_VISIT_MATERIALS } from '@contracts/visitMaterials';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { GameIcon } from "@/components/icons/GameIcon";
@@ -13,6 +14,7 @@ interface CustomerGroup {
   count: number;
   visits: { slug: string; meetingContext: string | null; visitNumber: number | null; visitPurpose: string | null; createdAt: Date; source: string }[];
   latestSummary: string | null;
+  firstConfirmedAt: Date | null;
 }
 
 export default function CustomerList() {
@@ -40,8 +42,12 @@ export default function CustomerList() {
           createdAt: c.createdAt,
           source: c.source,
         });
-        // Update summary from the latest visit
-        if (c.createdAt > existing.visits[0].createdAt) {
+        if (c.source !== PENDING_VISIT_MATERIALS &&
+            (!existing.firstConfirmedAt || c.createdAt > existing.firstConfirmedAt)) {
+          if (!existing.firstConfirmedAt) {
+            existing.industry = c.industry;
+            existing.firstConfirmedAt = c.createdAt;
+          }
           existing.latestSummary = c.summary;
         }
       } else {
@@ -58,6 +64,7 @@ export default function CustomerList() {
             source: c.source,
           }],
           latestSummary: c.summary,
+          firstConfirmedAt: c.source === PENDING_VISIT_MATERIALS ? null : c.createdAt,
         });
       }
     }
@@ -123,7 +130,7 @@ export default function CustomerList() {
       {/* Customer cards - grouped by name */}
       <div className="grid md:grid-cols-2 gap-4">
         {filtered.map(g => (
-          <Link key={g.name} to={`/customers/${g.name}`}>
+          <Link key={g.name} to={`/customers/${encodeURIComponent(g.name)}`}>
             <Card className="h-full hover:shadow-md hover:border-[#ed1c24] transition-all group">
               <CardContent className="p-5">
                 <div className="flex items-start justify-between mb-3">

@@ -33,6 +33,8 @@ import { Input } from '@/components/ui/input';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
 import { findProjectDetailTab } from '@/components/project/projectDetailTabs';
+import { createBusinessId } from '@/lib/businessId';
+import { MAX_VISIT_MATERIAL_LENGTH } from '@contracts/visitMaterials';
 
  type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
  type Mode = 'audio' | 'text';
@@ -53,6 +55,9 @@ interface ProcessState {
   participants: string;
   customerGroupId: number | null; // v2.1：选中的客户分组（null = 新建）
   visitAt: string;                // v2.1：真实拜访时间（datetime-local）
+  materialSubmissionId: string | null;
+  textFileName: string | null;
+  textFileStatus: 'reading' | 'invalid' | null;
 }
 
 const STORAGE_KEY = 'fde_generate_state';
@@ -79,8 +84,12 @@ function saveState(state: ProcessState) {
   } catch { /* ignore */ }
 }
 
-function clearSavedState() {
-  localStorage.removeItem(STORAGE_KEY);
+function clearSavedState(materialSubmissionId?: string) {
+  try {
+    if (!materialSubmissionId || loadSavedState()?.materialSubmissionId === materialSubmissionId) {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch { /* ignore */ }
 }
 
 /** 与后端 visitAt 校验一致的 5 分钟时钟容差；datetime-local 的 max 取本地时间。 */
@@ -115,6 +124,9 @@ const initialState: ProcessState = {
   participants: '',
   customerGroupId: null,
   visitAt: '',
+  materialSubmissionId: null,
+  textFileName: null,
+  textFileStatus: null,
 };
 
 /** 生成客户知识包的主 CTA：纯色品牌红，禁用态保持高对比，音频/文字两种模式共用。 */
@@ -142,6 +154,10 @@ function restoreDraft(): RestoredDraft {
   if (!saved) return { state: initialState, interrupted: null };
 
   const merged = { ...initialState, ...saved } as ProcessState;
+  if (merged.textFileStatus === 'reading') {
+    merged.textFileStatus = 'invalid';
+    merged.error = '文件读取中断，请重新选择文件或修正正文。';
+  }
   if (merged.step === 'transcribing' || merged.step === 'processing') {
     const interrupted = merged.step;
     const normalized: ProcessState = {
@@ -184,12 +200,15 @@ export default function ProcessRecording() {
   const [state, setState] = useState<ProcessState>(bootState.state);
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [registeredVisitSlug, setRegisteredVisitSlug] = useState<string | null>(null);
   const [streamText, setStreamText] = useState('');
   const [cancelNotice, setCancelNotice] = useState(() => bootState.interrupted ? interruptedNotice(bootState.interrupted) : '');
   const abortRef = useRef<AbortController | null>(null);
   const transcribeAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
+  const textFileRequest = useRef(0);
+  const materialSaveInFlight = useRef(false);
   const utils = trpc.useUtils();
   const { user } = useAuth();
 
@@ -218,6 +237,8 @@ export default function ProcessRecording() {
   // ── Mode Switch ─────────────────────────────────────────
 
   const switchMode = (mode: Mode) => {
+    if (materialSaveInFlight.current) return;
+    textFileRequest.current++;
     setState({ ...initialState, mode });
   };
 
@@ -253,18 +274,24 @@ export default function ProcessRecording() {
   // ── File Upload (Text) ──────────────────────────────────
 
   const handleTextFileSelect = useCallback(async (file: File) => {
+    if (materialSaveInFlight.current) return;
+    const request = ++textFileRequest.current;
+    const rejectFile = (error: string) => update({
+      file: null, textFileName: null, textFileStatus: 'invalid', error,
+    });
     const validExts = ['.txt', '.md', '.doc', '.docx'];
     const isValidExt = validExts.some(ext => file.name.toLowerCase().endsWith(ext));
 
     if (!isValidExt) {
-      update({ error: '不支持的文件格式。请上传 txt, md, doc, docx 格式的文件。' });
+      rejectFile('不支持的文件格式。请上传 txt, md, doc, docx 格式的文件。');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      update({ error: '文件大小超过 5MB 限制。' });
+      rejectFile('文件大小超过 5MB 限制。');
       return;
     }
 
+    update({ file: null, textFileName: null, textFileStatus: 'reading', error: '' });
     try {
       let text = '';
       const name = file.name.toLowerCase();
@@ -275,13 +302,19 @@ export default function ProcessRecording() {
         text = result.value;
       } else {
         // txt, md
-        text = await file.text();
+        text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
       }
 
-      update({ file, textInput: text, error: '' });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : '文件读取失败';
-      update({ error: `文件解析失败: ${msg}` });
+      if (request !== textFileRequest.current) return;
+      if (!text.trim() || text.includes('\0') || text.length > MAX_VISIT_MATERIAL_LENGTH) {
+        rejectFile('文件没有可保存的正文，或正文超过长度限制。');
+        return;
+      }
+      update({ file, textFileName: file.name, textInput: text, textFileStatus: null, error: '' });
+    } catch {
+      if (request === textFileRequest.current) {
+        rejectFile('文件无法读取，请重新选择文件或粘贴正文。');
+      }
     }
   }, [update]);
 
@@ -465,7 +498,59 @@ export default function ProcessRecording() {
     }
   };
 
+  const handleSaveMaterials = async () => {
+    if (materialSaveInFlight.current || state.textFileStatus === 'reading') return;
+    if (state.textFileStatus === 'invalid') {
+      update({ error: '当前文件无法读取，请重新选择文件或修正正文。' });
+      return;
+    }
+    if (!state.customerName.trim() || !state.textInput.trim()) {
+      update({ error: '请选择客户或填写新客户名称，并粘贴正文或上传可读文件。' });
+      return;
+    }
+    if (state.textInput.length > MAX_VISIT_MATERIAL_LENGTH) {
+      update({ error: '正文超过长度限制，请缩短后再保存。' });
+      return;
+    }
+    const visitAt = state.visitAt ? Math.floor(new Date(state.visitAt).getTime() / 1000) : undefined;
+    if (visitAt !== undefined && (!Number.isFinite(visitAt) || state.visitAt > visitAtMaxValue())) {
+      update({ error: '请填写有效且不晚于当前时间的拜访时间。' });
+      return;
+    }
+    const materialSubmissionId = state.materialSubmissionId ?? createBusinessId();
+    // 请求发出前把提交标识与输入一起持久化，刷新后可重试同一次提交。
+    saveState({ ...state, materialSubmissionId, error: '' });
+    update({ materialSubmissionId, error: '' });
+    materialSaveInFlight.current = true;
+    setSaving(true);
+    try {
+      const result = await utils.client.customer.saveVisitMaterials.mutate({
+        submissionId: materialSubmissionId,
+        customerGroupId: state.customerGroupId ?? undefined,
+        newCustomerName: state.customerGroupId == null ? state.customerName.trim() : undefined,
+        visitAt,
+        visitNumber: state.visitNumber,
+        visitPurpose: state.visitPurpose.trim() || undefined,
+        participants: state.participants.trim() || undefined,
+        content: state.textInput,
+        fileName: state.textFileName ?? undefined,
+      });
+      setRegisteredVisitSlug(result.slug);
+      update({ step: 'saved', customerName: result.customerName });
+      clearSavedState(materialSubmissionId);
+      void utils.customer.list.invalidate();
+      void utils.customer.listByName.invalidate();
+      void utils.customerGroup.list.invalidate();
+    } catch (error) {
+      update({ error: error instanceof Error ? error.message : '保存资料失败，请重试。' });
+    } finally {
+      materialSaveInFlight.current = false;
+      setSaving(false);
+    }
+  };
+
   const handleReset = () => {
+    setRegisteredVisitSlug(null);
     setState(initialState);
     clearSavedState();
   };
@@ -570,7 +655,7 @@ export default function ProcessRecording() {
         <Card className="border-red-200 bg-red-50/50">
           <CardContent className="p-4 flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-red-700">{state.error}</p>
+            <p role="alert" className="text-sm text-red-700">{state.error}</p>
           </CardContent>
         </Card>
       )}
@@ -647,13 +732,14 @@ export default function ProcessRecording() {
           {/* Metadata Form */}
           <Card>
             <CardContent className="p-5 space-y-4">
-              <p className="text-xs text-[#71717a] font-medium">客户信息（帮助 AI 更精准分析）</p>
+              <p className="text-xs text-[#71717a] font-medium">客户与拜访信息</p>
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
                     客户名称 <span className="text-red-500">*</span>
                   </label>
                   <select
+                    disabled={saving}
                     value={state.customerGroupId == null ? '__new__' : String(state.customerGroupId)}
                     onChange={e => {
                       if (e.target.value === '__new__') {
@@ -676,6 +762,7 @@ export default function ProcessRecording() {
                   {state.customerGroupId == null && (
                     <Input
                       className="mt-2"
+                      disabled={saving}
                       value={state.customerName}
                       onChange={e => update({ customerName: e.target.value })}
                       placeholder="输入新客户名称，例如：云汉芯城"
@@ -691,9 +778,10 @@ export default function ProcessRecording() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    客户行业 <span className="text-red-500">*</span>
+                    客户行业 <span className="text-[#a1a1aa]">(生成知识包时必填)</span>
                   </label>
                   <select
+                    disabled={saving}
                     value={state.customerIndustry}
                     onChange={e => update({ customerIndustry: e.target.value })}
                     className={formSelectClass}
@@ -729,6 +817,7 @@ export default function ProcessRecording() {
                     第几次拜访 <span className="text-red-500">*</span>
                   </label>
                   <select
+                    disabled={saving}
                     value={state.visitNumber}
                     onChange={e => update({ visitNumber: parseInt(e.target.value) || 1 })}
                     className={formSelectClass}
@@ -743,6 +832,7 @@ export default function ProcessRecording() {
                     补充说明 <span className="text-[#a1a1aa]">(可选)</span>
                   </label>
                   <Input
+                    disabled={saving}
                     value={state.visitPurpose}
                     onChange={e => update({ visitPurpose: e.target.value })}
                     placeholder="例如：技术交流、首次破冰、Demo演示..."
@@ -750,9 +840,10 @@ export default function ProcessRecording() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    拜访时间 <span className="text-[#a1a1aa]">(默认现在，补录时可改)</span>
+                    拜访时间 <span className="text-[#a1a1aa]">(先保存资料时可留空)</span>
                   </label>
                   <Input
+                    disabled={saving}
                     type="datetime-local"
                     value={state.visitAt}
                     max={visitAtMaxValue()}
@@ -763,6 +854,7 @@ export default function ProcessRecording() {
               <div>
                 <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">参会角色</label>
                 <Input
+                  disabled={saving}
                   value={state.participants}
                   onChange={e => update({ participants: e.target.value })}
                   placeholder="例如：客户CTO、我方FDE"
@@ -903,6 +995,7 @@ export default function ProcessRecording() {
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => textFileInputRef.current?.click()}
+                    disabled={saving}
                     className="inline-flex items-center gap-2 px-4 py-2 border border-[#e4e4e7] text-[#3f3f46] text-sm rounded-lg hover:bg-[#fafafa] transition-colors"
                   >
                     <Upload className="w-4 h-4" />
@@ -914,6 +1007,7 @@ export default function ProcessRecording() {
                     accept=".txt,.md,.doc,.docx"
                     onChange={e => {
                       const f = e.target.files?.[0];
+                      e.target.value = '';
                       if (f) handleTextFileSelect(f);
                     }}
                     className="hidden"
@@ -922,15 +1016,18 @@ export default function ProcessRecording() {
                 </div>
 
                 {/* File info if uploaded */}
-                {state.file && state.mode === 'text' && (
+                {state.textFileName && (
                   <div className="flex items-center gap-3 p-3 bg-[#fafafa] rounded-lg border border-[#f4f4f5]">
                     <FileText className="w-5 h-5 text-[#ed1c24]" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-[#18181b] truncate">{state.file.name}</p>
-                      <p className="text-xs text-[#71717a]">{(state.file.size / 1024).toFixed(1)} KB</p>
+                      <p className="text-sm font-medium text-[#18181b] truncate">{state.textFileName}</p>
+                      {state.file && <p className="text-xs text-[#71717a]">{(state.file.size / 1024).toFixed(1)} KB</p>}
                     </div>
                     <button
-                      onClick={() => update({ file: null })}
+                      type="button"
+                      aria-label="移除文字文件"
+                      disabled={saving}
+                      onClick={() => update({ file: null, textFileName: null })}
                       className="p-1 rounded hover:bg-black/5 text-[#a1a1aa]"
                     >
                       <X className="w-4 h-4" />
@@ -949,7 +1046,12 @@ export default function ProcessRecording() {
                 >
                   <textarea
                     value={state.textInput}
-                    onChange={e => update({ textInput: e.target.value })}
+                    aria-label="拜访原文"
+                    disabled={saving}
+                    onChange={e => {
+                      textFileRequest.current++;
+                      update({ textInput: e.target.value, file: null, textFileName: null, textFileStatus: null, error: '' });
+                    }}
                     placeholder="请粘贴或拖拽上传录音转写文字内容...&#10;&#10;建议保留：&#10;- 说话人标识（如：发言人1、发言人2）&#10;- 时间戳&#10;- 原始对话内容&#10;&#10;AI 会基于此内容生成完整的客户知识包。"
                     className="w-full h-72 p-5 text-sm text-[#3f3f46] leading-relaxed bg-transparent resize-none focus:outline-none rounded-2xl"
                     style={{ minHeight: 280 }}
@@ -961,10 +1063,19 @@ export default function ProcessRecording() {
                   )}
                 </div>
 
-                {/* Process button */}
+                <button
+                  type="button"
+                  onClick={handleSaveMaterials}
+                  disabled={saving || state.textFileStatus === 'reading'}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg border border-zinc-300 text-zinc-700 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50"
+                >
+                  <Save className="w-4 h-4" />
+                  {saving ? '保存中…' : '先保存资料'}
+                </button>
+                {state.textFileStatus === 'reading' && <p role="status" className="text-xs text-zinc-500">正在读取文件…</p>}
                 <button
                   onClick={handleProcess}
-                  disabled={!canProcess || !hasTeamAi}
+                  disabled={saving || !canProcess || !hasTeamAi || state.textFileStatus !== null}
                   className={processCtaClass}
                 >
                   <Sparkles className="w-4 h-4" />
@@ -1125,17 +1236,19 @@ export default function ProcessRecording() {
               <CheckCircle className="w-10 h-10 text-green-500" />
             </div>
             <div>
-              <p className="text-lg font-medium text-[#18181b]">客户知识包已保存</p>
+              <p role="status" className="text-lg font-medium text-[#18181b]">
+                {registeredVisitSlug ? '已保存，待整理' : '客户知识包已保存'}
+              </p>
               <p className="text-sm text-[#71717a] mt-1">
-                {state.customerName} 的知识包已添加到客户知识库
+                {registeredVisitSlug ? `${state.customerName} 的拜访资料已保存到沟通记录` : `${state.customerName} 的知识包已添加到客户知识库`}
               </p>
             </div>
             <div className="flex justify-center gap-3">
               <Link
-                to="/customers"
+                to={registeredVisitSlug ? `/customers/${encodeURIComponent(registeredVisitSlug)}` : '/customers'}
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors"
               >
-                查看客户知识库
+                {registeredVisitSlug ? '查看沟通记录' : '查看客户知识库'}
               </Link>
               <button
                 onClick={handleReset}

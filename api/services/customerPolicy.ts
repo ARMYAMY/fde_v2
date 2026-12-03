@@ -1,12 +1,13 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AnySQLiteTable, SQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   customerGroups,
   customers,
   groupRoleAssignments,
 } from "@db/schema";
-import { getDb } from "../queries/connection";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
+import { getDb, type AppDatabase, type AppTransaction } from "../queries/connection";
 
 /**
  * 客户/客户组写权限策略。
@@ -87,15 +88,16 @@ export async function requireCustomerChildWrite(
   await requireCustomerWrite(actor, customerId, message);
 }
 
-/** 客户组内“最新一次拜访”，排序口径与 customerGroup.setStage 保持一致。 */
-export async function latestVisitForGroup(groupId: number) {
-  const rows = await getDb()
-    .select({ id: customers.id, userId: customers.userId })
+type GroupReader = AppDatabase | AppTransaction;
+
+/** 待整理拜访只在没有已整理记录时承接客户组归属和阶段。 */
+export function latestVisitForGroup(groupId: number, reader: GroupReader = getDb()) {
+  return reader
+    .select({ id: customers.id, userId: customers.userId, stageId: customers.stageId, industry: customers.industry, name: customers.name })
     .from(customers)
     .where(eq(customers.customerGroupId, groupId))
-    .orderBy(desc(customers.visitAt), desc(customers.id))
-    .limit(1);
-  return rows[0] ?? null;
+    .orderBy(sql`${customers.source} = ${PENDING_VISIT_MATERIALS}`, desc(customers.visitAt), desc(customers.id))
+    .get() ?? null;
 }
 
 /** 允许的未来时钟误差：避免浏览器/服务器时钟偏差把“现在”误判成未来。 */
@@ -137,34 +139,27 @@ export const CUSTOMER_GROUP_WRITABLE_ROLES: string[] = [
   "project_manager",
 ];
 
-async function hasExplicitGroupRole(
-  actorId: number,
-  groupId: number
-): Promise<boolean> {
-  const rows = await getDb()
+export function canWriteCustomerGroupIn(reader: GroupReader, actor: CustomerActor, groupId: number): boolean {
+  if (actor.role === "admin") return true;
+  const assignment = reader
     .select({ id: groupRoleAssignments.id })
     .from(groupRoleAssignments)
     .where(
       and(
         eq(groupRoleAssignments.customerGroupId, groupId),
-        eq(groupRoleAssignments.userId, actorId),
+        eq(groupRoleAssignments.userId, actor.id),
         inArray(groupRoleAssignments.role, CUSTOMER_GROUP_WRITABLE_ROLES)
       )
     )
-    .limit(1);
-  return rows.length > 0;
+    .get();
+  return Boolean(assignment) || latestVisitForGroup(groupId, reader)?.userId === actor.id;
 }
 
 export async function canWriteCustomerGroup(
   actor: CustomerActor,
   groupId: number
 ): Promise<boolean> {
-  if (actor.role === "admin") return true;
-  const [hasRole, latest] = await Promise.all([
-    hasExplicitGroupRole(actor.id, groupId),
-    latestVisitForGroup(groupId),
-  ]);
-  return hasRole || (latest !== null && latest.userId === actor.id);
+  return canWriteCustomerGroupIn(getDb(), actor, groupId);
 }
 
 /** 客户组级写操作（改名/阶段/业务状态/转项目）统一守卫。 */
