@@ -1104,6 +1104,7 @@ describe("AI project review workflow on isolated SQLite", () => {
     await accept({
       ...f.add({
         ...singleTask,
+        requirementIds: [],
         operation: "complete",
         targetEntityId: created.entityId,
         title: "已复核",
@@ -1128,7 +1129,7 @@ describe("AI project review workflow on isolated SQLite", () => {
     });
     expect(
       db.select().from(schema.projectTaskRequirementLinks).all()
-    ).toHaveLength(0);
+    ).toMatchObject([{ taskId: created.entityId, requirementId: ownerRequirement.entityId }]);
   });
 
   it("updates risk and stakeholder records in place and only appends progress", async () => {
