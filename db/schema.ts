@@ -222,6 +222,49 @@ export const projectKeyItems = sqliteTable("project_key_items", {
   index("idx_project_key_items_order").on(table.projectId, table.createdAt, table.id),
 ]);
 
+// Published snapshots retain their immutable files even after a later removal.
+export const projectArchitectureFiles = sqliteTable("project_architecture_files", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  key: text("key").notNull(),
+  draftId: text("draft_id").notNull(),
+  name: text("name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  size: integer("size").notNull(),
+  sha256: text("sha256").notNull(),
+  storageKey: text("storage_key").notNull(),
+  state: text("state", { enum: ["staged", "published", "discarded"] }).notNull().default("staged"),
+  uploadedBy: integer("uploaded_by").notNull().references(() => users.id),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+  clearedAt: integer("cleared_at", { mode: "timestamp" }),
+}, table => [uniqueIndex("idx_project_architecture_file_key").on(table.projectId, table.key)]);
+export const projectArchitectureCollections = sqliteTable("project_architecture_collections", {
+  projectId: integer("project_id").primaryKey().references(() => projects.id),
+  version: integer("version").notNull().default(0),
+});
+export const projectArchitectureDrafts = sqliteTable("project_architecture_drafts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  draftId: text("draft_id").notNull(),
+  actorId: integer("actor_id").notNull().references(() => users.id),
+  cancelled: integer("cancelled").notNull().default(0),
+  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+}, table => [uniqueIndex("idx_project_architecture_draft").on(table.projectId, table.draftId)]);
+export const projectArchitectureRevisions = sqliteTable("project_architecture_revisions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  version: integer("version").notNull(),
+  operationId: text("operation_id").notNull(),
+  requestHash: text("request_hash").notNull(),
+  snapshot: text("snapshot", { mode: "json" }).$type<{ system: string[]; business: string[] }>().notNull(),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+}, table => [
+  uniqueIndex("idx_project_architecture_revision").on(table.projectId, table.version),
+  uniqueIndex("idx_project_architecture_operation").on(table.projectId, table.operationId),
+]);
+
 export const projectMembers = sqliteTable(
   "project_members",
   {

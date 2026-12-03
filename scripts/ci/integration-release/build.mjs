@@ -46,7 +46,7 @@ const bootstrap = { available: fs.existsSync("db/bootstrap/manifest.json") };
 if (bootstrap.available) {
   const to = path.join(output, "tools/bootstrap"); fs.mkdirSync(to);
   await build({ ...options, entryPoints: ["db/bootstrap/cli.ts"], outfile: path.join(to, "cli.mjs") });
-  for (const name of ["manifest.json", "baseline.sql", "foundation.sql", "quote-estimate-jobs.sql", "project-tech-stack.sql"]) {
+  for (const name of ["manifest.json", "baseline.sql", "foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql"]) {
     fs.copyFileSync(path.join("db/bootstrap", name), path.join(to, name));
   }
   bootstrap.manifestSha256 = sha256(fs.readFileSync(path.join(to, "manifest.json")));

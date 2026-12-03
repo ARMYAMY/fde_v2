@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261202-v3",
-  "initialSource": "4186721f27fd0f02387857dc857c9f34f61df9ec",
-  "schemaSha256": "18108fa2fa40c49721b20ebc51c19685a971be6b5c6752efd119a05e48158dd4",
+  "baselineId": "fde-core-20261203-v4",
+  "initialSource": "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
+  "schemaSha256": "240e3291e17410df555f25193320944907454f3b0b9488e48b0f80a5558a66de",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -21,6 +21,12 @@
       "kind": "schema",
       "file": "quote-estimate-jobs.sql",
       "sha256": "04ad643e831e579309bebb03c95b8930563cbf62c13529e87556a52638128c9b"
+    },
+    {
+      "id": "20261202-project-architecture-images-v1",
+      "kind": "schema",
+      "file": "project-architecture-images.sql",
+      "sha256": "95e23f6b110b3a3e7be5d744566cf1b609a8407d804b09b65fd66ddec13ea1e1"
     },
     {
       "id": "20261202-project-tech-stack-v1",

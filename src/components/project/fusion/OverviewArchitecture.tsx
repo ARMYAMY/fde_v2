@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { ArchitectureImage as DiagramImage } from "./ArchitectureImages";
+import { useArchitecture } from "./useArchitecture";
+import { architectureLimits } from "@contracts/projectArchitecture";
 import { Network, Pencil, Plus, ChevronUp, X } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { OverviewTechStack } from "./OverviewTechStack";
@@ -22,53 +25,8 @@ import {
   type OverviewExtras,
 } from "./OverviewData";
 import {
-  readArchitectureImage,
   writeArchitectureImages,
 } from "./OverviewMedia";
-
-function DiagramImage({
-  item,
-  file,
-  projectId,
-  userId,
-}: {
-  item: Diagram;
-  file?: File;
-  projectId: number;
-  userId: number;
-}) {
-  const [src, setSrc] = useState("");
-  useEffect(() => {
-    let disposed = false;
-    let url = "";
-    async function load() {
-      try {
-        const blob =
-          file ?? (await readArchitectureImage(userId, projectId, item.id));
-        if (!disposed && blob) {
-          url = URL.createObjectURL(blob);
-          setSrc(url);
-        }
-      } catch {
-        if (!disposed) setSrc("");
-      }
-    }
-    void load();
-    return () => {
-      disposed = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [file, item.id, userId, projectId]);
-  return src ? (
-    <img
-      src={src}
-      alt={item.name}
-      className="h-full max-h-[70vh] w-full object-contain"
-    />
-  ) : (
-    <span className="text-sm text-zinc-500">{item.name}</span>
-  );
-}
 
 export function OverviewArchitecture({
   projectId,
@@ -82,6 +40,9 @@ export function OverviewArchitecture({
   save: (update: (prev: OverviewExtras) => OverviewExtras) => void;
 }) {
   const { user } = useAuth();
+  const shared = useArchitecture(projectId);
+  const architecture = shared.server ? (shared.query.data ?? { system: [], business: [] }) : model.architecture;
+  const [previewRemote, setPreviewRemote] = useState(false);
   const confirm = useConfirm();
   const notify = useNotify();
   const [edit, setEdit] = useState<Architecture | null>(null);
@@ -122,6 +83,12 @@ export function OverviewArchitecture({
     busyRef.current = true;
     setBusy(true);
     try {
+      if (shared.server) {
+        await shared.save(edit, files);
+        setFiles(new Map()); setEdit(null);
+        notify.success("技术架构已保存");
+        return;
+      }
       await writeArchitectureImages(userId, projectId, files, []);
       const kept = new Set(
         diagramSections.flatMap(([key]) => edit[key]).map(item => item.id)
@@ -165,24 +132,44 @@ export function OverviewArchitecture({
   const legacyImages = Array.isArray(model.architecture.stack)
     ? model.architecture.stack
     : (model.architecture.images?.stack ?? []);
-  const closeImages = () => {
-    if (!busyRef.current) {
-      setFiles(new Map());
-      setEdit(null);
-      setProblem("");
-    }
+  const closeImages = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true);
+    try {
+      if (shared.server && await shared.cancel()) notify.success("上次保存已成功，已刷新当前图片");
+      setFiles(new Map()); setEdit(null); setProblem("");
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "未能取消，请恢复连接后重试");
+    } finally { busyRef.current = false; setBusy(false); }
   };
-  function galleryItem(item: Diagram, section?: DiagramSection) {
+  async function openImages() {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true);
+    setProblem("");
+    try {
+      if (shared.server) {
+        const result = await shared.begin();
+        setFiles(result.files); setEdit(result.architecture);
+      } else {
+        setFiles(new Map());
+        base.current = JSON.stringify(model.architecture);
+        setEdit({ ...model.architecture });
+      }
+      setActive("system");
+    } catch (error) { setProblem(error instanceof Error ? error.message : "架构图片读取失败"); }
+    finally { busyRef.current = false; setBusy(false); }
+  }
+  function galleryItem(item: Diagram, section?: DiagramSection, remote = shared.server) {
     return (
       <figure className="fo-image" key={item.id}>
         <button
           type="button"
           className="fo-picture-open"
           aria-label={"放大查看" + item.name}
-          onClick={() => setPreview(item)}
+          onClick={() => { setPreviewRemote(remote); setPreview(item); }}
         >
           <DiagramImage
-            {...{ item, userId, projectId }}
+            {...{ item, userId, projectId, remote }}
             file={files.get(item.id)}
           />
         </button>
@@ -214,40 +201,44 @@ export function OverviewArchitecture({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                setFiles(new Map());
-                setActive("system");
-                setProblem("");
-                base.current = JSON.stringify(model.architecture);
-                setEdit({ ...model.architecture });
-              }}
+              onClick={() => void openImages()}
+              disabled={busy || (shared.server && shared.query.isLoading)}
             >
               <Pencil />
               编辑架构图片
             </Button>
           </div>
         )}
+        {problem && !edit && <p className="fo-error" role="alert">{problem}</p>}
+        {shared.server && shared.query.isError && <p className="fo-error" role="alert">{shared.query.error.message} <button type="button" onClick={() => void shared.query.refetch()}>重试</button></p>}
+        {shared.server && shared.pending && !edit && <p className="text-sm text-slate-500">有未完成的图片编辑，请点击“编辑架构图片”核对或恢复。</p>}
         <div className="fo-diagram-sections">
           {diagramSections.map(([key, title]) => (
             <section key={key} aria-label={title}>
               <h3>{title}</h3>
-              {model.architecture[key].length ? (
+              {architecture[key].length ? (
                 <div className="fo-gallery">
-                  {model.architecture[key].map(item => galleryItem(item))}
+                  {architecture[key].map(item => galleryItem(item))}
                 </div>
               ) : (
-                <p className="fo-arch-empty">暂未添加图片</p>
+                <p className="fo-arch-empty">{shared.server && shared.query.isLoading ? "正在读取图片…" : shared.server && shared.query.isError ? "图片暂时无法读取" : "暂未添加图片"}</p>
               )}
             </section>
           ))}
         </div>
+        {shared.server && (model.architecture.system.length > 0 || model.architecture.business.length > 0) && (
+          <details className="fo-legacy"><summary>本机旧架构图片（未同步）</summary>
+            <p>仅供人工核对，需要时请重新选择原图上传。</p>
+            {diagramSections.map(([key, title]) => <section key={key}><h3>{title}</h3><div className="fo-gallery">{model.architecture[key].map(item => galleryItem(item, undefined, false))}</div></section>)}
+          </details>
+        )}
         <OverviewTechStack key={userId + ':' + projectId} {...{ projectId, canEdit, model, save }}>
           <details className="fo-legacy">
             <summary>既有技术栈资料</summary>
             {legacyText && <p>{legacyText}</p>}
             {legacyImages.length > 0 && (
               <div className="fo-gallery">
-                {legacyImages.map(item => galleryItem(item))}
+                {legacyImages.map(item => galleryItem(item, undefined, false))}
               </div>
             )}
             {!legacyText && !legacyImages.length && <p>暂无既有技术栈资料</p>}
@@ -257,7 +248,7 @@ export function OverviewArchitecture({
       <Dialog
         open={!!edit}
         onOpenChange={open => {
-          if (!open) closeImages();
+          if (!open) void closeImages();
         }}
       >
         <DialogContent
@@ -291,7 +282,7 @@ export function OverviewArchitecture({
                       <input
                         type="file"
                         multiple
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                         disabled={busy}
                         aria-label={"选择" + title + "图片"}
                         onChange={e => {
@@ -299,9 +290,12 @@ export function OverviewArchitecture({
                             e.currentTarget.files ?? []
                           );
                           e.target.value = "";
-                          if (chosen.some(f => !f.type.startsWith("image/"))) {
-                            setProblem("请选择图片文件。");
+                          if (chosen.some(f => !["image/png", "image/jpeg", "image/webp"].includes(f.type) || !f.size || f.size > architectureLimits.fileBytes)) {
+                            setProblem("请选择 PNG、JPEG 或 WebP 图片，单张不超过10MB。");
                             return;
+                          }
+                          if ((edit?.[key].length ?? 0) + chosen.length > architectureLimits.perSection) {
+                            setProblem("每类最多保存10张图片。"); return;
                           }
                           const staged = new Map<string, File>();
                           const added = chosen.map(file => {
@@ -332,7 +326,7 @@ export function OverviewArchitecture({
             </p>
           )}
           <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={closeImages}>
+            <Button variant="outline" disabled={busy} onClick={() => void closeImages()}>
               取消
             </Button>
             <Button disabled={busy} onClick={() => void saveImages()}>
@@ -356,6 +350,7 @@ export function OverviewArchitecture({
           </DialogHeader>
           {preview && (
             <DiagramImage
+              remote={previewRemote}
               item={preview}
               userId={userId}
               projectId={projectId}

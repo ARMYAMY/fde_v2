@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-tech-stack"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture", "migrate-project-tech-stack"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -233,4 +233,34 @@ it("preserves a fresh Drizzle schema when the tech stack expansion is reapplied"
     expect(tables()).toEqual(before);
     expect(db.prepare("SELECT * FROM project_tech_stack_operations").all()).toEqual([]);
   } finally { db.close(); }
+});
+
+it("adds architecture metadata idempotently and retains history across database reopen", async () => {
+  const filename = path.join(root, "architecture-legacy.sqlite");
+  await legacyFixture(filename); command(scripts[0], filename);
+  const db = new Database(filename);
+  try {
+    db.exec("INSERT INTO projects(id,code,customer_group_id,name,owner_user_id) VALUES(1,'ARCH-MIG',1,'Preserve project',1)");
+    const before = db.prepare("SELECT * FROM projects").all();
+    command("migrate-project-architecture", filename);
+    db.exec(`INSERT INTO project_architecture_files(project_id,key,draft_id,name,mime_type,size,sha256,storage_key,state,uploaded_by,created_at,expires_at) VALUES(1,'image','draft','system.png','image/png',8,'hash','architecture/1/example.png','published',1,1,2);
+      INSERT INTO project_architecture_collections VALUES(1,1);
+      INSERT INTO project_architecture_revisions(project_id,version,operation_id,request_hash,snapshot,created_by,created_at) VALUES(1,1,'operation','request','{"system":["image"],"business":[]}',1,1);`);
+    const files = db.prepare("SELECT * FROM project_architecture_files").all();
+    const history = db.prepare("SELECT * FROM project_architecture_revisions").all();
+    command("migrate-project-architecture", filename);
+    expect(db.prepare("SELECT * FROM projects").all()).toEqual(before);
+    expect(db.prepare("SELECT * FROM project_architecture_files").all()).toEqual(files);
+    expect(db.prepare("SELECT * FROM project_architecture_revisions").all()).toEqual(history);
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally { db.close(); }
+  const reopened = new Database(filename, { readonly: true });
+  try { expect(reopened.prepare("SELECT version FROM project_architecture_collections").pluck().get()).toBe(1); }
+  finally { reopened.close(); }
+  const fresh = new Database(path.join(root, "architecture-fresh.sqlite"));
+  try {
+    for (const statement of await generateSQLiteMigration(await generateSQLiteDrizzleJson({}), await generateSQLiteDrizzleJson(schema))) fresh.exec(statement);
+    command("migrate-project-architecture", fresh.name); command("migrate-project-architecture", fresh.name);
+    expect(fresh.prepare("SELECT * FROM project_architecture_files").all()).toEqual([]);
+  } finally { fresh.close(); }
 });

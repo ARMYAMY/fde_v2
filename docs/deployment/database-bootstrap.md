@@ -1,19 +1,21 @@
 # SQLite 新库初始化（Issue #142）
 
-首版初始化工具由 PR #143 交付。Issue #192 为新库追加报价任务结构；隔离恢复演练见 PR #189。
+首版初始化工具由 PR #143 交付。Issue #192 为新库追加报价任务结构，Issue #183 追加项目架构图片结构。隔离恢复演练见 PR #189。
 
 ## 生成与审查
 
-当前结构基线为 dev-architecture@4186721f27fd0f02387857dc857c9f34f61df9ec，包含已合入的 #130 / #140。
+冻结的首版 `baseline.sql` 来源为 `dev-architecture@4186721f27fd0f02387857dc857c9f34f61df9ec`，含 #130 与 #140。v3 清单对应的 `db/schema.ts` 来源为 #183 的提交 `83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b`。
 `db/bootstrap/generate.ts` 只在隔离 CI 中调用已锁定的 Drizzle 生成 API，从当前 `db/schema.ts` 生成 SQL，不运行 push，不打开已有业务库。
 
-专用测试将生成结果与受版本控制的 `baseline.sql` 对照。首次基线尚未提交或发生漂移时，测试输出有大小限制的 `FDE_BOOTSTRAP_SQL` 候选及输入摘要，并失败；维护者回读、审查后提交真实 SQL，不通过跳过断言放行。
-
-PR #140 已合入并新增关键事项结构。本轮按评审 R1 同步它的 schema，在隔离 CI 重新生成并审查本任务的初始化 SQL、来源摘要和清单；共享 schema、旧迁移和 package.json 只读，不覆盖成员实现。保留完整 SQL、摘要和表清单漂移断言。
+专用测试核对当前 Drizzle 声明的结构、清单登记的 SQL 和摘要。由报价模块单独维护的结构，另与真实报价查询使用的表和索引对照。
 
 首版清单为 `fde-core-20261201-v1`。其两份 SQL、步骤编号和摘要保持原样。新库清单 `fde-core-20261202-v2` 追加 `quote-estimate-jobs.sql`，先建好报价任务表和四个索引，再记录结构指纹。此前普通业务操作触发报价模块建表，导致恢复后 `verify` 发现结构多于初次登记值，拒绝启动。
 
-保留 v1 数据库及其标识时，使用匹配的 v1 包核查。已经出现上述漂移的 v1 库仍会被严格拒绝；v2 只修复此后创建的新库。需要继续使用历史数据时保全副本，另行演练有版本记录的升级及回退，勿用 v2 重跑初始化、替换标识或手工重写指纹。
+新库清单 `fde-core-20261202-v3` 保留 v2 的全部三个步骤、文件内容及 SHA-256。第四步执行 `project-architecture-images.sql`，创建图片文件、集合、草稿及修订四张表和四个唯一索引。报价任务和图片结构均在首次登记结构指纹前就绪。
+
+当前 v4 清单 `fde-core-20261203-v4` 依次执行 v3 的四个步骤和 `project-tech-stack.sql`。第五步创建项目技术栈表及提交回执表。已有业务库使用增量迁移 `db/migrate-project-tech-stack.ts`，先在备份副本上演练。
+
+核查或恢复 v1、v2、v3 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。初始化入口仅接受空库或由同一清单创建的库。
 
 ## 新库创建与版本登记
 
@@ -35,7 +37,9 @@ tools/bootstrap/
 ├── manifest.json
 ├── baseline.sql
 ├── foundation.sql
-└── quote-estimate-jobs.sql
+├── quote-estimate-jobs.sql
+├── project-architecture-images.sql
+└── project-tech-stack.sql
 ```
 
 A 在与目标一致的 Node 环境打包 `db/bootstrap/cli.ts` 为 ESM，运行依赖中提供匹配的 `better-sqlite3`；运行工具不包含 Drizzle 生成器、dotenv、应用入口或后台 Worker。不能只复制 TypeScript 源码就称为可执行运行包。发布清单还要记录本初始化清单的摘要。

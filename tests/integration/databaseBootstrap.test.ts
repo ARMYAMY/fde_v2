@@ -51,29 +51,28 @@ beforeAll(async () => {
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
-  const reviewed = bundle();
-  // Only these steps are generated from db/schema.ts. The quote worker owns its separate SQL.
-  const generatedSteps = ["baseline.sql", "project-tech-stack.sql"].map(file => {
-    const step = reviewed.steps.find(entry => entry.file === file);
-    if (!step || step.kind !== "schema") throw Error("Missing Drizzle schema step: " + file);
-    return step.sql.trimEnd();
-  });
-  const committed = generatedSteps.join("\n\n\n") + "\n";
-  if (committed !== generated.sql) {
-    // Synthetic DDL only. Bounded transport makes the CI-generated candidate reviewable.
-    const bytes = Buffer.from(generated.sql);
-    if (bytes.length > 256_000) throw Error("Baseline generation output exceeds review bound");
-    console.log("FDE_BOOTSTRAP_SQL " + bytes.toString("base64"));
-    console.log("FDE_BOOTSTRAP_INPUT " + JSON.stringify({
-      source: generated.source, schemaSha256: generated.schemaSha256,
-      sqlSha256: generated.sqlSha256, tables: generated.tables,
-    }));
+  expect(generated.steps.map(step => step.file)).toEqual([
+    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql",
+  ]);
+  for (const { file, sql } of generated.steps) {
+    const filename = path.join(source, file);
+    const committed = fs.existsSync(filename) ? fs.readFileSync(filename, "utf8") : "";
+    if (committed !== sql) {
+      // Synthetic DDL only. Identify the exact step to review when schemas change.
+      const bytes = Buffer.from(sql);
+      if (bytes.length > 256_000) throw Error("Baseline generation output exceeds review bound");
+      console.log("FDE_BOOTSTRAP_INPUT " + JSON.stringify({ file, source: generated.source,
+        schemaSha256: generated.schemaSha256, sqlSha256: hash(bytes), tables: generated.tables }));
+      console.log("FDE_BOOTSTRAP_SQL " + bytes.toString("base64"));
+    }
+    expect(committed, `Review the CI-generated SQL for ${file}`).toBe(sql);
   }
-  expect(committed, "Generate the SQL in isolated CI, review it, then commit the baseline").toBe(generated.sql);
-  const manifest = reviewed.manifest;
+  const manifest = bundle().manifest;
   expect(manifest.initialSource).toBe(generated.source);
   expect(manifest.schemaSha256).toBe(generated.schemaSha256);
-  expect(hash(committed)).toBe(generated.sqlSha256);
+  for (const { file, sql } of generated.steps) {
+    expect(manifest.steps).toContainEqual(expect.objectContaining({ kind: "schema", file, sha256: hash(sql) }));
+  }
 }, 30_000);
 
 it("creates a real empty database, all reviewed schema objects, controlled admin and no sample business data", async () => {
@@ -245,30 +244,56 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-tech-stack.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
 
-it("refuses to verify or reinitialize a v1 database with the current bundle and preserves its files", () => {
+const originalSchema = {
+  initialSource: "4186721f27fd0f02387857dc857c9f34f61df9ec",
+  schemaSha256: "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855",
+};
+it.each([
+  { ...originalSchema, baselineId: "fde-core-20261201-v1", steps: 2, sha256: "5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7" },
+  { ...originalSchema, baselineId: "fde-core-20261202-v2", steps: 3, sha256: "7ceec426c3ea7e086ee5a5ae84a8d640cfb45c2802616caaf4d0095cb331a7b2" },
+  { baselineId: "fde-core-20261202-v3", steps: 4, sha256: "46b59db5443b8c4f8bc25d55aec39c9b3c3cc51e48fcfdf229f437ff918bbe87",
+    initialSource: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b", schemaSha256: "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c" },
+])("refuses to verify or reinitialize a $baselineId database with the current bundle and preserves its files", historical => {
   const directory = copiedBundle();
   const manifest = bundle().manifest;
-  manifest.baselineId = "fde-core-20261201-v1";
-  manifest.schemaSha256 = "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855";
-  manifest.steps = manifest.steps.slice(0, 2);
+  manifest.baselineId = historical.baselineId;
+  manifest.initialSource = historical.initialSource;
+  manifest.schemaSha256 = historical.schemaSha256;
+  manifest.steps = manifest.steps.slice(0, historical.steps);
   fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   const original = readBootstrapBundle(directory);
-  // Hash of the historical v1 manifest, including its two original SQL checksums.
-  expect(original.manifestSha256).toBe("5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7");
+  expect(original.manifestSha256).toBe(historical.sha256);
   const filename = fixture();
   initializeDatabase({ databasePath: filename, bundle: original, adminUsername, adminPassword: password });
   const fixtureDir = path.dirname(filename);
   const files = () => fs.readdirSync(fixtureDir).sort().map(name => [name, hash(fs.readFileSync(path.join(fixtureDir, name)))]);
   const before = files();
   expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_MARKER_MISMATCH");
+  expect(files()).toEqual(before);
   expect(() => initialize(filename)).toThrow("BOOTSTRAP_MARKER_MISMATCH");
   expect(files()).toEqual(before);
   expect(verifyDatabase(filename, original).status).toBe("verified");
+});
+it("initializes quote jobs, architecture images and tech stacks together in a fresh v4 database", () => {
+  const filename = fixture();
+  expect(initialize(filename).baselineId).toBe("fde-core-20261203-v4");
+  read(filename, db => {
+    const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
+      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name='quote_estimate_jobs') ORDER BY name`).pluck().all();
+    expect(tables).toEqual(["project_architecture_collections", "project_architecture_drafts",
+      "project_architecture_files", "project_architecture_revisions",
+      "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);
+    const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
+      WHERE tbl.type='table' AND tbl.name GLOB 'project_architecture_*' AND idx."unique"=1 AND idx.origin='c'
+      ORDER BY idx.name`).pluck().all();
+    expect(uniqueIndexes).toEqual(["idx_project_architecture_draft", "idx_project_architecture_file_key",
+      "idx_project_architecture_operation", "idx_project_architecture_revision"]);
+  });
 });
 it.each([null, {}, { formatVersion: 1, baselineId: "good-id" }])("refuses malformed manifests: %j", value => {
   const directory = copiedBundle(); fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(value));
