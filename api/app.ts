@@ -5,6 +5,7 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
 import { projectFiles } from "./routes/projectFiles";
+import { projectArchitecture } from "./routes/projectArchitecture";
 import { openjiuwenDataRoutes } from "./routes/openjiuwenData";
 import { aiRoutes } from "./routes/ai";
 import { mcpRoutes } from "./routes/mcp";
@@ -39,6 +40,7 @@ export function createApp() {
   app.all("/api/trpc/*", trpcHandler);
   app.route("/api/auth", authRoutes);
   app.route("/api/project-files", projectFiles);
+  app.route("/api/project-architecture", projectArchitecture);
   app.route("/api/openjiuwen-data", openjiuwenDataRoutes);
   app.route("/api/ai", aiRoutes);
   app.route("/api/mcp", mcpRoutes);
