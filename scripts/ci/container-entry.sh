@@ -19,18 +19,17 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin \
   npm_config_nodedir=/usr/local \
   npm rebuild better-sqlite3 --offline
 
-if [ "${FDE_VM_ROLLBACK_ONLY:-0}" != 1 ]; then
+case "${FDE_CI_LANE:-}" in
+backend|quality|browser)
   env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+    FDE_CI_LANE="$FDE_CI_LANE" \
     node scripts/ci/run-foundation.mjs
-  # 前端组件回归此前不在 CI：单独配置运行 tests/**/*.test.tsx。
-  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
-    ./node_modules/.bin/vitest run --config vitest.ui.config.ts
-  # Lint is a hard gate too: previously CI could be green with eslint errors.
-  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
-    ./node_modules/.bin/eslint .
-fi
-
+  ;;
+deployment)
 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
   FDE_RELEASE_COMMIT="$FDE_RELEASE_COMMIT" FDE_SOURCE_TREE="$FDE_SOURCE_TREE" node scripts/ci/build-release.mjs
 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
   python3 tests/https_cutover.py
+  ;;
+*) echo 'Unknown CI lane' >&2; exit 1 ;;
+esac

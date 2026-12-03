@@ -20,41 +20,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  foundation:
-    name: ${{ inputs.rollback_only && 'HTTPS rollback rehearsal' || 'foundation' }}
-    env:
-      FDE_VM_ROLLBACK_ONLY: ${{ inputs.rollback_only && '1' || '0' }}
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+    with:
+      rollback_only: ${{ inputs.rollback_only || false }}
+
+  business:
+    name: business-${{ matrix.lane }}
+    needs: scope
+    if: needs.scope.outputs.business == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [backend, quality, browser]
+    env:
+      FDE_CI_LANE: ${{ matrix.lane }}
     steps:
-      - name: Checkout without persisted credentials
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           clean: false
-      - name: Record exact check context
-        env:
-          FDE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          FDE_PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          python3 - <<'PY'
-          import json, os, subprocess
-          context = {name: os.environ.get(name, "") for name in (
-              "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA", "GITHUB_RUN_ID",
-              "GITHUB_RUN_ATTEMPT", "FDE_PR_HEAD", "FDE_PR_BASE")}
-          context["sourceTree"] = subprocess.check_output(
-              ["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
-          print("FDE_CHECK_CONTEXT " + json.dumps(context, sort_keys=True))
-          PY
-      - name: Prepare dependencies without project lifecycle scripts
-        run: docker build --file scripts/ci/Dockerfile --tag fde-test-tools .
+      - name: Prepare cached dependency-only tools
+        uses: ./scripts/ci
       - name: Checkout approved frontend type baseline
+        if: matrix.lane == 'quality'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653
           path: .ci-type-baseline
           persist-credentials: false
           clean: false
+      - name: Execute complete selected lane offline
+        run: bash scripts/ci/run-isolated.sh
+      - name: Require lane completion and reports
+        if: always()
+        run: python3 scripts/ci/collect-reports.py
+      - name: Retain synthetic test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-test-reports-${{ matrix.lane }}
+          path: ${{ runner.temp }}/fde-test-reports/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  deployment:
+    name: legacy-https-deployment
+    needs: [scope, business]
+    if: >-
+      always() && needs.scope.outputs.legacy_vm == 'true' &&
+      (needs.business.result == 'success' || needs.scope.outputs.business == 'false')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      FDE_CI_LANE: deployment
+      FDE_VM_ROLLBACK_ONLY: ${{ inputs.rollback_only && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          clean: false
+      - uses: ./scripts/ci
       - name: Checkout first-cut rollback source without credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -62,37 +90,8 @@ jobs:
           path: .ci-https-rollback
           persist-credentials: false
           clean: false
-      - name: Test inside bounded offline container
-        shell: bash
-        run: |
-          set -euo pipefail
-          source_dir="${RUNNER_TEMP}/fde-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          mkdir "$source_dir"
-          git archive HEAD | tar -x -C "$source_dir"
-          baseline_dir="${RUNNER_TEMP}/fde-type-baseline-${GITHUB_RUN_ID}"
-          mkdir "$baseline_dir"
-          test "$(git -C .ci-type-baseline rev-parse HEAD)" = 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653
-          git -C .ci-type-baseline archive HEAD | tar -x -C "$baseline_dir"
-          printf '%s\n' 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653 > "$baseline_dir/approved-commit.txt"
-          rollback_dir="${RUNNER_TEMP}/fde-https-rollback-${GITHUB_RUN_ID}"
-          mkdir "$rollback_dir"
-          test "$(git -C .ci-https-rollback rev-parse HEAD)" = 8621c85919bcb648353be4f448ab0f9b2ccb53fc
-          git -C .ci-https-rollback archive HEAD | tar -x -C "$rollback_dir"
-          docker image inspect fde-test-tools --format '{{.Id}}'
-          docker run --name fde-checks --init --network none --read-only \
-            --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 --shm-size 256m \
-            --cap-drop ALL --security-opt no-new-privileges \
-            --ulimit nofile=2048:2048 --ulimit fsize=134217728:134217728 \
-            --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
-            --mount "type=bind,src=${source_dir},dst=/source,readonly" \
-            --env FDE_VM_ROLLBACK_ONLY --volume /vm-fixture \
-            --mount "type=bind,src=${rollback_dir},dst=/rollback-src,readonly" \
-            --tmpfs /release-output:rw,nosuid,nodev,size=96m,mode=1777 \
-            --env FDE_RELEASE_COMMIT="$GITHUB_SHA" --env FDE_SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')" \
-            --mount "type=bind,src=${baseline_dir},dst=/type-baseline-source,readonly" \
-            --workdir /scratch \
-            fde-test-tools \
-            timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh | tee "${RUNNER_TEMP}/fde-checks.log"
+      - name: Build release and exercise HTTPS cutover offline
+        run: bash scripts/ci/run-isolated.sh
       - name: Rehearse two independent systemd services in an offline disposable VM
         run: bash scripts/ci/https-systemd-vm.sh
       - name: Retain bounded offline VM failure diagnostics
@@ -101,17 +100,6 @@ jobs:
         with:
           name: offline-systemd-failure-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fde-systemd-diagnostics/*.log
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Collect bounded synthetic reports after container exit
-        if: always() && !inputs.rollback_only
-        run: python3 scripts/ci/collect-reports.py
-      - name: Retain test reports
-        if: always() && !inputs.rollback_only
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: isolated-test-reports
-          path: ${{ runner.temp }}/fde-test-reports/*.json
           if-no-files-found: ignore
           retention-days: 7
       - name: Build an exact-commit production release after checks
@@ -149,3 +137,20 @@ jobs:
           path: ${{ runner.temp }}/fde-release-${{ github.run_id }}/*
           if-no-files-found: error
           retention-days: 7
+
+  foundation:
+    name: foundation
+    needs: [scope, business, deployment]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Require every selected check to succeed
+        env:
+          FDE_NEEDS: ${{ toJSON(needs) }}
+          FDE_LANES: '{"business":"business","deployment":"legacy_vm"}'
+        run: python3 scripts/ci/check-results.py

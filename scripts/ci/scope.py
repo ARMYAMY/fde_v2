@@ -1,0 +1,165 @@
+"""Select conservative CI lanes from the complete Git PR diff, never an API page."""
+import json
+import os
+import posixpath
+import re
+import subprocess
+from pathlib import Path
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], timeout=60)
+
+
+def sha(value):
+    if not re.fullmatch(r"[a-f0-9]{40}", value or ""):
+        raise ValueError("Expected an exact Git SHA")
+    return value
+
+
+def parse_changes(raw):
+    fields = raw.decode("utf-8", errors="strict").split("\0")
+    if fields.pop() != "":
+        raise ValueError("Truncated NUL diff")
+    paths = set()
+    while fields:
+        status = fields.pop(0)
+        if not re.fullmatch(r"[AMDTUXB]|[RC][0-9]{1,3}", status):
+            raise ValueError("Unknown change status")
+        for _ in range(2 if status[0] in "RC" else 1):
+            if not fields:
+                raise ValueError("Truncated rename/copy")
+            name = fields.pop(0)
+            if not name or name.startswith("/") or "\\" in name or any(p in (".", "..", "") for p in name.split("/")) or any(ord(c) < 32 for c in name):
+                raise ValueError("Unsafe Git path")
+            paths.add(name)
+    return sorted(paths)
+
+
+def complete_diff(event, event_name, candidate):
+    sha(candidate)
+    if git("rev-parse", "HEAD").decode().strip() != candidate:
+        raise ValueError("Checkout does not match candidate")
+    if event_name == "pull_request":
+        head = sha(event["pull_request"]["head"]["sha"])
+        recorded_base = sha(event["pull_request"]["base"]["sha"])
+        parents = git("show", "-s", "--format=%P", candidate).decode().split()
+        if len(parents) != 2 or parents[1] != head:
+            raise ValueError("Expected the exact PR merge candidate")
+        base = parents[0]
+        # GitHub's event base may lag the actual refreshed merge candidate.
+        git("merge-base", "--is-ancestor", recorded_base, base)
+        common = git("merge-base", "--all", base, head).decode().split()
+        if len(common) != 1:
+            raise ValueError("Ambiguous PR merge base")
+        raw = git("diff", "--name-status", "-z", "-M", common[0], head, "--")
+        # Include any content introduced while forming the merge candidate too.
+        extra = git("diff", "--name-status", "-z", "-M", base, candidate, "--")
+        return sorted(set(parse_changes(raw) + parse_changes(extra))), common[0], base, head
+    if event_name == "push":
+        base = sha(event.get("before"))
+        if base == "0" * 40:
+            raise ValueError("New branch has no comparison base")
+        git("merge-base", "--is-ancestor", base, candidate)
+        return parse_changes(git("diff", "--name-status", "-z", "-M", base, candidate, "--")), base, base, candidate
+    raise ValueError("Unsupported automatic event")
+
+
+def read_blob(ref, name):
+    mode = git("--literal-pathspecs", "ls-tree", ref, "--", name).decode()
+    if not mode:
+        return None  # deleted or newly added at this side of the diff
+    if not mode.startswith("100644 blob "):
+        raise ValueError("Documentation must be a regular non-executable file")
+    size = int(git("cat-file", "-s", f"{ref}:{name}"))
+    if size > 512 * 1024:
+        raise ValueError("Documentation exceeds inspection limit")
+    return git("show", f"{ref}:{name}").decode("utf-8", errors="strict")
+
+
+SENSITIVE_DOC = re.compile(r"deploy|security|permission|migration|test|ci[_/-]|workflow|架构|权限|部署|测试|运维", re.I)
+COMMAND = re.compile(r"```|~~~|(?:^|\s)(?:sudo|docker|systemctl|npm|pnpm|npx|bash|powershell|curl|kubectl|sqlite3|chmod|chown)\s|<script\b", re.I | re.M)
+
+
+def ordinary_doc(name, contents):
+    return (name.endswith(".md") and (name.startswith("docs/") or name in ("CHANGELOG.md", "README.md"))
+            and not SENSITIVE_DOC.search(name)
+            and bool(contents) and all(not COMMAND.search(text) for text in contents))
+
+
+def classify(paths, reader):
+    if not paths:
+        return {"business": True, "legacy_vm": True, "package": True, "package_vm": True,
+                "reasons": ["Empty change set: conservative full validation"]}
+    flags = dict(business=False, legacy_vm=False, package=False, package_vm=False)
+    reasons = []
+    for name in paths:
+        if ordinary_doc(name, reader(name)):
+            reasons.append(f"Ordinary documentation: {name}")
+            continue
+        flags["business"] = True  # no module selection in the first release
+        if name.startswith(("deploy/https/", "scripts/local-ops/")) or name in ("tests/https_cutover.py", "tests/systemd-guest.py", "scripts/ci/build-release.mjs", "scripts/ci/https-systemd-vm.sh"):
+            flags["legacy_vm"] = True
+        elif name.startswith(("deploy/integration-systemd/", "scripts/ci/integration-release/systemd-vm/")):
+            flags["package"] = flags["package_vm"] = True
+        elif name.startswith(("db/", "scripts/ci/integration-release/")):
+            flags["package"] = True
+        elif name.startswith(("api/", "src/", "domain/", "contracts/", "tests/", "public/")) and not name.endswith(".md"):
+            pass  # all original business checks, including permissions and DB recovery
+        else:
+            # CI/shared config/dependencies/operational docs/new paths are not proven safe.
+            flags = dict.fromkeys(flags, True)
+        reasons.append(f"Full business regression; deployment lanes according to path: {name}")
+    return {**flags, "reasons": reasons}
+
+
+def check_doc_links(paths, ref):
+    for name in paths:
+        if not name.endswith(".md"):
+            continue
+        text = read_blob(ref, name)
+        if text is None:
+            continue
+        # Validate changed documents' relative file targets without outbound requests.
+        for target in re.findall(r"\]\(([^\s)]+)(?:\s+\"[^\"]*\")?\)", text):
+            target = target.strip("<>").split("#", 1)[0]
+            if not target or re.match(r"[a-z][a-z0-9+.-]*:", target, re.I) or target.startswith("/"):
+                continue
+            from urllib.parse import unquote
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), unquote(target)))
+            if resolved.startswith("../"):
+                raise ValueError(f"Documentation link escapes repository: {name}")
+            git("cat-file", "-e", f"{ref}:{resolved}")
+
+
+def plan(event, event_name, candidate, rollback_only=False):
+    if event_name == "workflow_dispatch":
+        return dict(valid=True, business=not rollback_only, legacy_vm=True, package=True, package_vm=True,
+                    candidate=candidate, reasons=["Manual dispatch: full applicable validation"], paths=[])
+    try:
+        paths, common, base, head = complete_diff(event, event_name, candidate)
+        def reader(name):
+            if not name.endswith(".md"):
+                return []
+            return [text for ref in (common, candidate) if (text := read_blob(ref, name)) is not None]
+        result = classify(paths, reader)
+        git("diff", "--check", common, head, "--")
+        git("diff", "--check", base, candidate, "--")
+        check_doc_links(paths, candidate)
+        return dict(result, valid=True, candidate=candidate, base=base, head=head, merge_base=common, paths=paths)
+    except (ValueError, KeyError, UnicodeError, subprocess.SubprocessError) as error:
+        # Select all expensive lanes AND keep the final gate red. No silent green fallback.
+        return dict(valid=False, business=True, legacy_vm=True, package=True, package_vm=True,
+                    candidate=candidate, paths=[], reasons=[f"Scope failed: {type(error).__name__}; full fallback; final gate must fail"])
+
+
+if __name__ == "__main__":
+    result = plan(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")),
+                  os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_SHA"], os.environ.get("FDE_ROLLBACK_ONLY") == "true")
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    Path("ci-scope.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        for name in ("valid", "business", "legacy_vm", "package", "package_vm"):
+            output.write(f"{name}={str(result[name]).lower()}\n")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        summary.write("## CI 范围判断\n\n```json\n" + json.dumps(result, ensure_ascii=False, indent=2) + "\n```\n")

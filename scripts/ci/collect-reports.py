@@ -4,6 +4,9 @@ import json
 import os
 import pathlib
 
+lane = os.environ["FDE_CI_LANE"]
+required = {"backend": {b"coverage-summary.json"}, "browser": {b"browser-results.json"},
+            "quality": {b"frontend-type-report.json"}}[lane]
 output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "fde-test-reports"
 output.mkdir(exist_ok=False)
 log = pathlib.Path(os.environ["RUNNER_TEMP"]) / "fde-checks.log"
@@ -18,7 +21,7 @@ if log.exists():
             if len(line) >= 3 * 1024 * 1024:
                 raise ValueError("Oversized report/log line")
             if not line.startswith(b"FDE_REPORT "):
-                if line.startswith(b"All configured checks passed;"):
+                if line.strip() == f"FDE_LANE_PASSED {lane}".encode():
                     all_passed = True
                 continue
             prefix, name, encoded = line.strip().split(b" ", 2)
@@ -31,8 +34,8 @@ if log.exists():
                 target.write(data)
             retained.add(name)
             print(f"Retained synthetic test report: {name.decode('ascii')}")
-    if all_passed and retained != {b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"}:
-        raise ValueError("Passing run is missing required reports")
+    if not all_passed or retained != required:
+        raise ValueError("Missing lane completion marker or required reports")
     summary = ["## 远程质量检查", "", "测试、编译和浏览器均在GitHub临时环境执行。", ""]
     coverage_file = output / "coverage-summary.json"
     if coverage_file.exists():
@@ -47,6 +50,8 @@ if log.exists():
     browser_file = output / "browser-results.json"
     if browser_file.exists():
         stats = json.loads(browser_file.read_text())["stats"]
+        if stats["expected"] <= 0 or any(stats[key] != 0 for key in ("unexpected", "skipped", "flaky")):
+            raise ValueError("Browser run has zero tests, failures, skips or flaky results")
         summary += ["", f"浏览器：通过 **{stats['expected']}**，失败 **{stats['unexpected']}**，跳过 **{stats['skipped']}**，重试后通过 **{stats['flaky']}**。"]
     type_file = output / "frontend-type-report.json"
     if type_file.exists():
@@ -55,3 +60,5 @@ if log.exists():
     summary += ["", "附件为覆盖率、浏览器及前端类型JSON报告，保留7天。生产服务未访问或改动。"]
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
         target.write("\n".join(summary) + "\n")
+else:
+    raise ValueError("Required container log is missing")
