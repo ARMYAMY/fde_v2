@@ -148,6 +148,13 @@ export const customerGroups = sqliteTable("customer_groups", {
   ),
 });
 
+export const customerMasterProfiles = sqliteTable("customer_master_profiles", {
+  customerGroupId: integer("customer_group_id").primaryKey().references(() => customerGroups.id),
+  industry: text("industry"),
+  focusStageId: integer("focus_stage_id").references(() => stages.id),
+  initialFollowerUserId: integer("initial_follower_user_id").references(() => users.id, { onDelete: "set null" }),
+});
+
 // ── Workspace Projects（客户与项目分离的项目空间）───────
 
 export const projects = sqliteTable(

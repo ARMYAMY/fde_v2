@@ -115,6 +115,86 @@ function createVisit(opts: {
     .get();
 }
 
+describe("customer master directory", () => {
+  it("creates a standalone master once and keeps it visible to a different session", async () => {
+    const owner = createUser("user", "master-creator");
+    const viewer = createUser("user", "master-viewer");
+    const caller = callerFor(owner);
+    await expect(caller.customerGroup.createMaster({ name: "   " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    const results = await Promise.all([
+      caller.customerGroup.createMaster({ name: "  客户甲  " }),
+      callerFor(viewer).customerGroup.createMaster({ name: "客户甲" }),
+    ]);
+    expect(results.filter(result => !result.existed)).toHaveLength(1);
+    expect(results[0].id).toBe(results[1].id);
+    const groupId = results[0].id;
+    expect(await callerFor(viewer).customerGroup.directory()).toEqual([
+      expect.objectContaining({ id: groupId, name: "客户甲", industry: null, visits: [], lastVisitAt: null }),
+    ]);
+    expect(await callerFor(viewer).customerGroup.getMaster({ groupId })).toMatchObject({
+      id: groupId, initialFollowerName: results[0].existed ? viewer.username : owner.username, visits: [],
+    });
+    expect(db.select().from(schema.customers).all()).toEqual([]);
+  });
+
+  it("reuses a same-name legacy group even when the directory has not been opened", async () => {
+    const caller = callerFor(createUser("user", "legacy-master-creator"));
+    const visit = createVisit({ name: "  历史客户  " });
+    const result = await caller.customerGroup.createMaster({ name: "历史客户" });
+    expect(result).toMatchObject({ existed: true, name: "历史客户" });
+    expect(await caller.customerGroup.getMaster({ groupId: result.id })).toMatchObject({
+      industry: "测试行业", initialFollowerName: null, visits: [expect.objectContaining({ id: visit.id })],
+    });
+    expect(db.select().from(schema.customerMasterProfiles).all()).toEqual([]);
+  });
+
+  it("resolves the first direct link to a group with an unlinked normalized-name visit", async () => {
+    const caller = callerFor(createUser("user", "legacy-master-reader"));
+    const group = createGroup("直接访问");
+    const visit = createVisit({ name: "  直接访问  " });
+    expect(await caller.customerGroup.getMaster({ name: group.name })).toMatchObject({
+      id: group.id, visits: [expect.objectContaining({ id: visit.id })],
+    });
+  });
+
+  it("keeps the original visit, project stage and read-only scope when profiles change", async () => {
+    const owner = createUser("user", "profile-owner");
+    const uploader = createUser("user", "visit-uploader");
+    const caller = callerFor(owner);
+    const readonly = callerFor(uploader);
+    const group = await caller.customerGroup.createMaster({ name: "原客户名" });
+    const visit = createVisit({ name: group.name, groupId: group.id });
+    db.update(schema.customers).set({ userId: uploader.id }).where(eq(schema.customers.id, visit.id)).run();
+    const projectStage = db.insert(schema.stages).values({ name: "原项目阶段", stageType: "project", order: 1 }).returning().get();
+    const focusStage = db.insert(schema.stages).values({ name: "新重点方向", stageType: "opportunity", order: 2 }).returning().get();
+    const project = db.insert(schema.projects).values({
+      code: "MASTER-PROFILE", name: "关联项目", customerGroupId: group.id, ownerUserId: owner.id, stageId: projectStage.id,
+    }).returning().get();
+    expect(await readonly.customerGroup.getMaster({ groupId: group.id })).toMatchObject({ canWrite: false });
+    await expect(readonly.customerGroup.updateMaster({ groupId: group.id, name: "越权改名" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(readonly.customerGroup.rename({ id: group.id, name: "旧接口越权改名" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await caller.customerGroup.getMaster({ groupId: group.id })).toMatchObject({ canWrite: true });
+    expect(await caller.customerGroup.getBusinessState({ groupId: group.id })).toMatchObject({ canWrite: false });
+
+    await expect(caller.customerGroup.updateMaster({ groupId: group.id, name: "误改名", industry: "  " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.customerGroup.updateMaster({ groupId: group.id, name: "误改名", focusStageId: 999999 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await caller.customerGroup.getMaster({ groupId: group.id })).toMatchObject({ name: group.name });
+    await caller.customerGroup.updateMaster({ groupId: group.id, name: " 修改后 ", industry: " 新行业 ", focusStageId: focusStage.id });
+
+    expect(await caller.customerGroup.getMaster({ groupId: group.id })).toMatchObject({
+      name: "修改后", industry: "新行业", focusStageId: focusStage.id, focusStageName: focusStage.name,
+      visits: [expect.objectContaining({ id: visit.id, name: "原客户名", customerGroupId: group.id })],
+    });
+    expect(db.select().from(schema.projects).where(eq(schema.projects.id, project.id)).get()).toEqual(project);
+    await expect(caller.stage.delete({ id: focusStage.id })).rejects.toThrow("有关联客户");
+    await caller.customerGroup.createMaster({ name: "原客户名" });
+    expect(await caller.customerGroup.getMaster({ name: "原客户名" })).toMatchObject({ id: group.id });
+    const other = await caller.customerGroup.createMaster({ name: "另一个客户" });
+    await expect(caller.customerGroup.updateMaster({ groupId: other.id, name: " 修改后 " })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+});
+
 describe("customerGroup.list visitCount", () => {
   it("counts real visit rows per group, including 0/1/multiple visits and no cross-group leakage", async () => {
     const user = createUser("admin", "visit-count-admin");

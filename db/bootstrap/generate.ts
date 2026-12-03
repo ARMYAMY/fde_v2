@@ -14,13 +14,18 @@ const architectureTables = new Set<unknown>([
 
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
-  // v1 and v2 share a frozen core step. Generate the v3 delta against that schema.
+  // Preserve the frozen core and architecture steps when adding the customer profile delta.
+  const beforeCustomerMaster = Object.fromEntries(
+    Object.entries(schema).filter(([, value]) => value !== schema.customerMasterProfiles),
+  );
   const core = await generateSQLiteDrizzleJson(Object.fromEntries(
-    Object.entries(schema).filter(([, value]) => !architectureTables.has(value)),
+    Object.entries(beforeCustomerMaster).filter(([, value]) => !architectureTables.has(value)),
   ));
+  const architecture = await generateSQLiteDrizzleJson(beforeCustomerMaster);
   const snapshot = await generateSQLiteDrizzleJson(schema);
   const coreStatements = await generateSQLiteMigration(empty, core);
-  const architectureStatements = await generateSQLiteMigration(core, snapshot);
+  const architectureStatements = await generateSQLiteMigration(core, architecture);
+  const customerMasterStatements = await generateSQLiteMigration(architecture, snapshot);
   const coreSql = [
     "-- FDE SQLite new-database baseline. Generated in isolated CI; review before committing.",
     `-- Initial source: ${originalSource}`,
@@ -32,6 +37,7 @@ export async function generateBootstrapBaseline(workspace: string) {
     steps: [
       { file: "baseline.sql", sql: coreSql },
       { file: "project-architecture-images.sql", sql: architectureSql },
+      { file: "customer-master-profiles.sql", sql: customerMasterStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,
     schemaSha256: createHash("sha256").update(schemaBytes).digest("hex"),

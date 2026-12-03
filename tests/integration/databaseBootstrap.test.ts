@@ -241,7 +241,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "customer-master-profiles.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
@@ -249,12 +249,14 @@ it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-imag
 it.each([
   { baselineId: "fde-core-20261201-v1", steps: 2, sha256: "5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7" },
   { baselineId: "fde-core-20261202-v2", steps: 3, sha256: "7ceec426c3ea7e086ee5a5ae84a8d640cfb45c2802616caaf4d0095cb331a7b2" },
+  { baselineId: "fde-core-20261202-v3", steps: 4, sha256: "46b59db5443b8c4f8bc25d55aec39c9b3c3cc51e48fcfdf229f437ff918bbe87", source: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
+    schemaSha256: "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c" },
 ])("refuses to verify or reinitialize a $baselineId database with the current bundle and preserves its files", historical => {
   const directory = copiedBundle();
   const manifest = bundle().manifest;
   manifest.baselineId = historical.baselineId;
-  manifest.initialSource = "4186721f27fd0f02387857dc857c9f34f61df9ec";
-  manifest.schemaSha256 = "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855";
+  manifest.initialSource = historical.source ?? "4186721f27fd0f02387857dc857c9f34f61df9ec";
+  manifest.schemaSha256 = historical.schemaSha256 ?? "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855";
   manifest.steps = manifest.steps.slice(0, historical.steps);
   fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   const original = readBootstrapBundle(directory);
@@ -270,13 +272,13 @@ it.each([
   expect(files()).toEqual(before);
   expect(verifyDatabase(filename, original).status).toBe("verified");
 });
-it("initializes the quote jobs and architecture image tables together in a fresh v3 database", () => {
+it("initializes the quote jobs, architecture images and customer profiles in a fresh v4 database", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261202-v3");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261203-v4");
   read(filename, db => {
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
-      AND (name GLOB 'project_architecture_*' OR name='quote_estimate_jobs') ORDER BY name`).pluck().all();
-    expect(tables).toEqual(["project_architecture_collections", "project_architecture_drafts",
+      AND (name GLOB 'project_architecture_*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles')) ORDER BY name`).pluck().all();
+    expect(tables).toEqual(["customer_master_profiles", "project_architecture_collections", "project_architecture_drafts",
       "project_architecture_files", "project_architecture_revisions", "quote_estimate_jobs"]);
     const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
       WHERE tbl.type='table' AND tbl.name GLOB 'project_architecture_*' AND idx."unique"=1 AND idx.origin='c'
