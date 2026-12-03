@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261202-v3",
+  "baselineId": "fde-core-20261203-v4",
   "initialSource": "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
   "schemaSha256": "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c",
   "steps": [
@@ -27,6 +27,12 @@
       "kind": "schema",
       "file": "project-architecture-images.sql",
       "sha256": "95e23f6b110b3a3e7be5d744566cf1b609a8407d804b09b65fd66ddec13ea1e1"
+    },
+    {
+      "id": "20261203-customer-visit-materials-v1",
+      "kind": "schema",
+      "file": "customer-visit-materials.sql",
+      "sha256": "873a684b1ffb05eece5a56c84e8abf459badfb508f939502159cb0dfaf9c312d"
     }
   ]
 }

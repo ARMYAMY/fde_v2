@@ -1,0 +1,82 @@
+import { expect, test } from "@playwright/test";
+import { loginProjectUser, projectApi } from "../support/projectBrowser";
+
+for (const { width, upload } of [{ width: 1440, upload: false }, { width: 390, upload: true }]) {
+  test(`registers visit materials and reads them in another browser at ${width}px`, async ({ page, browser, baseURL }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await loginProjectUser(page);
+    await page.route(/\/api\/trpc\/[^?]*aiSettings\.status/, async route => {
+      const upstream = await route.fetch();
+      const procedures = new URL(route.request().url()).pathname.split("/").at(-1)!.split(",");
+      const data = await upstream.json();
+      const unavailable = { result: { data: { json: { state: "unconfigured", version: 0 } } } };
+      if (Array.isArray(data)) data[procedures.indexOf("aiSettings.status")] = unavailable;
+      else expect(procedures).toEqual(["aiSettings.status"]);
+      await route.fulfill({ response: upstream, json: Array.isArray(data) ? data : unavailable });
+    });
+    await page.route("**/api/ai/**", route => route.abort());
+    await page.goto("/#/process-recording");
+    await page.getByRole("button", { name: /上传转写文字/ }).click();
+    const name = `虚构拜访 #${width}-${Date.now()}`;
+    const original = "脱敏拜访纪要：客户希望核对资料版本。";
+    await page.getByPlaceholder("输入新客户名称，例如：云汉芯城").fill(name);
+    await page.getByPlaceholder("例如：技术交流、首次破冰、Demo演示...").fill("技术交流");
+    await page.getByPlaceholder("例如：客户CTO、我方FDE").fill("客户甲、FDE 乙");
+    const save = page.getByRole("button", { name: "先保存资料" });
+    const text = page.getByRole("textbox", { name: "拜访原文" });
+    if (upload) {
+      await text.fill("这段旧输入不能在文件读取失败后被登记。");
+      const files = page.locator('input[type="file"]');
+      await files.setInputFiles({ name: "坏文件.docx", mimeType: "application/octet-stream", buffer: Buffer.from("not a docx") });
+      await expect(page.getByRole("alert")).toContainText("文件无法读取");
+      await save.click();
+      await expect(text).toHaveValue("这段旧输入不能在文件读取失败后被登记。");
+      expect(await projectApi(page).customer.listByName.query({ name })).toEqual([]);
+      await files.setInputFiles({ name: "拜访纪要.txt", mimeType: "text/plain", buffer: Buffer.from(original) });
+      await page.locator('input[type="datetime-local"]').fill("2025-04-03T14:00");
+      await expect(text).toHaveValue(original);
+    } else {
+      await text.fill(original);
+    }
+    await expect(page.getByText("AI服务暂不可用，请联系管理员", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "使用 AI 生成客户知识包" })).toBeDisabled();
+    if (!upload) {
+      await page.route("**/api/trpc/customer.saveVisitMaterials*", async route => {
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        await route.abort();
+      }, { times: 1 });
+      await save.click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await page.reload();
+      await expect(text).toHaveValue(original);
+    }
+    await save.click();
+    const record = page.getByRole("link", { name: "查看沟通记录" });
+    await expect(record).toBeVisible();
+    const visits = await projectApi(page).customer.listByName.query({ name });
+    expect(visits).toHaveLength(1);
+    expect(visits[0].visitAt === null).toBe(!upload);
+    await record.click();
+    await expect(page.getByRole("button", { name: /已保存，待整理/, pressed: true })).toBeVisible();
+    await page.close();
+
+    const second = await browser.newContext({ baseURL, viewport: { width, height: 900 } });
+    try {
+      const otherPage = await second.newPage();
+      await loginProjectUser(otherPage);
+      await otherPage.goto("/#/customers");
+      await otherPage.getByRole("link", { name: new RegExp(name) }).click();
+      await expect(otherPage.getByRole("button", { name: /已保存，待整理/ })).toBeVisible();
+      await expect(otherPage.getByText("客户甲、FDE 乙", { exact: true })).toBeVisible();
+      await expect(otherPage.getByText(/第 1 版/)).toHaveText(upload ? "第 1 版 · 拜访纪要.txt" : "第 1 版");
+      await expect(otherPage.locator("dl > div").filter({ hasText: "拜访时间" }).locator("dd"))
+        .toHaveText(upload ? /2025.*4.*3/ : "—");
+      await expect(otherPage.locator("dl > div").filter({ hasText: "拜访目的" }).locator("dd")).toHaveText("技术交流");
+      await otherPage.getByText("查看原文", { exact: true }).click();
+      await expect(otherPage.getByText(original, { exact: true })).toBeVisible();
+    } finally {
+      await second.close();
+    }
+  });
+}

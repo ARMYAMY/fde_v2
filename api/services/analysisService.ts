@@ -27,6 +27,7 @@ import { buildDeltaPrompt, buildSummaryPrompt } from "../prompts/visitAnalysis";
 import { getCompensationAction, handleTaskFailure } from "./analysisTaskLifecycle";
 import { updateAnalysisTask } from "./analysisTaskStore";
 import { makeActionItemFingerprint, makeCandidateDedupeKey } from "./candidateDedupe";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 
 // ── 工具 ──────────────────────────────────────────────────
 
@@ -403,7 +404,7 @@ export async function compensateMissingAnalyses(): Promise<number> {
   const allCustomers = await db
     .select({ id: customers.id })
     .from(customers)
-    .where(ne(customers.source, "deleted"));
+    .where(and(ne(customers.source, "deleted"), ne(customers.source, PENDING_VISIT_MATERIALS)));
 
   let created = 0;
   for (const c of allCustomers) {
