@@ -244,13 +244,13 @@ describe("quote metadata editing", () => {
     const created = await api.quote.create({ title: "旧标题", customerName: "旧客户", config: config() });
     const updated = await api.quote.updateMeta({
       quoteId: created.quote.id,
-      title: "云汉芯城 2026 产品报价",
-      customerName: "云汉芯城",
+      title: "演示制造企业 2026 产品报价",
+      customerName: "演示制造企业",
     });
-    expect(updated.title).toBe("云汉芯城 2026 产品报价");
+    expect(updated.title).toBe("演示制造企业 2026 产品报价");
     const detail = await api.quote.get({ quoteId: created.quote.id });
-    expect(detail.quote.title).toBe("云汉芯城 2026 产品报价");
-    expect(detail.quote.customerName).toBe("云汉芯城");
+    expect(detail.quote.title).toBe("演示制造企业 2026 产品报价");
+    expect(detail.quote.customerName).toBe("演示制造企业");
     expect(detail.currentRevision?.revisionNo).toBe(created.revision.revisionNo);
     expect(detail.currentRevision?.totalCents).toBe(created.quote.totalCents);
     expect(detail.events.map(event => event.eventType)).toContain("meta_updated");
@@ -261,12 +261,12 @@ describe("quote draft memory", () => {
   it("returns the shared team memory filtered by customer", async () => {
     const owner = createUser("user", "memory-owner");
     const other = createUser("user", "memory-other");
-    const ownerQuote = await callerFor(owner).quote.create({ title: "云汉芯城项目报价", customerName: "云汉芯城", config: config() });
+    const ownerQuote = await callerFor(owner).quote.create({ title: "演示制造企业项目报价", customerName: "演示制造企业", config: config() });
     const otherQuote = await callerFor(other).quote.create({ title: "其他客户报价", customerName: "其他客户", config: config() });
     db.insert(schema.quoteMemoryNotes).values({ quoteId: ownerQuote.quote.id, kind: "feedback", content: "客户关注交付周期", createdBy: owner.id }).run();
     db.insert(schema.quoteMemoryNotes).values({ quoteId: otherQuote.quote.id, kind: "feedback", content: "其他客户的私密反馈", createdBy: other.id }).run();
 
-    const memory = await gatherDraftMemory({ customerName: "云汉芯城" });
+    const memory = await gatherDraftMemory({ customerName: "演示制造企业" });
     expect(memory.map(item => item.content)).toEqual(["客户关注交付周期"]);
     const sharedMemory = await gatherDraftMemory({});
     expect(sharedMemory).toHaveLength(2);

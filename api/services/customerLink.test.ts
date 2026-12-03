@@ -68,18 +68,18 @@ function config(overrides: Partial<ProductQuoteConfig> = {}): QuoteConfig {
 
 describe("customer name normalization & fuzzy matching", () => {
   const groups = [
-    { id: 3, name: "云汉芯城", normalizedName: "云汉芯城" },
-    { id: 5, name: "国金证券", normalizedName: "国金证券" },
+    { id: 3, name: "演示制造企业", normalizedName: "演示制造企业" },
+    { id: 5, name: "演示服务企业", normalizedName: "演示服务企业" },
   ];
 
   it("normalizes whitespace, case, full-width characters", () => {
-    expect(normalizeCustomerName("  云汉 芯城　")).toBe("云汉芯城");
-    expect(normalizeCustomerName("ＷＡＧＡＳ wagas")).toBe("wagaswagas");
+    expect(normalizeCustomerName("  云汉 芯城　")).toBe("演示制造企业");
+    expect(normalizeCustomerName("ＤＥＭＯ demo")).toBe("demodemo");
   });
 
   it("matches exact and fuzzy (bidirectional contains)", () => {
-    expect(matchCustomerGroup("云汉芯城", groups)?.id).toBe(3);
-    expect(matchCustomerGroup("云汉芯城电子科技", groups)?.id).toBe(3); // 主档是简称
+    expect(matchCustomerGroup("演示制造企业", groups)?.id).toBe(3);
+    expect(matchCustomerGroup("演示制造企业电子科技", groups)?.id).toBe(3); // 主档是简称
     expect(matchCustomerGroup("国金", groups)?.id).toBe(5); // 输入是简称
     expect(matchCustomerGroup("完全无关客户", groups)).toBeNull();
   });
@@ -103,11 +103,11 @@ describe("createQuote auto-links customer master data", () => {
 
 describe("updateQuoteMeta auto-links on rename", () => {
   it("backfills customerGroupId when the new customer name matches master data", async () => {
-    const group = db.insert(schema.customerGroups).values({ name: "国金证券", normalizedName: "国金证券" }).returning().get();
+    const group = db.insert(schema.customerGroups).values({ name: "演示服务企业", normalizedName: "演示服务企业" }).returning().get();
     const owner = createUser("user", "meta-link-owner");
     const api = callerFor(owner);
     const created = await api.quote.create({ title: "证券项目", customerName: "随便写的客户", config: config() });
-    const updated = await api.quote.updateMeta({ quoteId: created.quote.id, title: "证券项目", customerName: "国金证券" });
+    const updated = await api.quote.updateMeta({ quoteId: created.quote.id, title: "证券项目", customerName: "演示服务企业" });
     expect(updated.customerGroupId).toBe(group.id);
     const detail = await api.quote.get({ quoteId: created.quote.id });
     expect(detail.quote.customerGroupId).toBe(group.id);

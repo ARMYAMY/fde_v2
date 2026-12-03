@@ -1295,12 +1295,13 @@ export function quoteAddonUnitLabel(unit: PriceBookAddonUnit): string {
 // ── 全口径标准价目表种子：四大类默认值（幂等，只补不动） ──────────────
 
 /** 人力与专家组种子：元/人天，默认税目 service_6。 */
+// 以下默认金额全部为合成演示价格。
 export const PRICE_BOOK_LABOR_SEEDS: PriceBookLaborRole[] = [
-  { key: "fde_junior", name: "初级 FDE 工程师", description: "基础交付、文档整理与现场支持", dailyRate: 2_600, costDailyRate: 1_400, unit: "per_person_day", taxCategory: "service_6" },
-  { key: "fde_mid", name: "中级 FDE 工程师", description: "独立负责模块交付与联调", dailyRate: 3_600, costDailyRate: 1_900, unit: "per_person_day", taxCategory: "service_6" },
-  { key: "fde_senior", name: "高级 FDE 工程师", description: "复杂场景交付与客户技术把关", dailyRate: 5_000, costDailyRate: 2_600, unit: "per_person_day", taxCategory: "service_6" },
-  { key: "llm_expert", name: "大模型算法/推理专家", description: "模型选型、微调与推理性能调优", dailyRate: 6_500, costDailyRate: 3_200, unit: "per_person_day", taxCategory: "service_6" },
-  { key: "principal_architect", name: "资深架构师/特邀讲师", description: "总体架构设计与高端培训授课", dailyRate: 7_200, costDailyRate: 3_500, unit: "per_person_day", taxCategory: "service_6" },
+  { key: "fde_junior", name: "初级 FDE 工程师", description: "基础交付、文档整理与现场支持", dailyRate: 1_000, costDailyRate: 500, unit: "per_person_day", taxCategory: "service_6" },
+  { key: "fde_mid", name: "中级 FDE 工程师", description: "独立负责模块交付与联调", dailyRate: 2_000, costDailyRate: 1_000, unit: "per_person_day", taxCategory: "service_6" },
+  { key: "fde_senior", name: "高级 FDE 工程师", description: "复杂场景交付与客户技术把关", dailyRate: 3_000, costDailyRate: 1_500, unit: "per_person_day", taxCategory: "service_6" },
+  { key: "llm_expert", name: "大模型算法/推理专家", description: "模型选型、微调与推理性能调优", dailyRate: 4_000, costDailyRate: 2_000, unit: "per_person_day", taxCategory: "service_6" },
+  { key: "principal_architect", name: "资深架构师/特邀讲师", description: "总体架构设计与高端培训授课", dailyRate: 5_000, costDailyRate: 2_500, unit: "per_person_day", taxCategory: "service_6" },
 ];
 
 /** 硬件一体机 / 云与 Token / 软件 License 与差旅种子（元/台、元/套、元/月、元/年包、元/次）。 */
@@ -1308,47 +1309,47 @@ export const PRICE_BOOK_CATALOG_SEEDS: PriceBookCatalogItem[] = [
   {
     key: "appliance-light-inference", name: "轻量推理一体机节点（单/双卡）",
     description: "单机部署一体交付，含基础环境安装",
-    category: "hardware", unit: "per_unit", listPrice: 68_000, costPrice: 60_000, taxCategory: "hardware_13",
+    category: "hardware", unit: "per_unit", listPrice: 1_000, costPrice: 500, taxCategory: "hardware_13",
   },
   {
     key: "appliance-train-8card", name: "标准大模型训推服务器（8卡昇腾910B/GPU）",
     description: "训推一体主机与随机交付辅材",
-    category: "hardware", unit: "per_unit", listPrice: 205_000, costPrice: 180_000, taxCategory: "hardware_13",
+    category: "hardware", unit: "per_unit", listPrice: 2_000, costPrice: 1_000, taxCategory: "hardware_13",
   },
   {
     key: "network-rack-bundle", name: "高速组网与机柜辅材包（RoCE 交换机+光模块）",
     description: "集群组网交换机、光模块与机柜辅材",
-    category: "hardware", unit: "per_set", listPrice: 30_000, costPrice: 25_000, taxCategory: "hardware_13",
+    category: "hardware", unit: "per_set", listPrice: 3_000, costPrice: 1_500, taxCategory: "hardware_13",
   },
   {
     key: "token-annual-100m", name: "大模型 API Token 预充值年包（1 亿 Token 额度）",
     description: "按年包预充值，额度内不另计调用费",
-    category: "cloud", unit: "per_year", listPrice: 18_000, costPrice: 12_000, taxCategory: "service_6",
+    category: "cloud", unit: "per_year", listPrice: 4_000, costPrice: 2_000, taxCategory: "service_6",
   },
   {
     key: "gpu-cloud-card-month", name: "GPU/NPU 云算力容器租赁包（按卡月）",
     description: "按卡月计费，含镜像与基础运维",
-    category: "cloud", unit: "per_month", listPrice: 20_000, costPrice: 15_000, taxCategory: "service_6",
+    category: "cloud", unit: "per_month", listPrice: 5_000, costPrice: 2_500, taxCategory: "service_6",
   },
   {
     key: "cloud-host-vector-annual", name: "基础云主机与向量数据库年包（CPU+存储）",
     description: "CPU 云主机、对象存储与向量库年包",
-    category: "cloud", unit: "per_year", listPrice: 24_000, costPrice: 18_000, taxCategory: "service_6",
+    category: "cloud", unit: "per_year", listPrice: 6_000, costPrice: 3_000, taxCategory: "service_6",
   },
   {
     key: "license-multi-agent", name: "自研 Multi-Agent 平台/底座软件 License",
     description: "按套授权，享软件增值税即征即退",
-    category: "software_expense", unit: "per_set", listPrice: 60_000, costPrice: 5_000, taxCategory: "software_license_13",
+    category: "software_expense", unit: "per_set", listPrice: 7_000, costPrice: 3_500, taxCategory: "software_license_13",
   },
   {
     key: "travel-onsite-package", name: "异地交付/培训差旅食宿包干",
     description: "按人天包干，含往返交通与食宿",
-    category: "software_expense", unit: "per_person_day", listPrice: 1_000, costPrice: 800, taxCategory: "service_6",
+    category: "software_expense", unit: "per_person_day", listPrice: 8_000, costPrice: 4_000, taxCategory: "service_6",
   },
   {
     key: "security-audit-third-party", name: "第三方等保测评与安全审计服务",
     description: "按次采购第三方测评与整改建议",
-    category: "software_expense", unit: "per_time", listPrice: 22_000, costPrice: 15_000, taxCategory: "service_6",
+    category: "software_expense", unit: "per_time", listPrice: 9_000, costPrice: 4_500, taxCategory: "service_6",
   },
 ];
 
@@ -1427,7 +1428,7 @@ export function priceBookCatalogEntries(rules: PriceBookRules): PriceBookCatalog
   ];
 }
 
-/** 记忆AI 产品默认价目表；真实价格可由管理员在“价目表”中调整并启用新版本。 */
+/** 公开版演示价格，仅用于验证报价计算。实际价格由管理员配置并启用新版本。 */
 export function defaultPriceBookRules(): PriceBookRules {
   return {
     currency: "CNY",
@@ -1436,37 +1437,37 @@ export function defaultPriceBookRules(): PriceBookRules {
         key: "standard",
         name: "标准版",
         description: "适合单个团队的知识沉淀与项目记忆试点",
-        basePrice: 98_000,
+        basePrice: 1_000,
         includedSeats: 20,
         includedStorageGb: 500,
         includedProjects: 5,
-        seatUnitPrice: 1_200,
-        storageUnitPricePerGb: 20,
-        projectUnitPrice: 8_000,
+        seatUnitPrice: 1_000,
+        storageUnitPricePerGb: 1_000,
+        projectUnitPrice: 1_000,
       },
       {
         key: "professional",
         name: "专业版",
         description: "适合多项目并行、需要 AI 复盘与交付追溯的团队",
-        basePrice: 198_000,
+        basePrice: 2_000,
         includedSeats: 50,
         includedStorageGb: 2_000,
         includedProjects: 15,
-        seatUnitPrice: 1_000,
-        storageUnitPricePerGb: 15,
-        projectUnitPrice: 6_000,
+        seatUnitPrice: 2_000,
+        storageUnitPricePerGb: 2_000,
+        projectUnitPrice: 2_000,
       },
       {
         key: "enterprise",
         name: "企业版",
         description: "适合多部门共享记忆、需要私有化与专属支持的组织",
-        basePrice: 398_000,
+        basePrice: 3_000,
         includedSeats: 100,
         includedStorageGb: 5_000,
         includedProjects: 40,
-        seatUnitPrice: 800,
-        storageUnitPricePerGb: 10,
-        projectUnitPrice: 4_000,
+        seatUnitPrice: 3_000,
+        storageUnitPricePerGb: 3_000,
+        projectUnitPrice: 3_000,
       },
     ],
     addons: [
@@ -1475,28 +1476,28 @@ export function defaultPriceBookRules(): PriceBookRules {
         name: "实施与知识迁移服务",
         description: "历史资料导入、字段映射、上线陪跑",
         unit: "one_time",
-        price: 30_000,
+        price: 1_000,
       },
       {
         key: "training",
         name: "团队培训",
         description: "按天计费的现场或远程培训",
         unit: "per_day",
-        price: 6_000,
+        price: 2_000,
       },
       {
         key: "dedicated_support",
         name: "专属客户成功支持",
         description: "专属群 + 每月复盘",
         unit: "per_month",
-        price: 15_000,
+        price: 3_000,
       },
       {
         key: "extra_backup",
         name: "增强备份与归档",
         description: "独立备份空间与审计导出",
         unit: "per_year",
-        price: 12_000,
+        price: 4_000,
       },
     ],
     terms: [
@@ -1510,20 +1511,20 @@ export function defaultPriceBookRules(): PriceBookRules {
       { minSeats: 200, discountPercent: 12 },
     ],
     laborRoles: [
-      { key: "project_manager", name: "项目经理", description: "计划、协调、客户沟通", dailyRate: 4_800, costDailyRate: 2_600 },
-      { key: "solution_architect", name: "解决方案架构师", description: "方案设计与技术把关", dailyRate: 6_500, costDailyRate: 3_800 },
-      { key: "fde_engineer", name: "FDE 工程师", description: "现场交付与客户协作", dailyRate: 5_000, costDailyRate: 2_800 },
-      { key: "developer", name: "开发工程师", description: "功能开发与集成", dailyRate: 4_200, costDailyRate: 2_400 },
-      { key: "qa_engineer", name: "测试工程师", description: "测试与质量保障", dailyRate: 3_800, costDailyRate: 2_000 },
-      { key: "implementation_consultant", name: "实施顾问", description: "上线支持与培训", dailyRate: 4_000, costDailyRate: 2_200 },
+      { key: "project_manager", name: "项目经理", description: "计划、协调、客户沟通", dailyRate: 1_000, costDailyRate: 500 },
+      { key: "solution_architect", name: "解决方案架构师", description: "方案设计与技术把关", dailyRate: 2_000, costDailyRate: 1_000 },
+      { key: "fde_engineer", name: "FDE 工程师", description: "现场交付与客户协作", dailyRate: 3_000, costDailyRate: 1_500 },
+      { key: "developer", name: "开发工程师", description: "功能开发与集成", dailyRate: 4_000, costDailyRate: 2_000 },
+      { key: "qa_engineer", name: "测试工程师", description: "测试与质量保障", dailyRate: 5_000, costDailyRate: 2_500 },
+      { key: "implementation_consultant", name: "实施顾问", description: "上线支持与培训", dailyRate: 6_000, costDailyRate: 3_000 },
       // 四大类全口径价目表种子：人力与专家组（元/人天，默认税目 service_6）
       ...PRICE_BOOK_LABOR_SEEDS,
     ],
     catalogItems: [...PRICE_BOOK_CATALOG_SEEDS],
     expenses: [
-      { key: "travel", name: "差旅与驻场", description: "按人天或按次估算", unit: "per_day", price: 1_200 },
-      { key: "hardware", name: "项目硬件/设备", description: "服务器、终端等", unit: "per_unit", price: 15_000 },
-      { key: "third_party", name: "第三方服务", description: "外部数据、模型或软件许可", unit: "one_time", price: 20_000 },
+      { key: "travel", name: "差旅与驻场", description: "按人天或按次估算", unit: "per_day", price: 5_000 },
+      { key: "hardware", name: "项目硬件/设备", description: "服务器、终端等", unit: "per_unit", price: 6_000 },
+      { key: "third_party", name: "第三方服务", description: "外部数据、模型或软件许可", unit: "one_time", price: 7_000 },
     ],
     projectSettings: {
       managementPercent: 8,
@@ -1546,7 +1547,7 @@ export function defaultPriceBookRules(): PriceBookRules {
 }
 
 export function defaultPriceBookName(): string {
-  return "FDE 标准价目表";
+  return "FDE 演示价目表";
 }
 
 export const QuoteStatusSchema = z.enum([

@@ -9,7 +9,7 @@ const fixtures = vi.hoisted(() => ({
   faqs: [] as Record<string, unknown>[],
   tracks: [] as Record<string, unknown>[],
   scenarios: [] as Record<string, unknown>[],
-  customers: [{ id: 1, name: "云汉芯城", userId: 1 }],
+  customers: [{ id: 1, name: "演示制造企业", userId: 1 }],
 }));
 
 vi.mock("../src/providers/trpc", () => {
@@ -95,28 +95,28 @@ function customerHrefs(): string[] {
 
 describe("客户名称跳转（#67）", () => {
   it("FAQ 中心用 customerName 生成链接，不把 slug 当路由参数", async () => {
-    fixtures.faqs = [{ id: 1, question: "如何报价", answer: "按模板报价", risk: "low", customerSlug: "yunhan-xincheng", customerName: "云汉芯城", needsInternalConfirmation: false }];
+    fixtures.faqs = [{ id: 1, question: "如何报价", answer: "按模板报价", risk: "low", customerSlug: "demo-manufacturing", customerName: "演示制造企业", needsInternalConfirmation: false }];
     await render(<FaqCenter />);
     expect(customerHrefs()).toContain(ENCODED_NAME_PATH);
-    expect(customerHrefs().some(href => href.includes("yunhan-xincheng"))).toBe(false);
-    expect(host.textContent).toContain("云汉芯城");
+    expect(customerHrefs().some(href => href.includes("demo-manufacturing"))).toBe(false);
+    expect(host.textContent).toContain("演示制造企业");
   });
 
   it("话术库用 customerName 生成链接", async () => {
-    fixtures.tracks = [{ id: 1, scene: "首访", script: "先确认目标", type: "value_guidance", intent: "", risk: "", customerSlug: "yunhan-xincheng", customerName: "云汉芯城" }];
+    fixtures.tracks = [{ id: 1, scene: "首访", script: "先确认目标", type: "value_guidance", intent: "", risk: "", customerSlug: "demo-manufacturing", customerName: "演示制造企业" }];
     await render(<TalkTracks />);
     expect(customerHrefs()).toContain(ENCODED_NAME_PATH);
-    expect(customerHrefs().some(href => href.includes("yunhan-xincheng"))).toBe(false);
+    expect(customerHrefs().some(href => href.includes("demo-manufacturing"))).toBe(false);
   });
 
   it("AI 机会页用 customerName 生成链接", async () => {
-    fixtures.scenarios = [{ id: 1, scenario: "质检自动化", type: "explicit", priority: "P0", value: "", difficulty: "", risk: "", industry: "", customerSlug: "yunhan-xincheng", customerName: "云汉芯城" }];
+    fixtures.scenarios = [{ id: 1, scenario: "质检自动化", type: "explicit", priority: "P0", value: "", difficulty: "", risk: "", industry: "", customerSlug: "demo-manufacturing", customerName: "演示制造企业" }];
     await render(<Scenarios />);
     const expand = Array.from(host.querySelectorAll("button")).find(button => button.title === "展开");
     expect(expand).toBeTruthy();
     await act(async () => expand!.click());
     expect(customerHrefs()).toContain(ENCODED_NAME_PATH);
-    expect(customerHrefs().some(href => href.includes("yunhan-xincheng"))).toBe(false);
+    expect(customerHrefs().some(href => href.includes("demo-manufacturing"))).toBe(false);
   });
 
   it("客户名称为空时不渲染客户详情链接", async () => {

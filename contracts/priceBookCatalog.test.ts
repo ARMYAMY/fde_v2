@@ -33,28 +33,28 @@ describe("四大类全口径价目表默认值", () => {
   it("种子数值与需求一致：人力 5 条、硬件 3 条、云与 Token 3 条、软件与差旅 3 条", () => {
     const rules = rulesWith();
     const labor = new Map(rules.laborRoles.map(role => [role.key, role]));
-    expect(labor.get("fde_junior")!.costDailyRate).toBe(1_400);
-    expect(labor.get("fde_junior")!.dailyRate).toBe(2_600);
-    expect(labor.get("fde_mid")!.costDailyRate).toBe(1_900);
-    expect(labor.get("fde_mid")!.dailyRate).toBe(3_600);
-    expect(labor.get("fde_senior")!.costDailyRate).toBe(2_600);
-    expect(labor.get("fde_senior")!.dailyRate).toBe(5_000);
-    expect(labor.get("llm_expert")!.costDailyRate).toBe(3_200);
-    expect(labor.get("llm_expert")!.dailyRate).toBe(6_500);
-    expect(labor.get("principal_architect")!.costDailyRate).toBe(3_500);
-    expect(labor.get("principal_architect")!.dailyRate).toBe(7_200);
+    expect(labor.get("fde_junior")!.costDailyRate).toBe(500);
+    expect(labor.get("fde_junior")!.dailyRate).toBe(1_000);
+    expect(labor.get("fde_mid")!.costDailyRate).toBe(1_000);
+    expect(labor.get("fde_mid")!.dailyRate).toBe(2_000);
+    expect(labor.get("fde_senior")!.costDailyRate).toBe(1_500);
+    expect(labor.get("fde_senior")!.dailyRate).toBe(3_000);
+    expect(labor.get("llm_expert")!.costDailyRate).toBe(2_000);
+    expect(labor.get("llm_expert")!.dailyRate).toBe(4_000);
+    expect(labor.get("principal_architect")!.costDailyRate).toBe(2_500);
+    expect(labor.get("principal_architect")!.dailyRate).toBe(5_000);
     expect(labor.get("fde_junior")!.taxCategory).toBe("service_6");
 
     const catalog = new Map(rules.catalogItems.map(item => [item.key, item]));
-    expect(catalog.get("appliance-light-inference")).toMatchObject({ category: "hardware", unit: "per_unit", listPrice: 68_000, costPrice: 60_000, taxCategory: "hardware_13" });
-    expect(catalog.get("appliance-train-8card")).toMatchObject({ category: "hardware", unit: "per_unit", listPrice: 205_000, costPrice: 180_000, taxCategory: "hardware_13" });
-    expect(catalog.get("network-rack-bundle")).toMatchObject({ category: "hardware", unit: "per_set", listPrice: 30_000, costPrice: 25_000, taxCategory: "hardware_13" });
-    expect(catalog.get("token-annual-100m")).toMatchObject({ category: "cloud", unit: "per_year", listPrice: 18_000, costPrice: 12_000, taxCategory: "service_6" });
-    expect(catalog.get("gpu-cloud-card-month")).toMatchObject({ category: "cloud", unit: "per_month", listPrice: 20_000, costPrice: 15_000, taxCategory: "service_6" });
-    expect(catalog.get("cloud-host-vector-annual")).toMatchObject({ category: "cloud", unit: "per_year", listPrice: 24_000, costPrice: 18_000, taxCategory: "service_6" });
-    expect(catalog.get("license-multi-agent")).toMatchObject({ category: "software_expense", unit: "per_set", listPrice: 60_000, costPrice: 5_000, taxCategory: "software_license_13" });
-    expect(catalog.get("travel-onsite-package")).toMatchObject({ category: "software_expense", unit: "per_person_day", listPrice: 1_000, costPrice: 800, taxCategory: "service_6" });
-    expect(catalog.get("security-audit-third-party")).toMatchObject({ category: "software_expense", unit: "per_time", listPrice: 22_000, costPrice: 15_000, taxCategory: "service_6" });
+    expect(catalog.get("appliance-light-inference")).toMatchObject({ category: "hardware", unit: "per_unit", listPrice: 1_000, costPrice: 500, taxCategory: "hardware_13" });
+    expect(catalog.get("appliance-train-8card")).toMatchObject({ category: "hardware", unit: "per_unit", listPrice: 2_000, costPrice: 1_000, taxCategory: "hardware_13" });
+    expect(catalog.get("network-rack-bundle")).toMatchObject({ category: "hardware", unit: "per_set", listPrice: 3_000, costPrice: 1_500, taxCategory: "hardware_13" });
+    expect(catalog.get("token-annual-100m")).toMatchObject({ category: "cloud", unit: "per_year", listPrice: 4_000, costPrice: 2_000, taxCategory: "service_6" });
+    expect(catalog.get("gpu-cloud-card-month")).toMatchObject({ category: "cloud", unit: "per_month", listPrice: 5_000, costPrice: 2_500, taxCategory: "service_6" });
+    expect(catalog.get("cloud-host-vector-annual")).toMatchObject({ category: "cloud", unit: "per_year", listPrice: 6_000, costPrice: 3_000, taxCategory: "service_6" });
+    expect(catalog.get("license-multi-agent")).toMatchObject({ category: "software_expense", unit: "per_set", listPrice: 7_000, costPrice: 3_500, taxCategory: "software_license_13" });
+    expect(catalog.get("travel-onsite-package")).toMatchObject({ category: "software_expense", unit: "per_person_day", listPrice: 8_000, costPrice: 4_000, taxCategory: "service_6" });
+    expect(catalog.get("security-audit-third-party")).toMatchObject({ category: "software_expense", unit: "per_time", listPrice: 9_000, costPrice: 4_500, taxCategory: "service_6" });
   });
 
   it("重复 key 与成本高于报价的条目都会被 schema 拦截", () => {

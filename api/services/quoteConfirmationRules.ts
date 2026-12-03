@@ -377,7 +377,7 @@ function commonItems(input: GeneratorInput, presentation: QuotePresentation): Dr
   drafts.push(draft(
     "contract",
     "合同主体与签署",
-    `本合同甲方是否即为「${input.customerName}」？乙方为神州数码集团 · 神州鲲泰 · FDE 技术交付中心。签署方式为纸质盖章还是电子签章？`,
+    `本合同甲方是否即为「${input.customerName}」？乙方为演示科技有限公司。签署方式为纸质盖章还是电子签章？`,
     "以双方盖章（或电子签章）的合同文本为准；合同主体、收款账户与开票信息以客户书面提供为准。",
     "yes_no_note",
   ));

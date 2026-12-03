@@ -4,14 +4,14 @@
       "id": 1210001,
       "code": "FDE-2026-0001",
       "customerGroupId": 1,
-      "name": "Cargoplus宜运邮件处理智能体系统",
+      "name": "演示资料协作项目",
       "businessType": "project",
       "stageId": 104,
       "status": "active",
       "accessLevel": "internal",
-      "background": "Cargoplus 每天通过业务邮箱接收订舱、提单及箱明细资料。同一票业务的信息可能分散在邮件正文、扫描件和多份表格中，客户又经常通过转发邮件补充或更正资料。当前操作人员需要反复查找附件、复制字段并人工核对版本，难以快速确认哪些内容已更新、哪些字段仍有缺失。项目将围绕试点业务邮件，建立统一接入、识别、复核和留痕的处理流程。",
-      "objective": "让业务人员在一个页面完成邮件资料核对，直接定位提单号、船名航次、箱号及封签号等字段的来源。系统自动整理常规资料，对缺失、冲突和低置信度结果给出清晰提示；经人工确认后，按约定 JSON 格式提交结果，减少重复录入，并为后续业务系统联调保留稳定接口。",
-      "scope": "本轮试点覆盖指定测试邮箱及已确认的客户邮件样例，支持邮件正文、PDF、图片、Excel 多工作表和 Word 表格解析。处理范围包括主单字段与箱明细抽取、邮件与附件去重、来源页码定位、缺失与冲突校验、人工修改、结果确认及回写记录。提供邮件列表、附件预览、字段复核和异常处理页面，支持项目成员查看处理进度。同步整理字段字典、接口约定、回归样例与部署交接材料；复杂业务审批和历史邮件全量迁移留待后续评估。",
+      "background": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "objective": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "scope": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "currentSituation": null,
       "ownerUserId": 1,
       "riskLevel": "high",
@@ -25,16 +25,16 @@
       "createdAt": "2026-11-13T09:40:00+08:00",
       "updatedAt": "2026-11-13T09:40:00+08:00"
     },
-    "customerName": "宜运",
-    "ownerName": "陈家韵",
-    "stageName": "程序开发",
+    "customerName": "演示科技客户",
+    "ownerName": "演示成员1",
+    "stageName": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
     "stageColor": null,
     "members": [
       {
         "projectId": 1210001,
         "userId": 1,
-        "username": "jy",
-        "displayName": "陈家韵",
+        "username": "demo_user_1",
+        "displayName": "演示成员1",
         "role": "owner",
         "id": 1,
         "joinedAt": "2026-11-13T09:40:00+08:00",
@@ -43,8 +43,8 @@
       {
         "projectId": 1210001,
         "userId": 2,
-        "username": "qbs",
-        "displayName": "钱百胜",
+        "username": "demo_user_2",
+        "displayName": "演示成员2",
         "role": "fde",
         "id": 2,
         "joinedAt": "2026-11-13T09:40:00+08:00",
@@ -53,8 +53,8 @@
       {
         "projectId": 1210001,
         "userId": 3,
-        "username": "wx",
-        "displayName": "王栩",
+        "username": "demo_user_3",
+        "displayName": "演示成员3",
         "role": "fde",
         "id": 3,
         "joinedAt": "2026-11-13T09:40:00+08:00",
@@ -77,7 +77,7 @@
         "version": 1,
         "id": 101,
         "code": "PH-001",
-        "title": "产品定位",
+        "title": "演示项目资料2",
         "parentId": null,
         "itemType": "phase",
         "status": "done",
@@ -96,12 +96,12 @@
             "id": 1001,
             "code": "TASK-001",
             "itemType": "task",
-            "title": "访谈业务人员并梳理日常邮件处理场景",
+            "title": "演示项目资料3",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员5",
             "plannedStartDate": "2026-10-26",
             "plannedEndDate": "2026-10-27",
             "notes": null,
@@ -111,7 +111,7 @@
               {
                 "id": 6,
                 "code": "REQ-006",
-                "title": "明确邮件处理场景与目标用户",
+                "title": "演示项目资料4",
                 "status": "confirmed"
               }
             ],
@@ -126,12 +126,12 @@
             "id": 1002,
             "code": "TASK-002",
             "itemType": "task",
-            "title": "确认操作人员与复核人员的使用边界",
+            "title": "演示项目资料5",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员6",
             "plannedStartDate": "2026-10-26",
             "plannedEndDate": "2026-10-26",
             "notes": null,
@@ -141,7 +141,7 @@
               {
                 "id": 6,
                 "code": "REQ-006",
-                "title": "明确邮件处理场景与目标用户",
+                "title": "演示项目资料6",
                 "status": "confirmed"
               }
             ],
@@ -156,12 +156,12 @@
             "id": 1003,
             "code": "TASK-003",
             "itemType": "task",
-            "title": "统计人工录入耗时并建立基准指标",
+            "title": "演示项目资料7",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员7",
             "plannedStartDate": "2026-10-27",
             "plannedEndDate": "2026-10-27",
             "notes": null,
@@ -171,7 +171,7 @@
               {
                 "id": 7,
                 "code": "REQ-007",
-                "title": "定义识别产品价值与关键指标",
+                "title": "演示项目资料8",
                 "status": "confirmed"
               }
             ],
@@ -186,12 +186,12 @@
             "id": 1004,
             "code": "TASK-004",
             "itemType": "task",
-            "title": "确定识别准确率与复核效率的衡量方式",
+            "title": "演示项目资料9",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员8",
             "plannedStartDate": "2026-10-27",
             "plannedEndDate": "2026-10-27",
             "notes": null,
@@ -201,7 +201,7 @@
               {
                 "id": 7,
                 "code": "REQ-007",
-                "title": "定义识别产品价值与关键指标",
+                "title": "演示项目资料10",
                 "status": "confirmed"
               }
             ],
@@ -216,12 +216,12 @@
             "id": 1005,
             "code": "TASK-005",
             "itemType": "task",
-            "title": "整理首期产品价值与验收指标说明",
+            "title": "演示项目资料11",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员9",
             "plannedStartDate": "2026-10-28",
             "plannedEndDate": "2026-10-29",
             "notes": null,
@@ -231,7 +231,7 @@
               {
                 "id": 7,
                 "code": "REQ-007",
-                "title": "定义识别产品价值与关键指标",
+                "title": "演示项目资料12",
                 "status": "confirmed"
               }
             ],
@@ -246,12 +246,12 @@
             "id": 1006,
             "code": "TASK-006",
             "itemType": "task",
-            "title": "整理PDF、图片、Excel和Word附件清单",
+            "title": "演示项目资料13",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员10",
             "plannedStartDate": "2026-10-28",
             "plannedEndDate": "2026-10-28",
             "notes": null,
@@ -261,7 +261,7 @@
               {
                 "id": 8,
                 "code": "REQ-008",
-                "title": "确认支持的邮件和附件类型",
+                "title": "演示项目资料14",
                 "status": "confirmed"
               }
             ],
@@ -276,12 +276,12 @@
             "id": 1007,
             "code": "TASK-007",
             "itemType": "task",
-            "title": "标注加密文件与损坏附件的处理边界",
+            "title": "演示项目资料15",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员11",
             "plannedStartDate": "2026-10-28",
             "plannedEndDate": "2026-10-29",
             "notes": null,
@@ -291,7 +291,7 @@
               {
                 "id": 8,
                 "code": "REQ-008",
-                "title": "确认支持的邮件和附件类型",
+                "title": "演示项目资料16",
                 "status": "confirmed"
               }
             ],
@@ -306,12 +306,12 @@
             "id": 1008,
             "code": "TASK-008",
             "itemType": "task",
-            "title": "确认首期必须交付的核心处理链路",
+            "title": "演示项目资料17",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员12",
             "plannedStartDate": "2026-10-29",
             "plannedEndDate": "2026-10-30",
             "notes": null,
@@ -321,7 +321,7 @@
               {
                 "id": 9,
                 "code": "REQ-009",
-                "title": "划分首期交付与后续迭代范围",
+                "title": "演示项目资料18",
                 "status": "confirmed"
               }
             ],
@@ -336,12 +336,12 @@
             "id": 1009,
             "code": "TASK-009",
             "itemType": "task",
-            "title": "梳理后续增强能力与需求优先级",
+            "title": "演示项目资料19",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员13",
             "plannedStartDate": "2026-10-29",
             "plannedEndDate": "2026-10-29",
             "notes": null,
@@ -351,7 +351,7 @@
               {
                 "id": 9,
                 "code": "REQ-009",
-                "title": "划分首期交付与后续迭代范围",
+                "title": "演示项目资料20",
                 "status": "confirmed"
               }
             ],
@@ -366,12 +366,12 @@
             "id": 1010,
             "code": "TASK-010",
             "itemType": "task",
-            "title": "向项目成员同步产品范围与交付边界",
+            "title": "演示项目资料21",
             "parentId": 101,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员14",
             "plannedStartDate": "2026-10-30",
             "plannedEndDate": "2026-10-30",
             "notes": null,
@@ -381,7 +381,7 @@
               {
                 "id": 9,
                 "code": "REQ-009",
-                "title": "划分首期交付与后续迭代范围",
+                "title": "演示项目资料22",
                 "status": "confirmed"
               }
             ],
@@ -397,7 +397,7 @@
         "version": 1,
         "id": 102,
         "code": "PH-002",
-        "title": "需求分析",
+        "title": "演示项目资料23",
         "parentId": null,
         "itemType": "phase",
         "status": "in_progress",
@@ -416,12 +416,12 @@
             "id": 1011,
             "code": "TASK-011",
             "itemType": "task",
-            "title": "确认测试邮箱与邮件转发接入规则",
+            "title": "演示项目资料24",
             "parentId": 102,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员15",
             "plannedStartDate": "2026-10-30",
             "plannedEndDate": "2026-10-30",
             "notes": null,
@@ -431,7 +431,7 @@
               {
                 "id": 10,
                 "code": "REQ-010",
-                "title": "梳理邮件接入与附件归档规则",
+                "title": "演示项目资料25",
                 "status": "confirmed"
               }
             ],
@@ -446,12 +446,12 @@
             "id": 1012,
             "code": "TASK-012",
             "itemType": "task",
-            "title": "定义邮件正文和附件的联合归档方式",
+            "title": "演示项目资料26",
             "parentId": 102,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员16",
             "plannedStartDate": "2026-10-30",
             "plannedEndDate": "2026-10-30",
             "notes": null,
@@ -461,7 +461,7 @@
               {
                 "id": 10,
                 "code": "REQ-010",
-                "title": "梳理邮件接入与附件归档规则",
+                "title": "演示项目资料27",
                 "status": "confirmed"
               }
             ],
@@ -476,12 +476,12 @@
             "id": 1013,
             "code": "TASK-013",
             "itemType": "task",
-            "title": "核对提单号、船名航次及装卸港字段",
+            "title": "演示项目资料28",
             "parentId": 102,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员17",
             "plannedStartDate": "2026-11-02",
             "plannedEndDate": "2026-11-02",
             "notes": null,
@@ -491,7 +491,7 @@
               {
                 "id": 11,
                 "code": "REQ-011",
-                "title": "确认主单字段与箱明细定义",
+                "title": "演示项目资料29",
                 "status": "confirmed"
               }
             ],
@@ -506,12 +506,12 @@
             "id": 1014,
             "code": "TASK-014",
             "itemType": "task",
-            "title": "整理箱号与封签号的明细对应关系",
+            "title": "演示项目资料30",
             "parentId": 102,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员18",
             "plannedStartDate": "2026-11-02",
             "plannedEndDate": "2026-11-03",
             "notes": null,
@@ -521,7 +521,7 @@
               {
                 "id": 11,
                 "code": "REQ-011",
-                "title": "确认主单字段与箱明细定义",
+                "title": "演示项目资料31",
                 "status": "confirmed"
               }
             ],
@@ -536,12 +536,12 @@
             "id": 1015,
             "code": "TASK-015",
             "itemType": "task",
-            "title": "确认多箱邮件的数据拆分规则",
+            "title": "演示项目资料32",
             "parentId": 102,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员19",
             "plannedStartDate": "2026-11-03",
             "plannedEndDate": "2026-11-03",
             "notes": null,
@@ -551,7 +551,7 @@
               {
                 "id": 11,
                 "code": "REQ-011",
-                "title": "确认主单字段与箱明细定义",
+                "title": "演示项目资料33",
                 "status": "confirmed"
               }
             ],
@@ -566,12 +566,12 @@
             "id": 1016,
             "code": "TASK-016",
             "itemType": "task",
-            "title": "确定JSON字段命名与数据类型",
+            "title": "演示项目资料34",
             "parentId": 102,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员20",
             "plannedStartDate": "2026-11-03",
             "plannedEndDate": "2026-11-04",
             "notes": null,
@@ -581,7 +581,7 @@
               {
                 "id": 12,
                 "code": "REQ-012",
-                "title": "制定JSON输出与缺失字段规则",
+                "title": "演示项目资料35",
                 "status": "confirmed"
               }
             ],
@@ -596,12 +596,12 @@
             "id": 1017,
             "code": "TASK-017",
             "itemType": "task",
-            "title": "约定原文缺失字段保持为空",
+            "title": "演示项目资料36",
             "parentId": 102,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员21",
             "plannedStartDate": "2026-11-03",
             "plannedEndDate": "2026-11-03",
             "notes": null,
@@ -611,7 +611,7 @@
               {
                 "id": 12,
                 "code": "REQ-012",
-                "title": "制定JSON输出与缺失字段规则",
+                "title": "演示项目资料37",
                 "status": "confirmed"
               }
             ],
@@ -626,12 +626,12 @@
             "id": 1018,
             "code": "TASK-018",
             "itemType": "task",
-            "title": "梳理低置信度字段的人工确认流程",
+            "title": "演示项目资料38",
             "parentId": 102,
             "status": "in_progress",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员22",
             "plannedStartDate": "2026-11-04",
             "plannedEndDate": "2026-11-04",
             "notes": null,
@@ -641,7 +641,7 @@
               {
                 "id": 13,
                 "code": "REQ-013",
-                "title": "明确人工复核与异常反馈流程",
+                "title": "演示项目资料39",
                 "status": "in_progress"
               }
             ],
@@ -656,12 +656,12 @@
             "id": 1019,
             "code": "TASK-019",
             "itemType": "task",
-            "title": "确定附件损坏与权限不足的反馈方式",
+            "title": "演示项目资料40",
             "parentId": 102,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员23",
             "plannedStartDate": "2026-11-04",
             "plannedEndDate": "2026-11-04",
             "notes": null,
@@ -671,7 +671,7 @@
               {
                 "id": 13,
                 "code": "REQ-013",
-                "title": "明确人工复核与异常反馈流程",
+                "title": "演示项目资料41",
                 "status": "in_progress"
               }
             ],
@@ -686,12 +686,12 @@
             "id": 1020,
             "code": "TASK-020",
             "itemType": "task",
-            "title": "确认复核后业务结果的提交路径",
+            "title": "演示项目资料42",
             "parentId": 102,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员24",
             "plannedStartDate": "2026-11-05",
             "plannedEndDate": "2026-11-06",
             "notes": null,
@@ -701,7 +701,7 @@
               {
                 "id": 13,
                 "code": "REQ-013",
-                "title": "明确人工复核与异常反馈流程",
+                "title": "演示项目资料43",
                 "status": "in_progress"
               }
             ],
@@ -717,7 +717,7 @@
         "version": 1,
         "id": 103,
         "code": "PH-003",
-        "title": "原型设计",
+        "title": "演示项目资料44",
         "parentId": null,
         "itemType": "phase",
         "status": "in_progress",
@@ -736,12 +736,12 @@
             "id": 1021,
             "code": "TASK-021",
             "itemType": "task",
-            "title": "绘制邮件列表与处理状态原型",
+            "title": "演示项目资料45",
             "parentId": 103,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员25",
             "plannedStartDate": "2026-11-05",
             "plannedEndDate": "2026-11-05",
             "notes": null,
@@ -751,7 +751,7 @@
               {
                 "id": 14,
                 "code": "REQ-014",
-                "title": "设计邮件列表与附件预览原型",
+                "title": "演示项目资料46",
                 "status": "confirmed"
               }
             ],
@@ -766,12 +766,12 @@
             "id": 1022,
             "code": "TASK-022",
             "itemType": "task",
-            "title": "完成多格式附件预览与切换原型",
+            "title": "演示项目资料47",
             "parentId": 103,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员26",
             "plannedStartDate": "2026-11-05",
             "plannedEndDate": "2026-11-06",
             "notes": null,
@@ -781,7 +781,7 @@
               {
                 "id": 14,
                 "code": "REQ-014",
-                "title": "设计邮件列表与附件预览原型",
+                "title": "演示项目资料48",
                 "status": "confirmed"
               }
             ],
@@ -796,12 +796,12 @@
             "id": 1023,
             "code": "TASK-023",
             "itemType": "task",
-            "title": "绘制字段结果与原文来源对照原型",
+            "title": "演示项目资料49",
             "parentId": 103,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员27",
             "plannedStartDate": "2026-11-06",
             "plannedEndDate": "2026-11-06",
             "notes": null,
@@ -811,7 +811,7 @@
               {
                 "id": 15,
                 "code": "REQ-015",
-                "title": "设计字段复核与来源定位原型",
+                "title": "演示项目资料50",
                 "status": "confirmed"
               }
             ],
@@ -826,12 +826,12 @@
             "id": 1024,
             "code": "TASK-024",
             "itemType": "task",
-            "title": "设计字段修改与确认操作反馈",
+            "title": "演示项目资料51",
             "parentId": 103,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员28",
             "plannedStartDate": "2026-11-06",
             "plannedEndDate": "2026-11-06",
             "notes": null,
@@ -841,7 +841,7 @@
               {
                 "id": 15,
                 "code": "REQ-015",
-                "title": "设计字段复核与来源定位原型",
+                "title": "演示项目资料52",
                 "status": "confirmed"
               }
             ],
@@ -856,12 +856,12 @@
             "id": 1025,
             "code": "TASK-025",
             "itemType": "task",
-            "title": "完成复核流程的交互评审",
+            "title": "演示项目资料53",
             "parentId": 103,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员29",
             "plannedStartDate": "2026-11-09",
             "plannedEndDate": "2026-11-09",
             "notes": null,
@@ -871,7 +871,7 @@
               {
                 "id": 15,
                 "code": "REQ-015",
-                "title": "设计字段复核与来源定位原型",
+                "title": "演示项目资料54",
                 "status": "confirmed"
               }
             ],
@@ -886,12 +886,12 @@
             "id": 1026,
             "code": "TASK-026",
             "itemType": "task",
-            "title": "设计识别失败与待重试的页面状态",
+            "title": "演示项目资料55",
             "parentId": 103,
             "status": "in_progress",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员30",
             "plannedStartDate": "2026-11-09",
             "plannedEndDate": "2026-11-09",
             "notes": null,
@@ -901,7 +901,7 @@
               {
                 "id": 16,
                 "code": "REQ-016",
-                "title": "设计异常处理与结果回写原型",
+                "title": "演示项目资料56",
                 "status": "in_progress"
               }
             ],
@@ -916,12 +916,12 @@
             "id": 1027,
             "code": "TASK-027",
             "itemType": "task",
-            "title": "绘制人工确认后的结果回写流程",
+            "title": "演示项目资料57",
             "parentId": 103,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员31",
             "plannedStartDate": "2026-11-09",
             "plannedEndDate": "2026-11-09",
             "notes": null,
@@ -931,7 +931,7 @@
               {
                 "id": 16,
                 "code": "REQ-016",
-                "title": "设计异常处理与结果回写原型",
+                "title": "演示项目资料58",
                 "status": "in_progress"
               }
             ],
@@ -947,7 +947,7 @@
         "version": 1,
         "id": 104,
         "code": "PH-004",
-        "title": "程序开发",
+        "title": "演示项目资料59",
         "parentId": null,
         "itemType": "phase",
         "status": "blocked",
@@ -966,12 +966,12 @@
             "id": 1028,
             "code": "TASK-028",
             "itemType": "task",
-            "title": "接入测试邮箱并拉取业务邮件",
+            "title": "演示项目资料60",
             "parentId": 104,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员32",
             "plannedStartDate": "2026-11-11",
             "plannedEndDate": "2026-11-11",
             "notes": null,
@@ -981,7 +981,7 @@
               {
                 "id": 17,
                 "code": "REQ-017",
-                "title": "实现邮箱接入与重复附件去重",
+                "title": "演示项目资料61",
                 "status": "confirmed"
               }
             ],
@@ -996,12 +996,12 @@
             "id": 1029,
             "code": "TASK-029",
             "itemType": "task",
-            "title": "完成正文和附件的联合归档",
+            "title": "演示项目资料62",
             "parentId": 104,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员33",
             "plannedStartDate": "2026-11-11",
             "plannedEndDate": "2026-11-12",
             "notes": null,
@@ -1011,7 +1011,7 @@
               {
                 "id": 17,
                 "code": "REQ-017",
-                "title": "实现邮箱接入与重复附件去重",
+                "title": "演示项目资料63",
                 "status": "confirmed"
               }
             ],
@@ -1026,12 +1026,12 @@
             "id": 1030,
             "code": "TASK-030",
             "itemType": "task",
-            "title": "实现转发邮件与重复附件的去重",
+            "title": "演示项目资料64",
             "parentId": 104,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员34",
             "plannedStartDate": "2026-11-12",
             "plannedEndDate": "2026-11-12",
             "notes": null,
@@ -1041,7 +1041,7 @@
               {
                 "id": 17,
                 "code": "REQ-017",
-                "title": "实现邮箱接入与重复附件去重",
+                "title": "演示项目资料65",
                 "status": "confirmed"
               }
             ],
@@ -1056,12 +1056,12 @@
             "id": 1031,
             "code": "TASK-031",
             "itemType": "task",
-            "title": "完成PDF和图片附件的文字识别",
+            "title": "演示项目资料66",
             "parentId": 104,
             "status": "in_progress",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员35",
             "plannedStartDate": "2026-11-12",
             "plannedEndDate": "2026-11-13",
             "notes": null,
@@ -1071,7 +1071,7 @@
               {
                 "id": 18,
                 "code": "REQ-018",
-                "title": "实现多格式附件解析与文字识别",
+                "title": "演示项目资料67",
                 "status": "in_progress"
               }
             ],
@@ -1086,12 +1086,12 @@
             "id": 1032,
             "code": "TASK-032",
             "itemType": "task",
-            "title": "打通Excel多工作表与Word表格解析",
+            "title": "演示项目资料68",
             "parentId": 104,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员36",
             "plannedStartDate": "2026-11-12",
             "plannedEndDate": "2026-11-12",
             "notes": null,
@@ -1101,7 +1101,7 @@
               {
                 "id": 18,
                 "code": "REQ-018",
-                "title": "实现多格式附件解析与文字识别",
+                "title": "演示项目资料69",
                 "status": "in_progress"
               }
             ],
@@ -1116,12 +1116,12 @@
             "id": 1033,
             "code": "TASK-033",
             "itemType": "task",
-            "title": "实现主单字段抽取与来源定位",
+            "title": "演示项目资料70",
             "parentId": 104,
             "status": "in_progress",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员37",
             "plannedStartDate": "2026-11-13",
             "plannedEndDate": "2026-11-13",
             "notes": null,
@@ -1131,7 +1131,7 @@
               {
                 "id": 19,
                 "code": "REQ-019",
-                "title": "实现主单字段与箱明细抽取",
+                "title": "演示项目资料71",
                 "status": "in_progress"
               }
             ],
@@ -1146,12 +1146,12 @@
             "id": 1034,
             "code": "TASK-034",
             "itemType": "task",
-            "title": "实现箱号封签号的明细匹配",
+            "title": "演示项目资料72",
             "parentId": 104,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员38",
             "plannedStartDate": "2026-11-13",
             "plannedEndDate": "2026-11-13",
             "notes": null,
@@ -1161,7 +1161,7 @@
               {
                 "id": 19,
                 "code": "REQ-019",
-                "title": "实现主单字段与箱明细抽取",
+                "title": "演示项目资料73",
                 "status": "in_progress"
               }
             ],
@@ -1176,12 +1176,12 @@
             "id": 1035,
             "code": "TASK-035",
             "itemType": "task",
-            "title": "核对多份附件之间的字段冲突",
+            "title": "演示项目资料74",
             "parentId": 104,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员39",
             "plannedStartDate": "2026-11-16",
             "plannedEndDate": "2026-11-17",
             "notes": null,
@@ -1191,7 +1191,7 @@
               {
                 "id": 19,
                 "code": "REQ-019",
-                "title": "实现主单字段与箱明细抽取",
+                "title": "演示项目资料75",
                 "status": "in_progress"
               }
             ],
@@ -1206,12 +1206,12 @@
             "id": 1036,
             "code": "TASK-036",
             "itemType": "task",
-            "title": "实现字段修改、确认和复核记录",
+            "title": "演示项目资料76",
             "parentId": 104,
             "status": "blocked",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员40",
             "plannedStartDate": "2026-11-16",
             "plannedEndDate": "2026-11-16",
             "notes": null,
@@ -1221,7 +1221,7 @@
               {
                 "id": 20,
                 "code": "REQ-020",
-                "title": "实现人工复核与回写接口",
+                "title": "演示项目资料77",
                 "status": "in_progress"
               }
             ],
@@ -1236,12 +1236,12 @@
             "id": 1037,
             "code": "TASK-037",
             "itemType": "task",
-            "title": "完成JSON结果回写接口",
+            "title": "演示项目资料78",
             "parentId": 104,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员41",
             "plannedStartDate": "2026-11-16",
             "plannedEndDate": "2026-11-17",
             "notes": null,
@@ -1251,7 +1251,7 @@
               {
                 "id": 20,
                 "code": "REQ-020",
-                "title": "实现人工复核与回写接口",
+                "title": "演示项目资料79",
                 "status": "in_progress"
               }
             ],
@@ -1267,7 +1267,7 @@
         "version": 1,
         "id": 105,
         "code": "PH-005",
-        "title": "软件测试",
+        "title": "演示项目资料80",
         "parentId": null,
         "itemType": "phase",
         "status": "blocked",
@@ -1286,12 +1286,12 @@
             "id": 1038,
             "code": "TASK-038",
             "itemType": "task",
-            "title": "回归PDF、图片和表格附件解析",
+            "title": "演示项目资料81",
             "parentId": 105,
             "status": "done",
             "progress": 100,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员42",
             "plannedStartDate": "2026-11-17",
             "plannedEndDate": "2026-11-18",
             "notes": null,
@@ -1301,7 +1301,7 @@
               {
                 "id": 21,
                 "code": "REQ-021",
-                "title": "执行附件解析与字段抽取回归",
+                "title": "演示项目资料82",
                 "status": "confirmed"
               }
             ],
@@ -1316,12 +1316,12 @@
             "id": 1039,
             "code": "TASK-039",
             "itemType": "task",
-            "title": "核对提单字段与箱明细的抽取结果",
+            "title": "演示项目资料83",
             "parentId": 105,
             "status": "done",
             "progress": 100,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员43",
             "plannedStartDate": "2026-11-17",
             "plannedEndDate": "2026-11-17",
             "notes": null,
@@ -1331,7 +1331,7 @@
               {
                 "id": 21,
                 "code": "REQ-021",
-                "title": "执行附件解析与字段抽取回归",
+                "title": "演示项目资料84",
                 "status": "confirmed"
               }
             ],
@@ -1346,12 +1346,12 @@
             "id": 1040,
             "code": "TASK-040",
             "itemType": "task",
-            "title": "整理回归问题并验证修复结果",
+            "title": "演示项目资料85",
             "parentId": 105,
             "status": "done",
             "progress": 100,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员44",
             "plannedStartDate": "2026-11-18",
             "plannedEndDate": "2026-11-18",
             "notes": null,
@@ -1361,7 +1361,7 @@
               {
                 "id": 21,
                 "code": "REQ-021",
-                "title": "执行附件解析与字段抽取回归",
+                "title": "演示项目资料86",
                 "status": "confirmed"
               }
             ],
@@ -1376,12 +1376,12 @@
             "id": 1041,
             "code": "TASK-041",
             "itemType": "task",
-            "title": "验证损坏附件与空文件的提示",
+            "title": "演示项目资料87",
             "parentId": 105,
             "status": "in_progress",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员45",
             "plannedStartDate": "2026-11-18",
             "plannedEndDate": "2026-11-18",
             "notes": null,
@@ -1391,7 +1391,7 @@
               {
                 "id": 22,
                 "code": "REQ-022",
-                "title": "验证异常输入与访问权限",
+                "title": "演示项目资料88",
                 "status": "in_progress"
               }
             ],
@@ -1406,12 +1406,12 @@
             "id": 1042,
             "code": "TASK-042",
             "itemType": "task",
-            "title": "验证邮箱权限和接口访问控制",
+            "title": "演示项目资料89",
             "parentId": 105,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员46",
             "plannedStartDate": "2026-11-18",
             "plannedEndDate": "2026-11-18",
             "notes": null,
@@ -1421,7 +1421,7 @@
               {
                 "id": 22,
                 "code": "REQ-022",
-                "title": "验证异常输入与访问权限",
+                "title": "演示项目资料90",
                 "status": "in_progress"
               }
             ],
@@ -1436,12 +1436,12 @@
             "id": 1043,
             "code": "TASK-043",
             "itemType": "task",
-            "title": "联调人工确认后的结果回写",
+            "title": "演示项目资料91",
             "parentId": 105,
             "status": "blocked",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员47",
             "plannedStartDate": "2026-11-19",
             "plannedEndDate": "2026-11-19",
             "notes": null,
@@ -1451,7 +1451,7 @@
               {
                 "id": 23,
                 "code": "REQ-023",
-                "title": "完成结果回写与重试联调",
+                "title": "演示项目资料92",
                 "status": "in_progress"
               }
             ],
@@ -1466,12 +1466,12 @@
             "id": 1044,
             "code": "TASK-044",
             "itemType": "task",
-            "title": "验证接口超时与失败重试流程",
+            "title": "演示项目资料93",
             "parentId": 105,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员48",
             "plannedStartDate": "2026-11-19",
             "plannedEndDate": "2026-11-20",
             "notes": null,
@@ -1481,7 +1481,7 @@
               {
                 "id": 23,
                 "code": "REQ-023",
-                "title": "完成结果回写与重试联调",
+                "title": "演示项目资料94",
                 "status": "in_progress"
               }
             ],
@@ -1496,12 +1496,12 @@
             "id": 1045,
             "code": "TASK-045",
             "itemType": "task",
-            "title": "验证重复点击与幂等提交",
+            "title": "演示项目资料95",
             "parentId": 105,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员49",
             "plannedStartDate": "2026-11-20",
             "plannedEndDate": "2026-11-20",
             "notes": null,
@@ -1511,7 +1511,7 @@
               {
                 "id": 23,
                 "code": "REQ-023",
-                "title": "完成结果回写与重试联调",
+                "title": "演示项目资料96",
                 "status": "in_progress"
               }
             ],
@@ -1527,7 +1527,7 @@
         "version": 1,
         "id": 106,
         "code": "PH-006",
-        "title": "部署上线",
+        "title": "演示项目资料97",
         "parentId": null,
         "itemType": "phase",
         "status": "in_progress",
@@ -1546,12 +1546,12 @@
             "id": 1046,
             "code": "TASK-046",
             "itemType": "task",
-            "title": "核对试点邮箱与接口配置",
+            "title": "演示项目资料98",
             "parentId": 106,
             "status": "in_progress",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员50",
             "plannedStartDate": "2026-11-23",
             "plannedEndDate": "2026-11-24",
             "notes": null,
@@ -1561,7 +1561,7 @@
               {
                 "id": 24,
                 "code": "REQ-024",
-                "title": "准备试点环境与生产配置",
+                "title": "演示项目资料99",
                 "status": "in_progress"
               }
             ],
@@ -1576,12 +1576,12 @@
             "id": 1047,
             "code": "TASK-047",
             "itemType": "task",
-            "title": "准备部署参数与环境检查清单",
+            "title": "演示项目资料100",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员51",
             "plannedStartDate": "2026-11-23",
             "plannedEndDate": "2026-11-23",
             "notes": null,
@@ -1591,7 +1591,7 @@
               {
                 "id": 24,
                 "code": "REQ-024",
-                "title": "准备试点环境与生产配置",
+                "title": "演示项目资料101",
                 "status": "in_progress"
               }
             ],
@@ -1606,12 +1606,12 @@
             "id": 1048,
             "code": "TASK-048",
             "itemType": "task",
-            "title": "部署邮件解析与字段抽取服务",
+            "title": "演示项目资料102",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员52",
             "plannedStartDate": "2026-11-24",
             "plannedEndDate": "2026-11-24",
             "notes": null,
@@ -1621,7 +1621,7 @@
               {
                 "id": 25,
                 "code": "REQ-025",
-                "title": "部署服务与配置监控告警",
+                "title": "演示项目资料103",
                 "status": "confirmed"
               }
             ],
@@ -1636,12 +1636,12 @@
             "id": 1049,
             "code": "TASK-049",
             "itemType": "task",
-            "title": "配置处理耗时和失败率监控",
+            "title": "演示项目资料104",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员53",
             "plannedStartDate": "2026-11-24",
             "plannedEndDate": "2026-11-24",
             "notes": null,
@@ -1651,7 +1651,7 @@
               {
                 "id": 25,
                 "code": "REQ-025",
-                "title": "部署服务与配置监控告警",
+                "title": "演示项目资料105",
                 "status": "confirmed"
               }
             ],
@@ -1666,12 +1666,12 @@
             "id": 1050,
             "code": "TASK-050",
             "itemType": "task",
-            "title": "验证告警通知与故障定位日志",
+            "title": "演示项目资料106",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员54",
             "plannedStartDate": "2026-11-25",
             "plannedEndDate": "2026-11-26",
             "notes": null,
@@ -1681,7 +1681,7 @@
               {
                 "id": 25,
                 "code": "REQ-025",
-                "title": "部署服务与配置监控告警",
+                "title": "演示项目资料107",
                 "status": "confirmed"
               }
             ],
@@ -1696,12 +1696,12 @@
             "id": 1051,
             "code": "TASK-051",
             "itemType": "task",
-            "title": "执行完整邮件处理链路演练",
+            "title": "演示项目资料108",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员55",
             "plannedStartDate": "2026-11-25",
             "plannedEndDate": "2026-11-25",
             "notes": null,
@@ -1711,7 +1711,7 @@
               {
                 "id": 26,
                 "code": "REQ-026",
-                "title": "执行上线演练与回滚检查",
+                "title": "演示项目资料109",
                 "status": "confirmed"
               }
             ],
@@ -1726,12 +1726,12 @@
             "id": 1052,
             "code": "TASK-052",
             "itemType": "task",
-            "title": "检查版本回滚与数据恢复流程",
+            "title": "演示项目资料110",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员56",
             "plannedStartDate": "2026-11-25",
             "plannedEndDate": "2026-11-26",
             "notes": null,
@@ -1741,7 +1741,7 @@
               {
                 "id": 26,
                 "code": "REQ-026",
-                "title": "执行上线演练与回滚检查",
+                "title": "演示项目资料111",
                 "status": "confirmed"
               }
             ],
@@ -1756,12 +1756,12 @@
             "id": 1053,
             "code": "TASK-053",
             "itemType": "task",
-            "title": "编写业务操作与人工复核指引",
+            "title": "演示项目资料112",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员57",
             "plannedStartDate": "2026-11-26",
             "plannedEndDate": "2026-11-27",
             "notes": null,
@@ -1771,7 +1771,7 @@
               {
                 "id": 27,
                 "code": "REQ-027",
-                "title": "整理用户培训与交付资料",
+                "title": "演示项目资料113",
                 "status": "confirmed"
               }
             ],
@@ -1786,12 +1786,12 @@
             "id": 1054,
             "code": "TASK-054",
             "itemType": "task",
-            "title": "准备培训演示邮件与附件样例",
+            "title": "演示项目资料114",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员58",
             "plannedStartDate": "2026-11-26",
             "plannedEndDate": "2026-11-26",
             "notes": null,
@@ -1801,7 +1801,7 @@
               {
                 "id": 27,
                 "code": "REQ-027",
-                "title": "整理用户培训与交付资料",
+                "title": "演示项目资料115",
                 "status": "confirmed"
               }
             ],
@@ -1816,12 +1816,12 @@
             "id": 1055,
             "code": "TASK-055",
             "itemType": "task",
-            "title": "整理验收记录与交付检查清单",
+            "title": "演示项目资料116",
             "parentId": 106,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员59",
             "plannedStartDate": "2026-11-27",
             "plannedEndDate": "2026-11-27",
             "notes": null,
@@ -1831,7 +1831,7 @@
               {
                 "id": 27,
                 "code": "REQ-027",
-                "title": "整理用户培训与交付资料",
+                "title": "演示项目资料117",
                 "status": "confirmed"
               }
             ],
@@ -1847,7 +1847,7 @@
         "version": 1,
         "id": 107,
         "code": "PH-007",
-        "title": "持续迭代",
+        "title": "演示项目资料118",
         "parentId": null,
         "itemType": "phase",
         "status": "in_progress",
@@ -1866,12 +1866,12 @@
             "id": 1056,
             "code": "TASK-056",
             "itemType": "task",
-            "title": "收集业务人员的试用反馈",
+            "title": "演示项目资料119",
             "parentId": 107,
             "status": "in_progress",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员60",
             "plannedStartDate": "2026-11-27",
             "plannedEndDate": "2026-11-27",
             "notes": null,
@@ -1881,7 +1881,7 @@
               {
                 "id": 28,
                 "code": "REQ-028",
-                "title": "收集首批使用反馈与改进建议",
+                "title": "演示项目资料120",
                 "status": "in_progress"
               }
             ],
@@ -1896,12 +1896,12 @@
             "id": 1057,
             "code": "TASK-057",
             "itemType": "task",
-            "title": "整理人工复核的常见操作问题",
+            "title": "演示项目资料121",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员61",
             "plannedStartDate": "2026-11-27",
             "plannedEndDate": "2026-11-27",
             "notes": null,
@@ -1911,7 +1911,7 @@
               {
                 "id": 28,
                 "code": "REQ-028",
-                "title": "收集首批使用反馈与改进建议",
+                "title": "演示项目资料122",
                 "status": "in_progress"
               }
             ],
@@ -1926,12 +1926,12 @@
             "id": 1058,
             "code": "TASK-058",
             "itemType": "task",
-            "title": "测量长PDF与多工作表处理耗时",
+            "title": "演示项目资料123",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员62",
             "plannedStartDate": "2026-11-30",
             "plannedEndDate": "2026-11-30",
             "notes": null,
@@ -1941,7 +1941,7 @@
               {
                 "id": 29,
                 "code": "REQ-029",
-                "title": "优化长附件解析与处理速度",
+                "title": "演示项目资料124",
                 "status": "confirmed"
               }
             ],
@@ -1956,12 +1956,12 @@
             "id": 1059,
             "code": "TASK-059",
             "itemType": "task",
-            "title": "优化附件解析与并发处理策略",
+            "title": "演示项目资料125",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员63",
             "plannedStartDate": "2026-11-30",
             "plannedEndDate": "2026-12-01",
             "notes": null,
@@ -1971,7 +1971,7 @@
               {
                 "id": 29,
                 "code": "REQ-029",
-                "title": "优化长附件解析与处理速度",
+                "title": "演示项目资料126",
                 "status": "confirmed"
               }
             ],
@@ -1986,12 +1986,12 @@
             "id": 1060,
             "code": "TASK-060",
             "itemType": "task",
-            "title": "对比优化前后的处理速度",
+            "title": "演示项目资料127",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员64",
             "plannedStartDate": "2026-12-01",
             "plannedEndDate": "2026-12-01",
             "notes": null,
@@ -2001,7 +2001,7 @@
               {
                 "id": 29,
                 "code": "REQ-029",
-                "title": "优化长附件解析与处理速度",
+                "title": "演示项目资料128",
                 "status": "confirmed"
               }
             ],
@@ -2016,12 +2016,12 @@
             "id": 1061,
             "code": "TASK-061",
             "itemType": "task",
-            "title": "补充新客户的字段与附件样例",
+            "title": "演示项目资料129",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员65",
             "plannedStartDate": "2026-12-01",
             "plannedEndDate": "2026-12-02",
             "notes": null,
@@ -2031,7 +2031,7 @@
               {
                 "id": 30,
                 "code": "REQ-030",
-                "title": "扩展字段规则与附件样例库",
+                "title": "演示项目资料130",
                 "status": "confirmed"
               }
             ],
@@ -2046,12 +2046,12 @@
             "id": 1062,
             "code": "TASK-062",
             "itemType": "task",
-            "title": "更新特殊格式与字段抽取规则",
+            "title": "演示项目资料131",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员66",
             "plannedStartDate": "2026-12-01",
             "plannedEndDate": "2026-12-01",
             "notes": null,
@@ -2061,7 +2061,7 @@
               {
                 "id": 30,
                 "code": "REQ-030",
-                "title": "扩展字段规则与附件样例库",
+                "title": "演示项目资料132",
                 "status": "confirmed"
               }
             ],
@@ -2076,12 +2076,12 @@
             "id": 1063,
             "code": "TASK-063",
             "itemType": "task",
-            "title": "整理版本变化与遗留问题清单",
+            "title": "演示项目资料133",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 2,
-            "ownerName": "钱百胜",
+            "ownerName": "演示成员67",
             "plannedStartDate": "2026-12-02",
             "plannedEndDate": "2026-12-02",
             "notes": null,
@@ -2091,7 +2091,7 @@
               {
                 "id": 31,
                 "code": "REQ-031",
-                "title": "建立版本回顾与持续交付节奏",
+                "title": "演示项目资料134",
                 "status": "confirmed"
               }
             ],
@@ -2106,12 +2106,12 @@
             "id": 1064,
             "code": "TASK-064",
             "itemType": "task",
-            "title": "组织阶段回顾并确认改进任务",
+            "title": "演示项目资料135",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 3,
-            "ownerName": "王栩",
+            "ownerName": "演示成员68",
             "plannedStartDate": "2026-12-02",
             "plannedEndDate": "2026-12-02",
             "notes": null,
@@ -2121,7 +2121,7 @@
               {
                 "id": 31,
                 "code": "REQ-031",
-                "title": "建立版本回顾与持续交付节奏",
+                "title": "演示项目资料136",
                 "status": "confirmed"
               }
             ],
@@ -2136,12 +2136,12 @@
             "id": 1065,
             "code": "TASK-065",
             "itemType": "task",
-            "title": "制定后续迭代的交付计划",
+            "title": "演示项目资料137",
             "parentId": 107,
             "status": "not_started",
             "progress": 0,
             "ownerUserId": 1,
-            "ownerName": "陈家韵",
+            "ownerName": "演示成员69",
             "plannedStartDate": "2026-12-03",
             "plannedEndDate": "2026-12-04",
             "notes": null,
@@ -2151,7 +2151,7 @@
               {
                 "id": 31,
                 "code": "REQ-031",
-                "title": "建立版本回顾与持续交付节奏",
+                "title": "演示项目资料138",
                 "status": "confirmed"
               }
             ],
@@ -2167,28 +2167,28 @@
       "overdue": 29,
       "unassigned": 0,
       "overallProgress": 43,
-      "currentPhase": "需求分析"
+      "currentPhase": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
     },
     "members": [
       {
         "projectId": 1210001,
         "userId": 1,
-        "username": "jy",
-        "displayName": "陈家韵",
+        "username": "demo_user_227",
+        "displayName": "演示成员70",
         "role": "owner"
       },
       {
         "projectId": 1210001,
         "userId": 2,
-        "username": "qbs",
-        "displayName": "钱百胜",
+        "username": "demo_user_326",
+        "displayName": "演示成员71",
         "role": "member"
       },
       {
         "projectId": 1210001,
         "userId": 3,
-        "username": "wx",
-        "displayName": "王栩",
+        "username": "demo_user_239",
+        "displayName": "演示成员72",
         "role": "member"
       }
     ]
@@ -2202,13 +2202,13 @@
       "version": 1,
       "id": 6,
       "code": "REQ-006",
-      "title": "明确邮件处理场景与目标用户",
+      "title": "演示项目资料139",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员73",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2222,13 +2222,13 @@
       "version": 1,
       "id": 7,
       "code": "REQ-007",
-      "title": "定义识别产品价值与关键指标",
+      "title": "演示项目资料140",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员74",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2242,13 +2242,13 @@
       "version": 1,
       "id": 8,
       "code": "REQ-008",
-      "title": "确认支持的邮件和附件类型",
+      "title": "演示项目资料141",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员75",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2262,13 +2262,13 @@
       "version": 1,
       "id": 9,
       "code": "REQ-009",
-      "title": "划分首期交付与后续迭代范围",
+      "title": "演示项目资料142",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员76",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2282,13 +2282,13 @@
       "version": 1,
       "id": 10,
       "code": "REQ-010",
-      "title": "梳理邮件接入与附件归档规则",
+      "title": "演示项目资料143",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员77",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2302,13 +2302,13 @@
       "version": 1,
       "id": 11,
       "code": "REQ-011",
-      "title": "确认主单字段与箱明细定义",
+      "title": "演示项目资料144",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员78",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2322,13 +2322,13 @@
       "version": 1,
       "id": 12,
       "code": "REQ-012",
-      "title": "制定JSON输出与缺失字段规则",
+      "title": "演示项目资料145",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员79",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2342,13 +2342,13 @@
       "version": 1,
       "id": 13,
       "code": "REQ-013",
-      "title": "明确人工复核与异常反馈流程",
+      "title": "演示项目资料146",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员80",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2362,13 +2362,13 @@
       "version": 1,
       "id": 14,
       "code": "REQ-014",
-      "title": "设计邮件列表与附件预览原型",
+      "title": "演示项目资料147",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员81",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2382,13 +2382,13 @@
       "version": 1,
       "id": 15,
       "code": "REQ-015",
-      "title": "设计字段复核与来源定位原型",
+      "title": "演示项目资料148",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员82",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2402,13 +2402,13 @@
       "version": 1,
       "id": 16,
       "code": "REQ-016",
-      "title": "设计异常处理与结果回写原型",
+      "title": "演示项目资料149",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员83",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2422,13 +2422,13 @@
       "version": 1,
       "id": 17,
       "code": "REQ-017",
-      "title": "实现邮箱接入与重复附件去重",
+      "title": "演示项目资料150",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员84",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2442,13 +2442,13 @@
       "version": 1,
       "id": 18,
       "code": "REQ-018",
-      "title": "实现多格式附件解析与文字识别",
+      "title": "演示项目资料151",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员85",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2462,13 +2462,13 @@
       "version": 1,
       "id": 19,
       "code": "REQ-019",
-      "title": "实现主单字段与箱明细抽取",
+      "title": "演示项目资料152",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员86",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2482,13 +2482,13 @@
       "version": 1,
       "id": 20,
       "code": "REQ-020",
-      "title": "实现人工复核与回写接口",
+      "title": "演示项目资料153",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员87",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2502,13 +2502,13 @@
       "version": 1,
       "id": 21,
       "code": "REQ-021",
-      "title": "执行附件解析与字段抽取回归",
+      "title": "演示项目资料154",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员88",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2522,13 +2522,13 @@
       "version": 1,
       "id": 22,
       "code": "REQ-022",
-      "title": "验证异常输入与访问权限",
+      "title": "演示项目资料155",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员89",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2542,13 +2542,13 @@
       "version": 1,
       "id": 23,
       "code": "REQ-023",
-      "title": "完成结果回写与重试联调",
+      "title": "演示项目资料156",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员90",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2562,13 +2562,13 @@
       "version": 1,
       "id": 24,
       "code": "REQ-024",
-      "title": "准备试点环境与生产配置",
+      "title": "演示项目资料157",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员91",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2582,13 +2582,13 @@
       "version": 1,
       "id": 25,
       "code": "REQ-025",
-      "title": "部署服务与配置监控告警",
+      "title": "演示项目资料158",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员92",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2602,13 +2602,13 @@
       "version": 1,
       "id": 26,
       "code": "REQ-026",
-      "title": "执行上线演练与回滚检查",
+      "title": "演示项目资料159",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员93",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2622,13 +2622,13 @@
       "version": 1,
       "id": 27,
       "code": "REQ-027",
-      "title": "整理用户培训与交付资料",
+      "title": "演示项目资料160",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员94",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2642,13 +2642,13 @@
       "version": 1,
       "id": 28,
       "code": "REQ-028",
-      "title": "收集首批使用反馈与改进建议",
+      "title": "演示项目资料161",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "in_progress",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员95",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2662,13 +2662,13 @@
       "version": 1,
       "id": 29,
       "code": "REQ-029",
-      "title": "优化长附件解析与处理速度",
+      "title": "演示项目资料162",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员96",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2682,13 +2682,13 @@
       "version": 1,
       "id": 30,
       "code": "REQ-030",
-      "title": "扩展字段规则与附件样例库",
+      "title": "演示项目资料163",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员97",
       "sourceCount": 0,
       "taskCount": 2,
       "confirmationNote": null,
@@ -2702,13 +2702,13 @@
       "version": 1,
       "id": 31,
       "code": "REQ-031",
-      "title": "建立版本回顾与持续交付节奏",
+      "title": "演示项目资料164",
       "customerStatement": null,
       "businessValue": null,
       "priority": "medium",
       "status": "confirmed",
       "ownerUserId": 1,
-      "ownerName": "陈家韵",
+      "ownerName": "演示成员98",
       "sourceCount": 0,
       "taskCount": 3,
       "confirmationNote": null,
@@ -2720,10 +2720,10 @@
       "id": 1211001,
       "projectId": 1210001,
       "code": "RISK-001",
-      "description": "试点邮箱授权及接口权限尚未齐备",
-      "impact": "若试点账号和接口访问权限未及时确认，邮件接入与端到端联调将无法按计划开展。",
-      "likelihood": "high",
-      "mitigation": "由项目负责人对齐客户接口人，列明账号、权限与验证方式，优先打通试点邮箱和测试接口。",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "ownerUserId": 1,
       "status": "open",
       "sourceDocumentId": null,
@@ -2736,10 +2736,10 @@
       "id": 1211002,
       "projectId": 1210001,
       "code": "RISK-002",
-      "description": "复杂附件格式的解析稳定性不足",
-      "impact": "旋转扫描件、多工作表及合并单元格可能导致识别缺失或字段位置偏差。",
-      "likelihood": "high",
-      "mitigation": "补齐不同格式的验证样例，逐项记录解析结果；对不确定字段保留来源并转人工复核。",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "ownerUserId": 2,
       "status": "mitigating",
       "sourceDocumentId": null,
@@ -2752,10 +2752,10 @@
       "id": 1211003,
       "projectId": 1210001,
       "code": "RISK-003",
-      "description": "业务字段缺失及填写口径不一致",
-      "impact": "不同客户邮件对同一业务字段的名称、单位与填写方式存在差异，影响结果一致性。",
-      "likelihood": "medium",
-      "mitigation": "维护字段字典与格式约定，缺失项保持为空；涉及业务歧义的结果由指定成员确认。",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "ownerUserId": 3,
       "status": "mitigating",
       "sourceDocumentId": null,
@@ -2768,10 +2768,10 @@
       "id": 1211004,
       "projectId": 1210001,
       "code": "RISK-004",
-      "description": "重复邮件与附件可能产生重复记录",
-      "impact": "转发邮件、重复投递或附件重命名可能使同一业务资料被多次处理。",
-      "likelihood": "medium",
-      "mitigation": "联合邮件标识和附件摘要做重复检查，保留疑似重复提示，并验证转发及重命名场景。",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "ownerUserId": 2,
       "status": "open",
       "sourceDocumentId": null,
@@ -2784,10 +2784,10 @@
       "id": 1211005,
       "projectId": 1210001,
       "code": "RISK-005",
-      "description": "上线环境与回滚检查仍需补齐",
-      "impact": "配置差异、监控遗漏或回滚资料不完整，可能增加试点发布后的排查成本。",
-      "likelihood": "low",
-      "mitigation": "按上线清单核对配置、权限和日志，准备回滚步骤，并在试点环境完成演练与交接。",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "ownerUserId": 2,
       "status": "mitigating",
       "sourceDocumentId": null,
@@ -2800,10 +2800,10 @@
       "id": 1211006,
       "projectId": 1210001,
       "code": "RISK-006",
-      "description": "项目资料命名与分类口径不统一",
-      "impact": "资料曾分散在不同位置，同名文件与阶段归类差异增加了成员查找和核对成本。",
-      "likelihood": "low",
-      "mitigation": "已统一按项目阶段归类，补齐文件名称与上传信息，并约定后续资料维护方式。",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "ownerUserId": 3,
       "status": "closed",
       "sourceDocumentId": null,
@@ -2816,32 +2816,32 @@
   "local": {
     "planning": {
       "stages": {
-        "6": "产品定位",
-        "7": "产品定位",
-        "8": "产品定位",
-        "9": "产品定位",
-        "10": "需求分析",
-        "11": "需求分析",
-        "12": "需求分析",
-        "13": "需求分析",
-        "14": "原型设计",
-        "15": "原型设计",
-        "16": "原型设计",
-        "17": "程序开发",
-        "18": "程序开发",
-        "19": "程序开发",
-        "20": "程序开发",
-        "21": "软件测试",
-        "22": "软件测试",
-        "23": "软件测试",
-        "24": "部署上线",
-        "25": "部署上线",
-        "26": "部署上线",
-        "27": "部署上线",
-        "28": "持续迭代",
-        "29": "持续迭代",
-        "30": "持续迭代",
-        "31": "持续迭代"
+        "6": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "7": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "8": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "9": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "10": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "11": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "12": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "13": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "14": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "15": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "16": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "17": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "18": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "19": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "20": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "21": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "22": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "23": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "24": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "25": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "26": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "27": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "28": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "29": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "30": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "31": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "collaborators": {
         "1001": [
@@ -3042,58 +3042,58 @@
       },
       "hiddenRequirements": [],
       "hiddenTasks": [],
-      "order": "desc",
+      "order": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "calendarAnchor": "2026-10-26",
       "memberColors": {
-        "1": "violet",
-        "2": "blue",
-        "3": "amber"
+        "1": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "2": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "3": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       }
     },
     "overview": {
-      "acceptance": "试点样例完成从邮箱接入到结果回写的端到端验证；每个抽取字段均可追溯到原始资料，未提供的信息保持为空。更正邮件、重复附件、旋转扫描件和多工作表等场景均有验证记录。人工修改与确认过程可回查，接口失败可查看原因并重试。上线前完成权限核验、异常告警检查、回滚演练及操作交接。",
+      "acceptance": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
       "keyItems": [
         {
           "id": "p54-p1-key-1",
-          "text": "11月25日：与客户确认第一批试点邮箱、账号权限及邮件拉取范围，由陈家韵统一跟进。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         },
         {
           "id": "p54-p1-key-2",
-          "text": "字段字典本周完成复核：提单号、船名航次、箱号、封签号与件重尺统一命名、数据类型和缺失值规则。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         },
         {
           "id": "p54-p1-key-3",
-          "text": "补充客户更正邮件与重复投递样例，确认多版本资料的选择规则，避免旧附件覆盖已确认结果。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         },
         {
           "id": "p54-p1-key-4",
-          "text": "多格式解析回归需补齐：旋转扫描件、模糊图片、合并单元格、多工作表及跨页表格。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         },
         {
           "id": "p54-p1-key-5",
-          "text": "人工复核页面保留来源定位，缺失字段与冲突字段分别提示；确认后的修改结果须可回查。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         },
         {
           "id": "p54-p1-key-6",
-          "text": "接口联调前核对 JSON 样例、测试地址和访问权限，明确回写失败后的重试及人工处理方式。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         },
         {
           "id": "p54-p1-key-7",
-          "text": "低置信度结果先进入待复核队列，负责人确认后再提交，业务侧需指定异常处理联系人。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         },
         {
           "id": "p54-p1-key-8",
-          "text": "部署前完成配置、日志、监控及回滚清单检查，试点环境先演练后交付。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         },
         {
           "id": "p54-p1-key-9",
-          "text": "试点结束收集操作人员反馈，按影响范围排序后进入下一轮需求评审。"
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
         }
       ],
       "architecture": {
         "system": [],
         "business": [],
-        "stackText": "方案示例：React 前端、Python／FastAPI 业务接口、OCR 与表格解析服务，统一使用 JSON 交换业务数据。",
+        "stackText": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "images": {
           "stack": []
         }
@@ -3141,324 +3141,324 @@
     "libraryLocalFiles": [
       {
         "id": "local:ref-r1",
-        "name": "客户访谈纪要.md",
+        "name": "演示项目资料165",
         "size": 201,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-11",
-        "uploader": "钱百胜",
-        "previewContent": "# 客户访谈纪要（演示材料）\n\n客户：宜运\n需求：集中归档项目资料，减少重复录入。\n人工确认的联调目标：2026-11-20。\n待办：确认客户接口访问权限。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-1",
-        "name": "业务访谈纪要与核心问题汇总.docx",
+        "name": "演示项目资料166",
         "size": 98304,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-10-26T01:30:00.000Z",
-        "uploader": "陈家韵",
-        "previewContent": "# 业务访谈纪要与核心问题汇总.docx\n\n## 资料说明\n梳理业务邮件处理方式与人工录入中的主要问题。\n\n## 主要内容\n- 对应阶段：产品定位\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-2",
-        "name": "项目价值与目标用户说明.pptx",
+        "name": "演示项目资料167",
         "size": 2516582,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-10-27T06:20:00.000Z",
-        "uploader": "钱百胜",
-        "previewContent": "# 项目价值与目标用户说明.pptx\n\n## 资料说明\n明确本期产品价值、使用角色与预期收益。\n\n## 主要内容\n- 对应阶段：产品定位\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-3",
-        "name": "业务场景与现状调研记录.xlsx",
+        "name": "演示项目资料168",
         "size": 131072,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-10-28T02:15:00.000Z",
-        "uploader": "王栩",
-        "previewContent": "# 业务场景与现状调研记录.xlsx\n\n## 资料说明\n记录典型邮件场景、附件类型及处理频次。\n\n## 主要内容\n- 对应阶段：产品定位\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-4",
-        "name": "需求范围与优先级清单.xlsx",
+        "name": "演示项目资料169",
         "size": 184320,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-10-30T01:40:00.000Z",
-        "uploader": "陈家韵",
-        "previewContent": "# 需求范围与优先级清单.xlsx\n\n## 资料说明\n整理需求优先级、本期范围与后续迭代方向。\n\n## 主要内容\n- 对应阶段：需求分析\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-5",
-        "name": "邮件及附件字段需求规格说明.docx",
+        "name": "演示项目资料170",
         "size": 245760,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-02T03:10:00.000Z",
-        "uploader": "钱百胜",
-        "previewContent": "# 邮件及附件字段需求规格说明.docx\n\n## 资料说明\n定义正文与附件中的目标字段、格式和校验要求。\n\n## 主要内容\n- 对应阶段：需求分析\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-6",
-        "name": "需求评审纪要.md",
+        "name": "演示项目资料171",
         "size": 18432,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-03T08:25:00.000Z",
-        "uploader": "王栩",
-        "previewContent": "# 需求评审纪要.md\n\n## 资料说明\n归纳需求评审结论与尚待确认的事项。\n\n## 主要内容\n- 对应阶段：需求分析\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-7",
-        "name": "客户业务邮件与多格式附件字段识别、缺失信息校验及人工复核页面交互原型说明（含首轮评审意见、异常状态补充与修改记录）.pdf",
+        "name": "演示项目资料172",
         "size": 4404019,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-05T02:00:00.000Z",
-        "uploader": "陈家韵",
-        "previewContent": "# 客户业务邮件与多格式附件字段识别、缺失信息校验及人工复核页面交互原型说明（含首轮评审意见、异常状态补充与修改记录）.pdf\n\n## 资料说明\n说明邮件列表、附件预览、字段复核与结果确认页面。\n\n## 主要内容\n- 对应阶段：原型设计\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-8",
-        "name": "交互流程与异常状态设计.pptx",
+        "name": "演示项目资料173",
         "size": 3145728,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-06T06:45:00.000Z",
-        "uploader": "钱百胜",
-        "previewContent": "# 交互流程与异常状态设计.pptx\n\n## 资料说明\n展示操作路径及缺失、失败和待确认状态。\n\n## 主要内容\n- 对应阶段：原型设计\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-9",
-        "name": "原型评审与修改记录.md",
+        "name": "演示项目资料174",
         "size": 26624,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-09T01:20:00.000Z",
-        "uploader": "王栩",
-        "previewContent": "# 原型评审与修改记录.md\n\n## 资料说明\n记录页面原型的评审意见与本轮修改结果。\n\n## 主要内容\n- 对应阶段：原型设计\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-10",
-        "name": "核心接口与JSON字段约定.md",
+        "name": "演示项目资料175",
         "size": 32768,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-10T02:35:00.000Z",
-        "uploader": "陈家韵",
-        "previewContent": "# 核心接口与JSON字段约定.md\n\n## 资料说明\n统一接口输入、输出结构及字段命名规范。\n\n## 主要内容\n- 对应阶段：程序开发\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-11",
-        "name": "多格式附件解析技术方案.docx",
+        "name": "演示项目资料176",
         "size": 327680,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-11T07:10:00.000Z",
-        "uploader": "钱百胜",
-        "previewContent": "# 多格式附件解析技术方案.docx\n\n## 资料说明\n描述 Word、Excel、PDF 附件的处理规则。\n\n## 主要内容\n- 对应阶段：程序开发\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-12",
-        "name": "开发任务与接口联调排期.xlsx",
+        "name": "演示项目资料177",
         "size": 225280,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-12T01:50:00.000Z",
-        "uploader": "王栩",
-        "previewContent": "# 开发任务与接口联调排期.xlsx\n\n## 资料说明\n汇总开发分工、联调顺序与待确认的依赖项。\n\n## 主要内容\n- 对应阶段：程序开发\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-13",
-        "name": "测试用例与异常数据验证清单.xlsx",
+        "name": "演示项目资料178",
         "size": 368640,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-13T02:40:00.000Z",
-        "uploader": "陈家韵",
-        "previewContent": "# 测试用例与异常数据验证清单.xlsx\n\n## 资料说明\n覆盖正常路径、缺失字段、重复附件与异常格式。\n\n## 主要内容\n- 对应阶段：软件测试\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-14",
-        "name": "端到端功能测试报告.pdf",
+        "name": "演示项目资料179",
         "size": 1887437,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-16T08:15:00.000Z",
-        "uploader": "钱百胜",
-        "previewContent": "# 端到端功能测试报告.pdf\n\n## 资料说明\n汇总邮件接入、字段提取到人工复核的测试结果。\n\n## 主要内容\n- 对应阶段：软件测试\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-15",
-        "name": "测试问题复盘与修复说明.docx",
+        "name": "演示项目资料180",
         "size": 204800,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-17T03:30:00.000Z",
-        "uploader": "王栩",
-        "previewContent": "# 测试问题复盘与修复说明.docx\n\n## 资料说明\n记录测试发现、修复结果与回归验证结论。\n\n## 主要内容\n- 对应阶段：软件测试\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-16",
-        "name": "生产环境部署、上线验证与异常回滚操作手册（含试点环境配置及发布前检查记录）.docx",
+        "name": "演示项目资料181",
         "size": 409600,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-18T01:30:00.000Z",
-        "uploader": "陈家韵",
-        "previewContent": "# 生产环境部署、上线验证与异常回滚操作手册（含试点环境配置及发布前检查记录）.docx\n\n## 资料说明\n整理部署准备、发布步骤与回滚检查事项。\n\n## 主要内容\n- 对应阶段：部署上线\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-17",
-        "name": "上线检查与发布确认清单.xlsx",
+        "name": "演示项目资料182",
         "size": 147456,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-19T06:10:00.000Z",
-        "uploader": "钱百胜",
-        "previewContent": "# 上线检查与发布确认清单.xlsx\n\n## 资料说明\n逐项确认配置、权限、监控与发布责任人。\n\n## 主要内容\n- 对应阶段：部署上线\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-18",
-        "name": "系统交付与操作培训.pptx",
+        "name": "演示项目资料183",
         "size": 5242880,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-20T02:00:00.000Z",
-        "uploader": "王栩",
-        "previewContent": "# 系统交付与操作培训.pptx\n\n## 资料说明\n向试点成员介绍主要功能与日常操作流程。\n\n## 主要内容\n- 对应阶段：部署上线\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-19",
-        "name": "试点运行反馈与优化建议.md",
+        "name": "演示项目资料184",
         "size": 22528,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-23T01:20:00.000Z",
-        "uploader": "陈家韵",
-        "previewContent": "# 试点运行反馈与优化建议.md\n\n## 资料说明\n收集使用反馈、体验问题与近期优化建议。\n\n## 主要内容\n- 对应阶段：持续迭代\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-20",
-        "name": "性能优化与后续版本规划.pptx",
+        "name": "演示项目资料185",
         "size": 3460301,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-23T07:40:00.000Z",
-        "uploader": "钱百胜",
-        "previewContent": "# 性能优化与后续版本规划.pptx\n\n## 资料说明\n整理处理速度、稳定性及后续版本的改进方向。\n\n## 主要内容\n- 对应阶段：持续迭代\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-21",
-        "name": "迭代成果与使用反馈汇总.pdf",
+        "name": "演示项目资料186",
         "size": 1468006,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-24T01:15:00.000Z",
-        "uploader": "王栩",
-        "previewContent": "# 迭代成果与使用反馈汇总.pdf\n\n## 资料说明\n汇总本轮改进成果、验证结果与后续待办。\n\n## 主要内容\n- 对应阶段：持续迭代\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-22",
-        "name": "项目沟通与协作约定.md",
+        "name": "演示项目资料187",
         "size": 14336,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-24T02:05:00.000Z",
-        "uploader": "陈家韵",
-        "previewContent": "# 项目沟通与协作约定.md\n\n## 资料说明\n说明资料命名、成员协作与问题沟通的约定。\n\n## 主要内容\n- 对应阶段：其他\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-23",
-        "name": "客户邮件样例及附件格式参考.pdf",
+        "name": "演示项目资料188",
         "size": 2831155,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-24T02:30:00.000Z",
-        "uploader": "钱百胜",
-        "previewContent": "# 客户邮件样例及附件格式参考.pdf\n\n## 资料说明\n汇集常见邮件样例与附件格式供成员查阅。\n\n## 主要内容\n- 对应阶段：其他\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       {
         "id": "local:ref-p42-p1-ref-24",
-        "name": "项目成员沟通与会议安排.xlsx",
+        "name": "演示项目资料189",
         "size": 77824,
-        "mime": "application/octet-stream",
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-24T03:00:00.000Z",
-        "uploader": "王栩",
-        "previewContent": "# 项目成员沟通与会议安排.xlsx\n\n## 资料说明\n整理项目沟通安排、会议主题与参与成员。\n\n## 主要内容\n- 对应阶段：其他\n- 整理主要结论、检查事项与后续安排。\n- 供项目成员查阅和核对。\n"
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       }
     ],
     "libraryFiles": {
       "local:ref-r1": {
-        "stage": "其他"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-1": {
-        "stage": "产品定位"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-2": {
-        "stage": "产品定位"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-3": {
-        "stage": "产品定位"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-4": {
-        "stage": "需求分析"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-5": {
-        "stage": "需求分析"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-6": {
-        "stage": "需求分析"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-7": {
-        "stage": "原型设计"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-8": {
-        "stage": "原型设计"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-9": {
-        "stage": "原型设计"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-10": {
-        "stage": "程序开发"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-11": {
-        "stage": "程序开发"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-12": {
-        "stage": "程序开发"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-13": {
-        "stage": "软件测试"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-14": {
-        "stage": "软件测试"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-15": {
-        "stage": "软件测试"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-16": {
-        "stage": "部署上线"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-17": {
-        "stage": "部署上线"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-18": {
-        "stage": "部署上线"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-19": {
-        "stage": "持续迭代"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-20": {
-        "stage": "持续迭代"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-21": {
-        "stage": "持续迭代"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-22": {
-        "stage": "其他"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-23": {
-        "stage": "其他"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       },
       "local:ref-p42-p1-ref-24": {
-        "stage": "其他"
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
       }
     },
     "libraryRepos": [
       {
         "id": "local:p45-p1-repository-1",
-        "name": "Cargoplus 邮件处理服务",
-        "url": "https://git.example.com/cargoplus/mail-agent-service",
-        "branch": "main",
-        "maintainer": "钱百胜",
-        "description": "邮件接入、附件解析、字段抽取与结果回写。",
+        "name": "演示项目资料190",
+        "url": "",
+        "branch": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "maintainer": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-24T02:00:00.000Z"
       },
       {
         "id": "local:p45-p1-repository-2",
-        "name": "Cargoplus 人工复核工作台",
-        "url": "https://git.example.com/cargoplus/review-console",
-        "branch": "develop",
-        "maintainer": "王栩",
-        "description": "字段核对、异常确认与处理记录查询。",
+        "name": "演示项目资料191",
+        "url": "",
+        "branch": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "maintainer": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
         "createdAt": "2026-11-23T06:20:00.000Z"
       }
     ],

@@ -2,11 +2,11 @@ import "dotenv/config";
 
 /**
  * Node 24 的 fetch 在 NODE_USE_ENV_PROXY=1 时会走 HTTP_PROXY；
- * 内网 openJiuwen（172.16.1.17 / 隧道网桥 172.30.0.1）必须直连，
+ * 内网 openJiuwen（192.0.2.20 / 隧道网桥 172.30.0.1）必须直连，
  * 否则请求会被本机代理拦截成 502。这里在应用启动早期把内网主机
  * 追加进 NO_PROXY（dotenv 已先执行，undici 全局 dispatcher 尚未创建）。
  */
-const DIRECT_HOSTS = ["172.16.1.17", "172.30.0.1"];
+const DIRECT_HOSTS = ["192.0.2.20", "172.30.0.1"];
 {
   const current = process.env.NO_PROXY ?? process.env.no_proxy ?? "";
   const merged = Array.from(new Set([...current.split(","), ...DIRECT_HOSTS].map(item => item.trim()).filter(Boolean))).join(",");

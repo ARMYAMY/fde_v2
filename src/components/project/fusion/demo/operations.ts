@@ -1,4 +1,4 @@
-import seed from "./cargoplus.json";
+import seed from "./sample-project.json";
 import { readBrowserData, type BrowserData } from "./data";
 import { browserProjectId } from "./enabled";
 import { mutateRisk } from "./riskMutations";
