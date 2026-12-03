@@ -51,7 +51,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await info.attach("requirement-title-" + viewport.width, {
-      body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+      body: await page.screenshot({ animations: "disabled", type: "jpeg", quality: 55 }),
+      contentType: "image/jpeg",
     });
 
     await rename(second, "支持批量导入", "独立需求");
