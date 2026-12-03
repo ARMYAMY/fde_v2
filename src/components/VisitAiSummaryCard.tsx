@@ -362,6 +362,12 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId, summaryId
                     拒绝
                   </button>
                 </div>
+                {exactReview && acceptCandidateMut.variables?.candidateId === candidate.id && acceptCandidateMut.error && (
+                  <p role="alert" className="text-sm text-red-700">{acceptCandidateMut.error.message}</p>
+                )}
+                {exactReview && rejectCandidateMut.variables?.candidateId === candidate.id && rejectCandidateMut.error && (
+                  <p role="alert" className="text-sm text-red-700">{rejectCandidateMut.error.message}</p>
+                )}
               </div>
             ))}
           </div>

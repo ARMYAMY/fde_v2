@@ -5,7 +5,7 @@
  * 进程重启后由 recoverPendingTasks 恢复持久化任务；补偿扫描只负责
  * 为从未创建过任务的历史拜访补建任务。
  */
-import { eq, or, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { analysisTasks } from "@db/schema";
 import { getDb } from "../queries/connection";
 import { runVisitAnalysis } from "./analysisService";
@@ -36,8 +36,15 @@ export async function recoverPendingTasks(): Promise<{ queued: number; failed: n
   let failed = 0;
 
   for (const task of tasks) {
+    // 启动恢复与在线提交可重叠。当前进程已接管的任务由原执行继续处理。
+    if (task.id === activeTaskId || queue.includes(task.id)) continue;
+    const unchanged = and(
+      eq(analysisTasks.id, task.id),
+      eq(analysisTasks.version, task.version),
+      eq(analysisTasks.status, task.status),
+    );
     if (task.retryCount >= MAX_TASK_ATTEMPTS) {
-      await db
+      const changed = db
         .update(analysisTasks)
         .set({
           status: "failed",
@@ -47,15 +54,16 @@ export async function recoverPendingTasks(): Promise<{ queued: number; failed: n
           version: sql`${analysisTasks.version} + 1`,
           updatedAt: new Date(),
         })
-        .where(eq(analysisTasks.id, task.id));
-      failed++;
+        .where(unchanged)
+        .run().changes;
+      failed += changed;
       continue;
     }
 
     if (task.status === "running") {
       const transition = getFailureTransition(task.retryCount);
       if (transition.status === "failed") {
-        await db
+        const changed = db
           .update(analysisTasks)
           .set({
             retryCount: transition.retryCount,
@@ -67,12 +75,13 @@ export async function recoverPendingTasks(): Promise<{ queued: number; failed: n
             version: sql`${analysisTasks.version} + 1`,
             updatedAt: new Date(),
           })
-          .where(eq(analysisTasks.id, task.id));
-        failed++;
+          .where(unchanged)
+          .run().changes;
+        failed += changed;
         continue;
       }
 
-      await db
+      const changed = db
         .update(analysisTasks)
         .set({
           retryCount: transition.retryCount,
@@ -84,7 +93,9 @@ export async function recoverPendingTasks(): Promise<{ queued: number; failed: n
           version: sql`${analysisTasks.version} + 1`,
           updatedAt: new Date(),
         })
-        .where(eq(analysisTasks.id, task.id));
+        .where(unchanged)
+        .run().changes;
+      if (!changed) continue;
     }
 
     enqueueAnalysis(task.id);

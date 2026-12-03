@@ -26,6 +26,8 @@ vi.mock("../../api/services/analysisWorker", () => ({ enqueueAnalysis: vi.fn() }
 
 import { appRouter } from "../../api/router";
 import * as llm from "../../api/lib/llm";
+import * as aiResources from "../../api/services/aiResources";
+import * as aiServiceConfig from "../../api/services/aiServiceConfig";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { runVisitAnalysis } from "../../api/services/analysisService";
 import { claimAnalysisTask } from "../../api/services/analysisTaskStore";
@@ -159,6 +161,35 @@ describe("registered visit material organization", () => {
     expect(db.select().from(schema.analysisTasks).where(eq(schema.analysisTasks.id, taskId)).get())
       .toMatchObject({ status: "failed", resultId: null });
     expect(db.select().from(schema.visitSummaries).all()).toEqual([]);
+  });
+
+  it("keeps an active batch running when delayed startup recovery scans the queue", async () => {
+    const { owner, first } = await fixture();
+    const { taskId } = await owner.visitAnalysis.organizeMaterialBatch(first);
+    const worker = await vi.importActual<typeof import("../../api/services/analysisWorker")>(
+      "../../api/services/analysisWorker"
+    );
+    vi.spyOn(aiResources, "aiHasCapacity").mockReturnValue(true);
+    vi.spyOn(aiServiceConfig, "aiWorkPaused").mockReturnValue(false);
+    const result = modelResult(olderText);
+    let finishModel!: (value: typeof result) => void;
+    const response = new Promise<typeof result>(resolve => { finishModel = resolve; });
+    const model = vi.spyOn(llm, "chatJson").mockReturnValueOnce(response);
+
+    worker.enqueueAnalysis(taskId);
+    try {
+      await vi.waitFor(() => expect(model).toHaveBeenCalledTimes(1));
+      expect(await worker.recoverPendingTasks()).toEqual({ queued: 0, failed: 0 });
+      expect(await owner.visitAnalysis.getMaterialBatch(first)).toMatchObject({ status: "organizing" });
+      expect(db.select().from(schema.analysisTasks).where(eq(schema.analysisTasks.id, taskId)).get())
+        .toMatchObject({ status: "running", retryCount: 0 });
+    } finally {
+      finishModel(result);
+    }
+    await vi.waitFor(async () => {
+      expect(await owner.visitAnalysis.getMaterialBatch(first)).toMatchObject({ status: "done" });
+    });
+    expect(model).toHaveBeenCalledTimes(1);
   });
 
   it("retries a parse failure on the same task, resumes the older version, and opens the matching review", async () => {

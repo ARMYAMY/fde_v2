@@ -381,7 +381,7 @@ export default function CustomerDetail() {
       </Card>
 
       {/* ── AI 拜访总结 + 环比（v2.1）── */}
-      {customer?.customerGroupId != null && (
+      {customer?.customerGroupId != null ? (
         <VisitMaterialBatches
           key={customer.id}
           customerGroupId={customer.customerGroupId}
@@ -390,7 +390,7 @@ export default function CustomerDetail() {
           visitAt={customer.visitAt}
           isRegisteredVisit={isPendingVisit}
         />
-      )}
+      ) : customer && <p className="text-sm text-zinc-500">未找到本次拜访登记的原文。</p>}
       {!isPendingVisit && numericId != null && (
         <VisitAiSummaryCard visitId={numericId} customerGroupId={customer?.customerGroupId} />
       )}

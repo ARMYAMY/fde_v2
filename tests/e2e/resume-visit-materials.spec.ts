@@ -15,6 +15,7 @@ test("opens an exact registered version, retries that version and opens its revi
   const secondOriginal = "后续登记的不同原文。";
   const secondVersion = 2;
   const summaryId = 7890;
+  const conflictMessage = "已有相同的行动项，请刷新后核对";
   const requests: unknown[] = [];
   const reviewRequests: unknown[] = [];
   const candidateRequests: unknown[] = [];
@@ -27,6 +28,10 @@ test("opens an exact registered version, retries that version and opens its revi
     status = requests.length === 1 ? "failed" : "done";
     await route.fulfill({ json: [{ result: { data: { json: { taskId: 540 } } } }] });
   });
+  await page.route("**/api/trpc/candidate.accept*", route => route.fulfill({
+    status: 409,
+    json: [{ error: { json: { message: conflictMessage, code: -32009, data: { code: "CONFLICT", httpStatus: 409 } } } }],
+  }));
   await page.route(/\/api\/trpc\/[^?]*(visitAnalysis\.(listMaterialBatches|getMaterialBatch|latest)|candidate\.inbox)/, async route => {
     const url = new URL(route.request().url());
     const procedures = url.pathname.split("/").at(-1)!.split(",");
@@ -65,7 +70,10 @@ test("opens an exact registered version, retries that version and opens its revi
         };
       } else if (procedure === "candidate.inbox" && input?.sourceSummaryId === summaryId) {
         candidateRequests.push(input);
-        result = { items: [] };
+        result = { items: [{
+          id: 417, version: 1, operation: "create", evidenceQuote: "第一次登记的脱敏原文。",
+          payload: { owner: "customer", content: "提供验收清单", dueDate: null, suggestedPriority: null },
+        }] };
       }
       if (result) response[index] = { result: { data: { json: result } } };
     }
@@ -95,6 +103,8 @@ test("opens an exact registered version, retries that version and opens its revi
   await expect.poll(() => candidateRequests).toContainEqual({
     sourceVisitId: visitId, sourceSummaryId: summaryId, status: "pending", limit: 20,
   });
+  await oldBatch.getByRole("button", { name: "接受", exact: true }).click();
+  await expect(oldBatch.getByRole("alert")).toContainText(conflictMessage);
   expect(await api.customer.listByName.query({ name: customerName })).toHaveLength(1);
 
   canOrganize = false;
