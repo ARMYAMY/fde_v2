@@ -5,6 +5,9 @@ on:
       rollback_only:
         type: boolean
         default: false
+      business_only:
+        type: boolean
+        default: false
     outputs:
       valid:
         value: ${{ jobs.scope.outputs.valid }}
@@ -36,10 +39,13 @@ jobs:
           fetch-depth: 0
       - name: Test scope, failure gate and log transport
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+      - name: Test native dependency cache identity rules
+        run: node --test scripts/ci/native-cache.test.mjs
       - name: Inspect complete diff and documentation links
         id: scope
         env:
           FDE_ROLLBACK_ONLY: ${{ inputs.rollback_only }}
+          FDE_BUSINESS_ONLY: ${{ inputs.business_only }}
         run: python3 scripts/ci/scope.py
       - name: Retain scope decision
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

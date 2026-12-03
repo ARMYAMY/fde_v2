@@ -3,6 +3,7 @@ set -euo pipefail
 
 # This runs only in the hosted runner's offline, resource-limited container.
 # The disposable workspace is the only writable tree; nothing is removed.
+prepare_started=$SECONDS
 mkdir /scratch/workspace /scratch/tmp /scratch/home /scratch/cache
 cp -a --no-preserve=ownership /source/. /scratch/workspace/
 cp -a --no-preserve=ownership /dependencies/node_modules /scratch/workspace/node_modules
@@ -10,17 +11,19 @@ cd /scratch/workspace
 mkdir /scratch/type-baseline
 cp -a --no-preserve=ownership /type-baseline-source/. /scratch/type-baseline/
 ln -s /scratch/workspace/node_modules /scratch/type-baseline/node_modules
+echo "FDE_PREP_TIMING copy-and-baseline seconds=$((SECONDS-prepare_started))"
 
-# The image prepared packages without running install hooks. Build the native
-# SQLite dependency here, offline, using the Node headers already in the image.
+# The dependency-only image compiled SQLite in a BuildKit network=none step.
+# Verify Node/ABI, lockfile and binary bytes, then load it inside this bounded,
+# offline container. A cache hit never skips the current candidate's tests.
+native_started=$SECONDS
 env -i PATH=/usr/local/bin:/usr/bin:/bin \
   HOME=/scratch/home TMPDIR=/scratch/tmp \
-  npm_config_cache=/scratch/cache npm_config_build_from_source=true \
-  npm_config_nodedir=/usr/local \
-  npm rebuild better-sqlite3 --offline
+  node scripts/ci/native-cache.mjs verify /dependencies/native-build.json
+echo "FDE_PREP_TIMING native-cache-verify seconds=$((SECONDS-native_started))"
 
 case "${FDE_CI_LANE:-}" in
-all|all|backend|quality|browser)
+all|backend|quality|browser)
   env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
     FDE_CI_LANE="$FDE_CI_LANE" \
     node scripts/ci/run-foundation.mjs

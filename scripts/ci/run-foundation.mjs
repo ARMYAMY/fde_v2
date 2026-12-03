@@ -77,8 +77,10 @@ function testEnvironment(extra = {}) {
   };
 }
 function check(name,args,env) {
+  const started = performance.now();
   console.log(`CHECK_START ${name}`);
   const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:240_000});
+  console.log(`FDE_CHECK_TIMING ${JSON.stringify({lane,name,elapsedSeconds:Math.round((performance.now()-started)/10)/100,status:result.status,signal:result.signal})}`);
   if(result.error || result.status!==0) {
     console.error(`CHECK_FAILED ${name}`);
     throw result.error ?? Error(`${name} exited ${result.status ?? result.signal}`);

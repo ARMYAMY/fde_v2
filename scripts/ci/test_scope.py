@@ -96,6 +96,19 @@ class Rules(unittest.TestCase):
         self.assertTrue(result["legacy_vm"])
         self.assertFalse(result["package"] or result["package_vm"])
 
+    def test_manual_business_benchmark_is_explicit_and_not_pr_selection(self):
+        result = scope.plan({}, "workflow_dispatch", "a" * 40, business_only=True)
+        self.assertTrue(result["valid"] and result["business"])
+        self.assertFalse(result["package"] or result["package_vm"] or result["legacy_vm"])
+        self.assertIn("NOT validated", result["reasons"][0])
+        with patch.object(scope, "complete_diff", side_effect=ValueError("unreadable PR")):
+            result = scope.plan({}, "pull_request", "a" * 40, business_only=True)
+        self.assertFalse(result["valid"])
+        self.assertTrue(result["package_vm"] and result["legacy_vm"])
+
+    def test_conflicting_manual_subsets_fail(self):
+        self.assertFalse(scope.plan({}, "workflow_dispatch", "a" * 40, rollback_only=True, business_only=True)["valid"])
+
 
 class Results(unittest.TestCase):
     def needs(self, selected="true", result="success"):

@@ -12,6 +12,10 @@ on:
         description: Run only the HTTPS rollback rehearsal with synthetic data
         type: boolean
         default: false
+      business_only:
+        description: Benchmark complete business checks only; no package/VM/release acceptance
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,15 +30,21 @@ jobs:
     uses: ./.github/workflows/ci-scope.yml
     with:
       rollback_only: ${{ inputs.rollback_only || false }}
+      business_only: ${{ inputs.business_only || false }}
 
   business:
-    name: complete-business-regression
+    name: business-${{ matrix.lane }}
     needs: scope
     if: needs.scope.outputs.business == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Free standard hosted runners: parallelize only after the repo is public.
+        lane: ${{ fromJSON(github.event.repository.private && '["all"]' || '["backend","quality","browser"]') }}
     env:
-      FDE_CI_LANE: all
+      FDE_CI_LANE: ${{ matrix.lane }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,7 +52,10 @@ jobs:
           clean: false
       - name: Prepare cached dependency-only tools
         uses: ./scripts/ci
+        with:
+          cache_write: ${{ matrix.lane == 'backend' || matrix.lane == 'all' }}
       - name: Checkout approved frontend type baseline
+        if: matrix.lane == 'quality' || matrix.lane == 'all'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653
@@ -58,7 +71,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: isolated-test-reports
+          name: isolated-test-reports-${{ matrix.lane }}
           path: ${{ runner.temp }}/fde-test-reports/*.json
           if-no-files-found: error
           retention-days: 1
@@ -81,6 +94,8 @@ jobs:
           persist-credentials: false
           clean: false
       - uses: ./scripts/ci
+        with:
+          cache_write: 'false'
       - name: Checkout first-cut rollback source without credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -101,7 +116,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
       - name: Build an exact-commit production release after checks
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only && !inputs.business_only
         shell: bash
         run: |
           set -euo pipefail
@@ -128,7 +143,7 @@ jobs:
                 node scripts/ci/build-release.mjs
             '
       - name: Retain verified production release
-        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only && !inputs.business_only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: production-release-${{ github.sha }}

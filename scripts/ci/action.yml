@@ -1,5 +1,9 @@
 name: Prepare offline CI tools
 description: Cache dependency-only image layers; never cache test results or source
+inputs:
+  cache_write:
+    description: Only one parallel lane exports the shared dependency cache
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -12,8 +16,8 @@ runs:
         load: true
         push: false
         provenance: false
-        cache-from: type=gha,scope=fde-tools-${{ runner.os }}-${{ hashFiles('scripts/ci/Dockerfile', 'package.json', 'pnpm-lock.yaml', '.dockerignore') }}
-        cache-to: type=gha,mode=max,ignore-error=true,scope=fde-tools-${{ runner.os }}-${{ hashFiles('scripts/ci/Dockerfile', 'package.json', 'pnpm-lock.yaml', '.dockerignore') }}
+        cache-from: type=gha,scope=fde-tools-${{ runner.os }}-${{ hashFiles('scripts/ci/Dockerfile', 'scripts/ci/native-cache.mjs', 'package.json', 'pnpm-lock.yaml', '.dockerignore') }}
+        cache-to: ${{ inputs.cache_write == 'true' && format('type=gha,mode=max,ignore-error=true,scope=fde-tools-{0}-{1}', runner.os, hashFiles('scripts/ci/Dockerfile', 'scripts/ci/native-cache.mjs', 'package.json', 'pnpm-lock.yaml', '.dockerignore')) || '' }}
       env:
         DOCKER_BUILD_SUMMARY: false
         DOCKER_BUILD_RECORD_UPLOAD: false

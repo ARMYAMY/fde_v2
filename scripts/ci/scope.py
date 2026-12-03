@@ -132,8 +132,14 @@ def check_doc_links(paths, ref):
             git("cat-file", "-e", f"{ref}:{resolved}")
 
 
-def plan(event, event_name, candidate, rollback_only=False):
+def plan(event, event_name, candidate, rollback_only=False, business_only=False):
     if event_name == "workflow_dispatch":
+        if business_only and rollback_only:
+            return dict(valid=False, business=True, legacy_vm=True, package=True, package_vm=True,
+                        candidate=candidate, paths=[], reasons=["Conflicting manual scopes; final gate must fail"])
+        if business_only:
+            return dict(valid=True, business=True, legacy_vm=False, package=False, package_vm=False,
+                        candidate=candidate, paths=[], reasons=["Manual complete-business benchmark only; package/VM/release NOT validated; not full CI acceptance"])
         return dict(valid=True, business=not rollback_only, legacy_vm=True, package=not rollback_only, package_vm=not rollback_only,
                     candidate=candidate, reasons=["Manual dispatch: full applicable validation"], paths=[])
     try:
@@ -155,7 +161,8 @@ def plan(event, event_name, candidate, rollback_only=False):
 
 if __name__ == "__main__":
     result = plan(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")),
-                  os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_SHA"], os.environ.get("FDE_ROLLBACK_ONLY") == "true")
+                  os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_SHA"], os.environ.get("FDE_ROLLBACK_ONLY") == "true",
+                  os.environ.get("FDE_BUSINESS_ONLY") == "true")
     print(json.dumps(result, ensure_ascii=False, indent=2))
     Path("ci-scope.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
