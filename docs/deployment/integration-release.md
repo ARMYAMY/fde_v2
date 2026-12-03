@@ -59,6 +59,6 @@ release-manifest.json         来源、依赖、资源、构建和文件摘要
 
 运行前由受控环境提供绝对 DATABASE_PATH、PROJECT_FILE_ROOT、TMPDIR、DOTENV_CONFIG_PATH 和 APP_SECRET，数据/配置必须在 release 外。启动器默认关闭后台处理、项目 AI、GitHub 写入和中台自动沉淀；这不等于全应用不存在其他外部接口，启用能力前逐项确认凭据、网络和授权。
 
-本包携带 Node 与 JS/原生运行依赖，不携带 Linux 内核、glibc 等 OS 库；目标须匹配记录的 Ubuntu 24.04 x86_64 前置项。后续 C 演练仍需覆盖 Nginx 或集团入口、systemd 与挂载保护、运行账号权限、Worker 停止恢复，以及对应部署拓扑的联合备份恢复。
+目标系统须满足运行包清单中登记的 Ubuntu 24.04 x86_64 系统库前置条件。[C 第二批服务与数据盘演练](integration-systemd.md)使用真实 systemd 验证运行账号、服务重启和挂载异常。集团入口或 Nginx、Worker 中断恢复及最终部署拓扑的联合恢复分别验收。
 
 D 需要单独服务器授权。当前工具不创建 /data/fde，不改服务配置、端口、账号或防火墙，不切 current，不重启任何真实服务。未合入可修订任务分支；合入后通过反向 PR 撤回，保留旧包，不自动删除工作树或备份。
