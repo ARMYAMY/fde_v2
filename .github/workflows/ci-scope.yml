@@ -35,7 +35,7 @@ jobs:
           clean: false
           fetch-depth: 0
       - name: Test scope, failure gate and log transport
-        run: python3 -m unittest discover -s scripts/ci -p test_scope.py -v
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
       - name: Inspect complete diff and documentation links
         id: scope
         env:
@@ -47,4 +47,4 @@ jobs:
           name: ci-scope-${{ github.workflow }}-${{ github.run_attempt }}
           path: ci-scope.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

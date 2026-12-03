@@ -46,7 +46,7 @@ process.on("exit",()=>{
 if (process.platform !== "linux" || process.cwd() !== "/scratch/workspace")
   throw new Error("Run only inside the configured hosted offline container");
 const lane = process.env.FDE_CI_LANE;
-if (!["backend", "quality", "browser"].includes(lane)) throw new Error("Explicit CI lane required");
+if (!["all", "backend", "quality", "browser"].includes(lane)) throw new Error("Explicit CI lane required");
 function testEnvironment(extra = {}) {
   const runId = randomUUID();
   const root = path.join(process.cwd(), ".local", "test-runs", runId);
@@ -87,12 +87,12 @@ function check(name,args,env) {
 }
 fs.mkdirSync("/scratch/reports");
 const env=testEnvironment();
-if (lane === "quality") {
+if (["all", "quality"].includes(lane)) {
   check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
   check("frontend components",["node_modules/vitest/vitest.mjs","run","--config","vitest.ui.config.ts"],env);
   check("lint",["node_modules/eslint/bin/eslint.js","."],env);
 }
-if (lane === "backend") {
+if (["all", "backend"].includes(lane)) {
   check("architecture boundaries",["scripts/architecture/check.mjs"],env);
   try {
     check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
@@ -106,7 +106,7 @@ if (lane === "backend") {
     }
   }
 }
-if (lane === "browser") {
+if (["all", "browser"].includes(lane)) {
   const browserEnv=testEnvironment({
     FEATURE_OPENJIUWEN_KB:"false",
     FEATURE_PROJECT_DOCUMENT_PARSE:"true",

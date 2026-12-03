@@ -20,7 +20,7 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin \
   npm rebuild better-sqlite3 --offline
 
 case "${FDE_CI_LANE:-}" in
-backend|quality|browser)
+all|all|backend|quality|browser)
   env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
     FDE_CI_LANE="$FDE_CI_LANE" \
     node scripts/ci/run-foundation.mjs

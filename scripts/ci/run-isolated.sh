@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-case "${FDE_CI_LANE:?}" in backend|quality|browser|deployment) ;; *) exit 1 ;; esac
+case "${FDE_CI_LANE:?}" in all|backend|quality|browser|deployment) ;; *) exit 1 ;; esac
 source_dir="${RUNNER_TEMP}/fde-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 baseline_dir="${RUNNER_TEMP}/fde-type-baseline-${GITHUB_RUN_ID}"
 rollback_dir="${RUNNER_TEMP}/fde-https-rollback-${GITHUB_RUN_ID}"
 mkdir "$source_dir" "$baseline_dir" "$rollback_dir"
 git archive HEAD | tar -x -C "$source_dir"
-if [[ "$FDE_CI_LANE" == quality ]]; then
+if [[ "$FDE_CI_LANE" == quality || "$FDE_CI_LANE" == all ]]; then
   test "$(git -C .ci-type-baseline rev-parse HEAD)" = 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653
   git -C .ci-type-baseline archive HEAD | tar -x -C "$baseline_dir"
   printf '%s\n' 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653 > "$baseline_dir/approved-commit.txt"

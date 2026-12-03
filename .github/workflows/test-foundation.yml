@@ -3,6 +3,7 @@ name: Isolated test foundation
 on:
   pull_request:
     branches: [main, dev-architecture, codex/https-ip-gateway]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, dev-architecture]
   workflow_dispatch:
@@ -21,22 +22,19 @@ concurrency:
 
 jobs:
   scope:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/ci-scope.yml
     with:
       rollback_only: ${{ inputs.rollback_only || false }}
 
   business:
-    name: business-${{ matrix.lane }}
+    name: complete-business-regression
     needs: scope
     if: needs.scope.outputs.business == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [backend, quality, browser]
     env:
-      FDE_CI_LANE: ${{ matrix.lane }}
+      FDE_CI_LANE: all
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -45,7 +43,6 @@ jobs:
       - name: Prepare cached dependency-only tools
         uses: ./scripts/ci
       - name: Checkout approved frontend type baseline
-        if: matrix.lane == 'quality'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653
@@ -61,17 +58,18 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: isolated-test-reports-${{ matrix.lane }}
+          name: isolated-test-reports
           path: ${{ runner.temp }}/fde-test-reports/*.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   deployment:
     name: legacy-https-deployment
-    needs: [scope, business]
+    needs: [scope, business, package]
     if: >-
       always() && needs.scope.outputs.legacy_vm == 'true' &&
-      (needs.business.result == 'success' || needs.scope.outputs.business == 'false')
+      (needs.business.result == 'success' || needs.scope.outputs.business == 'false') &&
+      (needs.package.result == 'success' || needs.scope.outputs.package == 'false')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -101,7 +99,7 @@ jobs:
           name: offline-systemd-failure-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fde-systemd-diagnostics/*.log
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
       - name: Build an exact-commit production release after checks
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only
         shell: bash
@@ -136,12 +134,20 @@ jobs:
           name: production-release-${{ github.sha }}
           path: ${{ runner.temp }}/fde-release-${{ github.run_id }}/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
+
+  package:
+    needs: scope
+    if: needs.scope.outputs.package == 'true'
+    uses: ./.github/workflows/integration-release.yml
+    with:
+      source_sha: ${{ github.sha }}
+      package_vm: ${{ needs.scope.outputs.package_vm == 'true' }}
 
   foundation:
     name: foundation
-    needs: [scope, business, deployment]
-    if: always()
+    needs: [scope, business, deployment, package]
+    if: always() && needs.scope.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -152,5 +158,5 @@ jobs:
       - name: Require every selected check to succeed
         env:
           FDE_NEEDS: ${{ toJSON(needs) }}
-          FDE_LANES: '{"business":"business","deployment":"legacy_vm"}'
+          FDE_LANES: '{"business":"business","deployment":"legacy_vm","package":"package"}'
         run: python3 scripts/ci/check-results.py

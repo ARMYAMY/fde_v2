@@ -134,7 +134,7 @@ def check_doc_links(paths, ref):
 
 def plan(event, event_name, candidate, rollback_only=False):
     if event_name == "workflow_dispatch":
-        return dict(valid=True, business=not rollback_only, legacy_vm=True, package=True, package_vm=True,
+        return dict(valid=True, business=not rollback_only, legacy_vm=True, package=not rollback_only, package_vm=not rollback_only,
                     candidate=candidate, reasons=["Manual dispatch: full applicable validation"], paths=[])
     try:
         paths, common, base, head = complete_diff(event, event_name, candidate)

@@ -1,8 +1,14 @@
 name: Isolated integration runtime package
 
 on:
-  pull_request:
-    branches: [dev-architecture]
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      package_vm:
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       source_sha:
@@ -14,15 +20,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: integration-package-${{ github.event.pull_request.number || github.ref }}
+  group: integration-package-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  scope:
-    uses: ./.github/workflows/ci-scope.yml
   runtime-package:
-    needs: scope
-    if: needs.scope.outputs.package == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -142,7 +144,7 @@ jobs:
           docker build --file scripts/ci/Dockerfile --tag fde-business-browser .
           bash scripts/ci/integration-release/business/run.sh
       - name: Exercise service restart and data mount guards on the hosted Ubuntu VM
-        if: needs.scope.outputs.package_vm == 'true'
+        if: github.event_name == 'workflow_dispatch' || inputs.package_vm
         shell: bash
         env:
           FDE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -156,7 +158,7 @@ jobs:
           bash scripts/ci/integration-release/systemd-vm/run.sh
       - name: Require complete package and selected VM evidence
         env:
-          FDE_PACKAGE_VM_REQUIRED: ${{ needs.scope.outputs.package_vm }}
+          FDE_PACKAGE_VM_REQUIRED: ${{ (github.event_name == 'workflow_dispatch' || inputs.package_vm) && 'true' || 'false' }}
         run: |
           python3 - <<'PY'
           import json, os, pathlib
@@ -171,17 +173,26 @@ jobs:
               if name != 'release-checksums.json':
                   assert report['status'] == 'passed', name + ': no success evidence'
           PY
+      - name: Retain small PR package evidence
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-evidence-${{ env.FDE_RELEASE_COMMIT }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/integration-package-${{ github.run_id }}-${{ github.run_attempt }}/*.json
+          if-no-files-found: error
+          retention-days: 1
       - name: Retain verified integration candidate and evidence
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: integration-candidate-${{ env.FDE_RELEASE_COMMIT }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/integration-package-${{ github.run_id }}-${{ github.run_attempt }}/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   integration-package:
     name: integration-package
-    needs: [scope, runtime-package]
+    needs: [runtime-package]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -193,5 +204,10 @@ jobs:
       - name: Require all selected package checks
         env:
           FDE_NEEDS: ${{ toJSON(needs) }}
-          FDE_LANES: '{"runtime-package":"package"}'
-        run: python3 scripts/ci/check-results.py
+        run: |
+          python3 - <<'PY'
+          import json, os
+          needs = json.loads(os.environ['FDE_NEEDS'])
+          assert needs['runtime-package']['result'] == 'success', 'Required package checks did not succeed'
+          print(json.dumps(needs, indent=2))
+          PY

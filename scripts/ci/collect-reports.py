@@ -5,7 +5,7 @@ import os
 import pathlib
 
 lane = os.environ["FDE_CI_LANE"]
-required = {"backend": {b"coverage-summary.json"}, "browser": {b"browser-results.json"},
+required = {"all": {b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"}, "backend": {b"coverage-summary.json"}, "browser": {b"browser-results.json"},
             "quality": {b"frontend-type-report.json"}}[lane]
 output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "fde-test-reports"
 output.mkdir(exist_ok=False)
@@ -57,7 +57,7 @@ if log.exists():
     if type_file.exists():
         types = json.loads(type_file.read_text())
         summary += ["", f"前端类型：历史基线 **{types['baselineCount']}**，当前 **{types['currentCount']}**，新增 **{types['newCount']}**。历史问题未宣称已清零。"]
-    summary += ["", "附件为覆盖率、浏览器及前端类型JSON报告，保留7天。生产服务未访问或改动。"]
+    summary += ["", "附件为覆盖率、浏览器及前端类型JSON报告，保留1天。生产服务未访问或改动。"]
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
         target.write("\n".join(summary) + "\n")
 else:

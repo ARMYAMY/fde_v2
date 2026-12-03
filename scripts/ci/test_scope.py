@@ -94,6 +94,7 @@ class Rules(unittest.TestCase):
         result = scope.plan({}, "workflow_dispatch", "a" * 40, True)
         self.assertFalse(result["business"])
         self.assertTrue(result["legacy_vm"])
+        self.assertFalse(result["package"] or result["package_vm"])
 
 
 class Results(unittest.TestCase):
@@ -121,6 +122,13 @@ class Results(unittest.TestCase):
         self.assertIn("not validated", gate.validate(self.needs("false", "skipped"), {"business": "business"}))
         with self.assertRaises(ValueError):
             gate.validate(self.needs("false", "failure"), {"business": "business"})
+
+    def test_called_package_is_required_by_the_combined_gate(self):
+        needs = self.needs()
+        needs["scope"]["outputs"]["package"] = "true"
+        needs["package"] = {"result": "failure"}
+        with self.assertRaises(ValueError):
+            gate.validate(needs, {"business": "business", "package": "package"})
 
 
 class LogTransport(unittest.TestCase):
@@ -157,6 +165,17 @@ class ReportGate(unittest.TestCase):
             self.assertNotEqual(self.collect(self.report(stats)), 0)
         for content in [None, b"", b"FDE_LANE_PASSED browser\n", self.report(dict(expected=3, unexpected=0, skipped=0, flaky=0), False)]:
             self.assertNotEqual(self.collect(content), 0)
+
+    def test_combined_lane_requires_all_three_reports(self):
+        reports = {
+            "coverage-summary.json": {"total": {"lines": {"pct": 70}, "branches": {"pct": 60}}},
+            "frontend-type-report.json": {"baselineCount": 0, "currentCount": 0, "newCount": 0},
+            "browser-results.json": {"stats": dict(expected=3, unexpected=0, skipped=0, flaky=0)},
+        }
+        frames = [b"FDE_REPORT " + name.encode() + b" " + base64.b64encode(json.dumps(data).encode()) + b"\n" for name, data in reports.items()]
+        marker = b"FDE_LANE_PASSED all\n"
+        self.assertEqual(self.collect(marker + b"".join(frames), "all"), 0)
+        self.assertNotEqual(self.collect(marker + b"".join(frames[:2]), "all"), 0)
 
 
 class GitReplay(unittest.TestCase):
