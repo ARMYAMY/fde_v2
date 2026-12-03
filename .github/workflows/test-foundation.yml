@@ -42,7 +42,7 @@ jobs:
       fail-fast: false
       matrix:
         # Free standard hosted runners: parallelize only after the repo is public.
-        lane: ${{ fromJSON(github.event.repository.private && '["all"]' || '["backend","quality","browser"]') }}
+        lane: ${{ fromJSON(github.event.repository.private == false && github.event.repository.visibility == 'public' && '["backend","quality","browser"]' || '["all"]') }}
     env:
       FDE_CI_LANE: ${{ matrix.lane }}
     steps:
