@@ -111,6 +111,24 @@ describe("将客户档案比对结果转换为累计预览", () => {
     expect(previewCustomerArchive(groups, deferred)).toEqual({ changes: [], deferred: candidates });
   });
 
+  it("缺少旧值时，不把尚未核实的日期列为可追加承诺", () => {
+    const dates = ["下周三", "2026-02-29", "2028-02-29", null];
+    const { groups } = adaptArchiveComparison(comparison(dates.map((dueDate, index) => compareItem(`new-${index}`, {
+      status: "supplement",
+      reason: "no_old_value",
+      targetKey: null,
+      oldValues: [],
+      newValue: { ...commitment, dueDate },
+    }))), "archive-3");
+    const { candidates } = groups[0];
+
+    expect(candidates.map(({ kind }) => kind)).toEqual(["unresolved", "unresolved", "new", "new"]);
+    expect(candidates[0].source.newValue.dueDate).toBe("下周三");
+    const appended = setArchiveDecision(new Map(), candidates, "append");
+    const { changes } = previewCustomerArchive(groups, appended);
+    expect(changes.map(({ fieldKey }) => fieldKey)).toEqual(candidates.slice(2).map(({ fieldKey }) => fieldKey));
+  });
+
   it("同一日期按比对顺序预览，批量覆盖后可改单项，新增承诺按独立记录追加", () => {
     const input = comparison([
       compareItem("第一次改日期"),

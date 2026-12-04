@@ -48,12 +48,19 @@ function previewText(value: ComparisonValue): string {
   return value.person ? `${value.person} · ${value.content}` : value.content;
 }
 
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 function toReviewCandidate(item: ComparisonItem): ArchiveReviewCandidate | undefined {
   const { candidateId, candidateVersion, status, reason, targetKey, oldValues, newValue } = item;
   if (status === "duplicate") return;
 
   const id = JSON.stringify([candidateId, candidateVersion]);
-  if (newValue.category === "commitment" && newValue.owner) {
+  const incomingDate = newValue.dueDate?.trim();
+  if (newValue.category === "commitment" && newValue.owner && (!incomingDate || isCalendarDate(incomingDate))) {
     if (status === "supplement" && reason === "no_old_value" && targetKey === null && oldValues.length === 0) {
       return { id, fieldKey: `new:${id}`, label: "新增承诺", kind: "new", before: null, incoming: previewText(newValue) };
     }
@@ -61,7 +68,6 @@ function toReviewCandidate(item: ComparisonItem): ArchiveReviewCandidate | undef
     const [old] = oldValues;
     if (targetKey && oldValues.length === 1 && old.targetKey === targetKey
         && old.value.category === "commitment" && old.value.owner) {
-      const incomingDate = newValue.dueDate?.trim();
       const oldDate = old.value.dueDate?.trim();
       if (newValue.owner === old.value.owner && incomingDate
           && ((status === "supplement" && reason === "additional_due_date")
