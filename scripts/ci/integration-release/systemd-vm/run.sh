@@ -127,6 +127,7 @@ export FDE_TEST_RECEIPT="$work/receipt.json"
 {
   printf 'APP_SECRET=%s\n' "$(openssl rand -hex 32)"
   printf '%s\n' 'FEATURE_PROJECT_SPACE=true' 'FEATURE_PROJECT_MEMORY_WRITE=true'
+  printf '%s\n' 'NODE_USE_ENV_PROXY=1' 'NO_PROXY=127.0.0.1,localhost'
 } >"$work/application.env"
 sudo install -o root -g fde -m 0640 "$work/application.env" "$base/.env"
 config_sha=$(sudo sha256sum "$base/.env" | cut -d' ' -f1)

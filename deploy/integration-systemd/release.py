@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import signal
 import stat
@@ -159,10 +160,15 @@ def main():
         old = candidate(expected)
         new = candidate(target)
         recorddir = Path("/data/fde/.deployment/records/integration")
-        recorddir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        parents(recorddir)
-        trusted(recorddir, directory=True)
+        # Validate each existing component before descending. mkdir(parents=True)
+        # could otherwise create a directory through a misconfigured symlink
+        # before the later trust check notices it.
+        for folder in (Path("/data/fde/.deployment"), recorddir.parent, recorddir):
+            folder.mkdir(mode=0o700, exist_ok=True)
+            trusted(folder, directory=True)
         record = {"format": "fde-integration-switch-v1", "action": action, "old": old, "new": new,
+                  "invokedBy": os.environ.get("SUDO_USER") or pwd.getpwuid(os.getuid()).pw_name,
+                  "configSha256": hashlib.sha256((BASE / ".env").read_bytes()).hexdigest(),
                   "status": "prepared", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         destination = recorddir / (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid4().hex + ".json")
         def save():

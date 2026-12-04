@@ -27,7 +27,12 @@ sudo install -d -m 0755 "/etc/systemd/system/$proxy_unit.d"
 sudo install -o root -g root -m 0644 "$work/proxy-vm.conf" "/etc/systemd/system/$proxy_unit.d/vm.conf"
 proxy_installed=yes
 sudo systemctl daemon-reload
-sudo systemctl start "$proxy_unit"
+if ! sudo systemctl start "$proxy_unit"; then
+  # This unit has not served any request yet and its config/cert are synthetic.
+  # Preserve its parser/startup diagnosis, never dump the application's journal.
+  sudo journalctl -b --no-pager -n 30 -o cat -u "$proxy_unit"
+  fail proxy-start
+fi
 proxy_pid=$(systemctl show "$proxy_unit" -p MainPID --value)
 [[ "$proxy_pid" =~ ^[1-9][0-9]*$ ]] || fail missing-proxy-pid
 [[ $(sudo awk '/^Uid:/{print $3}' "/proc/$proxy_pid/status") == "$(id -u fde-proxy)" ]] || fail root-proxy
@@ -71,6 +76,14 @@ entry_probe headers
 wait "$echo_pid"
 sudo systemctl start "$unit"
 await_app
+sudo /usr/bin/python3 - "$app_pid" <<'PY'
+from pathlib import Path
+import sys
+environment = dict(entry.split(b'=', 1) for entry in (Path('/proc') / sys.argv[1] / 'environ').read_bytes().split(b'\0') if b'=' in entry)
+assert environment.get(b'NO_PROXY') == b'127.0.0.1,localhost'
+assert environment.get(b'NODE_USE_ENV_PROXY') == b'1'
+print('FDE_ENTRY_ENV before-node passed')
+PY
 entry_probe upload
 
 sudo install -o root -g root -m 0755 "$templates/release.sh" /usr/local/libexec/fde-integration-release
@@ -124,6 +137,12 @@ for ((i=0;i<60;i++)); do
   if sudo flock -n /run/fde-release/integration.lock true; then break; fi
   sleep .1
 done
+sudo install -d -m 0700 "$work/record-escape"
+sudo ln -s "$work/record-escape" /data/fde/.deployment
+refuse_release untrusted-path "$next_release" "$release"
+[[ ! -e "$work/record-escape/records" ]] || fail record-path-escaped
+# Retain this one synthetic bad link for inspection, never unlink or bulk-clean.
+sudo mv -T /data/fde/.deployment /data/fde/.deployment-vm-rejected
 sudo "$controller" switch "$next_release" "$release"
 [[ $(readlink -e "$base/current") == "$next_release" ]] || fail switch-pointer
 new_pid=$(systemctl show "$unit" -p MainPID --value)
@@ -173,10 +192,11 @@ report.update(status='passed', nginxBinarySha256=hashlib.sha256(binary.read_byte
               network='dedicated server/client namespaces, no default route', databaseRollback='not attempted',
               versionCoverage='same-source release copies; not cross-version compatibility',
               cases=['tls-ca-verification', 'proxy-header-overwrite', 'foreign-host-refused', 'body-limit',
+                     'environment-loaded-before-node',
                      'loopback-only-upstream', 'non-root-proxy', 'secure-cookie-login', 'anonymous-upload-download-refused',
                      'upload-download-sha256', 'current-conflict-before-stop', 'invalid-manifest-before-stop',
                      'untrusted-release-refused', 'tampered-file-refused', 'unknown-db-marker-refused',
-                     'concurrent-release-refused',
+                     'concurrent-release-refused', 'record-symlink-no-write',
                      'switch-fresh-login-read-attachment', 'explicit-rollback',
                      'failed-start-old-restored-nonzero', 'failed-recovery-nonzero', 'config-preserved'])
 with (out / 'entry-release-report.json').open('x') as stream:

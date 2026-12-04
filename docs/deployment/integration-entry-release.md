@@ -46,7 +46,7 @@ sudo /usr/local/libexec/fde-integration-release rollback "$old_release" "$expect
 4. 工具在 `/run/fde-release/integration.lock` 获取非等待锁。旧 current 不匹配、路径／所有权／manifest／文件摘要错误、库与包不兼容时，在停服前拒绝。清单校验以应用账号运行，候选代码不会被 root 执行。包由发布管理者核对审批来源；摘要验证不等同数字签名或来源授权。
 5. 先记录状态，再停止且核对 `fde-integration.service` 的进程组为空。用同目录临时链接加原子替换切 current，不先删除旧链接。然后启动，核对真实进程的物理 Node／应用路径及主页就绪。
 6. 候选启动失败，尝试停止候选并原子换回旧路径，重新启动旧包。旧服务恢复也以非零退出并记录 `candidate-failed-old-restored`，不能把失败发布报成成功。恢复也失败则为 `recovery-failed-manual-intervention`，停止继续发布，保留现场。
-7. 发布者必须在 HTTPS 入口重新登录，检查受影响主要业务与附件，再把记录和结果写回关联任务。控制器的主页检查仅是进程就绪，不替代业务验收。发布记录保存在 `.deployment/records/integration/`，包含新旧提交、源码树、manifest 摘要、PID 和状态，不记录配置或凭据。
+7. 发布者必须在 HTTPS 入口重新登录，检查受影响主要业务与附件，再把记录和结果写回关联任务。控制器的主页检查仅是进程就绪，不替代业务验收。发布记录保存在 `.deployment/records/integration/`，包含新旧提交、源码树、manifest／配置摘要、调用账号、PID 和状态，不记录配置内容或凭据。逐层核对记录目录，不能先穿过符号链接创建子目录后再检查。
 
 SIGTERM／SIGINT 会尝试恢复；SIGKILL、断电和整机异常可能留下中间状态、旧或新指针以及 `.current-*` 临时链接。重新操作前先读记录，核对真实 current／进程／库兼容性，不盲目重试、不自动批量清理。没有自动数据库回退。当前只能声明保留相同数据库的代码换包机制；Worker 的在途任务排空与外部副作用恢复属于 C 第四批，未完成前不向真实业务宣称安全热更新。
 
