@@ -94,7 +94,14 @@ it("preserves catalog changes when the application process restarts", async () =
     stageId: 1,
     status: "active",
     isBlocked: 1,
-    version: 9,
+    version: 10,
+    techStack: {
+      version: 1,
+      rows: [
+        { id: "18400000-0000-4000-8000-000000000002", item: "后端", selection: "Node", version: "24", purpose: "接口" },
+        { id: "18400000-0000-4000-8000-000000000001", item: "数据库", selection: "", version: "", purpose: "" },
+      ],
+    },
     keyItems: ["重启事项一", "重启事项二"],
     overview: Object.fromEntries(["background", "objective", "scope", "acceptance"].map(field => [field,"重启验收-"+field])),
     canManage: true,

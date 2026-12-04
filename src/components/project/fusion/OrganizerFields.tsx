@@ -51,6 +51,11 @@ export function ManualFields({
             ))}
         </select>
       </label>
+      {target === "stackRow" && !targets.sample && (
+        <p className="text-sm text-zinc-600">
+          此处的整理结果保存在本机。要与项目成员共享，请在「技术架构 → 编辑技术栈」中保存。
+        </p>
+      )}
       {(hasRecord(target) ||
         ["keyItem", "stackRow", "repoRecord"].includes(target)) && (
         <>
