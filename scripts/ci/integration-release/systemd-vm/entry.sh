@@ -201,7 +201,7 @@ report.update(status='passed', nginxBinarySha256=hashlib.sha256(binary.read_byte
               network='dedicated server/client namespaces, no default route', databaseRollback='not attempted',
               versionCoverage='same-source release copies; not cross-version compatibility',
               cases=['tls-ca-verification', 'proxy-header-overwrite', 'foreign-host-refused', 'body-limit',
-                     'environment-loaded-before-node',
+                     'environment-loaded-before-node', 'bounded-https-readiness', 'https-page-static-assets',
                      'loopback-only-upstream', 'non-root-proxy', 'secure-cookie-login', 'anonymous-upload-download-refused',
                      'upload-download-sha256', 'current-conflict-before-stop', 'invalid-manifest-before-stop',
                      'untrusted-release-refused', 'tampered-file-refused', 'unknown-db-marker-refused',

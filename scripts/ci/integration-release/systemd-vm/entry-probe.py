@@ -5,9 +5,11 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import ssl
 import sys
+import time
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -44,6 +46,28 @@ def rpc(procedure, data, token=None, *, query=False):
     return json.loads(body)["result"]["data"]["json"], headers
 
 
+def wait_for_entry():
+    # MainPID/executable visibility precedes Node's HTTP listener. Poll only
+    # the idempotent public GET; never retry login, uploads or mutations.
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        try:
+            status, headers, body = request("GET", "/")
+            if status == 200 and b"/assets/" in body:
+                require("text/html" in headers.get("content-type", ""), "entry-page-content-type")
+                asset = re.search(rb'(?:src|href)="(/assets/[^" ]+\.(?:js|css))"', body)
+                require(asset is not None, "entry-asset-reference")
+                path = asset[1].decode("ascii")
+                status, headers, _ = request("GET", path)
+                require(status == 200 and ("javascript" if path.endswith(".js") else "text/css") in
+                        headers.get("content-type", ""), "entry-static-asset")
+                return
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(0.25)
+    raise ProbeFailed("entry-readiness-timeout")
+
+
 def verify(phase):
     require(phase in ("headers", "upload", "read"), "invalid-phase")
     if phase == "headers":
@@ -69,6 +93,7 @@ def verify(phase):
         print("FDE_ENTRY_PROXY headers-host-limit-loopback passed")
         return
 
+    wait_for_entry()
     session, headers = rpc("auth.login", {"username": os.environ["FDE_PROBE_USERNAME"],
                                           "password": os.environ["FDE_PROBE_PASSWORD_NEW"]})
     require(not session["user"]["passwordChangeOnly"], "unexpected-password-state")
