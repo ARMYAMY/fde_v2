@@ -18,15 +18,18 @@ export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
   // Keep the shipped core and v3 image steps immutable. Each subsequent
   // Drizzle step is the delta against the schema at the preceding release.
-  const imageSchema = Object.entries(schema).filter(([, table]) => !techStackTables.has(table));
+  const stackSchema = Object.entries(schema).filter(([, table]) => table !== schema.customerMasterProfiles);
+  const imageSchema = stackSchema.filter(([, table]) => !techStackTables.has(table));
   const core = await generateSQLiteDrizzleJson(Object.fromEntries(
     imageSchema.filter(([, table]) => !architectureTables.has(table)),
   ));
   const withImages = await generateSQLiteDrizzleJson(Object.fromEntries(imageSchema));
+  const withStacks = await generateSQLiteDrizzleJson(Object.fromEntries(stackSchema));
   const snapshot = await generateSQLiteDrizzleJson(schema);
   const coreStatements = await generateSQLiteMigration(empty, core);
   const architectureStatements = await generateSQLiteMigration(core, withImages);
-  const stackStatements = await generateSQLiteMigration(withImages, snapshot);
+  const stackStatements = await generateSQLiteMigration(withImages, withStacks);
+  const customerMasterStatements = await generateSQLiteMigration(withStacks, snapshot);
   const coreSql = [
     "-- FDE SQLite new-database baseline. Generated in isolated CI; review before committing.",
     `-- Initial source: ${originalSource}`,
@@ -39,6 +42,7 @@ export async function generateBootstrapBaseline(workspace: string) {
       { file: "baseline.sql", sql: coreSql },
       { file: "project-architecture-images.sql", sql: architectureSql },
       { file: "project-tech-stack.sql", sql: stackStatements.join("\n\n").trimEnd() + "\n" },
+      { file: "customer-master-profiles.sql", sql: customerMasterStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,
     schemaSha256: createHash("sha256").update(schemaBytes).digest("hex"),

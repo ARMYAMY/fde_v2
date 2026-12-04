@@ -13,9 +13,11 @@
 
 新库清单 `fde-core-20261202-v3` 保留 v2 的全部三个步骤、文件内容及 SHA-256。第四步执行 `project-architecture-images.sql`，创建图片文件、集合、草稿及修订四张表和四个唯一索引。报价任务和图片结构均在首次登记结构指纹前就绪。
 
-当前 v4 清单 `fde-core-20261203-v4` 依次执行 v3 的四个步骤和 `project-tech-stack.sql`。第五步创建项目技术栈表及提交回执表。已有业务库使用增量迁移 `db/migrate-project-tech-stack.ts`，先在备份副本上演练。
+v4 清单 `fde-core-20261203-v4` 依次执行 v3 的四个步骤和 `project-tech-stack.sql`。第五步创建项目技术栈表及提交回执表。已有业务库使用增量迁移 `db/migrate-project-tech-stack.ts`，先在备份副本上演练。
 
-核查或恢复 v1、v2、v3 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。初始化入口仅接受空库或由同一清单创建的库。
+v5 清单 `fde-core-20261204-v5` 保留 v4 的全部五个步骤和摘要，并追加 `customer-master-profiles.sql`。第六步创建客户主档资料表。已有业务库使用增量迁移 `db/migrate-customer-master-profile.ts`，升级前在一致副本上演练并保留原库和匹配的初始化标记。该工具只新增资料表与迁移记录，不修改已有主档、拜访、项目或初始化标记。
+
+核查或恢复 v1 至 v4 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。初始化入口仅接受空库或由同一清单创建的库。
 
 ## 新库创建与版本登记
 
@@ -39,7 +41,8 @@ tools/bootstrap/
 ├── foundation.sql
 ├── quote-estimate-jobs.sql
 ├── project-architecture-images.sql
-└── project-tech-stack.sql
+├── project-tech-stack.sql
+└── customer-master-profiles.sql
 ```
 
 A 在与目标一致的 Node 环境打包 `db/bootstrap/cli.ts` 为 ESM，运行依赖中提供匹配的 `better-sqlite3`；运行工具不包含 Drizzle 生成器、dotenv、应用入口或后台 Worker。不能只复制 TypeScript 源码就称为可执行运行包。发布清单还要记录本初始化清单的摘要。
