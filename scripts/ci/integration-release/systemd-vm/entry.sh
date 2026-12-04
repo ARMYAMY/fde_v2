@@ -100,10 +100,15 @@ sudo -u fde test ! -w "$next_release"
 
 controller=/usr/local/libexec/fde-integration-release
 old_pid=$app_pid
+release_diagnostic() {
+  grep -E '^FDE_RELEASE_(REFUSED [a-z-]+|FAILED [a-z-]+ [a-zA-Z0-9.-]+|DIAG [a-z-]+ [a-z-]+)$' "$1" || :
+}
 refuse_release() {
   local expected_code=$1 target=$2 expected=$3
   if sudo "$controller" switch "$target" "$expected" >"$work/release-refusal" 2>&1; then fail accepted-invalid-release; fi
-  grep -Fx "FDE_RELEASE_REFUSED $expected_code" "$work/release-refusal" >/dev/null || fail wrong-release-refusal
+  grep -Fx "FDE_RELEASE_REFUSED $expected_code" "$work/release-refusal" >/dev/null || {
+    release_diagnostic "$work/release-refusal"; fail wrong-release-refusal;
+  }
   [[ $(systemctl show "$unit" -p MainPID --value) == "$old_pid" && $(readlink -e "$base/current") == "$release" ]] || fail refused-but-mutated
 }
 refuse_release current-conflict "$next_release" "$bad_release"
@@ -165,12 +170,16 @@ sudo install -o root -g root -m 0644 "$work/fault.conf" "/etc/systemd/system/$un
 printf '%s\n' "$next_release" | sudo tee /etc/fde/vm-rejected-releases >/dev/null
 sudo systemctl daemon-reload
 if sudo "$controller" switch "$next_release" "$release" >"$work/failed-switch" 2>&1; then fail false-success-on-recovery; fi
-grep -F 'FDE_RELEASE_FAILED candidate-failed-old-restored ' "$work/failed-switch" >/dev/null || fail no-recovery-result
+grep -F 'FDE_RELEASE_FAILED candidate-failed-old-restored ' "$work/failed-switch" >/dev/null || {
+  release_diagnostic "$work/failed-switch"; fail no-recovery-result;
+}
 [[ $(readlink -e "$base/current") == "$release" ]] || fail recovery-pointer
 entry_probe read
 printf '%s\n' "$release" "$next_release" | sudo tee /etc/fde/vm-rejected-releases >/dev/null
 if sudo "$controller" switch "$next_release" "$release" >"$work/failed-recovery" 2>&1; then fail false-success-on-failed-recovery; fi
-grep -F 'FDE_RELEASE_FAILED recovery-failed-manual-intervention ' "$work/failed-recovery" >/dev/null || fail no-failed-recovery-result
+grep -F 'FDE_RELEASE_FAILED recovery-failed-manual-intervention ' "$work/failed-recovery" >/dev/null || {
+  release_diagnostic "$work/failed-recovery"; fail no-failed-recovery-result;
+}
 [[ $(readlink -e "$base/current") == "$release" && $(systemctl show "$unit" -p MainPID --value) == 0 ]] || fail failed-recovery-state
 # The unique VM owns this fault configuration. Clear its contents explicitly;
 # retain the files and all release records for inspection, no cleanup deletion.

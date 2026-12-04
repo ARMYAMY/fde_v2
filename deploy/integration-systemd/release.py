@@ -87,7 +87,10 @@ def show(key):
 
 def stop():
     run(["/usr/bin/systemctl", "stop", UNIT], timeout=45, capture=False, reason="service-stop-failed")
-    require(show("MainPID") == "0" and show("ActiveState") == "inactive", "stop-incomplete")
+    # A failed ExecStartPre can remain failed after stop although it has no
+    # process. Failed is quiescent only with BOTH PID and cgroup proofs below;
+    # start_healthy resets that retained failure before starting the old release.
+    require(show("MainPID") == "0" and show("ActiveState") in ("inactive", "failed"), "stop-incomplete")
     group = Path("/sys/fs/cgroup/system.slice") / UNIT / "cgroup.events"
     require(not group.exists() or "populated 0" in group.read_text().splitlines(), "process-group-not-empty")
 
