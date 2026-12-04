@@ -4,7 +4,7 @@
  * 数据来源优先级：人工确认内容 > 结构化表数据 > AI 抽取 > AI 推断。
  * "遗留事项"直接读 action_items 表，不由 LLM 猜测。
  */
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { getDb } from "../queries/connection";
 import {
   actionItems,
@@ -20,6 +20,7 @@ import {
   visitSummaries,
 } from "@db/schema";
 import { PROMPT_VERSIONS, VisitBriefSchema, type VisitBrief } from "@contracts/visitAnalysis";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { chatJson, LLM_CONFIG } from "../lib/llm";
 import { buildBriefPrompt } from "../prompts/visitBrief";
 import { handleTaskFailure } from "./analysisTaskLifecycle";
@@ -53,11 +54,11 @@ export async function runVisitBrief(taskId: number): Promise<void> {
     const group = groupRows[0];
     if (!group) throw new Error(`客户分组不存在：${groupId}`);
 
-    // 该分组下全部拜访（按业务时间排序）
+    // 按业务时间读取可用于简报的拜访。
     const visits = await db
       .select()
       .from(customers)
-      .where(eq(customers.customerGroupId, groupId))
+      .where(and(eq(customers.customerGroupId, groupId), ne(customers.source, PENDING_VISIT_MATERIALS)))
       .orderBy(desc(customers.visitAt), desc(customers.id));
 
     if (visits.length === 0) throw new Error("该客户还没有任何拜访记录");
