@@ -59,6 +59,9 @@ beforeAll(async () => {
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
+  expect(generated.steps.map(step => step.file)).toEqual([
+    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql",
+  ]);
   for (const { file, sql } of generated.steps) {
     const filename = path.join(source, file);
     const committed = fs.existsSync(filename) ? fs.readFileSync(filename, "utf8") : "";
@@ -249,7 +252,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "requirement-stage.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
@@ -266,6 +269,9 @@ it.each([
   { baselineId: "fde-core-20261202-v3", steps: 4, source: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
     schemaSha256: "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c",
     sha256: "46b59db5443b8c4f8bc25d55aec39c9b3c3cc51e48fcfdf229f437ff918bbe87" },
+  { baselineId: "fde-core-20261203-v4", steps: 5, source: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
+    schemaSha256: "240e3291e17410df555f25193320944907454f3b0b9488e48b0f80a5558a66de",
+    sha256: "1886fc83ea3e39acddcba85cbea11f2ddb6a64be0d4df25aab180632caccd560" },
 ])("preserves $baselineId on incompatible bootstrap and upgrades its stage by explicit migration", historical => {
   const directory = copiedBundle();
   const manifest = bundle().manifest;
@@ -293,9 +299,9 @@ it.each([
   expect(read(filename, db => db.prepare("SELECT baseline_id FROM fde_bootstrap_state WHERE id=1").pluck().get()))
     .toBe(historical.baselineId);
 });
-it("initializes a fresh v4 database with requirement stages, quote jobs and architecture images", () => {
+it("initializes a fresh v5 database with requirement stages, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261203-v4");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261204-v5");
   migrateRequirementStage(filename);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
   expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
@@ -303,9 +309,10 @@ it("initializes a fresh v4 database with requirement stages, quote jobs and arch
   );
   read(filename, db => {
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
-      AND (name GLOB 'project_architecture_*' OR name='quote_estimate_jobs') ORDER BY name`).pluck().all();
+      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name='quote_estimate_jobs') ORDER BY name`).pluck().all();
     expect(tables).toEqual(["project_architecture_collections", "project_architecture_drafts",
-      "project_architecture_files", "project_architecture_revisions", "quote_estimate_jobs"]);
+      "project_architecture_files", "project_architecture_revisions",
+      "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);
     const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
       WHERE tbl.type='table' AND tbl.name GLOB 'project_architecture_*' AND idx."unique"=1 AND idx.origin='c'
       ORDER BY idx.name`).pluck().all();

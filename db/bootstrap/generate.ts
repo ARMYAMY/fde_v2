@@ -5,26 +5,33 @@ import { createHash } from "node:crypto";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "../schema";
 
-export const BASELINE_SOURCE = "40817f808e49c157cf4be65a904355aac1d3f988";
+export const BASELINE_SOURCE = "cd3a8d000d44971cf6b9b768ca02a9254bad2deb";
 const originalSource = "4186721f27fd0f02387857dc857c9f34f61df9ec";
 const architectureTables = new Set<unknown>([
   schema.projectArchitectureFiles, schema.projectArchitectureCollections,
   schema.projectArchitectureDrafts, schema.projectArchitectureRevisions,
 ]);
 
+const techStackTables = new Set<unknown>([schema.projectTechStacks, schema.projectTechStackOperations]);
+
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
-  // Reconstruct the frozen snapshots before generating each append-only delta.
+  // Keep the shipped core, v3 images and v4 tech stack steps immutable. Each subsequent
+  // Drizzle step is the delta against the schema at the preceding release.
+  const imageSchema = Object.entries(schema).filter(([, table]) => !techStackTables.has(table));
   const core = await generateSQLiteDrizzleJson(Object.fromEntries(
-    Object.entries(schema).filter(([, value]) => !architectureTables.has(value)),
+    imageSchema.filter(([, table]) => !architectureTables.has(table)),
   ));
+  const withImages = await generateSQLiteDrizzleJson(Object.fromEntries(imageSchema));
   const snapshot = await generateSQLiteDrizzleJson(schema);
-  const architecture = structuredClone(snapshot);
+  const withTechStacks = structuredClone(snapshot);
   delete core.tables.requirements.columns.stage;
-  delete architecture.tables.requirements.columns.stage;
+  delete withImages.tables.requirements.columns.stage;
+  delete withTechStacks.tables.requirements.columns.stage;
   const coreStatements = await generateSQLiteMigration(empty, core);
-  const architectureStatements = await generateSQLiteMigration(core, architecture);
-  const stageStatements = await generateSQLiteMigration(architecture, snapshot);
+  const architectureStatements = await generateSQLiteMigration(core, withImages);
+  const stackStatements = await generateSQLiteMigration(withImages, withTechStacks);
+  const stageStatements = await generateSQLiteMigration(withTechStacks, snapshot);
   const coreSql = [
     "-- FDE SQLite new-database baseline. Generated in isolated CI; review before committing.",
     `-- Initial source: ${originalSource}`,
@@ -36,6 +43,7 @@ export async function generateBootstrapBaseline(workspace: string) {
     steps: [
       { file: "baseline.sql", sql: coreSql },
       { file: "project-architecture-images.sql", sql: architectureSql },
+      { file: "project-tech-stack.sql", sql: stackStatements.join("\n\n").trimEnd() + "\n" },
       { file: "requirement-stage.sql", sql: stageStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,
