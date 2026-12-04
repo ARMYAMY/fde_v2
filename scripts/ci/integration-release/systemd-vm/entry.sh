@@ -101,7 +101,7 @@ sudo -u fde test ! -w "$next_release"
 controller=/usr/local/libexec/fde-integration-release
 old_pid=$app_pid
 release_diagnostic() {
-  grep -E '^FDE_RELEASE_(REFUSED [a-z-]+|FAILED [a-z-]+ [a-zA-Z0-9.-]+|DIAG [a-z-]+ [a-z-]+)$' "$1" || :
+  grep -E '^FDE_RELEASE_(REFUSED [a-z-]+|FAILED [a-z-]+ [a-zA-Z0-9.-]+|DIAG [a-z-]+ [a-z-]+|RECORD_FAILED [a-z-]+)$|^FDE_RECORD_IO_(PASS [a-z-]+ faults=[0-9]+ stops=[0-9]+ starts=[0-9]+/[0-9]+|STATE [a-z-]+ result=[0-9]+ faults=[0-9]+ stops=[0-9]+ starts=[0-9]+/[0-9]+ pid=[a-z]+|ERROR probe-failed-[a-z]+)$' "$1" || :
 }
 refuse_release() {
   local expected_code=$1 target=$2 expected=$3
@@ -189,6 +189,45 @@ sudo systemctl start "$unit"
 await_app
 entry_probe read
 [[ $(sudo sha256sum "$base/.env" | cut -d' ' -f1) == "$config_sha" ]] || fail config-replaced
+
+# Reproduce the review's failure on its exact old controller, then execute the
+# patched controller against real systemd/processes. Only record write/fsync is
+# injected; package validation, stop, current replacement and startup are real.
+record_probe=$GITHUB_WORKSPACE/scripts/ci/integration-release/systemd-vm/record-io-probe.py
+git show 3d162842de927f9b92ff718461c6683359a356e5:deploy/integration-systemd/release.py >"$work/reviewed-controller.py"
+record_case() {
+  local case=$1 status=$2 subject=/usr/local/libexec/fde-integration-release.py log="$work/record-$1.log"
+  if [[ "$case" == baseline-write ]]; then subject="$work/reviewed-controller.py"; fi
+  if ! sudo --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,FDE_RUNNER_ENVIRONMENT,RUNNER_TEMP \
+      /usr/bin/python3 "$record_probe" "$case" "$subject" "$next_release" "$release" >"$log" 2>&1; then
+    release_diagnostic "$log"; fail "record-io-$case"
+  fi
+  grep -F "FDE_RECORD_IO_PASS $case " "$log" || fail missing-record-io-proof
+  if [[ "$case" != baseline-write && "$case" != prepared-write ]]; then
+    grep -F "FDE_RELEASE_FAILED $status " "$log" >/dev/null || { release_diagnostic "$log"; fail record-io-outcome; }
+    grep -Fx 'FDE_RELEASE_RECORD_FAILED record-io-failed' "$log" >/dev/null || fail missing-record-io-diagnostic
+  elif [[ "$case" == prepared-write ]]; then
+    grep -Fx 'FDE_RELEASE_REFUSED record-io-failed' "$log" >/dev/null || fail prepared-not-refused
+  fi
+  if [[ "$case" == baseline-write || "$case" == recovery-fsync ]]; then
+    sudo truncate -s 0 /etc/fde/vm-rejected-releases
+    # Failed units are retained; inactive units need no reset-failed operation.
+    if [[ $(systemctl show "$unit" -p ActiveState --value) == failed ]]; then sudo systemctl reset-failed "$unit"; fi
+    sudo systemctl start "$unit"
+    await_app
+  fi
+  entry_probe read
+}
+record_case baseline-write baseline-stopped
+record_case prepared-write refused
+record_case after-stop-write candidate-failed-old-restored
+record_case after-stop-fsync candidate-failed-old-restored
+printf '%s\n' "$next_release" | sudo tee /etc/fde/vm-rejected-releases >/dev/null
+record_case candidate-write candidate-failed-old-restored
+record_case recovered-final-fsync candidate-failed-old-restored
+printf '%s\n' "$release" "$next_release" | sudo tee /etc/fde/vm-rejected-releases >/dev/null
+record_case recovery-fsync recovery-failed-manual-intervention
+[[ $(sudo sha256sum "$base/.env" | cut -d' ' -f1) == "$config_sha" ]] || fail record-io-config-replaced
 sudo systemctl stop "$proxy_unit" "$unit"
 python3 - "$output" "$FDE_VM_NGINX" <<'PY'
 import hashlib, json, os, pathlib, subprocess, sys
@@ -207,7 +246,11 @@ report.update(status='passed', nginxBinarySha256=hashlib.sha256(binary.read_byte
                      'untrusted-release-refused', 'tampered-file-refused', 'unknown-db-marker-refused',
                      'concurrent-release-refused', 'record-symlink-no-write',
                      'switch-fresh-login-read-attachment', 'explicit-rollback',
-                     'failed-start-old-restored-nonzero', 'failed-recovery-nonzero', 'config-preserved'])
+                     'failed-start-old-restored-nonzero', 'failed-recovery-nonzero', 'config-preserved',
+                     'record-io-reviewed-baseline-reproduced', 'record-io-prepared-refused-without-stop',
+                     'record-io-after-stop-write-restored', 'record-io-after-stop-fsync-restored',
+                     'record-io-candidate-failed-write-restored', 'record-io-final-fsync-outcome-preserved',
+                     'record-io-recovery-failed-fsync-nonzero'])
 with (out / 'entry-release-report.json').open('x') as stream:
     json.dump(report, stream)
 print('FDE_ENTRY_RELEASE_PASS ' + json.dumps(report))

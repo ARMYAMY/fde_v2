@@ -178,18 +178,35 @@ def main():
                   "status": "prepared", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         destination = recorddir / (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid4().hex + ".json")
         def save():
-            with destination.open("w") as stream:
-                json.dump(record, stream, sort_keys=True)
-                stream.flush()
-                os.fsync(stream.fileno())
+            try:
+                with destination.open("w") as stream:
+                    json.dump(record, stream, sort_keys=True)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            except OSError:
+                raise Refused("record-io-failed") from None
+        record_io_failed = False
+        def save_recovery():
+            # Audit storage is allowed to fail; physical recovery must still run.
+            # Preserve a non-zero outcome and fixed stdout diagnostics even when
+            # the final recovery record cannot be made durable.
+            nonlocal record_io_failed
+            try:
+                save()
+            except Refused as error:
+                if str(error) != "record-io-failed":
+                    raise
+                record_io_failed = True
         save()
         def interrupted(_signum, _frame):
             raise Refused("interrupted")
         signal.signal(signal.SIGTERM, interrupted)
         signal.signal(signal.SIGINT, interrupted)
+        # No service action has begun. Fail closed if either pre-stop record
+        # cannot be persisted; do not stop/restart an otherwise healthy service.
+        record["status"] = "stopping"
+        save()
         try:
-            record["status"] = "stopping"
-            save()
             stop()
             record["status"] = "switching"
             save()
@@ -203,8 +220,9 @@ def main():
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             record["reason"] = str(error) if isinstance(error, Refused) else "operation-failed"
+            record_io_failed = record["reason"] == "record-io-failed"
             record["status"] = "recovering"
-            save()
+            save_recovery()
             try:
                 stop()
                 replace(expected)
@@ -213,9 +231,11 @@ def main():
             except Exception as recovery_error:
                 record["status"] = "recovery-failed-manual-intervention"
                 record["recoveryReason"] = str(recovery_error) if isinstance(recovery_error, Refused) else "operation-failed"
-            save()
+            save_recovery()
             print("FDE_RELEASE_FAILED " + record["status"] + " " + destination.name)
             print("FDE_RELEASE_DIAG " + record["reason"] + " " + record.get("recoveryReason", "recovered"))
+            if record_io_failed:
+                print("FDE_RELEASE_RECORD_FAILED record-io-failed")
             return 1
     return 0
 
