@@ -111,7 +111,7 @@ export const targetLabel: Record<ManualTarget, string> = {
   businessImage: "核心业务流程图",
   riskImage: "风险图片",
   stackImage: "既有技术栈资料图片",
-  stackRow: "技术栈选型",
+  stackRow: "技术栈选型（本机记录）",
   repoRecord: "仓库记录",
 };
 export const targetModule: Record<ManualTarget, string> = {
