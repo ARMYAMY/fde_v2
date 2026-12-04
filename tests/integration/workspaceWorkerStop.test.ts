@@ -40,7 +40,7 @@ afterEach(async () => {
   for (const release of releases) release();
   for (const stop of stoppers) stop();
   await vi.advanceTimersByTimeAsync(0);
-  await Promise.all([...stoppers].map(stop => Promise.resolve(stop())));
+  await Promise.allSettled([...stoppers].map(stop => Promise.resolve(stop())));
   stoppers.clear();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -200,5 +200,22 @@ describe("Workspace Worker stop admission and drain", () => {
     expect(firstCalls).toEqual([first.id]);
     expect(jobRows()[0]).toMatchObject({ status: "done", resultJson: { owner: "first" }, attempts: 1 });
     expect(jobRows()[1]).toMatchObject({ status: "done", resultJson: { owner: "other" }, attempts: 1 });
+  });
+
+  it("reports a fixed drain error after an infrastructure failure, without leaking its payload or claiming work", async () => {
+    await seedJobs();
+    vi.spyOn(sqlite, "prepare").mockImplementationOnce(() => { throw Error("synthetic private SQL payload"); });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const calls: number[] = [];
+    const stop = start({ jobHandlers: { [JOB]: async job => { calls.push(job.id); return {}; } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic private SQL payload");
+    await expect(Promise.resolve(stop())).rejects.toThrow("WORKSPACE_WORKER_DRAIN_FAILED");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toEqual([]);
+    expect(jobRows().map(row => ({ status: row.status, attempts: row.attempts }))).toEqual([
+      { status: "pending", attempts: 0 }, { status: "pending", attempts: 0 },
+    ]);
   });
 });

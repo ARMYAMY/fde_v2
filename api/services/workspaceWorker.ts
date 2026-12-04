@@ -26,13 +26,14 @@ export type JobHandler = (
 
 export async function processOutboxBatch(
   handlers: Record<string, OutboxHandler>,
-  maxItems = 20
+  maxItems = 20,
+  shouldClaim: () => boolean = () => true
 ) {
   const eventTypes = Object.keys(handlers);
   if (eventTypes.length === 0) return { processed: 0, failed: 0 };
   let processed = 0;
   let failed = 0;
-  for (let index = 0; index < maxItems; index++) {
+  for (let index = 0; index < maxItems && shouldClaim(); index++) {
     const event = await claimNextOutbox(eventTypes);
     if (!event) break;
     try {
@@ -46,13 +47,17 @@ export async function processOutboxBatch(
   return { processed, failed };
 }
 
-export async function processJobBatch(handlers: Record<string, JobHandler>, maxItems = 5) {
+export async function processJobBatch(
+  handlers: Record<string, JobHandler>,
+  maxItems = 5,
+  shouldClaim: () => boolean = () => true
+) {
   const aiTypes = new Set(["project_candidate_extract", "project_organize", "project_summary_generate"]);
   const registeredTypes = Object.keys(handlers);
   if (registeredTypes.length === 0) return { processed: 0, failed: 0 };
   let processed = 0;
   let failed = 0;
-  for (let index = 0; index < maxItems; index++) {
+  for (let index = 0; index < maxItems && shouldClaim(); index++) {
     const jobTypes = registeredTypes.filter(type => !aiTypes.has(type) || (!aiWorkPaused() && aiHasCapacity()));
     if (!jobTypes.length) break;
     const job = await claimNextJob(jobTypes);
@@ -84,24 +89,39 @@ export function startWorkspaceWorker(input?: {
   const jobHandlers = input?.jobHandlers ?? {};
   const intervalMs = input?.intervalMs ?? 5_000;
   let busy = false;
-  const tick = async () => {
-    if (busy) return;
+  let stopping = false;
+  let inFlight = Promise.resolve();
+  const tick = () => {
+    if (busy || stopping) return;
     busy = true;
-    try {
-      // A lease may still be fresh at startup. Keep recovering on later ticks
-      // so an orphaned task does not require another service restart.
-      await recoverWorkspaceWork();
-      await processOutboxBatch(outboxHandlers);
-      await processJobBatch(jobHandlers);
-    } catch {
-      // Do not dump SQL parameters or task payloads into process logs.
-      console.error("[WorkspaceWorker] poll failed; pending work will be retried on the next tick");
-    } finally {
-      busy = false;
-    }
+    inFlight = (async () => {
+      try {
+        // A lease may still be fresh at startup. Keep recovering on later ticks
+        // so an orphaned task does not require another service restart.
+        await recoverWorkspaceWork();
+        // A claim already initiated before stop is in-flight. Let its handler
+        // and fenced completion/failure finish, then refuse the next claim.
+        await processOutboxBatch(outboxHandlers, 20, () => !stopping);
+        await processJobBatch(jobHandlers, 5, () => !stopping);
+      } catch {
+        // Do not dump SQL parameters or task payloads into process logs or the
+        // drain error. A waiting shutdown coordinator must see a failed poll.
+        console.error("[WorkspaceWorker] poll failed; pending work will be retried on the next tick");
+        throw new Error("WORKSPACE_WORKER_DRAIN_FAILED");
+      } finally {
+        busy = false;
+      }
+    })();
+    // Existing callers may ignore stop's new return value. Background polling
+    // still has a rejection observer; awaiting the original promise can reject.
+    void inFlight.catch(() => undefined);
   };
   const timer = setInterval(() => void tick(), intervalMs);
   timer.unref?.();
   void tick();
-  return () => clearInterval(timer);
+  return () => {
+    stopping = true;
+    clearInterval(timer);
+    return inFlight;
+  };
 }
