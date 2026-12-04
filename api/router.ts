@@ -20,6 +20,7 @@ import { staffRouter, staffProjectRouter } from "./routers/staff";
 import { aggregateRouter } from "./routers/aggregate";
 import { weeklyReportRouter } from "./routers/weeklyReport";
 import { visitAnalysisRouter } from "./routers/visitAnalysis";
+import { visitAnalysisHistoryRouter } from "./routers/visitAnalysisHistory";
 import { actionItemRouter } from "./routers/actionItems";
 import { visitBriefRouter } from "./routers/visitBrief";
 import { customerGroupRouter } from "./routers/customerGroup";
@@ -66,6 +67,7 @@ export const appRouter = createRouter({
   aggregate: aggregateRouter,
   weeklyReport: weeklyReportRouter,
   visitAnalysis: visitAnalysisRouter,
+  visitAnalysisHistory: visitAnalysisHistoryRouter,
   actionItem: actionItemRouter,
   visitBrief: visitBriefRouter,
   customerGroup: customerGroupRouter,
