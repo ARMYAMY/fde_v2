@@ -101,7 +101,11 @@ def classify(paths, reader):
             reasons.append(f"Ordinary documentation: {name}")
             continue
         flags["business"] = True  # no module selection in the first release
-        if name.startswith(("deploy/https/", "scripts/local-ops/")) or name in ("tests/https_cutover.py", "tests/systemd-guest.py", "scripts/ci/build-release.mjs", "scripts/ci/https-systemd-vm.sh"):
+        if name in ("api/boot.ts", "api/lib/env.ts", "api/lib/vite.ts"):
+            # The browser harness creates its own server instead of executing
+            # production boot. Retain real startup/rejection and package checks.
+            flags = dict.fromkeys(flags, True)
+        elif name.startswith(("deploy/https/", "scripts/local-ops/")) or name in ("tests/https_cutover.py", "tests/systemd-guest.py", "scripts/ci/build-release.mjs", "scripts/ci/https-systemd-vm.sh"):
             flags["legacy_vm"] = True
         elif name.startswith(("deploy/integration-systemd/", "scripts/ci/integration-release/systemd-vm/")):
             flags["package"] = flags["package_vm"] = True

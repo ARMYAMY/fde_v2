@@ -104,6 +104,12 @@ class Rules(unittest.TestCase):
             self.assertTrue(result["business"] and result["package"])
             self.assertFalse(result["legacy_vm"] or result["package_vm"])
 
+    def test_production_startup_and_runtime_config_keep_real_deployment_checks(self):
+        for name in ["api/boot.ts", "api/lib/env.ts", "api/lib/vite.ts"]:
+            with self.subTest(name=name):
+                result = self.classify([name])
+                self.assertTrue(all(result[k] for k in ("business", "legacy_vm", "package", "package_vm")))
+
     def test_service_mount_and_legacy_rehearsals_are_selected(self):
         for name in ["deploy/integration-systemd/fde.service", "scripts/ci/integration-release/systemd-vm/run.sh"]:
             result = self.classify([name])
