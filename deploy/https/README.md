@@ -1,10 +1,10 @@
 # FDE 的 IP HTTPS 入口
 
-目标地址为 `https://8.134.221.142:18890`。18890 由 Caddy 接收 HTTPS，FDE 应用只监听同机回环地址。内部证书不占用 80 或 443。此目录不含私钥，不会在应用启动时自动启用。
+目标地址为 `https://203.0.113.20:18890`。18890 由 Caddy 接收 HTTPS，FDE 应用只监听同机回环地址。内部证书不占用 80 或 443。此目录不含私钥，不会在应用启动时自动启用。
 
-## 共享服务器优先采用宜运方式
+## 共享服务器优先采用演示客户方式
 
-若没有现成受信任的 IP 证书，且 80、443 由其他应用使用，采用宜运的 Caddy 内部证书。此方式只接管 FDE 的 18890。无需接管 80、443，无需修改其他站点或服务器管理密码。
+若没有现成受信任的 IP 证书，且 80、443 由其他应用使用，采用演示客户的 Caddy 内部证书。此方式只接管 FDE 的 18890。无需接管 80、443，无需修改其他站点或服务器管理密码。
 
 - 三个配置文件放在同一目录，在下文环境变量中另设 `FDE_TLS_CONFIG=tls-internal.caddy`。省略 `FDE_CERT_CHAIN` 和 `FDE_CERT_KEY`。使用独立的 FDE 网关服务账号和持久化数据目录。管理接口使用 Unix 套接字，父目录只允许该服务账号访问。保护并加密备份网关证书机构数据。Caddy 为该 IP 自动签发并续期站点证书。
 - 从该实例的 `pki/authorities/local/root.crt` 取得**根证书公钥文件**，由 IT 核对 SHA-256 指纹后分发至试点设备的信任库；先用两台设备验证。服务端的 root.key、intermediate.key 和站点私钥留在受限目录。FDE 独立的根证书需要单独信任。若团队设备无法导入此根证书，请使用下面的已受信任证书方案。
@@ -18,9 +18,9 @@
 
 ```sh
 certbot certonly --staging --cert-name fde-ip-staging --preferred-profile shortlived \
-  --webroot -w /var/lib/fde-acme --ip-address 8.134.221.142
+  --webroot -w /var/lib/fde-acme --ip-address 203.0.113.20
 certbot certonly --cert-name fde-ip --preferred-profile shortlived \
-  --webroot -w /var/lib/fde-acme --ip-address 8.134.221.142
+  --webroot -w /var/lib/fde-acme --ip-address 203.0.113.20
 ```
 
 启用 Certbot 定时续期（每日至少两次检查），实测 `certbot renew --cert-name fde-ip --dry-run`。为正式证书配置续期成功钩子，使用服务相同的环境执行 `caddy reload --force --config /etc/fde-https/Caddyfile --address unix//run/fde-caddy/admin.sock`。确保 Caddy 服务用户能读取该证书及私钥，只有必要进程能读私钥。观察实际对外证书的到期时间，剩余 48 小时未续期时告警。短期 IP 证书约六天有效。[Certbot 官方说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot/)
@@ -30,7 +30,7 @@ certbot certonly --cert-name fde-ip --preferred-profile shortlived \
 在独立网关服务环境中设置以下值，从校验过的合并版本发布包 https/ 安装 Caddyfile、两个 .caddy 文件和 check.py，然后执行 `caddy validate --config /etc/fde-https/Caddyfile`。此次只使用 FDE 专属网关，并将配置及数据目录与其他服务分开。
 
 ```ini
-FDE_PUBLIC_IP=8.134.221.142
+FDE_PUBLIC_IP=203.0.113.20
 FDE_HTTPS_PORT=18890
 FDE_APP_PORT=18990
 FDE_ADMIN_SOCKET=/run/fde-caddy/admin.sock
@@ -79,12 +79,12 @@ python3 check.py live --app-pid "$FDE_BACKEND_PID" --gateway-pid "$FDE_GATEWAY_P
 本机 `live` 通过后，在服务器外、使用团队实际访问网络的电脑上运行下面的命令。提供此次发布包里的清单；内部证书模式还需要已核对指纹的根证书。该模式直接访问公网地址，检查 TLS 信任、首页内容与发布清单一致以及健康接口返回正常。公网未通过时分别检查证书和网络入口，保留内部探测结果。
 
 ```sh
-export FDE_PUBLIC_IP=8.134.221.142 FDE_HTTPS_PORT=18890
+export FDE_PUBLIC_IP=203.0.113.20 FDE_HTTPS_PORT=18890
 # 内部证书场景设置 FDE_CA_FILE 为已核验的根证书路径。
 python3 check.py public --manifest release-manifest.json
 ```
 
-最后用两台团队电脑的浏览器打开 `https://8.134.221.142:18890/#/login`，确认无证书警告，用测试账号登录并打开测试项目。记录测试时间、访问网络和结果。CI 在隔离网络里覆盖命令逻辑；正式公网入口和设备信任在维护窗口验收。
+最后用两台团队电脑的浏览器打开 `https://203.0.113.20:18890/#/login`，确认无证书警告，用测试账号登录并打开测试项目。记录测试时间、访问网络和结果。CI 在隔离网络里覆盖命令逻辑；正式公网入口和设备信任在维护窗口验收。
 
 ## 启动失败或验收失败
 

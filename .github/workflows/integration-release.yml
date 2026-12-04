@@ -1,18 +1,18 @@
 name: Isolated integration runtime package
 
 on:
-  pull_request:
-    branches: [dev-architecture]
-    paths:
-      - 'scripts/ci/integration-release/**'
-      - 'deploy/integration-systemd/**'
-      - 'docs/deployment/integration-systemd.md'
-      - 'scripts/ci/Dockerfile'
-      - '.github/workflows/integration-release.yml'
-      - 'docs/deployment/integration-release.md'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'db/bootstrap/**'
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      package_vm:
+        type: boolean
+        default: true
+      candidate_validation:
+        description: Exact parent CI candidate, not a standalone integration release
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       source_sha:
@@ -24,11 +24,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: integration-package-${{ github.event.pull_request.number || github.ref }}
+  group: integration-package-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  integration-package:
+  runtime-package:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -44,29 +44,42 @@ jobs:
           REQUESTED_SHA: ${{ inputs.source_sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        shell: bash
+          FDE_CANDIDATE_VALIDATION: ${{ inputs.candidate_validation && 'true' || 'false' }}
+        run: python3 scripts/ci/source-policy.py
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Prepare cached clean Ubuntu runtime
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: scripts/ci/integration-release/Dockerfile
+          target: runtime
+          tags: fde-integration-clean
+          load: true
+          push: false
+          provenance: false
+          cache-from: type=gha,scope=fde-integration-runtime-${{ runner.os }}-${{ hashFiles('scripts/ci/integration-release/Dockerfile', 'scripts/ci/integration-release/runtime-lock.json', 'package.json', 'pnpm-lock.yaml', '.dockerignore') }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=fde-integration-runtime-${{ runner.os }}-${{ hashFiles('scripts/ci/integration-release/Dockerfile', 'scripts/ci/integration-release/runtime-lock.json', 'package.json', 'pnpm-lock.yaml', '.dockerignore') }}
+        env:
+          DOCKER_BUILD_SUMMARY: false
+          DOCKER_BUILD_RECORD_UPLOAD: false
+      - name: Prepare cached pinned dependencies without lifecycle scripts
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: scripts/ci/integration-release/Dockerfile
+          target: prepare
+          tags: fde-integration-prepare
+          load: true
+          push: false
+          provenance: false
+          cache-from: type=gha,scope=fde-integration-prepare-${{ runner.os }}-${{ hashFiles('scripts/ci/integration-release/Dockerfile', 'scripts/ci/integration-release/runtime-lock.json', 'package.json', 'pnpm-lock.yaml', '.dockerignore') }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=fde-integration-prepare-${{ runner.os }}-${{ hashFiles('scripts/ci/integration-release/Dockerfile', 'scripts/ci/integration-release/runtime-lock.json', 'package.json', 'pnpm-lock.yaml', '.dockerignore') }}
+        env:
+          DOCKER_BUILD_SUMMARY: false
+          DOCKER_BUILD_RECORD_UPLOAD: false
+      - name: Record exact dependency image IDs
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json,os,re,subprocess
-          commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-          tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip()
-          if os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch':
-              requested=os.environ['REQUESTED_SHA']
-              assert re.fullmatch('[a-f0-9]{40}',requested) and requested==commit, 'Exact source SHA required'
-              subprocess.run(['git','merge-base','--is-ancestor',commit,'origin/dev-architecture'],check=True)
-          else:
-              assert commit==os.environ['GITHUB_SHA'], 'Candidate SHA mismatch'
-          context={'commit':commit,'sourceTree':tree,'event':os.environ['GITHUB_EVENT_NAME'],'head':os.environ['PR_HEAD'],'base':os.environ['PR_BASE'],'runId':os.environ['GITHUB_RUN_ID'],'attempt':os.environ['GITHUB_RUN_ATTEMPT']}
-          print('FDE_INTEGRATION_CONTEXT '+json.dumps(context,sort_keys=True))
-          with open(os.environ['GITHUB_ENV'],'a') as f:
-              f.write('FDE_RELEASE_COMMIT='+commit+'\nFDE_SOURCE_TREE='+tree+'\n')
-          PY
-      - name: Prepare pinned Ubuntu and dependencies without lifecycle scripts
-        run: |
-          set -euo pipefail
-          docker build --file scripts/ci/integration-release/Dockerfile --target runtime --tag fde-integration-clean .
-          docker build --file scripts/ci/integration-release/Dockerfile --target prepare --tag fde-integration-prepare .
           echo "FDE_BUILD_IMAGE_ID=$(docker image inspect fde-integration-prepare --format '{{.Id}}')" >> "$GITHUB_ENV"
           echo "FDE_RUNTIME_IMAGE_ID=$(docker image inspect fde-integration-clean --format '{{.Id}}')" >> "$GITHUB_ENV"
       - name: Build offline with bounded resources
@@ -119,6 +132,7 @@ jobs:
           docker build --file scripts/ci/Dockerfile --tag fde-business-browser .
           bash scripts/ci/integration-release/business/run.sh
       - name: Exercise service restart and data mount guards on the hosted Ubuntu VM
+        if: github.event_name == 'workflow_dispatch' || inputs.package_vm
         shell: bash
         env:
           FDE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -130,10 +144,58 @@ jobs:
             exit 0
           fi
           bash scripts/ci/integration-release/systemd-vm/run.sh
+      - name: Require complete package and selected VM evidence
+        env:
+          FDE_PACKAGE_VM_REQUIRED: ${{ (github.event_name == 'workflow_dispatch' || inputs.package_vm) && 'true' || 'false' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / ('integration-package-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+          names = ['release-checksums.json', 'rehearsal-report.json', 'business-rehearsal-report.json']
+          if os.environ['FDE_PACKAGE_VM_REQUIRED'] == 'true':
+              names.append('systemd-vm-report.json')
+          for name in names:
+              report = json.loads((root / name).read_text())
+              assert report['commit'] == os.environ['FDE_RELEASE_COMMIT'], name + ': commit mismatch'
+              assert report['sourceTree'] == os.environ['FDE_SOURCE_TREE'], name + ': tree mismatch'
+              if name != 'release-checksums.json':
+                  assert report['status'] == 'passed', name + ': no success evidence'
+          PY
+      - name: Retain small PR package evidence
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-evidence-${{ env.FDE_RELEASE_COMMIT }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/integration-package-${{ github.run_id }}-${{ github.run_attempt }}/*.json
+          if-no-files-found: error
+          retention-days: 1
       - name: Retain verified integration candidate and evidence
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: integration-candidate-${{ env.FDE_RELEASE_COMMIT }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/integration-package-${{ github.run_id }}-${{ github.run_attempt }}/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
+
+  integration-package:
+    name: integration-package
+    needs: [runtime-package]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Require all selected package checks
+        env:
+          FDE_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          needs = json.loads(os.environ['FDE_NEEDS'])
+          assert needs['runtime-package']['result'] == 'success', 'Required package checks did not succeed'
+          print(json.dumps(needs, indent=2))
+          PY
