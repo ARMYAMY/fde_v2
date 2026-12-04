@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { RequirementCard } from "./RequirementCard";
 import { RequirementGantt } from "./RequirementGantt";
 import { usePlanModel, type PlanProps } from "./PlanModel";
+import { useRequirementTitles } from "./useRequirementTitles";
 import { PlanEntrance } from "./PlanEntrance";
 import "./PlanViews.css";
 export { FusionPlan } from "./PlanCalendar";
@@ -43,6 +44,7 @@ function RequirementList({
   ...props
 }: PlanProps & { reqTarget: number; taskTarget: number }) {
   const model = usePlanModel(props);
+  const titles = useRequirementTitles(props.projectId);
   const [expanded, setExpanded] = useState<number[]>(() =>
     reqTarget ? [reqTarget] : []
   );
@@ -68,12 +70,15 @@ function RequirementList({
     let id = 0;
     if (
       await model.run(async () => {
-        const req = await create.mutateAsync({
-          projectId: props.projectId,
-          expectedProjectVersion: model.projectVersion,
-          title: "新需求",
-          priority: "medium",
-        });
+        const title = "新需求";
+        const req = await titles.save(title, () =>
+          create.mutateAsync({
+            projectId: props.projectId,
+            expectedProjectVersion: model.projectVersion,
+            title,
+            priority: "medium",
+          })
+        );
         id = req.id;
       }, "已新增需求")
     )
@@ -138,6 +143,7 @@ function RequirementList({
               key={req.id}
               req={req}
               model={model}
+              titles={titles}
               expanded={expanded.includes(req.id)}
               toggle={() =>
                 setExpanded(old =>

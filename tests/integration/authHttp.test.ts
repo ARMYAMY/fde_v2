@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import * as schema from "@db/schema";
 import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
@@ -659,6 +659,65 @@ describe("project read application compatibility through real HTTP", () => {
   });
 });
 
+describe("manual requirement title advisories through real HTTP", () => {
+  it("matches the whole project with trim-only equality and preserves create/update results", async () => {
+    const f = projectFixture();
+    const member = api(await login(f.member.username));
+    const projectId = f.project.id;
+    const foreign = db.insert(schema.projects).values({
+      code: "FOREIGN", name: "Other project", ownerUserId: f.admin.id,
+      customerGroupId: f.project.customerGroupId, accessLevel: "restricted",
+    }).returning().get();
+    // Include stored titles from before the manual editor trimmed its input.
+    db.insert(schema.requirements).values([
+      { projectId, code: "REQ-010", title: "\tAPI 导入　", createdBy: f.member.id },
+      { projectId, code: "REQ-011", title: "API 导入", createdBy: f.member.id },
+      { projectId, code: "REQ-012", title: "api 导入", createdBy: f.member.id },
+      { projectId, code: "REQ-013", title: "API  导入", createdBy: f.member.id },
+      { projectId: foreign.id, code: "REQ-099", title: "API 导入", createdBy: f.admin.id },
+      { projectId: foreign.id, code: "REQ-100", title: "其他项目独有", createdBy: f.admin.id },
+    ]).run();
+
+    const created = await member.requirement.create.mutate({
+      projectId, title: "　API 导入 ", expectedProjectVersion: 0,
+    });
+    expect(created).toMatchObject({
+      code: "REQ-014", title: "API 导入", version: 0, duplicateCodes: ["REQ-010", "REQ-011"],
+    });
+    const rename = { requirementId: created.id, expectedVersion: 0, expectedProjectVersion: 1 };
+    const unique = await member.requirement.update.mutate({ ...rename, title: "其他项目独有" });
+    expect(unique).toMatchObject({ id: created.id, version: 1, duplicateCodes: [] });
+    expect(await member.requirement.duplicateTitleCodes.query({
+      projectId, title: unique.title, excludeRequirementId: unique.id,
+    })).toEqual([]);
+    await expect(member.requirement.update.mutate({ ...rename, expectedProjectVersion: 2, title: "旧版本" }))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    const again = await member.requirement.update.mutate({
+      requirementId: unique.id, expectedVersion: 1, expectedProjectVersion: 2, title: " API 导入 ",
+    });
+    expect(again).toMatchObject({ version: 2, duplicateCodes: ["REQ-010", "REQ-011"] });
+    expect((await member.project.get.query({ projectId })).project.version).toBe(3);
+    await expect(member.requirement.duplicateTitleCodes.query({ projectId: foreign.id, title: "API 导入" }))
+      .rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  });
+
+  it("reports another member's committed code after a stale add without writing again", async () => {
+    const f = projectFixture();
+    const member = api(await login(f.member.username));
+    const owner = api(await login(f.owner.username));
+    const input = { projectId: f.project.id, title: "新需求", expectedProjectVersion: 0 };
+    const first = await owner.requirement.create.mutate(input);
+    expect(first.duplicateCodes).toEqual([]);
+    await expect(member.requirement.create.mutate(input))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(await member.requirement.duplicateTitleCodes.query({
+      projectId: input.projectId, title: input.title,
+    })).toEqual([first.code]);
+    expect(await member.requirement.list.query({ projectId: input.projectId })).toHaveLength(1);
+    expect((await owner.project.get.query({ projectId: input.projectId })).project.version).toBe(1);
+  });
+});
+
 describe("real HTTP project data boundaries",()=>{
   it("allows admin, owner and member raw access while ordinary team members only receive summaries",async()=>{
     const f=projectFixture();
@@ -1073,5 +1132,132 @@ describe("shared project key items through real HTTP", () => {
     expect(results.filter(r=>r.status==="fulfilled")).toHaveLength(1);
     await expect(a.project.deleteKeyItem.mutate({...writes,operationId:randomUUID()})).rejects.toMatchObject({data:{code:"CONFLICT"}});
     expect(await a.project.listKeyItems.query({projectId:f.project.id})).toHaveLength(1);
+  });
+});
+
+describe("project technology stack through HTTP", () => {
+  const row = (item: string) => ({
+    id: randomUUID(), item, selection: "", version: "", purpose: "",
+  });
+  const state = () => ({
+    ...projectWriteState(),
+    stacks: db.select().from(schema.projectTechStacks).all(),
+    receipts: db.select().from(schema.projectTechStackOperations).all(),
+    stackAudits: db.select().from(schema.auditLogs)
+      .where(eq(schema.auditLogs.entityType, "project_tech_stack")).all(),
+  });
+
+  it("shares the ordered table, atomically replaces rows, and scopes access by project", async () => {
+    const f = projectFixture();
+    const owner = api(await login(f.owner.username)).project;
+    const viewer = api(await login(f.viewer.username)).project;
+    const member = api(await login(f.member.username)).project;
+    const projectId = f.project.id;
+    const framework = { ...row("后端"), selection: "FastAPI", version: "1", purpose: "接口" };
+    const storage = row("资料库");
+    const input = { projectId, expectedVersion: 0, operationId: randomUUID(), rows: [framework, row(" "), storage] };
+    expect(await viewer.getTechStack.query({ projectId })).toEqual({ version: 0, rows: [] });
+    const first = { version: 1, rows: [framework, storage] };
+    expect(await owner.saveTechStack.mutate(input)).toEqual(first);
+    expect(await viewer.getTechStack.query({ projectId })).toEqual(first);
+    await expect(viewer.saveTechStack.mutate(input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+
+    const replacement = [{ ...storage, selection: "SQLite" }, row("前端")];
+    const second = { version: 2, rows: replacement };
+    expect(await member.saveTechStack.mutate({
+      projectId, expectedVersion: 1, operationId: randomUUID(), rows: replacement,
+    })).toEqual(second);
+    expect(await owner.getTechStack.query({ projectId })).toEqual(second);
+    const other = db.insert(schema.projects).values({
+      customerGroupId: f.project.customerGroupId, code: "STACK-PRIVATE", name: "Private",
+      ownerUserId: f.viewer.id, accessLevel: "restricted",
+    }).returning().get();
+    await expect(owner.getTechStack.query({ projectId: other.id })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    await expect(owner.saveTechStack.mutate({ ...input, projectId: other.id })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    await expect(api().project.getTechStack.query({ projectId })).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    expect(await owner.saveTechStack.mutate({
+      projectId, expectedVersion: 2, operationId: randomUUID(), rows: [],
+    })).toEqual({ version: 3, rows: [] });
+  });
+
+  it("rejects the whole write when any row is invalid and preserves previously saved blanked rows", async () => {
+    const f = projectFixture();
+    const apiProject = api(await login(f.owner.username)).project;
+    const valid = row("𠀀".repeat(200));
+    const input = { projectId: f.project.id, expectedVersion: 0, operationId: randomUUID(), rows: [valid] };
+    const initial = await apiProject.saveTechStack.mutate(input);
+    for (const invalid of [
+      [row("new"), { ...row(""), purpose: "缺少技术项" }],
+      [row("new"), { ...row("valid"), selection: valid.item + "a" }],
+      [{ ...valid, item: " " }],
+      [valid, valid],
+      Array.from({ length: 101 }, () => row("too many")),
+    ]) {
+      await expect(apiProject.saveTechStack.mutate({
+        ...input, expectedVersion: initial.version, operationId: randomUUID(), rows: invalid,
+      })).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    }
+    expect(await apiProject.getTechStack.query({ projectId: f.project.id })).toEqual(initial);
+    expect(state().receipts).toHaveLength(1);
+  });
+
+  it("recovers a lost response by actor, project, operation and payload even after another save", async () => {
+    const f = projectFixture();
+    const token = await login(f.member.username);
+    const author = api(token).project;
+    const otherEditor = api(await login(f.owner.username)).project;
+    const lost = api(token, () => { throw Error("synthetic response lost after commit"); }).project;
+    const input = { projectId: f.project.id, expectedVersion: 0, operationId: randomUUID(), rows: [row("框架")] };
+    await expect(lost.saveTechStack.mutate(input)).rejects.toThrow();
+    expect(await otherEditor.getTechStack.query({ projectId: f.project.id })).toEqual({ version: 1, rows: input.rows });
+    await expect(otherEditor.saveTechStack.mutate(input)).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    const newest = await otherEditor.saveTechStack.mutate({
+      ...input, operationId: randomUUID(), expectedVersion: 1, rows: [row("数据库")],
+    });
+    const committed = state();
+    expect(await author.saveTechStack.mutate(input)).toEqual(newest);
+    await expect(author.saveTechStack.mutate({ ...input, rows: [row("other")] }))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    await expect(author.saveTechStack.mutate({ ...input, expectedVersion: 2 }))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(state()).toEqual(committed);
+    db.update(schema.projectMembers).set({ leftAt: new Date() })
+      .where(and(eq(schema.projectMembers.projectId, f.project.id), eq(schema.projectMembers.userId, f.member.id))).run();
+    const revoked = state();
+    await expect(author.saveTechStack.mutate(input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    expect(state()).toEqual(revoked);
+  });
+
+  it("accepts just one writer from a shared version", async () => {
+    const f = projectFixture();
+    const owner = api(await login(f.owner.username)).project;
+    const member = api(await login(f.member.username)).project;
+    const base = { projectId: f.project.id, expectedVersion: 0 };
+    const results = await Promise.allSettled([
+      owner.saveTechStack.mutate({ ...base, operationId: randomUUID(), rows: [row("A")] }),
+      member.saveTechStack.mutate({ ...base, operationId: randomUUID(), rows: [row("B")] }),
+    ]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { data: { code: "CONFLICT" } } });
+    expect((await owner.getTechStack.query({ projectId: f.project.id })).version).toBe(1);
+    expect(state().receipts).toHaveLength(1);
+    expect(state().stackAudits).toHaveLength(1);
+  });
+
+  it("rolls back the table, receipt, project revision and audit together if outbox insertion fails", async () => {
+    const f = projectFixture();
+    const owner = api(await login(f.owner.username)).project;
+    const input = { projectId: f.project.id, expectedVersion: 0, operationId: randomUUID(), rows: [row("saved")] };
+    await owner.saveTechStack.mutate(input);
+    const next = { ...input, expectedVersion: 1, operationId: randomUUID(), rows: [row("new"), row("replacement")] };
+    const before = state();
+    sqlite.exec("CREATE TEMP TRIGGER stack_outbox_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT,'stack rollback'); END");
+    try {
+      await expect(owner.saveTechStack.mutate(next)).rejects.toThrow();
+      expect(state()).toEqual(before);
+    } finally {
+      sqlite.exec("DROP TRIGGER stack_outbox_failure");
+    }
+    expect(await owner.saveTechStack.mutate(next)).toEqual({ version: 2, rows: next.rows });
   });
 });

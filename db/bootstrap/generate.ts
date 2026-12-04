@@ -12,15 +12,21 @@ const architectureTables = new Set<unknown>([
   schema.projectArchitectureDrafts, schema.projectArchitectureRevisions,
 ]);
 
+const techStackTables = new Set<unknown>([schema.projectTechStacks, schema.projectTechStackOperations]);
+
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
-  // v1 and v2 share a frozen core step. Generate the v3 delta against that schema.
+  // Keep the shipped core and v3 image steps immutable. Each subsequent
+  // Drizzle step is the delta against the schema at the preceding release.
+  const imageSchema = Object.entries(schema).filter(([, table]) => !techStackTables.has(table));
   const core = await generateSQLiteDrizzleJson(Object.fromEntries(
-    Object.entries(schema).filter(([, value]) => !architectureTables.has(value)),
+    imageSchema.filter(([, table]) => !architectureTables.has(table)),
   ));
+  const withImages = await generateSQLiteDrizzleJson(Object.fromEntries(imageSchema));
   const snapshot = await generateSQLiteDrizzleJson(schema);
   const coreStatements = await generateSQLiteMigration(empty, core);
-  const architectureStatements = await generateSQLiteMigration(core, snapshot);
+  const architectureStatements = await generateSQLiteMigration(core, withImages);
+  const stackStatements = await generateSQLiteMigration(withImages, snapshot);
   const coreSql = [
     "-- FDE SQLite new-database baseline. Generated in isolated CI; review before committing.",
     `-- Initial source: ${originalSource}`,
@@ -32,6 +38,7 @@ export async function generateBootstrapBaseline(workspace: string) {
     steps: [
       { file: "baseline.sql", sql: coreSql },
       { file: "project-architecture-images.sql", sql: architectureSql },
+      { file: "project-tech-stack.sql", sql: stackStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,
     schemaSha256: createHash("sha256").update(schemaBytes).digest("hex"),
