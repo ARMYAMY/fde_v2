@@ -4,6 +4,8 @@ CI 首批优化保留全部必要检查：Private 时单路完整业务，Public
 
 当前统一执行地点是GitHub托管的临时环境，不在用户电脑运行测试或构建，也不使用生产服务器。`Isolated test foundation` 覆盖目标为 main、dev-architecture 的 PR，以及两条分支的 push；已有特殊目标过滤保留。检查对应本次 PR 来源、目标和被测提交，任务分支检查不代替合入后的集成检查。工作流没有合并或部署步骤；仅 main 手工触发且检查成功、非 rollback-only 时可以保留正式发布附件。dev-architecture 手工运行只用于验证，不生成正式 main 发布附件。
 
+全仓串行 Vitest 与 V8 覆盖率在 foundation 启动器内使用 8 分钟子进程上限，其余检查组使用 4 分钟上限。用例自身的超时由 Vitest 配置控制。Actions 控制台输出普通测试日志，完整报告帧保存在宿主临时日志中，由原收集器校验后上传附件。
+
 ## 检查范围
 
 1. `tsconfig.tests.json`：服务端与新增测试的类型检查；与 `tsconfig.server.json` 一并纳入 domain 全目录及同目录测试，避免纯规则迁出 api 后漏检。前端批准基线与依赖锁文件不因本次项目更新样板改变。
