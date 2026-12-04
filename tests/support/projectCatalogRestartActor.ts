@@ -71,6 +71,13 @@ try {
     }
     await newOwner.project.createKeyItem.mutate({projectId:1,key:"13900000-0000-4000-8000-000000000001",text:"重启事项一"});
     await newOwner.project.createKeyItem.mutate({projectId:1,key:"13900000-0000-4000-8000-000000000002",text:"重启事项二"});
+    await newOwner.project.saveTechStack.mutate({
+      projectId: 1, expectedVersion: 0, operationId: "18400000-0000-4000-8000-000000000010",
+      rows: [
+        { id: "18400000-0000-4000-8000-000000000002", item: "后端", selection: "Node", version: "24", purpose: "接口" },
+        { id: "18400000-0000-4000-8000-000000000001", item: "数据库", selection: "", version: "", purpose: "" },
+      ],
+    });
   } else if (process.argv[2] !== "read") {
     throw Error("Unknown synthetic restart action");
   }
@@ -78,6 +85,7 @@ try {
   const previous = await oldOwner.project.get.query({ projectId: 1 });
   console.log(
     JSON.stringify({
+      techStack: await oldOwner.project.getTechStack.query({ projectId: 1 }),
       keyItems: (await oldOwner.project.listKeyItems.query({projectId:1})).map(item=>item.text),
       overview: Object.fromEntries(["background", "objective", "scope", "acceptance"].map(field => [field, detail.project[field as "acceptance"]])),
       ownerUserId: detail.project.ownerUserId,
