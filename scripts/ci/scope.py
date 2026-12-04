@@ -77,7 +77,10 @@ def read_blob(ref, name):
     return git("show", f"{ref}:{name}").decode("utf-8", errors="strict")
 
 
-SENSITIVE_DOC = re.compile(r"deploy|security|permission|migration|test|ci[_/-]|workflow|架构|权限|部署|测试|运维", re.I)
+SENSITIVE_DOC = re.compile(
+    r"deploy|security|permission|migration|test|ci[_/-]|workflow|architecture|dependency|"
+    r"auth|identity|database|schema|contract|credential|token|access|role|"
+    r"架构|权限|部署|测试|运维|安全|认证|鉴权|身份|数据库|契约|依赖", re.I)
 COMMAND = re.compile(r"```|~~~|(?:^|\s)(?:sudo|docker|systemctl|npm|pnpm|npx|bash|powershell|curl|kubectl|sqlite3|chmod|chown)\s|<script\b", re.I | re.M)
 
 

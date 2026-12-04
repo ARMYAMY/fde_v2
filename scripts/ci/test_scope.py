@@ -86,6 +86,17 @@ class Rules(unittest.TestCase):
                 self.assertTrue(result["business"])
                 self.assertFalse(result["legacy_vm"])
 
+    def test_sensitive_plain_prose_specs_never_take_documentation_light_path(self):
+        # Existing identity/module guidance has no shell commands. Its path must
+        # still select validation when authentication or shared rules change.
+        for name in ["docs/architecture/modules/identity.md", "docs/architecture/module-map.md",
+                     "docs/architecture/dependency-rules.md", "docs/authentication.md",
+                     "docs/database.md", "docs/shared-contracts.md", "docs/认证规范.md",
+                     "docs/数据库规范.md", "docs/共享契约.md"]:
+            with self.subTest(name=name):
+                result = self.classify([name], "Plain prose specification without executable commands.")
+                self.assertTrue(all(result[k] for k in ("business", "legacy_vm", "package", "package_vm")))
+
     def test_database_and_package_without_mount_changes(self):
         for paths in [["db/bootstrap/steps/004.sql"], ["scripts/ci/integration-release/build.mjs"],
                       ["src/image.tsx", "db/schema.ts", "scripts/ci/integration-release/policy.mjs"]]:
