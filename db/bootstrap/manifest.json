@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261203-v4",
+  "baselineId": "fde-core-20261204-k15-v1",
   "initialSource": "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
   "schemaSha256": "240e3291e17410df555f25193320944907454f3b0b9488e48b0f80a5558a66de",
   "steps": [
@@ -33,6 +33,12 @@
       "kind": "schema",
       "file": "project-tech-stack.sql",
       "sha256": "a381c9c3dbbcdf061f2588aec2605804d599ab931df67e0a668bf732adc6fb7f"
+    },
+    {
+      "id": "20261204-customer-visit-analysis-history-v1",
+      "kind": "schema",
+      "file": "customer-visit-analysis-history.sql",
+      "sha256": "8bf4fcf6b46e9ac3bac4a591a2e846c2f3bc04841598c7a5ee54eab64068974f"
     }
   ]
 }

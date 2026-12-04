@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@db/schema";
 import { VisitSummarySchema } from "@contracts/visitAnalysis";
@@ -171,7 +171,7 @@ describe("saved visit analysis history", () => {
       .rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("keeps a completed result when a second execution finishes late", async () => {
+  it("discards an old execution after the same task has been claimed again", async () => {
     const f = fixture();
     const task = taskFor(f);
     const material = { version: 1, content: `${needV1}；${needV1}。` };
@@ -187,15 +187,23 @@ describe("saved visit analysis history", () => {
 
     const first = runVisitAnalysis(task.id, material);
     await started;
+    const api = callerFor(f.owner);
+    const visitId = f.visit.id;
     try {
-      await runVisitAnalysis(task.id, material);
+      db.update(schema.analysisTasks).set({
+        step: "loading",
+        progress: 5,
+        version: sql`${schema.analysisTasks.version} + 2`,
+      }).where(eq(schema.analysisTasks.id, task.id)).run();
     } finally {
       finishFirst(summary);
       await first;
     }
-
-    const api = callerFor(f.owner);
-    const visitId = f.visit.id;
+    expect(await api.visitAnalysisHistory.list({ visitId })).toEqual([]);
+    expect(await api.visitAnalysis.status({ taskId: task.id })).toMatchObject({
+      status: "running", step: "loading", progress: 5, resultId: null,
+    });
+    await runVisitAnalysis(task.id, material);
     const versions = await api.visitAnalysisHistory.list({ visitId });
     expect(versions).toHaveLength(1);
     const summaryId = versions[0].summaryId;

@@ -95,19 +95,26 @@ export async function runVisitAnalysis(
   const customerId = task.customerId;
   const versioned = material !== undefined || task.customerGroupId !== null;
   if (versioned && task.status !== "running") return;
-  const runningTask = and(eq(analysisTasks.id, taskId), eq(analysisTasks.status, "running"));
+  let taskVersion = task.version;
+  const runningTask = () => and(
+    eq(analysisTasks.id, taskId),
+    eq(analysisTasks.status, "running"),
+    eq(analysisTasks.version, taskVersion),
+  );
 
   async function reportProgress(step: string, progress: number) {
     if (!versioned) {
       await updateAnalysisTask(taskId, { step, progress });
       return;
     }
-    db.update(analysisTasks).set({
+    const updated = db.update(analysisTasks).set({
       step,
       progress,
       version: sql`${analysisTasks.version} + 1`,
       updatedAt: new Date(),
-    }).where(runningTask).run();
+    }).where(runningTask()).returning({ version: analysisTasks.version }).get();
+    if (!updated) throw new Error("整理任务已变化");
+    taskVersion = updated.version;
   }
 
   try {
@@ -310,7 +317,7 @@ export async function runVisitAnalysis(
         .orderBy(desc(visitSummaries.version))
         .get();
       if (history) {
-        if (!tx.select({ id: analysisTasks.id }).from(analysisTasks).where(runningTask).get()) return null;
+        if (!tx.select({ id: analysisTasks.id }).from(analysisTasks).where(runningTask()).get()) return null;
         const visit = tx.select({ id: customers.id }).from(customers).where(and(
           eq(customers.id, customerId),
           eq(customers.customerGroupId, customer.customerGroupId!),
@@ -374,7 +381,7 @@ export async function runVisitAnalysis(
           completedAt: new Date(),
           version: sql`${analysisTasks.version} + 1`,
           updatedAt: new Date(),
-        }).where(runningTask).run();
+        }).where(runningTask()).run();
       }
       return saved;
     }, { behavior: "immediate" });
@@ -404,7 +411,7 @@ export async function runVisitAnalysis(
         completedAt: new Date(),
         version: sql`${analysisTasks.version} + 1`,
         updatedAt: new Date(),
-      }).where(runningTask).run();
+      }).where(runningTask()).run();
       return;
     }
     const transition = await handleTaskFailure(taskId, err);
