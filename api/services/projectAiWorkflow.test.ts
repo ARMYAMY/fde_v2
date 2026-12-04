@@ -1576,6 +1576,80 @@ describe("AI project review workflow on isolated SQLite", () => {
     expect(Buffer.from(await original.arrayBuffer())).toEqual(png);
   });
 
+  it("preserves a member's saved tech stack when stale AI batches are rejected and an individual candidate is accepted", async () => {
+    const f = fixture();
+    const projectId = f.project.id;
+    const item = f.add(requirement);
+    const mixed = f.batch([item, f.add(phase)]);
+    const review = f.ownerApi.projectMemory;
+    const readProject = () =>
+      db
+        .select()
+        .from(schema.projects)
+        .where(eq(schema.projects.id, projectId))
+        .get();
+    const readStack = () => f.ownerApi.project.getTechStack({ projectId });
+
+    expect(await review.previewAiReviewBatch(mixed)).toMatchObject({
+      valid: true,
+      memoryRevision: f.project.memoryRevision,
+    });
+    expect(await readStack()).toEqual({ version: 0, rows: [] });
+    const rows = [
+      {
+        id: randomUUID(),
+        item: "Database",
+        selection: "SQLite",
+        version: "3",
+        purpose: "Fixture",
+      },
+    ];
+    const savedStack = { version: 1, rows };
+    expect(
+      await f.memberApi.project.saveTechStack({
+        projectId,
+        expectedVersion: 0,
+        operationId: randomUUID(),
+        rows,
+      })
+    ).toEqual(savedStack);
+    expect(await readStack()).toEqual(savedStack);
+    expect(readProject()).toMatchObject({
+      version: f.project.version + 1,
+      memoryRevision: f.project.memoryRevision + 1,
+    });
+
+    const afterSave = snapshot();
+    await expect(review.commitAiReviewBatch(mixed)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(snapshot()).toEqual(afterSave);
+    expect(await readStack()).toEqual(savedStack);
+    await expect(
+      review.batchAcceptAiCandidates({
+        projectId,
+        type: "requirement",
+        items: [item],
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(snapshot()).toEqual(afterSave);
+    expect(await readStack()).toEqual(savedStack);
+
+    const accepted = await review.acceptAiCandidate(item);
+    expect(accepted).toMatchObject({
+      entityType: "requirement",
+      nextRevision: f.project.memoryRevision + 2,
+    });
+    expect(db.select().from(schema.requirements).all()).toMatchObject([
+      { id: accepted.entityId, projectId, title: requirement.title },
+    ]);
+    expect(readProject()).toMatchObject({
+      version: f.project.version + 2,
+      memoryRevision: f.project.memoryRevision + 2,
+    });
+    expect(await readStack()).toEqual(savedStack);
+  });
+
   it("rejects repeated and stale submissions without additional writes", async () => {
     const f = fixture();
     const input = f.batch([f.add(requirement)]);
