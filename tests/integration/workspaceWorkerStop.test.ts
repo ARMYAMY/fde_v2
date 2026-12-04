@@ -218,4 +218,86 @@ describe("Workspace Worker stop admission and drain", () => {
       { status: "pending", attempts: 0 }, { status: "pending", attempts: 0 },
     ]);
   });
+
+  it.each(["background_jobs", "domain_outbox"] as const)(
+    "waits for all recovery writes when %s is paused and the other chain fails",
+    async pausedTable => {
+      await seedJobs();
+      seedEvents();
+      // Real claims produce two stale leases in each queue; neither recovery
+      // service nor its SQL/guards are replaced by a fake implementation.
+      await jobs.claimNextJob([JOB]);
+      await jobs.claimNextJob([JOB]);
+      await outbox.claimNextOutbox([EVENT]);
+      await outbox.claimNextOutbox([EVENT]);
+      vi.setSystemTime(new Date("2026-12-04T01:00:00Z"));
+      const block = gate(), calls: number[] = [];
+      let prepared = 0, pausedUpdates = 0, recoveredWrites = 0, failedUpdates = 0;
+      const prepare = sqlite.prepare.bind(sqlite);
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      // Intercept only this fixture's SQLite boundary: hold the first UPDATE
+      // result until explicitly released, then execute the original statement.
+      // Every subsequent recovery UPDATE is real and must finish before stop.
+      vi.spyOn(sqlite, "prepare").mockImplementation(sql => {
+        prepared++;
+        const statement = prepare(sql);
+        const table = /^update "(background_jobs|domain_outbox)"/i.exec(sql)?.[1];
+        if (!table) return statement;
+        return new Proxy(statement, { get(target, property) {
+          if (property === "run") return (...params: unknown[]) => {
+            if (table !== pausedTable) {
+              failedUpdates++;
+              throw Error("synthetic private recovery SQL payload");
+            }
+            const execute = () => {
+              const result = Reflect.apply(target.run, target, params);
+              recoveredWrites++;
+              return result;
+            };
+            return pausedUpdates++ === 0 ? block.promise.then(execute) : execute();
+          };
+          const value = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        } });
+      });
+      const stop = start({
+        jobHandlers: { [JOB]: async job => { calls.push(job.id); return {}; } },
+        outboxHandlers: { [EVENT]: async event => { calls.push(event.id); } },
+      });
+      const completion = stop(); // Stop before either recovery chain settles.
+      expect(stop()).toBe(completion);
+      let settled = false, error: unknown;
+      const observed = completion.then(
+        () => { settled = true; },
+        reason => { settled = true; error = reason; },
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      expect(pausedUpdates).toBe(1);
+      expect(failedUpdates).toBe(1);
+      expect(recoveredWrites).toBe(0);
+      expect(settled).toBe(false);
+      const pausedRows = pausedTable === "background_jobs" ? jobRows : eventRows;
+      const failedRows = pausedTable === "background_jobs" ? eventRows : jobRows;
+      expect(pausedRows().every(row => row.runToken !== null && row.attempts === 1)).toBe(true);
+      expect(calls).toEqual([]);
+      block.release();
+      await observed;
+      expect(settled).toBe(true);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe("WORKSPACE_WORKER_DRAIN_FAILED");
+      expect(recoveredWrites).toBe(2);
+      expect(pausedRows().map(row => ({ status: row.status, runToken: row.runToken, attempts: row.attempts }))).toEqual([
+        { status: "pending", runToken: null, attempts: 1 },
+        { status: "pending", runToken: null, attempts: 1 },
+      ]);
+      expect(failedRows().every(row => row.runToken !== null && row.attempts === 1)).toBe(true);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic private recovery SQL payload");
+      const queriesAfterStop = prepared;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(prepared).toBe(queriesAfterStop);
+      expect(recoveredWrites).toBe(2);
+      expect(calls).toEqual([]);
+    },
+  );
 });

@@ -76,8 +76,12 @@ export async function processJobBatch(
 }
 
 export async function recoverWorkspaceWork() {
-  const [outbox, jobs] = await Promise.all([recoverStaleOutbox(), recoverStaleJobs()]);
-  return { outbox, jobs };
+  // Both chains may still write after the other rejects. A drain signal must
+  // not settle (or allow a new poll) until every started recovery has finished.
+  const [outbox, jobs] = await Promise.allSettled([recoverStaleOutbox(), recoverStaleJobs()]);
+  if (outbox.status === "rejected") throw outbox.reason;
+  if (jobs.status === "rejected") throw jobs.reason;
+  return { outbox: outbox.value, jobs: jobs.value };
 }
 
 export function startWorkspaceWorker(input?: {
