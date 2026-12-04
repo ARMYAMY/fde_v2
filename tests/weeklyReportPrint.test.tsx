@@ -16,7 +16,7 @@ const content = {
   },
   projectDetails: [
     {
-      customerName: "云汉芯城",
+      customerName: "演示制造企业",
       currentPhase: "POC",
       progress: LONG_TEXT,
       milestones: "本周完成联调",
@@ -70,8 +70,8 @@ vi.mock("../src/providers/trpc", () => {
             data: {
               totalCustomers: 1,
               totalStaff: 2,
-              customers: [{ id: 1, name: "云汉芯城", risks: [{ level: "high" }] }],
-              newTalkTracks: [{ scene: "首访", script: "话术", type: "value_guidance", customerName: "云汉芯城" }],
+              customers: [{ id: 1, name: "演示制造企业", risks: [{ level: "high" }] }],
+              newTalkTracks: [{ scene: "首访", script: "话术", type: "value_guidance", customerName: "演示制造企业" }],
               newVisitCount: 1,
               progressCount: 1,
             },

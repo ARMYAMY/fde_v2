@@ -1,11 +1,11 @@
-import yunhanData from './customers/yunhan-xincheng.json';
-import wagasData from './customers/wagas.json';
-import guojinData from './customers/guojin-zhengquan.json';
-import wanyaoData from './customers/wanyao-qilong.json';
+import yunhanData from './customers/demo-manufacturing.json';
+import retailDemoData from './customers/demo-retail.json';
+import guojinData from './customers/demo-services.json';
+import wanyaoData from './customers/demo-events.json';
 
 export const builtinCustomerData = {
-  'yunhan-xincheng': yunhanData,
-  'wagas': wagasData,
-  'guojin-zhengquan': guojinData,
-  'wanyao-qilong': wanyaoData,
+  'demo-manufacturing': yunhanData,
+  'demo-retail': retailDemoData,
+  'demo-services': guojinData,
+  'demo-events': wanyaoData,
 };

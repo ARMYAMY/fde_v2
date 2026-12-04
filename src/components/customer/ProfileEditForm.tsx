@@ -189,7 +189,7 @@ export default function ProfileEditForm({ profile, stakeholders, onSave, onCance
           <Pencil className="w-3.5 h-3.5 text-[#ed1c24]" /> 客户画像
         </h4>
         <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="客户名称" value={p.name} onChange={v => setP({ ...p, name: v })} placeholder="如：云汉芯城" />
+          <Field label="客户名称" value={p.name} onChange={v => setP({ ...p, name: v })} placeholder="如：演示制造企业" />
           <Field label="所属行业" value={p.industry} onChange={v => setP({ ...p, industry: v })} placeholder="如：电子元器件" />
           <Field label="AI 成熟度" value={p.ai_maturity} onChange={v => setP({ ...p, ai_maturity: v })} placeholder="初探/试点/规模化/领先" />
           <Field label="企业规模" value={p.size} onChange={v => setP({ ...p, size: v })} placeholder="如：1000人" />
