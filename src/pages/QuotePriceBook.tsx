@@ -87,6 +87,7 @@ export default function QuotePriceBook() {
 
   return (
     <div className="quote-theme mx-auto w-full max-w-5xl space-y-6 pb-8">
+      <p className="text-sm text-zinc-600">内置默认金额均为演示价格；实际报价请由管理员配置并启用相应价目表。</p>
       <QuotePageHeader
         onBack={() => navigate("/quotes")}
         eyebrow="FDE · RATE CARD"

@@ -20,12 +20,12 @@ import { containsInternalTerm, generateConfirmationItems, type GeneratorInput } 
 import { getQuoteDetail } from "./quoteService";
 
 export const VENDOR_PARTY: ConfirmationParty = {
-  name: "神州数码集团 · 神州鲲泰 · FDE 技术交付中心",
+  name: "演示科技有限公司",
   contactName: null,
   contactPhone: null,
   contactEmail: null,
 };
-export const VENDOR_FOOTER = "神州数码集团 · 神州鲲泰 · FDE 技术交付中心";
+export const VENDOR_FOOTER = "演示科技有限公司";
 
 /**
  * 系统级公司（乙方）单一事实来源：确认单系列（docx/pdf/mail/copy）统一从这里取值。
