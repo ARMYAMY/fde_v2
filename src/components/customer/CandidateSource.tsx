@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { TRPCClientError } from "@trpc/client";
 import { FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
@@ -8,27 +9,25 @@ import {
 } from "@/components/quote/QuoteDialog";
 
 export type CandidateSourceCitation = {
-  materialVersionId: number;
+  materialVersion: number;
   quote: string;
   // 原文字符串的 UTF-16 偏移，起点包含，终点不包含。
-  startOffset: number;
-  endOffset: number;
+  start: number;
+  end: number;
 };
 
 type MaterialSource = {
-  status: "ready";
-  materialVersionId: number;
+  version: number;
   fileName: string | null;
-  versionLabel: string;
-  text: string;
+  content: string;
 };
 
-export type CandidateSourceReadResult =
-  | MaterialSource
-  | { status: "forbidden" | "not-found" };
+type SourceResult =
+  | { status: "ready"; material: MaterialSource }
+  | { status: "forbidden" | "not-found" | "error" };
 
 // 调用方将读取函数绑定到当前拜访和授权上下文。
-type SourceReader = (materialVersionId: number) => Promise<CandidateSourceReadResult>;
+type SourceReader = (materialVersion: number) => Promise<MaterialSource>;
 
 export function CandidateSource({
   citation,
@@ -52,7 +51,7 @@ function CandidateSourceDialog({
   readSource: SourceReader;
 }) {
   const [open, setOpen] = useState(false);
-  const { materialVersionId, startOffset, endOffset, quote } = citation;
+  const { materialVersion, start, end, quote } = citation;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -70,7 +69,7 @@ function CandidateSourceDialog({
         />
         {open && (
           <CandidateSourceBody
-            key={JSON.stringify([materialVersionId, startOffset, endOffset, quote])}
+            key={JSON.stringify([materialVersion, start, end, quote])}
             citation={citation}
             readSource={readSource}
           />
@@ -87,10 +86,10 @@ function CandidateSourceBody({
   citation: CandidateSourceCitation;
   readSource: SourceReader;
 }) {
-  const { materialVersionId, quote, startOffset, endOffset } = citation;
+  const { materialVersion, quote, start, end } = citation;
   const [request, setRequest] = useState<{
     reader: SourceReader;
-    result: CandidateSourceReadResult | "error" | null;
+    result: SourceResult | null;
   }>({ reader: readSource, result: null });
   const scroller = useRef<HTMLDivElement>(null);
   const highlight = useRef<HTMLElement>(null);
@@ -104,11 +103,15 @@ function CandidateSourceBody({
     let active = true;
 
     async function loadSource() {
-      let next: CandidateSourceReadResult | "error";
+      let next: SourceResult;
       try {
-        next = await readSource(materialVersionId);
-      } catch {
-        next = "error";
+        const material = await readSource(materialVersion);
+        next = { status: "ready", material };
+      } catch (error) {
+        const code = error instanceof TRPCClientError ? error.data?.code : undefined;
+        if (code === "FORBIDDEN") next = { status: "forbidden" };
+        else if (code === "NOT_FOUND") next = { status: "not-found" };
+        else next = { status: "error" };
       }
       if (active) setRequest({ reader: readSource, result: next });
     }
@@ -117,19 +120,18 @@ function CandidateSourceBody({
     return () => {
       active = false;
     };
-  }, [materialVersionId, readSource]);
+  }, [materialVersion, readSource]);
 
   const result = request.result;
   const source =
-    result && result !== "error" && result.status === "ready" &&
-    result.materialVersionId === materialVersionId
-      ? result
+    result?.status === "ready" && result.material.version === materialVersion
+      ? result.material
       : null;
   const matchesQuote =
     source !== null && quote.trim().length > 0 &&
-    Number.isInteger(startOffset) && Number.isInteger(endOffset) &&
-    startOffset >= 0 && endOffset > startOffset && endOffset <= source.text.length &&
-    source.text.slice(startOffset, endOffset) === quote;
+    Number.isInteger(start) && Number.isInteger(end) &&
+    start >= 0 && end > start && end <= source.content.length &&
+    source.content.slice(start, end) === quote;
 
   useLayoutEffect(() => {
     const region = scroller.current;
@@ -140,7 +142,7 @@ function CandidateSourceBody({
   }, [source]);
 
   let message = "正在读取材料原文…";
-  if (result === "error") {
+  if (result?.status === "error") {
     message = "暂时无法读取原文，请关闭后重试。";
   } else if (result?.status === "forbidden") {
     message = "你没有权限查看此材料的原文。";
@@ -157,7 +159,7 @@ function CandidateSourceBody({
           <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
             {source.fileName || "拜访材料"}
           </span>
-          <span className="text-xs text-zinc-500 [overflow-wrap:anywhere]">{source.versionLabel}</span>
+          <span className="text-xs text-zinc-500">版本 {source.version}</span>
         </div>
       )}
       <p role="status" className="text-xs text-zinc-600">{message}</p>
@@ -169,11 +171,11 @@ function CandidateSourceBody({
           tabIndex={0}
           className="relative max-h-[min(55dvh,30rem)] overflow-y-auto overscroll-contain whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm leading-relaxed text-zinc-800 [overflow-wrap:anywhere] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
-          {source.text.slice(0, startOffset)}
+          {source.content.slice(0, start)}
           <mark ref={highlight} className="rounded-sm bg-amber-200 text-zinc-900">
-            {source.text.slice(startOffset, endOffset)}
+            {source.content.slice(start, end)}
           </mark>
-          {source.text.slice(endOffset)}
+          {source.content.slice(end)}
         </div>
       )}
     </div>
