@@ -12,6 +12,7 @@ import {
   type QuoteConfig,
 } from "./quote";
 
+// Expected amounts below are independently calculated from the public demo catalog.
 const rules = defaultPriceBookRules();
 
 function config(overrides: Partial<ProductQuoteConfig> = {}): QuoteConfig {
@@ -37,9 +38,9 @@ function total(configOverrides: Partial<QuoteConfig> = {}) {
 describe("quote pricing engine", () => {
   it("prices the base package without overage", () => {
     const result = computeQuote(config(), rules, 1);
-    expect(result.totals.subtotalCents).toBe(9_800_000);
-    expect(result.totals.totalCents).toBe(9_800_000);
-    expect(result.totals.taxCents).toBe(Math.round((9_800_000 * 0.06) / 1.06));
+    expect(result.totals.subtotalCents).toBe(100_000);
+    expect(result.totals.totalCents).toBe(100_000);
+    expect(result.totals.taxCents).toBe(Math.round((100_000 * 0.06) / 1.06));
     expect(result.lines.map(line => line.key)).toEqual(["base", "tax"]);
   });
 
@@ -52,11 +53,11 @@ describe("quote pricing engine", () => {
     const seats = result.lines.find(line => line.key === "overage-seats");
     const storage = result.lines.find(line => line.key === "overage-storage");
     const projects = result.lines.find(line => line.key === "overage-projects");
-    expect(seats?.amountCents).toBe(10 * 120_000);
-    expect(storage?.amountCents).toBe(100 * 2_000);
-    expect(projects?.amountCents).toBe(2 * 800_000);
+    expect(seats?.amountCents).toBe(10 * 100_000);
+    expect(storage?.amountCents).toBe(100 * 100_000);
+    expect(projects?.amountCents).toBe(2 * 100_000);
     expect(result.totals.subtotalCents).toBe(
-      9_800_000 + 1_200_000 + 200_000 + 1_600_000
+      100_000 + 1_000_000 + 10_000_000 + 200_000
     );
   });
 
@@ -77,14 +78,13 @@ describe("quote pricing engine", () => {
       line => line.key === "addon-implementation"
     );
     expect(term?.amountCents).toBe(-Math.round(
-      ((19_800_000 * 2 + 50 * 100_000 * 2) * 3) / 100
+      ((200_000 * 2 + 50 * 200_000 * 2) * 3) / 100
     ));
     expect(volume?.amountCents).toBe(-Math.round(
-      ((19_800_000 * 2 + 50 * 100_000 * 2 +
-        (term?.amountCents ?? 0)) * 8) / 100
+      ((200_000 * 2 + 50 * 200_000 * 2 - 612_000) * 8) / 100
     ));
-    expect(implementation?.amountCents).toBe(3_000_000);
-    expect(result.totals.oneTimeGrossCents).toBe(3_000_000);
+    expect(implementation?.amountCents).toBe(100_000);
+    expect(result.totals.oneTimeGrossCents).toBe(100_000);
   });
 
   it("prices per-month, per-year and per-day addons by contract length", () => {
@@ -103,13 +103,13 @@ describe("quote pricing engine", () => {
     expect(
       result.lines.find(line => line.key === "addon-dedicated_support")
         ?.amountCents
-    ).toBe(1_500_000 * 2 * 24);
+    ).toBe(300_000 * 2 * 24);
     expect(
       result.lines.find(line => line.key === "addon-extra_backup")?.amountCents
-    ).toBe(1_200_000 * 2);
+    ).toBe(400_000 * 2);
     expect(
       result.lines.find(line => line.key === "addon-training")?.amountCents
-    ).toBe(600_000 * 3);
+    ).toBe(200_000 * 3);
   });
 
   it("applies the manual discount after other discounts and flags approval", () => {
@@ -119,11 +119,11 @@ describe("quote pricing engine", () => {
       1
     );
     const manual = result.lines.find(line => line.key === "manual-discount");
-    expect(manual?.amountCents).toBe(-1_470_000);
+    expect(manual?.amountCents).toBe(-15_000);
     expect(result.flags.requiresApproval).toBe(true);
-    expect(result.totals.discountCents).toBe(1_470_000);
+    expect(result.totals.discountCents).toBe(15_000);
     expect(result.totals.totalCents).toBe(
-      9_800_000 - 1_470_000 + Math.round((9_800_000 - 1_470_000) * 0.06)
+      100_000 - 15_000 + Math.round((100_000 - 15_000) * 0.06)
     );
   });
 
@@ -160,18 +160,18 @@ describe("quote pricing engine", () => {
     const result = computeQuote(project, rules, 1);
     expect(result.mode).toBe("project");
     expect(result.totals.subtotalCents).toBe(
-      500_000 * 5 + 650_000 * 3 + 420_000 * 10 + 120_000 * 5 +
-      Math.round((500_000 * 5 + 650_000 * 3 + 420_000 * 10) * 0.08) +
-      Math.round((500_000 * 5 + 650_000 * 3 + 420_000 * 10) * 0.05)
+      300_000 * 5 + 200_000 * 3 + 400_000 * 10 + 500_000 * 5 +
+      Math.round((300_000 * 5 + 200_000 * 3 + 400_000 * 10) * 0.08) +
+      Math.round((300_000 * 5 + 200_000 * 3 + 400_000 * 10) * 0.05)
     );
     expect(result.projectSummary).toMatchObject({
-      laborCents: 8_650_000,
-      expenseCents: 600_000,
-      overheadCents: 692_000 + 432_500,
-      internalCostCents: 4_940_000,
+      laborCents: 6_100_000,
+      expenseCents: 2_500_000,
+      overheadCents: 488_000 + 305_000,
+      internalCostCents: 3_050_000,
     });
     // v3 真实毛利：P = 未税收入 − 成本 − 附加税及印花税（0.8%）。
-    expect(result.projectSummary?.marginCents).toBe(10_374_500 - 587_236 - 4_940_000 - Math.round((10_374_500 - 587_236) * 0.008));
+    expect(result.projectSummary?.marginCents).toBe(9_393_000 - 531_679 - 3_050_000 - Math.round((9_393_000 - 531_679) * 0.008));
     expect(result.lines.some(line => line.key === "project-management")).toBe(true);
     expect(result.lines.some(line => line.key === "project-contingency")).toBe(true);
   });

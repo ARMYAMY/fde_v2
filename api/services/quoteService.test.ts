@@ -466,7 +466,7 @@ describe("quote lifecycle persistence", () => {
       config: projectConfig,
     });
     expect(created.revision.inputJson.mode).toBe("project");
-    expect(created.revision.breakdownJson.projectSummary?.laborCents).toBe(500_000 * 5 + 650_000 * 3);
+    expect(created.revision.breakdownJson.projectSummary?.laborCents).toBe(300_000 * 5 + 200_000 * 3);
     const revised = await api.quote.revise({
       quoteId: created.quote.id,
       expectedRevisionNo: 0,

@@ -46,6 +46,7 @@ function callerFor(user: { id: number; role: string; username: string; displayNa
   return appRouter.createCaller({ user, req: new Request("http://fixture.invalid"), resHeaders: new Headers() });
 }
 
+// Demo developer: 4,000 yuan/day × 5 days, plus 6% VAT = 2,120,000 cents.
 const customItem = {
   id: "item-1", kind: "custom", name: "知识库开发", note: "含检索与评测", roleId: "developer",
   taxCategory: "service_6", days: 5, factor: 1, headcount: 0, months: 0, extraCost: 0, discountPct: null,
@@ -95,7 +96,7 @@ describe("Agent REST tools", () => {
     const response = await mcp(token, "/simulate", { method: "POST", body: JSON.stringify({ items: [customItem], discount_pct: 100 }) });
     expect(response.status).toBe(200);
     const body = await response.json() as Record<string, unknown>;
-    expect(body.total_cents).toBe(2_226_000);
+    expect(body.total_cents).toBe(2_120_000);
     // Agent 无法获得毛利结论：统一 REVIEW_REQUIRED，成本相关判断回 Web 端
     expect(body.margin_status).toBe("REVIEW_REQUIRED");
     expect(body.requires_web_margin_review).toBe(true);
@@ -116,7 +117,7 @@ describe("Agent REST tools", () => {
     const draft = await response.json() as { quote_id: number; status: string; preview_url: string; total_cents: number; risk_notes: string[] };
     expect(draft.status).toBe("draft");
     expect(draft.preview_url).toContain(`/#/quotes/${draft.quote_id}`);
-    expect(draft.total_cents).toBe(2_226_000);
+    expect(draft.total_cents).toBe(2_120_000);
     expect(draft.risk_notes).toEqual(["离线机房审批可能延期"]);
     const detail = await api.quote.get({ quoteId: draft.quote_id });
     expect(detail.quote.ownerUserId).toBe(user.id);
@@ -159,7 +160,7 @@ describe("MCP JSON-RPC", () => {
     const call = await mcp(token, "/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "simulate_quote_margin", arguments: { items: [customItem], discount_pct: 100 } } }) });
     const called = await call.json() as { result: { content: Array<{ type: string; text: string }>; isError: boolean } };
     expect(called.result.isError).toBe(false);
-    expect(JSON.parse(called.result.content[0]!.text).total_cents).toBe(2_226_000);
+    expect(JSON.parse(called.result.content[0]!.text).total_cents).toBe(2_120_000);
   });
 });
 
