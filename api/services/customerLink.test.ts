@@ -73,14 +73,14 @@ describe("customer name normalization & fuzzy matching", () => {
   ];
 
   it("normalizes whitespace, case, full-width characters", () => {
-    expect(normalizeCustomerName("  云汉 芯城　")).toBe("演示制造企业");
+    expect(normalizeCustomerName("  演示 制造企业　")).toBe("演示制造企业");
     expect(normalizeCustomerName("ＤＥＭＯ demo")).toBe("demodemo");
   });
 
   it("matches exact and fuzzy (bidirectional contains)", () => {
     expect(matchCustomerGroup("演示制造企业", groups)?.id).toBe(3);
     expect(matchCustomerGroup("演示制造企业电子科技", groups)?.id).toBe(3); // 主档是简称
-    expect(matchCustomerGroup("国金", groups)?.id).toBe(5); // 输入是简称
+    expect(matchCustomerGroup("演示服务", groups)?.id).toBe(5); // 输入是简称
     expect(matchCustomerGroup("完全无关客户", groups)).toBeNull();
   });
 });

@@ -57,8 +57,10 @@ vi.mock("../src/hooks/useAuth", () => ({
 import FaqCenter from "../src/pages/FaqCenter";
 import TalkTracks from "../src/pages/TalkTracks";
 import Scenarios from "../src/pages/Scenarios";
+import { builtinCustomerData } from "../src/data/builtinCustomerData";
+import { normalizeRiskLevel } from "../src/lib/riskLevel";
 
-const ENCODED_NAME_PATH = "/customers/%E4%BA%91%E6%B1%89%E8%8A%AF%E5%9F%8E";
+const ENCODED_NAME_PATH = "/customers/" + encodeURIComponent(fixtures.customers[0].name);
 
 let host: HTMLDivElement;
 let root: Root;
@@ -94,6 +96,44 @@ function customerHrefs(): string[] {
 }
 
 describe("客户名称跳转（#67）", () => {
+  it("合成客户的场景可按明确和潜在需求筛选", async () => {
+    fixtures.scenarios = Object.values(builtinCustomerData).flatMap(customer =>
+      customer.ai_opportunities.map(item => ({ ...item, customerName: customer.customer_profile.name }))
+    ).map((item, index) => ({ ...item, id: index + 1, scenario: `演示筛选场景${index + 1}` }));
+    await render(<Scenarios />);
+    const visibleCount = () => Array.from(host.querySelectorAll("h3")).filter(item => item.textContent?.startsWith("演示筛选场景")).length;
+    expect(visibleCount()).toBe(fixtures.scenarios.length);
+    const select = Array.from(host.querySelectorAll("select")).find(item => item.querySelector('option[value="explicit"]'))!;
+    expect(select).toBeTruthy();
+    for (const type of ["explicit", "potential"]) {
+      await act(async () => {
+        select.value = type;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const expected = fixtures.scenarios.filter(item => (item.type || "explicit") === type).length;
+      expect(expected).toBeGreaterThan(0);
+      expect(visibleCount()).toBe(expected);
+    }
+  });
+
+  it("合成客户 FAQ 可按高、中、低风险筛选", async () => {
+    fixtures.faqs = Object.values(builtinCustomerData).flatMap(customer =>
+      customer.faq.map(item => ({ ...item, customerName: customer.customer_profile.name }))
+    ).map((item, index) => ({ ...item, id: index + 1, question: `演示筛选问题${index + 1}` }));
+    await render(<FaqCenter />);
+    const visibleCount = () => Array.from(host.querySelectorAll("span")).filter(item => item.textContent?.startsWith("演示筛选问题")).length;
+    expect(visibleCount()).toBe(fixtures.faqs.length);
+    const select = Array.from(host.querySelectorAll("select")).find(item => item.querySelector('option[value="high"]'))!;
+    expect(select).toBeTruthy();
+    for (const level of ["high", "medium", "low"]) {
+      await act(async () => {
+        select.value = level;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(visibleCount()).toBe(fixtures.faqs.filter(item => normalizeRiskLevel(item.risk) === level).length);
+    }
+  });
+
   it("FAQ 中心用 customerName 生成链接，不把 slug 当路由参数", async () => {
     fixtures.faqs = [{ id: 1, question: "如何报价", answer: "按模板报价", risk: "low", customerSlug: "demo-manufacturing", customerName: "演示制造企业", needsInternalConfirmation: false }];
     await render(<FaqCenter />);

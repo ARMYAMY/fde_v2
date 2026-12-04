@@ -380,7 +380,7 @@ describe("生成与派生", () => {
     for (const line of doc.lines) {
       expect(line.amountText).toMatch(/^¥[\d,]+\.\d{2}$/);
     }
-    expect(doc.content.clauses.payment).toContain("付款节点");
+    expect(doc.content.clauses.payment).toBe(loadContractTemplate().payment);
     // 采购订单两段表：年度订阅 + 定制化，逐行派生；金额与报价未税/含税口径对齐。
     expect(doc.purchaseOrder.annualLines.length + doc.purchaseOrder.customLines.length).toBeGreaterThan(0);
     const poExcluding = doc.purchaseOrder.annualTotals.excludingTaxText + doc.purchaseOrder.customTotals.excludingTaxText;

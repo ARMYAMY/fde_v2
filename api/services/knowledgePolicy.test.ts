@@ -42,9 +42,9 @@ describe("knowledge query routing", () => {
 
   it("splits long CJK segments into trigram terms for FTS", () => {
     const terms = extractKnowledgeTerms("演示制造企业最关心什么 AI 能力？");
-    // 完整长片段无法命中 trigram FTS，必须切出“云汉芯”等子词
-    expect(terms).toContain("云汉芯");
-    expect(terms).toContain("汉芯城");
+    // 完整长片段无法命中 trigram FTS，必须切出“演示制”等子词
+    expect(terms).toContain("演示制");
+    expect(terms).toContain("示制造");
     expect(terms.every(term => term !== "演示制造企业最关心")).toBe(true);
   });
 });

@@ -119,7 +119,7 @@ describe("报价页点选条目", () => {
     expect(monthly.costPrice).toBe(1_000 * rules.projectSettings.daysPerMonth);
 
     const license = entries.find(entry => entry.key === "license-multi-agent")!;
-    expect(license).toMatchObject({ category: "software_expense", unit: "per_set", listPrice: 60_000, costPrice: 5_000, taxCategory: "software_license_13" });
+    expect(license).toMatchObject({ category: "software_expense", unit: "per_set", listPrice: 7_000, costPrice: 3_500, taxCategory: "software_license_13" });
     expect(license.laborRoleKey).toBeUndefined();
   });
 
