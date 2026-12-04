@@ -1,19 +1,9 @@
 import "dotenv/config";
 
 /**
- * Node 24 的 fetch 在 NODE_USE_ENV_PROXY=1 时会走 HTTP_PROXY；
- * 内网 openJiuwen（172.16.1.17 / 隧道网桥 172.30.0.1）必须直连，
- * 否则请求会被本机代理拦截成 502。这里在应用启动早期把内网主机
- * 追加进 NO_PROXY（dotenv 已先执行，undici 全局 dispatcher 尚未创建）。
+ * Node 环境代理的直连名单使用进程启动前配置的 NO_PROXY/no_proxy。
+ * 应用不向名单追加部署专属或示例主机，现有网关需由部署配置显式登记。
  */
-const DIRECT_HOSTS = ["172.16.1.17", "172.30.0.1"];
-{
-  const current = process.env.NO_PROXY ?? process.env.no_proxy ?? "";
-  const merged = Array.from(new Set([...current.split(","), ...DIRECT_HOSTS].map(item => item.trim()).filter(Boolean))).join(",");
-  process.env.NO_PROXY = merged;
-  process.env.no_proxy = merged;
-}
-
 const MIN_APP_SECRET_BYTES = 32;
 const FORBIDDEN_APP_SECRETS = new Set([
   "fde-training-secret",

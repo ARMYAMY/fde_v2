@@ -11,9 +11,13 @@
 
 首版清单为 `fde-core-20261201-v1`。其两份 SQL、步骤编号和摘要保持原样。新库清单 `fde-core-20261202-v2` 追加 `quote-estimate-jobs.sql`，先建好报价任务表和四个索引，再记录结构指纹。此前普通业务操作触发报价模块建表，导致恢复后 `verify` 发现结构多于初次登记值，拒绝启动。
 
-`fde-core-20261202-v3` 保留 v2 的前三个步骤并追加 `project-architecture-images.sql`。#207 的 `fde-core-20261203-v4` 保留 v3 的四个步骤和摘要，追加 `customer-master-profiles.sql`。报价任务、项目架构图和客户主档结构均在首次登记结构指纹前就绪。
+新库清单 `fde-core-20261202-v3` 保留 v2 的全部三个步骤、文件内容及 SHA-256。第四步执行 `project-architecture-images.sql`，创建图片文件、集合、草稿及修订四张表和四个唯一索引。报价任务和图片结构均在首次登记结构指纹前就绪。
 
-核查或恢复 v1 至 v3 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。v4 初始化入口仅接受空库或由同一清单创建的库。历史业务库的客户主档升级通过增量工具 `migrate-customer-master-profile.js` 进行。升级前在一致副本上演练，保留原库和匹配的初始化标记。增量工具只新增主档资料表和迁移记录，不修改已有主档、拜访、项目或初始化标记。由旧清单初始化的库如需继续使用 bootstrap verify，仍须独立完成对应的升级与恢复演练。
+v4 清单 `fde-core-20261203-v4` 依次执行 v3 的四个步骤和 `project-tech-stack.sql`。第五步创建项目技术栈表及提交回执表。已有业务库使用增量迁移 `db/migrate-project-tech-stack.ts`，先在备份副本上演练。
+
+v5 清单 `fde-core-20261204-v5` 保留 v4 的全部五个步骤和摘要，并追加 `customer-master-profiles.sql`。第六步创建客户主档资料表。已有业务库使用增量迁移 `db/migrate-customer-master-profile.ts`，升级前在一致副本上演练并保留原库和匹配的初始化标记。该工具只新增资料表与迁移记录，不修改已有主档、拜访、项目或初始化标记。
+
+核查或恢复 v1 至 v4 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。初始化入口仅接受空库或由同一清单创建的库。
 
 ## 新库创建与版本登记
 
@@ -37,6 +41,7 @@ tools/bootstrap/
 ├── foundation.sql
 ├── quote-estimate-jobs.sql
 ├── project-architecture-images.sql
+├── project-tech-stack.sql
 └── customer-master-profiles.sql
 ```
 

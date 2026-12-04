@@ -1,3 +1,5 @@
+import { TechStackProjectSchema, SaveTechStackSchema } from "@contracts/projectTechStack";
+import { readProjectTechStack, saveProjectTechStack } from "../application/project/techStack";
 import { KeyItemsProjectSchema, KeyItemIdentitySchema, KeyItemCreateSchema, KeyItemUpdateSchema, KeyItemDeleteSchema } from "@contracts/projectKeyItems";
 import { ArchitectureReadSchema, ArchitectureCommitSchema, ArchitectureDraftSchema, ArchitectureOperationSchema } from "@contracts/projectArchitecture";
 import { readArchitecture, commitArchitecture, discardArchitectureDraft, readArchitectureOperation } from "../application/project/architecture";
@@ -56,6 +58,15 @@ function projectOrNotFound<T>(result: T | null): T {
 }
 
 export const projectRouter = createRouter({
+  getTechStack: protectedQuery.input(TechStackProjectSchema).query(({ input, ctx }) => {
+    assertProjectSpaceEnabled();
+    return readProjectTechStack(actor(ctx.user), input.projectId);
+  }),
+  saveTechStack: protectedQuery.input(SaveTechStackSchema).mutation(({ input, ctx }) => {
+    assertProjectSpaceEnabled();
+    return saveProjectTechStack(actor(ctx.user), input);
+  }),
+
   getArchitecture: protectedQuery.input(ArchitectureReadSchema).query(({input,ctx}) =>
     readArchitecture(actor(ctx.user), input.projectId, input.version)),
   saveArchitecture: protectedQuery.input(ArchitectureCommitSchema).mutation(({input,ctx}) =>

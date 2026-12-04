@@ -3,6 +3,7 @@ set -euo pipefail
 
 # This runs only in the hosted runner's offline, resource-limited container.
 # The disposable workspace is the only writable tree; nothing is removed.
+prepare_started=$SECONDS
 mkdir /scratch/workspace /scratch/tmp /scratch/home /scratch/cache
 cp -a --no-preserve=ownership /source/. /scratch/workspace/
 cp -a --no-preserve=ownership /dependencies/node_modules /scratch/workspace/node_modules
@@ -10,27 +11,28 @@ cd /scratch/workspace
 mkdir /scratch/type-baseline
 cp -a --no-preserve=ownership /type-baseline-source/. /scratch/type-baseline/
 ln -s /scratch/workspace/node_modules /scratch/type-baseline/node_modules
+echo "FDE_PREP_TIMING copy-and-baseline seconds=$((SECONDS-prepare_started))"
 
-# The image prepared packages without running install hooks. Build the native
-# SQLite dependency here, offline, using the Node headers already in the image.
+# The dependency-only image compiled SQLite in a BuildKit network=none step.
+# Verify Node/ABI, lockfile and binary bytes, then load it inside this bounded,
+# offline container. A cache hit never skips the current candidate's tests.
+native_started=$SECONDS
 env -i PATH=/usr/local/bin:/usr/bin:/bin \
   HOME=/scratch/home TMPDIR=/scratch/tmp \
-  npm_config_cache=/scratch/cache npm_config_build_from_source=true \
-  npm_config_nodedir=/usr/local \
-  npm rebuild better-sqlite3 --offline
+  node scripts/ci/native-cache.mjs verify /dependencies/native-build.json
+echo "FDE_PREP_TIMING native-cache-verify seconds=$((SECONDS-native_started))"
 
-if [ "${FDE_VM_ROLLBACK_ONLY:-0}" != 1 ]; then
+case "${FDE_CI_LANE:-}" in
+all|backend|quality|browser)
   env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
+    FDE_CI_LANE="$FDE_CI_LANE" \
     node scripts/ci/run-foundation.mjs
-  # 前端组件回归此前不在 CI：单独配置运行 tests/**/*.test.tsx。
-  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
-    ./node_modules/.bin/vitest run --config vitest.ui.config.ts
-  # Lint is a hard gate too: previously CI could be green with eslint errors.
-  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
-    ./node_modules/.bin/eslint .
-fi
-
+  ;;
+deployment)
 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
   FDE_RELEASE_COMMIT="$FDE_RELEASE_COMMIT" FDE_SOURCE_TREE="$FDE_SOURCE_TREE" node scripts/ci/build-release.mjs
 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
   python3 tests/https_cutover.py
+  ;;
+*) echo 'Unknown CI lane' >&2; exit 1 ;;
+esac

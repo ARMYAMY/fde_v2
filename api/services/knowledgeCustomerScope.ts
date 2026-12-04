@@ -61,7 +61,7 @@ function normalizeAlias(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[\s\u3000]+/g, "");
 }
 
-/** “Wagas / 瓦格斯”这类复合名拆成可单独命中的别名。 */
+/** “演示零售企业 / 零售样例”这类复合名拆成可单独命中的别名。 */
 function pushAlias(target: string[], value: unknown) {
   const text = asText(value);
   if (!text) return;

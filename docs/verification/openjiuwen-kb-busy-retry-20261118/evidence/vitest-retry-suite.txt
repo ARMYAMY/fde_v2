@@ -1,9 +1,1 @@
-
- RUN  v4.1.11 D:/agent/fde_v2/worktrees/openjiuwen-kb
-
-
- Test Files  1 passed (1)
-      Tests  14 passed (14)
-   Start at  15:32:22
-   Duration  805ms (transform 104ms, setup 0ms, import 225ms, tests 58ms, environment 335ms)
-
+公开版不附带原始业务或运行输出。请通过仓库测试入口生成当前候选的合成数据报告。

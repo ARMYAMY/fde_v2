@@ -266,12 +266,12 @@ describe("customerGroup.list orphan backfill", () => {
     const caller = callerFor(user);
 
     // seed 已建好同名分组：list 的兜底逻辑必须复用它，而不是再建一个。
-    const seededGroup = createGroup("云汉芯城");
-    createVisit({ groupId: seededGroup.id, name: "云汉芯城" });
+    const seededGroup = createGroup("演示制造企业");
+    createVisit({ groupId: seededGroup.id, name: "演示制造企业" });
 
     // 两个孤立拜访：一个与已建分组同名（带空格差异），一个没有分组。
-    const spacedVisit = createVisit({ name: " 云汉芯城 ", groupId: null });
-    createVisit({ name: "Wagas", groupId: null });
+    const spacedVisit = createVisit({ name: " 演示制造企业 ", groupId: null });
+    createVisit({ name: "演示零售企业", groupId: null });
 
     const first = await caller.customerGroup.list();
     expect(first).toHaveLength(2);
@@ -279,7 +279,7 @@ describe("customerGroup.list orphan backfill", () => {
     const linkedRows = await db
       .select()
       .from(schema.customers)
-      .where(eq(schema.customers.name, "Wagas"));
+      .where(eq(schema.customers.name, "演示零售企业"));
     expect(linkedRows).toHaveLength(1);
     expect(linkedRows[0].customerGroupId).not.toBeNull();
 
@@ -289,13 +289,13 @@ describe("customerGroup.list orphan backfill", () => {
       .where(eq(schema.customers.id, spacedVisit.id));
     expect(cnRow[0].customerGroupId).toBe(seededGroup.id);
 
-    const seededListed = first.find(item => item.name === "云汉芯城");
+    const seededListed = first.find(item => item.name === "演示制造企业");
     expect(seededListed?.id).toBe(seededGroup.id);
     expect(seededListed?.visitCount).toBe(2);
 
-    const wagasListed = first.find(item => item.name === "Wagas");
-    expect(wagasListed).toBeDefined();
-    expect(wagasListed?.visitCount).toBe(1);
+    const retailListed = first.find(item => item.name === "演示零售企业");
+    expect(retailListed).toBeDefined();
+    expect(retailListed?.visitCount).toBe(1);
 
     const orphanCount = db
       .select()

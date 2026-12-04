@@ -12,20 +12,24 @@ const architectureTables = new Set<unknown>([
   schema.projectArchitectureDrafts, schema.projectArchitectureRevisions,
 ]);
 
+const techStackTables = new Set<unknown>([schema.projectTechStacks, schema.projectTechStackOperations]);
+
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
-  // Preserve the frozen core and architecture steps when adding the customer profile delta.
-  const beforeCustomerMaster = Object.fromEntries(
-    Object.entries(schema).filter(([, value]) => value !== schema.customerMasterProfiles),
-  );
+  // Keep the shipped core and v3 image steps immutable. Each subsequent
+  // Drizzle step is the delta against the schema at the preceding release.
+  const stackSchema = Object.entries(schema).filter(([, table]) => table !== schema.customerMasterProfiles);
+  const imageSchema = stackSchema.filter(([, table]) => !techStackTables.has(table));
   const core = await generateSQLiteDrizzleJson(Object.fromEntries(
-    Object.entries(beforeCustomerMaster).filter(([, value]) => !architectureTables.has(value)),
+    imageSchema.filter(([, table]) => !architectureTables.has(table)),
   ));
-  const architecture = await generateSQLiteDrizzleJson(beforeCustomerMaster);
+  const withImages = await generateSQLiteDrizzleJson(Object.fromEntries(imageSchema));
+  const withStacks = await generateSQLiteDrizzleJson(Object.fromEntries(stackSchema));
   const snapshot = await generateSQLiteDrizzleJson(schema);
   const coreStatements = await generateSQLiteMigration(empty, core);
-  const architectureStatements = await generateSQLiteMigration(core, architecture);
-  const customerMasterStatements = await generateSQLiteMigration(architecture, snapshot);
+  const architectureStatements = await generateSQLiteMigration(core, withImages);
+  const stackStatements = await generateSQLiteMigration(withImages, withStacks);
+  const customerMasterStatements = await generateSQLiteMigration(withStacks, snapshot);
   const coreSql = [
     "-- FDE SQLite new-database baseline. Generated in isolated CI; review before committing.",
     `-- Initial source: ${originalSource}`,
@@ -37,6 +41,7 @@ export async function generateBootstrapBaseline(workspace: string) {
     steps: [
       { file: "baseline.sql", sql: coreSql },
       { file: "project-architecture-images.sql", sql: architectureSql },
+      { file: "project-tech-stack.sql", sql: stackStatements.join("\n\n").trimEnd() + "\n" },
       { file: "customer-master-profiles.sql", sql: customerMasterStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,
