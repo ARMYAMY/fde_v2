@@ -81,7 +81,8 @@ function saveState(state: ProcessState) {
       transcript: state.transcript ? { text: state.transcript.text } : null,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storable));
-  } catch { /* ignore */ }
+    return true;
+  } catch { return false; }
 }
 
 function clearSavedState(materialSubmissionId?: string) {
@@ -518,8 +519,18 @@ export default function ProcessRecording() {
       return;
     }
     const materialSubmissionId = state.materialSubmissionId ?? createBusinessId();
-    // 请求发出前把提交标识与输入一起持久化，刷新后可重试同一次提交。
-    saveState({ ...state, materialSubmissionId, error: '' });
+    const draft = { ...state, materialSubmissionId, error: '' };
+    const fullDraftSaved = saveState(draft);
+    // 大文件可能放不进草稿；保留同一提交标识，重新提供原文即可安全重试。
+    if (!fullDraftSaved && !saveState({
+      ...draft, textInput: '', transcript: null, rawResponse: '', parsedJson: null,
+      error: draft.textFileName
+        ? '浏览器仅保留了拜访信息。请重新选择同名原文件，再重试本次登记。'
+        : '浏览器仅保留了拜访信息。请重新粘贴原文，再重试本次登记。',
+    })) {
+      update({ error: '浏览器无法保存本次登记的重试信息。请保留本页输入，释放浏览器存储空间或允许网站存储后重试。' });
+      return;
+    }
     update({ materialSubmissionId, error: '' });
     materialSaveInFlight.current = true;
     setSaving(true);
@@ -542,7 +553,8 @@ export default function ProcessRecording() {
       void utils.customer.listByName.invalidate();
       void utils.customerGroup.list.invalidate();
     } catch (error) {
-      update({ error: error instanceof Error ? error.message : '保存资料失败，请重试。' });
+      const message = error instanceof Error ? error.message : '保存资料失败，请重试。';
+      update({ error: fullDraftSaved ? message : `${message} 如需刷新，请保留原文件或复制正文以便重试。` });
     } finally {
       materialSaveInFlight.current = false;
       setSaving(false);

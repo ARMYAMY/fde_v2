@@ -1,6 +1,54 @@
 import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+test("retries one registration after draft quota exhaustion, a lost response and reload", async ({ page }) => {
+  await loginProjectUser(page);
+  await page.goto("/#/process-recording");
+  await page.getByRole("button", { name: /上传转写文字/ }).click();
+  const name = `虚构存储配额客户-${Date.now()}`;
+  const original = "虚构纪要：本次提交在响应丢失后仍应只有一条拜访。";
+  await page.getByPlaceholder(/^输入新客户名称/).fill(name);
+  const text = page.getByRole("textbox", { name: "拜访原文" });
+  const save = page.getByRole("button", { name: "先保存资料" });
+  await text.fill(original);
+
+  await page.evaluate(() => {
+    const put = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === "fde_generate_state" &&
+          (!sessionStorage.getItem("allowCompactDraft") || JSON.parse(value).textInput)) {
+        throw new DOMException("Synthetic quota", "QuotaExceededError");
+      }
+      put.call(this, key, value);
+    };
+  });
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("无法保存本次登记的重试信息");
+  await expect(text).toHaveValue(original);
+  expect(await projectApi(page).customer.listByName.query({ name })).toEqual([]);
+
+  await page.evaluate(() => sessionStorage.setItem("allowCompactDraft", "1"));
+  await page.route("**/api/trpc/customer.saveVisitMaterials*", async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort();
+  }, { times: 1 });
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("如需刷新");
+  const [saved] = await projectApi(page).customer.listByName.query({ name });
+  expect(saved).toBeDefined();
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("请重新粘贴原文");
+  await expect(text).toHaveValue("");
+  await text.fill(original);
+  await save.click();
+  await expect(page.getByRole("link", { name: "查看沟通记录" })).toBeVisible();
+  const visits = await projectApi(page).customer.listByName.query({ name });
+  expect(visits.map(visit => visit.id)).toEqual([saved.id]);
+  expect(await projectApi(page).customer.getVisitMaterials.query({ visitId: saved.id }))
+    .toMatchObject({ version: 1, content: original });
+});
+
 for (const { width, upload } of [{ width: 1440, upload: false }, { width: 390, upload: true }]) {
   test(`registers visit materials and reads them in another browser at ${width}px`, async ({ page, browser, baseURL }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -19,7 +67,7 @@ for (const { width, upload } of [{ width: 1440, upload: false }, { width: 390, u
     await page.getByRole("button", { name: /上传转写文字/ }).click();
     const name = `虚构拜访 #${width}-${Date.now()}`;
     const original = "脱敏拜访纪要：客户希望核对资料版本。";
-    await page.getByPlaceholder("输入新客户名称，例如：云汉芯城").fill(name);
+    await page.getByPlaceholder(/^输入新客户名称/).fill(name);
     await page.getByPlaceholder("例如：技术交流、首次破冰、Demo演示...").fill("技术交流");
     await page.getByPlaceholder("例如：客户CTO、我方FDE").fill("客户甲、FDE 乙");
     const save = page.getByRole("button", { name: "先保存资料" });

@@ -93,7 +93,7 @@ type GroupReader = AppDatabase | AppTransaction;
 /** 待整理拜访只在没有已整理记录时承接客户组归属和阶段。 */
 export function latestVisitForGroup(groupId: number, reader: GroupReader = getDb()) {
   return reader
-    .select({ id: customers.id, userId: customers.userId, stageId: customers.stageId, industry: customers.industry, name: customers.name })
+    .select({ id: customers.id, userId: customers.userId, stageId: customers.stageId })
     .from(customers)
     .where(eq(customers.customerGroupId, groupId))
     .orderBy(sql`${customers.source} = ${PENDING_VISIT_MATERIALS}`, desc(customers.visitAt), desc(customers.id))

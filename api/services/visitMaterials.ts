@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { eq, isNull } from "drizzle-orm";
+import { desc, eq, isNull } from "drizzle-orm";
 import { PENDING_VISIT_MATERIALS, type SaveVisitMaterialsInput } from "@contracts/visitMaterials";
 import { normalizeCustomerGroupName } from "@db/customerGroupIdentity";
 import { customerGroups, customers } from "@db/schema";
@@ -8,7 +8,7 @@ import {
   ensureVisitMaterialsTable, findInitialVisitMaterials, insertInitialVisitMaterials, readVisitMaterials,
 } from "@db/repositories/customer/visitMaterials";
 import { getDb } from "../queries/connection";
-import { assertVisitAtNotFuture, canWriteCustomerGroupIn, latestVisitForGroup, type CustomerActor } from "./customerPolicy";
+import { assertVisitAtNotFuture, canWriteCustomerGroupIn, type CustomerActor } from "./customerPolicy";
 import { assertCanReadVisitRawData } from "./visitAccessPolicy";
 
 export function saveVisitMaterials(
@@ -56,13 +56,18 @@ export function saveVisitMaterials(
     const group = existing ?? tx.insert(customerGroups).values({
       name: newName, normalizedName,
     }).returning().get();
-    const masterVisit = existing ? latestVisitForGroup(group.id, tx) : null;
-    // 当前客户目录按拜访名称导航，沿用该组已有拜访的名称。
-    const customerName = masterVisit?.name ?? group.name;
+    // 目录按拜访名称导航。优先归入组名对应的目录，组改名后仍可沿用历史目录。
+    const directoryVisit = existing ? tx.select({ name: customers.name, industry: customers.industry })
+      .from(customers)
+      .where(eq(customers.customerGroupId, group.id))
+      .orderBy(desc(eq(customers.name, group.name)), eq(customers.source, PENDING_VISIT_MATERIALS),
+        desc(customers.visitAt), desc(customers.id))
+      .limit(1).get() : null;
+    const customerName = directoryVisit?.name ?? group.name;
     const visit = tx.insert(customers).values({
       slug,
       name: customerName,
-      industry: masterVisit?.industry ?? null,
+      industry: directoryVisit?.industry ?? null,
       customerGroupId: group.id,
       data: {},
       source: PENDING_VISIT_MATERIALS,

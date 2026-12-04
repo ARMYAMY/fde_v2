@@ -106,6 +106,7 @@ function seed() {
     .values({
       slug: "customer-b",
       name: "客户B",
+      industry: "制造业",
       data: { customer_summary: "B 的客户" },
       source: "upload",
       userId: bob.id,
@@ -261,7 +262,9 @@ describe("visit material registration", () => {
     expect(await f.bobApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).toEqual(before);
     const visits = await f.bobApi.customer.listByName({ name: f.groupB.name });
     expect(visits.filter(visit => visit.source === PENDING_VISIT_MATERIALS)).toEqual([
-      expect.objectContaining({ id: saved.visitId, visitAt: null, visitPurpose: input.visitPurpose, data: {} }),
+      expect.objectContaining({
+        id: saved.visitId, industry: f.customerB.industry, visitAt: null, visitPurpose: input.visitPurpose, data: {},
+      }),
     ]);
     expect(visits).toContainEqual(f.customerB);
     await expect(f.bobApi.customer.getVisitMaterials({ visitId: saved.visitId })).resolves.toEqual({
