@@ -765,7 +765,7 @@ export default function ProcessRecording() {
                       disabled={saving}
                       value={state.customerName}
                       onChange={e => update({ customerName: e.target.value })}
-                      placeholder="输入新客户名称，例如：云汉芯城"
+                      placeholder="输入新客户名称，例如：演示制造企业"
                     />
                   )}
                   {state.customerGroupId == null && state.customerName.trim() && customerGroups?.some(

@@ -1442,11 +1442,11 @@ export default function QuoteContract() {
           <div className="grid gap-3 sm:grid-cols-2">
             {([
               ["name", "公司名称", "如 北京神州鲲泰信息技术有限公司"],
-              ["address", "公司地址", "北京市海淀区上地九街 9 号 3 层 30 号"],
+              ["address", "公司地址", "演示地址（由管理员填写）"],
               ["taxNo", "公司税号", "统一社会信用代码"],
-              ["bankName", "开户行", "招商银行股份有限公司北京双榆树支行"],
-              ["bankAccount", "开户行账号", "110915322310301"],
-              ["bankCode", "行号", "308100005086"],
+              ["bankName", "开户行", "演示开户行"],
+              ["bankAccount", "开户行账号", "请填写收款账号"],
+              ["bankCode", "行号", "请填写银行联行号"],
               ["contactName", "乙方联系人", "服务联系人姓名"],
               ["contactPhone", "联系电话", "服务联系人电话"],
               ["contactEmail", "联系邮箱", "用于账号交付与数电发票"],

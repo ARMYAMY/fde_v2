@@ -17,7 +17,7 @@ function doc(): QuoteConfirmationDocument {
     replyDeadlineDays: 7,
     customer: { name: "某客户", contactName: null, contactPhone: null, contactEmail: null },
     vendor: {
-      name: "神州数码集团 · 神州鲲泰 · FDE 技术交付中心",
+      name: "演示科技有限公司",
       contactName: "张三",
       contactPhone: "13800000000",
       contactEmail: "zhang@example.com",
@@ -54,7 +54,7 @@ describe("confirmation copy text", () => {
     expect(text).toContain("1. 【交付范围】");
     expect(text).toContain("2. 【交付周期与里程碑】");
     expect(text).toContain("2026 年 11 月 23 日");
-    expect(text).toContain("神州数码集团 · 神州鲲泰 · FDE 技术交付中心");
+    expect(text).toContain("演示科技有限公司");
     assertNoInternal(text);
     expect(text.split("\n").every(line => line.length < 400)).toBe(true);
   });
