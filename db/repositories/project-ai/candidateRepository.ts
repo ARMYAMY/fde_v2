@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   projects, requirements, decisions, projectPlanItems, projectRisks,
   projectStakeholders, projectProgressUpdates, deliveryVersions,
@@ -62,7 +62,7 @@ export async function loadCandidateProjectContext(projectId: number) {
     getDb()
       .select()
       .from(requirements)
-      .where(eq(requirements.projectId, projectId)),
+      .where(and(isNull(requirements.deletedAt), eq(requirements.projectId, projectId))),
     getDb()
       .select()
       .from(decisions)
@@ -70,7 +70,7 @@ export async function loadCandidateProjectContext(projectId: number) {
     getDb()
       .select()
       .from(projectPlanItems)
-      .where(eq(projectPlanItems.projectId, projectId)),
+      .where(and(isNull(projectPlanItems.deletedAt), eq(projectPlanItems.projectId, projectId))),
     getDb()
       .select()
       .from(projectRisks)
@@ -129,6 +129,7 @@ function findCandidateDuplicate(
       .from(requirements)
       .where(
         and(
+          isNull(requirements.deletedAt),
           eq(requirements.projectId, projectId),
           eq(requirements.title, candidate.title)
         )
@@ -157,6 +158,7 @@ function findCandidateDuplicate(
       .from(projectPlanItems)
       .where(
         and(
+          isNull(projectPlanItems.deletedAt),
           eq(projectPlanItems.projectId, projectId),
           eq(projectPlanItems.itemType, "task"),
           eq(projectPlanItems.title, candidate.title)
@@ -172,6 +174,7 @@ function findCandidateDuplicate(
       .from(projectPlanItems)
       .where(
         and(
+          isNull(projectPlanItems.deletedAt),
           eq(projectPlanItems.projectId, projectId),
           eq(projectPlanItems.itemType, "phase"),
           eq(projectPlanItems.title, candidate.title)

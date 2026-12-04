@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/common/AppConfirm";
+import { DeleteRequirementButton } from "./DeleteRequirementButton";
 import { useNotify } from "@/components/common/AppNotifications";
 import { TaskCards } from "./TaskCards";
 import { stages, stageColors, type Model, type Requirement } from "./PlanModel";
@@ -29,7 +29,6 @@ export function RequirementCard({
   const [draft, setDraft] = useState(req.title);
   const [reason, setReason] = useState("");
   const cancelled = useRef(false);
-  const confirm = useConfirm();
   const notify = useNotify();
   const mutationOptions = {
     trpc: { context: { fusionProjectId: model.projectId } },
@@ -119,41 +118,6 @@ export function RequirementCard({
     ) {
       setConfirming(false);
       setConfirmationNote("");
-    }
-  }
-  async function remove() {
-    const orphanTasks = tasks.filter(
-      t =>
-        !t.requirements.some(
-          link =>
-            link.id !== req.id &&
-            !model.local.hiddenRequirements.includes(link.id)
-        )
-    );
-    if (
-      await confirm({
-        title: "删除这条需求？",
-        description: <span className="fp-delete-name">{req.title}</span>,
-        details:
-          "当前浏览器将移除此需求及其下 " +
-          orphanTasks.length +
-          " 项独立任务。",
-        tone: "danger",
-        confirmLabel: "删除需求",
-      })
-    ) {
-      try {
-        model.setLocal(old => ({
-          ...old,
-          hiddenRequirements: [...new Set([...old.hiddenRequirements, req.id])],
-          hiddenTasks: [
-            ...new Set([...old.hiddenTasks, ...orphanTasks.map(t => t.id)]),
-          ],
-        }));
-      } catch {
-        return;
-      }
-      notify.success("已从当前浏览器移除");
     }
   }
   return (
@@ -256,19 +220,8 @@ export function RequirementCard({
             style={{ transform: expanded ? "rotate(180deg)" : undefined }}
           />
         </button>
-        {model.canWrite && (
-          <button
-            type="button"
-            disabled={model.busy}
-            className="fp-remove p15-card-remove"
-            aria-label={"删除需求 " + req.title}
-            onClick={e => {
-              e.stopPropagation();
-              void remove();
-            }}
-          >
-            ×
-          </button>
+        {model.canManage && model.planEnabled && model.memoryWrite && (
+          <DeleteRequirementButton req={req} model={model} />
         )}
       </header>
       {expanded && (
