@@ -98,8 +98,13 @@ export async function collectProjectExport({
     return path;
   }
   if (has("overview")) {
-    const architecture = isBrowserProject(projectId) ? overview.architecture : await api.project.getArchitecture.query(input, call);
-    const keyItems = isBrowserProject(projectId) ? overview.keyItems : await api.project.listKeyItems.query(input, call);
+    const [keyItems, stack, architecture] = isBrowserProject(projectId)
+      ? [overview.keyItems, overview.stack, overview.architecture] as const
+      : await Promise.all([
+          api.project.listKeyItems.query(input, call),
+          api.project.getTechStack.query(input, call).then(table => table.rows),
+          api.project.getArchitecture.query(input, call),
+        ]);
     const lines = [
       ...[
         ["项目背景", project.background],
@@ -132,7 +137,7 @@ export async function collectProjectExport({
     }
     lines.push(
       "### 技术栈选型",
-      ...overview.stack.map(
+      ...stack.map(
         row =>
           "- " +
           [row.item, row.selection, row.version, row.purpose]

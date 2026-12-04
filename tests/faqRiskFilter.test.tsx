@@ -7,7 +7,7 @@ import { ConfirmProvider } from "../src/components/common/AppConfirm";
 
 const fixtures = vi.hoisted(() => ({
   faqs: [] as Record<string, unknown>[],
-  customers: [{ id: 1, name: "云汉芯城" }],
+  customers: [{ id: 1, name: "演示制造企业" }],
 }));
 
 vi.mock("../src/providers/trpc", () => {
@@ -45,12 +45,12 @@ let root: Root;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   fixtures.faqs = [
-    { id: 1, question: "高风险问题", answer: "高风险回答", risk: "high", customerSlug: "yunhan-xincheng", customerName: "云汉芯城", needsInternalConfirmation: false },
-    { id: 2, question: "中风险问题", answer: "中风险回答", risk: "medium", customerSlug: "yunhan-xincheng", customerName: "云汉芯城", needsInternalConfirmation: false },
-    { id: 3, question: "低风险问题", answer: "低风险回答", risk: "low", customerSlug: "yunhan-xincheng", customerName: "云汉芯城", needsInternalConfirmation: false },
-    { id: 4, question: "中文高风险问题", answer: "中文高风险回答", risk: "高风险", customerSlug: "yunhan-xincheng", customerName: "云汉芯城", needsInternalConfirmation: false },
-    { id: 5, question: "空风险问题", answer: "空风险回答", risk: null, customerSlug: "yunhan-xincheng", customerName: "云汉芯城", needsInternalConfirmation: false },
-    { id: 6, question: "数字风险问题", answer: "数字风险回答", risk: 123, customerSlug: "yunhan-xincheng", customerName: "云汉芯城", needsInternalConfirmation: false },
+    { id: 1, question: "高风险问题", answer: "高风险回答", risk: "high", customerSlug: "demo-manufacturing", customerName: "演示制造企业", needsInternalConfirmation: false },
+    { id: 2, question: "中风险问题", answer: "中风险回答", risk: "medium", customerSlug: "demo-manufacturing", customerName: "演示制造企业", needsInternalConfirmation: false },
+    { id: 3, question: "低风险问题", answer: "低风险回答", risk: "low", customerSlug: "demo-manufacturing", customerName: "演示制造企业", needsInternalConfirmation: false },
+    { id: 4, question: "中文高风险问题", answer: "中文高风险回答", risk: "高风险", customerSlug: "demo-manufacturing", customerName: "演示制造企业", needsInternalConfirmation: false },
+    { id: 5, question: "空风险问题", answer: "空风险回答", risk: null, customerSlug: "demo-manufacturing", customerName: "演示制造企业", needsInternalConfirmation: false },
+    { id: 6, question: "数字风险问题", answer: "数字风险回答", risk: 123, customerSlug: "demo-manufacturing", customerName: "演示制造企业", needsInternalConfirmation: false },
   ];
   host = document.createElement("div");
   document.body.append(host);

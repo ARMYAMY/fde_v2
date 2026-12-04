@@ -5,10 +5,10 @@ import { useState } from 'react';
 declare const __LANDING_CUSTOMERS__: { id: string; name: string; industry: string; summary: string }[];
 
 const customerPills: Record<string, string> = {
-  '云汉芯城': '语音',
-  '国金证券': '金融',
-  '万耀企龙': '营销',
-  'Wagas': '运营',
+  '演示制造企业': '语音',
+  '演示服务企业': '金融',
+  '演示会展企业': '营销',
+  '演示零售企业': '运营',
 };
 
 const previewTabs = [
@@ -16,7 +16,7 @@ const previewTabs = [
     title: '客户速览',
     desc: '用 300 字以内讲清客户是谁、为什么需要 AI、优先机会是什么。',
     content: {
-      heading: '示例：国金证券',
+      heading: '示例：演示服务企业',
       body: '客户关注的不是泛泛的 AI 生成能力，而是证券行业中的研究过程知识沉淀、数据安全、平台开放性和业务团队上手。',
       quote: '推荐切入：先用低敏、高频、可复用的金融资讯日报 Agent 证明价值，再讨论研究过程沉淀和数据分级。',
     },
@@ -25,16 +25,16 @@ const previewTabs = [
     title: '拜访策略',
     desc: '给出开场话术、需求挖掘问题、Demo 顺序和会后动作。',
     content: {
-      heading: '示例：云汉芯城',
+      heading: '示例：演示制造企业',
       body: '客户真正关心的是 AI 能否在客服、销售和外呼场景里真正解决问题：听懂客户、答准业务问题、接住打断、识别商机。',
-      quote: '开场话术：上次交流里我理解云汉芯城最关注的不是单点 TTS 或 ASR，而是 AI 能不能在客服、销售和外呼场景里真正解决问题。',
+      quote: '开场话术：上次交流里我理解演示制造企业最关注的不是单点 TTS 或 ASR，而是 AI 能不能在客服、销售和外呼场景里真正解决问题。',
     },
   },
   {
     title: '风险红线',
     desc: '明确不能承诺的能力，以及需要产品、法务、安全确认的问题。',
     content: {
-      heading: '示例：万耀企龙',
+      heading: '示例：演示会展企业',
       body: '合同审核场景存在 AI 法律幻觉风险，可能误导法务和业务决策。多语言内容需人工校对，不能绕过客户上线流程。',
       quote: '高风险：不能承诺 AI 直接发布生产页面，不能承诺 AI 替代法务，动态定价需业务确认。',
     },
@@ -224,7 +224,7 @@ export default function LandingPage() {
 
             <div className="flex flex-wrap items-center gap-3" style={{ marginTop: 30, color: '#a1a1aa', fontSize: 13 }}>
               已沉淀
-              {['Wagas', '万耀企龙', '国金证券', '云汉芯城'].map(name => (
+              {['演示零售企业', '演示会展企业', '演示服务企业', '演示制造企业'].map(name => (
                 <span key={name} style={{ color: '#71717a', fontWeight: 650 }}>
                   {name}
                 </span>
@@ -261,7 +261,7 @@ export default function LandingPage() {
                   <div style={{ color: '#a1a1aa', fontSize: 12, fontWeight: 760, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
                     Customer Knowledge Pack
                   </div>
-                  <div style={{ marginTop: 6, fontSize: 25, fontWeight: 820, letterSpacing: '-0.045em' }}>云汉芯城</div>
+                  <div style={{ marginTop: 6, fontSize: 25, fontWeight: 820, letterSpacing: '-0.045em' }}>演示制造企业</div>
                 </div>
                 <div
                   className="inline-flex items-center gap-2 flex-shrink-0"

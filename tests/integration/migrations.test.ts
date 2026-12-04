@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture", "migrate-project-tech-stack"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -186,6 +186,54 @@ it("adds key items to an old project database, preserves tombstones and is repea
   } finally {current.close();}
 });
 
+it("adds tech stacks and keeps existing project data, row order and replay receipts on a second migration", async () => {
+  const filename = path.join(root, "tech-stack-legacy.sqlite");
+  await legacyFixture(filename);
+  command(scripts[0], filename);
+  const db = new Database(filename);
+  const rows = JSON.stringify([{ item: "Backend" }, { item: "Frontend" }]);
+  try {
+    db.exec("INSERT INTO projects(id,code,customer_group_id,name,owner_user_id) VALUES(1,'STACK-MIG',1,'Keep project',1)");
+    const projectsBefore = db.prepare("SELECT * FROM projects").all();
+    command("migrate-project-tech-stack", filename);
+    expect(db.prepare("SELECT * FROM project_tech_stacks").all()).toEqual([]);
+    db.prepare("INSERT INTO project_tech_stacks(project_id,version,rows_json) VALUES(1,1,?)").run(rows);
+    db.exec("INSERT INTO project_tech_stack_operations VALUES(1,1,'op',0,'hash')");
+    command("migrate-project-tech-stack", filename);
+    expect(db.prepare("SELECT * FROM projects").all()).toEqual(projectsBefore);
+    expect(db.prepare("SELECT COUNT(*) FROM schema_migrations WHERE id='20261202_project_tech_stack_v1'").pluck().get()).toBe(1);
+    expect(() => db.exec("INSERT INTO project_tech_stack_operations VALUES(1,1,'op',1,'changed')")).toThrow();
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally { db.close(); }
+  const reopened = new Database(filename, { readonly: true });
+  try {
+    expect(reopened.prepare("SELECT * FROM project_tech_stacks").all())
+      .toEqual([{ project_id: 1, version: 1, rows_json: rows }]);
+    expect(reopened.prepare("SELECT * FROM project_tech_stack_operations").all()).toEqual([
+      { project_id: 1, actor_id: 1, operation_id: "op", expected_version: 0, payload_hash: "hash" },
+    ]);
+  } finally { reopened.close(); }
+});
+
+it("preserves a fresh Drizzle schema when the tech stack expansion is reapplied", async () => {
+  const filename = path.join(root, "tech-stack-fresh.sqlite");
+  const db = new Database(filename);
+  try {
+    const statements = await generateSQLiteMigration(
+      await generateSQLiteDrizzleJson({}), await generateSQLiteDrizzleJson(schema)
+    );
+    for (const statement of statements) db.exec(statement);
+    const tables = () => db.prepare(
+      "SELECT name, sql FROM sqlite_master WHERE name LIKE 'project_tech_stack%' ORDER BY name"
+    ).all();
+    const before = tables();
+    expect(before).toHaveLength(2);
+    command("migrate-project-tech-stack", filename);
+    command("migrate-project-tech-stack", filename);
+    expect(tables()).toEqual(before);
+    expect(db.prepare("SELECT * FROM project_tech_stack_operations").all()).toEqual([]);
+  } finally { db.close(); }
+});
 
 it("adds architecture metadata idempotently and retains history across database reopen", async () => {
   const filename = path.join(root, "architecture-legacy.sqlite");

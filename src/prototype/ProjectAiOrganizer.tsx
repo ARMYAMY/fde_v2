@@ -34,14 +34,14 @@ export const initialAiSuggestions: AiSuggestion[] = [
   {
     id: 'ai-profile-1', kind: 'project_profile', category: 'project_profile', action: 'update',
     payload: { background: '国际物流邮件附件格式复杂，人工复制效率低且容易出错。', objective: '提升邮件附件字段提取的准确性和处理时效。', scope: '第一阶段聚焦多格式附件解析、字段抽取和JSON结构化输出；邮件自动回写进入下一阶段。', currentSummary: '第一阶段能力已完成交付，准备进入邮件回写增强。' },
-    destination: '项目概览', sourceName: 'CargoPlus邮件处理智能体阶段性交付说明.docx',
+    destination: '项目概览', sourceName: 'demo-project邮件处理智能体阶段性交付说明.docx',
     evidence: '第一阶段完成附件解析、约定字段提取与结构化输出，邮件回写作为后续增强方向。', locator: '第3页 · 项目范围',
     currentValue: '支持国际物流邮件及附件信息提取。', suggestedValue: '明确第一阶段交付边界，并把邮件自动回写列为下一阶段范围。', selected: true, status: 'pending',
   },
   {
     id: 'ai-req-1', kind: 'requirement', category: 'requirement', action: 'create',
     payload: { title: '人工确认后回写业务邮件', customerStatement: '系统完成字段抽取后，业务人员可编辑并确认结果，再回写到对应业务邮件。', businessValue: '减少重复复制并降低错误发送风险。', priority: 'medium', suggestedOwner: '待分配' },
-    destination: '需求 · 新建草稿', sourceName: 'CargoPlus邮件处理智能体阶段性交付说明.docx',
+    destination: '需求 · 新建草稿', sourceName: 'demo-project邮件处理智能体阶段性交付说明.docx',
     evidence: '建议下一阶段增加人工确认后的邮件自动回写能力，并保留处理记录。', locator: '第6页 · 下一阶段建议', selected: true, status: 'pending',
   },
   {
@@ -53,37 +53,37 @@ export const initialAiSuggestions: AiSuggestion[] = [
   {
     id: 'ai-plan-1', kind: 'plan_phase', category: 'plan', action: 'create',
     payload: { title: '邮件回写增强', objective: '完成邮件回写流程设计、开发与验证。', plannedStart: '2026-10-20', plannedEnd: '2026-11-15', expectedOutcome: '形成可人工确认并留痕的邮件回写能力。' },
-    destination: '项目计划 · 新建阶段', sourceName: 'CargoPlus邮件处理智能体阶段性交付说明.docx',
+    destination: '项目计划 · 新建阶段', sourceName: 'demo-project邮件处理智能体阶段性交付说明.docx',
     evidence: '下一阶段可增加邮件回写，并在正式发送前提供人工确认。', locator: '第6页 · 下一阶段建议', selected: true, status: 'pending',
   },
   {
     id: 'ai-task-1', kind: 'plan_task', category: 'plan', action: 'create',
     payload: { title: '设计邮件回写确认流程', description: '输出确认页面原型，明确可编辑字段、发送确认和审计留痕。', phase: '邮件回写增强', suggestedOwner: '待分配', priority: 'medium', plannedStart: '2026-10-20', plannedEnd: '2026-10-27', dependency: '第一阶段字段抽取能力稳定', requirement: '人工确认后回写业务邮件', expectedOutcome: '可评审的交互原型和字段说明。' },
-    destination: '项目计划 · 新建任务', sourceName: 'CargoPlus邮件处理智能体阶段性交付说明.docx',
+    destination: '项目计划 · 新建任务', sourceName: 'demo-project邮件处理智能体阶段性交付说明.docx',
     evidence: '回写前需要人工确认，并保留处理记录。', locator: '第6页 · 下一阶段建议', selected: true, status: 'pending',
   },
   {
     id: 'ai-progress-1', kind: 'progress_update', category: 'progress', action: 'complete',
     payload: { title: '第一阶段交付已完成', completed: '多格式附件解析、字段抽取和JSON输出已完成阶段性交付。', inProgress: '整理邮件回写增强需求。', blockers: '客户邮箱权限和发信白名单尚未确认。', nextStep: '确认邮件回写范围并分配设计任务。', occurredAt: '2026-10-12' },
-    destination: '项目进展 · 新增进展', sourceName: 'CargoPlus邮件处理智能体阶段性交付说明.docx',
+    destination: '项目进展 · 新增进展', sourceName: 'demo-project邮件处理智能体阶段性交付说明.docx',
     evidence: '当前版本已覆盖附件解析、字段抽取及结构化输出，并完成阶段性交付。', locator: '第2页 · 交付概述', selected: true, status: 'pending',
   },
   {
     id: 'ai-risk-1', kind: 'risk', category: 'risk', action: 'create',
     payload: { description: '私有化部署资源成本上升', impact: '可能提高硬件成本并影响可选模型能力。', likelihood: 'medium', mitigation: '在部署方案确定前完成资源评估和模型能力测试。', suggestedOwner: '待分配', statusSuggestion: '待评估' },
-    destination: '项目概览 · 风险清单', sourceName: 'CargoPlus邮件处理智能体阶段性交付说明.docx',
+    destination: '项目概览 · 风险清单', sourceName: 'demo-project邮件处理智能体阶段性交付说明.docx',
     evidence: '私有化部署会增加硬件成本，并可能造成模型能力下降。', locator: '第5页 · 风险与限制', selected: true, status: 'pending',
   },
   {
     id: 'ai-stakeholder-1', kind: 'stakeholder', category: 'stakeholder', action: 'duplicate',
-    payload: { name: '宜运业务负责人', title: '业务负责人', projectRole: '需求确认与验收', concerns: '字段准确率和处理时效', influence: 'high', attitude: '支持', lastInteractionAt: '2026-10-12' },
+    payload: { name: '演示客户业务负责人', title: '业务负责人', projectRole: '需求确认与验收', concerns: '字段准确率和处理时效', influence: 'high', attitude: '支持', lastInteractionAt: '2026-10-12' },
     destination: '成员与关键人 · 待关联', sourceName: '国际物流邮件智能分析系统PRD.docx',
-    evidence: '由宜运业务负责人确认字段清单和验收样例。', locator: '第7页 · 项目角色', selected: false, status: 'pending',
+    evidence: '由演示客户业务负责人确认字段清单和验收样例。', locator: '第7页 · 项目角色', selected: false, status: 'pending',
   },
   {
     id: 'ai-delivery-1', kind: 'delivery_draft', category: 'delivery', action: 'create',
     payload: { versionNo: 'V1.1', name: '邮件回写增强版', scope: '增加人工确认后的邮件回写流程，并保留回写记录。', requirements: '人工确认后回写业务邮件', artifacts: '邮件回写交互说明（待补充）', testSuggestion: '待补充：没有明确测试报告', environment: '待补充：资料未提供部署地址', knownIssues: '客户邮箱权限和发信白名单待确认', feedback: '待补充', acceptanceSuggestion: '待补充：不能由AI认定客户已验收' },
-    destination: '交付 · V1.1草稿', sourceName: 'CargoPlus邮件处理智能体阶段性交付说明.docx',
+    destination: '交付 · V1.1草稿', sourceName: 'demo-project邮件处理智能体阶段性交付说明.docx',
     evidence: '下一阶段增加人工确认后的邮件回写流程，并保留回写记录。', locator: '第6页 · 下一阶段建议', selected: true, status: 'pending',
   },
   {
@@ -117,7 +117,7 @@ const actionMeta: Record<AiSuggestionAction, { label: string; tone: string }> = 
 export function AiUploadModal({ onClose, onStart }: { onClose: () => void; onStart: (files: string[]) => void }) {
   const [files, setFiles] = useState([
     '国际物流邮件智能分析系统PRD.docx',
-    'CargoPlus邮件处理智能体阶段性交付说明.docx',
+    'demo-project邮件处理智能体阶段性交付说明.docx',
   ]);
   const addFiles = (list: FileList | null) => {
     if (!list) return;
@@ -126,7 +126,7 @@ export function AiUploadModal({ onClose, onStart }: { onClose: () => void; onSta
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm" onMouseDown={event => event.target === event.currentTarget && onClose()}>
     <div className="prototype-enter relative max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
       <button onClick={onClose} className="absolute right-4 top-4 rounded-lg bg-slate-100 p-2 text-slate-500"><X className="h-4 w-4" /></button>
-      <div className="border-b border-slate-100 px-6 py-5"><p className="text-xs font-bold text-violet-600">AI项目助理</p><h2 className="mt-1 text-xl font-bold">上传资料并让AI整理项目</h2><p className="mt-2 text-sm text-slate-500">当前项目：Cargoplus宜运邮件处理智能体系统。上传后会自动解析并形成一批待审核建议。</p></div>
+      <div className="border-b border-slate-100 px-6 py-5"><p className="text-xs font-bold text-violet-600">AI项目助理</p><h2 className="mt-1 text-xl font-bold">上传资料并让AI整理项目</h2><p className="mt-2 text-sm text-slate-500">当前项目：DemoWorkspace演示客户邮件处理智能体系统。上传后会自动解析并形成一批待审核建议。</p></div>
       <div className="space-y-5 p-6">
         <label className="flex cursor-pointer flex-col items-center rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/50 p-7 text-center hover:bg-violet-50">
           <Upload className="h-8 w-8 text-violet-500" /><span className="mt-3 text-sm font-semibold">选择会议纪要、PRD、方案或交付资料</span><span className="mt-1 text-xs text-slate-500">支持Word、PDF、Excel、图片和文本；本原型不会真正上传文件</span>
