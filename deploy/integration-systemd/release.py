@@ -28,11 +28,11 @@ def require(condition, reason):
         raise Refused(reason)
 
 
-def run(args, *, env=None, timeout=90, capture=True):
+def run(args, *, env=None, timeout=90, capture=True, reason="command-failed"):
     # Child diagnostics can contain real configuration. Keep only fixed codes.
     result = subprocess.run(args, env=env, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, text=True, timeout=timeout, check=False)
-    require(result.returncode == 0, "command-failed")
+    require(result.returncode == 0, reason)
     return result.stdout.strip() if capture else ""
 
 
@@ -86,7 +86,7 @@ def show(key):
 
 
 def stop():
-    run(["/usr/bin/systemctl", "stop", UNIT], timeout=45, capture=False)
+    run(["/usr/bin/systemctl", "stop", UNIT], timeout=45, capture=False, reason="service-stop-failed")
     require(show("MainPID") == "0" and show("ActiveState") == "inactive", "stop-incomplete")
     group = Path("/sys/fs/cgroup/system.slice") / UNIT / "cgroup.events"
     require(not group.exists() or "populated 0" in group.read_text().splitlines(), "process-group-not-empty")
@@ -106,8 +106,11 @@ def replace(target):
 
 
 def start_healthy(target):
-    run(["/usr/bin/systemctl", "reset-failed", UNIT], timeout=10, capture=False)
-    run(["/usr/bin/systemctl", "start", UNIT], timeout=90, capture=False)
+    # A cleanly stopped unit may already have been garbage-collected by
+    # systemd. reset-failed does not load it and then returns NoSuchUnit.
+    if show("ActiveState") == "failed":
+        run(["/usr/bin/systemctl", "reset-failed", UNIT], timeout=10, capture=False, reason="service-reset-failed")
+    run(["/usr/bin/systemctl", "start", UNIT], timeout=90, capture=False, reason="service-start-failed")
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         pid = show("MainPID")
@@ -192,10 +195,11 @@ def main():
             record["status"] = "completed"
             save()
             print("FDE_RELEASE_COMPLETED " + destination.name)
-        except Exception:
+        except Exception as error:
             # Keep non-zero even if recovery succeeds. Suppress raw errors.
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             signal.signal(signal.SIGINT, signal.SIG_IGN)
+            record["reason"] = str(error) if isinstance(error, Refused) else "operation-failed"
             record["status"] = "recovering"
             save()
             try:
@@ -203,10 +207,12 @@ def main():
                 replace(expected)
                 record["recoveredPid"] = start_healthy(expected)
                 record["status"] = "candidate-failed-old-restored"
-            except Exception:
+            except Exception as recovery_error:
                 record["status"] = "recovery-failed-manual-intervention"
+                record["recoveryReason"] = str(recovery_error) if isinstance(recovery_error, Refused) else "operation-failed"
             save()
             print("FDE_RELEASE_FAILED " + record["status"] + " " + destination.name)
+            print("FDE_RELEASE_DIAG " + record["reason"] + " " + record.get("recoveryReason", "recovered"))
             return 1
     return 0
 
