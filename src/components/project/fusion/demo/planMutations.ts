@@ -1,4 +1,5 @@
 import { requirementStatus, type Task, type Requirement } from "../PlanModel";
+import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
 
 function progress(tasks: Task[]) {
   const active = tasks.filter(t => t.status !== "cancelled");
@@ -113,6 +114,12 @@ export function mutatePlan(
     if (!req) throw Error("找不到关联需求");
     return req;
   };
+  function withDuplicateCodes(req: Requirement) {
+    return {
+      ...req,
+      duplicateCodes: duplicateRequirementCodes(state.requirements, req.title, req.id),
+    };
+  }
   function getPerson(id: unknown) {
     if (id === null || id === undefined) return null;
     const member = members.find(m => m.userId === id);
@@ -186,7 +193,7 @@ export function mutatePlan(
       rejectionReason: null,
     } as unknown as Requirement;
     state.requirements.push(req);
-    result = req;
+    result = withDuplicateCodes(req);
   } else if (
     path === "requirement.update" ||
     path === "requirement.confirmAndCreateTask"
@@ -197,7 +204,6 @@ export function mutatePlan(
       if (req.status !== "proposed" && !String(input.changeReason ?? "").trim())
         throw Error("请填写变更原因");
       req.title = titleOf(input.title);
-      result = req;
     } else {
       if (req.status !== "proposed") throw Error("需求已确认");
       if (!req.sourceCount && !String(input.confirmationNote ?? "").trim())
@@ -209,6 +215,7 @@ export function mutatePlan(
     }
     req.version++;
     updateLinks(req);
+    if (path === "requirement.update") result = withDuplicateCodes(req);
   } else if (path === "projectPlan.createTasks") {
     if (!Array.isArray(input.tasks) || !input.tasks.length)
       throw Error("缺少任务");

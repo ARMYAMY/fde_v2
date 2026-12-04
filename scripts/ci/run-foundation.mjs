@@ -76,10 +76,10 @@ function testEnvironment(extra = {}) {
   ...extra,
   };
 }
-function check(name,args,env) {
+function check(name,args,env,timeoutMs = 240_000) {
   const started = performance.now();
   console.log(`CHECK_START ${name}`);
-  const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:240_000});
+  const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:timeoutMs});
   console.log(`FDE_CHECK_TIMING ${JSON.stringify({lane,name,elapsedSeconds:Math.round((performance.now()-started)/10)/100,status:result.status,signal:result.signal})}`);
   if(result.error || result.status!==0) {
     console.error(`CHECK_FAILED ${name}`);
@@ -98,7 +98,8 @@ if (["all", "backend"].includes(lane)) {
   check("architecture boundaries",["scripts/architecture/check.mjs"],env);
   try {
     check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
-    check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env);
+    // Full serial backend suite and coverage need a separate hosted-runner budget.
+    check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env,480_000);
     check("critical coverage baseline",["scripts/ci/coverage-gate.mjs"],env);
   } finally {
     const summary=path.join(env.FDE_TEST_ROOT,"coverage","coverage-summary.json");
