@@ -17,7 +17,7 @@ http {
   default_type application/octet-stream;
   server_tokens off;
   log_format safe '$remote_addr $request_method $uri $status $body_bytes_sent $request_time';
-  access_log syslog:server=unix:/dev/log,tag=fde-entry safe;
+  access_log syslog:server=unix:/dev/log,tag=fde_entry safe;
   client_body_temp_path /run/fde-proxy/client;
   proxy_temp_path /run/fde-proxy/proxy;
   fastcgi_temp_path /run/fde-proxy/fastcgi;

@@ -46,6 +46,38 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           FDE_CANDIDATE_VALIDATION: ${{ inputs.candidate_validation && 'true' || 'false' }}
         run: python3 scripts/ci/source-policy.py
+      - name: Prepare Nginx and reject invalid entry configuration before building
+        if: github.event_name == 'workflow_dispatch' || inputs.package_vm
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Extract only: never install nginx's service or claim a host port.
+          nginx_dir="$RUNNER_TEMP/fde-nginx-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$nginx_dir"
+          cd "$nginx_dir"
+          sudo apt-get update -qq
+          apt-get download nginx
+          packages=(nginx_*.deb)
+          [[ ${#packages[@]} == 1 ]]
+          dpkg-deb --extract "${packages[0]}" extracted
+          binary="$nginx_dir/extracted/usr/sbin/nginx"
+          [[ -x "$binary" ]]
+          ! ldd "$binary" | grep -F 'not found'
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fde.example.invalid \
+            -keyout "$nginx_dir/syntax.key" -out "$nginx_dir/syntax.crt" >/dev/null 2>&1
+          python3 "$GITHUB_WORKSPACE/deploy/integration-nginx/render.py" \
+            --address 192.0.2.10 --hostname fde.example.invalid --output "$nginx_dir/syntax.conf"
+          python3 - "$nginx_dir" <<'PY'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          config = root / 'syntax.conf'
+          text = config.read_text().replace('/run/fde-proxy', str(root))
+          text = text.replace('/etc/fde/tls/integration.key', str(root / 'syntax.key'))
+          text = text.replace('/etc/fde/tls/integration.crt', str(root / 'syntax.crt'))
+          config.write_text(text)
+          PY
+          "$binary" -e stderr -t -c "$nginx_dir/syntax.conf"
+          echo "FDE_VM_NGINX=$binary" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Prepare cached clean Ubuntu runtime
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -131,25 +163,6 @@ jobs:
           fi
           docker build --file scripts/ci/Dockerfile --tag fde-business-browser .
           bash scripts/ci/integration-release/business/run.sh
-      - name: Prepare Nginx binary without installing or starting a host service
-        if: github.event_name == 'workflow_dispatch' || inputs.package_vm
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Apt is only used on this disposable GitHub VM. Extract the package,
-          # never install nginx's service or take over the runner's ports.
-          nginx_dir="$RUNNER_TEMP/fde-nginx-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mkdir "$nginx_dir"
-          cd "$nginx_dir"
-          sudo apt-get update -qq
-          apt-get download nginx
-          packages=(nginx_*.deb)
-          [[ ${#packages[@]} == 1 ]]
-          dpkg-deb --extract "${packages[0]}" extracted
-          binary="$nginx_dir/extracted/usr/sbin/nginx"
-          [[ -x "$binary" ]]
-          ! ldd "$binary" | grep -F 'not found'
-          echo "FDE_VM_NGINX=$binary" >> "$GITHUB_ENV"
       - name: Exercise service, data guards, HTTPS entry and release switching on the hosted Ubuntu VM
         if: github.event_name == 'workflow_dispatch' || inputs.package_vm
         shell: bash
