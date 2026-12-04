@@ -10,6 +10,7 @@ vi.mock("../src/components/common/AppNotifications", () => ({ useNotify: vi.fn()
 vi.mock("../src/components/project/fusion/demo/enabled", () => ({
   browserSampleEnabled: true,
   browserProjectId: 1210001,
+  isBrowserProject: (projectId: number) => projectId === 1210001,
 }));
 
 import { readBrowserData } from "../src/components/project/fusion/demo/data";

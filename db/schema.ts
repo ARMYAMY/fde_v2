@@ -8,6 +8,7 @@ import {
   primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import { REQUIREMENT_STAGES } from "../contracts/requirementStage";
 
 // ── Users ───────────────────────────────────────────────
 
@@ -804,6 +805,7 @@ export const requirements = sqliteTable(
       .references(() => projects.id),
     code: text("code").notNull(),
     title: text("title").notNull(),
+    stage: text("stage", { enum: REQUIREMENT_STAGES }).notNull().default("产品定位"),
     customerStatement: text("customer_statement"),
     businessValue: text("business_value"),
     priority: text("priority").notNull().default("medium"),
