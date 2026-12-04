@@ -6,8 +6,9 @@ umask 077
 
 fail() { printf 'FDE_SYSTEMD_VM_FAILED %s\n' "$1" >&2; exit 1; }
 [[ ${GITHUB_ACTIONS:-} == true && ${FDE_RUNNER_ENVIRONMENT:-} == github-hosted &&
-   ${GITHUB_REPOSITORY:-} == ARMYAMY/fde_v2 && ${GITHUB_WORKFLOW:-} == 'Isolated integration runtime package' &&
+   ${GITHUB_REPOSITORY:-} == ARMYAMY/fde_v2 &&
    ${RUNNER_OS:-} == Linux && ${RUNNER_ARCH:-} == X64 && $EUID -ne 0 ]] || fail runner
+python3 "$GITHUB_WORKSPACE/scripts/ci/source-policy.py" --check-vm-workflow || fail workflow
 [[ $(. /etc/os-release && echo "$ID:$VERSION_ID") == ubuntu:24.04 &&
    $(cat /proc/1/comm) == systemd ]] && systemd-detect-virt --vm --quiet || fail vm
 [[ ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]*$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[1-9][0-9]*$ &&
