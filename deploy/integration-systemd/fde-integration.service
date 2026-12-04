@@ -1,0 +1,31 @@
+[Unit]
+Description=FDE integration service
+RequiresMountsFor=/data
+
+[Service]
+Type=exec
+User=fde
+Group=fde
+UMask=0077
+WorkingDirectory=/
+ExecStartPre=/usr/local/libexec/fde-integration-start check-mount
+ExecStart=/usr/local/libexec/fde-integration-start start
+KillMode=control-group
+TimeoutStopSec=30s
+Restart=on-abnormal
+
+# The VM probe reaches loopback from this service's network namespace.
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+ProtectHome=yes
+ProtectSystem=strict
+# Missing paths must reach the guard without creating directories on the root disk.
+ReadWritePaths=-/data/fde/environments/integration/data/db
+ReadWritePaths=-/data/fde/environments/integration/data/project-files
+ReadWritePaths=-/data/fde/environments/integration/data/tmp
+ReadWritePaths=-/data/fde/environments/integration/logs
+
+[Install]
+WantedBy=multi-user.target

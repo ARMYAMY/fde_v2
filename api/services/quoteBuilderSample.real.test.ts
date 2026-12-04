@@ -9,7 +9,7 @@ import { estimateBuilderWithAi } from "./quoteBuilderEstimateService";
 /**
  * 真实中台联调（手动验证用，不在 CI 跑）：
  *   npx vitest run --config vitest.real.config.ts api/services/quoteBuilderSample.real.test.ts
- * 前置：.env 已含 OPENJIUWEN_* 与 FEATURE_OPENJIUWEN_AGENT=1，本机可访问 172.16.1.17。
+ * 前置：.env 已含 OPENJIUWEN_* 与 FEATURE_OPENJIUWEN_AGENT=1，本机可访问 192.0.2.20。
  * 目的：新建报价「填入示例」的文案调整后，确认工作流能一次返回明细，而不是只回追问。
  * 注意：平台工作流仍是 max_tokens=2500 且代码节点严格校验时，该用例会因
  * INVALID_WORKFLOW_OUTPUT 回退默认模型而失败；按单模型版「联调说明」更新并重新发布后应通过。

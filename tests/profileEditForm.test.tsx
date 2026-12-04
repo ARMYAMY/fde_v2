@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 const profile = {
-  name: "云汉芯城",
+  name: "演示制造企业",
   industry: "电子元器件",
   ai_maturity: "试点",
   core_business: ["元器件采购"],
