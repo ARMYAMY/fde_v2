@@ -161,7 +161,8 @@ jobs:
       candidate_validation: true
 
   foundation:
-    name: foundation
+    # Manual subsets must never satisfy the required full foundation context.
+    name: ${{ inputs.business_only && 'business-benchmark-result' || inputs.rollback_only && 'rollback-rehearsal-result' || 'foundation' }}
     needs: [scope, business, deployment, package]
     if: always() && needs.scope.result != 'skipped'
     runs-on: ubuntu-24.04

@@ -25,6 +25,13 @@ source_policy = load("source-policy")
 
 
 class SourceIdentity(unittest.TestCase):
+    def test_vm_caller_allowlist_preserves_standalone_and_validated_parent_only(self):
+        source_policy.validate_vm_workflow("Isolated integration runtime package", False)
+        source_policy.validate_vm_workflow("Isolated test foundation", True)
+        for workflow, flag in [("Isolated test foundation",False),("other workflow",True),("",True),("Isolated test foundation","true")]:
+            with self.assertRaises(ValueError):
+                source_policy.validate_vm_workflow(workflow, flag)
+
     def test_called_manual_ci_candidate_can_be_unmerged_but_must_match(self):
         source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "a"*40, True, lambda _: False)
         for commit, requested, candidate in [("b"*40,"a"*40,"a"*40),("a"*40,"b"*40,"a"*40),("a"*40,"a"*40,"b"*40)]:
