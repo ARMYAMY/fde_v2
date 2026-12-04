@@ -21,6 +21,29 @@ def load(name):
 
 gate = load("check-results")
 transport = load("stream-log")
+source_policy = load("source-policy")
+
+
+class SourceIdentity(unittest.TestCase):
+    def test_called_manual_ci_candidate_can_be_unmerged_but_must_match(self):
+        source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "a"*40, True, lambda _: False)
+        for commit, requested, candidate in [("b"*40,"a"*40,"a"*40),("a"*40,"b"*40,"a"*40),("a"*40,"a"*40,"b"*40)]:
+            with self.assertRaises(ValueError):
+                source_policy.validate_source("workflow_dispatch", commit, requested, candidate, True, lambda _: True)
+
+    def test_standalone_manual_package_still_requires_reviewed_dev_source(self):
+        with self.assertRaises(ValueError):
+            source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "b"*40, False, lambda _: False)
+        source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "b"*40, False, lambda _: True)
+        with self.assertRaises(ValueError):
+            source_policy.validate_source("workflow_dispatch", "a"*40, "a"*8, "a"*40, False, lambda _: True)
+
+    def test_automatic_candidate_is_exact_and_invalid_mode_rejected(self):
+        source_policy.validate_source("pull_request", "a"*40, "", "a"*40, False, lambda _: False)
+        with self.assertRaises(ValueError):
+            source_policy.validate_source("pull_request", "b"*40, "", "a"*40, False, lambda _: True)
+        with self.assertRaises(ValueError):
+            source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "a"*40, "true", lambda _: True)
 
 
 class Rules(unittest.TestCase):

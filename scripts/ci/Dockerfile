@@ -19,8 +19,7 @@ COPY scripts/ci/native-cache.mjs /ci/native-cache.mjs
 RUN --network=none timeout --kill-after=10s 240s env -i PATH=/usr/local/bin:/usr/bin:/bin \
     HOME=/tmp TMPDIR=/tmp npm_config_cache=/tmp/npm-cache \
     npm_config_build_from_source=true npm_config_nodedir=/usr/local \
-    npm rebuild better-sqlite3 --offline \
- && node /ci/native-cache.mjs write /dependencies/native-build.json
+    node /ci/native-cache.mjs build /dependencies/native-build.json
 
 # Runtime source is mounted read-only, not embedded with credentials or data.
 WORKDIR /scratch
