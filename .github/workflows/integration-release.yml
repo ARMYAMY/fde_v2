@@ -131,7 +131,26 @@ jobs:
           fi
           docker build --file scripts/ci/Dockerfile --tag fde-business-browser .
           bash scripts/ci/integration-release/business/run.sh
-      - name: Exercise service restart and data mount guards on the hosted Ubuntu VM
+      - name: Prepare Nginx binary without installing or starting a host service
+        if: github.event_name == 'workflow_dispatch' || inputs.package_vm
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Apt is only used on this disposable GitHub VM. Extract the package,
+          # never install nginx's service or take over the runner's ports.
+          nginx_dir="$RUNNER_TEMP/fde-nginx-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$nginx_dir"
+          cd "$nginx_dir"
+          sudo apt-get update -qq
+          apt-get download nginx
+          packages=(nginx_*.deb)
+          [[ ${#packages[@]} == 1 ]]
+          dpkg-deb --extract "${packages[0]}" extracted
+          binary="$nginx_dir/extracted/usr/sbin/nginx"
+          [[ -x "$binary" ]]
+          ! ldd "$binary" | grep -F 'not found'
+          echo "FDE_VM_NGINX=$binary" >> "$GITHUB_ENV"
+      - name: Exercise service, data guards, HTTPS entry and release switching on the hosted Ubuntu VM
         if: github.event_name == 'workflow_dispatch' || inputs.package_vm
         shell: bash
         env:
@@ -153,11 +172,16 @@ jobs:
           root = pathlib.Path(os.environ['RUNNER_TEMP']) / ('integration-package-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
           names = ['release-checksums.json', 'rehearsal-report.json', 'business-rehearsal-report.json']
           if os.environ['FDE_PACKAGE_VM_REQUIRED'] == 'true':
-              names.append('systemd-vm-report.json')
+              names.extend(['systemd-vm-report.json', 'entry-release-report.json'])
+          checks = json.loads((root / 'release-checksums.json').read_text())
           for name in names:
               report = json.loads((root / name).read_text())
               assert report['commit'] == os.environ['FDE_RELEASE_COMMIT'], name + ': commit mismatch'
               assert report['sourceTree'] == os.environ['FDE_SOURCE_TREE'], name + ': tree mismatch'
+              if name == 'rehearsal-report.json':
+                  assert report['manifestSha256'] == checks['manifestSha256'], name + ': manifest mismatch'
+              else:
+                  assert report['archiveSha256'] == checks['archiveSha256'], name + ': archive mismatch'
               if name != 'release-checksums.json':
                   assert report['status'] == 'passed', name + ': no success evidence'
           PY
