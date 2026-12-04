@@ -34,6 +34,8 @@ describe("CustomerProfileComparison", () => {
   it.each([
     ["supplement", "no_old_value", "无旧值"],
     ["unavailable", "archive_unavailable", "无法取得已确认档案"],
+    ["unavailable", "category_unmapped", "该类别尚未接入已确认档案"],
+    ["needs_review", "empty_content", "候选内容为空，无法定位旧值"],
   ] as const)("shows why the archive is empty for %s", (status, reason, message) => {
     const row: CustomerProfileComparisonItem = { ...item, status, reason, targetKey: null, oldValues: [] };
     expect(renderToStaticMarkup(<CustomerProfileComparison item={row} />)).toContain(message);

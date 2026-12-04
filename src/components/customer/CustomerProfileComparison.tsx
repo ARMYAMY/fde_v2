@@ -17,9 +17,17 @@ const comparisonNotes: Partial<Record<CustomerProfileComparisonReason, string>> 
   additional_due_date: "候选补充了到期日。",
   different_due_dates: "到期日不同。",
   different_owners: "承诺方不同。",
+  owner_match_uncertain: "另一承诺方有相同内容，请核对是否为同一行动。",
   different_content: "发现有关联的档案记录，请核对措辞和细节。",
   unclear_due_date: "到期日需要人工核对。",
   multiple_old_values: "发现多条可能相关的档案记录，请核对对应项。",
+};
+
+const emptyArchiveLabels: Partial<Record<CustomerProfileComparisonReason, string>> = {
+  empty_content: "候选内容为空，无法定位旧值",
+  no_old_value: "无旧值",
+  category_unmapped: "该类别尚未接入已确认档案",
+  archive_unavailable: "无法取得已确认档案",
 };
 
 function ComparisonValue({ value }: { value: CustomerProfileComparisonValue }) {
@@ -58,9 +66,7 @@ export function CustomerProfileComparison({ item }: { item: CustomerProfileCompa
             <dd key={targetKey}><ComparisonValue value={value} /></dd>
           ))}
           {item.oldValues.length === 0 && (
-            <dd className="text-sm text-zinc-600">
-              {item.status === "unavailable" ? "无法取得已确认档案" : "无旧值"}
-            </dd>
+            <dd className="text-sm text-zinc-600">{emptyArchiveLabels[item.reason] ?? "暂无可显示的旧值"}</dd>
           )}
         </div>
       </dl>

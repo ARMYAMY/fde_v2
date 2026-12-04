@@ -63,15 +63,13 @@ function compareValues(
 
   const newDate = candidate.dueDate?.trim() || null;
   const oldDate = old.dueDate?.trim() || null;
-  if (newDate !== oldDate && newDate && oldDate) {
-    return isCalendarDate(newDate) && isCalendarDate(oldDate)
-      ? { status: "conflict", reason: "different_due_dates" }
-      : { status: "needs_review", reason: "unclear_due_date" };
+  if ((newDate && !isCalendarDate(newDate)) || (oldDate && !isCalendarDate(oldDate))) {
+    return { status: "needs_review", reason: "unclear_due_date" };
   }
-  if (newDate && !oldDate) {
-    return isCalendarDate(newDate)
-      ? { status: "supplement", reason: "additional_due_date" }
-      : { status: "needs_review", reason: "unclear_due_date" };
+  if (newDate && newDate !== oldDate) {
+    return oldDate
+      ? { status: "conflict", reason: "different_due_dates" }
+      : { status: "supplement", reason: "additional_due_date" };
   }
   return { status: "duplicate", reason: "same_values" };
 }
@@ -106,19 +104,22 @@ export function compareProfileCandidates(
           oldValues: [],
           targetKey: null,
           status: "unavailable",
-          reason: "archive_unavailable",
+          reason: newValue.category === "commitment" ? "archive_unavailable" : "category_unmapped",
         };
       }
 
       const key = contentKey(newValue.content);
-      const exact = confirmed.filter(
-        ({ value }) => value.owner === newValue.owner && contentKey(value.content) === key,
-      );
+      if (!key) {
+        return { ...base, oldValues: [], targetKey: null, status: "needs_review", reason: "empty_content" };
+      }
+      const sameContent = confirmed.filter(({ value }) => contentKey(value.content) === key);
+      const exact = sameContent.filter(({ value }) => value.owner === newValue.owner);
       // The model's same-action hint can locate older wording. It cannot prove
       // that a change in free text conveys identical facts.
       const related = confirmed.find((item) => item.id === candidate.existingItemId);
       const matches = related && !exact.includes(related) ? [...exact, related] : exact;
-      const oldValues = matches.map((item): CustomerProfileOldValue => ({
+      const foundOnlyOtherOwners = !matches.length && sameContent.length > 0;
+      const oldValues = (foundOnlyOtherOwners ? sameContent : matches).map((item): CustomerProfileOldValue => ({
         targetKey: `action_item:${item.id}`,
         version: item.version,
         sourceVisitId: item.sourceVisitId,
@@ -130,6 +131,9 @@ export function compareProfileCandidates(
       }
       if (oldValues.length > 1) {
         return { ...base, oldValues, targetKey: null, status: "needs_review", reason: "multiple_old_values" };
+      }
+      if (foundOnlyOtherOwners) {
+        return { ...base, oldValues, targetKey: null, status: "needs_review", reason: "owner_match_uncertain" };
       }
       const outcome = compareValues(newValue, old.value);
       const targetKey = outcome.reason === "different_content" ? null : old.targetKey;

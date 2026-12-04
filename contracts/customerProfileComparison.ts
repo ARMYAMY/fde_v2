@@ -31,9 +31,12 @@ export type CustomerProfileComparisonReason =
   | "additional_due_date"
   | "different_due_dates"
   | "different_owners"
+  | "owner_match_uncertain"
   | "different_content"
+  | "empty_content"
   | "unclear_due_date"
   | "multiple_old_values"
+  | "category_unmapped"
   | "archive_unavailable";
 
 export type CustomerProfileComparisonItem = Readonly<{

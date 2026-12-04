@@ -139,8 +139,16 @@ describe("compareProfileCandidates", () => {
       value: { ...row.value, owner: "customer" as const },
       existingItemId: 1,
     };
-    expect(compareProfileCandidates(scope, [input], [old(1, row.value.content, null)]).items[0])
+    const archive = [old(1, row.value.content, null)];
+    expect(compareProfileCandidates(scope, [input], archive).items[0])
       .toMatchObject({ status: "conflict", reason: "different_owners", targetKey: "action_item:1" });
+    expect(compareProfileCandidates(scope, [{ ...input, existingItemId: null }], archive).items[0])
+      .toMatchObject({
+        status: "needs_review",
+        reason: "owner_match_uncertain",
+        targetKey: null,
+        oldValues: [{ targetKey: "action_item:1" }],
+      });
   });
 
   it("keeps the confirmed date when the candidate omits it and leaves invalid dates for review", () => {
@@ -155,6 +163,17 @@ describe("compareProfileCandidates", () => {
     ]);
   });
 
+  it("does not infer a duplicate from matching invalid dates or an addition from empty wording", () => {
+    const result = compareProfileCandidates(scope, [
+      candidate("commitment:us:0", "发送部署清单", "2026-02-30"),
+      candidate("commitment:us:1", "   ", null),
+    ], [old(1, "发送部署清单", "2026-02-30")]);
+    expect(result.items.map(({ status, reason }) => [status, reason])).toEqual([
+      ["needs_review", "unclear_due_date"],
+      ["needs_review", "empty_content"],
+    ]);
+  });
+
   it("distinguishes missing archive access from a confirmed absence of an old value", () => {
     const row = candidate("commitment:us:0", "发送部署清单", null);
     const result = compareProfileCandidates(scope, [
@@ -163,7 +182,9 @@ describe("compareProfileCandidates", () => {
       { ...row, id: "risk:0", value: { category: "risk", content: "数据权限待核对" } },
       { ...row, id: "attitude:0", value: { category: "attitude", person: "演示甲", content: "支持试点" } },
     ], []);
-    expect(result.items.map(({ status }) => status)).toEqual(["supplement", ...Array(3).fill("unavailable")]);
+    expect(result.items.map(({ reason }) => reason)).toEqual([
+      "no_old_value", "category_unmapped", "category_unmapped", "category_unmapped",
+    ]);
     expect(compareProfileCandidates(scope, [row], null).items[0]?.reason).toBe("archive_unavailable");
   });
 });
