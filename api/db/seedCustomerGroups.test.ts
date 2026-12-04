@@ -118,7 +118,7 @@ describe("fresh database initialization", () => {
     }
 
     // 全新库 seed 后，project.create 所选分组必须真实可用。
-    const targetGroup = groups.find(group => group.name === "云汉芯城");
+    const targetGroup = groups.find(group => group.name === "演示制造企业");
     expect(targetGroup).toBeDefined();
     const project = await createProject(
       { id: admin.id, role: "admin" },

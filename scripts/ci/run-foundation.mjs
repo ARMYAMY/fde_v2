@@ -45,6 +45,8 @@ process.on("exit",()=>{
 
 if (process.platform !== "linux" || process.cwd() !== "/scratch/workspace")
   throw new Error("Run only inside the configured hosted offline container");
+const lane = process.env.FDE_CI_LANE;
+if (!["all", "backend", "quality", "browser"].includes(lane)) throw new Error("Explicit CI lane required");
 function testEnvironment(extra = {}) {
   const runId = randomUUID();
   const root = path.join(process.cwd(), ".local", "test-runs", runId);
@@ -75,8 +77,10 @@ function testEnvironment(extra = {}) {
   };
 }
 function check(name,args,env,timeoutMs = 240_000) {
+  const started = performance.now();
   console.log(`CHECK_START ${name}`);
   const result=spawnSync(process.execPath,args,{env,stdio:"inherit",timeout:timeoutMs});
+  console.log(`FDE_CHECK_TIMING ${JSON.stringify({lane,name,elapsedSeconds:Math.round((performance.now()-started)/10)/100,status:result.status,signal:result.signal})}`);
   if(result.error || result.status!==0) {
     console.error(`CHECK_FAILED ${name}`);
     throw result.error ?? Error(`${name} exited ${result.status ?? result.signal}`);
@@ -85,34 +89,36 @@ function check(name,args,env,timeoutMs = 240_000) {
 }
 fs.mkdirSync("/scratch/reports");
 const env=testEnvironment();
-check("architecture boundaries",["scripts/architecture/check.mjs"],env);
-check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
-try {
-  check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
-  // This serial suite covers the entire backend plus V8 instrumentation.
-  // Allow hosted-runner variation while keeping individual test deadlines.
-  check(
-    "unit HTTP migrations and coverage",
-    ["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],
-    env,
-    480_000
-  );
-  check("critical coverage baseline",["scripts/ci/coverage-gate.mjs"],env);
-} finally {
-  const summary=path.join(env.FDE_TEST_ROOT,"coverage","coverage-summary.json");
-  if(fs.existsSync(summary)) {
-    fs.copyFileSync(summary,"/scratch/reports/coverage-summary.json",fs.constants.COPYFILE_EXCL);
-    console.log(`FDE_COVERAGE_TOTAL ${JSON.stringify(JSON.parse(fs.readFileSync(summary,"utf8")).total)}`);
+if (["all", "quality"].includes(lane)) {
+  check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
+  check("frontend components",["node_modules/vitest/vitest.mjs","run","--config","vitest.ui.config.ts"],env);
+  check("lint",["node_modules/eslint/bin/eslint.js","."],env);
+}
+if (["all", "backend"].includes(lane)) {
+  check("architecture boundaries",["scripts/architecture/check.mjs"],env);
+  try {
+    check("test types",["node_modules/typescript/bin/tsc","-p","tsconfig.tests.json"],env);
+    // Full serial backend suite and coverage need a separate hosted-runner budget.
+    check("unit HTTP migrations and coverage",["node_modules/vitest/vitest.mjs","run","--config","vitest.ci.config.ts","--coverage"],env,480_000);
+    check("critical coverage baseline",["scripts/ci/coverage-gate.mjs"],env);
+  } finally {
+    const summary=path.join(env.FDE_TEST_ROOT,"coverage","coverage-summary.json");
+    if(fs.existsSync(summary)) {
+      fs.copyFileSync(summary,"/scratch/reports/coverage-summary.json",fs.constants.COPYFILE_EXCL);
+      console.log(`FDE_COVERAGE_TOTAL ${JSON.stringify(JSON.parse(fs.readFileSync(summary,"utf8")).total)}`);
+    }
   }
 }
-const browserEnv=testEnvironment({
-  FEATURE_OPENJIUWEN_KB:"false",
-  FEATURE_PROJECT_DOCUMENT_PARSE:"true",
-  FEATURE_PROJECT_UI_V2:"true",FEATURE_PROJECT_TIMELINE_DIGEST:"true",
-  FEATURE_PROJECT_MEMORY_AI:"true",FEATURE_PROJECT_AI_ORGANIZER:"true",
-  PROJECT_MEMORY_AI_AUDIENCE:"owners",FEATURE_PROJECT_DELIVERY:"true",
-});
-check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","production","--outDir","/scratch/browser-public","--emptyOutDir","false"],{...browserEnv, NODE_ENV:"production"});
-check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
-check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv);
-console.log("All configured checks passed; no production deployment was performed.");
+if (["all", "browser"].includes(lane)) {
+  const browserEnv=testEnvironment({
+    FEATURE_OPENJIUWEN_KB:"false",
+    FEATURE_PROJECT_DOCUMENT_PARSE:"true",
+    FEATURE_PROJECT_UI_V2:"true",FEATURE_PROJECT_TIMELINE_DIGEST:"true",
+    FEATURE_PROJECT_MEMORY_AI:"true",FEATURE_PROJECT_AI_ORGANIZER:"true",
+    PROJECT_MEMORY_AI_AUDIENCE:"owners",FEATURE_PROJECT_DELIVERY:"true",
+  });
+  check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","production","--outDir","/scratch/browser-public","--emptyOutDir","false"],{...browserEnv, NODE_ENV:"production"});
+  check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
+  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv);
+}
+console.log(`FDE_LANE_PASSED ${lane}`);

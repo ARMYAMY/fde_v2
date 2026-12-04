@@ -1,0 +1,287 @@
+import importlib.util
+import base64
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import scope
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gate = load("check-results")
+transport = load("stream-log")
+source_policy = load("source-policy")
+
+
+class SourceIdentity(unittest.TestCase):
+    def test_vm_caller_allowlist_preserves_standalone_and_validated_parent_only(self):
+        source_policy.validate_vm_workflow("Isolated integration runtime package", False)
+        source_policy.validate_vm_workflow("Isolated test foundation", True)
+        for workflow, flag in [("Isolated test foundation",False),("other workflow",True),("",True),("Isolated test foundation","true")]:
+            with self.assertRaises(ValueError):
+                source_policy.validate_vm_workflow(workflow, flag)
+
+    def test_called_manual_ci_candidate_can_be_unmerged_but_must_match(self):
+        source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "a"*40, True, lambda _: False)
+        for commit, requested, candidate in [("b"*40,"a"*40,"a"*40),("a"*40,"b"*40,"a"*40),("a"*40,"a"*40,"b"*40)]:
+            with self.assertRaises(ValueError):
+                source_policy.validate_source("workflow_dispatch", commit, requested, candidate, True, lambda _: True)
+
+    def test_standalone_manual_package_still_requires_reviewed_dev_source(self):
+        with self.assertRaises(ValueError):
+            source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "b"*40, False, lambda _: False)
+        source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "b"*40, False, lambda _: True)
+        with self.assertRaises(ValueError):
+            source_policy.validate_source("workflow_dispatch", "a"*40, "a"*8, "a"*40, False, lambda _: True)
+
+    def test_automatic_candidate_is_exact_and_invalid_mode_rejected(self):
+        source_policy.validate_source("pull_request", "a"*40, "", "a"*40, False, lambda _: False)
+        with self.assertRaises(ValueError):
+            source_policy.validate_source("pull_request", "b"*40, "", "a"*40, False, lambda _: True)
+        with self.assertRaises(ValueError):
+            source_policy.validate_source("workflow_dispatch", "a"*40, "a"*40, "a"*40, "true", lambda _: True)
+
+
+class Rules(unittest.TestCase):
+    def classify(self, paths, text="Meeting notes and product descriptions."):
+        return scope.classify(paths, lambda _: [text])
+
+    def test_plain_documentation_only(self):
+        result = self.classify(["docs/notes/meeting.md", "CHANGELOG.md"])
+        self.assertFalse(any(result[k] for k in ("business", "legacy_vm", "package", "package_vm")))
+
+    def test_removed_commands_are_inspected_too(self):
+        result = scope.classify(["docs/notes/note.md"], lambda _: ["```sh\npnpm install\n```", "just prose now"])
+        self.assertTrue(result["legacy_vm"])
+
+    def test_doc_symlink_and_executable_cannot_take_light_path(self):
+        for mode in [b"120000 blob abc\tREADME.md\n", b"100755 blob abc\tREADME.md\n"]:
+            with patch.object(scope, "git", return_value=mode), self.assertRaises(ValueError):
+                scope.read_blob("a" * 40, "README.md")
+
+    def test_operational_docs_commands_and_unknowns_expand(self):
+        for name, text in [("docs/deployment/run.md", "notes"), ("docs/architecture/permission-matrix.md", "notes"),
+                           ("tests/README.md", "notes"), ("README.md", "```sh\npnpm test\n```"),
+                           ("docs/notes/meeting.md", "Run sudo reboot"), ("unknown/file.txt", "notes"),
+                           (".github/workflows/test-foundation.yml", ""), ("pnpm-lock.yaml", ""), ("package.json", "")]:
+            with self.subTest(name=name):
+                result = self.classify([name], text)
+                self.assertTrue(all(result[k] for k in ("business", "legacy_vm", "package", "package_vm")))
+
+    def test_all_code_retains_business_regression(self):
+        for name in ["api/core/security/tokens.ts", "api/routers/project.ts", "domain/project/access.ts", "src/pages/Project.tsx", "contracts/project.ts"]:
+            with self.subTest(name=name):
+                result = self.classify([name])
+                self.assertTrue(result["business"])
+                self.assertFalse(result["legacy_vm"])
+
+    def test_sensitive_plain_prose_specs_never_take_documentation_light_path(self):
+        # Existing identity/module guidance has no shell commands. Its path must
+        # still select validation when authentication or shared rules change.
+        for name in ["docs/architecture/modules/identity.md", "docs/architecture/module-map.md",
+                     "docs/architecture/dependency-rules.md", "docs/authentication.md",
+                     "docs/database.md", "docs/shared-contracts.md", "docs/认证规范.md",
+                     "docs/数据库规范.md", "docs/共享契约.md"]:
+            with self.subTest(name=name):
+                result = self.classify([name], "Plain prose specification without executable commands.")
+                self.assertTrue(all(result[k] for k in ("business", "legacy_vm", "package", "package_vm")))
+
+    def test_database_and_package_without_mount_changes(self):
+        for paths in [["db/bootstrap/steps/004.sql"], ["scripts/ci/integration-release/build.mjs"],
+                      ["src/image.tsx", "db/schema.ts", "scripts/ci/integration-release/policy.mjs"]]:
+            result = self.classify(paths)
+            self.assertTrue(result["business"] and result["package"])
+            self.assertFalse(result["legacy_vm"] or result["package_vm"])
+
+    def test_production_startup_and_runtime_config_keep_real_deployment_checks(self):
+        for name in ["api/boot.ts", "api/lib/env.ts", "api/lib/vite.ts"]:
+            with self.subTest(name=name):
+                result = self.classify([name])
+                self.assertTrue(all(result[k] for k in ("business", "legacy_vm", "package", "package_vm")))
+
+    def test_service_mount_and_legacy_rehearsals_are_selected(self):
+        for name in ["deploy/integration-systemd/fde.service", "scripts/ci/integration-release/systemd-vm/run.sh"]:
+            result = self.classify([name])
+            self.assertTrue(result["package_vm"] and result["package"])
+        for name in ["deploy/https/systemd/fde.service", "tests/systemd-guest.py", "scripts/ci/build-release.mjs"]:
+            self.assertTrue(self.classify([name])["legacy_vm"])
+
+    def test_nul_rename_delete_and_unicode_paths(self):
+        paths = scope.parse_changes("R100\0db/旧表.ts\0docs/notes/new.md\0D\0api/shared.ts\0".encode())
+        self.assertEqual(paths, ["api/shared.ts", "db/旧表.ts", "docs/notes/new.md"])
+        self.assertTrue(self.classify(paths)["package"])
+
+    def test_bad_or_truncated_diff_is_rejected(self):
+        for raw in [b"M\0file", b"R100\0old\0", b"Q\0file\0", b"M\0../file\0", b"M\0a\nfile\0", b"M\0bad\\file\0", b"M\0\xff\0"]:
+            with self.subTest(raw=raw), self.assertRaises((ValueError, UnicodeError)):
+                scope.parse_changes(raw)
+
+    def test_empty_unknown_diff_expands(self):
+        self.assertTrue(self.classify([])["legacy_vm"])
+
+    def test_scope_error_expands_but_is_invalid(self):
+        with patch.object(scope, "complete_diff", side_effect=ValueError("missing objects")):
+            result = scope.plan({}, "pull_request", "a" * 40)
+        self.assertFalse(result["valid"])
+        self.assertTrue(all(result[k] for k in ("business", "legacy_vm", "package", "package_vm")))
+
+    def test_manual_remains_full_and_rollback_only_is_explicit(self):
+        self.assertTrue(scope.plan({}, "workflow_dispatch", "a" * 40)["business"])
+        result = scope.plan({}, "workflow_dispatch", "a" * 40, True)
+        self.assertFalse(result["business"])
+        self.assertTrue(result["legacy_vm"])
+        self.assertFalse(result["package"] or result["package_vm"])
+
+    def test_manual_business_benchmark_is_explicit_and_not_pr_selection(self):
+        result = scope.plan({}, "workflow_dispatch", "a" * 40, business_only=True)
+        self.assertTrue(result["valid"] and result["business"])
+        self.assertFalse(result["package"] or result["package_vm"] or result["legacy_vm"])
+        self.assertIn("NOT validated", result["reasons"][0])
+        with patch.object(scope, "complete_diff", side_effect=ValueError("unreadable PR")):
+            result = scope.plan({}, "pull_request", "a" * 40, business_only=True)
+        self.assertFalse(result["valid"])
+        self.assertTrue(result["package_vm"] and result["legacy_vm"])
+
+    def test_conflicting_manual_subsets_fail(self):
+        self.assertFalse(scope.plan({}, "workflow_dispatch", "a" * 40, rollback_only=True, business_only=True)["valid"])
+
+
+class Results(unittest.TestCase):
+    def needs(self, selected="true", result="success"):
+        return {"scope": {"result": "success", "outputs": {"valid": "true", "business": selected}}, "business": {"result": result}}
+
+    def test_required_success(self):
+        gate.validate(self.needs(), {"business": "business"})
+
+    def test_failed_cancelled_skipped_missing_required_jobs(self):
+        for result in ["failure", "cancelled", "skipped", None]:
+            with self.subTest(result=result), self.assertRaises(ValueError):
+                gate.validate(self.needs(result=result), {"business": "business"})
+
+    def test_missing_scope_or_outputs_cannot_pass(self):
+        for needs in [{}, {"scope": {"result": "failure"}}, self.needs(selected=""), self.needs(selected="TRUE")]:
+            with self.assertRaises(ValueError):
+                gate.validate(needs, {"business": "business"})
+        needs = self.needs()
+        needs["scope"]["outputs"]["valid"] = "false"
+        with self.assertRaises(ValueError):
+            gate.validate(needs, {"business": "business"})
+
+    def test_documentation_skip_is_explicit(self):
+        self.assertIn("not validated", gate.validate(self.needs("false", "skipped"), {"business": "business"}))
+        with self.assertRaises(ValueError):
+            gate.validate(self.needs("false", "failure"), {"business": "business"})
+
+    def test_called_package_is_required_by_the_combined_gate(self):
+        needs = self.needs()
+        needs["scope"]["outputs"]["package"] = "true"
+        needs["package"] = {"result": "failure"}
+        with self.assertRaises(ValueError):
+            gate.validate(needs, {"business": "business", "package": "package"})
+
+
+class LogTransport(unittest.TestCase):
+    def test_reports_retained_byte_for_byte_and_console_is_small(self):
+        data = b"normal log\nFDE_REPORT browser-results.json " + b"a" * 1400000 + b"\nlast\n"
+        retained, console = io.BytesIO(), io.BytesIO()
+        transport.stream(io.BytesIO(data), console, retained)
+        self.assertEqual(data, retained.getvalue())
+        self.assertLess(len(console.getvalue()), 500)
+
+    def test_oversized_line_fails(self):
+        with self.assertRaises(ValueError):
+            transport.stream(io.BytesIO(b"a" * (3 * 1024 * 1024)), io.BytesIO(), io.BytesIO())
+
+
+class ReportGate(unittest.TestCase):
+    def collect(self, content, lane="browser"):
+        root = Path(tempfile.mkdtemp(prefix="fde-ci-report-fixture-"))
+        if content is not None:
+            (root / "fde-checks.log").write_bytes(content)
+        env = dict(os.environ, RUNNER_TEMP=str(root), FDE_CI_LANE=lane, GITHUB_STEP_SUMMARY=str(root / "summary.md"))
+        return subprocess.run([os.sys.executable, str(Path(__file__).with_name("collect-reports.py"))], env=env, capture_output=True).returncode
+
+    def report(self, stats, marker=True):
+        data = json.dumps({"stats": stats}).encode()
+        return ((b"FDE_LANE_PASSED browser\n" if marker else b"") + b"FDE_REPORT browser-results.json " + base64.b64encode(data) + b"\n")
+
+    def test_successful_browser_evidence(self):
+        self.assertEqual(self.collect(self.report(dict(expected=3, unexpected=0, skipped=0, flaky=0))), 0)
+
+    def test_zero_failed_skipped_flaky_and_missing_reports(self):
+        for stats in [dict(expected=0, unexpected=0, skipped=0, flaky=0), dict(expected=3, unexpected=1, skipped=0, flaky=0),
+                      dict(expected=3, unexpected=0, skipped=1, flaky=0), dict(expected=3, unexpected=0, skipped=0, flaky=1)]:
+            self.assertNotEqual(self.collect(self.report(stats)), 0)
+        for content in [None, b"", b"FDE_LANE_PASSED browser\n", self.report(dict(expected=3, unexpected=0, skipped=0, flaky=0), False)]:
+            self.assertNotEqual(self.collect(content), 0)
+
+    def test_combined_lane_requires_all_three_reports(self):
+        reports = {
+            "coverage-summary.json": {"total": {"lines": {"pct": 70}, "branches": {"pct": 60}}},
+            "frontend-type-report.json": {"baselineCount": 0, "currentCount": 0, "newCount": 0},
+            "browser-results.json": {"stats": dict(expected=3, unexpected=0, skipped=0, flaky=0)},
+        }
+        frames = [b"FDE_REPORT " + name.encode() + b" " + base64.b64encode(json.dumps(data).encode()) + b"\n" for name, data in reports.items()]
+        marker = b"FDE_LANE_PASSED all\n"
+        self.assertEqual(self.collect(marker + b"".join(frames), "all"), 0)
+        self.assertNotEqual(self.collect(marker + b"".join(frames[:2]), "all"), 0)
+
+
+class GitReplay(unittest.TestCase):
+    # No app imports, databases, credentials or network. Intentionally retain the
+    # tiny synthetic repository; project policy forbids scripted bulk deletion.
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="fde-ci-scope-fixture-"))
+        cls.previous = Path.cwd()
+        os.chdir(cls.root)
+        scope.git("init", "-b", "main")
+        scope.git("config", "user.name", "CI fixture")
+        scope.git("config", "user.email", "ci-fixture@example.invalid")
+
+    @classmethod
+    def tearDownClass(cls):
+        os.chdir(cls.previous)
+
+    def commit(self, name, content):
+        target = self.root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        scope.git("add", "--", name)
+        scope.git("commit", "-m", "fixture", "--", name)
+        return scope.git("rev-parse", "HEAD").decode().strip()
+
+    def test_full_pr_not_last_commit_including_moved_base(self):
+        base = self.commit("docs/notes/base.md", "baseline\n")
+        scope.git("checkout", "-b", "feature")
+        self.commit("db/schema.ts", "database change\n")
+        head = self.commit("docs/notes/later.md", "last commit is only documentation\n")
+        scope.git("checkout", "main")
+        actual_base = self.commit("docs/notes/base-advanced.md", "target advanced\n")
+        scope.git("merge", "--no-ff", "feature", "-m", "synthetic PR merge")
+        candidate = scope.git("rev-parse", "HEAD").decode().strip()
+        event = {"pull_request": {"head": {"sha": head}, "base": {"sha": base}}}
+        result = scope.plan(event, "pull_request", candidate)
+        self.assertTrue(result["valid"] and result["business"] and result["package"])
+        self.assertEqual(result["base"], actual_base)
+        self.assertIn("db/schema.ts", result["paths"])
+        self.assertIn("docs/notes/later.md", result["paths"])
+        event["pull_request"]["head"]["sha"] = base
+        self.assertFalse(scope.plan(event, "pull_request", candidate)["valid"])
+        self.assertFalse(scope.plan({"before": "f" * 40}, "push", candidate)["valid"])
+        self.assertTrue(scope.plan({"before": actual_base}, "push", candidate)["package"])
+
+
+if __name__ == "__main__":
+    unittest.main()

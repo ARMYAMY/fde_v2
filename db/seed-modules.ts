@@ -6,16 +6,16 @@ const DB_PATH = process.env.DATABASE_PATH || "fde_training.db";
 const client = new Database(DB_PATH);
 const db = drizzle(client, { schema });
 
-import yunhanData from "../src/data/customers/yunhan-xincheng.json";
-import wagasData from "../src/data/customers/wagas.json";
-import guojinData from "../src/data/customers/guojin-zhengquan.json";
-import wanyaoData from "../src/data/customers/wanyao-qilong.json";
+import yunhanData from "../src/data/customers/demo-manufacturing.json";
+import retailDemoData from "../src/data/customers/demo-retail.json";
+import guojinData from "../src/data/customers/demo-services.json";
+import wanyaoData from "../src/data/customers/demo-events.json";
 
 const dataMap: Record<string, unknown> = {
-  "yunhan-xincheng": yunhanData,
-  "wagas": wagasData,
-  "guojin-zhengquan": guojinData,
-  "wanyao-qilong": wanyaoData,
+  "demo-manufacturing": yunhanData,
+  "demo-retail": retailDemoData,
+  "demo-services": guojinData,
+  "demo-events": wanyaoData,
 };
 
 function seed() {

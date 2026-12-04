@@ -1,8 +1,8 @@
 export const demoPeople = [
-  { id: 1, username: "jy", displayName: "陈家韵" },
-  { id: 2, username: "qbs", displayName: "钱百胜" },
-  { id: 5, username: "zyy", displayName: "张艳阳" },
-  { id: 3, username: "wx", displayName: "王栩" },
-  { id: 4, username: "gjc", displayName: "顾景超" },
-  { id: 6, username: "jq", displayName: "葛佳琪" },
+  { id: 1, username: "demo_user_1", displayName: "演示成员1" },
+  { id: 2, username: "demo_user_2", displayName: "演示成员2" },
+  { id: 5, username: "demo_user_5", displayName: "演示成员5" },
+  { id: 3, username: "demo_user_3", displayName: "演示成员3" },
+  { id: 4, username: "demo_user_4", displayName: "演示成员4" },
+  { id: 6, username: "demo_user_6", displayName: "演示成员6" },
 ];
