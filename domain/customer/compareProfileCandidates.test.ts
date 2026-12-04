@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import { compareProfileCandidates } from "./compareProfileCandidates";
+
+const scope = { customerGroupId: 10, visitId: 82, summaryId: 56 };
+
+function candidate(id: string, content: string, dueDate: string | null) {
+  return {
+    id,
+    version: 2,
+    customerGroupId: scope.customerGroupId,
+    sourceVisitId: scope.visitId,
+    sourceSummaryId: scope.summaryId,
+    value: { category: "commitment", owner: "us", content, dueDate } as const,
+  };
+}
+
+function old(id: number, content: string, dueDate: string | null) {
+  return {
+    id,
+    version: 3,
+    customerGroupId: scope.customerGroupId,
+    sourceVisitId: 71,
+    confirmed: true,
+    value: Object.freeze({ category: "commitment", owner: "us", content, dueDate } as const),
+  };
+}
+
+describe("compareProfileCandidates", () => {
+  it("compares duplicate, supplement, conflict and no old value for the same customer", () => {
+    const archive = Object.freeze([
+      Object.freeze(old(1, "发送部署清单。", "2026-12-10")),
+      Object.freeze(old(2, "确认培训人数", null)),
+      Object.freeze(old(3, "交付测试报告", "2026-12-11")),
+    ]);
+    const candidates = [
+      candidate("commitment:us:0", " 发送部署清单 ", "2026-12-10"),
+      candidate("commitment:us:1", "确认培训人数", "2026-12-08"),
+      candidate("commitment:us:2", "交付测试报告", "2026-12-14"),
+      candidate("commitment:us:3", "预约验收演示", null),
+    ];
+    const before = structuredClone(archive);
+    const first = compareProfileCandidates(scope, candidates, archive);
+
+    expect(first).toMatchObject({
+      ...scope,
+      items: [
+        {
+          candidateId: "commitment:us:0",
+          candidateVersion: 2,
+          groupKey: "commitment",
+          status: "duplicate",
+          targetKey: "action_item:1",
+          newValue: { content: " 发送部署清单 ", dueDate: "2026-12-10" },
+          oldValues: [{ version: 3, sourceVisitId: 71, value: { content: "发送部署清单。" } }],
+        },
+        {
+          status: "supplement",
+          reason: "additional_due_date",
+          newValue: { dueDate: "2026-12-08" },
+          oldValues: [{ value: { dueDate: null } }],
+        },
+        {
+          status: "conflict",
+          reason: "different_due_dates",
+          newValue: { dueDate: "2026-12-14" },
+          oldValues: [{ value: { dueDate: "2026-12-11" } }],
+        },
+        {
+          status: "supplement",
+          reason: "no_old_value",
+          targetKey: null,
+          newValue: { content: "预约验收演示" },
+          oldValues: [],
+        },
+      ],
+    });
+    expect(first.items[0]?.oldValues[0]?.value).not.toBe(archive[0]?.value);
+    expect(compareProfileCandidates(scope, candidates, archive)).toEqual(first);
+    expect(archive).toEqual(before);
+  });
+
+  it("ignores another customer's, visit's or summary's candidates and unconfirmed or foreign old values", () => {
+    const current = candidate("commitment:us:0", "交付测试报告", "2026-12-14");
+    const result = compareProfileCandidates(
+      scope,
+      [
+        { ...current, existingItemId: 7 },
+        { ...current, id: "other-customer", customerGroupId: 11 },
+        { ...current, id: "other-visit", sourceVisitId: 80 },
+        { ...current, id: "other-summary", sourceSummaryId: 55 },
+      ],
+      [
+        { ...old(7, "另一客户的日期", "2026-12-12"), customerGroupId: 11 },
+        { ...old(8, "交付测试报告", "2026-12-12"), confirmed: false },
+      ],
+    );
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ reason: "no_old_value", oldValues: [] });
+  });
+
+  it("shows all exact matches without picking a target and leaves an uncertain wording change for review", () => {
+    const original = old(1, "发送部署清单", "2026-12-10");
+    const duplicate = old(2, "发送部署清单。", null);
+    const result = compareProfileCandidates(
+      scope,
+      [
+        candidate("commitment:us:0", "发送部署清单", "2026-12-10"),
+        { ...candidate("commitment:us:1", "发新版部署清单给测试团队", null), existingItemId: 1 },
+        { ...candidate("commitment:us:2", "发送部署清单", null), existingItemId: 6 },
+      ],
+      [original, duplicate, old(6, "交付部署文档", null)],
+    );
+    expect(result.items).toMatchObject([
+      {
+        status: "needs_review",
+        reason: "multiple_old_values",
+        targetKey: null,
+        oldValues: [{ targetKey: "action_item:1" }, { targetKey: "action_item:2" }],
+      },
+      {
+        status: "needs_review",
+        reason: "different_content",
+        targetKey: null,
+        oldValues: [{ targetKey: "action_item:1" }],
+      },
+      {
+        status: "needs_review",
+        reason: "multiple_old_values",
+        targetKey: null,
+        oldValues: [{ targetKey: "action_item:1" }, { targetKey: "action_item:2" }, { targetKey: "action_item:6" }],
+      },
+    ]);
+  });
+
+  it("recognizes a change to the commitment owner only with a related old record", () => {
+    const row = candidate("commitment:customer:0", "发送部署清单", null);
+    const input = {
+      ...row,
+      value: { ...row.value, owner: "customer" as const },
+      existingItemId: 1,
+    };
+    expect(compareProfileCandidates(scope, [input], [old(1, row.value.content, null)]).items[0])
+      .toMatchObject({ status: "conflict", reason: "different_owners", targetKey: "action_item:1" });
+  });
+
+  it("keeps the confirmed date when the candidate omits it and leaves invalid dates for review", () => {
+    const archive = [old(1, "发送部署清单", "2026-12-10")];
+    const rows = [
+      candidate("commitment:us:0", "发送部署清单", null),
+      candidate("commitment:us:1", "发送部署清单", "2026-02-30"),
+    ];
+    expect(compareProfileCandidates(scope, rows, archive).items).toMatchObject([
+      { status: "duplicate", oldValues: [{ value: { dueDate: "2026-12-10" } }] },
+      { status: "needs_review", reason: "unclear_due_date" },
+    ]);
+  });
+
+  it("distinguishes missing archive access from a confirmed absence of an old value", () => {
+    const row = candidate("commitment:us:0", "发送部署清单", null);
+    const result = compareProfileCandidates(scope, [
+      row,
+      { ...row, id: "need:0", value: { category: "need", content: "单点登录" } },
+      { ...row, id: "risk:0", value: { category: "risk", content: "数据权限待核对" } },
+      { ...row, id: "attitude:0", value: { category: "attitude", person: "演示甲", content: "支持试点" } },
+    ], []);
+    expect(result.items.map(({ status }) => status)).toEqual(["supplement", ...Array(3).fill("unavailable")]);
+    expect(compareProfileCandidates(scope, [row], null).items[0]?.reason).toBe("archive_unavailable");
+  });
+});
