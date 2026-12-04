@@ -222,6 +222,39 @@ describe("成员管理「添加成员」入口", () => {
     expect(api.invalidate).toHaveBeenCalled();
   });
 
+  it("取消后重新打开，清除上一位成员的身份、密码和授权", async () => {
+    await renderPage();
+    await openAddDialog();
+    await fillMinimalMember();
+    const permission = checkboxByLabel("报价审批")!;
+    await act(async () => permission.click());
+    expect(permission.getAttribute("aria-checked")).toBe("true");
+
+    const role = document.querySelector<HTMLSelectElement>("#add-member-role")!;
+    await act(async () => {
+      role.value = "admin";
+      role.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const password = document.querySelector<HTMLInputElement>("#add-member-password")!;
+    await act(async () => setInputValue(password, "Example-Member-2026!"));
+    expect(role.value).toBe("admin");
+    expect(findButton("确认添加")!.disabled).toBe(false);
+
+    await act(async () => findButton("取消")!.click());
+    expect(api.lastCreate).toBeNull();
+    expect(document.querySelector("#add-member-username")).toBeNull();
+
+    await openAddDialog();
+    expect(document.querySelector<HTMLInputElement>("#add-member-username")!.value).toBe("");
+    expect(document.querySelector<HTMLInputElement>("#add-member-password")!.value).toBe("");
+    expect(document.querySelector<HTMLSelectElement>("#add-member-role")!.value).toBe("user");
+    expect(checkboxByLabel("报价审批")!.getAttribute("aria-checked")).toBe("false");
+    expect(checkboxByLabel("我已在 Keycloak 中确认该用户名存在")!.getAttribute("aria-checked")).toBe("false");
+    expect(document.querySelector('[role="dialog"] [role="checkbox"][aria-checked="true"]')).toBeNull();
+    expect(findButton("确认添加")!.disabled).toBe(true);
+    expect(api.lastCreate).toBeNull();
+  });
+
   it("未确认 Keycloak 存在或用户名过短时禁止提交", async () => {
     await renderPage();
     await openAddDialog();
