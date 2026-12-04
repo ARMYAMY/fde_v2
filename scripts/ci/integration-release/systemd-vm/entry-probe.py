@@ -28,7 +28,7 @@ def request(method, path, payload=None, token=None, extra=None):
     try:
         connection.request(method, path, body=payload, headers=headers)
         response = connection.getresponse()
-        return response.status, dict(response.getheaders()), response.read(2 * 1024 * 1024)
+        return response.status, {key.lower(): value for key, value in response.getheaders()}, response.read(2 * 1024 * 1024)
     finally:
         connection.close()
 
