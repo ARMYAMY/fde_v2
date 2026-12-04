@@ -38,7 +38,7 @@ test("member has no settings entry and generates/saves on the unchanged knowledg
   ).toBeVisible();
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   await page
-    .getByPlaceholder("输入新客户名称，例如：云汉芯城")
+    .getByPlaceholder("输入新客户名称，例如：演示制造企业")
     .fill(`浏览器共享Key合成客户-${Date.now()}`);
   await page.locator("select").nth(1).selectOption("制造业");
   await page
@@ -97,7 +97,7 @@ test("member keeps the original audio mode and transcribes without a personal pr
   await login(page, "fixture-member");
   await page.goto("/#/process-recording");
   await page
-    .getByPlaceholder("输入新客户名称，例如：云汉芯城")
+    .getByPlaceholder("输入新客户名称，例如：演示制造企业")
     .fill("浏览器录音合成客户");
   const wav = Buffer.alloc(60);
   wav.write("RIFF");

@@ -769,7 +769,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                 <div className="space-y-1.5">
                   <label htmlFor="oj-auth-base" className="block text-sm font-medium text-zinc-700">认证地址（Keycloak）</label>
                   <input id="oj-auth-base" type="text" value={authBase} onChange={e => setAuthBase(e.target.value.trim())} disabled={busy}
-                    placeholder="http://172.16.1.17:18083" className={inputClass} />
+                    placeholder="http://192.0.2.20:18083" className={inputClass} />
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="oj-realm" className="block text-sm font-medium text-zinc-700">Realm</label>
@@ -804,7 +804,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
                   <div className="space-y-1.5">
                     <label htmlFor="oj-gateway" className="block text-sm font-medium text-zinc-700">网关地址</label>
                     <input id="oj-gateway" type="text" value={gateway} onChange={e => setGateway(e.target.value.trim())} disabled={busy}
-                      placeholder="http://172.16.1.17:18080" className={inputClass} />
+                      placeholder="http://192.0.2.20:18080" className={inputClass} />
                   </div>
                   <div className="space-y-1.5">
                     <label htmlFor="oj-workspace" className="block text-sm font-medium text-zinc-700">工作空间 ID</label>
@@ -902,7 +902,7 @@ export function OpenJiuwenSettingsCard({ isAdmin }: Props) {
               <div className="space-y-1.5">
                 <label htmlFor="oj-memory-bridge-url" className="block text-sm font-medium text-zinc-700">记忆只读桥接地址</label>
                 <input id="oj-memory-bridge-url" type="text" value={memoryBridgeUrl} onChange={e => setMemoryBridgeUrl(e.target.value.trim())} disabled={busy}
-                  placeholder="http://172.16.1.17:13110" className={inputClass} />
+                  placeholder="http://192.0.2.20:13110" className={inputClass} />
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="oj-memory-bridge-token" className="block text-sm font-medium text-zinc-700">

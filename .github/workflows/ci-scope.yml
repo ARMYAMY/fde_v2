@@ -1,0 +1,56 @@
+name: Conservative CI scope
+on:
+  workflow_call:
+    inputs:
+      rollback_only:
+        type: boolean
+        default: false
+      business_only:
+        type: boolean
+        default: false
+    outputs:
+      valid:
+        value: ${{ jobs.scope.outputs.valid }}
+      business:
+        value: ${{ jobs.scope.outputs.business }}
+      legacy_vm:
+        value: ${{ jobs.scope.outputs.legacy_vm }}
+      package:
+        value: ${{ jobs.scope.outputs.package }}
+      package_vm:
+        value: ${{ jobs.scope.outputs.package_vm }}
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      valid: ${{ steps.scope.outputs.valid }}
+      business: ${{ steps.scope.outputs.business }}
+      legacy_vm: ${{ steps.scope.outputs.legacy_vm }}
+      package: ${{ steps.scope.outputs.package }}
+      package_vm: ${{ steps.scope.outputs.package_vm }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          clean: false
+          fetch-depth: 0
+      - name: Test scope, failure gate and log transport
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+      - name: Test native dependency cache identity rules
+        run: node --test scripts/ci/native-cache.test.mjs
+      - name: Inspect complete diff and documentation links
+        id: scope
+        env:
+          FDE_ROLLBACK_ONLY: ${{ inputs.rollback_only }}
+          FDE_BUSINESS_ONLY: ${{ inputs.business_only }}
+        run: python3 scripts/ci/scope.py
+      - name: Retain scope decision
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-scope-${{ github.workflow }}-${{ github.run_attempt }}
+          path: ci-scope.json
+          if-no-files-found: error
+          retention-days: 1

@@ -6,7 +6,7 @@
   "role": "development",
   "sourceCommit": null,
   "sourceWorktree": null,
-  "root": "/root/dauto/fde/dev-environments/REPLACE_ENVIRONMENT_ID",
+  "root": "/opt/example/fde/dev-environments/REPLACE_ENVIRONMENT_ID",
   "platform": { "os": "linux", "architecture": "arm64", "nodeVersion": null, "packageManagerVersion": null },
   "port": null,
   "configuration": { "file": null, "sha256": null, "secretValuesRecorded": false },
