@@ -5,6 +5,7 @@ export type ArchiveReviewCandidate = {
 } & (
   | { kind: "single"; before: string | null; incoming: string }
   | { kind: "list"; before: readonly string[] | null; incoming: readonly string[] }
+  | { kind: "new" | "unresolved"; before: null; incoming: string }
 );
 
 export type ArchiveReviewGroup = {
@@ -26,9 +27,16 @@ type ArchiveChange = {
 
 const singleDecisions: readonly ArchiveDecision[] = ["replace", "defer"];
 const listDecisions: readonly ArchiveDecision[] = ["replace", "append", "merge", "defer"];
+const newDecisions: readonly ArchiveDecision[] = ["append", "defer"];
+const unresolvedDecisions: readonly ArchiveDecision[] = ["defer"];
 
 export function archiveDecisionOptions(candidate: ArchiveReviewCandidate): readonly ArchiveDecision[] {
-  return candidate.kind === "single" ? singleDecisions : listDecisions;
+  switch (candidate.kind) {
+    case "single": return singleDecisions;
+    case "list": return listDecisions;
+    case "new": return newDecisions;
+    case "unresolved": return unresolvedDecisions;
+  }
 }
 
 export function setArchiveDecision(

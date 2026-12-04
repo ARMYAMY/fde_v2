@@ -1,0 +1,105 @@
+import type { ActionItemCandidatePayload } from "../../contracts/visitAnalysis";
+import type { ArchiveReviewCandidate } from "./archivePreview";
+
+type CommitmentDetails = Pick<ActionItemCandidatePayload, "owner" | "dueDate">;
+type ComparisonValue = Readonly<{ category: string; content: string; person?: string } & Partial<CommitmentDetails>>;
+
+const groupLabels = {
+  commitment: "承诺",
+  need: "需求",
+  risk: "风险",
+  attitude: "人员态度",
+};
+
+// The preview consumes only these fields of #224's comparison result.
+type ComparisonItem = Readonly<{
+  candidateId: string;
+  candidateVersion: number;
+  groupKey: keyof typeof groupLabels;
+  status: string;
+  reason: string;
+  targetKey: string | null;
+  oldValues: readonly Readonly<{
+    targetKey: string;
+    version: number;
+    sourceVisitId: number;
+    value: ComparisonValue;
+  }>[];
+  newValue: ComparisonValue;
+}>;
+
+type ComparisonResult<Item extends ComparisonItem> = {
+  customerGroupId: number;
+  visitId: number;
+  summaryId: number;
+  items: readonly Item[];
+};
+
+type ComparedCandidate<Item extends ComparisonItem> = ArchiveReviewCandidate & { source: Item };
+
+function ownerLabel(owner: CommitmentDetails["owner"]): string {
+  return owner === "customer" ? "客户方" : "我方";
+}
+
+function previewText(value: ComparisonValue): string {
+  if (value.category === "commitment" && value.owner) {
+    return `${value.content}\n承诺方：${ownerLabel(value.owner)}\n到期日：${value.dueDate?.trim() || "未记录"}`;
+  }
+  return value.person ? `${value.person} · ${value.content}` : value.content;
+}
+
+function toReviewCandidate(item: ComparisonItem): ArchiveReviewCandidate | undefined {
+  const { candidateId, candidateVersion, status, reason, targetKey, oldValues, newValue } = item;
+  if (status === "duplicate") return;
+
+  const id = JSON.stringify([candidateId, candidateVersion]);
+  if (newValue.category === "commitment" && newValue.owner) {
+    if (status === "supplement" && reason === "no_old_value" && targetKey === null && oldValues.length === 0) {
+      return { id, fieldKey: `new:${id}`, label: "新增承诺", kind: "new", before: null, incoming: previewText(newValue) };
+    }
+
+    const [old] = oldValues;
+    if (targetKey && oldValues.length === 1 && old.targetKey === targetKey
+        && old.value.category === "commitment" && old.value.owner) {
+      const incomingDate = newValue.dueDate?.trim();
+      const oldDate = old.value.dueDate?.trim();
+      if (newValue.owner === old.value.owner && incomingDate
+          && ((status === "supplement" && reason === "additional_due_date")
+            || (status === "conflict" && reason === "different_due_dates"))) {
+        return {
+          id, fieldKey: `${targetKey}:dueDate`, label: `${old.value.content} · 到期日`, kind: "single",
+          before: old.value.dueDate ?? null, incoming: incomingDate,
+        };
+      }
+      if (status === "conflict" && reason === "different_owners" && (!incomingDate || incomingDate === oldDate)) {
+        return {
+          id, fieldKey: `${targetKey}:owner`, label: `${old.value.content} · 承诺方`, kind: "single",
+          before: ownerLabel(old.value.owner), incoming: ownerLabel(newValue.owner),
+        };
+      }
+    }
+  }
+
+  return { id, fieldKey: `unresolved:${id}`, label: "待核对候选", kind: "unresolved", before: null, incoming: previewText(newValue) };
+}
+
+export function adaptArchiveComparison<Item extends ComparisonItem>(
+  result: ComparisonResult<Item>,
+  archiveSnapshotVersion: string,
+) {
+  const groups = new Map<string, { id: string; label: string; candidates: ComparedCandidate<Item>[] }>();
+  for (const item of result.items) {
+    const candidate = toReviewCandidate(item);
+    if (!candidate) continue;
+    let group = groups.get(item.groupKey);
+    if (!group) {
+      group = { id: item.groupKey, label: groupLabels[item.groupKey], candidates: [] };
+      groups.set(item.groupKey, group);
+    }
+    group.candidates.push({ ...candidate, source: item });
+  }
+  return {
+    reviewKey: JSON.stringify([result.customerGroupId, result.visitId, result.summaryId, archiveSnapshotVersion]),
+    groups: [...groups.values()],
+  };
+}
