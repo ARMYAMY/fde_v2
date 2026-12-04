@@ -199,7 +199,13 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
     projectId,
   });
   expect(saved.system.filter(p => p.name === "重试一.png")).toHaveLength(1);
-  // Verify export's source and bytes, including shared originals after a fresh browser session.
+  // Populate only the server table so a browser-local fallback cannot satisfy the export assertion.
+  const api = projectApi(page);
+  const stack = await api.project.getTechStack.query({ projectId });
+  await api.project.saveTechStack.mutate({
+    projectId, expectedVersion: stack.version, operationId: crypto.randomUUID(),
+    rows: [{ id: crypto.randomUUID(), item: "消息存储", selection: "SQLite", version: "3.46", purpose: "核对联合导出" }],
+  });
   await page.getByRole("button", { name: "导出项目资料", exact: true }).click();
   const exporter = page.getByRole("dialog", { name: "导出项目资料" });
   await expect(exporter).toBeVisible();
@@ -220,6 +226,7 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
     .click();
   const file = await download;
   const binary = await fs.readFile((await file.path())!);
+  let overviewMarkdown = "";
   const images: { name: string; bytes: Buffer }[] = [];
   for (let offset = 0; binary.readUInt32LE(offset) === 0x04034b50;) {
     expect(binary.readUInt16LE(offset + 8)).toBe(0);
@@ -230,13 +237,18 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
       .subarray(offset + 30, offset + 30 + names)
       .toString("utf8");
     const start = offset + 30 + names + extra;
+    if (name === "01_项目概览.md") overviewMarkdown = binary.toString("utf8", start, start + size);
     if (name.startsWith("架构图片/"))
       images.push({ name, bytes: binary.subarray(start, start + size) });
     offset = start + size;
   }
   expect(images).toHaveLength(saved.system.length + saved.business.length);
   expect(images.some(i => i.name.includes("重试一.png"))).toBe(true);
-  for (const image of images) expect(image.bytes).toEqual(png);
+  expect(overviewMarkdown).toContain("- 消息存储 · SQLite · 3.46 · 核对联合导出");
+  for (const image of images) {
+    expect(overviewMarkdown).toContain(image.name);
+    expect(image.bytes).toEqual(png);
+  }
 });
 
 test("architecture rejects stale drafts without altering the winning set", async ({

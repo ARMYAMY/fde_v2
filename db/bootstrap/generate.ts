@@ -12,15 +12,21 @@ const architectureTables = new Set<unknown>([
   schema.projectArchitectureDrafts, schema.projectArchitectureRevisions,
 ]);
 
+const techStackTables = new Set<unknown>([schema.projectTechStacks, schema.projectTechStackOperations]);
+
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
+  // Keep the shipped core and v3 image steps immutable. Each subsequent
+  // Drizzle step is the delta against the schema at the preceding release.
+  const imageSchema = Object.entries(schema).filter(([, table]) => !techStackTables.has(table));
   const core = await generateSQLiteDrizzleJson(Object.fromEntries(
-    Object.entries(schema).filter(([, value]) => !architectureTables.has(value)),
+    imageSchema.filter(([, table]) => !architectureTables.has(table)),
   ));
+  const withImages = await generateSQLiteDrizzleJson(Object.fromEntries(imageSchema));
   const snapshot = await generateSQLiteDrizzleJson(schema);
-  const v3 = structuredClone(snapshot);
-  // Regenerate the frozen core and image steps from their original table shapes.
-  for (const previous of [core, v3]) {
+  const withTechStacks = structuredClone(snapshot);
+  // Regenerate the frozen core, image and tech stack steps from their original table shapes.
+  for (const previous of [core, withImages, withTechStacks]) {
     for (const name of ["requirements", "project_plan_items"]) {
       const table = previous.tables[name];
       delete table.columns.deleted_at;
@@ -31,8 +37,9 @@ export async function generateBootstrapBaseline(workspace: string) {
     }
   }
   const coreStatements = await generateSQLiteMigration(empty, core);
-  const architectureStatements = await generateSQLiteMigration(core, v3);
-  const deletionStatements = await generateSQLiteMigration(v3, snapshot);
+  const architectureStatements = await generateSQLiteMigration(core, withImages);
+  const stackStatements = await generateSQLiteMigration(withImages, withTechStacks);
+  const deletionStatements = await generateSQLiteMigration(withTechStacks, snapshot);
   const coreSql = [
     "-- FDE SQLite new-database baseline. Generated in isolated CI; review before committing.",
     `-- Initial source: ${originalSource}`,
@@ -44,6 +51,7 @@ export async function generateBootstrapBaseline(workspace: string) {
     steps: [
       { file: "baseline.sql", sql: coreSql },
       { file: "project-architecture-images.sql", sql: architectureSql },
+      { file: "project-tech-stack.sql", sql: stackStatements.join("\n\n").trimEnd() + "\n" },
       { file: "requirement-task-deletion.sql", sql: deletionStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,

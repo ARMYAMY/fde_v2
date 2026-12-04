@@ -2314,3 +2314,22 @@ export const quoteSettings = sqliteTable("quote_settings", {
     () => new Date()
   ),
 });
+
+// Ordered stack and durable receipts for recovering an acknowledged or lost save.
+export const projectTechStacks = sqliteTable("project_tech_stacks", {
+  projectId: integer("project_id").primaryKey().references(() => projects.id),
+  version: integer("version").notNull(),
+  rowsJson: text("rows_json").notNull(),
+});
+
+export const projectTechStackOperations = sqliteTable(
+  "project_tech_stack_operations",
+  {
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    actorId: integer("actor_id").notNull().references(() => users.id),
+    operationId: text("operation_id").notNull(),
+    expectedVersion: integer("expected_version").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+  },
+  table => [primaryKey({ columns: [table.projectId, table.actorId, table.operationId] })]
+);
