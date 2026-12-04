@@ -1,0 +1,14 @@
+{
+  "paidOverageUsd": 0,
+  "planningIncludedLinuxMinutes": 2000,
+  "internalTargetMinutes": 1600,
+  "warningMinutes": 1200,
+  "criticalMinutes": 1440,
+  "routineFullCandidateRunLimit": 40,
+  "documentationRunLimit": 40,
+  "planningMinutesPerFullCandidate": 25,
+  "planningMinutesPerDocumentationRun": 2,
+  "reservedMinutesForHighRiskMergeAndRecovery": 200,
+  "ordinaryPrWallClockTargetMinutes": 10,
+  "documentationWallClockTargetMinutes": 2
+}

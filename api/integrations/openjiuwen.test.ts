@@ -59,24 +59,24 @@ describe("parseOpenJiuwenSse", () => {
 
 describe("resolveOpenJiuwenConfigFromEnv", () => {
   const full = {
-    OPENJIUWEN_AUTH_BASE: "http://172.16.1.17:18083",
+    OPENJIUWEN_AUTH_BASE: "http://192.0.2.20:18083",
     OPENJIUWEN_REALM: "jiuwen-test",
     OPENJIUWEN_CLIENT_ID: "fde-integration",
     OPENJIUWEN_CLIENT_SECRET: "s",
-    OPENJIUWEN_GATEWAY: "http://172.16.1.17:18080/",
+    OPENJIUWEN_GATEWAY: "http://192.0.2.20:18080/",
     OPENJIUWEN_AGENT_SHORT_CODE: "Xq2J3QLR",
     OPENJIUWEN_WORKSPACE_ID: "7cc1...",
   };
   it("完整环境变量解析成功并去掉尾部斜杠", () => {
     const resolved = resolveOpenJiuwenConfigFromEnv(full as NodeJS.ProcessEnv);
-    expect(resolved.gateway).toBe("http://172.16.1.17:18080");
+    expect(resolved.gateway).toBe("http://192.0.2.20:18080");
     expect(resolved.shortCode).toBe("Xq2J3QLR");
   });
   it("缺项抛 config 错误", () => {
     expect(() => resolveOpenJiuwenConfigFromEnv({} as NodeJS.ProcessEnv)).toThrow(OpenJiuwenError);
   });
   it("非 http(s) 地址抛 config 错误", () => {
-    expect(() => resolveOpenJiuwenConfigFromEnv({ ...full, OPENJIUWEN_GATEWAY: "172.16.1.17:18080" } as NodeJS.ProcessEnv)).toThrow();
+    expect(() => resolveOpenJiuwenConfigFromEnv({ ...full, OPENJIUWEN_GATEWAY: "192.0.2.20:18080" } as NodeJS.ProcessEnv)).toThrow();
   });
 });
 

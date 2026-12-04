@@ -9,16 +9,16 @@ const DB_PATH = process.env.DATABASE_PATH || "fde_training.db";
 const client = new Database(DB_PATH);
 const db = drizzle(client, { schema });
 
-import yunhanData from "../src/data/customers/yunhan-xincheng.json";
-import wagasData from "../src/data/customers/wagas.json";
-import guojinData from "../src/data/customers/guojin-zhengquan.json";
-import wanyaoData from "../src/data/customers/wanyao-qilong.json";
+import yunhanData from "../src/data/customers/demo-manufacturing.json";
+import retailDemoData from "../src/data/customers/demo-retail.json";
+import guojinData from "../src/data/customers/demo-services.json";
+import wanyaoData from "../src/data/customers/demo-events.json";
 
 const customerDataMap: Record<string, { name: string; industry: string; data: unknown }> = {
-  "yunhan-xincheng": { name: "云汉芯城", industry: "电子元器件 / 工业互联网 / B2B", data: yunhanData },
-  "wagas": { name: "Wagas", industry: "连锁餐饮 / 健康餐饮", data: wagasData },
-  "guojin-zhengquan": { name: "国金证券", industry: "证券 / 金融服务 / 券商", data: guojinData },
-  "wanyao-qilong": { name: "万耀企龙", industry: "会展 / 企业数字化 / B2B", data: wanyaoData },
+  "demo-manufacturing": { name: "演示制造企业", industry: "电子元器件 / 工业互联网 / B2B", data: yunhanData },
+  "demo-retail": { name: "演示零售企业", industry: "连锁餐饮 / 健康餐饮", data: retailDemoData },
+  "demo-services": { name: "演示服务企业", industry: "证券 / 金融服务 / 券商", data: guojinData },
+  "demo-events": { name: "演示会展企业", industry: "会展 / 企业数字化 / B2B", data: wanyaoData },
 };
 
 function seed() {

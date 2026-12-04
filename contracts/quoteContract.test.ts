@@ -139,7 +139,7 @@ describe("quoteContract 契约", () => {
       customer: { name: "某某公司", contactName: null, contactPhone: null, contactEmail: null, address: null },
       vendor: {
         name: "乙方公司", contactName: null, contactPhone: null, contactEmail: null,
-        address: "北京市海淀区上地九街 9 号", taxNo: "", bankName: "招商银行", bankAccount: "110915322310301", bankCode: "308100005086",
+        address: "演示地址（由管理员填写）", taxNo: "", bankName: "演示银行", bankAccount: "DEMO-ACCOUNT-001", bankCode: "DEMO-BANK-001",
       },
       modeLabel: "项目型交付报价",
       priceModeLabel: "未税单价 + 增值税",

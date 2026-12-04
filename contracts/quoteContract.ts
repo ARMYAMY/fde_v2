@@ -53,7 +53,7 @@ export const ContractAmountsSchema = z.object({
 export type ContractAmounts = z.infer<typeof ContractAmountsSchema>;
 
 /** 第二章服务期限条款默认文本：起止日期留空，由用户在合同正文里手动填写（不用日期控件）。 */
-export const DEFAULT_SERVICE_TERM_CLAUSE = "1. 服务期限：本合同项下服务期限为 ________ 起至 ________ 止。";
+export const DEFAULT_SERVICE_TERM_CLAUSE = "【演示占位】服务期限由双方另行填写并确认，本段仅用于演示合同编辑与导出。";
 
 /**
  * 主合同法务条款（v2，与《服务销售合同》11 章一一对应，可在 quote_settings 集中维护）。
