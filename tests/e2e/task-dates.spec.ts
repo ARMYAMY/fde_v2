@@ -3,7 +3,7 @@ import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
 for (const width of [1440, 390]) {
   test(`task dates remain drafts until save and agree across time zones at ${width}px`, async ({ page, browser }, info) => {
-    test.setTimeout(120_000);
+    test.setTimeout(30_000);
     await page.setViewportSize({ width, height: 900 });
     await loginProjectUser(page);
     const api = projectApi(page);
@@ -21,13 +21,16 @@ for (const width of [1440, 390]) {
     const url = "/#/projects/" + projectId;
     await page.goto(url + "?tab=requirements");
     const expand = page.getByRole("button", { name: "展开需求 " + req.title });
-    if (await expand.count()) await expand.click();
+    await expand.click();
     const card = page.locator('[data-task-id="' + task.id + '"]');
     const edit = card.getByRole("button", { name: "编辑计划时间：日期任务" });
     const start = card.getByLabel("计划开始日期");
     const end = card.getByLabel("计划结束日期");
     // Use today's UTC calendar date so both planning views initially include the task.
     const today = new Date().toISOString().slice(0, 10);
+    const [year, month, day] = today.split("-").map(Number);
+    const longDate = year + "年" + month + "月" + day + "日";
+    const dayIndex = Date.parse(today + "T00:00:00Z") / 86400000;
     await edit.click();
     await start.fill(today);
     expect((await read()).plannedStartDate).toBeNull();
@@ -50,11 +53,11 @@ for (const width of [1440, 390]) {
       await loginProjectUser(member, "fixture-member");
       await member.goto(url + "?tab=requirements");
       const open = member.getByRole("button", { name: "展开需求 " + req.title });
-      if (await open.count()) await open.click();
+      await open.click();
       await expect(member.getByRole("button", { name: "编辑计划时间：日期任务" })).toContainText(today);
-      await expect(member.getByRole("button", { name: new RegExp(req.title + "，") }).first()).toBeVisible();
+      await expect(member.getByRole("button", { name: new RegExp(req.title + "，" + longDate + " 至 " + longDate) }).first()).toBeVisible();
       await member.goto(url + "?tab=plan");
-      await expect(member.getByRole("button", { name: /：日期任务$/ }).first()).toBeVisible();
+      await expect(member.locator('[data-first-day="' + dayIndex + '"]').getByRole("button", { name: /：日期任务$/ })).toBeVisible();
       await member.getByRole("button", { name: "切换到项目日历" }).click();
       await expect(member.getByRole("button", { name: /：日期任务$/ }).first()).toBeVisible();
       // Keep an edit open while another member changes the saved pair.

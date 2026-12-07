@@ -140,7 +140,7 @@ export function projectSchedule(
       color: stageColors[index],
       rows,
       percent: rows.length ? Math.round((100 * done) / rows.length) : 0,
-      start: dayValue(firstTask?.plannedStartDate),
+      start: firstTask ? taskRange(firstTask)?.start ?? null : null,
     };
   });
   return { reqs, tasks, byRequirement, groups };
