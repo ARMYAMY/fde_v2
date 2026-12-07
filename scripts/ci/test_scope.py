@@ -117,6 +117,43 @@ class Rules(unittest.TestCase):
         for name in ["deploy/https/systemd/fde.service", "tests/systemd-guest.py", "scripts/ci/build-release.mjs"]:
             self.assertTrue(self.classify([name])["legacy_vm"])
 
+    def test_new_nginx_keeps_new_vm_without_selecting_caddy(self):
+        result = self.classify(["deploy/integration-nginx/render.py"])
+        self.assertTrue(result["business"] and result["package"] and result["package_vm"])
+        self.assertFalse(result["legacy_vm"])
+
+    def test_known_operational_docs_keep_mapped_checks_including_commands(self):
+        for name, expected in scope.DEPLOYMENT_DOC_LANES.items():
+            with self.subTest(name=name):
+                result = self.classify([name], "```bash\nsudo systemctl restart fde-integration.service\n```\n")
+                self.assertEqual({k for k in ("business", "package", "package_vm", "legacy_vm") if result[k]}, set(expected))
+                self.assertTrue(result["business"] and result["package"])
+
+    def test_real_mapped_docs_and_worker_pr_keep_package_without_unrelated_vms(self):
+        repository = Path(__file__).resolve().parents[2]
+        for name, expected in scope.DEPLOYMENT_DOC_LANES.items():
+            text = (repository / name).read_text(encoding="utf-8")
+            result = scope.classify([name], lambda _: [text])
+            self.assertEqual({k for k in ("business", "package", "package_vm", "legacy_vm") if result[k]}, set(expected), name)
+        result = self.classify(["api/services/workspaceWorker.ts", "docs/deployment/workspace-worker-stop.md",
+                                "tests/integration/workspaceWorkerStop.test.ts"])
+        self.assertTrue(result["business"] and result["package"])
+        self.assertFalse(result["legacy_vm"] or result["package_vm"])
+
+    def test_both_doc_versions_and_legacy_references_expand(self):
+        for text in ["systemctl start fde-https-backend.service", "deploy%2Fhttps/systemd", ".github/workflows/test-foundation.yml"]:
+            for versions in [[text, "new integration instructions"], ["old integration instructions", text]]:
+                result = scope.classify(["docs/deployment/integration-release.md"], lambda _: versions)
+                self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
+
+    def test_mixed_changes_union_and_renamed_old_topology_never_shrink(self):
+        paths = scope.parse_changes(b"R100\0deploy/https/README.md\0docs/deployment/integration-release.md\0")
+        self.assertTrue(self.classify(paths)["legacy_vm"])
+        paths = ["docs/deployment/workspace-worker-stop.md", "api/boot.ts", "package.json"]
+        self.assertTrue(all(self.classify(paths)[k] for k in ("business", "package", "package_vm", "legacy_vm")))
+        self.assertTrue(self.classify(["docs/deployment/database-bootstrap.md", "db/schema.ts"])["package"])
+        self.assertTrue(self.classify(["docs/deployment/integration-systemd.md", "deploy/https/Caddyfile"])["legacy_vm"])
+
     def test_nul_rename_delete_and_unicode_paths(self):
         paths = scope.parse_changes("R100\0db/旧表.ts\0docs/notes/new.md\0D\0api/shared.ts\0".encode())
         self.assertEqual(paths, ["api/shared.ts", "db/旧表.ts", "docs/notes/new.md"])
@@ -189,6 +226,32 @@ class Results(unittest.TestCase):
         needs["package"] = {"result": "failure"}
         with self.assertRaises(ValueError):
             gate.validate(needs, {"business": "business", "package": "package"})
+
+
+    def test_production_artifact_is_required_only_when_selected(self):
+        for expected, results in [("true", ["failure", "cancelled", "skipped", None]),
+                                  ("false", ["failure", "cancelled", "success", None])]:
+            for result in results:
+                needs = self.needs()
+                needs["production-release"] = {"result": result}
+                with self.subTest(expected=expected, result=result), self.assertRaises(ValueError):
+                    gate.validate(needs, {"business": "business"}, expected)
+        for expected, result in [("true", "success"), ("false", "skipped")]:
+            needs = self.needs()
+            needs["production-release"] = {"result": result}
+            gate.validate(needs, {"business": "business"}, expected)
+        for invalid in ["", "TRUE", True, False]:
+            with self.assertRaises(ValueError):
+                gate.validate(self.needs(), {"business": "business"}, invalid)
+
+    def test_parallel_legacy_failure_cannot_be_hidden_by_business_success(self):
+        needs = self.needs()
+        needs["scope"]["outputs"].update(legacy_vm="true", package="true")
+        needs["package"] = {"result": "success"}
+        for result in ["failure", "cancelled", "skipped", None]:
+            needs["deployment"] = {"result": result}
+            with self.assertRaises(ValueError):
+                gate.validate(needs, {"business": "business", "deployment": "legacy_vm", "package": "package"})
 
 
 class LogTransport(unittest.TestCase):
@@ -281,6 +344,22 @@ class GitReplay(unittest.TestCase):
         self.assertFalse(scope.plan(event, "pull_request", candidate)["valid"])
         self.assertFalse(scope.plan({"before": "f" * 40}, "push", candidate)["valid"])
         self.assertTrue(scope.plan({"before": actual_base}, "push", candidate)["package"])
+
+
+    def test_legacy_change_in_earlier_commit_and_rename_stay_selected(self):
+        base = self.commit("docs/notes/legacy-base.md", "baseline\n")
+        scope.git("checkout", "-b", "legacy-feature")
+        self.commit("deploy/https/Caddyfile", "synthetic legacy topology change\n")
+        head = self.commit("docs/deployment/workspace-worker-stop.md", "Worker notes only\n")
+        scope.git("checkout", "main")
+        scope.git("merge", "--no-ff", "legacy-feature", "-m", "synthetic legacy PR")
+        candidate = scope.git("rev-parse", "HEAD").decode().strip()
+        event = {"pull_request": {"head": {"sha": head}, "base": {"sha": base}}}
+        result = scope.plan(event, "pull_request", candidate)
+        self.assertTrue(result["valid"] and result["legacy_vm"] and result["package"])
+        self.assertIn("deploy/https/Caddyfile", result["paths"])
+        self.assertIn("docs/deployment/workspace-worker-stop.md", result["paths"])
+
 
 
 if __name__ == "__main__":
