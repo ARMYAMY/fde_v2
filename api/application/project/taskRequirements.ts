@@ -6,6 +6,7 @@ import {
   type projects,
 } from "@db/schema";
 import type { ProjectActor } from "../../../domain/project/access";
+import type { AppTransaction } from "../../queries/connection";
 import {
   assignTaskRequirement,
   inspectTaskRequirement,
@@ -13,9 +14,74 @@ import {
 } from "../../../db/repositories/project-plan/taskRequirement";
 import {
   database,
+  requireProjectAccess,
   writeMemoryChange,
 } from "../../services/projectMemoryAccess";
 import { beginTaskOperation } from "./taskOperations";
+
+export function recordCreatedTask(
+  tx: AppTransaction,
+  task: typeof projectPlanItems.$inferSelect,
+  requirementIds: number[],
+  actorId: number
+) {
+  assignTaskRequirement(
+    tx,
+    { projectId: task.projectId, taskId: task.id },
+    requirementIds,
+    actorId,
+    { requireConfirmed: true }
+  );
+  tx.insert(projectPlanItemEvents)
+    .values({
+      itemId: task.id,
+      eventType: "created",
+      createdBy: actorId,
+      newValueJson: {
+        code: task.code,
+        title: task.title,
+        itemType: task.itemType,
+        parentId: task.parentId,
+        ownerUserId: task.ownerUserId,
+        priority: task.priority,
+        status: task.status,
+        progress: task.progress,
+        plannedStartDate: task.plannedStartDate,
+        plannedEndDate: task.plannedEndDate,
+        expectedOutcome: task.expectedOutcome,
+        actualOutcome: task.actualOutcome,
+        blockerNote: task.blockerNote,
+      },
+    })
+    .run();
+}
+
+export async function readTaskRequirementState(
+  actor: ProjectActor,
+  taskId: number
+) {
+  const task = database()
+    .select()
+    .from(projectPlanItems)
+    .where(eq(projectPlanItems.id, taskId))
+    .get();
+  if (!task)
+    throw new TRPCError({ code: "NOT_FOUND", message: "计划项不存在" });
+  await requireProjectAccess(actor, task.projectId, "edit");
+  return database().transaction(tx => {
+    const state = inspectTaskRequirement(tx, {
+      taskId,
+      projectId: task.projectId,
+    });
+    return {
+      valid: state.valid,
+      fingerprint: state.fingerprint,
+      linkCount: state.snapshot.length,
+      requirementId: state.requirementId,
+      taskVersion: state.task.version,
+    };
+  });
+}
 
 type ChangeInput = {
   requirementId: number;

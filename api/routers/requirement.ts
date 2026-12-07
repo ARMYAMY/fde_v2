@@ -4,7 +4,6 @@ import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   evidenceLinks,
-  projectPlanItemEvents,
   projectPlanItems,
   projectTaskRequirementLinks,
   requirementRevisions,
@@ -27,7 +26,7 @@ import {
 } from "../services/projectMemoryAccess";
 import { listProjectMembers } from "../repositories/projectRepository";
 import { beginTaskOperation, replayTasks, assertTaskAssignee } from "../application/project/taskOperations";
-import { assignTaskRequirement } from "../../db/repositories/project-plan/taskRequirement";
+import { recordCreatedTask } from "../application/project/taskRequirements";
 import { requirementDeletionProcedures } from "./requirementDeletion";
 import { duplicateRequirementCodes } from "../../domain/project/requirementTitles";
 
@@ -516,6 +515,7 @@ export const requirementRouter = createRouter({
         input.requirementId,
         "manage"
       );
+      const initialMembers = await listProjectMembers(loaded.current.projectId);
       return database().transaction(
         tx => {
           const op = beginTaskOperation(
@@ -576,8 +576,11 @@ export const requirementRouter = createRouter({
           for (const userId of [
             input.requirementOwnerUserId,
             input.task.ownerUserId,
-          ])
+          ]) {
+            if (userId && !initialMembers.some(member => member.userId === userId))
+              throw new TRPCError({ code: "BAD_REQUEST", message: "负责人必须是当前项目成员" });
             assertTaskAssignee(tx, op.project.id, userId);
+          }
           if (input.task.phaseId) {
             const phase = tx
               .select({ id: projectPlanItems.id })
@@ -663,27 +666,7 @@ export const requirementRouter = createRouter({
             })
             .returning()
             .get();
-          assignTaskRequirement(
-            tx,
-            { projectId: op.project.id, taskId: task.id },
-            [input.requirementId],
-            ctx.user.id,
-            { requireConfirmed: true }
-          );
-          tx.insert(projectPlanItemEvents)
-            .values({
-              itemId: task.id,
-              eventType: "created",
-              newValueJson: {
-                code: task.code,
-                title: task.title,
-                ownerUserId: task.ownerUserId,
-                parentId: task.parentId,
-                status: task.status,
-              },
-              createdBy: ctx.user.id,
-            })
-            .run();
+          recordCreatedTask(tx, task, [input.requirementId], ctx.user.id);
           writeMemoryChange(tx, {
             project: latest.access.project,
             actorId: ctx.user.id,

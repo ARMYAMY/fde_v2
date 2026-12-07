@@ -1,6 +1,93 @@
 import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+test("lost create response reuses the request and a stale move needs explicit reconfirmation", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    customerGroupId: 1,
+    ownerUserId: 2,
+    name: "归属重试与冲突",
+    businessType: "project",
+  });
+  const version = async () =>
+    (await api.project.get.query({ projectId })).project.version;
+  async function requirement(title: string) {
+    const r = await api.requirement.create.mutate({
+      projectId,
+      title,
+      priority: "medium",
+      expectedProjectVersion: await version(),
+    });
+    await api.requirement.confirm.mutate({
+      requirementId: r.id,
+      expectedVersion: r.version,
+      expectedProjectVersion: await version(),
+      confirmationNote: "合成验收",
+    });
+    return r;
+  }
+  const a = await requirement("重试 A"),
+    b = await requirement("重试 B");
+  await page.goto(`/#/projects/${projectId}?tab=requirements`);
+  await page
+    .getByRole("button", { name: "展开需求 " + a.title, exact: true })
+    .click();
+  const card = page.locator("#fusion-req-" + a.id);
+  const requests: (string | null)[] = [];
+  await page.route("**/api/trpc/projectPlan.createTasks*", async route => {
+    requests.push(route.request().postData());
+    const response = await route.fetch();
+    if (requests.length === 1)
+      await route.abort("failed"); // committed, response lost
+    else await route.fulfill({ response });
+  });
+  await card.getByRole("button", { name: "新增任务", exact: true }).click();
+  await card.getByRole("button", { name: "重试新增任务", exact: true }).click();
+  await expect(
+    card.getByRole("button", { name: "新增任务", exact: true })
+  ).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toBe(requests[1]);
+  await expect(card).toContainText("1项任务");
+  await page.unroute("**/api/trpc/projectPlan.createTasks*");
+  await card
+    .getByRole("button", { name: "调整所属需求：新任务", exact: true })
+    .click();
+  const select = card.getByRole("combobox", {
+    name: "所属需求：新任务",
+    exact: true,
+  });
+  await expect(select).toBeEnabled();
+  await select.selectOption(String(b.id));
+  const plan = await api.projectPlan.list.query({ projectId });
+  const task = [
+    ...plan.unassignedTasks,
+    ...plan.phases.flatMap(p => p.tasks),
+  ][0];
+  await api.projectPlan.updateItem.mutate({
+    itemId: task.id,
+    expectedVersion: task.version,
+    expectedProjectVersion: await version(),
+    notes: "他人已保存",
+  });
+  await card.getByRole("button", { name: "保存归属", exact: true }).click();
+  await expect(card.getByRole("alert")).toContainText(/更新|修改/);
+  await expect(select).toHaveValue(String(b.id));
+  expect(
+    (await api.projectPlan.taskRequirementState.query({ taskId: task.id }))
+      .requirementId
+  ).toBe(a.id);
+  await card.getByRole("button", { name: "重新核对", exact: true }).click();
+  await expect(select).toBeEnabled();
+  await select.selectOption(String(b.id));
+  await card.getByRole("button", { name: "保存归属", exact: true }).click();
+  await expect(card).toContainText("0项任务");
+});
+
 for (const viewport of [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },

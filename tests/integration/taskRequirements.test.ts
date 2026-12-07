@@ -487,6 +487,49 @@ it("does not delete a task after A to B reassignment when A is deleted", async (
   expect(plan.unassignedTasks[0].requirements[0].id).toBe(f.other.id);
 });
 
+it("keeps anomalous links intact when repair fails and rejects a disabled actor's replay", async () => {
+  const f = fixture();
+  const [task] = await f.add("异常回滚");
+  db.insert(schema.projectTaskRequirementLinks)
+    .values({
+      ...f.target,
+      taskId: task.id,
+      requirementId: f.other.id,
+      createdBy: f.owner.id,
+    })
+    .run();
+  const state = await f.api.projectPlan.taskRequirementState({
+    taskId: task.id,
+  });
+  const input = {
+    taskId: task.id,
+    requirementId: f.other.id,
+    expectedVersion: task.version,
+    expectedProjectVersion: f.version(),
+    expectedFingerprint: state.fingerprint,
+    reason: "明确归属",
+    operationId: randomUUID(),
+  };
+  const before = db.select().from(schema.projectTaskRequirementLinks).all();
+  await expect(
+    f.api.projectPlan.repairTaskRequirement({ ...input, requirementId: 999999 })
+  ).rejects.toThrow();
+  expect(db.select().from(schema.projectTaskRequirementLinks).all()).toEqual(
+    before
+  );
+  expect(
+    await f.api.projectPlan.taskRequirementState({ taskId: task.id })
+  ).toEqual(state);
+  await f.api.projectPlan.repairTaskRequirement(input);
+  db.update(schema.users)
+    .set({ status: "disabled" })
+    .where(eq(schema.users.id, f.owner.id))
+    .run();
+  await expect(
+    f.api.projectPlan.repairTaskRequirement(input)
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
+
 it("uses the AI repository's shared assignment rule without silently choosing among multiple owners", async () => {
   const f = fixture();
   const [task] = await f.add("AI 共用约束");

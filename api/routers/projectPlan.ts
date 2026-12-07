@@ -24,8 +24,7 @@ import {
   projectPlanSummary,
 } from "../services/projectPlan";
 import { beginTaskOperation, replayTasks, assertTaskAssignee } from "../application/project/taskOperations";
-import { assignTaskRequirement, inspectTaskRequirement } from "../../db/repositories/project-plan/taskRequirement";
-import { changeTaskRequirement } from "../application/project/taskRequirements";
+import { changeTaskRequirement, recordCreatedTask, readTaskRequirementState } from "../application/project/taskRequirements";
 import { listProjectMembers } from "../repositories/projectRepository";
 
 const StatusSchema = z.enum([
@@ -423,21 +422,7 @@ export const projectPlanRouter = createRouter({
               })
               .returning()
               .get();
-            assignTaskRequirement(
-              tx,
-              { projectId: input.projectId, taskId: row.id },
-              task.requirementIds,
-              ctx.user.id,
-              { requireConfirmed: true }
-            );
-            tx.insert(projectPlanItemEvents)
-              .values({
-                itemId: row.id,
-                eventType: "created",
-                newValueJson: itemSnapshot(row),
-                createdBy: ctx.user.id,
-              })
-              .run();
+            recordCreatedTask(tx, row, task.requirementIds, ctx.user.id);
             return row;
           });
           writeMemoryChange(tx, {
@@ -941,20 +926,7 @@ export const projectPlanRouter = createRouter({
     .input(z.object({ taskId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
       assertProjectPlanEnabled();
-      const { item } = await loadItem(ctx.user, input.taskId, "edit");
-      return database().transaction(tx => {
-        const state = inspectTaskRequirement(tx, {
-          taskId: item.id,
-          projectId: item.projectId,
-        });
-        return {
-          valid: state.valid,
-          fingerprint: state.fingerprint,
-          linkCount: state.snapshot.length,
-          requirementId: state.requirementId,
-          taskVersion: state.task.version,
-        };
-      });
+      return readTaskRequirementState(projectActor(ctx.user), input.taskId);
     }),
   repairTaskRequirement: protectedQuery
     .input(
