@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261207-v6",
+  "baselineId": "fde-core-20261207-ai-v2",
   "initialSource": "eb7e4f7ba6c7181b4c57436d49c421950c83c7f8",
   "schemaSha256": "6792c18d294562c0563c81e8909f6a10aa1053eb952053bcb5d91db4e30a199f",
   "steps": [
@@ -45,6 +45,12 @@
       "kind": "schema",
       "file": "requirement-task-deletion.sql",
       "sha256": "99cd17ef7033dd25a19595305cbb8e79e772178f4b2367636a6bc95a56da1aa1"
+    },
+    {
+      "id": "20261207-ai-runtime-v1",
+      "kind": "schema",
+      "file": "ai-runtime.sql",
+      "sha256": "b424c830be981c2db0ee50767106e367df50ffebc697fbbabe137924e1be979b"
     }
   ]
 }
