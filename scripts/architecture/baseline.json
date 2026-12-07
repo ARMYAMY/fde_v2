@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "rulesVersion": "fde-boundaries-v1",
-  "rulesSha256": "429cd92294aaa12132690e31e8cdeadbb2cf2393bd56ffb811d85bcc5657cf90",
+  "rulesSha256": "ac12965863b43b318d9b1141c0c3ddc2d06613548311fd18be0fbd9cf2e83611",
   "sourceCommit": "5b0f2d79d7e28c6605d8a66caab4f557154c21d8",
   "generatedWith": {
     "typescript": "5.9.3",
@@ -485,17 +485,6 @@
       "rule": "interface-data-access",
       "source": "api/routers/openjiuwenKb.ts",
       "target": "api/queries/connection.ts",
-      "kind": "runtime",
-      "reason": "Existing router/context persistence coupling retained at fixed source; move through an application use case without changing authorization or transaction behavior.",
-      "owner": "module maintainer; assignment pending",
-      "issue": "#112",
-      "removeWhen": "Remove in the same reviewed PR when this exact dependency is eliminated or its module is migrated.",
-      "reviewStatus": "Pending non-author PR review; not a security approval"
-    },
-    {
-      "rule": "interface-data-access",
-      "source": "api/routers/project.ts",
-      "target": "api/repositories/projectRepository.ts",
       "kind": "runtime",
       "reason": "Existing router/context persistence coupling retained at fixed source; move through an application use case without changing authorization or transaction behavior.",
       "owner": "module maintainer; assignment pending",

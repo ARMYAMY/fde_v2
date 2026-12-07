@@ -1,0 +1,3469 @@
+{
+  "detail": {
+    "project": {
+      "id": 1210001,
+      "code": "FDE-2026-0001",
+      "customerGroupId": 1,
+      "name": "演示资料协作项目",
+      "businessType": "project",
+      "stageId": 104,
+      "status": "active",
+      "accessLevel": "internal",
+      "background": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "objective": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "scope": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "currentSituation": null,
+      "ownerUserId": 1,
+      "riskLevel": "high",
+      "version": 1,
+      "memoryRevision": 1,
+      "summaryStatus": "stale",
+      "summaryGeneratedFromRevision": null,
+      "startAt": null,
+      "dueAt": null,
+      "completedAt": null,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00"
+    },
+    "customerName": "演示科技客户",
+    "ownerName": "演示成员1",
+    "stageName": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+    "stageColor": null,
+    "members": [
+      {
+        "projectId": 1210001,
+        "userId": 1,
+        "username": "demo_user_1",
+        "displayName": "演示成员1",
+        "role": "owner",
+        "id": 1,
+        "joinedAt": "2026-11-13T09:40:00+08:00",
+        "canViewConfidential": 0
+      },
+      {
+        "projectId": 1210001,
+        "userId": 2,
+        "username": "demo_user_2",
+        "displayName": "演示成员2",
+        "role": "fde",
+        "id": 2,
+        "joinedAt": "2026-11-13T09:40:00+08:00",
+        "canViewConfidential": 0
+      },
+      {
+        "projectId": 1210001,
+        "userId": 3,
+        "username": "demo_user_3",
+        "displayName": "演示成员3",
+        "role": "fde",
+        "id": 3,
+        "joinedAt": "2026-11-13T09:40:00+08:00",
+        "canViewConfidential": 0
+      }
+    ],
+    "abilities": {
+      "canEdit": true,
+      "canManage": true
+    },
+    "history": []
+  },
+  "plan": {
+    "phases": [
+      {
+        "projectId": 1210001,
+        "createdBy": 1,
+        "createdAt": "2026-11-13T09:40:00+08:00",
+        "updatedAt": "2026-11-13T09:40:00+08:00",
+        "version": 1,
+        "id": 101,
+        "code": "PH-001",
+        "title": "演示项目资料2",
+        "parentId": null,
+        "itemType": "phase",
+        "status": "done",
+        "progress": 100,
+        "notes": null,
+        "blockerNote": null,
+        "plannedStartDate": null,
+        "plannedEndDate": null,
+        "tasks": [
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1001,
+            "code": "TASK-001",
+            "itemType": "task",
+            "title": "演示项目资料3",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员5",
+            "plannedStartDate": "2026-10-26",
+            "plannedEndDate": "2026-10-27",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 6,
+                "code": "REQ-006",
+                "title": "演示项目资料4",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1002,
+            "code": "TASK-002",
+            "itemType": "task",
+            "title": "演示项目资料5",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员6",
+            "plannedStartDate": "2026-10-26",
+            "plannedEndDate": "2026-10-26",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 6,
+                "code": "REQ-006",
+                "title": "演示项目资料6",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1003,
+            "code": "TASK-003",
+            "itemType": "task",
+            "title": "演示项目资料7",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员7",
+            "plannedStartDate": "2026-10-27",
+            "plannedEndDate": "2026-10-27",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 7,
+                "code": "REQ-007",
+                "title": "演示项目资料8",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1004,
+            "code": "TASK-004",
+            "itemType": "task",
+            "title": "演示项目资料9",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员8",
+            "plannedStartDate": "2026-10-27",
+            "plannedEndDate": "2026-10-27",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 7,
+                "code": "REQ-007",
+                "title": "演示项目资料10",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1005,
+            "code": "TASK-005",
+            "itemType": "task",
+            "title": "演示项目资料11",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员9",
+            "plannedStartDate": "2026-10-28",
+            "plannedEndDate": "2026-10-29",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 7,
+                "code": "REQ-007",
+                "title": "演示项目资料12",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1006,
+            "code": "TASK-006",
+            "itemType": "task",
+            "title": "演示项目资料13",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员10",
+            "plannedStartDate": "2026-10-28",
+            "plannedEndDate": "2026-10-28",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 8,
+                "code": "REQ-008",
+                "title": "演示项目资料14",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1007,
+            "code": "TASK-007",
+            "itemType": "task",
+            "title": "演示项目资料15",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员11",
+            "plannedStartDate": "2026-10-28",
+            "plannedEndDate": "2026-10-29",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 8,
+                "code": "REQ-008",
+                "title": "演示项目资料16",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1008,
+            "code": "TASK-008",
+            "itemType": "task",
+            "title": "演示项目资料17",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员12",
+            "plannedStartDate": "2026-10-29",
+            "plannedEndDate": "2026-10-30",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 9,
+                "code": "REQ-009",
+                "title": "演示项目资料18",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1009,
+            "code": "TASK-009",
+            "itemType": "task",
+            "title": "演示项目资料19",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员13",
+            "plannedStartDate": "2026-10-29",
+            "plannedEndDate": "2026-10-29",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 9,
+                "code": "REQ-009",
+                "title": "演示项目资料20",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1010,
+            "code": "TASK-010",
+            "itemType": "task",
+            "title": "演示项目资料21",
+            "parentId": 101,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员14",
+            "plannedStartDate": "2026-10-30",
+            "plannedEndDate": "2026-10-30",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 9,
+                "code": "REQ-009",
+                "title": "演示项目资料22",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          }
+        ]
+      },
+      {
+        "projectId": 1210001,
+        "createdBy": 1,
+        "createdAt": "2026-11-13T09:40:00+08:00",
+        "updatedAt": "2026-11-13T09:40:00+08:00",
+        "version": 1,
+        "id": 102,
+        "code": "PH-002",
+        "title": "演示项目资料23",
+        "parentId": null,
+        "itemType": "phase",
+        "status": "in_progress",
+        "progress": 70,
+        "notes": null,
+        "blockerNote": null,
+        "plannedStartDate": null,
+        "plannedEndDate": null,
+        "tasks": [
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1011,
+            "code": "TASK-011",
+            "itemType": "task",
+            "title": "演示项目资料24",
+            "parentId": 102,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员15",
+            "plannedStartDate": "2026-10-30",
+            "plannedEndDate": "2026-10-30",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 10,
+                "code": "REQ-010",
+                "title": "演示项目资料25",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1012,
+            "code": "TASK-012",
+            "itemType": "task",
+            "title": "演示项目资料26",
+            "parentId": 102,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员16",
+            "plannedStartDate": "2026-10-30",
+            "plannedEndDate": "2026-10-30",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 10,
+                "code": "REQ-010",
+                "title": "演示项目资料27",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1013,
+            "code": "TASK-013",
+            "itemType": "task",
+            "title": "演示项目资料28",
+            "parentId": 102,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员17",
+            "plannedStartDate": "2026-11-02",
+            "plannedEndDate": "2026-11-02",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 11,
+                "code": "REQ-011",
+                "title": "演示项目资料29",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1014,
+            "code": "TASK-014",
+            "itemType": "task",
+            "title": "演示项目资料30",
+            "parentId": 102,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员18",
+            "plannedStartDate": "2026-11-02",
+            "plannedEndDate": "2026-11-03",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 11,
+                "code": "REQ-011",
+                "title": "演示项目资料31",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1015,
+            "code": "TASK-015",
+            "itemType": "task",
+            "title": "演示项目资料32",
+            "parentId": 102,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员19",
+            "plannedStartDate": "2026-11-03",
+            "plannedEndDate": "2026-11-03",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 11,
+                "code": "REQ-011",
+                "title": "演示项目资料33",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1016,
+            "code": "TASK-016",
+            "itemType": "task",
+            "title": "演示项目资料34",
+            "parentId": 102,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员20",
+            "plannedStartDate": "2026-11-03",
+            "plannedEndDate": "2026-11-04",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 12,
+                "code": "REQ-012",
+                "title": "演示项目资料35",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1017,
+            "code": "TASK-017",
+            "itemType": "task",
+            "title": "演示项目资料36",
+            "parentId": 102,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员21",
+            "plannedStartDate": "2026-11-03",
+            "plannedEndDate": "2026-11-03",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 12,
+                "code": "REQ-012",
+                "title": "演示项目资料37",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1018,
+            "code": "TASK-018",
+            "itemType": "task",
+            "title": "演示项目资料38",
+            "parentId": 102,
+            "status": "in_progress",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员22",
+            "plannedStartDate": "2026-11-04",
+            "plannedEndDate": "2026-11-04",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 13,
+                "code": "REQ-013",
+                "title": "演示项目资料39",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1019,
+            "code": "TASK-019",
+            "itemType": "task",
+            "title": "演示项目资料40",
+            "parentId": 102,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员23",
+            "plannedStartDate": "2026-11-04",
+            "plannedEndDate": "2026-11-04",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 13,
+                "code": "REQ-013",
+                "title": "演示项目资料41",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1020,
+            "code": "TASK-020",
+            "itemType": "task",
+            "title": "演示项目资料42",
+            "parentId": 102,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员24",
+            "plannedStartDate": "2026-11-05",
+            "plannedEndDate": "2026-11-06",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 13,
+                "code": "REQ-013",
+                "title": "演示项目资料43",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          }
+        ]
+      },
+      {
+        "projectId": 1210001,
+        "createdBy": 1,
+        "createdAt": "2026-11-13T09:40:00+08:00",
+        "updatedAt": "2026-11-13T09:40:00+08:00",
+        "version": 1,
+        "id": 103,
+        "code": "PH-003",
+        "title": "演示项目资料44",
+        "parentId": null,
+        "itemType": "phase",
+        "status": "in_progress",
+        "progress": 71,
+        "notes": null,
+        "blockerNote": null,
+        "plannedStartDate": null,
+        "plannedEndDate": null,
+        "tasks": [
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1021,
+            "code": "TASK-021",
+            "itemType": "task",
+            "title": "演示项目资料45",
+            "parentId": 103,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员25",
+            "plannedStartDate": "2026-11-05",
+            "plannedEndDate": "2026-11-05",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 14,
+                "code": "REQ-014",
+                "title": "演示项目资料46",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1022,
+            "code": "TASK-022",
+            "itemType": "task",
+            "title": "演示项目资料47",
+            "parentId": 103,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员26",
+            "plannedStartDate": "2026-11-05",
+            "plannedEndDate": "2026-11-06",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 14,
+                "code": "REQ-014",
+                "title": "演示项目资料48",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1023,
+            "code": "TASK-023",
+            "itemType": "task",
+            "title": "演示项目资料49",
+            "parentId": 103,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员27",
+            "plannedStartDate": "2026-11-06",
+            "plannedEndDate": "2026-11-06",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 15,
+                "code": "REQ-015",
+                "title": "演示项目资料50",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1024,
+            "code": "TASK-024",
+            "itemType": "task",
+            "title": "演示项目资料51",
+            "parentId": 103,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员28",
+            "plannedStartDate": "2026-11-06",
+            "plannedEndDate": "2026-11-06",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 15,
+                "code": "REQ-015",
+                "title": "演示项目资料52",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1025,
+            "code": "TASK-025",
+            "itemType": "task",
+            "title": "演示项目资料53",
+            "parentId": 103,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员29",
+            "plannedStartDate": "2026-11-09",
+            "plannedEndDate": "2026-11-09",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 15,
+                "code": "REQ-015",
+                "title": "演示项目资料54",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1026,
+            "code": "TASK-026",
+            "itemType": "task",
+            "title": "演示项目资料55",
+            "parentId": 103,
+            "status": "in_progress",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员30",
+            "plannedStartDate": "2026-11-09",
+            "plannedEndDate": "2026-11-09",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 16,
+                "code": "REQ-016",
+                "title": "演示项目资料56",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1027,
+            "code": "TASK-027",
+            "itemType": "task",
+            "title": "演示项目资料57",
+            "parentId": 103,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员31",
+            "plannedStartDate": "2026-11-09",
+            "plannedEndDate": "2026-11-09",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 16,
+                "code": "REQ-016",
+                "title": "演示项目资料58",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          }
+        ]
+      },
+      {
+        "projectId": 1210001,
+        "createdBy": 1,
+        "createdAt": "2026-11-13T09:40:00+08:00",
+        "updatedAt": "2026-11-13T09:40:00+08:00",
+        "version": 1,
+        "id": 104,
+        "code": "PH-004",
+        "title": "演示项目资料59",
+        "parentId": null,
+        "itemType": "phase",
+        "status": "blocked",
+        "progress": 30,
+        "notes": null,
+        "blockerNote": null,
+        "plannedStartDate": null,
+        "plannedEndDate": null,
+        "tasks": [
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1028,
+            "code": "TASK-028",
+            "itemType": "task",
+            "title": "演示项目资料60",
+            "parentId": 104,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员32",
+            "plannedStartDate": "2026-11-11",
+            "plannedEndDate": "2026-11-11",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 17,
+                "code": "REQ-017",
+                "title": "演示项目资料61",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1029,
+            "code": "TASK-029",
+            "itemType": "task",
+            "title": "演示项目资料62",
+            "parentId": 104,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员33",
+            "plannedStartDate": "2026-11-11",
+            "plannedEndDate": "2026-11-12",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 17,
+                "code": "REQ-017",
+                "title": "演示项目资料63",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1030,
+            "code": "TASK-030",
+            "itemType": "task",
+            "title": "演示项目资料64",
+            "parentId": 104,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员34",
+            "plannedStartDate": "2026-11-12",
+            "plannedEndDate": "2026-11-12",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 17,
+                "code": "REQ-017",
+                "title": "演示项目资料65",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1031,
+            "code": "TASK-031",
+            "itemType": "task",
+            "title": "演示项目资料66",
+            "parentId": 104,
+            "status": "in_progress",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员35",
+            "plannedStartDate": "2026-11-12",
+            "plannedEndDate": "2026-11-13",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 18,
+                "code": "REQ-018",
+                "title": "演示项目资料67",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1032,
+            "code": "TASK-032",
+            "itemType": "task",
+            "title": "演示项目资料68",
+            "parentId": 104,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员36",
+            "plannedStartDate": "2026-11-12",
+            "plannedEndDate": "2026-11-12",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 18,
+                "code": "REQ-018",
+                "title": "演示项目资料69",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1033,
+            "code": "TASK-033",
+            "itemType": "task",
+            "title": "演示项目资料70",
+            "parentId": 104,
+            "status": "in_progress",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员37",
+            "plannedStartDate": "2026-11-13",
+            "plannedEndDate": "2026-11-13",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 19,
+                "code": "REQ-019",
+                "title": "演示项目资料71",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1034,
+            "code": "TASK-034",
+            "itemType": "task",
+            "title": "演示项目资料72",
+            "parentId": 104,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员38",
+            "plannedStartDate": "2026-11-13",
+            "plannedEndDate": "2026-11-13",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 19,
+                "code": "REQ-019",
+                "title": "演示项目资料73",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1035,
+            "code": "TASK-035",
+            "itemType": "task",
+            "title": "演示项目资料74",
+            "parentId": 104,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员39",
+            "plannedStartDate": "2026-11-16",
+            "plannedEndDate": "2026-11-17",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 19,
+                "code": "REQ-019",
+                "title": "演示项目资料75",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1036,
+            "code": "TASK-036",
+            "itemType": "task",
+            "title": "演示项目资料76",
+            "parentId": 104,
+            "status": "blocked",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员40",
+            "plannedStartDate": "2026-11-16",
+            "plannedEndDate": "2026-11-16",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 20,
+                "code": "REQ-020",
+                "title": "演示项目资料77",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1037,
+            "code": "TASK-037",
+            "itemType": "task",
+            "title": "演示项目资料78",
+            "parentId": 104,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员41",
+            "plannedStartDate": "2026-11-16",
+            "plannedEndDate": "2026-11-17",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 20,
+                "code": "REQ-020",
+                "title": "演示项目资料79",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          }
+        ]
+      },
+      {
+        "projectId": 1210001,
+        "createdBy": 1,
+        "createdAt": "2026-11-13T09:40:00+08:00",
+        "updatedAt": "2026-11-13T09:40:00+08:00",
+        "version": 1,
+        "id": 105,
+        "code": "PH-005",
+        "title": "演示项目资料80",
+        "parentId": null,
+        "itemType": "phase",
+        "status": "blocked",
+        "progress": 38,
+        "notes": null,
+        "blockerNote": null,
+        "plannedStartDate": null,
+        "plannedEndDate": null,
+        "tasks": [
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1038,
+            "code": "TASK-038",
+            "itemType": "task",
+            "title": "演示项目资料81",
+            "parentId": 105,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 1,
+            "ownerName": "演示成员42",
+            "plannedStartDate": "2026-11-17",
+            "plannedEndDate": "2026-11-18",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 21,
+                "code": "REQ-021",
+                "title": "演示项目资料82",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1039,
+            "code": "TASK-039",
+            "itemType": "task",
+            "title": "演示项目资料83",
+            "parentId": 105,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 2,
+            "ownerName": "演示成员43",
+            "plannedStartDate": "2026-11-17",
+            "plannedEndDate": "2026-11-17",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 21,
+                "code": "REQ-021",
+                "title": "演示项目资料84",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1040,
+            "code": "TASK-040",
+            "itemType": "task",
+            "title": "演示项目资料85",
+            "parentId": 105,
+            "status": "done",
+            "progress": 100,
+            "ownerUserId": 3,
+            "ownerName": "演示成员44",
+            "plannedStartDate": "2026-11-18",
+            "plannedEndDate": "2026-11-18",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 21,
+                "code": "REQ-021",
+                "title": "演示项目资料86",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1041,
+            "code": "TASK-041",
+            "itemType": "task",
+            "title": "演示项目资料87",
+            "parentId": 105,
+            "status": "in_progress",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员45",
+            "plannedStartDate": "2026-11-18",
+            "plannedEndDate": "2026-11-18",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 22,
+                "code": "REQ-022",
+                "title": "演示项目资料88",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1042,
+            "code": "TASK-042",
+            "itemType": "task",
+            "title": "演示项目资料89",
+            "parentId": 105,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员46",
+            "plannedStartDate": "2026-11-18",
+            "plannedEndDate": "2026-11-18",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 22,
+                "code": "REQ-022",
+                "title": "演示项目资料90",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1043,
+            "code": "TASK-043",
+            "itemType": "task",
+            "title": "演示项目资料91",
+            "parentId": 105,
+            "status": "blocked",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员47",
+            "plannedStartDate": "2026-11-19",
+            "plannedEndDate": "2026-11-19",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 23,
+                "code": "REQ-023",
+                "title": "演示项目资料92",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1044,
+            "code": "TASK-044",
+            "itemType": "task",
+            "title": "演示项目资料93",
+            "parentId": 105,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员48",
+            "plannedStartDate": "2026-11-19",
+            "plannedEndDate": "2026-11-20",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 23,
+                "code": "REQ-023",
+                "title": "演示项目资料94",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1045,
+            "code": "TASK-045",
+            "itemType": "task",
+            "title": "演示项目资料95",
+            "parentId": 105,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员49",
+            "plannedStartDate": "2026-11-20",
+            "plannedEndDate": "2026-11-20",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 23,
+                "code": "REQ-023",
+                "title": "演示项目资料96",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          }
+        ]
+      },
+      {
+        "projectId": 1210001,
+        "createdBy": 1,
+        "createdAt": "2026-11-13T09:40:00+08:00",
+        "updatedAt": "2026-11-13T09:40:00+08:00",
+        "version": 1,
+        "id": 106,
+        "code": "PH-006",
+        "title": "演示项目资料97",
+        "parentId": null,
+        "itemType": "phase",
+        "status": "in_progress",
+        "progress": 0,
+        "notes": null,
+        "blockerNote": null,
+        "plannedStartDate": null,
+        "plannedEndDate": null,
+        "tasks": [
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1046,
+            "code": "TASK-046",
+            "itemType": "task",
+            "title": "演示项目资料98",
+            "parentId": 106,
+            "status": "in_progress",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员50",
+            "plannedStartDate": "2026-11-23",
+            "plannedEndDate": "2026-11-24",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 24,
+                "code": "REQ-024",
+                "title": "演示项目资料99",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1047,
+            "code": "TASK-047",
+            "itemType": "task",
+            "title": "演示项目资料100",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员51",
+            "plannedStartDate": "2026-11-23",
+            "plannedEndDate": "2026-11-23",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 24,
+                "code": "REQ-024",
+                "title": "演示项目资料101",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1048,
+            "code": "TASK-048",
+            "itemType": "task",
+            "title": "演示项目资料102",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员52",
+            "plannedStartDate": "2026-11-24",
+            "plannedEndDate": "2026-11-24",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 25,
+                "code": "REQ-025",
+                "title": "演示项目资料103",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1049,
+            "code": "TASK-049",
+            "itemType": "task",
+            "title": "演示项目资料104",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员53",
+            "plannedStartDate": "2026-11-24",
+            "plannedEndDate": "2026-11-24",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 25,
+                "code": "REQ-025",
+                "title": "演示项目资料105",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1050,
+            "code": "TASK-050",
+            "itemType": "task",
+            "title": "演示项目资料106",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员54",
+            "plannedStartDate": "2026-11-25",
+            "plannedEndDate": "2026-11-26",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 25,
+                "code": "REQ-025",
+                "title": "演示项目资料107",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1051,
+            "code": "TASK-051",
+            "itemType": "task",
+            "title": "演示项目资料108",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员55",
+            "plannedStartDate": "2026-11-25",
+            "plannedEndDate": "2026-11-25",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 26,
+                "code": "REQ-026",
+                "title": "演示项目资料109",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1052,
+            "code": "TASK-052",
+            "itemType": "task",
+            "title": "演示项目资料110",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员56",
+            "plannedStartDate": "2026-11-25",
+            "plannedEndDate": "2026-11-26",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 26,
+                "code": "REQ-026",
+                "title": "演示项目资料111",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1053,
+            "code": "TASK-053",
+            "itemType": "task",
+            "title": "演示项目资料112",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员57",
+            "plannedStartDate": "2026-11-26",
+            "plannedEndDate": "2026-11-27",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 27,
+                "code": "REQ-027",
+                "title": "演示项目资料113",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1054,
+            "code": "TASK-054",
+            "itemType": "task",
+            "title": "演示项目资料114",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员58",
+            "plannedStartDate": "2026-11-26",
+            "plannedEndDate": "2026-11-26",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 27,
+                "code": "REQ-027",
+                "title": "演示项目资料115",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1055,
+            "code": "TASK-055",
+            "itemType": "task",
+            "title": "演示项目资料116",
+            "parentId": 106,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员59",
+            "plannedStartDate": "2026-11-27",
+            "plannedEndDate": "2026-11-27",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 27,
+                "code": "REQ-027",
+                "title": "演示项目资料117",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          }
+        ]
+      },
+      {
+        "projectId": 1210001,
+        "createdBy": 1,
+        "createdAt": "2026-11-13T09:40:00+08:00",
+        "updatedAt": "2026-11-13T09:40:00+08:00",
+        "version": 1,
+        "id": 107,
+        "code": "PH-007",
+        "title": "演示项目资料118",
+        "parentId": null,
+        "itemType": "phase",
+        "status": "in_progress",
+        "progress": 0,
+        "notes": null,
+        "blockerNote": null,
+        "plannedStartDate": null,
+        "plannedEndDate": null,
+        "tasks": [
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1056,
+            "code": "TASK-056",
+            "itemType": "task",
+            "title": "演示项目资料119",
+            "parentId": 107,
+            "status": "in_progress",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员60",
+            "plannedStartDate": "2026-11-27",
+            "plannedEndDate": "2026-11-27",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 28,
+                "code": "REQ-028",
+                "title": "演示项目资料120",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1057,
+            "code": "TASK-057",
+            "itemType": "task",
+            "title": "演示项目资料121",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员61",
+            "plannedStartDate": "2026-11-27",
+            "plannedEndDate": "2026-11-27",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 28,
+                "code": "REQ-028",
+                "title": "演示项目资料122",
+                "status": "in_progress"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1058,
+            "code": "TASK-058",
+            "itemType": "task",
+            "title": "演示项目资料123",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员62",
+            "plannedStartDate": "2026-11-30",
+            "plannedEndDate": "2026-11-30",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 29,
+                "code": "REQ-029",
+                "title": "演示项目资料124",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1059,
+            "code": "TASK-059",
+            "itemType": "task",
+            "title": "演示项目资料125",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员63",
+            "plannedStartDate": "2026-11-30",
+            "plannedEndDate": "2026-12-01",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 29,
+                "code": "REQ-029",
+                "title": "演示项目资料126",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1060,
+            "code": "TASK-060",
+            "itemType": "task",
+            "title": "演示项目资料127",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员64",
+            "plannedStartDate": "2026-12-01",
+            "plannedEndDate": "2026-12-01",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 29,
+                "code": "REQ-029",
+                "title": "演示项目资料128",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1061,
+            "code": "TASK-061",
+            "itemType": "task",
+            "title": "演示项目资料129",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员65",
+            "plannedStartDate": "2026-12-01",
+            "plannedEndDate": "2026-12-02",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 30,
+                "code": "REQ-030",
+                "title": "演示项目资料130",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1062,
+            "code": "TASK-062",
+            "itemType": "task",
+            "title": "演示项目资料131",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员66",
+            "plannedStartDate": "2026-12-01",
+            "plannedEndDate": "2026-12-01",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 30,
+                "code": "REQ-030",
+                "title": "演示项目资料132",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1063,
+            "code": "TASK-063",
+            "itemType": "task",
+            "title": "演示项目资料133",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 2,
+            "ownerName": "演示成员67",
+            "plannedStartDate": "2026-12-02",
+            "plannedEndDate": "2026-12-02",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 31,
+                "code": "REQ-031",
+                "title": "演示项目资料134",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1064,
+            "code": "TASK-064",
+            "itemType": "task",
+            "title": "演示项目资料135",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 3,
+            "ownerName": "演示成员68",
+            "plannedStartDate": "2026-12-02",
+            "plannedEndDate": "2026-12-02",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 31,
+                "code": "REQ-031",
+                "title": "演示项目资料136",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          },
+          {
+            "projectId": 1210001,
+            "createdBy": 1,
+            "createdAt": "2026-11-13T09:40:00+08:00",
+            "updatedAt": "2026-11-13T09:40:00+08:00",
+            "version": 1,
+            "id": 1065,
+            "code": "TASK-065",
+            "itemType": "task",
+            "title": "演示项目资料137",
+            "parentId": 107,
+            "status": "not_started",
+            "progress": 0,
+            "ownerUserId": 1,
+            "ownerName": "演示成员69",
+            "plannedStartDate": "2026-12-03",
+            "plannedEndDate": "2026-12-04",
+            "notes": null,
+            "blockerNote": null,
+            "priority": "medium",
+            "requirements": [
+              {
+                "id": 31,
+                "code": "REQ-031",
+                "title": "演示项目资料138",
+                "status": "confirmed"
+              }
+            ],
+            "sourceCount": 0
+          }
+        ]
+      }
+    ],
+    "unassignedTasks": [],
+    "summary": {
+      "total": 65,
+      "completed": 28,
+      "overdue": 29,
+      "unassigned": 0,
+      "overallProgress": 43,
+      "currentPhase": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+    },
+    "members": [
+      {
+        "projectId": 1210001,
+        "userId": 1,
+        "username": "demo_user_227",
+        "displayName": "演示成员70",
+        "role": "owner"
+      },
+      {
+        "projectId": 1210001,
+        "userId": 2,
+        "username": "demo_user_326",
+        "displayName": "演示成员71",
+        "role": "member"
+      },
+      {
+        "projectId": 1210001,
+        "userId": 3,
+        "username": "demo_user_239",
+        "displayName": "演示成员72",
+        "role": "member"
+      }
+    ]
+  },
+  "requirements": [
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 6,
+      "code": "REQ-006",
+      "title": "演示项目资料139",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员73",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 7,
+      "code": "REQ-007",
+      "title": "演示项目资料140",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员74",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 8,
+      "code": "REQ-008",
+      "title": "演示项目资料141",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员75",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 9,
+      "code": "REQ-009",
+      "title": "演示项目资料142",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员76",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 10,
+      "code": "REQ-010",
+      "title": "演示项目资料143",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员77",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 11,
+      "code": "REQ-011",
+      "title": "演示项目资料144",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员78",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 12,
+      "code": "REQ-012",
+      "title": "演示项目资料145",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员79",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 13,
+      "code": "REQ-013",
+      "title": "演示项目资料146",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员80",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 14,
+      "code": "REQ-014",
+      "title": "演示项目资料147",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员81",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 15,
+      "code": "REQ-015",
+      "title": "演示项目资料148",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员82",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 16,
+      "code": "REQ-016",
+      "title": "演示项目资料149",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员83",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 17,
+      "code": "REQ-017",
+      "title": "演示项目资料150",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员84",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 18,
+      "code": "REQ-018",
+      "title": "演示项目资料151",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员85",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 19,
+      "code": "REQ-019",
+      "title": "演示项目资料152",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员86",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 20,
+      "code": "REQ-020",
+      "title": "演示项目资料153",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员87",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 21,
+      "code": "REQ-021",
+      "title": "演示项目资料154",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员88",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 22,
+      "code": "REQ-022",
+      "title": "演示项目资料155",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员89",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 23,
+      "code": "REQ-023",
+      "title": "演示项目资料156",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员90",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 24,
+      "code": "REQ-024",
+      "title": "演示项目资料157",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员91",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 25,
+      "code": "REQ-025",
+      "title": "演示项目资料158",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员92",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 26,
+      "code": "REQ-026",
+      "title": "演示项目资料159",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员93",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 27,
+      "code": "REQ-027",
+      "title": "演示项目资料160",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员94",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 28,
+      "code": "REQ-028",
+      "title": "演示项目资料161",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "in_progress",
+      "ownerUserId": 1,
+      "ownerName": "演示成员95",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 29,
+      "code": "REQ-029",
+      "title": "演示项目资料162",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员96",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 30,
+      "code": "REQ-030",
+      "title": "演示项目资料163",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员97",
+      "sourceCount": 0,
+      "taskCount": 2,
+      "confirmationNote": null,
+      "rejectionReason": null
+    },
+    {
+      "projectId": 1210001,
+      "createdBy": 1,
+      "createdAt": "2026-11-13T09:40:00+08:00",
+      "updatedAt": "2026-11-13T09:40:00+08:00",
+      "version": 1,
+      "id": 31,
+      "code": "REQ-031",
+      "title": "演示项目资料164",
+      "customerStatement": null,
+      "businessValue": null,
+      "priority": "medium",
+      "status": "confirmed",
+      "ownerUserId": 1,
+      "ownerName": "演示成员98",
+      "sourceCount": 0,
+      "taskCount": 3,
+      "confirmationNote": null,
+      "rejectionReason": null
+    }
+  ],
+  "risks": [
+    {
+      "id": 1211001,
+      "projectId": 1210001,
+      "code": "RISK-001",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "high",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "ownerUserId": 1,
+      "status": "open",
+      "sourceDocumentId": null,
+      "version": 0,
+      "createdBy": 1,
+      "createdAt": "2026-11-23T01:00:00.000Z",
+      "updatedAt": "2026-11-24T01:20:00.000Z"
+    },
+    {
+      "id": 1211002,
+      "projectId": 1210001,
+      "code": "RISK-002",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "high",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "ownerUserId": 2,
+      "status": "mitigating",
+      "sourceDocumentId": null,
+      "version": 0,
+      "createdBy": 1,
+      "createdAt": "2026-11-23T02:00:00.000Z",
+      "updatedAt": "2026-11-24T02:20:00.000Z"
+    },
+    {
+      "id": 1211003,
+      "projectId": 1210001,
+      "code": "RISK-003",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "medium",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "ownerUserId": 3,
+      "status": "mitigating",
+      "sourceDocumentId": null,
+      "version": 0,
+      "createdBy": 1,
+      "createdAt": "2026-11-23T03:00:00.000Z",
+      "updatedAt": "2026-11-24T03:20:00.000Z"
+    },
+    {
+      "id": 1211004,
+      "projectId": 1210001,
+      "code": "RISK-004",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "medium",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "ownerUserId": 2,
+      "status": "open",
+      "sourceDocumentId": null,
+      "version": 0,
+      "createdBy": 1,
+      "createdAt": "2026-11-23T04:00:00.000Z",
+      "updatedAt": "2026-11-24T04:20:00.000Z"
+    },
+    {
+      "id": 1211005,
+      "projectId": 1210001,
+      "code": "RISK-005",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "low",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "ownerUserId": 2,
+      "status": "mitigating",
+      "sourceDocumentId": null,
+      "version": 0,
+      "createdBy": 1,
+      "createdAt": "2026-11-23T05:00:00.000Z",
+      "updatedAt": "2026-11-24T05:20:00.000Z"
+    },
+    {
+      "id": 1211006,
+      "projectId": 1210001,
+      "code": "RISK-006",
+      "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "impact": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "likelihood": "low",
+      "mitigation": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "ownerUserId": 3,
+      "status": "closed",
+      "sourceDocumentId": null,
+      "version": 0,
+      "createdBy": 1,
+      "createdAt": "2026-11-23T06:00:00.000Z",
+      "updatedAt": "2026-11-24T06:20:00.000Z"
+    }
+  ],
+  "local": {
+    "planning": {
+      "stages": {
+        "6": "产品定位",
+        "7": "产品定位",
+        "8": "产品定位",
+        "9": "产品定位",
+        "10": "需求分析",
+        "11": "需求分析",
+        "12": "需求分析",
+        "13": "需求分析",
+        "14": "原型设计",
+        "15": "原型设计",
+        "16": "原型设计",
+        "17": "程序开发",
+        "18": "程序开发",
+        "19": "程序开发",
+        "20": "程序开发",
+        "21": "软件测试",
+        "22": "软件测试",
+        "23": "软件测试",
+        "24": "部署上线",
+        "25": "部署上线",
+        "26": "部署上线",
+        "27": "部署上线",
+        "28": "持续迭代",
+        "29": "持续迭代",
+        "30": "持续迭代",
+        "31": "持续迭代"
+      },
+      "collaborators": {
+        "1001": [
+          2
+        ],
+        "1002": [
+          3
+        ],
+        "1003": [
+          3
+        ],
+        "1004": [
+          1
+        ],
+        "1005": [
+          2
+        ],
+        "1006": [
+          1
+        ],
+        "1007": [
+          2
+        ],
+        "1008": [
+          2
+        ],
+        "1009": [
+          3
+        ],
+        "1010": [
+          1
+        ],
+        "1011": [
+          3
+        ],
+        "1012": [
+          1
+        ],
+        "1013": [
+          1
+        ],
+        "1014": [
+          2
+        ],
+        "1015": [
+          3
+        ],
+        "1016": [
+          2
+        ],
+        "1017": [
+          3
+        ],
+        "1018": [
+          3
+        ],
+        "1019": [
+          1
+        ],
+        "1020": [
+          2
+        ],
+        "1021": [
+          1
+        ],
+        "1022": [
+          2
+        ],
+        "1023": [
+          2
+        ],
+        "1024": [
+          3
+        ],
+        "1025": [
+          1
+        ],
+        "1026": [
+          3
+        ],
+        "1027": [
+          1
+        ],
+        "1028": [
+          1
+        ],
+        "1029": [
+          2
+        ],
+        "1030": [
+          3
+        ],
+        "1031": [
+          2
+        ],
+        "1032": [
+          3
+        ],
+        "1033": [
+          3
+        ],
+        "1034": [
+          1
+        ],
+        "1035": [
+          2
+        ],
+        "1036": [
+          1
+        ],
+        "1037": [
+          2
+        ],
+        "1038": [
+          2
+        ],
+        "1039": [
+          3
+        ],
+        "1040": [
+          1
+        ],
+        "1041": [
+          3
+        ],
+        "1042": [
+          1
+        ],
+        "1043": [
+          1
+        ],
+        "1044": [
+          2
+        ],
+        "1045": [
+          3
+        ],
+        "1046": [
+          2
+        ],
+        "1047": [
+          3
+        ],
+        "1048": [
+          3
+        ],
+        "1049": [
+          1
+        ],
+        "1050": [
+          2
+        ],
+        "1051": [
+          1
+        ],
+        "1052": [
+          2
+        ],
+        "1053": [
+          2
+        ],
+        "1054": [
+          3
+        ],
+        "1055": [
+          1
+        ],
+        "1056": [
+          3
+        ],
+        "1057": [
+          1
+        ],
+        "1058": [
+          1
+        ],
+        "1059": [
+          2
+        ],
+        "1060": [
+          3
+        ],
+        "1061": [
+          2
+        ],
+        "1062": [
+          3
+        ],
+        "1063": [
+          3
+        ],
+        "1064": [
+          1
+        ],
+        "1065": [
+          2
+        ]
+      },
+      "hiddenRequirements": [],
+      "hiddenTasks": [],
+      "order": "desc",
+      "calendarAnchor": "2026-10-26",
+      "memberColors": {
+        "1": "violet",
+        "2": "blue",
+        "3": "amber"
+      }
+    },
+    "overview": {
+      "acceptance": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+      "keyItems": [
+        {
+          "id": "p54-p1-key-1",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        },
+        {
+          "id": "p54-p1-key-2",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        },
+        {
+          "id": "p54-p1-key-3",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        },
+        {
+          "id": "p54-p1-key-4",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        },
+        {
+          "id": "p54-p1-key-5",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        },
+        {
+          "id": "p54-p1-key-6",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        },
+        {
+          "id": "p54-p1-key-7",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        },
+        {
+          "id": "p54-p1-key-8",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        },
+        {
+          "id": "p54-p1-key-9",
+          "text": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+        }
+      ],
+      "architecture": {
+        "system": [],
+        "business": [],
+        "stackText": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "images": {
+          "stack": []
+        }
+      },
+      "stack": []
+    },
+    "riskExtras": {
+      "1211001": {
+        "collaborators": [
+          2
+        ],
+        "images": []
+      },
+      "1211002": {
+        "collaborators": [
+          3
+        ],
+        "images": []
+      },
+      "1211003": {
+        "collaborators": [
+          2
+        ],
+        "images": []
+      },
+      "1211004": {
+        "collaborators": [
+          3
+        ],
+        "images": []
+      },
+      "1211005": {
+        "collaborators": [
+          1
+        ],
+        "images": []
+      },
+      "1211006": {
+        "collaborators": [
+          1
+        ],
+        "images": []
+      }
+    },
+    "libraryLocalFiles": [
+      {
+        "id": "local:ref-r1",
+        "name": "演示项目资料165",
+        "size": 201,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-11",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-1",
+        "name": "演示项目资料166",
+        "size": 98304,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-10-26T01:30:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-2",
+        "name": "演示项目资料167",
+        "size": 2516582,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-10-27T06:20:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-3",
+        "name": "演示项目资料168",
+        "size": 131072,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-10-28T02:15:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-4",
+        "name": "演示项目资料169",
+        "size": 184320,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-10-30T01:40:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-5",
+        "name": "演示项目资料170",
+        "size": 245760,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-02T03:10:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-6",
+        "name": "演示项目资料171",
+        "size": 18432,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-03T08:25:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-7",
+        "name": "演示项目资料172",
+        "size": 4404019,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-05T02:00:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-8",
+        "name": "演示项目资料173",
+        "size": 3145728,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-06T06:45:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-9",
+        "name": "演示项目资料174",
+        "size": 26624,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-09T01:20:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-10",
+        "name": "演示项目资料175",
+        "size": 32768,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-10T02:35:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-11",
+        "name": "演示项目资料176",
+        "size": 327680,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-11T07:10:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-12",
+        "name": "演示项目资料177",
+        "size": 225280,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-12T01:50:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-13",
+        "name": "演示项目资料178",
+        "size": 368640,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-13T02:40:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-14",
+        "name": "演示项目资料179",
+        "size": 1887437,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-16T08:15:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-15",
+        "name": "演示项目资料180",
+        "size": 204800,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-17T03:30:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-16",
+        "name": "演示项目资料181",
+        "size": 409600,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-18T01:30:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-17",
+        "name": "演示项目资料182",
+        "size": 147456,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-19T06:10:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-18",
+        "name": "演示项目资料183",
+        "size": 5242880,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-20T02:00:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-19",
+        "name": "演示项目资料184",
+        "size": 22528,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-23T01:20:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-20",
+        "name": "演示项目资料185",
+        "size": 3460301,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-23T07:40:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-21",
+        "name": "演示项目资料186",
+        "size": 1468006,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-24T01:15:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-22",
+        "name": "演示项目资料187",
+        "size": 14336,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-24T02:05:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-23",
+        "name": "演示项目资料188",
+        "size": 2831155,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-24T02:30:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      {
+        "id": "local:ref-p42-p1-ref-24",
+        "name": "演示项目资料189",
+        "size": 77824,
+        "mime": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-24T03:00:00.000Z",
+        "uploader": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "previewContent": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      }
+    ],
+    "libraryFiles": {
+      "local:ref-r1": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-1": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-2": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-3": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-4": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-5": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-6": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-7": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-8": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-9": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-10": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-11": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-12": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-13": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-14": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-15": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-16": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-17": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-18": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-19": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-20": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-21": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-22": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-23": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      },
+      "local:ref-p42-p1-ref-24": {
+        "stage": "合成演示资料，用于展示项目协作、业务记录与人工确认。"
+      }
+    },
+    "libraryRepos": [
+      {
+        "id": "local:p45-p1-repository-1",
+        "name": "演示项目资料190",
+        "url": "",
+        "branch": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "maintainer": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-24T02:00:00.000Z"
+      },
+      {
+        "id": "local:p45-p1-repository-2",
+        "name": "演示项目资料191",
+        "url": "",
+        "branch": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "maintainer": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "description": "合成演示资料，用于展示项目协作、业务记录与人工确认。",
+        "createdAt": "2026-11-23T06:20:00.000Z"
+      }
+    ],
+    "presentation": {
+      "blocked": true
+    }
+  }
+}

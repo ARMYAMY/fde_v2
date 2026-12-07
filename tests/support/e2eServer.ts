@@ -37,6 +37,8 @@ db.insert(schema.users).values({ username: "fixture-first-login", role: "user", 
 db.insert(schema.stages).values([
   {name:"虚构商机阶段",stageType:"opportunity",isDefault:1},
   {name:"虚构项目阶段",stageType:"project",isDefault:1},
+  ...["产品定位","需求分析","原型设计","程序开发","软件测试","部署上线","持续迭代"]
+    .map((name, order) => ({name, order: order + 1, stageType:"project"})),
 ]).run();
 db.insert(schema.customerGroups).values({id:1,name:"远程测试客户",normalizedName:"browser-fixture"}).run();
 const quote="会议确认：资料中没有的信息保持为空，不推测、不编造。";
@@ -64,6 +66,8 @@ db.insert(schema.deliveryVersions).values({projectId:1,versionNo:"V0.1",name:"�
 const payload=ProjectAiCandidateSchema.parse({type:"requirement",version:1,sourceDocumentId:2,evidenceQuote:quote,evidenceLocator:{kind:"text",start:0,end:quote.length},title:"AI测试需求建议",customerStatement:quote,businessValue:"减少错误",priority:"high"});
 const run=db.insert(schema.projectAiRuns).values({projectId:2,sourceScopeJson:[2],model:"fixture-no-model-call",promptVersion:"fixture",inputHash:"fixture-input",status:"done",baseMemoryRevision:0,createdBy:2}).returning().get();
 db.insert(schema.projectAiCandidates).values({projectId:2,aiRunId:run.id,candidateType:payload.type,payloadJson:{...payload},sourceDocumentId:2,evidenceQuote:quote,evidenceLocatorJson:{...payload.evidenceLocator},dedupeKey:candidateDedupeKey(2,payload)}).run();
+const skippedPayload = ProjectAiCandidateSchema.parse({...payload, title:"暂不采用的测试需求"});
+db.insert(schema.projectAiCandidates).values({projectId:2,aiRunId:run.id,candidateType:skippedPayload.type,payloadJson:{...skippedPayload},sourceDocumentId:2,evidenceQuote:quote,evidenceLocatorJson:{...skippedPayload.evidenceLocator},dedupeKey:candidateDedupeKey(2,skippedPayload)}).run();
 
 db.insert(schema.projects).values({id:3,code:"BROWSER-003",name:"AI故障人工维护项目",customerGroupId:1,ownerUserId:2,businessType:"project",memoryRevision:1,summaryStatus:"stale",summaryGeneratedFromRevision:0}).run();
 db.insert(schema.projectMembers).values({projectId:3,userId:2,role:"owner",createdBy:1}).run();

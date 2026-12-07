@@ -1,0 +1,325 @@
+.p1-dialog.p57-export-dialog {
+  width: min(704px, calc(100vw - 32px)) !important;
+  max-width: 704px !important;
+  gap: 20px !important;
+  padding: 28px !important;
+  color: #203047;
+}
+.p57-export-dialog [data-slot="dialog-description"].p57-export-project {
+  font-size: 13px;
+  color: #6d7f96;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.p57-export-dialog .p57-export-body {
+  gap: 0;
+  padding: 0 1px 2px;
+}
+.p57-export-dialog .p57-export-formats {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  background: #f6f8fb;
+  border: 1px solid #dce5ef;
+  border-radius: 8px;
+  max-width: 100%;
+}
+.p57-export-formats label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 5px;
+  color: #6d7f96;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.p57-export-formats label.selected {
+  color: #d7192d;
+  background: #fff;
+  box-shadow: 0 1px 4px #20304712;
+}
+.p57-export-dialog input[type="checkbox"],
+.p57-export-dialog input[type="radio"] {
+  accent-color: #d7192d;
+  margin: 0;
+  flex: none;
+}
+.p57-export-formats input {
+  width: 13px;
+  height: 13px;
+}
+.p57-export-builder {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 22px;
+  min-width: 0;
+}
+.p57-export-selection {
+  min-width: 0;
+}
+.p57-export-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.p57-export-section-head strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.p57-export-select-all {
+  border: 0;
+  background: transparent;
+  padding: 3px 0;
+  color: #6d7f96;
+  font-size: 12px;
+  cursor: pointer;
+}
+.p57-export-select-all:hover {
+  color: #d7192d;
+}
+.p57-export-module {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 55px;
+  padding: 10px 0;
+  border-bottom: 1px solid #dce5ef;
+  cursor: pointer;
+}
+.p57-export-module:last-child {
+  border-bottom: 0;
+}
+.p57-export-module > input {
+  width: 16px;
+  height: 16px;
+}
+.p57-export-module-copy {
+  flex: 1;
+  min-width: 0;
+}
+.p57-export-module-copy > span {
+  display: block;
+  font-size: 13px;
+  color: #203047;
+}
+.p57-export-module-copy > small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #6d7f96;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.p57-export-module > svg {
+  flex: none;
+  color: #6d7f96;
+}
+.p57-export-options {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 11px;
+  padding-top: 17px;
+  margin-top: 16px;
+  border-top: 1px solid #dce5ef;
+}
+.p57-export-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 21px;
+  color: #38516f;
+  font-size: 13px;
+  cursor: pointer;
+}
+.p57-export-options input {
+  width: 16px;
+  height: 16px;
+}
+.p57-export-preview {
+  align-self: stretch;
+  min-width: 0;
+  padding: 17px 16px;
+  border-radius: 9px;
+  background: #f6f8fb;
+}
+.p57-export-preview-label {
+  display: block;
+  color: #6d7f96;
+  font-size: 12px;
+  margin-bottom: 13px;
+}
+.p57-export-root-file {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid #dce5ef;
+}
+.p57-export-root-file > svg {
+  color: #d7192d;
+  flex: none;
+  margin-top: 2px;
+}
+.p57-export-root-file > strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.p57-export-tree {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.p57-export-tree > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: #38516f;
+  font-size: 12px;
+  line-height: 1.7;
+  min-width: 0;
+}
+.p57-export-tree > li > svg {
+  flex: none;
+  color: #6d7f96;
+  margin-top: 3px;
+}
+.p57-export-tree > li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.p57-export-tree > li > small {
+  font-size: 11px;
+  color: #6d7f96;
+  white-space: nowrap;
+  margin-left: auto;
+  padding-left: 4px;
+}
+.p57-export-tree .p57-export-empty {
+  color: #6d7f96;
+}
+.p57-export-dialog [data-slot="dialog-footer"].p57-export-footer {
+  align-items: center;
+  gap: 10px;
+  padding-top: 18px;
+}
+.p57-export-selection-count {
+  margin-right: auto;
+  min-width: 0;
+  font-size: 12px;
+  color: #6d7f96;
+}
+.p57-export-dialog [data-slot="dialog-footer"] > button {
+  min-height: 40px;
+  font-size: 13px;
+  padding-inline: 16px;
+}
+.p57-export-dialog .p57-export-primary {
+  background: #d7192d;
+  color: #fff;
+  border-color: #d7192d;
+  gap: 7px;
+}
+.p57-export-dialog .p57-export-primary:hover {
+  background: #bd1426;
+}
+.p57-export-dialog input:disabled,
+.p57-export-dialog button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.p57-export-dialog[aria-busy="true"] input:disabled,
+.p57-export-dialog[aria-busy="true"] button:disabled {
+  cursor: wait;
+}
+.p57-export-error {
+  font-size: 13px;
+  line-height: 1.8;
+  color: #c9233c;
+  margin: 18px 0 0;
+  overflow-wrap: anywhere;
+}
+.p57-export-complete {
+  text-align: center;
+  padding: 24px 12px 34px;
+}
+.p57-export-complete-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  color: #178251;
+  background: #edf8f1;
+  margin-bottom: 18px;
+}
+.p57-export-complete h3 {
+  margin: 0 0 9px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.p57-export-complete p {
+  margin: 0;
+  color: #6d7f96;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.p57-export-complete small {
+  display: block;
+  margin-top: 24px;
+  color: #6d7f96;
+  font-size: 12px;
+}
+@media (max-width: 560px) {
+  .p1-dialog.p57-export-dialog {
+    width: calc(100vw - 24px) !important;
+    padding: 22px 19px !important;
+    gap: 18px !important;
+  }
+  .p57-export-builder {
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+  .p57-export-dialog [data-slot="dialog-footer"].p57-export-footer {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .p57-export-selection-count {
+    flex: 1 1 100%;
+    margin: 0 0 2px;
+  }
+  .p57-export-dialog [data-slot="dialog-footer"] > button:first-of-type {
+    margin-left: auto;
+  }
+  .p57-export-formats label {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+}
+@media (pointer: coarse) {
+  .p57-export-dialog [data-slot="dialog-footer"] > button {
+    min-height: 44px;
+  }
+  .p57-export-options label,
+  .p57-export-formats label {
+    min-height: 44px;
+  }
+  .p57-export-select-all {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

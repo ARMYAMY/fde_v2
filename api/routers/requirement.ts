@@ -1,5 +1,6 @@
+import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, like, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   evidenceLinks,
@@ -25,14 +26,34 @@ import {
   writeMemoryChange,
 } from "../services/projectMemoryAccess";
 import { listProjectMembers } from "../repositories/projectRepository";
+import { requirementDeletionProcedures } from "./requirementDeletion";
+import { duplicateRequirementCodes } from "../../domain/project/requirementTitles";
 
 const fields = z.object({
   title: z.string().trim().min(1).max(200),
   customerStatement: z.string().trim().max(5000).nullable().optional(),
   businessValue: z.string().trim().max(5000).nullable().optional(),
-  priority: z.enum(["high", "medium", "low"]).default("medium"),
+  priority: z.enum(["high", "medium", "low"]),
   ownerUserId: z.number().int().positive().nullable().optional(),
 });
+
+function projectDuplicateTitleCodes(
+  reader: Pick<ReturnType<typeof database>, "select">,
+  projectId: number,
+  title: string,
+  excludeRequirementId?: number
+) {
+  const rows = reader
+    .select({
+      id: requirements.id,
+      code: requirements.code,
+      title: requirements.title,
+    })
+    .from(requirements)
+    .where(and(eq(requirements.projectId, projectId), isNull(requirements.deletedAt)))
+    .all();
+  return duplicateRequirementCodes(rows, title, excludeRequirementId);
+}
 
 function snapshot(
   row: typeof requirements.$inferSelect
@@ -44,6 +65,7 @@ function snapshot(
     businessValue: row.businessValue,
     priority: row.priority,
     status: row.status,
+    stage: row.stage,
     ownerUserId: row.ownerUserId,
     confirmationNote: row.confirmationNote,
     rejectionReason: row.rejectionReason,
@@ -53,12 +75,13 @@ function snapshot(
 async function requirementWithAccess(
   user: { id: number; role: string },
   id: number,
-  mode: "read" | "edit" | "manage"
+  mode: "read" | "edit" | "manage",
+  includeDeleted = false,
 ) {
   const rows = await database()
     .select()
     .from(requirements)
-    .where(eq(requirements.id, id))
+    .where(and(eq(requirements.id, id), includeDeleted ? undefined : isNull(requirements.deletedAt)))
     .limit(1);
   if (!rows[0])
     throw new TRPCError({ code: "NOT_FOUND", message: "需求不存在" });
@@ -111,6 +134,7 @@ function nextTaskCode(
 }
 
 export const requirementRouter = createRouter({
+  ...requirementDeletionProcedures,
   list: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
@@ -126,12 +150,12 @@ export const requirementRouter = createRouter({
           ownerName: sql<
             string | null
           >`coalesce(${users.displayName}, ${users.username})`,
-          taskCount: sql<number>`(select count(*) from ${projectTaskRequirementLinks} ptrl where ptrl.requirement_id = ${requirements.id})`,
+          taskCount: sql<number>`(select count(*) from ${projectTaskRequirementLinks} ptrl inner join ${projectPlanItems} task on task.id = ptrl.task_id where ptrl.requirement_id = ${requirements.id} and task.deleted_at is null)`,
           sourceCount: sql<number>`(select count(*) from ${evidenceLinks} el where el.entity_type = 'requirement' and el.entity_id = ${requirements.id})`,
         })
         .from(requirements)
         .leftJoin(users, eq(users.id, requirements.ownerUserId))
-        .where(eq(requirements.projectId, input.projectId))
+        .where(and(eq(requirements.projectId, input.projectId), isNull(requirements.deletedAt)))
         .orderBy(desc(requirements.id));
       return rows.map(row => ({
         ...row.requirement,
@@ -168,9 +192,25 @@ export const requirementRouter = createRouter({
         );
       return { ...current, sources };
     }),
+  duplicateTitleCodes: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        title: fields.shape.title,
+        excludeRequirementId: z.number().int().positive().optional(),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      assertProjectMemoryWriteEnabled();
+      await requireProjectAccess(projectActor(ctx.user), input.projectId, "edit");
+      return projectDuplicateTitleCodes(
+        database(), input.projectId, input.title, input.excludeRequirementId
+      );
+    }),
   create: protectedQuery
     .input(
       fields.extend({
+        priority: fields.shape.priority.default("medium"),
         projectId: z.number().int().positive(),
         expectedProjectVersion: z.number().int().nonnegative(),
         activityId: z.string().uuid().optional(),
@@ -219,12 +259,18 @@ export const requirementRouter = createRouter({
           ),
           afterJson: snapshot(created),
         });
-        return created;
+        return {
+          ...created,
+          duplicateCodes: projectDuplicateTitleCodes(
+            tx, created.projectId, created.title, created.id
+          ),
+        };
       });
     }),
   update: protectedQuery
     .input(
       fields.partial().extend({
+        stage: z.enum(REQUIREMENT_STAGES).optional(),
         requirementId: z.number().int().positive(),
         expectedVersion: z.number().int().nonnegative(),
         expectedProjectVersion: z.number().int().nonnegative(),
@@ -255,6 +301,7 @@ export const requirementRouter = createRouter({
           message: "项目已更新，请刷新后重试",
         });
       const changes = {
+        ...(input.stage !== undefined ? { stage: input.stage } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.customerStatement !== undefined
           ? { customerStatement: input.customerStatement }
@@ -316,7 +363,12 @@ export const requirementRouter = createRouter({
           beforeJson: snapshot(loaded.current),
           afterJson: snapshot(after),
         });
-        return after;
+        return {
+          ...after,
+          duplicateCodes: input.title === undefined
+            ? []
+            : projectDuplicateTitleCodes(tx, after.projectId, after.title, after.id),
+        };
       });
     }),
   confirm: protectedQuery
@@ -686,7 +738,7 @@ export const requirementRouter = createRouter({
   history: protectedQuery
     .input(z.object({ requirementId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
-      await requirementWithAccess(ctx.user, input.requirementId, "read");
+      await requirementWithAccess(ctx.user, input.requirementId, "read", true);
       return database()
         .select()
         .from(requirementRevisions)

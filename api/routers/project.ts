@@ -1,3 +1,9 @@
+import { TechStackProjectSchema, SaveTechStackSchema } from "@contracts/projectTechStack";
+import { readProjectTechStack, saveProjectTechStack } from "../application/project/techStack";
+import { KeyItemsProjectSchema, KeyItemIdentitySchema, KeyItemCreateSchema, KeyItemUpdateSchema, KeyItemDeleteSchema } from "@contracts/projectKeyItems";
+import { ArchitectureReadSchema, ArchitectureCommitSchema, ArchitectureDraftSchema, ArchitectureOperationSchema } from "@contracts/projectArchitecture";
+import { readArchitecture, commitArchitecture, discardArchitectureDraft, readArchitectureOperation } from "../application/project/architecture";
+import { listProjectKeyItems, readProjectKeyItem, createProjectKeyItem, updateProjectKeyItem, deleteProjectKeyItem } from "../application/project/keyItems";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
@@ -9,17 +15,17 @@ import {
 import { createRouter, protectedQuery } from "../middleware";
 import { env } from "../lib/env";
 import {
-  getActiveMembership,
-  getProjectOverviewCounts,
-  getProjectDisplay,
-  getProjectRow,
-  listProjectMembers,
-  listApprovedProjectUsers,
-  listProjects,
-  listProjectStateHistory,
-} from "../repositories/projectRepository";
+  listProjectMemberOptions,
+  listReadableProjects,
+  readProjectDetail,
+  readProjectOverview,
+} from "../application/project/readProject";
 import { assertProjectSpaceEnabled } from "../services/featureFlags";
-import { canEditProject, canManageProject } from "../services/projectPolicy";
+import { updateProject } from "../application/project/updateProject";
+import {
+  changeProjectBlocked,
+  transferProjectOwner,
+} from "../application/project/catalog";
 import {
   addProjectMember,
   archiveProject,
@@ -28,7 +34,6 @@ import {
   convertProject,
   createProject,
   removeProjectMember,
-  updateProject,
   updateProjectMember,
 } from "../services/projectService";
 
@@ -45,40 +50,52 @@ function actor(user: { id: number; role: string }) {
   return { id: user.id, role: user.role };
 }
 
-async function detailFor(
-  user: { id: number; role: string },
-  projectId: number
-) {
-  const currentActor = actor(user);
-  const project = await getProjectRow(currentActor, projectId);
-  if (!project) {
+function projectOrNotFound<T>(result: T | null): T {
+  if (result === null) {
     throw new TRPCError({ code: "NOT_FOUND", message: "项目不存在或无权访问" });
   }
-  const membership =
-    user.role === "admin"
-      ? null
-      : await getActiveMembership(projectId, user.id);
-  const [members, history, display] = await Promise.all([
-    listProjectMembers(projectId),
-    listProjectStateHistory(projectId),
-    getProjectDisplay(currentActor, projectId),
-  ]);
-  return {
-    project,
-    customerName: display?.customerName ?? "",
-    ownerName: display?.ownerName ?? "",
-    stageName: display?.stageName ?? null,
-    stageColor: display?.stageColor ?? null,
-    members,
-    history,
-    abilities: {
-      canEdit: canEditProject(currentActor, project, membership),
-      canManage: canManageProject(currentActor, project),
-    },
-  };
+  return result;
 }
 
 export const projectRouter = createRouter({
+  getTechStack: protectedQuery.input(TechStackProjectSchema).query(({ input, ctx }) => {
+    assertProjectSpaceEnabled();
+    return readProjectTechStack(actor(ctx.user), input.projectId);
+  }),
+  saveTechStack: protectedQuery.input(SaveTechStackSchema).mutation(({ input, ctx }) => {
+    assertProjectSpaceEnabled();
+    return saveProjectTechStack(actor(ctx.user), input);
+  }),
+
+  getArchitecture: protectedQuery.input(ArchitectureReadSchema).query(({input,ctx}) =>
+    readArchitecture(actor(ctx.user), input.projectId, input.version)),
+  saveArchitecture: protectedQuery.input(ArchitectureCommitSchema).mutation(({input,ctx}) =>
+    commitArchitecture(actor(ctx.user), input)),
+  discardArchitectureDraft: protectedQuery.input(ArchitectureDraftSchema).mutation(({input,ctx}) =>
+    discardArchitectureDraft(actor(ctx.user), input)),
+  getArchitectureOperation: protectedQuery.input(ArchitectureOperationSchema).query(({input,ctx}) =>
+    readArchitectureOperation(actor(ctx.user), input.projectId, input.operationId)),
+  listKeyItems: protectedQuery.input(KeyItemsProjectSchema).query(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return listProjectKeyItems(actor(ctx.user),input.projectId);
+  }),
+  getKeyItem: protectedQuery.input(KeyItemIdentitySchema).query(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return readProjectKeyItem(actor(ctx.user),input);
+  }),
+  createKeyItem: protectedQuery.input(KeyItemCreateSchema).mutation(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return createProjectKeyItem(actor(ctx.user),input);
+  }),
+  updateKeyItem: protectedQuery.input(KeyItemUpdateSchema).mutation(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return updateProjectKeyItem(actor(ctx.user),input);
+  }),
+  deleteKeyItem: protectedQuery.input(KeyItemDeleteSchema).mutation(({input,ctx}) => {
+    assertProjectSpaceEnabled();
+    return deleteProjectKeyItem(actor(ctx.user),input);
+  }),
+
   featureFlags: protectedQuery.query(({ ctx }) => ({
     projectSpace: env.featureProjectSpace,
     legacyAssignment: env.featureLegacyAssignment,
@@ -107,7 +124,7 @@ export const projectRouter = createRouter({
 
   availableMembers: protectedQuery.query(() => {
     assertProjectSpaceEnabled();
-    return listApprovedProjectUsers();
+    return listProjectMemberOptions();
   }),
   list: protectedQuery
     .input(
@@ -123,21 +140,19 @@ export const projectRouter = createRouter({
     )
     .query(({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      return listProjects(actor(ctx.user), input);
+      return listReadableProjects(actor(ctx.user), input);
     }),
 
-  get: protectedQuery.input(ProjectIdSchema).query(({ input, ctx }) => {
+  get: protectedQuery.input(ProjectIdSchema).query(async ({ input, ctx }) => {
     assertProjectSpaceEnabled();
-    return detailFor(ctx.user, input.projectId);
+    return projectOrNotFound(await readProjectDetail(actor(ctx.user), input.projectId));
   }),
 
   getOverview: protectedQuery
     .input(ProjectIdSchema)
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      const detail = await detailFor(ctx.user, input.projectId);
-      const counts = await getProjectOverviewCounts(input.projectId);
-      return { ...detail, counts };
+      return projectOrNotFound(await readProjectOverview(actor(ctx.user), input.projectId));
     }),
 
   create: protectedQuery
@@ -206,6 +221,33 @@ export const projectRouter = createRouter({
     .mutation(({ input, ctx }) => {
       assertProjectSpaceEnabled();
       return changeProjectStatus(actor(ctx.user), input);
+    }),
+
+  changeBlocked: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        blocked: z.boolean(),
+        expectedVersion: z.number().int().nonnegative(),
+        reason: z.string().trim().min(1).max(500),
+      })
+    )
+    .mutation(({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      return changeProjectBlocked(actor(ctx.user), input);
+    }),
+
+  transferOwner: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        ownerUserId: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+      })
+    )
+    .mutation(({ input, ctx }) => {
+      assertProjectSpaceEnabled();
+      return transferProjectOwner(actor(ctx.user), input);
     }),
 
   addMember: protectedQuery

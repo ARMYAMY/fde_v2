@@ -1,0 +1,34 @@
+[Unit]
+Description=FDE integration service
+RequiresMountsFor=/data
+
+[Service]
+Type=exec
+User=fde
+Group=fde
+UMask=0077
+WorkingDirectory=/
+# Optional here only so a missing disk reaches ExecStartPre's precise guard.
+# start.sh still requires the real config before it can start the application.
+EnvironmentFile=-/data/fde/environments/integration/.env
+ExecStartPre=/usr/local/libexec/fde-integration-start check-mount
+ExecStart=/usr/local/libexec/fde-integration-start start
+KillMode=control-group
+TimeoutStopSec=30s
+Restart=on-abnormal
+
+# Same-host proxy reaches only 127.0.0.1:18080. The disposable CI VM adds
+# NetworkNamespacePath for BOTH services; never install that test drop-in.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+ProtectHome=yes
+ProtectSystem=strict
+# Missing paths must reach the guard without creating directories on the root disk.
+ReadWritePaths=-/data/fde/environments/integration/data/db
+ReadWritePaths=-/data/fde/environments/integration/data/project-files
+ReadWritePaths=-/data/fde/environments/integration/data/tmp
+ReadWritePaths=-/data/fde/environments/integration/logs
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,35 @@
+.fusion {
+  color: #203044;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.fusion h1 {
+  color: #172539;
+  font-size: clamp(1.4rem, 2.5vw, 1.875rem);
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.fusion-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.fusion-panel {
+  background: white;
+  border: 1px solid #dfe5eb;
+  border-radius: 10px;
+  padding: clamp(14px, 2vw, 24px);
+  min-width: 0;
+}
+.fusion-empty {
+  padding: 36px 14px;
+  color: #738094;
+  text-align: center;
+}
+.fusion [role="tabpanel"] {
+  min-width: 0;
+}

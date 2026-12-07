@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   backgroundJobs,
@@ -21,6 +20,8 @@ import {
 import { ProjectAiCandidateSchema } from "@contracts/projectMemoryAi";
 import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, displayParseError } from "@contracts/documentParsing";
 import { protectedQuery } from "../middleware";
+import { requestProjectAnalysis } from "../application/project-ai/requestAnalysis";
+import { requestProjectOrganize } from "../application/project-ai/requestOrganize";
 import { env } from "../lib/env";
 import { LLM_CONFIG } from "../lib/llm";
 import { resolveAiConfig } from "../services/aiServiceConfig";
@@ -449,101 +450,13 @@ export const projectMemoryAiProcedures = {
           code: "CONFLICT",
           message: "项目内容已更新，请刷新后重新发起整理",
         });
-      const sourceIds = [...new Set(input.sourceDocumentIds)].sort(
-        (a, b) => a - b
-      );
-      const sources = await database()
-        .select()
-        .from(sourceDocuments)
-        .where(
-          and(
-            eq(sourceDocuments.projectId, input.projectId),
-            inArray(sourceDocuments.id, sourceIds),
-            sql`${sourceDocuments.archivedAt} IS NULL`
-          )
-        );
-      if (sources.length !== sourceIds.length)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "部分资料不存在或不属于当前项目",
-        });
-      const unsupported = sources.find(
-        source =>
-          source.externalUrl && !source.contentText && !source.storageKey
-      );
-      if (unsupported)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `资料《${unsupported.title}》是外部链接，请先粘贴正文或上传文件`,
-        });
-      const inputHash = createHash("sha256")
-        .update(
-          `${input.expectedMemoryRevision}|${sources
-            .sort((a, b) => a.id - b.id)
-            .map(
-              source =>
-                `${source.id}:${source.version}:${source.fileSha256 ?? "text"}`
-            )
-            .join("|")}`
-        )
-        .digest("hex");
-      const inserted = await database()
-        .insert(projectAiRuns)
-        .values({
-          projectId: input.projectId,
-          status: "parsing",
-          sourceScopeJson: sourceIds,
-          model: LLM_CONFIG.model,
-          promptVersion: PROJECT_AI_PROMPT_VERSION,
-          inputHash,
-          baseMemoryRevision: input.expectedMemoryRevision,
-          createdBy: ctx.user.id,
-        })
-        .onConflictDoNothing()
-        .run();
-      const run = await database()
-        .select()
-        .from(projectAiRuns)
-        .where(
-          and(
-            eq(projectAiRuns.projectId, input.projectId),
-            eq(projectAiRuns.inputHash, inputHash),
-            eq(projectAiRuns.promptVersion, PROJECT_AI_PROMPT_VERSION)
-          )
-        )
-        .limit(1)
-        .then(rows => rows[0]);
-      if (!run)
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "无法创建AI整理批次",
-        });
-      if (
-        inserted.changes === 0 &&
-        ["done", "pending", "running", "parsing", "waiting_review"].includes(
-          run.status
-        )
-      )
-        return run;
-      if (run.status === "failed")
-        await database()
-          .update(projectAiRuns)
-          .set({
-            status: "parsing",
-            errorMessage: null,
-            completedAt: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectAiRuns.id, run.id));
-      const job = await enqueueBackgroundJob({
-        jobType: "project_organize",
-        businessKey: `project-organize:${run.id}:${PROJECT_AI_PROMPT_VERSION}`,
-        payload: { aiRunId: run.id },
+      return requestProjectOrganize({
+        projectId: input.projectId,
+        sourceDocumentIds: input.sourceDocumentIds,
+        expectedMemoryRevision: input.expectedMemoryRevision,
+        model: LLM_CONFIG.model,
         createdBy: ctx.user.id,
-        maxAttempts: 3,
       });
-      if (job.status === "failed") await retryFailedJob(job.id);
-      return { ...run, status: "parsing" as const };
     }),
 
   requestAiAnalysis: protectedQuery
@@ -562,95 +475,13 @@ export const projectMemoryAiProcedures = {
         "edit"
       );
       assertModelConfigured();
-      const sourceIds = [...new Set(input.sourceDocumentIds)].sort(
-        (a, b) => a - b
-      );
-      const rows = await database()
-        .select({
-          sourceId: sourceDocuments.id,
-          status: sourceDocumentExtractions.status,
-          version: sourceDocumentExtractions.version,
-          content: sourceDocumentExtractions.contentText,
-        })
-        .from(sourceDocuments)
-        .innerJoin(
-          sourceDocumentExtractions,
-          eq(sourceDocumentExtractions.sourceDocumentId, sourceDocuments.id)
-        )
-        .where(
-          and(
-            eq(sourceDocuments.projectId, input.projectId),
-            inArray(sourceDocuments.id, sourceIds),
-            inArray(sourceDocumentExtractions.status, ["ready", "confirmed"])
-          )
-        )
-        .orderBy(desc(sourceDocumentExtractions.version));
-      const latest = new Map<number, (typeof rows)[number]>();
-      for (const row of rows)
-        if (!latest.has(row.sourceId)) latest.set(row.sourceId, row);
-      if (latest.size !== sourceIds.length)
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: "请先完成全部资料解析，并确认低置信度OCR结果",
-        });
-      const inputHash = createHash("sha256")
-        .update(
-          sourceIds
-            .map(
-              id =>
-                `${id}:${latest.get(id)!.version}:${createHash("sha256")
-                  .update(latest.get(id)!.content ?? "")
-                  .digest("hex")}`
-            )
-            .join("|")
-        )
-        .digest("hex");
-      await database()
-        .insert(projectAiRuns)
-        .values({
-          projectId: input.projectId,
-          sourceScopeJson: sourceIds,
-          model: LLM_CONFIG.model,
-          promptVersion: PROJECT_AI_PROMPT_VERSION,
-          inputHash,
-          baseMemoryRevision: access.project.memoryRevision,
-          createdBy: ctx.user.id,
-        })
-        .onConflictDoNothing();
-      const runs = await database()
-        .select()
-        .from(projectAiRuns)
-        .where(
-          and(
-            eq(projectAiRuns.projectId, input.projectId),
-            eq(projectAiRuns.inputHash, inputHash),
-            eq(projectAiRuns.promptVersion, PROJECT_AI_PROMPT_VERSION)
-          )
-        )
-        .limit(1);
-      const run = runs[0];
-      if (run.status === "failed")
-        await database()
-          .update(projectAiRuns)
-          .set({
-            status: "pending",
-            errorMessage: null,
-            completedAt: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectAiRuns.id, run.id));
-      const job = await enqueueBackgroundJob({
-        jobType: "project_candidate_extract",
-        businessKey: `project-candidates:${run.id}:${PROJECT_AI_PROMPT_VERSION}`,
-        payload: { aiRunId: run.id },
+      return requestProjectAnalysis({
+        projectId: input.projectId,
+        sourceDocumentIds: input.sourceDocumentIds,
+        model: LLM_CONFIG.model,
+        baseMemoryRevision: access.project.memoryRevision,
         createdBy: ctx.user.id,
-        maxAttempts: 3,
       });
-      if (job.status === "failed") await retryFailedJob(job.id);
-      return {
-        ...run,
-        status: run.status === "failed" ? "pending" : run.status,
-      };
     }),
 
   aiRunStatus: protectedQuery
@@ -888,6 +719,7 @@ export const projectMemoryAiProcedures = {
               .from(requirements)
               .where(
                 and(
+                  isNull(requirements.deletedAt),
                   eq(requirements.projectId, input.projectId),
                   inArray(requirements.id, targetIds)
                 )
@@ -910,6 +742,7 @@ export const projectMemoryAiProcedures = {
               .from(projectPlanItems)
               .where(
                 and(
+                  isNull(projectPlanItems.deletedAt),
                   eq(projectPlanItems.projectId, input.projectId),
                   inArray(projectPlanItems.id, targetIds)
                 )

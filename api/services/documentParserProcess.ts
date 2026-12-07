@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath as resolveFileUrlPath } from "node:url";
 import type { ParsedDocument } from "./documentParser";
+import { appLifecycle, ShutdownCancellation } from "../core/runtime/lifecycle";
 import {
   DOCUMENT_PARSE_TIMEOUT_MS,
   MAX_CONCURRENT_DOCUMENT_PARSERS,
@@ -17,6 +18,12 @@ export type DocumentParseOptions = {
 // excess work instead of retaining an unbounded queue of uploaded documents.
 let activeParsers = 0;
 const MAX_OUTPUT_BYTES = 2_000_000;
+const stopParsers = new Set<() => void>();
+appLifecycle.onStop("document-parsers", () => {
+  let failed = false;
+  for (const stop of stopParsers) { try { stop(); } catch { failed = true; } }
+  if (failed) throw Error("DOCUMENT_PARSER_STOP_FAILED");
+});
 
 /**
  * 生产构建时 worker 与 boot.js 一起打包在 dist/；vite dev 直接跑源码时
@@ -36,6 +43,10 @@ export async function parseInChildProcess(
   filePath: string,
   options: DocumentParseOptions = {}
 ): Promise<ParsedDocument> {
+  return appLifecycle.track(() => parseOwnedProcess(filePath, options));
+}
+
+async function parseOwnedProcess(filePath: string, options: DocumentParseOptions): Promise<ParsedDocument> {
   const { signal, timeoutMs = DOCUMENT_PARSE_TIMEOUT_MS } = options;
   if (signal?.aborted) throw new Error("DOCUMENT_PARSE_ABORTED");
   if (
@@ -71,6 +82,11 @@ export async function parseInChildProcess(
         child.kill("SIGKILL");
       };
       const onAbort = () => stop("DOCUMENT_PARSE_ABORTED");
+      const onShutdown = () => {
+        failure ??= new ShutdownCancellation("DOCUMENT_PARSE_ABORTED");
+        child.kill("SIGKILL");
+      };
+      stopParsers.add(onShutdown);
       const timer = setTimeout(() => stop("DOCUMENT_PARSE_TIMEOUT"), timeoutMs);
       signal?.addEventListener("abort", onAbort, { once: true });
       child.stdout.setEncoding("utf8");
@@ -86,6 +102,7 @@ export async function parseInChildProcess(
       child.stdin.on("error", () => stop("DOCUMENT_PARSE_FAILED"));
       child.on("error", () => stop("DOCUMENT_PARSE_FAILED"));
       child.on("close", code => {
+        stopParsers.delete(onShutdown);
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         if (failure) {

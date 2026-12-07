@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, isNull, desc, eq, lt, or, sql, type SQL } from "drizzle-orm";
 import {
   actionItems,
   customerGroups,
@@ -14,7 +14,7 @@ import {
   weeklyProgress,
 } from "@db/schema";
 import { getDb } from "../queries/connection";
-import type { ProjectActor } from "../services/projectPolicy";
+import type { ProjectActor } from "../../domain/project/access";
 import { projectScope } from "./accessScope";
 
 export type ProjectListInput = {
@@ -208,7 +208,7 @@ export async function getProjectOverviewCounts(projectId: number) {
           unassigned: sql<number>`sum(case when ${projectPlanItems.itemType} = 'task' and ${projectPlanItems.ownerUserId} is null and ${projectPlanItems.status} not in ('done','cancelled') then 1 else 0 end)`,
         })
         .from(projectPlanItems)
-        .where(eq(projectPlanItems.projectId, projectId)),
+        .where(and(isNull(projectPlanItems.deletedAt), eq(projectPlanItems.projectId, projectId))),
       getDb()
         .select({
           total: sql<number>`count(*)`,

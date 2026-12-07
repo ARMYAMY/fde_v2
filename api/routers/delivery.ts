@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   deliveryArtifacts,
@@ -116,8 +116,9 @@ export const deliveryRouter = createRouter({
           .where(inArray(deploymentRecords.deliveryVersionId, ids))
           .orderBy(desc(deploymentRecords.deployedAt)),
         database()
-          .select()
+          .select({ ...getTableColumns(deliveryRequirementLinks), deletedAt: requirements.deletedAt })
           .from(deliveryRequirementLinks)
+          .innerJoin(requirements, eq(requirements.id, deliveryRequirementLinks.requirementId))
           .where(
             and(
               eq(deliveryRequirementLinks.projectId, input.projectId),
@@ -138,7 +139,7 @@ export const deliveryRouter = createRouter({
           item => item.deliveryVersionId === version.id
         ),
         warnings: [
-          ...(links.some(link => link.deliveryVersionId === version.id)
+          ...(links.some(link => link.deliveryVersionId === version.id && (!link.deletedAt || ["accepted", "deprecated"].includes(version.status)))
             ? []
             : ["未关联需求"]),
           ...(artifacts.some(item => item.deliveryVersionId === version.id)
@@ -240,6 +241,7 @@ export const deliveryRouter = createRouter({
           .from(requirements)
           .where(
             and(
+              isNull(requirements.deletedAt),
               eq(requirements.projectId, input.projectId),
               inArray(requirements.id, requirementIds)
             )
@@ -405,6 +407,7 @@ export const deliveryRouter = createRouter({
           .from(requirements)
           .where(
             and(
+              isNull(requirements.deletedAt),
               eq(requirements.projectId, loaded.current.projectId),
               inArray(requirements.id, requirementIds)
             )
@@ -439,10 +442,13 @@ export const deliveryRouter = createRouter({
             code: "CONFLICT",
             message: "交付版本已被其他人更新",
           });
-        tx.delete(deliveryRequirementLinks)
-          .where(
-            eq(deliveryRequirementLinks.deliveryVersionId, loaded.current.id)
-          )
+        // A historical delivery keeps its references to withdrawn requirements.
+        const activeIds = tx.select({ id: requirements.id }).from(requirements)
+          .where(and(eq(requirements.projectId, loaded.current.projectId), isNull(requirements.deletedAt)));
+        tx.delete(deliveryRequirementLinks).where(and(
+          eq(deliveryRequirementLinks.deliveryVersionId, loaded.current.id),
+          inArray(deliveryRequirementLinks.requirementId, activeIds)
+        ))
           .run();
         for (const requirementId of requirementIds)
           tx.insert(deliveryRequirementLinks)
@@ -872,9 +878,8 @@ export const deliveryRouter = createRouter({
           database()
             .select()
             .from(deliveryRequirementLinks)
-            .where(
-              eq(deliveryRequirementLinks.deliveryVersionId, loaded.current.id)
-            ),
+            .innerJoin(requirements, eq(requirements.id, deliveryRequirementLinks.requirementId))
+            .where(and(eq(deliveryRequirementLinks.deliveryVersionId, loaded.current.id), isNull(requirements.deletedAt))),
         ]);
         if (!tests.length || tests.some(item => item.failedCount > 0))
           throw new TRPCError({

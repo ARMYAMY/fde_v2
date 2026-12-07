@@ -8,6 +8,7 @@ import {
   primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import { REQUIREMENT_STAGES } from "../contracts/requirementStage";
 
 // ── Users ───────────────────────────────────────────────
 
@@ -162,10 +163,12 @@ export const projects = sqliteTable(
     businessType: text("business_type").notNull().default("opportunity"),
     stageId: integer("stage_id"),
     status: text("status").notNull().default("active"),
+    isBlocked: integer("is_blocked").notNull().default(0),
     accessLevel: text("access_level").notNull().default("internal"),
     background: text("background"),
     objective: text("objective"),
     scope: text("scope"),
+    acceptance: text("acceptance"),
     currentSituation: text("current_situation"),
     ownerUserId: integer("owner_user_id")
       .notNull()
@@ -200,6 +203,68 @@ export const projects = sqliteTable(
     index("idx_projects_updated").on(table.updatedAt, table.id),
   ]
 );
+
+// Stable keys and tombstones make ambiguous create/delete responses recoverable.
+export const projectKeyItems = sqliteTable("project_key_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  key: text("key").notNull(),
+  text: text("text").notNull(),
+  initialText: text("initial_text").notNull(),
+  version: integer("version").notNull().default(0),
+  lastOperation: text("last_operation").notNull(),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  updatedBy: integer("updated_by").notNull().references(() => users.id),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+  deletedAt: integer("deleted_at", { mode: "timestamp" }),
+}, table => [
+  uniqueIndex("idx_project_key_items_key").on(table.projectId, table.key),
+  index("idx_project_key_items_order").on(table.projectId, table.createdAt, table.id),
+]);
+
+// Published snapshots retain their immutable files even after a later removal.
+export const projectArchitectureFiles = sqliteTable("project_architecture_files", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  key: text("key").notNull(),
+  draftId: text("draft_id").notNull(),
+  name: text("name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  size: integer("size").notNull(),
+  sha256: text("sha256").notNull(),
+  storageKey: text("storage_key").notNull(),
+  state: text("state", { enum: ["staged", "published", "discarded"] }).notNull().default("staged"),
+  uploadedBy: integer("uploaded_by").notNull().references(() => users.id),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+  clearedAt: integer("cleared_at", { mode: "timestamp" }),
+}, table => [uniqueIndex("idx_project_architecture_file_key").on(table.projectId, table.key)]);
+export const projectArchitectureCollections = sqliteTable("project_architecture_collections", {
+  projectId: integer("project_id").primaryKey().references(() => projects.id),
+  version: integer("version").notNull().default(0),
+});
+export const projectArchitectureDrafts = sqliteTable("project_architecture_drafts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  draftId: text("draft_id").notNull(),
+  actorId: integer("actor_id").notNull().references(() => users.id),
+  cancelled: integer("cancelled").notNull().default(0),
+  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+}, table => [uniqueIndex("idx_project_architecture_draft").on(table.projectId, table.draftId)]);
+export const projectArchitectureRevisions = sqliteTable("project_architecture_revisions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().references(() => projects.id),
+  version: integer("version").notNull(),
+  operationId: text("operation_id").notNull(),
+  requestHash: text("request_hash").notNull(),
+  snapshot: text("snapshot", { mode: "json" }).$type<{ system: string[]; business: string[] }>().notNull(),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+}, table => [
+  uniqueIndex("idx_project_architecture_revision").on(table.projectId, table.version),
+  uniqueIndex("idx_project_architecture_operation").on(table.projectId, table.operationId),
+]);
 
 export const projectMembers = sqliteTable(
   "project_members",
@@ -740,6 +805,7 @@ export const requirements = sqliteTable(
       .references(() => projects.id),
     code: text("code").notNull(),
     title: text("title").notNull(),
+    stage: text("stage", { enum: REQUIREMENT_STAGES }).notNull().default("产品定位"),
     customerStatement: text("customer_statement"),
     businessValue: text("business_value"),
     priority: text("priority").notNull().default("medium"),
@@ -749,6 +815,8 @@ export const requirements = sqliteTable(
     confirmedBy: integer("confirmed_by").references(() => users.id),
     confirmedAt: integer("confirmed_at", { mode: "timestamp" }),
     rejectionReason: text("rejection_reason"),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     version: integer("version").notNull().default(0),
     createdBy: integer("created_by")
       .notNull()
@@ -838,6 +906,8 @@ export const projectPlanItems = sqliteTable(
     blockerNote: text("blocker_note"),
     notes: text("notes"),
     sortOrder: integer("sort_order").notNull().default(0),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     version: integer("version").notNull().default(0),
     createdBy: integer("created_by")
       .notNull()
@@ -2246,3 +2316,22 @@ export const quoteSettings = sqliteTable("quote_settings", {
     () => new Date()
   ),
 });
+
+// Ordered stack and durable receipts for recovering an acknowledged or lost save.
+export const projectTechStacks = sqliteTable("project_tech_stacks", {
+  projectId: integer("project_id").primaryKey().references(() => projects.id),
+  version: integer("version").notNull(),
+  rowsJson: text("rows_json").notNull(),
+});
+
+export const projectTechStackOperations = sqliteTable(
+  "project_tech_stack_operations",
+  {
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    actorId: integer("actor_id").notNull().references(() => users.id),
+    operationId: text("operation_id").notNull(),
+    expectedVersion: integer("expected_version").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+  },
+  table => [primaryKey({ columns: [table.projectId, table.actorId, table.operationId] })]
+);

@@ -2,39 +2,120 @@
 
 负责商机／项目列表与详情、成员、阶段、状态和基础信息；资料／AI、需求计划和交付属于关联子模块，修改时分别核对。主要维护人、替补检查人：待团队指定。
 
-## 当前入口与后续样板
+## 当前实现入口
 
-本卡当前事实来自固定 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`。本提交只建文档，业务样板是独立后续 PR；该 PR 合入后应更新此表的实际状态。
+首次盘点基于 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`；项目读取样板见 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114)，项目基础信息更新样板见 [Issue #118](https://github.com/ARMYAMY/fde_v2/issues/118)。A 的密码登录与项目读取已进入 `dev-architecture`，工程基础见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)。各项远程 CI、评审、审批例外及合入证据统一查关联 PR／Issue，不在模块卡缓存临时状态。源码已实现不等于完成业务验收，也不授予 main 发布或服务器操作权限。
 
-| 职责 | 当前路径 | 后续样板目标与状态 |
+| 职责 | 实际路径 | 边界与验证证据 |
 | --- | --- | --- |
-| 页面 | [ProjectList](../../../src/pages/ProjectList.tsx)、[ProjectOverview](../../../src/pages/ProjectOverview.tsx) | 现有页面保持兼容；首轮不重写 UI 或全部 Tab |
-| 接口 | [project router](../../../api/routers/project.ts)、[路由注册](../../../api/router.ts) | 保留输入、输出、特性开关和错误语义，读取聚合委托应用用例 |
-| 纯权限规则 | [projectPolicy](../../../api/services/projectPolicy.ts) | 待样板 PR 提取至 domain/project/access.ts；旧路径兼容重导出，不复制第二份逻辑 |
-| 读取用例 | project router 中的详情聚合 | 待样板 PR 提取至 api/application/project/readProject.ts；未合入前仍按旧入口定位 |
+| 页面 | [ProjectList](../../../src/pages/ProjectList.tsx)、[ProjectOverview](../../../src/pages/ProjectOverview.tsx) | 保留原页面、UI 和各 Tab；密码登录边界另见[身份模块卡](identity.md) |
+| 接口 | [project router](../../../api/routers/project.ts)、[路由注册](../../../api/router.ts) | 读取与 update 委托应用用例；router 继续负责 schema、protectedQuery、特性开关及原错误协议，其余写接口保持原入口 |
+| 纯权限规则 | [domain/project/access.ts](../../../domain/project/access.ts) | 已提取为单一权威实现，角色与访问语义保持；旧 [projectPolicy](../../../api/services/projectPolicy.ts) 只兼容重导出 |
+| 读取用例 | [api/application/project/readProject.ts](../../../api/application/project/readProject.ts) | 承接列表、可选成员、详情、概览四个读取用例，正式运行验证记录见 PR #114 |
 | 数据读取 | [projectRepository](../../../api/repositories/projectRepository.ts)、[accessScope](../../../api/repositories/accessScope.ts) | SQL 范围、分页及关联保持；首轮不改表结构 |
-| 业务写入 | [projectService](../../../api/services/projectService.ts)、[Outbox](../../../api/services/domainOutbox.ts) | 保持事务、version、审计、历史和事件，写入重构另按 B 范围确认 |
+| 更新用例 | [updateProject](../../../api/application/project/updateProject.ts)、[writeAccess](../../../api/application/project/writeAccess.ts) | 基础信息更新编排权限、字段、同步事务、审计、历史及 Outbox；共享可编辑项目检查、NOT_FOUND 与 CONFLICT 行为 |
+| 更新数据访问 | [projectWriteRepository](../../../api/repositories/projectWriteRepository.ts) | 共享 SQL、同步事务入口、审计与历史写入，供新用例与旧 service 复用；版本匹配后更新项目及记忆元数据 |
+| AI 分析请求编排 | [requestAnalysis](../../../api/application/project-ai/requestAnalysis.ts) | #120 本批仅提取资料选择、输入指纹、批次复用和入队；路由保留原鉴权、开关与模型检查顺序 |
+| AI 分析请求数据访问 | [projectAiAnalysisRepository](../../../api/repositories/projectAiAnalysisRepository.ts) | 原资料范围/版本查询和 run 持久化的单一实现；不改变表、唯一键或分步失败行为 |
+| 项目整理请求编排 | [requestOrganize](../../../api/application/project-ai/requestOrganize.ts) | 项目页面主入口的资料检查、指纹、批次复用、缺任务恢复与入队；原 route 保留鉴权、开关、模型配置及修订检查 |
+| 项目整理请求数据访问 | [organizeRepository](../../../db/repositories/project-ai/organizeRepository.ts) | 本批达到 v3 的 db/repositories 目标；资料查询、run 创建/查找、任务存在性与失败重置保留原 SQL |
+| 候选生成用例 | [extractCandidates](../../../api/application/project-ai/extractCandidates.ts) | 组织最新可用解析、项目快照、原模型提示词/参数、证据过滤和保存；旧 handleCandidateExtractJob 仅适配 |
+| 候选生成数据访问 | [candidateRepository](../../../db/repositories/project-ai/candidateRepository.ts) | 原批次/资料/上下文/待确认查询、生成专用去重查询；候选插入与 run 完成仍同一同步事务，失败状态沿原路径写回 |
+| 兼容与其他写入 | [projectService](../../../api/services/projectService.ts)、[Outbox](../../../api/services/domainOutbox.ts) | update 兼容重导出到新用例，其余 13 个函数主体保留；创建、成员、阶段及 AI 等不随此次迁移重写 |
 | 约定 | [contracts/project.ts](../../../contracts/project.ts) | schema 与业务规则分工，不改权限和公共协议 |
 
-目标路径尚未在本提交落地，因此不设指向不存在文件的链接。先在任务 PR 核对真实提取路径和兼容出口，再更新此卡。
+当前读取路径为：原页面 → project router → readProject 应用用例 → 项目 repository／SQL 范围，应用用例调用 domain 的权限规则。列表用例为 listReadableProjects，可选成员为 listProjectMemberOptions；readProjectDetail 先获取受范围限制的项目，未获准时返回 null，不继续查询成员／历史；readProjectOverview 在已获准详情之后查询统计。router 将空结果转换为原有 NOT_FOUND 响应。
+
+更新路径为：project router → updateProject 应用用例 → writeAccess／domain 权限规则 → projectWriteRepository 同步事务。项目字段、version、memoryRevision、摘要状态、审计、访问级别历史及 Outbox 在同一事务中写入；版本不匹配返回原 CONFLICT，Outbox 写入故障使整笔事务回滚。不可见项目、无编辑权限与更改访问级别的管理权限仍按原行为区分。
+
+保留两项历史兼容边界：空变更在权限检查后直接返回，仍不校验传入的旧版本；有变更时返回原响应快照，数据库中的记忆元数据和更新时间另外推进。这是本次保持的旧行为，不是新功能应复制的推荐设计。旧 projectPolicy 不保存第二份规则，旧 projectService 的 update 仅兼容重导出；共享访问与数据辅助函数由新旧路径共同使用，不复制权威实现。创建、成员、阶段和其余 AI 能力保留既有路径，不是全部项目写入或全模块六层迁移完成。
+
+Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema、特性开关、用户范围、项目 edit 权限与模型可用性检查，再委托 requestAnalysis 应用用例，经 projectAiAnalysisRepository 访问资料及批次，复用原 backgroundJobs 入队与重试。原生成 Worker 与九类人工确认共享事务引擎不迁移、不复制，公开接口与前端不变；避开 #121 项目前端及 #66 知识包导航。
+
+请求仍按规范化来源 ID、最新可用解析版本和内容计算原输入指纹，复用同项目/指纹/提示版本的 run 与业务键任务。保持原分步持久化：run 已创建但入队失败时，重复请求修复缺失任务；已失败 run 重置后，响应沿用原快照而仅显式覆盖 status。它不是将整个请求改为原子事务。采纳中的正式记录、证据、审计、事件、Outbox 和直接入队的摘要任务仍使用原共享事务。
+
+[Issue #123](https://github.com/ARMYAMY/fde_v2/issues/123) 区分另一条项目页面主入口 `requestProjectOrganize`：它由 [projectMemoryAiProcedures](../../../api/routers/projectMemoryAiProcedures.ts) 保留接口检查，并委托 [requestOrganize](../../../api/application/project-ai/requestOrganize.ts) 编排，按记忆修订号、来源版本和文件摘要计算指纹，经 `project_organize` Worker 复用解析后再抽取候选，不是上述 requestAiAnalysis 应用用例。原实现的入队失败恢复缺陷已由 [PR #124 首轮 CI](https://github.com/ARMYAMY/fde_v2/actions/runs/46367286234) 复现；最小修复只让既存 `parsing` 批次在缺少原业务键任务时补建，唯一键处理重复入队。有任务的 parsing、done/pending/running/waiting_review 仍原样返回；failed 的原重试路径不变。不扩展协议、不迁移生成/确认引擎、不接触 #121/#66 前端。隔离测试覆盖本入口经真实队列、受控模型到人工确认正式需求的链路，以及同进程并发恢复、丢响应、任务/终态兼容和权限/版本边界；修复与合入后的通过证据查 [PR #124](https://github.com/ARMYAMY/fde_v2/pull/124)，不能以测试定义代替验收。
+
+## 本批迁移前后与剩余过渡
+
+[Issue #125](https://github.com/ARMYAMY/fde_v2/issues/125) 的调用链为：原页面 → `requestProjectOrganize` 路由 → requestOrganize 应用用例 → db 仓储及原队列；解析、候选生成和人工确认仍复用原服务。原路由本入口中的编排与 SQL 实质迁出，不保留第二份实现。失败 run 的旧返回快照、分步成功和 #123 恢复语义保持；两个分析入口的指纹不同，不强行合并。已有 26 项后端贯通用例及 Excel 失败重试等原回归保持，正式结果以本批 PR/实际 dev push CI 为准。
+
+| 职责 | 迁移前 | 本批后 | 剩余安排 |
+| --- | --- | --- | --- |
+| 整理请求编排 | AI 路由内 | api/application/project-ai/requestOrganize.ts | 已提取本用例；生成/确认另批 |
+| 整理资料与批次数据访问 | AI 路由内 | db/repositories/project-ai/organizeRepository.ts | 新仓储进入目标数据目录 |
+| 其他数据访问与连接 | api/repositories、api/queries | 本批保持 | 按模块另批迁至目标 db；不复制连接或算法 |
+| 交互接口 | api/routers、routes | 本批保留兼容 | 以后评估迁入 api/interfaces，不夹带本次 |
 
 ## 数据、权限和调用方
 
 项目读取至少关联 projects、projectMembers、customerGroups、users、stages；列表还展示 nextAction，概览计数关联需求、计划、资料、风险等板块。数据结构见 [db/schema.ts](../../../db/schema.ts)，连接见 [connection](../../../api/queries/connection.ts)。不能把“项目页面”理解成只依赖一个表。
 
-列表和详情使用 SQL 访问范围；abilities 与写入使用纯权限规则，两者需按合法数据和角色矩阵联合验证。保持 internal／restricted／confidential、负责人、成员、观察者和管理员的既有含义，不在架构移动中重新定义权限。
+列表和详情使用 SQL 访问范围；abilities 与写入使用 domain 纯权限规则，两者需按合法数据和角色矩阵联合验证。保持 internal／restricted／confidential、负责人、成员、观察者和管理员的既有含义，不在架构移动中重新定义权限。
 
 调用方包括项目页面、资料权限、计划、AI 审核、交付，以及报价／合同的项目关联。修改共享规则或读取结果时，应查这些调用方。frontend 对 AppRouter 的纯类型导入不是后端运行时代码，但仍需遵守浏览器边界检查。
 
-现有 AppShell 会额外请求客户、待办、管理员计数和特性开关；ProjectOverview 会组合资料、AI、计划和交付组件。首轮聚焦登录后列表／基础详情读取，其他能力保留原实现，不通过删除既有接口来得到小骨架。
+现有 AppShell 会额外请求客户、待办、管理员计数和特性开关；ProjectOverview 会组合资料、AI、计划和交付组件。样板聚焦登录后列表／基础详情读取，以及一个基础信息更新用例，其他能力保留原实现，不通过删除既有接口来得到小骨架。
 
 ## 验证与禁止事项
 
-- [projectPolicy.test.ts](../../../api/services/projectPolicy.test.ts)：访问级别、成员和观察者规则。
-- [authHttp.test.ts](../../../tests/integration/authHttp.test.ts)：真实 HTTP 权限、越权拒绝、业务写入与审计／Outbox 一致性。
-- [projects.spec.ts](../../../tests/e2e/projects.spec.ts)、[project-create.spec.ts](../../../tests/e2e/project-create.spec.ts)：现有项目和创建浏览器路径。
-- 后续涉及任务和恢复时，补 [concurrencyRecovery](../../../tests/integration/concurrencyRecovery.test.ts)、[projectRecovery](../../../tests/integration/projectRecovery.test.ts) 的适用范围。
+### 候选生成主体迁移（Issue #128）
 
-本轮文档没有运行这些测试。后续正式 CI 使用独立合成库，覆盖未登录、无关用户、允许角色、非法编号、分页／过滤及列表详情口径，记录实际来源、目标和被测候选 SHA。
+当前链路：原 API 请求 → 原队列/Worker 注册 → handleCandidateExtractJob 兼容适配 → extractProjectCandidates 应用用例 → db 仓储 + 原模型能力。旧生成函数主体与 findCandidateDuplicate SQL 已迁出，原入口没有保留第二份编排。提示词、schema、来源顺序、项目快照转换、模型参数、证据过滤、结果计数和保存事务保持。上文 #120/#125 中“生成引擎仍在原服务”描述的是其当批范围；当前生成主体以本节和新用例为准，旧服务仅保留生成适配入口及待迁的其他职责。
+
+[Issue #179](https://github.com/ARMYAMY/fde_v2/issues/179) 将展示、引用匹配、定位及去重材料构造提取至 [candidateRules](../../../domain/project-ai/candidateRules.ts)。[candidateDedupeKey](../../../api/core/project-ai/candidateDedupeKey.ts) 对材料计算 SHA-256。旧服务保留调用方使用的导出，并把同一定位函数和去重函数传给生成用例。仓储在保存候选的同步事务内计算键，单条审核沿旧入口校验已有键。
+
+既有26项 [pipeline](../../../tests/integration/projectAiPipeline.test.ts)、[生成/确认工作流](../../../api/services/projectAiWorkflow.test.ts) 和 [文件故障](../../../tests/integration/documentFailure.test.ts) 保留；本批不通过改测试、提示词或重试语义让迁移变绿。原执行权/迟到输出、来源变化等风险仍另验，不因代码搬迁视为已修复。实施 #128 时，PR #127 正在修改模块地图与前端，#128 通过本卡登记了生成用例的入口。
+
+本批来源、目标、CI 和未覆盖项见 [Issue #128](https://github.com/ARMYAMY/fde_v2/issues/128) 关联 PR。完成作者自检和 CI 后交用户指定 PR Agent 评审，通过前保持未合并；作者自检不代替该评审。源码迁移不等于 main 晋级、服务器部署或真实模型/客户业务验收。
+
+- [projectPolicy.test.ts](../../../api/services/projectPolicy.test.ts)：继续通过旧兼容入口验证 domain 权威实现的访问级别、成员和观察者规则。
+- [authHttp.test.ts](../../../tests/integration/authHttp.test.ts)：保留原 HTTP 权限和事务用例，新增项目读取兼容场景；按三个访问级别展开，加上非零跨项目聚合、过滤分页和匿名／非法编号／缺失项目边界，共定义六项读取场景，不代表本轮已执行通过。
+- 同一 HTTP 文件的 update 兼容测试共定义 12 个实例，覆盖全部普通字段、负责人／管理员访问级别修改、三类访问级别权限、`canViewConfidential=0` 成员／观察者拒绝、匿名／非法／跨项目边界、重复版本、空变更旧版本、原响应快照与数据库新元数据，以及真实 Outbox 插入故障的整笔回滚。另模拟事务提交后丢失适配器响应，确认客户端报错后按旧版本重试不会重复写入；这不等于 TCP 或浏览器故障恢复验收。
+- [projects.spec.ts](../../../tests/e2e/projects.spec.ts)、[project-create.spec.ts](../../../tests/e2e/project-create.spec.ts)：现有项目和创建浏览器路径。
+- [concurrencyRecovery](../../../tests/integration/concurrencyRecovery.test.ts)：update 双进程用例让两个独立 PID 同时提交同版本，只允许一胜一冲突；项目、审计、访问历史、事件与 Outbox 必须精确匹配胜者，不能只检查记录条数。恢复另见 [projectRecovery](../../../tests/integration/projectRecovery.test.ts) 的适用范围。
+- [projectAiPipeline](../../../tests/integration/projectAiPipeline.test.ts)：从 HTTP 请求经正式队列处理器生成非空 requirement 候选，再由负责人 HTTP 编辑确认；不预置候选，私有真实 SQLite/SQL/事务与受控模型响应验证重复、部分成功修复、有限重试、持久化及确认事务故障、角色和跨项目边界。连接绑定与特性配置是隔离夹具装配。测试先在旧实现验证，再对最小拆分验证，具体提交/结果见 [PR #122](https://github.com/ARMYAMY/fde_v2/pull/122)；不等于真实模型、TCP、前端、双进程生成、租约失效或来源变更的完整验收。
+
+新增读取场景检查响应字段、abilities、成员和历史归属，使用两个项目中不同的非零统计识别串项目或漏聚合，并比较项目业务记录前后状态；登录日志的既有写入单独允许。列表、可选成员、详情和概览均有匿名访问边界。它们是已提交的验证代码，实际结果仍以对应候选的远程 CI 为准。
+
+正式 CI 使用独立合成库，记录来源、目标和被测 SHA；[覆盖率配置](../../../tests/coverage-baseline.json)将原项目权限门槛等值迁至 domain/project/access.ts，并为 api/application/project/updateProject.ts 设定行与分支均 100 的门槛。不能把重导出空壳的覆盖当作实现覆盖；这些数字是配置要求，不是本文提供的实测成绩。domain 全目录及同目录测试纳入服务端／测试类型检查；前端批准基线和依赖锁文件保持不变。实际 CI、评审与合入结果查 Issue #118 关联 PR。真实 OAuth、全部项目写入及 C AI 重构不因此视为完成。
 
 禁止跳过服务端权限、仅隐藏按钮代替授权、删审计／Outbox 来降低依赖，或把当前主库用于“只读”验证。连接本身含 WAL 与结构自愈；调用 API 读取不等于数据库绝对无写入。业务写入、真实附件和模型副作用另按任务范围验证。
+
+
+## #188 九类候选的人工确认
+
+[projectMemoryAi](../../../api/services/projectMemoryAi.ts) 保留 `acceptProjectCandidate`、`acceptProjectCandidatesBatch` 和 `commitProjectReviewBatch` 三个兼容入口。[reviewCandidates](../../../api/application/project-ai/reviewCandidates.ts) 编排单条、同类批量和混合批量确认，登记证据、项目变更和候选状态。同类按请求顺序处理，混合批次按类型排序，同类型保持请求顺序。[acceptCandidate](../../../api/application/project-ai/acceptCandidate.ts) 按九类候选处理正式业务对象。
+
+[reviewRepository](../../../db/repositories/project-ai/reviewRepository.ts) 向应用层提供同步事务接口 `ReviewTx`，[reviewEntities](../../../db/repositories/project-ai/reviewEntities.ts) 执行正式对象的数据访问。每次确认复用 `writeMemoryChange` 推进项目修订并写入事件、审计和 Outbox。批量确认共用一笔事务，按最终修订号写入一个摘要任务。
+
+预览与混合提交共用 [reviewDependencies](../../../domain/project-ai/reviewDependencies.ts) 的纯依赖规则。提交时在写事务内重读所属阶段、关联需求等项目事实，再执行写入。只附证据继续调用旧服务的 `attachProjectCandidateEvidence`。拒绝候选由 [AI 路由](../../../api/routers/projectMemoryAiProcedures.ts) 的 `rejectAiCandidate` 处理。
+
+## #133 项目总览保存补齐
+
+以 `bbf78118a6c5993681cf2bac4b3708a459760508` 为开发基线，完成标准增加 `projects.acceptance` 可空文本字段。既有读取仓储查询整行，详情和概览均返回该字段。更新继续走 `contracts/project.ts` → `api/application/project/updateProject.ts` → `api/repositories/projectWriteRepository.ts`，权限、版本条件、事务、审计和 Outbox 沿用原实现。
+
+四项编辑以 Unicode 码点计数（含空格和换行），新提交最多 500 字，然后按既有方式去除首尾空白。旧长文完整保留，更新其他字段不校验未提交的旧文本。创建接口保留原边界。真实项目页面与导出以服务端完成标准为准，本机旧草稿折叠保留供人工复制核对，不自动上传。独立开发浏览器样例保留本机存储。
+
+发布前用一致备份验证并运行 `migrate-project-acceptance`。该工具随 package.json 的构建清单交付，检查真实列并幂等追加，不按记账状态跳过结构校验。回退代码前保留新字段及新增数据，旧版不会展示新字段，不删除列或自动用旧备份覆盖新写入。
+
+回归覆盖 `tests/integration/authHttp.test.ts`、`tests/integration/migrations.test.ts` 和 `tests/e2e/projects.spec.ts`。正式检查按 tests/README.md 在隔离 CI 执行。此处是实现说明，不代表测试已通过或已部署。
+
+
+## #139 关键事项共享保存
+
+从包含 #138 的 `92d7fc1ec2e741c9cf591a4c379ebaa514161e8c` 开发。接口 `project.listKeyItems/getKeyItem/createKeyItem/updateKeyItem/deleteKeyItem` 通过 [projectKeyItems 契约](../../../contracts/projectKeyItems.ts) 校验，委托 [keyItems 应用用例](../../../api/application/project/keyItems.ts)，SQL 位于 [keyItemsRepository](../../../db/repositories/project/keyItemsRepository.ts)。沿用既有项目查看/编辑权限和同步写事务；不增加权限体系、连接或事务框架。
+
+新增 `project_key_items`，每条独立版本，按服务端创建时间、数值 ID 升序。内容最多 200 Unicode 码点（含空白/换行，先计数再 trim）。创建使用客户端预先持久化的 UUID key，并核验创建人及原始文本；同请求只形成一条记录，后续已编辑/删除也不重新创建。编辑/删除携带 expectedVersion 和 operationId，版本冲突保留输入；事项、项目版本/更新时间/记忆修订、审计与 Outbox 原子写入。删除标记用于可靠核对，不新增用户回收站能力。不同事项使用各自版本，避免整集合覆盖他人内容。
+
+[OverviewKeyItems](../../../src/components/project/fusion/OverviewKeyItems.tsx) 保留卡片和失焦编辑。已知服务端错误直接展示；响应不明时创建按 key、编辑按 operationId/版本、删除按该 key 的删除标记查询实际结果，不能仅按文本猜成功。新增身份在当前账号/项目的本地 pendingKeyItemCreate 中先保存；刷新后显式重试仍使用同一个 key。读取失败不回退成旧本机集合。旧 overview.keyItems 在折叠区供人工核对，不自动上传；开发 mock 保持本机模式。导出概览从同一共享接口读取关键事项。AI 引擎本单不修改或接入。
+
+部署前通过一致备份验证并运行 [migrate-project-key-items](../../../db/migrate-project-key-items.ts)，工具在 package.json 构建清单登记。新库 schema 与旧库追加结构一致；重复执行保留记录及删除标记。旧程序可忽略新表；回退保留新表与数据，禁止用旧备份直接覆盖后续业务写入。此任务不执行部署。
+
+测试定义覆盖真实 HTTP 的双账号读写、码点边界、越权与跨项目、逐条版本及删除交错、三类响应丢失、重复创建和事务回滚；迁移覆盖旧库/新库/重复执行，独立进程重启核对顺序和内容，浏览器覆盖卡片保存、失败草稿、恢复、旧本机内容及桌面/手机。正式结果以 #139 对应提交的隔离 CI 为准，同进程请求交错不冒充双进程压力测试，页面刷新同步不代表实时推送。
+
+## 需求撤回与任务归属（#197）
+
+项目负责人或系统管理员通过需求卡片预览服务端任务集合，确认后在同一写事务中撤回需求和任务。重新校验项目版本、需求版本和任务 ID 及版本。集合变化需重新确认，涉及历史多重归属时提示任务并保留整组数据。任务新增要求一条同项目的有效需求，改挂需要明确原归属。AI 行动项在人工采纳时执行同一约束。
+
+需求修订、任务事件、交付引用和资料原件保留。工作视图、搜索、统计与新的关联选择排除已删除记录。发布前应在一致副本上运行随构建提供的 `migrate-workspace-plan` 扩展迁移，旧库新增可空删除时间和操作者。回退需保留识别删除标记的读写逻辑，直接运行旧版本会重新展示已撤回记录。

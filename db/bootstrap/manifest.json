@@ -1,0 +1,56 @@
+{
+  "formatVersion": 1,
+  "baselineId": "fde-core-20261207-ai-v2",
+  "initialSource": "eb7e4f7ba6c7181b4c57436d49c421950c83c7f8",
+  "schemaSha256": "6792c18d294562c0563c81e8909f6a10aa1053eb952053bcb5d91db4e30a199f",
+  "steps": [
+    {
+      "id": "20261201-core-schema-v1",
+      "kind": "schema",
+      "file": "baseline.sql",
+      "sha256": "b965dbaa05d989b39eb71bd97b2b08a9133871c4ee69f324892a870e8e85d0ec"
+    },
+    {
+      "id": "20261201-core-foundation-v1",
+      "kind": "foundation",
+      "file": "foundation.sql",
+      "sha256": "ce97791b98558f3db84a43518b1964e1b2a25ea4bab99e3ae25da2faff72c231"
+    },
+    {
+      "id": "20261202-quote-estimate-jobs-v1",
+      "kind": "schema",
+      "file": "quote-estimate-jobs.sql",
+      "sha256": "04ad643e831e579309bebb03c95b8930563cbf62c13529e87556a52638128c9b"
+    },
+    {
+      "id": "20261202-project-architecture-images-v1",
+      "kind": "schema",
+      "file": "project-architecture-images.sql",
+      "sha256": "95e23f6b110b3a3e7be5d744566cf1b609a8407d804b09b65fd66ddec13ea1e1"
+    },
+    {
+      "id": "20261202-project-tech-stack-v1",
+      "kind": "schema",
+      "file": "project-tech-stack.sql",
+      "sha256": "a381c9c3dbbcdf061f2588aec2605804d599ab931df67e0a668bf732adc6fb7f"
+    },
+    {
+      "id": "20261203-requirement-stage-v1",
+      "kind": "schema",
+      "file": "requirement-stage.sql",
+      "sha256": "b80e7170989f5296b92292ab2d1f3e6c1a0fce8f647f67cec14dbd55a2ef8116"
+    },
+    {
+      "id": "20261203-requirement-task-deletion-v1",
+      "kind": "schema",
+      "file": "requirement-task-deletion.sql",
+      "sha256": "99cd17ef7033dd25a19595305cbb8e79e772178f4b2367636a6bc95a56da1aa1"
+    },
+    {
+      "id": "20261207-ai-runtime-v1",
+      "kind": "schema",
+      "file": "ai-runtime.sql",
+      "sha256": "b424c830be981c2db0ee50767106e367df50ffebc697fbbabe137924e1be979b"
+    }
+  ]
+}
