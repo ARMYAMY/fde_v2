@@ -80,4 +80,25 @@ describe("application shutdown coordination", () => {
     expect(() => runtime.onStop("late", late)).toThrow("DUPLICATE_SHUTDOWN_OWNER");
     expect(() => createLifecycle(30_000)).toThrow("INVALID_SHUTDOWN_BUDGET");
   });
+  it("cancels app schedules and waits for the underlying HTTP close callback", async () => {
+    vi.useFakeTimers();
+    const { appLifecycle } = await import("../../api/core/runtime/lifecycle");
+    const { registerHttpShutdown, scheduleAppWork } = await import("../../api/core/runtime/startup");
+    let closeDone!: (error?: Error) => void;
+    const server = { close: vi.fn((callback: (error?: Error) => void) => { closeDone = callback; }), closeIdleConnections: vi.fn() };
+    registerHttpShutdown(server);
+    const scan = vi.fn(async () => undefined);
+    scheduleAppWork("fixture-scan", scan, 10, 20);
+    await vi.advanceTimersByTimeAsync(21);
+    expect(scan).toHaveBeenCalledTimes(2);
+    const stop = appLifecycle.stop();
+    let finished = false;
+    void stop.then(() => { finished = true; });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(finished).toBe(false);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(server.closeIdleConnections).toHaveBeenCalledTimes(1);
+    closeDone();
+    await expect(stop).resolves.toEqual({ status: "stopped" });
+  });
 });

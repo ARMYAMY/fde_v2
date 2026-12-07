@@ -1,10 +1,14 @@
-import type { Server } from "node:http";
 import { appLifecycle } from "./lifecycle";
 
-export function registerHttpShutdown(server: Pick<Server, "close" | "closeIdleConnections">) {
+type ClosableServer = {
+  close: (callback: (error?: Error) => void) => unknown;
+  closeIdleConnections?: () => void;
+};
+
+export function registerHttpShutdown(server: ClosableServer) {
   appLifecycle.onStop("http", () => new Promise<void>((resolve, reject) => {
     server.close(error => error ? reject(Error("HTTP_CLOSE_FAILED")) : resolve());
-    server.closeIdleConnections();
+    server.closeIdleConnections?.();
   }));
 }
 
