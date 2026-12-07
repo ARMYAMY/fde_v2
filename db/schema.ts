@@ -815,6 +815,8 @@ export const requirements = sqliteTable(
     confirmedBy: integer("confirmed_by").references(() => users.id),
     confirmedAt: integer("confirmed_at", { mode: "timestamp" }),
     rejectionReason: text("rejection_reason"),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     version: integer("version").notNull().default(0),
     createdBy: integer("created_by")
       .notNull()
@@ -904,6 +906,8 @@ export const projectPlanItems = sqliteTable(
     blockerNote: text("blocker_note"),
     notes: text("notes"),
     sortOrder: integer("sort_order").notNull().default(0),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     version: integer("version").notNull().default(0),
     createdBy: integer("created_by")
       .notNull()

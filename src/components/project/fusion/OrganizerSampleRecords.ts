@@ -125,7 +125,7 @@ export function applySampleRecords(
   const reqDuplicate = (name: string, id?: number) =>
     data.requirements.some(
       r =>
-        !planning.hiddenRequirements.includes(r.id) &&
+        !r.deletedAt && !planning.hiddenRequirements.includes(r.id) &&
         r.id !== id &&
         r.title.trim() === name
     );
@@ -169,7 +169,7 @@ export function applySampleRecords(
         ? newReq.get(item.relation.slice(4))
         : Number(item.relation?.slice(3));
       const req = data.requirements.find(
-        r => r.id === rid && !planning.hiddenRequirements.includes(r.id)
+        r => r.id === rid && !r.deletedAt && !planning.hiddenRequirements.includes(r.id)
       );
       if (!req) throw Error("任务关联的需求已失效。");
       const tasks = [
@@ -181,6 +181,7 @@ export function applySampleRecords(
       if (
         tasks.some(
           t =>
+            !t.deletedAt &&
             t.id !== existing &&
             !planning.hiddenTasks.includes(t.id) &&
             t.title.trim() === title(item)
@@ -190,7 +191,7 @@ export function applySampleRecords(
       let taskId = existing;
       if (existing) {
         const task = tasks.find(t => t.id === existing);
-        if (!task || planning.hiddenTasks.includes(existing))
+        if (!task || task.deletedAt || planning.hiddenTasks.includes(existing))
           throw Error("关联的任务已失效。");
         const oldId = task.requirements[0]?.id;
         mutatePlan(data, "projectPlan.updateItem", {

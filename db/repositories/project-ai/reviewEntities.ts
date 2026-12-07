@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   decisionOptions,
   decisions,
@@ -100,7 +100,7 @@ export function countReviewRequirements(
     .select({ id: requirements.id })
     .from(requirements)
     .where(
-      and(eq(requirements.projectId, projectId), inArray(requirements.id, ids))
+      and(isNull(requirements.deletedAt), eq(requirements.projectId, projectId), inArray(requirements.id, ids))
     )
     .all().length;
 }
@@ -112,7 +112,7 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .select()
         .from(requirements)
         .where(
-          and(eq(requirements.id, id), eq(requirements.projectId, projectId))
+          and(isNull(requirements.deletedAt), eq(requirements.id, id), eq(requirements.projectId, projectId))
         )
         .get();
     },
@@ -209,6 +209,7 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .from(projectPlanItems)
         .where(
           and(
+            isNull(projectPlanItems.deletedAt),
             eq(projectPlanItems.id, id),
             eq(projectPlanItems.projectId, projectId),
             eq(projectPlanItems.itemType, itemType)

@@ -19,7 +19,9 @@ v4 清单 `fde-core-20261203-v4` 依次执行 v3 的四个步骤和 `project-tec
 
 历史业务库需先保全副本，再用本版 `tools/legacy/migrate-requirement-stage.js` 对指定绝对路径 `DATABASE_PATH` 作增量迁移。脚本以同项目、编号最早的关联任务为准，沿用其有效的七阶段之一；没有可用依据时写入“产品定位”。迁移重复运行保留之后的成员编辑。回退应用版本时可以保留新增列。历史库完成增量迁移后，结构指纹会变化，原始标记仍用于核验迁移前的备份。需要恢复迁移前结构时，应一并还原当时的数据库、标记和版本清单。
 
-核查或恢复 v1、v2、v3、v4 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。各版本的初始化入口仅接受空库或由同一清单创建的库。
+当前 v6 清单 `fde-core-20261207-v6` 保留 v5 的六个步骤及原摘要，第七步执行 `requirement-task-deletion.sql`，给需求和计划事项增加删除时间及操作者字段。已有业务库使用打包的 `migrate-workspace-plan.js` 增量迁移，先在备份副本上演练；写入删除标记后回退应用，须恢复匹配数据库备份并保全新增写入，旧版本会再次显示已删除记录。
+
+核查或恢复 v1、v2、v3、v4、v5 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。各版本的初始化入口仅接受空库或由同一清单创建的库。
 
 ## 新库创建与版本登记
 
@@ -44,7 +46,8 @@ tools/bootstrap/
 ├── quote-estimate-jobs.sql
 ├── project-architecture-images.sql
 ├── project-tech-stack.sql
-└── requirement-stage.sql
+├── requirement-stage.sql
+└── requirement-task-deletion.sql
 ```
 
 A 在与目标一致的 Node 环境打包 `db/bootstrap/cli.ts` 为 ESM，运行依赖中提供匹配的 `better-sqlite3`；运行工具不包含 Drizzle 生成器、dotenv、应用入口或后台 Worker。不能只复制 TypeScript 源码就称为可执行运行包。发布清单还要记录本初始化清单的摘要。

@@ -765,9 +765,10 @@ export function ProjectPlanPanel({
                 }
               />
             </label>
+            {!confirmedRequirements.length && <p className="text-sm text-zinc-500">请先确认一条项目需求，再创建任务。</p>}
             {!!confirmedRequirements.length && (
               <fieldset className="space-y-2">
-                <legend className="text-sm font-medium">关联需求</legend>
+                <legend className="text-sm font-medium">所属需求（必选）</legend>
                 <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border p-3">
                   {confirmedRequirements.map(item => (
                     <label
@@ -775,17 +776,11 @@ export function ProjectPlanPanel({
                       className="flex items-start gap-2 text-sm"
                     >
                       <input
-                        type="checkbox"
+                        type="radio"
+                        name="task-requirement"
                         className="mt-1"
                         checked={task.requirementIds.includes(item.id)}
-                        onChange={event =>
-                          setTask(v => ({
-                            ...v,
-                            requirementIds: event.target.checked
-                              ? [...v.requirementIds, item.id]
-                              : v.requirementIds.filter(id => id !== item.id),
-                          }))
-                        }
+                        onChange={() => setTask(v => ({ ...v, requirementIds: [item.id] }))}
                       />
                       <span>
                         <strong>{item.code}</strong> {item.title}
@@ -797,7 +792,7 @@ export function ProjectPlanPanel({
             )}
             <Button
               className="w-full"
-              disabled={!task.title.trim() || createTasks.isPending}
+              disabled={!task.title.trim() || task.requirementIds.length !== 1 || createTasks.isPending}
               onClick={() =>
                 run(
                   () =>
@@ -1104,7 +1099,7 @@ export function ProjectPlanPanel({
                           className="gap-1"
                         >
                           {item.code} {item.title}
-                          {canEdit && (
+                          {canEdit && selectedTask.requirements.length > 1 && (
                             <button
                               aria-label={`解除${item.code}关联`}
                               onClick={() =>
@@ -1126,7 +1121,7 @@ export function ProjectPlanPanel({
                       <span className="text-sm text-zinc-400">暂未关联</span>
                     )}
                   </div>
-                  {canEdit && (
+                  {canEdit && selectedTask.requirements.length <= 1 && (
                     <select
                       className="mt-3 h-9 w-full rounded-md border bg-white px-3 text-sm"
                       defaultValue=""
@@ -1136,12 +1131,13 @@ export function ProjectPlanPanel({
                             linkRequirement.mutateAsync({
                               taskId: selectedTask.id,
                               requirementId: Number(event.target.value),
+                              previousRequirementId: selectedTask.requirements[0]?.id,
                               expectedProjectVersion: projectVersion,
                             })
                           );
                       }}
                     >
-                      <option value="">关联其他已确认需求…</option>
+                      <option value="">{selectedTask.requirements.length ? "改挂到其他已确认需求…" : "选择所属需求…"}</option>
                       {confirmedRequirements
                         .filter(
                           req =>
