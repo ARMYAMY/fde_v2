@@ -17,7 +17,10 @@ export function scheduleAppWork(name: string, operation: () => Promise<unknown>,
     if (appLifecycle.isStopping()) return;
     void appLifecycle.track(operation).catch(() => console.warn("APP_SCHEDULE_FAILED", name));
   };
-  const startup = setTimeout(run, initialMs);
-  const interval = intervalMs === undefined ? undefined : setInterval(run, intervalMs);
+  let interval: ReturnType<typeof setInterval> | undefined;
+  const startup = setTimeout(() => {
+    run();
+    if (intervalMs !== undefined && !appLifecycle.isStopping()) interval = setInterval(run, intervalMs);
+  }, initialMs);
   appLifecycle.onStop(name, () => { clearTimeout(startup); clearInterval(interval); });
 }

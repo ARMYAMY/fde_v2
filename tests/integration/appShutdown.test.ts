@@ -51,7 +51,7 @@ function fixture() {
   };
   return { sqlite, env, job: () => sqlite.prepare("SELECT status,attempts,run_token FROM background_jobs").get() };
 }
-function actor(env: NodeJS.ProcessEnv, mode: "drain" | "timeout" | "resume") {
+function actor(env: NodeJS.ProcessEnv, mode: "drain" | "timeout" | "resume" | "parser") {
   const child = fork(binary, [JSON.stringify({ mode })], { env, execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"] });
   children.add(child);
   const messages: string[] = [], watchers = new Set<() => void>();
@@ -74,6 +74,21 @@ function actor(env: NodeJS.ProcessEnv, mode: "drain" | "timeout" | "resume") {
   return { child, wait, exit, hasExited: () => exited };
 }
 describe("real process shutdown with durable Workspace jobs", () => {
+  it("SIGTERM cancels an owned parser, persists the queue failure, and exits zero after cleanup", async () => {
+    const f = fixture(), root = f.env.FDE_TEST_ROOT!;
+    const workerPath = path.join(root, "blocked-parser.mjs"), pidPath = path.join(root, "parser-pid");
+    fs.writeFileSync(workerPath, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(pidPath)}, String(process.pid)); setInterval(()=>{},1000);`);
+    const worker = actor({ ...f.env, PROJECT_DOCUMENT_PARSER_PATH: workerPath }, "parser");
+    await worker.wait("parser-ready");
+    const parserPid = Number(fs.readFileSync(pidPath, "utf8"));
+    worker.child.kill("SIGTERM");
+    expect(await worker.exit).toBe(0);
+    expect(() => process.kill(parserPid, 0)).toThrow();
+    expect(f.job()).toMatchObject({ status: "pending", attempts: 1, run_token: null });
+    expect(f.sqlite.prepare("SELECT last_error FROM background_jobs").get())
+      .toEqual({ last_error: "DOCUMENT_PARSE_ABORTED" });
+    expect(f.sqlite.prepare("SELECT count(*) AS n FROM fixture_effects").get()).toEqual({ n: 1 });
+  }, 20_000);
   it("SIGTERM waits for in-flight persistence, then exits once with the job done", async () => {
     const f = fixture(), worker = actor(f.env, "drain");
     await worker.wait("running");

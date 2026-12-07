@@ -44,6 +44,7 @@ async function syncBody(reason: string) {
     }
     return result;
   } catch (error) {
+    if (appLifecycle.isStopping()) throw Error("KB_SHUTDOWN_DRAIN_FAILED");
     console.error(`[OpenjiuwenKb] ${reason} error: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   } finally {
@@ -58,9 +59,12 @@ export function startOpenjiuwenKbWorker(): () => void {
     console.log("[OpenjiuwenKb] sync worker disabled by feature flag");
     return () => undefined;
   }
-  const startup = setTimeout(() => void runKbSyncOnce("startup"), 30_000);
+  // track() still reports the failed drain; observe this public async wrapper
+  // too so a background timer does not create an unhandled rejection on stop.
+  const run = (reason: string) => void runKbSyncOnce(reason).catch(() => console.error("KB_SHUTDOWN_DRAIN_FAILED"));
+  const startup = setTimeout(() => run("startup"), 30_000);
   startup.unref?.();
-  const timer = setInterval(() => void runKbSyncOnce("interval"), kbSyncIntervalMs());
+  const timer = setInterval(() => run("interval"), kbSyncIntervalMs());
   timers.add(startup);
   timers.add(timer);
   timer.unref?.();

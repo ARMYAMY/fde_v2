@@ -1,4 +1,6 @@
 export type StopResult = { status: "stopped" | "failed" | "timeout" };
+/** Only an owner-initiated shutdown cancellation; matching an error message is insufficient. */
+export class ShutdownCancellation extends Error {}
 
 /** Process-local coordination only; durable ownership stays with each queue. */
 export function createLifecycle(timeoutMs = 25_000, allowDevelopmentReplacement = false) {
@@ -10,9 +12,9 @@ export function createLifecycle(timeoutMs = 25_000, allowDevelopmentReplacement 
   let completion: Promise<StopResult> | undefined;
   function observe<T>(promise: Promise<T>): Promise<T> {
     pending.add(promise);
-    void promise.then(() => pending.delete(promise), () => {
+    void promise.then(() => pending.delete(promise), error => {
       pending.delete(promise);
-      if (stopping) failed = true;
+      if (stopping && !(error instanceof ShutdownCancellation)) failed = true;
     });
     return promise;
   }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { createLifecycle, installShutdownSignals } from "../../api/core/runtime/lifecycle";
+import { createLifecycle, installShutdownSignals, ShutdownCancellation } from "../../api/core/runtime/lifecycle";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 function gate() {
@@ -9,6 +9,16 @@ function gate() {
   return { promise, release };
 }
 describe("application shutdown coordination", () => {
+  it.each([true, false])("distinguishes owner cancellation from an ordinary error with the same message: %s", async expected => {
+    const runtime = createLifecycle(), pending = gate();
+    const work = runtime.track(async () => {
+      await pending.promise;
+      throw expected ? new ShutdownCancellation("DOCUMENT_PARSE_ABORTED") : Error("DOCUMENT_PARSE_ABORTED");
+    });
+    const caught = work.catch(() => undefined), stop = runtime.stop();
+    pending.release(); await caught;
+    await expect(stop).resolves.toEqual({ status: expected ? "stopped" : "failed" });
+  });
   it("refuses new work immediately, joins repeated stop and waits for every accepted operation", async () => {
     const runtime = createLifecycle(), a = gate(), b = gate();
     const workA = runtime.track(() => a.promise), workB = runtime.track(() => b.promise);
@@ -89,7 +99,7 @@ describe("application shutdown coordination", () => {
     registerHttpShutdown(server);
     const scan = vi.fn(async () => undefined);
     scheduleAppWork("fixture-scan", scan, 10, 20);
-    await vi.advanceTimersByTimeAsync(21);
+    await vi.advanceTimersByTimeAsync(31);
     expect(scan).toHaveBeenCalledTimes(2);
     const stop = appLifecycle.stop();
     let finished = false;
@@ -144,5 +154,22 @@ describe("application shutdown coordination", () => {
       vi.doUnmock("../../api/services/openjiuwenKbSync");
       vi.resetModules();
     }
+  });
+  it("runs the production visit recovery at 5s and compensation once at 30s and 60s", async () => {
+    vi.resetModules(); vi.useFakeTimers();
+    const { appLifecycle } = await import("../../api/core/runtime/lifecycle");
+    const { scheduleAppWork } = await import("../../api/core/runtime/startup");
+    const calls: number[] = [], start = Date.now();
+    const compensate = async () => { calls.push(Date.now() - start); };
+    const recover = vi.fn(async () => { await compensate(); });
+    scheduleAppWork("visit-startup", recover, 5_000);
+    scheduleAppWork("visit-compensation", compensate, 30_000, 30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([5_000, 30_000, 60_000]);
+    await expect(appLifecycle.stop()).resolves.toEqual({ status: "stopped" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toEqual([5_000, 30_000, 60_000]);
+    vi.resetModules();
   });
 });

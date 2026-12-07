@@ -40,6 +40,7 @@ wrong_loop=
 unit_installed=no
 proxy_installed=no
 network_installed=no
+model_pid=
 server_net=fde-s-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
 client_net=fde-c-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
 cleanup() {
@@ -50,6 +51,7 @@ cleanup() {
       grep -E '^FDE_(MOUNT|RELEASE|STORAGE|CONFIG)_REFUSED [a-z-]+$|^APP_(STARTUP_FAILED|SHUTDOWN_(STOPPED|FAILED|TIMEOUT))$|^\{"status":"refused","code":"BOOTSTRAP_[A-Z_]+"\}$' | tail -10 || :
   fi
   if [[ "$unit_installed" == yes ]]; then sudo systemctl stop "$unit" || :; fi
+  if [[ -n "$model_pid" ]]; then sudo kill -TERM "$model_pid" || :; wait "$model_pid" || :; fi
   if [[ "$proxy_installed" == yes ]]; then sudo systemctl stop fde-integration-proxy.service || :; fi
   source=$(findmnt -rn -M /data -o SOURCE) || source=
   if [[ -n "$source" && ( "$source" == "$right_loop" || "$source" == "$wrong_loop" ) ]]; then
@@ -182,6 +184,63 @@ second_pid=$app_pid
 session_probe read
 echo "FDE_SYSTEMD_VM service-restart authenticated-read pid=$first_pid->$second_pid"
 sudo systemctl stop "$unit"
+
+# Exercise the unchanged production boot, handler, 25s budget and systemd unit.
+# Only the provider is synthetic; the first HTTP request stalls, the recovered
+# job receives valid JSON. All storage is this VM's new private database.
+shutdown_probe=$GITHUB_WORKSPACE/scripts/ci/integration-release/systemd-vm/shutdown-probe.py
+probe_env=GITHUB_ACTIONS,RUNNER_TEMP
+sudo --preserve-env="$probe_env" /usr/bin/python3 "$shutdown_probe" prepare "$work"
+sudo --preserve-env="$probe_env" ip netns exec "$server_net" /usr/bin/python3 "$shutdown_probe" serve "$work" &
+model_pid=$!
+for ((i=0;i<100;i++)); do
+  if sudo ip netns exec "$server_net" ss -ltnH 'sport = :18081' | grep -q .; then break; fi
+  sleep .1
+done
+sudo ip netns exec "$server_net" ss -ltnH 'sport = :18081' | grep -q . || fail model-fixture-start
+cat "$work/application.env" >"$work/ai-timeout.env"
+printf '%s\n' 'LLM_API_KEY=synthetic-offline-vm-key' 'LLM_BASE_URL=http://127.0.0.1:18081' 'LLM_MODEL=fixture' >>"$work/ai-timeout.env"
+sudo install -o root -g fde -m 0640 "$work/ai-timeout.env" "$base/.env"
+sudo systemctl start "$unit"
+await_app
+blocked_pid=$app_pid
+for ((i=0;i<200;i++)); do
+  if sudo test -f "$work/model-request"; then break; fi
+  sleep .1
+done
+sudo --preserve-env="$probe_env" /usr/bin/python3 "$shutdown_probe" running "$work"
+shutdown_cursor=$(sudo journalctl -b --no-pager -n1 --show-cursor | sed -n 's/^-- cursor: //p')
+stop_started=$SECONDS
+sudo systemctl stop "$unit"
+stop_elapsed=$(( SECONDS - stop_started ))
+[[ "$stop_elapsed" -ge 20 && "$stop_elapsed" -le 40 ]] || fail shutdown-budget
+[[ $(systemctl show "$unit" -p ExecMainStatus --value) == 1 &&
+   $(systemctl show "$unit" -p Result --value) == exit-code &&
+   $(systemctl show "$unit" -p MainPID --value) == 0 && ! -e /proc/$blocked_pid ]] || fail timeout-exit-result
+if [[ -e "/sys/fs/cgroup$service_group/cgroup.events" ]]; then
+  grep -Fxq 'populated 0' "/sys/fs/cgroup$service_group/cgroup.events" || fail timeout-cgroup
+fi
+sudo journalctl --sync
+sudo journalctl --no-pager --after-cursor="$shutdown_cursor" -o cat -u "$unit" |
+  grep -Fx 'APP_SHUTDOWN_TIMEOUT' >/dev/null || fail timeout-result-missing
+sudo --preserve-env="$probe_env" /usr/bin/python3 "$shutdown_probe" expire "$work"
+sudo systemctl reset-failed "$unit"
+sudo systemctl start "$unit"
+await_app
+[[ "$app_pid" != "$blocked_pid" ]] || fail timeout-restart-same-pid
+for ((i=0;i<120;i++)); do
+  if sudo --preserve-env="$probe_env" /usr/bin/python3 "$shutdown_probe" done "$work" 2>/dev/null; then break; fi
+  sleep .5
+done
+sudo --preserve-env="$probe_env" /usr/bin/python3 "$shutdown_probe" done "$work"
+session_probe read
+sudo systemctl stop "$unit"
+sudo kill -TERM "$model_pid"
+wait "$model_pid" || :
+model_pid=
+sudo install -o root -g fde -m 0640 "$work/application.env" "$base/.env"
+[[ $(sudo sha256sum "$base/.env" | cut -d' ' -f1) == "$config_sha" ]] || fail timeout-config-restore
+echo "FDE_APP_TIMEOUT_VM_PASS production-budget elapsed=$stop_elapsed exit=1 orphan-recovered summary-persisted-once"
 sudo umount /data
 
 # Include empty directories, ordinary files and metadata. The wrong disk is

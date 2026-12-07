@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath as resolveFileUrlPath } from "node:url";
 import type { ParsedDocument } from "./documentParser";
-import { appLifecycle } from "../core/runtime/lifecycle";
+import { appLifecycle, ShutdownCancellation } from "../core/runtime/lifecycle";
 import {
   DOCUMENT_PARSE_TIMEOUT_MS,
   MAX_CONCURRENT_DOCUMENT_PARSERS,
@@ -82,7 +82,11 @@ async function parseOwnedProcess(filePath: string, options: DocumentParseOptions
         child.kill("SIGKILL");
       };
       const onAbort = () => stop("DOCUMENT_PARSE_ABORTED");
-      stopParsers.add(onAbort);
+      const onShutdown = () => {
+        failure ??= new ShutdownCancellation("DOCUMENT_PARSE_ABORTED");
+        child.kill("SIGKILL");
+      };
+      stopParsers.add(onShutdown);
       const timer = setTimeout(() => stop("DOCUMENT_PARSE_TIMEOUT"), timeoutMs);
       signal?.addEventListener("abort", onAbort, { once: true });
       child.stdout.setEncoding("utf8");
@@ -98,7 +102,7 @@ async function parseOwnedProcess(filePath: string, options: DocumentParseOptions
       child.stdin.on("error", () => stop("DOCUMENT_PARSE_FAILED"));
       child.on("error", () => stop("DOCUMENT_PARSE_FAILED"));
       child.on("close", code => {
-        stopParsers.delete(onAbort);
+        stopParsers.delete(onShutdown);
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         if (failure) {
