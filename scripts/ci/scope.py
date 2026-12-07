@@ -107,11 +107,20 @@ CROSS_TOPOLOGY_OPERATION = re.compile(
     r"\bcaddy\s+(?:run|reload|validate|adapt|stop|start)\b", re.I)
 
 
+NEW_TOPOLOGY_OPERATION = re.compile(
+    r"deploy/integration-(?:nginx|systemd)|fde-integration(?:-proxy)?[.]service|"
+    r"\b(?:systemctl|mount|umount|mountpoint|findmnt|nginx)\s", re.I)
+
+
 def deployment_doc_lanes(name, contents):
     from urllib.parse import unquote
     selected = DEPLOYMENT_DOC_LANES.get(name)
     if not selected or not contents or any(CROSS_TOPOLOGY_OPERATION.search(unquote(text)) for text in contents):
         return None
+    # Even a known bootstrap/worker document can acquire service/mount commands.
+    # Escalate its new topology checks instead of treating the path as a waiver.
+    if any(NEW_TOPOLOGY_OPERATION.search(unquote(text)) for text in contents):
+        return tuple(set(selected) | {"package_vm"})
     return selected
 
 

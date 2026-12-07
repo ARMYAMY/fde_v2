@@ -122,12 +122,20 @@ class Rules(unittest.TestCase):
         self.assertTrue(result["business"] and result["package"] and result["package_vm"])
         self.assertFalse(result["legacy_vm"])
 
-    def test_known_operational_docs_keep_mapped_checks_including_commands(self):
+    def test_known_operational_docs_keep_mapped_package_commands(self):
         for name, expected in scope.DEPLOYMENT_DOC_LANES.items():
             with self.subTest(name=name):
-                result = self.classify([name], "```bash\nsudo systemctl restart fde-integration.service\n```\n")
+                result = self.classify([name], "```bash\nnode tools/bootstrap/cli.mjs verify\n```\n")
                 self.assertEqual({k for k in ("business", "package", "package_vm", "legacy_vm") if result[k]}, set(expected))
                 self.assertTrue(result["business"] and result["package"])
+
+    def test_new_service_commands_in_any_doc_version_require_new_vm(self):
+        name = "docs/deployment/workspace-worker-stop.md"
+        for command in ["sudo systemctl restart fde-integration.service", "nginx -t", "mount /dev/fixture /data"]:
+            for contents in [["Worker contract", command], [command, "Worker contract"]]:
+                result = scope.classify([name], lambda _: contents)
+                self.assertTrue(result["business"] and result["package"] and result["package_vm"])
+                self.assertFalse(result["legacy_vm"])
 
     def test_real_mapped_docs_and_worker_pr_keep_package_without_unrelated_vms(self):
         repository = Path(__file__).resolve().parents[2]
