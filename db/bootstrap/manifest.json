@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261204-v5",
-  "initialSource": "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
-  "schemaSha256": "240e3291e17410df555f25193320944907454f3b0b9488e48b0f80a5558a66de",
+  "baselineId": "fde-core-20261207-v6",
+  "initialSource": "cd3a8d000d44971cf6b9b768ca02a9254bad2deb",
+  "schemaSha256": "f87d2620f0533656f0d192d39bf760dcd5a68deadf61216e2e1890dafa0179f4",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -33,6 +33,12 @@
       "kind": "schema",
       "file": "project-tech-stack.sql",
       "sha256": "a381c9c3dbbcdf061f2588aec2605804d599ab931df67e0a668bf732adc6fb7f"
+    },
+    {
+      "id": "20261203-requirement-stage-v1",
+      "kind": "schema",
+      "file": "requirement-stage.sql",
+      "sha256": "b80e7170989f5296b92292ab2d1f3e6c1a0fce8f647f67cec14dbd55a2ef8116"
     },
     {
       "id": "20261203-customer-visit-materials-v1",

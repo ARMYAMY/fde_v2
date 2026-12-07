@@ -1,3 +1,4 @@
+import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, like, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -31,7 +32,7 @@ const fields = z.object({
   title: z.string().trim().min(1).max(200),
   customerStatement: z.string().trim().max(5000).nullable().optional(),
   businessValue: z.string().trim().max(5000).nullable().optional(),
-  priority: z.enum(["high", "medium", "low"]).default("medium"),
+  priority: z.enum(["high", "medium", "low"]),
   ownerUserId: z.number().int().positive().nullable().optional(),
 });
 
@@ -63,6 +64,7 @@ function snapshot(
     businessValue: row.businessValue,
     priority: row.priority,
     status: row.status,
+    stage: row.stage,
     ownerUserId: row.ownerUserId,
     confirmationNote: row.confirmationNote,
     rejectionReason: row.rejectionReason,
@@ -205,6 +207,7 @@ export const requirementRouter = createRouter({
   create: protectedQuery
     .input(
       fields.extend({
+        priority: fields.shape.priority.default("medium"),
         projectId: z.number().int().positive(),
         expectedProjectVersion: z.number().int().nonnegative(),
         activityId: z.string().uuid().optional(),
@@ -264,6 +267,7 @@ export const requirementRouter = createRouter({
   update: protectedQuery
     .input(
       fields.partial().extend({
+        stage: z.enum(REQUIREMENT_STAGES).optional(),
         requirementId: z.number().int().positive(),
         expectedVersion: z.number().int().nonnegative(),
         expectedProjectVersion: z.number().int().nonnegative(),
@@ -294,6 +298,7 @@ export const requirementRouter = createRouter({
           message: "项目已更新，请刷新后重试",
         });
       const changes = {
+        ...(input.stage !== undefined ? { stage: input.stage } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.customerStatement !== undefined
           ? { customerStatement: input.customerStatement }
