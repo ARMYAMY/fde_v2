@@ -24,6 +24,7 @@ import { createApp } from "../../api/app";
 import type { AppRouter } from "../../api/router";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken } from "../../api/services/authToken";
+import * as projectRepository from "../../api/repositories/projectRepository";
 
 const db = getDb(), sqlite = getSqliteClient(), app = createApp();
 beforeAll(async () => {
@@ -34,7 +35,10 @@ beforeAll(async () => {
   for (const sql of await generateSQLiteMigration(empty, current)) sqlite.exec(sql);
 }, 30_000);
 beforeEach(() => sqlite.exec("SAVEPOINT task_people"));
-afterEach(() => sqlite.exec("ROLLBACK TO task_people; RELEASE task_people"));
+afterEach(() => {
+  vi.restoreAllMocks();
+  sqlite.exec("ROLLBACK TO task_people; RELEASE task_people");
+});
 afterAll(() => sqlite.close());
 
 async function fixture() {
@@ -69,6 +73,64 @@ async function fixture() {
 }
 
 describe("task people through authenticated HTTP", () => {
+  it.each(["already-disabled", "disabled-after-read", "left-after-read"] as const)(
+    "rejects confirm-and-create atomically when the task owner is %s", async change => {
+      const f = await fixture();
+      const requirement = db.insert(schema.requirements).values({ projectId: f.project.id,
+        code: "REQ-001", title: "Synthetic draft", createdBy: f.owner.id }).returning().get();
+      const state = () => ({ ...f.stored(), requirements: db.select().from(schema.requirements).all(),
+        tasks: db.select().from(schema.projectPlanItems).all(),
+        links: db.select().from(schema.projectTaskRequirementLinks).all(),
+        timeline: db.select().from(schema.projectEvents).all(),
+        outbox: db.select().from(schema.domainOutbox).all() });
+      const invalidate = () => {
+        if (change === "left-after-read")
+          db.update(schema.projectMembers).set({ leftAt: new Date() })
+            .where(eq(schema.projectMembers.userId, f.member.id)).run();
+        else db.update(schema.users).set({ status: "disabled" })
+          .where(eq(schema.users.id, f.member.id)).run();
+      };
+      if (change === "already-disabled") invalidate();
+      else {
+        // Real read and real DB mutation: simulate eligibility changing after the preflight read.
+        const readMembers = projectRepository.listProjectMembers;
+        vi.spyOn(projectRepository, "listProjectMembers").mockImplementationOnce(async projectId => {
+          const members = await readMembers(projectId);
+          invalidate();
+          return members;
+        });
+      }
+      const before = state();
+      await expect(f.manager.requirement.confirmAndCreateTask.mutate({
+        requirementId: requirement.id, expectedVersion: requirement.version,
+        expectedProjectVersion: f.project.version, confirmationNote: "Synthetic confirmation",
+        task: { title: "Rejected task", ownerUserId: f.member.id },
+      })).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+      expect(state()).toEqual(before);
+      expect(state().requirements[0].status).toBe("proposed");
+    }
+  );
+
+  it.each(["active", "unassigned"] as const)(
+    "confirms and creates a task with an %s owner", async assignment => {
+      const f = await fixture();
+      const requirement = db.insert(schema.requirements).values({ projectId: f.project.id,
+        code: "REQ-001", title: "Synthetic draft", createdBy: f.owner.id }).returning().get();
+      const ownerUserId = assignment === "active" ? f.member.id : null;
+      const result = await f.manager.requirement.confirmAndCreateTask.mutate({
+        requirementId: requirement.id, expectedVersion: requirement.version,
+        expectedProjectVersion: f.project.version, confirmationNote: "Synthetic confirmation",
+        task: { title: "Confirmed task", ownerUserId },
+      });
+      expect(db.select().from(schema.requirements).where(eq(schema.requirements.id, requirement.id)).get())
+        .toMatchObject({ status: "confirmed", version: 1 });
+      expect(db.select().from(schema.projectPlanItems).where(eq(schema.projectPlanItems.id, result.taskId)).get())
+        .toMatchObject({ projectId: f.project.id, ownerUserId });
+      expect(db.select().from(schema.projectTaskRequirementLinks).all())
+        .toEqual([expect.objectContaining({ taskId: result.taskId, requirementId: requirement.id })]);
+    }
+  );
+
   it("initializes the dedicated relation table twice without losing existing tasks or people", async () => {
     const f = await fixture();
     sqlite.exec("DROP TABLE project_task_collaborators");
