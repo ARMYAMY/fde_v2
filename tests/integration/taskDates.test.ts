@@ -233,7 +233,7 @@ for (const itemType of ["task", "phase"] as const) {
       description: item.description,
       expectedOutcome: item.expectedOutcome,
       ...(itemType === "task" ? {
-        priority: item.priority,
+        priority: "medium" as const,
         estimatedDays: item.estimatedDays,
         actualOutcome: item.actualOutcome,
         dependencyNote: item.dependencyNote,
