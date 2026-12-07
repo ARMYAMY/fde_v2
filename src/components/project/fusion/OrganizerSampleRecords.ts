@@ -148,6 +148,14 @@ export function applySampleRecords(
       planning.stages = { ...planning.stages, [result.id]: item.stage };
   }
   for (const item of all) {
+    if (item.target === "taskCollaborators") {
+      const tasks = [...data.plan.phases.flatMap(phase => phase.tasks), ...data.plan.unassignedTasks];
+      const task = tasks.find(row => row.id === Number(item.entityId));
+      if (!task) throw Error("关联的任务已失效。");
+      mutatePlan(data, "projectPlan.assignTask", {
+        taskId: task.id, ownerUserId: task.ownerUserId, collaboratorIds: item.memberIds ?? [],
+      });
+    }
     if (item.target === "profile") {
       data.detail.project.name = title(item);
       data.detail.project.status =
@@ -199,12 +207,6 @@ export function applySampleRecords(
           itemId: existing,
           title: title(item),
         });
-        if (item.ownerId)
-          mutatePlan(data, "projectPlan.assignTask", {
-            projectId,
-            taskId: existing,
-            ownerUserId: item.ownerId,
-          });
         if (oldId !== rid) {
           const old = data.requirements.find(r => r.id === oldId);
           if (old) old.taskCount = Math.max(0, old.taskCount - 1);
@@ -256,11 +258,13 @@ export function applySampleRecords(
             plannedStartDate: item.startDate || null,
             plannedEndDate: item.endDate || null,
           });
-        if (item.memberIds)
-          planning.collaborators = {
-            ...planning.collaborators,
-            [taskId]: item.memberIds.filter(id => id !== item.ownerId),
-          };
+        const currentTask = [...data.plan.phases.flatMap(phase => phase.tasks), ...data.plan.unassignedTasks]
+          .find(row => row.id === taskId)!;
+        mutatePlan(data, "projectPlan.assignTask", {
+          taskId,
+          ownerUserId: item.ownerId ?? currentTask.ownerUserId,
+          collaboratorIds: (item.memberIds ?? []).filter(id => id !== item.ownerId),
+        });
       }
     }
     if (item.target === "riskRecord") {
