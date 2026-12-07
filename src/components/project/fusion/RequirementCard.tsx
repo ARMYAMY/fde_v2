@@ -11,6 +11,7 @@ import { useNotify } from "@/components/common/AppNotifications";
 import { TaskCards } from "./TaskCards";
 import { stages, stageColors, type Model, type Requirement } from "./PlanModel";
 import { PlanEntrance } from "./PlanEntrance";
+import type { RequirementTitles } from "./useRequirementTitles";
 import { isBrowserProject } from "./demo/enabled";
 
 type StageChange = {
@@ -22,12 +23,14 @@ type StageChange = {
 export function RequirementCard({
   req,
   model,
+  titles,
   expanded,
   toggle,
   focusTask,
 }: {
   req: Requirement;
   model: Model;
+  titles?: RequirementTitles;
   expanded: boolean;
   toggle: () => void;
   focusTask?: number;
@@ -54,6 +57,7 @@ export function RequirementCard({
   const [confirming, setConfirming] = useState(false);
   const [confirmationNote, setConfirmationNote] = useState("");
   const canRename =
+    !!titles &&
     model.canWrite &&
     model.memoryWrite &&
     (req.status === "proposed" || model.canManage);
@@ -63,7 +67,10 @@ export function RequirementCard({
     (["confirmed", "in_progress"].includes(req.status) ||
       (req.status === "proposed" && model.canManage && model.memoryWrite));
   const sample = isBrowserProject(model.projectId);
-  const canChangeStage = sample ? model.canWrite : canRename;
+  const canChangeStage = sample
+    ? model.canWrite
+    : model.canWrite && model.memoryWrite &&
+      (req.status === "proposed" || model.canManage);
   function saveStage(change: StageChange, changeReason?: string) {
     return model.run(
       () => update.mutateAsync({ requirementId: req.id, ...change, changeReason }),
@@ -104,13 +111,15 @@ export function RequirementCard({
     setEditing(true);
   }
   async function rename() {
-    if (cancelled.current || model.busy) return;
-    if (!draft.trim()) {
+    if (cancelled.current || model.busy || !titles) return;
+    const title = draft.trim();
+    if (!title) {
       notify.error("需求名称不能为空");
       return;
     }
-    if (req.title === draft.trim()) {
-      setEditing(false);
+    if (req.title.trim() === title) {
+      if (await model.run(() => titles.checkUnchanged(req.id, title), null))
+        setEditing(false);
       return;
     }
     if (req.status !== "proposed" && !reason.trim()) {
@@ -119,13 +128,17 @@ export function RequirementCard({
     }
     if (
       await model.run(() =>
-        update.mutateAsync({
-          requirementId: req.id,
-          expectedVersion: req.version,
-          expectedProjectVersion: model.projectVersion,
-          title: draft.trim(),
-          changeReason: reason.trim() || undefined,
-        })
+        titles.save(
+          title,
+          () => update.mutateAsync({
+            requirementId: req.id,
+            expectedVersion: req.version,
+            expectedProjectVersion: model.projectVersion,
+            title,
+            changeReason: reason.trim() || undefined,
+          }),
+          req.id
+        )
       )
     )
       setEditing(false);
@@ -204,6 +217,7 @@ export function RequirementCard({
       notify.success("已从当前浏览器移除");
     }
   }
+  const notice = titles?.notices[req.id];
   return (
     <article
       id={"fusion-req-" + req.id}
@@ -233,6 +247,7 @@ export function RequirementCard({
                 aria-label="需求名称"
                 autoFocus
                 value={draft}
+                readOnly={model.busy}
                 maxLength={200}
                 onChange={e => setDraft(e.target.value)}
               />
@@ -242,6 +257,7 @@ export function RequirementCard({
                   placeholder="变更原因"
                   maxLength={1000}
                   value={reason}
+                  readOnly={model.busy}
                   onChange={e => setReason(e.target.value)}
                 />
               )}
@@ -348,6 +364,11 @@ export function RequirementCard({
             取消
           </Button>
         </form>
+      )}
+      {notice && notice.title === (editing ? draft : req.title).trim() && (
+        <p role="status" className="mx-3 mb-3 break-words text-xs text-amber-800 sm:mx-[18px]">
+          {notice.message}
+        </p>
       )}
       {expanded && (
         <PlanEntrance
