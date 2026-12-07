@@ -13,6 +13,7 @@ import {
 } from "drizzle-kit/api";
 import { eq } from "drizzle-orm";
 import * as schema from "@db/schema";
+import { rebuildProjectMemorySearch, searchProjectMemory } from "../../api/services/projectMemorySearch";
 import { appRouter } from "../../api/router";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 
@@ -26,6 +27,7 @@ vi.mock("../../api/lib/env", async importOriginal => {
       featureProjectPlan: true,
       featureProjectMemoryWrite: true,
       featureProjectDelivery: true,
+      featureProjectMemorySearch: true,
     },
   };
 });
@@ -52,6 +54,13 @@ beforeAll(async () => {
     await generateSQLiteDrizzleJson(schema)
   ))
     sqlite.exec(sql);
+  sqlite.exec(`CREATE TABLE project_memory_search_chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
+    source_type TEXT NOT NULL, source_id INTEGER NOT NULL, title TEXT NOT NULL,
+    content TEXT NOT NULL, raw_only INTEGER NOT NULL DEFAULT 0, content_hash TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+  )`);
+  sqlite.exec("CREATE VIRTUAL TABLE project_memory_search_fts USING fts5(title,content,tokenize='trigram')");
 });
 beforeEach(() => {
   sqlite.exec("SAVEPOINT deletion_test");
@@ -333,4 +342,48 @@ it("excludes deleted requirements from title checks and create/update warnings",
     expectedProjectVersion: f.version(), title: f.req.title, changeReason: "合并回归",
   });
   expect(updated.duplicateCodes).toEqual([created.code]);
+});
+
+it.each(["检索样本", "检索"])("filters stale indexed facts immediately after deletion for %s", async query => {
+  const f = fixture();
+  const projectId = f.target.projectId;
+  const [removedTask] = await f.add("检索样本撤回任务");
+  const [keptTask] = await f.add("检索样本保留任务", [f.other.id]);
+  db.update(schema.requirements).set({ customerStatement: "检索样本正文" }).run();
+  db.update(schema.projectPlanItems).set({ description: "检索样本正文" }).run();
+  const project = db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get()!;
+  const source = db.insert(schema.sourceDocuments).values({
+    projectId, customerGroupId: project.customerGroupId, sourceType: "manual",
+    title: "检索样本原文", occurredAt: new Date(), createdBy: f.owner.id,
+  }).returning().get();
+  db.insert(schema.sourceDocumentExtractions).values({
+    sourceDocumentId: source.id, status: "ready", parserType: "text",
+    parserVersion: "fixture", contentText: "检索样本正文",
+  }).run();
+  rebuildProjectMemorySearch(projectId);
+  const search = (limit = 30) => f.memberApi.projectMemory.search({ projectId, query, limit });
+  const keys = (rows: unknown[]) => rows.map(row => {
+    const hit = row as { sourceType: string; sourceId: number };
+    return hit.sourceType + ":" + hit.sourceId;
+  }).sort();
+  const kept = ["requirement:" + f.other.id, "project_task:" + keptTask.id];
+  const removed = ["requirement:" + f.req.id, "project_task:" + removedTask.id];
+  const raw = "source_document:" + source.id;
+  expect(keys(await search())).toEqual([...kept, ...removed, raw].sort());
+  if ([...query].length >= 3) {
+    // Prove the real trigram FTS contains these hits, not just the LIKE fallback.
+    expect(sqlite.prepare("SELECT count(*) n FROM project_memory_search_fts WHERE project_memory_search_fts MATCH ?")
+      .get('"' + query + '"')).toEqual({ n: 5 });
+  }
+  const indexBefore = sqlite.prepare("SELECT * FROM project_memory_search_chunks ORDER BY id").all();
+  await f.remove((await f.preview()).confirmation);
+  // No Worker or rebuild runs after deletion; the old index is still present.
+  expect(sqlite.prepare("SELECT * FROM project_memory_search_chunks ORDER BY id").all()).toEqual(indexBefore);
+  const visible = await search();
+  expect(keys(visible)).toEqual([...kept, raw].sort());
+  expect(await search(1)).toEqual(visible.slice(0, 1));
+  const publicHits = searchProjectMemory(projectId, query, 30, false);
+  expect(keys(publicHits)).toEqual(kept.sort());
+  expect(searchProjectMemory(projectId, query, 1, false)).toEqual(publicHits.slice(0, 1));
+  expect(searchProjectMemory(projectId + 999, query, 30, true)).toEqual([]);
 });
