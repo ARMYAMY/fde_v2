@@ -1,3 +1,4 @@
+import { validatedPlanDates } from "../application/project/planDates";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -282,8 +283,7 @@ export const projectPlanRouter = createRouter({
             code: nextCode(tx, input.projectId, "phase"),
             title: input.title,
             description: input.description ?? null,
-            plannedStartDate: input.plannedStartDate ?? null,
-            plannedEndDate: input.plannedEndDate ?? null,
+            ...validatedPlanDates(input),
             expectedOutcome: input.expectedOutcome ?? null,
             notes: input.notes ?? null,
             sortOrder: maxOrder + 10,
@@ -400,8 +400,7 @@ export const projectPlanRouter = createRouter({
               assignedBy: task.ownerUserId ? ctx.user.id : null,
               assignedAt: task.ownerUserId ? new Date() : null,
               priority: task.priority,
-              plannedStartDate: task.plannedStartDate ?? null,
-              plannedEndDate: task.plannedEndDate ?? null,
+              ...validatedPlanDates(task),
               estimatedDays: task.estimatedDays ?? null,
               expectedOutcome: task.expectedOutcome ?? null,
               dependencyNote: task.dependencyNote ?? null,
@@ -476,6 +475,13 @@ export const projectPlanRouter = createRouter({
         ...fields
       } = input;
       return database().transaction(tx => {
+        const current = tx.select().from(projectPlanItems)
+          .where(and(eq(projectPlanItems.id, input.itemId), isNull(projectPlanItems.deletedAt))).get();
+        if (!current || current.version !== input.expectedVersion)
+          throw new TRPCError({ code: "CONFLICT", message: "计划项已被其他人更新，请重新核对" });
+        // Unrelated edits remain possible on legacy records with invalid dates.
+        if (fields.plannedStartDate !== undefined || fields.plannedEndDate !== undefined)
+          Object.assign(fields, validatedPlanDates(fields, current));
         const result = tx
           .update(projectPlanItems)
           .set({

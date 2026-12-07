@@ -1,3 +1,4 @@
+import { isBusinessDate, planDatesError } from "../../../../domain/project/planDates";
 import { fusionStages as stages } from "./stages";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
@@ -53,7 +54,7 @@ export function civilDay(date: Date) {
   );
 }
 export function dayValue(value: string | null | undefined) {
-  if (!value) return null;
+  if (!value || !isBusinessDate(value)) return null;
   const day = Date.parse(value + "T00:00:00Z") / 86400000;
   return Number.isFinite(day) ? day : null;
 }
@@ -79,6 +80,7 @@ export function dayLabel(day: number, mode: "short" | "long" = "short") {
     : d.getUTCMonth() + 1 + "/" + d.getUTCDate();
 }
 export function taskRange(task: Task) {
+  if (planDatesError(task.plannedStartDate, task.plannedEndDate)) return null;
   const start = dayValue(task.plannedStartDate),
     end = dayValue(task.plannedEndDate);
   return start === null && end === null

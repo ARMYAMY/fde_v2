@@ -1103,6 +1103,7 @@ describe("AI project review workflow on isolated SQLite", () => {
         operation: "update",
         targetEntityId: parent.entityId,
         title: "第二阶段",
+        plannedStartDate: "2026-03-01",
         plannedEndDate: "2026-03-01",
       })
     );
@@ -2742,4 +2743,19 @@ describe("automatic project summaries using real JSON validation and isolated SQ
     expect(sqlite.pragma("quick_check", { simple: true })).toBe("ok");
     expect(sqlite.pragma("foreign_key_check")).toHaveLength(0);
   });
+});
+
+it.each([
+  { plannedStartDate: null, dueDate: "2026-03-01" },
+  { plannedStartDate: "2026-02-30", dueDate: "2026-03-01" },
+  { plannedStartDate: "2026-03-02", dueDate: "2026-03-01" },
+])("rejects invalid AI task dates without changing facts or review state: %j", async dates => {
+  const f = fixture();
+  const accept = f.ownerApi.projectMemory.acceptAiCandidate;
+  const parent = await accept(f.add(phase));
+  const req = await accept(f.add(requirement));
+  const candidate = f.add({ ...task, ...dates, requirementCandidateKeys: [], dependsOnKeys: [], requirementIds: [req.entityId] });
+  const before = snapshot();
+  await expect(accept({ ...candidate, phaseId: parent.entityId })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  expect(snapshot()).toEqual(before);
 });
