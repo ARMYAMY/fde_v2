@@ -1,3 +1,4 @@
+import { createBusinessId } from "@/lib/businessId";
 import { useRef, useState } from "react";
 import {
   REQUIREMENT_STAGES,
@@ -165,31 +166,31 @@ export function RequirementCard({
     }
     if (
       await model.run(async () => {
-        pendingCreate.current ??=
-          req.status === "proposed"
-            ? {
-                kind: "confirm",
-                input: {
-                  requirementId: req.id,
-                  expectedVersion: req.version,
-                  expectedProjectVersion: model.projectVersion,
-                  confirmationNote: confirmationNote.trim() || null,
-                  task: { ...task, phaseId },
-                  operationId: crypto.randomUUID(),
-                },
-              }
-            : {
-                kind: "create",
-                input: {
-                  projectId: model.projectId,
-                  phaseId,
-                  expectedProjectVersion: model.projectVersion,
-                  tasks: [{ ...task, requirementIds: [req.id] }],
-                  operationId: crypto.randomUUID(),
-                },
-              };
-        setHasPendingCreate(true);
         try {
+          pendingCreate.current ??=
+            req.status === "proposed"
+              ? {
+                  kind: "confirm",
+                  input: {
+                    requirementId: req.id,
+                    expectedVersion: req.version,
+                    expectedProjectVersion: model.projectVersion,
+                    confirmationNote: confirmationNote.trim() || null,
+                    task: { ...task, phaseId },
+                    operationId: createBusinessId(),
+                  },
+                }
+              : {
+                  kind: "create",
+                  input: {
+                    projectId: model.projectId,
+                    phaseId,
+                    expectedProjectVersion: model.projectVersion,
+                    tasks: [{ ...task, requirementIds: [req.id] }],
+                    operationId: createBusinessId(),
+                  },
+                };
+          setHasPendingCreate(true);
           const pending = pendingCreate.current;
           if (pending.kind === "confirm")
             await confirmTask.mutateAsync(pending.input);

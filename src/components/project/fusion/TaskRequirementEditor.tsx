@@ -1,3 +1,4 @@
+import { createBusinessId } from "@/lib/businessId";
 import { useRef, useState } from "react";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
@@ -88,18 +89,18 @@ export function TaskRequirementEditor({
     lock.current = true;
     setBusy(true);
     setError("");
-    pending.current ??= {
-      taskId: task.id,
-      requirementId: Number(target),
-      previousRequirementId: snapshot.requirementId ?? undefined,
-      expectedVersion: snapshot.taskVersion,
-      expectedProjectVersion: snapshot.projectVersion,
-      operationId: crypto.randomUUID(),
-      expectedFingerprint: snapshot.fingerprint,
-      reason: reason.trim(),
-    };
-    setHasPending(true);
     try {
+      pending.current ??= {
+        taskId: task.id,
+        requirementId: Number(target),
+        previousRequirementId: snapshot.requirementId ?? undefined,
+        expectedVersion: snapshot.taskVersion,
+        expectedProjectVersion: snapshot.projectVersion,
+        operationId: createBusinessId(),
+        expectedFingerprint: snapshot.fingerprint,
+        reason: reason.trim(),
+      };
+      setHasPending(true);
       const input = pending.current;
       if (snapshot.valid) await move.mutateAsync(input);
       else await repair.mutateAsync(input);

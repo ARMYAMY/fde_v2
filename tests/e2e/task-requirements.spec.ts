@@ -1,11 +1,27 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
-test("lost create response reuses the request and a stale move needs explicit reconfirmation", async ({
+async function withoutRandomUuid(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis.crypto, "randomUUID", {
+      configurable: true,
+      value: undefined,
+    });
+  });
+}
+
+test("without randomUUID, lost create and move responses reuse requests and stale moves need reconfirmation", async ({
   page,
 }) => {
   test.setTimeout(60_000);
+  await withoutRandomUuid(page);
   await loginProjectUser(page);
+  expect(
+    await page.evaluate(() => [
+      typeof crypto.randomUUID,
+      typeof crypto.getRandomValues,
+    ])
+  ).toEqual(["undefined", "function"]);
   const api = projectApi(page);
   const { id: projectId } = await api.project.create.mutate({
     customerGroupId: 1,
@@ -84,8 +100,137 @@ test("lost create response reuses the request and a stale move needs explicit re
   await card.getByRole("button", { name: "重新核对", exact: true }).click();
   await expect(select).toBeEnabled();
   await select.selectOption(String(b.id));
+  const beforeMove = await version();
+  const moves: (string | null)[] = [];
+  await page.route("**/api/trpc/projectPlan.linkRequirement*", async route => {
+    moves.push(route.request().postData());
+    const response = await route.fetch();
+    if (moves.length === 1) await route.abort("failed");
+    else await route.fulfill({ response });
+  });
+  await card.getByRole("button", { name: "保存归属", exact: true }).click();
+  await card.getByRole("button", { name: "重试原提交", exact: true }).click();
+  await expect(card).toContainText("0项任务");
+  expect(moves).toHaveLength(2);
+  expect(moves[0]).toBe(moves[1]);
+  expect(await version()).toBe(beforeMove + 1);
+  expect(
+    (await api.projectPlan.taskRequirementState.query({ taskId: task.id }))
+      .requirementId
+  ).toBe(b.id);
+  const history = await api.projectPlan.eventHistory.query({ itemId: task.id });
+  expect(
+    history.filter(row => row.event.eventType === "requirement_changed")
+  ).toHaveLength(1);
+});
+
+test("without randomUUID, draft confirmation replays once and an ID failure releases the move lock", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withoutRandomUuid(page);
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    customerGroupId: 1,
+    ownerUserId: 2,
+    name: "草稿与提交锁兼容验收",
+    businessType: "project",
+  });
+  const version = async () =>
+    (await api.project.get.query({ projectId })).project.version;
+  const draft = await api.requirement.create.mutate({
+    projectId,
+    title: "待确认需求",
+    priority: "medium",
+    expectedProjectVersion: await version(),
+  });
+  const target = await api.requirement.create.mutate({
+    projectId,
+    title: "改挂目标",
+    priority: "medium",
+    expectedProjectVersion: await version(),
+  });
+  await api.requirement.confirm.mutate({
+    requirementId: target.id,
+    expectedVersion: target.version,
+    expectedProjectVersion: await version(),
+    confirmationNote: "合成验收",
+  });
+  await page.goto(`/#/projects/${projectId}?tab=requirements`);
+  await page
+    .getByRole("button", { name: "展开需求 " + draft.title, exact: true })
+    .click();
+  const card = page.locator("#fusion-req-" + draft.id);
+  await card.getByRole("button", { name: "新增任务", exact: true }).click();
+  await card.getByPlaceholder("需求确认说明").fill("合成确认说明");
+  const requests: (string | null)[] = [];
+  await page.route(
+    "**/api/trpc/requirement.confirmAndCreateTask*",
+    async route => {
+      requests.push(route.request().postData());
+      const response = await route.fetch();
+      if (requests.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    }
+  );
+  const beforeConfirm = await version();
+  await card
+    .getByRole("button", { name: "确认并新增任务", exact: true })
+    .click();
+  await card.getByRole("button", { name: "重试新增任务", exact: true }).click();
+  await expect(
+    card.getByRole("button", { name: "新增任务", exact: true })
+  ).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toBe(requests[1]);
+  expect(await version()).toBe(beforeConfirm + 1);
+  await expect(card).toContainText("1项任务");
+  const plan = await api.projectPlan.list.query({ projectId });
+  const tasks = [...plan.unassignedTasks, ...plan.phases.flatMap(p => p.tasks)];
+  expect(tasks).toHaveLength(1);
+  expect(tasks[0].requirements.map(r => r.id)).toEqual([draft.id]);
+  await card
+    .getByRole("button", { name: "调整所属需求：新任务", exact: true })
+    .click();
+  const select = card.getByRole("combobox", {
+    name: "所属需求：新任务",
+    exact: true,
+  });
+  await expect(select).toBeEnabled();
+  await select.selectOption(String(target.id));
+  // Fail ID construction once, then restore the native random source. The UI
+  // must report the error, release its lock and allow the same selection again.
+  await page.evaluate(() => {
+    const original = crypto.getRandomValues;
+    Object.defineProperty(crypto, "getRandomValues", {
+      configurable: true,
+      value: () => {
+        Object.defineProperty(crypto, "getRandomValues", {
+          configurable: true,
+          value: original,
+        });
+        throw new Error("synthetic ID construction failure");
+      },
+    });
+  });
+  const beforeMove = await version();
+  await card.getByRole("button", { name: "保存归属", exact: true }).click();
+  await expect(card.getByRole("alert")).toContainText(
+    "synthetic ID construction failure"
+  );
+  await expect(
+    card.getByRole("button", { name: "保存归属", exact: true })
+  ).toBeEnabled();
+  await expect(select).toBeEnabled();
+  await expect(select).toHaveValue(String(target.id));
+  expect(await version()).toBe(beforeMove);
   await card.getByRole("button", { name: "保存归属", exact: true }).click();
   await expect(card).toContainText("0项任务");
+  expect(
+    (await api.projectPlan.taskRequirementState.query({ taskId: tasks[0].id }))
+      .requirementId
+  ).toBe(target.id);
 });
 
 for (const viewport of [

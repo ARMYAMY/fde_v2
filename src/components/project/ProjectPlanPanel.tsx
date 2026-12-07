@@ -1,3 +1,4 @@
+import { createBusinessId } from "@/lib/businessId";
 import { useRef } from "react";
 import { TaskRequirementEditor } from "./fusion/TaskRequirementEditor";
 import { useEffect, useMemo, useState } from "react";
@@ -166,9 +167,9 @@ export function ProjectPlanPanel({
   const pendingCreate = useRef<Parameters<typeof createTasks.mutateAsync>[0] | null>(null);
   const [hasPendingCreate, setHasPendingCreate] = useState(false);
   async function createOnce(input: Parameters<typeof createTasks.mutateAsync>[0]) {
-    pendingCreate.current ??= { ...input, operationId: crypto.randomUUID() };
-    setHasPendingCreate(true);
     try {
+      pendingCreate.current ??= { ...input, operationId: createBusinessId() };
+      setHasPendingCreate(true);
       const result = await createTasks.mutateAsync(pendingCreate.current);
       pendingCreate.current = null;
       return result;
