@@ -11,6 +11,7 @@ import { sanitizeCopilotWarnings } from "./copilotWarnings";
 import { AgentFallbackChoiceRequired, withAgentFallbackMode } from "./agentFallbackChoice";
 import { auditOpenJiuwenFallbackOutcome } from "../integrations/openjiuwen";
 import { BuilderEstimateInputSchema, BuilderEstimateResultSchema, type BuilderEstimateInput } from "@contracts/quoteBuilderEstimate";
+import { appLifecycle } from "../core/runtime/lifecycle";
 
 type Job = { task_kind: QuoteAiTaskKind | null; lane: "fast" | "slow"; started_at: number | null; first_token_at: number | null; finished_at: number | null; partial_json: string | null; progress_text: string; stage: string | null; user_id: number; request_id: string; input_json: string; status: "queued" | "running" | "awaiting_fallback" | "succeeded" | "failed" | "cancelled"; fallback_until: number | null; result_json: string | null; error: string | null; clarification_questions: string | null; created_at: number; updated_at: number; attempt: number };
 // A single runtime registry survives Vite module reloads; durable ownership remains in SQLite.
@@ -34,6 +35,12 @@ const fallbackWindowMs = 30_000;
 type ExpiredChoice = { fallback_agent_request_id: string | null };
 const retainInput = "CASE WHEN task_kind='recognize' THEN json_remove(input_json,'$.payload.dataBase64') ELSE input_json END";
 let drainScheduled = false;
+let drainTimer: ReturnType<typeof setTimeout> | undefined;
+let workerTimer: ReturnType<typeof setInterval> | undefined;
+appLifecycle.onStop("quote-estimate", () => {
+  clearTimeout(drainTimer);
+  clearInterval(workerTimer);
+});
 
 function dbOf() {
   const db = getSqliteClient();
@@ -135,12 +142,13 @@ function sanitizeTaskResult(task: TaskEnvelope, result: unknown) {
   };
 }
 function scheduleDrain() {
-  if (drainScheduled) return;
+  if (drainScheduled || appLifecycle.isStopping()) return;
   drainScheduled = true;
-  setTimeout(() => { drainScheduled = false; drain(); }, 0);
+  drainTimer = setTimeout(() => { drainScheduled = false; drain(); }, 0);
 }
 
 function drain() {
+  if (appLifecycle.isStopping()) return;
   try {
     const db = dbOf();
     const now = Date.now();
@@ -176,11 +184,12 @@ function drain() {
 }
 
 function dispatch(userId: number, requestId: string, lane: Job["lane"]) {
+  if (appLifecycle.isStopping()) return;
   const key = keyOf(userId, requestId);
   if (runs.has(key)) return;
   const controller = new AbortController();
   runs.set(key, controller);
-  void run(userId, requestId, lane, controller).catch(error => {
+  void appLifecycle.track(() => run(userId, requestId, lane, controller)).catch(error => {
     console.warn("quote_ai_queue worker failed", error instanceof Error ? error.name : "unknown");
   }).finally(() => { runs.delete(key); });
 }
@@ -374,6 +383,6 @@ if (process.env.NODE_ENV !== "test") {
   // Resume queued jobs after a process restart, even if no browser is polling.
   const worker = runtime as typeof runtime & { __quoteEstimateWorker?: ReturnType<typeof setInterval> };
   if (worker.__quoteEstimateWorker) clearInterval(worker.__quoteEstimateWorker);
-  worker.__quoteEstimateWorker = setInterval(drain, 15_000).unref();
+  workerTimer = worker.__quoteEstimateWorker = setInterval(drain, 15_000).unref();
   scheduleDrain();
 }

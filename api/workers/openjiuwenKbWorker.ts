@@ -6,6 +6,7 @@
  */
 import { env } from "../lib/env";
 import { runOpenjiuwenKbSync } from "../services/openjiuwenKbSync";
+import { appLifecycle } from "../core/runtime/lifecycle";
 
 const DEFAULT_INTERVAL_MS = 15 * 60_000;
 
@@ -15,10 +16,16 @@ export function kbSyncIntervalMs(): number {
 }
 
 let running = false;
+const timers = new Set<ReturnType<typeof setTimeout>>();
+appLifecycle.onStop("openjiuwen-kb", () => { for (const timer of timers) clearTimeout(timer); });
 
 /** 跑一轮同步；已在跑时直接返回 null（避免重复领取任务）。 */
 export async function runKbSyncOnce(reason: string) {
-  if (running) return null;
+  if (running || appLifecycle.isStopping()) return null;
+  return appLifecycle.track(() => syncBody(reason));
+}
+
+async function syncBody(reason: string) {
   running = true;
   try {
     const result = await runOpenjiuwenKbSync({ batch: 20 });
@@ -37,6 +44,7 @@ export async function runKbSyncOnce(reason: string) {
 }
 
 export function startOpenjiuwenKbWorker(): () => void {
+  if (appLifecycle.isStopping()) return () => undefined;
   if (!env.featureOpenjiuwenKbSync) {
     console.log("[OpenjiuwenKb] sync worker disabled by feature flag");
     return () => undefined;
@@ -44,10 +52,14 @@ export function startOpenjiuwenKbWorker(): () => void {
   const startup = setTimeout(() => void runKbSyncOnce("startup"), 30_000);
   startup.unref?.();
   const timer = setInterval(() => void runKbSyncOnce("interval"), kbSyncIntervalMs());
+  timers.add(startup);
+  timers.add(timer);
   timer.unref?.();
   console.log(`[OpenjiuwenKb] sync worker started, interval=${kbSyncIntervalMs()}ms`);
   return () => {
     clearTimeout(startup);
     clearInterval(timer);
+    timers.delete(startup);
+    timers.delete(timer);
   };
 }

@@ -14,18 +14,26 @@ import { getFailureTransition, MAX_TASK_ATTEMPTS } from "./analysisTaskLifecycle
 import { claimAnalysisTask } from "./analysisTaskStore";
 import { aiWorkPaused } from "./aiServiceConfig";
 import { aiHasCapacity } from "./aiResources";
+import { appLifecycle } from "../core/runtime/lifecycle";
 
 const queue: number[] = [];
 let running = false;
 let activeTaskId: number | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+appLifecycle.onStop("visit-analysis", () => { clearTimeout(retryTimer); });
 
 export function enqueueAnalysis(taskId: number) {
+  if (appLifecycle.isStopping()) return; // Durable pending work resumes on restart.
   if (taskId !== activeTaskId && !queue.includes(taskId)) queue.push(taskId);
   void pump();
 }
 
 /** Recover durable tasks after an unclean shutdown. */
 export async function recoverPendingTasks(): Promise<{ queued: number; failed: number }> {
+  return appLifecycle.track(recoverPendingTasksBody);
+}
+
+async function recoverPendingTasksBody(): Promise<{ queued: number; failed: number }> {
   const db = getDb();
   const tasks = await db
     .select()
@@ -95,10 +103,15 @@ export async function recoverPendingTasks(): Promise<{ queued: number; failed: n
 }
 
 async function pump() {
+  if (running || appLifecycle.isStopping()) return;
+  return appLifecycle.track(pumpBody);
+}
+
+async function pumpBody() {
   if (running) return;
   running = true;
   try {
-    while (queue.length > 0) {
+    while (queue.length > 0 && !appLifecycle.isStopping()) {
       if (aiWorkPaused() || !aiHasCapacity()) break;
       const taskId = queue.shift()!;
       activeTaskId = taskId;
@@ -119,6 +132,9 @@ async function pump() {
     }
   } finally {
     running = false;
-    if (queue.length > 0) { const timer = setTimeout(() => void pump(), 5_000); timer.unref?.(); }
+    if (queue.length > 0 && !appLifecycle.isStopping()) {
+      retryTimer = setTimeout(() => void pump(), 5_000);
+      retryTimer.unref?.();
+    }
   }
 }

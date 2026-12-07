@@ -127,6 +127,10 @@ export FDE_TEST_RECEIPT="$work/receipt.json"
 {
   printf 'APP_SECRET=%s\n' "$(openssl rand -hex 32)"
   printf '%s\n' 'FEATURE_PROJECT_SPACE=true' 'FEATURE_PROJECT_MEMORY_WRITE=true'
+  # Exercise production startup/stop registration with AI schedulers enabled.
+  # This synthetic DB has no model configuration or customer documents.
+  printf '%s\n' 'FEATURE_PROJECT_MEMORY_WORKER=true' 'VISIT_AI_ANALYSIS_ENABLED=true'
+  printf '%s\n' 'FEATURE_OPENJIUWEN_KB_SYNC=true' 'FEATURE_OPENJIUWEN_MEMORY_AUTO=true'
   printf '%s\n' 'NODE_USE_ENV_PROXY=1' 'NO_PROXY=127.0.0.1,localhost'
 } >"$work/application.env"
 sudo install -o root -g fde -m 0640 "$work/application.env" "$base/.env"
@@ -165,7 +169,13 @@ service_group=$(systemctl show "$unit" -p ControlGroup --value)
 session_probe create
 unset FDE_PROBE_PASSWORD_INITIAL
 echo 'FDE_SYSTEMD_VM correct-mount authenticated-create'
+shutdown_cursor=$(sudo journalctl -b --no-pager -n1 --show-cursor | sed -n 's/^-- cursor: //p')
 sudo systemctl restart "$unit"
+sudo journalctl --sync
+sudo journalctl --no-pager --after-cursor="$shutdown_cursor" -o cat -u "$unit" |
+  grep -Fx 'APP_SHUTDOWN_STOPPED' >/dev/null || fail graceful-shutdown-missing
+[[ ! -e /proc/$first_pid ]] || fail old-app-still-running
+echo 'FDE_APP_SHUTDOWN_VM_PASS AI schedulers enabled; normal drain; old PID exited'
 await_app
 [[ "$app_pid" != "$first_pid" ]] || fail restart-same-pid
 second_pid=$app_pid

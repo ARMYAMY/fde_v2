@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { createLifecycle, installShutdownSignals } from "../../api/core/runtime/lifecycle";
+
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+function gate() {
+  let release!: () => void;
+  const promise = new Promise<void>(done => { release = done; });
+  return { promise, release };
+}
+describe("application shutdown coordination", () => {
+  it("refuses new work immediately, joins repeated stop and waits for every accepted operation", async () => {
+    const runtime = createLifecycle(), a = gate(), b = gate();
+    const workA = runtime.track(() => a.promise), workB = runtime.track(() => b.promise);
+    const stop = runtime.stop();
+    expect(runtime.stop()).toBe(stop);
+    const dispatch = vi.fn();
+    await expect(runtime.track(dispatch)).rejects.toThrow("APP_STOPPING");
+    expect(dispatch).not.toHaveBeenCalled();
+    let done = false;
+    void stop.then(() => { done = true; });
+    a.release(); await workA;
+    expect(done).toBe(false);
+    b.release(); await workB;
+    await expect(stop).resolves.toEqual({ status: "stopped" });
+  });
+  it("does not fail fast when one stopper rejects and another is still writing", async () => {
+    const runtime = createLifecycle(), writing = gate();
+    runtime.onStop("broken", () => { throw Error("private fixture SQL"); });
+    runtime.onStop("writer", () => writing.promise);
+    const stop = runtime.stop();
+    let done = false;
+    void stop.then(() => { done = true; });
+    await Promise.resolve(); await Promise.resolve();
+    expect(done).toBe(false);
+    writing.release();
+    await expect(stop).resolves.toEqual({ status: "failed" });
+  });
+  it("waits for a stopper registered by startup already in flight, once only", async () => {
+    const runtime = createLifecycle(), startup = gate(), late = gate();
+    const work = runtime.track(async () => {
+      await startup.promise;
+      runtime.onStop("late", callback);
+    });
+    const callback = vi.fn(() => late.promise);
+    const stop = runtime.stop();
+    startup.release(); await work;
+    expect(callback).toHaveBeenCalledTimes(1);
+    late.release();
+    await expect(stop).resolves.toEqual({ status: "stopped" });
+  });
+  it("bounds a stuck operation without pretending it completed", async () => {
+    vi.useFakeTimers();
+    const runtime = createLifecycle(100), blocked = gate();
+    const work = runtime.track(() => blocked.promise);
+    const stop = runtime.stop();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(stop).resolves.toEqual({ status: "timeout" });
+    blocked.release(); await work;
+    await expect(stop).resolves.toEqual({ status: "timeout" });
+  });
+  it("handles repeated signals once and reports a fixed failure without payloads", async () => {
+    const runtime = createLifecycle(), emitter = new EventEmitter(), exit = vi.fn();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    runtime.onStop("bad", () => Promise.reject(Error("private fixture SQL")));
+    const remove = installShutdownSignals(runtime, emitter as unknown as NodeJS.Process, exit);
+    emitter.emit("SIGTERM"); emitter.emit("SIGINT"); emitter.emit("SIGTERM");
+    await runtime.stop(); await Promise.resolve();
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith("APP_SHUTDOWN_FAILED");
+    remove(); expect(emitter.listenerCount("SIGTERM")).toBe(0);
+  });
+  it("invokes a stopper registered during another stopper once, and rejects duplicate owners", async () => {
+    const runtime = createLifecycle(), late = vi.fn();
+    runtime.onStop("first", () => runtime.onStop("late", late));
+    await expect(runtime.stop()).resolves.toEqual({ status: "stopped" });
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(() => runtime.onStop("late", late)).toThrow("DUPLICATE_SHUTDOWN_OWNER");
+    expect(() => createLifecycle(30_000)).toThrow("INVALID_SHUTDOWN_BUDGET");
+  });
+});
