@@ -167,6 +167,20 @@ class Rules(unittest.TestCase):
                 result = scope.classify(["docs/deployment/integration-release.md"], lambda _: versions)
                 self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
 
+    def test_legacy_gateway_configuration_added_or_removed_requires_all_lanes(self):
+        # Standalone identifiers may be the only edit in a mapped document.
+        # Inspect both PR sides so deleting old instructions cannot waive the VM.
+        for name in scope.DEPLOYMENT_DOC_LANES:
+            for text in ["FDE_GATEWAY_MODE=maintenance", "FDE_TLS_CONFIG=tls-provided.caddy",
+                         "tls-provided.caddy", "tls-internal.caddy", "FDE_ADMIN_SOCKET=/run/example.sock",
+                         "FDE_PUBLIC_IP", "FDE_HTTPS_PORT", "FDE_APP_PORT", "FDE_CERT_CHAIN",
+                         "FDE_CERT_KEY", "FDE_CA_FILE", "fde_gateway_mode=live",
+                         "FDE%5FTLS%5FCONFIG=tls-provided.caddy"]:
+                for versions in [[text, "New integration instructions"], ["Old integration instructions", text]]:
+                    with self.subTest(name=name, text=text, versions=versions):
+                        result = scope.classify([name], lambda _: versions)
+                        self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
+
     def test_mixed_changes_union_and_renamed_old_topology_never_shrink(self):
         paths = scope.parse_changes(b"R100\0deploy/https/README.md\0docs/deployment/integration-release.md\0")
         self.assertTrue(self.classify(paths)["legacy_vm"])
