@@ -143,6 +143,7 @@ export function ProjectPlanPanel({
     await Promise.all([
       utils.projectPlan.list.invalidate({ projectId }),
       utils.projectPlan.myTasks.invalidate(),
+      utils.projectPlan.eventHistory.invalidate(),
       utils.requirement.list.invalidate({ projectId }),
       utils.projectMemory.timeline.invalidate(),
       utils.projectMemory.progressTimeline.invalidate(),
@@ -163,8 +164,10 @@ export function ProjectPlanPanel({
   const createPhase = trpc.projectPlan.createPhase.useMutation();
   const createTasks = trpc.projectPlan.createTasks.useMutation();
   const pendingCreate = useRef<Parameters<typeof createTasks.mutateAsync>[0] | null>(null);
+  const [hasPendingCreate, setHasPendingCreate] = useState(false);
   async function createOnce(input: Parameters<typeof createTasks.mutateAsync>[0]) {
     pendingCreate.current ??= { ...input, operationId: crypto.randomUUID() };
+    setHasPendingCreate(true);
     try {
       const result = await createTasks.mutateAsync(pendingCreate.current);
       pendingCreate.current = null;
@@ -173,6 +176,8 @@ export function ProjectPlanPanel({
       if (["CONFLICT", "BAD_REQUEST", "FORBIDDEN", "NOT_FOUND"].includes(
         (e as { data?: { code?: string } }).data?.code ?? "")) pendingCreate.current = null;
       throw e;
+    } finally {
+      setHasPendingCreate(pendingCreate.current !== null);
     }
   }
   const updateItem = trpc.projectPlan.updateItem.useMutation();
@@ -836,7 +841,7 @@ export function ProjectPlanPanel({
                 )
               }
             >
-              {pendingCreate.current ? "重试原任务提交" : "创建任务"}
+              {hasPendingCreate ? "重试原任务提交" : "创建任务"}
             </Button>
           </div>
         </SheetContent>
@@ -1427,6 +1432,7 @@ function eventLabel(eventType: string) {
     (
       {
         created: "创建任务",
+        requirement_changed: "调整任务所属需求",
         updated: "修改任务信息",
         assigned: "分配负责人",
         unassigned: "取消负责人",

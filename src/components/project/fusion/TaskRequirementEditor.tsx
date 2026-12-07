@@ -45,6 +45,7 @@ export function TaskRequirementEditor({
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+  const [hasPending, setHasPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const pending = useRef<Request | null>(null);
@@ -65,10 +66,12 @@ export function TaskRequirementEditor({
           { staleTime: 0 }
         ),
         utils.project.get.fetch({ projectId }, { staleTime: 0 }),
+        utils.requirement.list.invalidate({ projectId }),
       ]);
       setSnapshot({ ...state, projectVersion: detail.project.version });
       setTarget(state.requirementId ? String(state.requirementId) : "");
       pending.current = null;
+      setHasPending(false);
       setConflict(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "无法核对当前归属");
@@ -95,11 +98,13 @@ export function TaskRequirementEditor({
       expectedFingerprint: snapshot.fingerprint,
       reason: reason.trim(),
     };
+    setHasPending(true);
     try {
       const input = pending.current;
       if (snapshot.valid) await move.mutateAsync(input);
       else await repair.mutateAsync(input);
       pending.current = null;
+      setHasPending(false);
       setOpen(false);
       notify.success("任务归属已保存");
       await onSaved();
@@ -144,9 +149,7 @@ export function TaskRequirementEditor({
             className="h-9 min-w-0 max-w-full flex-1 rounded-md border bg-white px-2"
             aria-label={`所属需求：${task.title}`}
             value={target}
-            disabled={
-              busy || !!pending.current || (!snapshot?.valid && !canManage)
-            }
+            disabled={busy || hasPending || (!snapshot?.valid && !canManage)}
             onChange={e => setTarget(e.target.value)}
           >
             <option value="">选择所属需求</option>
@@ -168,7 +171,7 @@ export function TaskRequirementEditor({
               placeholder="说明核对依据"
               maxLength={1000}
               value={reason}
-              disabled={busy || !!pending.current}
+              disabled={busy || hasPending}
               onChange={e => setReason(e.target.value)}
             />
           )}
@@ -184,7 +187,7 @@ export function TaskRequirementEditor({
             }
             onClick={() => void save()}
           >
-            {pending.current ? "重试原提交" : "保存归属"}
+            {hasPending ? "重试原提交" : "保存归属"}
           </Button>
           <Button
             type="button"

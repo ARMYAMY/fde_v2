@@ -57,6 +57,7 @@ export function RequirementCard({
     { kind: "create"; input: Parameters<typeof createTasks.mutateAsync>[0] } |
     { kind: "confirm"; input: Parameters<typeof confirmTask.mutateAsync>[0] } | null
   >(null);
+  const [hasPendingCreate, setHasPendingCreate] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmationNote, setConfirmationNote] = useState("");
   const canRename =
@@ -187,6 +188,7 @@ export function RequirementCard({
                   operationId: crypto.randomUUID(),
                 },
               };
+        setHasPendingCreate(true);
         try {
           const pending = pendingCreate.current;
           if (pending.kind === "confirm")
@@ -201,6 +203,8 @@ export function RequirementCard({
           )
             pendingCreate.current = null;
           throw e;
+        } finally {
+          setHasPendingCreate(pendingCreate.current !== null);
         }
       }, "已新增任务")
     ) {
@@ -365,7 +369,7 @@ export function RequirementCard({
                 onClick={() => void addTask()}
               >
                 <Plus />
-                {pendingCreate.current ? "重试新增任务" : "新增任务"}
+                {hasPendingCreate ? "重试新增任务" : "新增任务"}
               </Button>
             )}
           </header>
