@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261204-v5",
+  "baselineId": "fde-core-20261207-v6",
   "initialSource": "cd3a8d000d44971cf6b9b768ca02a9254bad2deb",
   "schemaSha256": "f87d2620f0533656f0d192d39bf760dcd5a68deadf61216e2e1890dafa0179f4",
   "steps": [
@@ -39,6 +39,12 @@
       "kind": "schema",
       "file": "requirement-stage.sql",
       "sha256": "b80e7170989f5296b92292ab2d1f3e6c1a0fce8f647f67cec14dbd55a2ef8116"
+    },
+    {
+      "id": "20261207-access-requests-v1",
+      "kind": "schema",
+      "file": "access-requests.sql",
+      "sha256": "4a68474972484ee1c810381172bad91fa2e20295fb4f225f5d2d18b8c5ad929b"
     }
   ]
 }
