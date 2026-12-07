@@ -119,7 +119,7 @@ export function applySampleRecords(
   const presentation = {
     ...readProjectLocal<Presentation>(userId, projectId, "presentation", {}),
   };
-  const all = items.filter(i => i.accepted && isSampleTarget(i.target));
+  const all = items.filter(i => i.accepted && (isSampleTarget(i.target) || i.target === "taskCollaborators"));
   const newReq = new Map<string, number>();
   const title = (item: ManualItem) => item.content.trim();
   const reqDuplicate = (name: string, id?: number) =>

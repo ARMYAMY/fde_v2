@@ -20,6 +20,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const members = (await api.project.get.query({ projectId })).members;
     const member = members.find(person => person.userId === 3)!;
     const memberName = member.displayName || member.username;
+    // Historical browser-only collaborators must never override shared task data.
+    await page.evaluate(({ projectId, taskId }) => {
+      localStorage.setItem(`fde:project-ui:v1:2:${projectId}:planning`, JSON.stringify({
+        collaborators: { [taskId]: [3] },
+      }));
+    }, { projectId, taskId: task.id });
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
@@ -30,6 +36,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await requirement.getByRole("button", { name: /展开需求/ }).click();
     const row = page.locator(`[data-task-id="${task.id}"]`);
     await row.getByRole("button", { name: "编辑成员：分工任务" }).click();
+    await expect(row.getByRole("checkbox", { name: memberName, exact: true })).not.toBeChecked();
     await row.getByRole("checkbox", { name: memberName, exact: true }).check();
     await row.getByRole("button", { name: "编辑成员：分工任务" }).click();
     await expect(row.getByRole("group", { name: "选择任务成员" })).toHaveCount(0);

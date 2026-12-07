@@ -24,7 +24,7 @@ import {
   projectPlanSummary,
 } from "../services/projectPlan";
 import { changeTaskRequirement } from "../application/project/taskRequirements";
-import { readTaskCollaborators, validateTaskPeople, replaceTaskCollaborators } from "../../db/repositories/project-plan/taskPeople";
+import { projectTaskPeople, prepareTaskPeople, assignTaskPeople } from "../application/project/taskPeople";
 import { listProjectMembers } from "../repositories/projectRepository";
 
 const StatusSchema = z.enum([
@@ -191,13 +191,7 @@ export const projectPlanRouter = createRouter({
           ...(requirementsByTask.get(link.taskId) ?? []),
           link,
         ]);
-      const collaborators = readTaskCollaborators(database(), input.projectId);
-      const peopleByTask = new Map<number, typeof collaborators>();
-      for (const person of collaborators) {
-        const people = peopleByTask.get(person.taskId) ?? [];
-        people.push(person);
-        peopleByTask.set(person.taskId, people);
-      }
+      const peopleByTask = projectTaskPeople(input.projectId);
       const enriched = rows.map(row => ({
         collaborators: peopleByTask.get(row.item.id) ?? [],
         ...row.item,
@@ -396,7 +390,7 @@ export const projectPlanRouter = createRouter({
             )
             .get()?.value ?? 0;
         const created = input.tasks.map((task, index) => {
-          validateTaskPeople(tx, input.projectId, task.ownerUserId ?? null, []);
+          prepareTaskPeople(tx, input.projectId, task.ownerUserId ?? null, []);
           const row = tx
             .insert(projectPlanItems)
             .values({
@@ -558,60 +552,7 @@ export const projectPlanRouter = createRouter({
         loaded.access.project.version,
         input.expectedProjectVersion
       );
-      return database().transaction(tx => {
-        const previousIds = readTaskCollaborators(tx, loaded.item.projectId)
-          .filter(person => person.taskId === input.taskId).map(person => person.userId);
-        const collaboratorIds = validateTaskPeople(tx, loaded.item.projectId,
-          input.ownerUserId, input.collaboratorIds ?? previousIds);
-        const beforePeople = { ownerUserId: loaded.item.ownerUserId, collaboratorIds: previousIds };
-        const afterPeople = { ownerUserId: input.ownerUserId, collaboratorIds };
-        const now = new Date();
-        const result = tx
-          .update(projectPlanItems)
-          .set({
-            ownerUserId: input.ownerUserId,
-            assignedBy: input.ownerUserId ? ctx.user.id : null,
-            assignedAt: input.ownerUserId ? now : null,
-            version: sql`${projectPlanItems.version} + 1`,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(projectPlanItems.id, loaded.item.id),
-              eq(projectPlanItems.version, input.expectedVersion)
-            )
-          )
-          .run();
-        if (result.changes !== 1)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "任务已被其他人更新",
-          });
-        replaceTaskCollaborators(tx, loaded.item.projectId, input.taskId, collaboratorIds, ctx.user.id);
-        tx.insert(projectPlanItemEvents)
-          .values({
-            itemId: loaded.item.id,
-            eventType: input.ownerUserId ? "assigned" : "unassigned",
-            oldValueJson: beforePeople,
-            newValueJson: afterPeople,
-            createdBy: ctx.user.id,
-          })
-          .run();
-        writeMemoryChange(tx, {
-          project: loaded.access.project,
-          actorId: ctx.user.id,
-          entityType: "project_plan_item",
-          entityId: loaded.item.id,
-          action: "project_plan.task_assigned",
-          eventType: "project_state",
-          importance: "detail",
-          title: `${input.ownerUserId ? "分配" : "取消分配"}任务：${loaded.item.title}`,
-          uniqueKey: `project_plan:${loaded.item.id}:assigned:v${loaded.item.version + 1}`,
-          beforeJson: beforePeople,
-          afterJson: afterPeople,
-        });
-        return { ok: true };
-      });
+      return assignTaskPeople(loaded.access.project, loaded.item, ctx.user.id, input);
     }),
 
   moveTask: protectedQuery

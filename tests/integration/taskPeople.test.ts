@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, afterEach, afterAll, describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
@@ -53,6 +54,19 @@ async function fixture() {
 }
 
 describe("task people through authenticated HTTP", () => {
+  it("initializes the dedicated relation table twice without losing existing tasks or people", async () => {
+    const f = await fixture();
+    sqlite.exec("DROP TABLE project_task_collaborators");
+    const sql = readFileSync("db/bootstrap/task-collaborators.sql", "utf8");
+    sqlite.exec(sql);
+    await f.manager.projectPlan.assignTask.mutate(f.input);
+    const before = f.stored();
+    sqlite.exec(sql);
+    expect(f.stored()).toEqual(before);
+    expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+  });
+
   it("reads old tasks as empty, saves once, deduplicates and shares the roster", async () => {
     const f = await fixture();
     expect((await f.reader.projectPlan.list.query({ projectId: f.project.id })).unassignedTasks[0].collaborators).toEqual([]);
