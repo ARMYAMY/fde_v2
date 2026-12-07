@@ -24,7 +24,7 @@ afterAll(() => sqlite.close());
 
 async function fixture() {
   const people = ["owner", "member", "collaborator", "outsider"].map(username =>
-    db.insert(schema.users).values({ username, role: "user", status: "approved" }).returning().get());
+    db.insert(schema.users).values({ username, passwordHash: "synthetic-unused-hash", role: "user", status: "approved" }).returning().get());
   const [owner, member, collaborator, outsider] = people;
   const group = db.insert(schema.customerGroups).values({ name: "Synthetic", normalizedName: "synthetic" }).returning().get();
   const project = db.insert(schema.projects).values({ code: "PEOPLE", name: "Synthetic people", customerGroupId: group.id, ownerUserId: owner.id }).returning().get();
