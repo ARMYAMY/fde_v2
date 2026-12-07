@@ -2,7 +2,7 @@ import seed from "./sample-project.json";
 import { readBrowserData, type BrowserData } from "./data";
 import { browserProjectId } from "./enabled";
 import { mutateRisk } from "./riskMutations";
-import { mutatePlan } from "./planMutations";
+import { mutatePlan, sampleDeletionPreview } from "./planMutations";
 import { mutateProjectLocalBatch } from "../localState";
 import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
 
@@ -10,7 +10,7 @@ function overview(state: BrowserData) {
   const tasks = [
     ...state.plan.phases.flatMap(p => p.tasks),
     ...state.plan.unassignedTasks,
-  ];
+  ].filter(task => !task.deletedAt);
   return {
     ...state.detail,
     counts: {
@@ -37,13 +37,18 @@ function read(state: BrowserData, path: string, input: Record<string, unknown>) 
     case "project.getOverview":
       return overview(state);
     case "projectPlan.list":
-      return state.plan;
+      return { ...state.plan,
+        phases: state.plan.phases.map(phase => ({ ...phase, tasks: phase.tasks.filter(task => !task.deletedAt) })),
+        unassignedTasks: state.plan.unassignedTasks.filter(task => !task.deletedAt),
+      };
     case "requirement.list":
-      return state.requirements;
+      return state.requirements.filter(req => !req.deletedAt);
+    case "requirement.previewDelete":
+      return sampleDeletionPreview(state, Number(input.requirementId));
     case "requirement.duplicateTitleCodes":
       if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
       return duplicateRequirementCodes(
-        state.requirements,
+        state.requirements.filter(req => !req.deletedAt),
         String(input.title ?? ""),
         typeof input.excludeRequirementId === "number" ? input.excludeRequirementId : undefined
       );
@@ -121,9 +126,12 @@ export function runBrowserOperation(
     JSON.parse(localStorage.getItem("ai_fde_user") || "null")?.id
   );
   const state = readBrowserData(uid, seed);
+  if ((path === "requirement.previewDelete" || path === "requirement.deleteWithTasks") && !state.detail.abilities.canManage)
+    throw Error("只有项目负责人或系统管理员可以删除需求");
   if (!mutation) return read(state, path, input);
   if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
   const result = write(state, path, input);
+  if (path === "requirement.deleteWithTasks" && (result as { status: string }).status !== "deleted") return result;
   state.detail.project.version++;
   state.detail.project.updatedAt = new Date();
   mutateProjectLocalBatch(uid, browserProjectId, { browserData: state });

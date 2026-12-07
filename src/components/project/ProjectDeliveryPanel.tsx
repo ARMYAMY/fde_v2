@@ -165,7 +165,7 @@ export function ProjectDeliveryPanel({
   const readiness = useMemo(() => {
     if (!selected) return { value: 0, missing: [] as string[] };
     const checks = [
-      { ok: selected.requirements.length > 0, label: "关联正式需求" },
+      { ok: selected.requirements.some(item => !item.deletedAt || ["accepted", "deprecated"].includes(selected.status)), label: "关联正式需求" },
       { ok: selected.artifacts.length > 0, label: "添加交付物" },
       { ok: selected.tests.length > 0, label: "填写测试记录" },
       {
@@ -242,7 +242,7 @@ export function ProjectDeliveryPanel({
       plannedReleaseDate: selected.plannedReleaseDate ?? "",
       knownIssues: selected.knownIssues ?? "",
       customerFeedback: selected.customerFeedback ?? "",
-      requirementIds: selected.requirements.map(item => item.id),
+      requirementIds: selected.requirements.filter(item => !item.deletedAt).map(item => item.id),
     });
     setPanel("version");
   };
@@ -736,6 +736,13 @@ export function ProjectDeliveryPanel({
                         />
                       </div>
                     )}
+                    {trace.data?.tasks.some(task => task.deletedAt) && (
+                      <ul className="mt-2 text-sm text-zinc-500" aria-label="历史任务引用">
+                        {trace.data.tasks.filter(task => task.deletedAt).map(task =>
+                          <li key={task.id}>{task.code} · {task.title}（已删除）</li>
+                        )}
+                      </ul>
+                    )}
                   </CardContent>
                 </Card>
                 <div className="grid gap-4 lg:grid-cols-2">
@@ -746,7 +753,7 @@ export function ProjectDeliveryPanel({
                       canEdit
                         ? () => {
                             setLinkedRequirements(
-                              selected.requirements.map(item => item.id)
+                              selected.requirements.filter(item => !item.deletedAt).map(item => item.id)
                             );
                             setPanel("requirements");
                           }
@@ -761,7 +768,7 @@ export function ProjectDeliveryPanel({
                             key={item.id}
                             className="rounded-lg bg-zinc-50 p-3 text-sm"
                           >
-                            <strong>{item.code}</strong> {item.title}
+                            <strong>{item.code}</strong> {item.title} {item.deletedAt && <span className="text-xs text-zinc-500">已删除</span>}
                           </div>
                         ))}
                       </div>

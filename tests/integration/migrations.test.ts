@@ -113,7 +113,8 @@ it("runs all shipped project/config migrations twice without changing legacy rec
   for(const name of scripts.slice(1))command(name,filename);
   expect(snapshot(filename,legacyTables)).toEqual(original);
   const once=snapshot(filename);
-  expect(once.schema_migrations).toHaveLength(9);
+  expect(once.schema_migrations).toHaveLength(10);
+  expect(once.schema_migrations).toContainEqual(expect.objectContaining({id:"20261203_requirement_task_deletion_v1"}));
   expect(once.project_events).toHaveLength(1);
   expect(once.action_items[0].project_id).toBeNull();
   expect(once.users.find(row=>row.id===2)?.status).toBe("disabled");

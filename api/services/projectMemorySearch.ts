@@ -18,9 +18,9 @@ export function rebuildProjectMemorySearch(projectId: number) {
     .prepare(
       `
     SELECT 'project' source_type,p.id source_id,p.name title,coalesce(p.background,'')||' '||coalesce(p.objective,'')||' '||coalesce(p.scope,'')||' '||coalesce(p.current_situation,'') content,0 raw_only FROM projects p WHERE p.id=?
-    UNION ALL SELECT 'requirement',id,code||' '||title,coalesce(customer_statement,'')||' '||coalesce(business_value,''),0 FROM requirements WHERE project_id=? AND status IN ('confirmed','in_progress','delivered')
+    UNION ALL SELECT 'requirement',id,code||' '||title,coalesce(customer_statement,'')||' '||coalesce(business_value,''),0 FROM requirements WHERE project_id=? AND deleted_at IS NULL AND status IN ('confirmed','in_progress','delivered')
     UNION ALL SELECT 'decision',id,code||' '||title,coalesce(problem,'')||' '||coalesce(final_choice,'')||' '||coalesce(rationale,''),0 FROM decisions WHERE project_id=? AND status='confirmed'
-    UNION ALL SELECT 'project_task',id,code||' '||title,coalesce(description,'')||' '||coalesce(expected_outcome,''),0 FROM project_plan_items WHERE project_id=? AND item_type='task'
+    UNION ALL SELECT 'project_task',id,code||' '||title,coalesce(description,'')||' '||coalesce(expected_outcome,''),0 FROM project_plan_items WHERE project_id=? AND deleted_at IS NULL AND item_type='task'
     UNION ALL SELECT 'risk',id,code||' '||description,coalesce(impact,'')||' '||coalesce(mitigation,''),0 FROM project_risks WHERE project_id=? AND status!='closed'
     UNION ALL SELECT 'stakeholder',id,name,coalesce(title,'')||' '||coalesce(project_role,'')||' '||coalesce(concerns,''),0 FROM project_stakeholders WHERE project_id=? AND archived_at IS NULL
     UNION ALL SELECT 'project_progress',id,title,coalesce(completed_items,'')||' '||coalesce(in_progress_items,'')||' '||coalesce(blockers,'')||' '||coalesce(next_steps,''),0 FROM project_progress_updates WHERE project_id=?
@@ -83,12 +83,24 @@ export function searchProjectMemory(
 ) {
   const db = getSqliteClient();
   const rawFilter = canReadRaw ? "" : " AND c.raw_only=0";
+  // Validate live sources in the same query, before ranking/limit. A stale
+  // index (including a concurrent rebuild) must not resurrect deleted facts.
+  const activeSourceFilter = `
+    AND (c.source_type != 'requirement' OR EXISTS (
+      SELECT 1 FROM requirements r
+      WHERE r.id=c.source_id AND r.project_id=c.project_id AND r.deleted_at IS NULL
+    ))
+    AND (c.source_type != 'project_task' OR EXISTS (
+      SELECT 1 FROM project_plan_items t
+      WHERE t.id=c.source_id AND t.project_id=c.project_id
+        AND t.item_type='task' AND t.deleted_at IS NULL
+    ))`;
   const normalized = query.trim();
   if ([...normalized].length >= 3) {
     const match = `"${normalized.replace(/"/g, '""')}"`;
     const rows = db
       .prepare(
-        `SELECT c.id,c.source_type sourceType,c.source_id sourceId,c.title,substr(c.content,1,500) excerpt,c.raw_only rawOnly FROM project_memory_search_fts JOIN project_memory_search_chunks c ON c.id=project_memory_search_fts.rowid WHERE project_memory_search_fts MATCH ? AND c.project_id=?${rawFilter} ORDER BY bm25(project_memory_search_fts,4.0,1.0) LIMIT ?`
+        `SELECT c.id,c.source_type sourceType,c.source_id sourceId,c.title,substr(c.content,1,500) excerpt,c.raw_only rawOnly FROM project_memory_search_fts JOIN project_memory_search_chunks c ON c.id=project_memory_search_fts.rowid WHERE project_memory_search_fts MATCH ? AND c.project_id=?${rawFilter}${activeSourceFilter} ORDER BY bm25(project_memory_search_fts,4.0,1.0) LIMIT ?`
       )
       .all(match, projectId, limit);
     if (rows.length) return rows;
@@ -96,7 +108,7 @@ export function searchProjectMemory(
   const pattern = `%${normalized.toLowerCase()}%`;
   return db
     .prepare(
-      `SELECT c.id,c.source_type sourceType,c.source_id sourceId,c.title,substr(c.content,1,500) excerpt,c.raw_only rawOnly FROM project_memory_search_chunks c WHERE c.project_id=?${rawFilter} AND (lower(c.title) LIKE ? OR lower(c.content) LIKE ?) ORDER BY c.updated_at DESC,c.id DESC LIMIT ?`
+      `SELECT c.id,c.source_type sourceType,c.source_id sourceId,c.title,substr(c.content,1,500) excerpt,c.raw_only rawOnly FROM project_memory_search_chunks c WHERE c.project_id=?${rawFilter}${activeSourceFilter} AND (lower(c.title) LIKE ? OR lower(c.content) LIKE ?) ORDER BY c.updated_at DESC,c.id DESC LIMIT ?`
     )
     .all(projectId, pattern, pattern, limit);
 }
