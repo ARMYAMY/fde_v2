@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture", "migrate-project-tech-stack", "migrate-requirement-stage"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -184,4 +184,127 @@ it("adds key items to an old project database, preserves tombstones and is repea
     command("migrate-project-key-items",fresh);command("migrate-project-key-items",fresh);
     expect(current.prepare("SELECT * FROM project_key_items").all()).toEqual([]);
   } finally {current.close();}
+});
+
+it("adds tech stacks and keeps existing project data, row order and replay receipts on a second migration", async () => {
+  const filename = path.join(root, "tech-stack-legacy.sqlite");
+  await legacyFixture(filename);
+  command(scripts[0], filename);
+  const db = new Database(filename);
+  const rows = JSON.stringify([{ item: "Backend" }, { item: "Frontend" }]);
+  try {
+    db.exec("INSERT INTO projects(id,code,customer_group_id,name,owner_user_id) VALUES(1,'STACK-MIG',1,'Keep project',1)");
+    const projectsBefore = db.prepare("SELECT * FROM projects").all();
+    command("migrate-project-tech-stack", filename);
+    expect(db.prepare("SELECT * FROM project_tech_stacks").all()).toEqual([]);
+    db.prepare("INSERT INTO project_tech_stacks(project_id,version,rows_json) VALUES(1,1,?)").run(rows);
+    db.exec("INSERT INTO project_tech_stack_operations VALUES(1,1,'op',0,'hash')");
+    command("migrate-project-tech-stack", filename);
+    expect(db.prepare("SELECT * FROM projects").all()).toEqual(projectsBefore);
+    expect(db.prepare("SELECT COUNT(*) FROM schema_migrations WHERE id='20261202_project_tech_stack_v1'").pluck().get()).toBe(1);
+    expect(() => db.exec("INSERT INTO project_tech_stack_operations VALUES(1,1,'op',1,'changed')")).toThrow();
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally { db.close(); }
+  const reopened = new Database(filename, { readonly: true });
+  try {
+    expect(reopened.prepare("SELECT * FROM project_tech_stacks").all())
+      .toEqual([{ project_id: 1, version: 1, rows_json: rows }]);
+    expect(reopened.prepare("SELECT * FROM project_tech_stack_operations").all()).toEqual([
+      { project_id: 1, actor_id: 1, operation_id: "op", expected_version: 0, payload_hash: "hash" },
+    ]);
+  } finally { reopened.close(); }
+});
+
+it("preserves a fresh Drizzle schema when the tech stack expansion is reapplied", async () => {
+  const filename = path.join(root, "tech-stack-fresh.sqlite");
+  const db = new Database(filename);
+  try {
+    const statements = await generateSQLiteMigration(
+      await generateSQLiteDrizzleJson({}), await generateSQLiteDrizzleJson(schema)
+    );
+    for (const statement of statements) db.exec(statement);
+    const tables = () => db.prepare(
+      "SELECT name, sql FROM sqlite_master WHERE name LIKE 'project_tech_stack%' ORDER BY name"
+    ).all();
+    const before = tables();
+    expect(before).toHaveLength(2);
+    command("migrate-project-tech-stack", filename);
+    command("migrate-project-tech-stack", filename);
+    expect(tables()).toEqual(before);
+    expect(db.prepare("SELECT * FROM project_tech_stack_operations").all()).toEqual([]);
+  } finally { db.close(); }
+});
+
+it("adds architecture metadata idempotently and retains history across database reopen", async () => {
+  const filename = path.join(root, "architecture-legacy.sqlite");
+  await legacyFixture(filename); command(scripts[0], filename);
+  const db = new Database(filename);
+  try {
+    db.exec("INSERT INTO projects(id,code,customer_group_id,name,owner_user_id) VALUES(1,'ARCH-MIG',1,'Preserve project',1)");
+    const before = db.prepare("SELECT * FROM projects").all();
+    command("migrate-project-architecture", filename);
+    db.exec(`INSERT INTO project_architecture_files(project_id,key,draft_id,name,mime_type,size,sha256,storage_key,state,uploaded_by,created_at,expires_at) VALUES(1,'image','draft','system.png','image/png',8,'hash','architecture/1/example.png','published',1,1,2);
+      INSERT INTO project_architecture_collections VALUES(1,1);
+      INSERT INTO project_architecture_revisions(project_id,version,operation_id,request_hash,snapshot,created_by,created_at) VALUES(1,1,'operation','request','{"system":["image"],"business":[]}',1,1);`);
+    const files = db.prepare("SELECT * FROM project_architecture_files").all();
+    const history = db.prepare("SELECT * FROM project_architecture_revisions").all();
+    command("migrate-project-architecture", filename);
+    expect(db.prepare("SELECT * FROM projects").all()).toEqual(before);
+    expect(db.prepare("SELECT * FROM project_architecture_files").all()).toEqual(files);
+    expect(db.prepare("SELECT * FROM project_architecture_revisions").all()).toEqual(history);
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally { db.close(); }
+  const reopened = new Database(filename, { readonly: true });
+  try { expect(reopened.prepare("SELECT version FROM project_architecture_collections").pluck().get()).toBe(1); }
+  finally { reopened.close(); }
+  const fresh = new Database(path.join(root, "architecture-fresh.sqlite"));
+  try {
+    for (const statement of await generateSQLiteMigration(await generateSQLiteDrizzleJson({}), await generateSQLiteDrizzleJson(schema))) fresh.exec(statement);
+    command("migrate-project-architecture", fresh.name); command("migrate-project-architecture", fresh.name);
+    expect(fresh.prepare("SELECT * FROM project_architecture_files").all()).toEqual([]);
+  } finally { fresh.close(); }
+});
+
+it("backfills the first same-project task's phase once and preserves subsequent edits after reopening", () => {
+  const filename = path.join(root, "requirements-stage.sqlite");
+  const db = new Database(filename);
+  try {
+    db.exec(`
+      CREATE TABLE requirements(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL);
+      CREATE TABLE project_plan_items(id INTEGER PRIMARY KEY, project_id INTEGER, item_type TEXT, parent_id INTEGER, title TEXT);
+      CREATE TABLE project_task_requirement_links(project_id INTEGER, task_id INTEGER, requirement_id INTEGER);
+      INSERT INTO requirements VALUES(1,1),(2,1),(3,1),(4,1),(5,1);
+      INSERT INTO project_plan_items VALUES
+        (1,1,'phase',NULL,'部署上线'),(2,1,'phase',NULL,'软件测试'),(3,1,'phase',NULL,'旧自定义阶段'),
+        (4,2,'phase',NULL,'程序开发'),(10,1,'task',1,'A'),(11,1,'task',2,'B'),
+        (12,1,'task',3,'C'),(13,1,'task',1,'D'),(14,1,'task',4,'E'),(15,2,'task',4,'F');
+      INSERT INTO project_task_requirement_links VALUES (1,11,1),(1,10,1),(1,12,2),(1,13,2),(1,14,3),(2,15,4);
+    `);
+    command("migrate-requirement-stage", filename);
+    expect(db.prepare("SELECT stage FROM requirements ORDER BY id").pluck().all()).toEqual([
+      "部署上线", "产品定位", "产品定位", "产品定位", "产品定位",
+    ]);
+    db.exec("UPDATE requirements SET stage='持续迭代' WHERE id=1; INSERT INTO requirements(id, project_id) VALUES(6,1)");
+  } finally { db.close(); }
+  command("migrate-requirement-stage", filename);
+  const reopened = new Database(filename, { readonly: true });
+  try {
+    expect(reopened.prepare("SELECT stage FROM requirements WHERE id IN (1,6) ORDER BY id").pluck().all())
+      .toEqual(["持续迭代", "产品定位"]);
+    expect(reopened.prepare("SELECT count(*) FROM schema_migrations WHERE id='20261203_requirement_stage_v1'").pluck().get()).toBe(1);
+  } finally { reopened.close(); }
+});
+
+it("rolls back an incomplete historical plan schema and allows a pre-plan database to migrate", () => {
+  const filename = path.join(root, "requirements-stage-before-plan.sqlite");
+  const db = new Database(filename);
+  try {
+    db.exec("CREATE TABLE requirements(id INTEGER PRIMARY KEY); INSERT INTO requirements VALUES(1); CREATE TABLE project_plan_items(id INTEGER)");
+    expect(command("migrate-requirement-stage", filename, {}, false).status).not.toBe(0);
+    expect(db.prepare("SELECT * FROM requirements").all()).toEqual([{ id: 1 }]);
+    // The failed DDL did not consume the one-time backfill.
+    db.exec("DROP TABLE project_plan_items");
+    command("migrate-requirement-stage", filename);
+    expect(db.prepare("SELECT stage FROM requirements").pluck().get()).toBe("产品定位");
+  } finally { db.close(); }
 });

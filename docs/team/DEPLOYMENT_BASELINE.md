@@ -4,8 +4,8 @@
 
 | 项目 | 已验证结果 |
 | --- | --- |
-| 公网入口 | http://218.23.116.223:33828/ → Apache 80 → 主服务 3000 |
-| 服务与目录 | `fde-v2.service`；`/root/dauto/fde_v2/` |
+| 公网入口 | http://203.0.113.10:33828/ → Apache 80 → 主服务 3000 |
+| 服务与目录 | `fde-v2.service`；`/opt/example/fde_v2/` |
 | 运行提交 | `8c1857ea87424797f49cb9563684fca9189b4419`，当日与 GitHub main 一致 |
 | 源码树 | `32ae1f0dfdfb25b40c6e1508ae5e25263d2dbbb4` |
 | 构建来源 | [CI 45766563289](https://github.com/ARMYAMY/fde_v2/actions/runs/45766563289) |
@@ -16,9 +16,9 @@
 | 数据迁移 | 98 张业务表内容摘要不变；知识派生索引重建为 211 条，FTS 同步；完整性与外键检查通过 |
 | 登录与页面 | 用户完成 GitHub 登录；12 项页面、搜索、成员权限烟测通过 |
 | 附件 | 线上写入开关保持 false，记录数 0；隔离验证上传、下载、去重、权限与旧包联合恢复 |
-| 真实恢复点 | `/root/dauto/.fde-release-backups/main-8c1857e-20261126-144524/` |
-| 受保护发布记录 | `/root/dauto/.fde-release-prep/20261126-main-8c1857e/deployment-20261126-144524/deployment-record.json` |
-| 目标管理区 | `/root/dauto/fde/` 尚未初始化 |
+| 真实恢复点 | `/opt/example/.fde-release-backups/main-8c1857e-20261126-144524/` |
+| 受保护发布记录 | `/opt/example/.fde-release-prep/20261126-main-8c1857e/deployment-20261126-144524/deployment-record.json` |
+| 目标管理区 | `/opt/example/fde/` 尚未初始化 |
 
 本次只对 FDE 主服务执行停止和启动，未更改 Apache、预览服务及既有 8 个容器。另一个应用在 FDE 切换前有独立重启，已在受保护记录登记，不能写成所有进程始终未变。
 

@@ -6,7 +6,7 @@ import { optimizeQuoteWithAi, BuilderOptimizeInputSchema } from "./quoteBuilderA
 /**
  * 真实中台联调（手动验证用，不在 CI 跑）：
  *   npx vitest run api/services/quoteBuilderOptimize.real.test.ts
- * 前置：.env 已含 OPENJIUWEN_* 与 FEATURE_OPENJIUWEN_AGENT=1，本机可访问 172.16.1.17。
+ * 前置：.env 已含 OPENJIUWEN_* 与 FEATURE_OPENJIUWEN_AGENT=1，本机可访问 192.0.2.20。
  */
 describe("optimizeQuoteWithAi note 走中台 agent（接入点2）", () => {
   it("三方案确定性生成 + note 来自中台 agent", { timeout: 90_000 }, async () => {

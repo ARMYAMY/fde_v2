@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
 import { useProjectLocal } from "./localState";
+import { isBrowserProject } from "./demo/enabled";
 
 export type Task = RouterOutputs["projectPlan"]["list"]["unassignedTasks"][number];
 export type Requirement = RouterOutputs["requirement"]["list"][number];
@@ -119,6 +120,8 @@ export function projectSchedule(
   }
   const groups = stages.map((stage, index) => {
     const rows = reqs.filter(req => {
+      if (!isBrowserProject(req.projectId)) return req.stage === stage;
+      // The isolated browser sample predates the shared requirement field.
       const firstTask = byRequirement.get(req.id)?.[0];
       const phase = plan?.phases.find(p => p.id === firstTask?.parentId)?.title;
       return (
@@ -177,18 +180,25 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
       utils.projectMemory.timeline.invalidate(),
       utils.projectMemory.progressTimeline.invalidate(),
     ]);
-  async function run(work: () => Promise<unknown>, success = "已保存") {
+  async function run(
+    work: () => Promise<unknown>,
+    success: string | null = "已保存",
+    failure = "操作未完成"
+  ) {
     if (!canEdit || lock.current) return false;
     lock.current = true;
     setBusy(true);
     try {
       await work();
-      await refresh();
-      notify.success(success);
+      // Read-only checks share the edit lock and have no saved changes to announce or refetch.
+      if (success !== null) {
+        await refresh();
+        notify.success(success);
+      }
       return true;
     } catch (e) {
       notify.error(
-        "操作未完成",
+        failure,
         e instanceof Error ? e.message : "请刷新后重试"
       );
       await refresh().catch(() => undefined);

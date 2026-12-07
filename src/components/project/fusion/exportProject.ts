@@ -5,6 +5,7 @@ import { createStoredZip, type ZipEntry } from "@/lib/xlsx/zipStore";
 import { readProjectLocal } from "./localState";
 import { emptyOverview, diagramSections } from "./OverviewData";
 import { readArchitectureImage } from "./OverviewMedia";
+import { architectureImageUrl } from "./useArchitecture";
 import { readRiskImage, type RiskExtras } from "./RisksMedia";
 import {
   emptyPlanning,
@@ -97,7 +98,13 @@ export async function collectProjectExport({
     return path;
   }
   if (has("overview")) {
-    const keyItems = isBrowserProject(projectId) ? overview.keyItems : await api.project.listKeyItems.query(input, call);
+    const [keyItems, stack, architecture] = isBrowserProject(projectId)
+      ? [overview.keyItems, overview.stack, overview.architecture] as const
+      : await Promise.all([
+          api.project.listKeyItems.query(input, call),
+          api.project.getTechStack.query(input, call).then(table => table.rows),
+          api.project.getArchitecture.query(input, call),
+        ]);
     const lines = [
       ...[
         ["项目背景", project.background],
@@ -117,16 +124,20 @@ export async function collectProjectExport({
     ];
     for (const [section, label] of diagramSections) {
       lines.push("### " + label);
-      for (const img of overview.architecture[section]) {
+      for (const img of architecture[section]) {
         const path = "架构图片/" + filename(img.id) + "_" + filename(img.name);
         if (format === "zip" && images)
-          await attach(path, readArchitectureImage(userId, projectId, img.id));
+          await attach(path, isBrowserProject(projectId) ? readArchitectureImage(userId, projectId, img.id) : (async () => {
+            const response = await fetch(architectureImageUrl(projectId, img.id), { credentials: "include", signal });
+            if (!response.ok) throw Error("架构图片无法读取：" + img.name);
+            return response.blob();
+          })());
         lines.push("- " + (format === "zip" && images ? path : img.name));
       }
     }
     lines.push(
       "### 技术栈选型",
-      ...overview.stack.map(
+      ...stack.map(
         row =>
           "- " +
           [row.item, row.selection, row.version, row.purpose]

@@ -124,7 +124,15 @@ export function useManualTargets(projectId: number, enabled: boolean) {
     riskImage: [],
     requirementStage: (reqs.data ?? [])
       .filter(r => !local.hiddenRequirements.includes(r.id))
-      .map(r => ({ id: String(r.id), name: r.title })),
+      .map(r => ({
+        id: String(r.id),
+        name: r.title,
+        fields: {
+          stage: isBrowserProject(projectId)
+            ? local.stages[r.id] || "产品定位"
+            : r.stage,
+        },
+      })),
     taskCollaborators: tasks
       .filter(
         t =>
@@ -151,10 +159,7 @@ export function useManualTargets(projectId: number, enabled: boolean) {
     ].filter(f => !files[f.id]?.deletedAt && !files[f.id]?.purged),
   };
   choices.riskImage = choices.riskCollaborators;
-  choices.requirementRecord = choices.requirementStage.map(r => ({
-    ...r,
-    fields: { stage: local.stages[Number(r.id)] || "产品定位" },
-  }));
+  choices.requirementRecord = choices.requirementStage;
   choices.taskRecord = choices.taskCollaborators.map(r => {
     const t = tasks.find(t => String(t.id) === r.id)!;
     return {
@@ -310,12 +315,15 @@ export function formatManual(item: ManualItem, targets: Targets) {
         .join("、") || "无协作成员";
   return [entity?.name, change].filter(Boolean).join(" → ");
 }
+const manualStageWarning = "请取消采用此项，前往需求卡片保存团队共享的阶段。";
 export function targetWarning(
   item: ManualItem,
   all: ManualItem[],
   targets: Targets
 ) {
   if (!item.accepted) return "";
+  if (item.target === "requirementStage" && !targets.sample)
+    return manualStageWarning;
   if (
     item.recordMode === "edit" &&
     ["keyItem", "stackRow", "repoRecord"].includes(item.target) &&
@@ -596,6 +604,7 @@ function writeManualRecords(
           overview.acceptance = item.content.trim();
           break;
         case "requirementStage":
+          if (!isBrowserProject(projectId)) throw Error(manualStageWarning);
           planning.stages = { ...planning.stages, [entity]: item.stage! };
           changes.planning = planning;
           break;

@@ -1,6 +1,10 @@
 # 第一批远程测试
 
+CI 首批优化保留全部必要检查：Private 时单路完整业务，Public 使用免费标准 Runner 时拆成后端/覆盖率、前端质量和浏览器三路并行；普通文档轻量验证，部署专项按完整 PR 范围选择。原生依赖在断网构建层缓存，每个候选仍验证缓存身份并运行所选测试。规则、性能状态与历史记录见 [CI 优化说明](../docs/team/CI_OPTIMIZATION.md)。
+
 当前统一执行地点是GitHub托管的临时环境，不在用户电脑运行测试或构建，也不使用生产服务器。`Isolated test foundation` 覆盖目标为 main、dev-architecture 的 PR，以及两条分支的 push；已有特殊目标过滤保留。检查对应本次 PR 来源、目标和被测提交，任务分支检查不代替合入后的集成检查。工作流没有合并或部署步骤；仅 main 手工触发且检查成功、非 rollback-only 时可以保留正式发布附件。dev-architecture 手工运行只用于验证，不生成正式 main 发布附件。
+
+全仓串行 Vitest 与 V8 覆盖率在 foundation 启动器内使用 8 分钟子进程上限，其余检查组使用 4 分钟上限。用例自身的超时由 Vitest 配置控制。Actions 控制台输出普通测试日志，完整报告帧保存在宿主临时日志中，由原收集器校验后上传附件。
 
 ## 检查范围
 
@@ -46,6 +50,16 @@ Issue #120 的 `tests/integration/projectAiPipeline.test.ts` 从真实 Hono/tRPC
 中断用例中的业务副作用使用有唯一键的虚构表，验证受控幂等处理器的重放，不代表所有真实AI、外部GitHub、文件或第三方副作用已保证恰好一次。进程SIGKILL也不等于整机掉电或磁盘损坏测试。
 
 [Issue #125](https://github.com/ARMYAMY/fde_v2/issues/125) 仅迁移整理请求：原路由保留接口检查，应用用例移至 api/application/project-ai/requestOrganize.ts，SQL 移至 db/repositories/project-ai/organizeRepository.ts。现有26项 pipeline 及 Excel 失败重试等测试不弱化；正式执行结果查关联 PR，不将路径迁移当作新功能验收。db 已被类型/源码检查纳入；项目模块增加新仓储归属，覆盖 include 增加 db/repositories/**/*.ts，原数字门槛不变，防止移动实现后漏统计。其他 api/repositories 与连接属于待迁过渡，不在本批全量搬动。
+
+## 候选规则兼容验证
+
+[#179](https://github.com/ARMYAMY/fde_v2/issues/179) 的[去重测试](unit/projectAiCandidateRules.test.ts)对照[合成夹具](support/projectAiCandidateGoldens.ts)中 12 组固定材料和 SHA-256，涵盖九类候选、缺省字段、显式 undefined/null 与项目变化。[证据测试](unit/projectAiCandidateEvidence.test.ts)从 Worker 传入生成用例的回调检查原文 UTF-16 偏移、表格歧义及 OCR 回退，同时检查旧公开入口的展示和引用匹配。生成、真实 SQLite 保存与人工确认由原 projectAiPipeline 和 projectAiWorkflow 测试覆盖。
+
+## 九类候选确认的行为基线
+
+[#185 的测试 PR #186](https://github.com/ARMYAMY/fde_v2/pull/186) 随 `7ba5bde` 合入。其 [62 项工作流测试](../api/services/projectAiWorkflow.test.ts) 覆盖九类正式写入、各入口的证据取值、同类与混合批次顺序、预览后依赖或修订变化、批次末端故障的整笔回滚。[旧实现 CI](https://github.com/ARMYAMY/fde_v2/actions/runs/46835152047)
+
+[#188](https://github.com/ARMYAMY/fde_v2/issues/188) 的回归范围包括同一组工作流用例、[HTTP 与 Worker 贯通测试](integration/projectAiPipeline.test.ts) 和 [双进程并发测试](integration/concurrencyRecovery.test.ts)。迁移后的运行结果以 #188 对应合并候选的隔离 CI 为准。
 
 ## 数据与隔离
 

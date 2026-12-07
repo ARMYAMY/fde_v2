@@ -28,7 +28,7 @@ function doc(): QuoteConfirmationDocument {
     replyDeadline: "2026 年 11 月 23 日",
     replyDeadlineDays: 7,
     customer: { name: "某客户", contactName: null, contactPhone: null, contactEmail: null },
-    vendor: { name: "神州数码集团 · 神州鲲泰 · FDE 技术交付中心", contactName: "张三", contactPhone: "13800000000", contactEmail: "zhang@example.com" },
+    vendor: { name: "演示科技有限公司", contactName: "张三", contactPhone: "13800000000", contactEmail: "zhang@example.com" },
     summary: {
       mode: "project", modeLabel: "项目型交付报价", priceModeLabel: "含税", revisionNo: 3, priceBookVersion: 1,
       subtotalText: "¥1,000.00", discountText: "无", taxText: "¥60.00", totalText: "¥1,060.00",

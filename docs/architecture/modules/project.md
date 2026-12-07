@@ -63,9 +63,9 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 当前链路：原 API 请求 → 原队列/Worker 注册 → handleCandidateExtractJob 兼容适配 → extractProjectCandidates 应用用例 → db 仓储 + 原模型能力。旧生成函数主体与 findCandidateDuplicate SQL 已迁出，原入口没有保留第二份编排。提示词、schema、来源顺序、项目快照转换、模型参数、证据过滤、结果计数和保存事务保持。上文 #120/#125 中“生成引擎仍在原服务”描述的是其当批范围；当前生成主体以本节和新用例为准，旧服务仅保留生成适配入口及待迁的其他职责。
 
-candidateDedupeKey 和 resolveEvidenceLocator 暂留旧服务的单一实现，通过适配器的普通函数参数传入；不是来自 HTTP 的可配置策略。仓储在原事务的相同位置调用去重键函数，不反向依赖应用用例或旧服务。剩余共享规则、解析/整理与九类人工确认、摘要主体继续登记为后续迁移，不复制需求分支。
+[Issue #179](https://github.com/ARMYAMY/fde_v2/issues/179) 将展示、引用匹配、定位及去重材料构造提取至 [candidateRules](../../../domain/project-ai/candidateRules.ts)。[candidateDedupeKey](../../../api/core/project-ai/candidateDedupeKey.ts) 对材料计算 SHA-256。旧服务保留调用方使用的导出，并把同一定位函数和去重函数传给生成用例。仓储在保存候选的同步事务内计算键，单条审核沿旧入口校验已有键。
 
-既有26项 [pipeline](../../../tests/integration/projectAiPipeline.test.ts)、[生成/确认工作流](../../../api/services/projectAiWorkflow.test.ts) 和 [文件故障](../../../tests/integration/documentFailure.test.ts) 保留；本批不通过改测试、提示词或重试语义让迁移变绿。原执行权/迟到输出、来源变化等风险仍另验，不因代码搬迁视为已修复。PR #127 正在修改 module-map 与前端，本批不触碰这些文件，原模块地图可通过本卡导航新入口。
+既有26项 [pipeline](../../../tests/integration/projectAiPipeline.test.ts)、[生成/确认工作流](../../../api/services/projectAiWorkflow.test.ts) 和 [文件故障](../../../tests/integration/documentFailure.test.ts) 保留；本批不通过改测试、提示词或重试语义让迁移变绿。原执行权/迟到输出、来源变化等风险仍另验，不因代码搬迁视为已修复。实施 #128 时，PR #127 正在修改模块地图与前端，#128 通过本卡登记了生成用例的入口。
 
 本批来源、目标、CI 和未覆盖项见 [Issue #128](https://github.com/ARMYAMY/fde_v2/issues/128) 关联 PR。完成作者自检和 CI 后交用户指定 PR Agent 评审，通过前保持未合并；作者自检不代替该评审。源码迁移不等于 main 晋级、服务器部署或真实模型/客户业务验收。
 
@@ -82,6 +82,14 @@ candidateDedupeKey 和 resolveEvidenceLocator 暂留旧服务的单一实现，�
 
 禁止跳过服务端权限、仅隐藏按钮代替授权、删审计／Outbox 来降低依赖，或把当前主库用于“只读”验证。连接本身含 WAL 与结构自愈；调用 API 读取不等于数据库绝对无写入。业务写入、真实附件和模型副作用另按任务范围验证。
 
+
+## #188 九类候选的人工确认
+
+[projectMemoryAi](../../../api/services/projectMemoryAi.ts) 保留 `acceptProjectCandidate`、`acceptProjectCandidatesBatch` 和 `commitProjectReviewBatch` 三个兼容入口。[reviewCandidates](../../../api/application/project-ai/reviewCandidates.ts) 编排单条、同类批量和混合批量确认，登记证据、项目变更和候选状态。同类按请求顺序处理，混合批次按类型排序，同类型保持请求顺序。[acceptCandidate](../../../api/application/project-ai/acceptCandidate.ts) 按九类候选处理正式业务对象。
+
+[reviewRepository](../../../db/repositories/project-ai/reviewRepository.ts) 向应用层提供同步事务接口 `ReviewTx`，[reviewEntities](../../../db/repositories/project-ai/reviewEntities.ts) 执行正式对象的数据访问。每次确认复用 `writeMemoryChange` 推进项目修订并写入事件、审计和 Outbox。批量确认共用一笔事务，按最终修订号写入一个摘要任务。
+
+预览与混合提交共用 [reviewDependencies](../../../domain/project-ai/reviewDependencies.ts) 的纯依赖规则。提交时在写事务内重读所属阶段、关联需求等项目事实，再执行写入。只附证据继续调用旧服务的 `attachProjectCandidateEvidence`。拒绝候选由 [AI 路由](../../../api/routers/projectMemoryAiProcedures.ts) 的 `rejectAiCandidate` 处理。
 
 ## #133 项目总览保存补齐
 

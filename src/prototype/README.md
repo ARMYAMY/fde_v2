@@ -35,6 +35,6 @@ AI审核卡片使用分类型完整表单，所有重要名称均可修改。“
 
 资产中心地址集中配置在 `src/config/externalApps.ts`。默认值为：
 
-`http://8.134.221.142:18895/workbench#moduleAssets`
+`http://203.0.113.20:18895/workbench#moduleAssets`
 
 如环境变化，可通过 `VITE_ASSET_CENTER_URL` 覆盖，无需修改导航组件。

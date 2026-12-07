@@ -1,4 +1,8 @@
+import { TechStackProjectSchema, SaveTechStackSchema } from "@contracts/projectTechStack";
+import { readProjectTechStack, saveProjectTechStack } from "../application/project/techStack";
 import { KeyItemsProjectSchema, KeyItemIdentitySchema, KeyItemCreateSchema, KeyItemUpdateSchema, KeyItemDeleteSchema } from "@contracts/projectKeyItems";
+import { ArchitectureReadSchema, ArchitectureCommitSchema, ArchitectureDraftSchema, ArchitectureOperationSchema } from "@contracts/projectArchitecture";
+import { readArchitecture, commitArchitecture, discardArchitectureDraft, readArchitectureOperation } from "../application/project/architecture";
 import { listProjectKeyItems, readProjectKeyItem, createProjectKeyItem, updateProjectKeyItem, deleteProjectKeyItem } from "../application/project/keyItems";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -54,6 +58,23 @@ function projectOrNotFound<T>(result: T | null): T {
 }
 
 export const projectRouter = createRouter({
+  getTechStack: protectedQuery.input(TechStackProjectSchema).query(({ input, ctx }) => {
+    assertProjectSpaceEnabled();
+    return readProjectTechStack(actor(ctx.user), input.projectId);
+  }),
+  saveTechStack: protectedQuery.input(SaveTechStackSchema).mutation(({ input, ctx }) => {
+    assertProjectSpaceEnabled();
+    return saveProjectTechStack(actor(ctx.user), input);
+  }),
+
+  getArchitecture: protectedQuery.input(ArchitectureReadSchema).query(({input,ctx}) =>
+    readArchitecture(actor(ctx.user), input.projectId, input.version)),
+  saveArchitecture: protectedQuery.input(ArchitectureCommitSchema).mutation(({input,ctx}) =>
+    commitArchitecture(actor(ctx.user), input)),
+  discardArchitectureDraft: protectedQuery.input(ArchitectureDraftSchema).mutation(({input,ctx}) =>
+    discardArchitectureDraft(actor(ctx.user), input)),
+  getArchitectureOperation: protectedQuery.input(ArchitectureOperationSchema).query(({input,ctx}) =>
+    readArchitectureOperation(actor(ctx.user), input.projectId, input.operationId)),
   listKeyItems: protectedQuery.input(KeyItemsProjectSchema).query(({input,ctx}) => {
     assertProjectSpaceEnabled();
     return listProjectKeyItems(actor(ctx.user),input.projectId);

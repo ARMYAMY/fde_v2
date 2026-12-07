@@ -5,8 +5,8 @@ export const prototypeMembers = ['陈家韵', '刘明', '王琪'];
 export const initialWorkspaceState: PrototypeWorkspaceState = {
   project: {
     code: 'FDE-2026-0001',
-    name: 'Cargoplus宜运邮件处理智能体系统',
-    customer: '宜运',
+    name: 'DemoWorkspace演示客户邮件处理智能体系统',
+    customer: '演示客户',
     owner: '陈家韵',
     status: 'active',
     riskLevel: 'medium',
@@ -43,7 +43,7 @@ export const initialWorkspaceState: PrototypeWorkspaceState = {
     { id: 'TASK-005', phaseId: 'PHASE-003', title: '整理下一阶段邮件回写方案', description: '形成下一阶段实现方案和验收范围。', priority: 'medium', status: 'todo', progress: 0, plannedStart: '2026-10-13', plannedEnd: '2026-10-25', dependency: '', requirementIds: [], expectedOutcome: '形成V1.1计划', actualOutcome: '', origin: 'manual' },
   ],
   progress: [
-    { id: 'PROG-001', title: '完成第一阶段客户验收', completed: '核心流程52项测试全部通过，客户确认第一阶段交付。', inProgress: '整理下一阶段邮件回写需求。', blockers: '客户邮箱权限尚未确认。', nextStep: '确认回写方式并安排执行任务。', occurredAt: '2026-10-12 16:30', sourceName: 'CargoPlus邮件处理智能体第一阶段交付说明', origin: 'manual' },
+    { id: 'PROG-001', title: '完成第一阶段客户验收', completed: '核心流程52项测试全部通过，客户确认第一阶段交付。', inProgress: '整理下一阶段邮件回写需求。', blockers: '客户邮箱权限尚未确认。', nextStep: '确认回写方式并安排执行任务。', occurredAt: '2026-10-12 16:30', sourceName: 'demo-project邮件处理智能体第一阶段交付说明', origin: 'manual' },
     { id: 'PROG-002', title: 'V0.2发布到内部测试环境', completed: '多格式解析流程完成部署。', inProgress: '扫描件边界场景回归。', blockers: '部分倾斜扫描件识别率较低。', nextStep: '补充异常样本。', occurredAt: '2026-09-26 18:00', origin: 'system' },
   ],
   events: [
@@ -59,11 +59,11 @@ export const initialWorkspaceState: PrototypeWorkspaceState = {
     { id: 'RISK-001', description: '私有化部署可能带来硬件成本和模型能力差异', impact: '影响方案成本和识别效果。', likelihood: 'medium', mitigation: '在正式部署前进行客户环境基准测试。', owner: '陈家韵', status: 'mitigating', origin: 'manual' },
   ],
   stakeholders: [
-    { id: 'STAKE-001', name: '宜运业务负责人', title: '业务负责人', projectRole: '需求确认与验收', concerns: '字段准确性、处理时效和结果可追溯。', influence: 'high', attitude: '支持', lastInteractionAt: '2026-10-11', origin: 'manual' },
+    { id: 'STAKE-001', name: '演示客户业务负责人', title: '业务负责人', projectRole: '需求确认与验收', concerns: '字段准确性、处理时效和结果可追溯。', influence: 'high', attitude: '支持', lastInteractionAt: '2026-10-11', origin: 'manual' },
   ],
   sources: [
     { id: 'SRC-001', title: '国际物流邮件智能分析系统PRD V0.1', type: 'document', summary: '记录输入格式、字段范围、输出约束和业务背景。', occurredAt: '2026-07-01', status: 'active', version: 1, origin: 'manual' },
-    { id: 'SRC-002', title: 'CargoPlus邮件处理智能体第一阶段交付说明', type: 'document', summary: '记录第一阶段已交付能力、测试结果和后续建议。', occurredAt: '2026-10-10', status: 'active', version: 1, origin: 'manual' },
+    { id: 'SRC-002', title: 'demo-project邮件处理智能体第一阶段交付说明', type: 'document', summary: '记录第一阶段已交付能力、测试结果和后续建议。', occurredAt: '2026-10-10', status: 'active', version: 1, origin: 'manual' },
   ],
 };
 
@@ -74,7 +74,7 @@ export const initialVersions: DeliveryVersion[] = [
     name: '第一阶段交付版',
     status: 'accepted',
     releaseDate: '2026-10-10',
-    scope: '完成多格式附件识别、约定字段抽取、JSON结构化输出和缺失字段保护，形成可供宜运业务人员试用的第一阶段版本。',
+    scope: '完成多格式附件识别、约定字段抽取、JSON结构化输出和缺失字段保护，形成可供演示客户业务人员试用的第一阶段版本。',
     requirements: [
       { id: 'REQ-001', title: '支持PDF、图片、Excel和Word附件', status: 'delivered' },
       { id: 'REQ-002', title: '按约定JSON结构返回结果', status: 'delivered' },
@@ -82,13 +82,13 @@ export const initialVersions: DeliveryVersion[] = [
       { id: 'REQ-004', title: '原文缺失字段保持为空', status: 'delivered' },
     ],
     artifacts: [
-      { id: 'a1', type: 'demo', name: '宜运邮件处理演示系统', detail: '内部演示环境 · 已部署' },
+      { id: 'a1', type: 'demo', name: '演示客户邮件处理演示系统', detail: '内部演示环境 · 已部署' },
       { id: 'a2', type: 'document', name: '第一阶段交付说明', detail: 'DOCX · 已归档' },
-      { id: 'a3', type: 'repository', name: 'cargoplus-mail-agent', detail: 'release/v1.0 · 7d21c9a' },
-      { id: 'a4', type: 'deployment', name: '宜运验收环境', detail: '2026-10-10发布 · 运行正常' },
+      { id: 'a3', type: 'repository', name: 'demo-project-mail-agent', detail: 'release/v1.0 · 7d21c9a' },
+      { id: 'a4', type: 'deployment', name: '演示客户验收环境', detail: '2026-10-10发布 · 运行正常' },
     ],
     tests: [{ id: 't1', name: '第一阶段验收测试', passed: 52, failed: 0, conclusion: '核心流程全部通过，可进入客户验收。' }],
-    environment: '宜运验收环境 · 华南节点',
+    environment: '演示客户验收环境 · 华南节点',
     knownIssues: ['复杂扫描件需要人工复核OCR结果', '少数非标准Excel需补充模板映射'],
     feedback: '字段结构和缺失值处理符合预期，建议下一阶段增加邮件自动回写。',
     acceptance: '客户代表于2026年10月11日确认第一阶段交付通过。',

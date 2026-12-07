@@ -1,9 +1,10 @@
-import seed from "./cargoplus.json";
+import seed from "./sample-project.json";
 import { readBrowserData, type BrowserData } from "./data";
 import { browserProjectId } from "./enabled";
 import { mutateRisk } from "./riskMutations";
 import { mutatePlan } from "./planMutations";
 import { mutateProjectLocalBatch } from "../localState";
+import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
 
 function overview(state: BrowserData) {
   const tasks = [
@@ -29,7 +30,7 @@ function overview(state: BrowserData) {
     },
   };
 }
-function read(state: BrowserData, path: string) {
+function read(state: BrowserData, path: string, input: Record<string, unknown>) {
   switch (path) {
     case "project.get":
       return state.detail;
@@ -39,6 +40,13 @@ function read(state: BrowserData, path: string) {
       return state.plan;
     case "requirement.list":
       return state.requirements;
+    case "requirement.duplicateTitleCodes":
+      if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
+      return duplicateRequirementCodes(
+        state.requirements,
+        String(input.title ?? ""),
+        typeof input.excludeRequirementId === "number" ? input.excludeRequirementId : undefined
+      );
     case "projectRisk.list":
       return state.risks;
     case "projectMemory.listSources":
@@ -113,7 +121,7 @@ export function runBrowserOperation(
     JSON.parse(localStorage.getItem("ai_fde_user") || "null")?.id
   );
   const state = readBrowserData(uid, seed);
-  if (!mutation) return read(state, path);
+  if (!mutation) return read(state, path, input);
   if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
   const result = write(state, path, input);
   state.detail.project.version++;

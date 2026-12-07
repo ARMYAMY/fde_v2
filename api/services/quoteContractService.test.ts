@@ -40,6 +40,7 @@ import {
   DEFAULT_CONTRACT_TEMPLATE,
   loadCompanyProfile,
   loadContractTemplate,
+  saveCompanyProfile,
   saveContractTemplate,
 } from "./quoteContractTemplate";
 import { getDb, getSqliteClient } from "../queries/connection";
@@ -176,10 +177,24 @@ describe("模板与公司抬头", () => {
     expect(row).toBeTruthy();
   });
 
-  it("公司抬头默认值与确认单 VENDOR_PARTY 一致", () => {
-    expect(loadCompanyProfile().name).toBe("神州数码集团 · 神州鲲泰 · FDE 技术交付中心");
-    expect(loadCompanyProfile().bankAccount).toBe("110915322310301");
-    expect(loadCompanyProfile().bankCode).toBe("308100005086");
+  it("公开版使用演示抬头并留空收款信息", () => {
+    expect(loadCompanyProfile().name).toBe("演示科技有限公司");
+    expect(loadCompanyProfile().bankAccount).toBe("");
+    expect(loadCompanyProfile().bankCode).toBe("");
+    expect(loadCompanyProfile().bankName).toBe("");
+    expect(loadCompanyProfile().address).toBe("");
+  });
+
+  it("管理员仍可配置私有抬头和收款字段，普通用户不能覆盖", () => {
+    const profile = {
+      name: "测试配置企业",
+      bankName: "测试开户行",
+      bankAccount: "DEMO-ACCOUNT-001",
+      bankCode: "DEMO-BANK-001",
+    };
+    expect(() => saveCompanyProfile(OTHER, profile)).toThrow();
+    saveCompanyProfile(ADMIN, profile);
+    expect(loadCompanyProfile()).toMatchObject(profile);
   });
 });
 
@@ -365,7 +380,7 @@ describe("生成与派生", () => {
     for (const line of doc.lines) {
       expect(line.amountText).toMatch(/^¥[\d,]+\.\d{2}$/);
     }
-    expect(doc.content.clauses.payment).toContain("付款节点");
+    expect(doc.content.clauses.payment).toBe(loadContractTemplate().payment);
     // 采购订单两段表：年度订阅 + 定制化，逐行派生；金额与报价未税/含税口径对齐。
     expect(doc.purchaseOrder.annualLines.length + doc.purchaseOrder.customLines.length).toBeGreaterThan(0);
     const poExcluding = doc.purchaseOrder.annualTotals.excludingTaxText + doc.purchaseOrder.customTotals.excludingTaxText;

@@ -72,7 +72,7 @@
 - `FEATURE_PROJECT_MEMORY_SEARCH=false`
 - `FEATURE_LEGACY_ASSIGNMENT=false`
 
-宜运项目录入了一组明确标记为“验收”的非敏感测试数据：
+演示客户项目录入了一组明确标记为“验收”的非敏感测试数据：
 
 - 资料ID 1：非敏感PDF，55字节。
 - 需求ID 1：验证需求证据和负责人确认。
