@@ -1,4 +1,5 @@
 /** Build-time only. Never import this generator from the runtime bootstrap CLI. */
+import { accessRequestSchema } from "../access-request-schema";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -45,6 +46,7 @@ export async function generateBootstrapBaseline(workspace: string) {
       { file: "project-architecture-images.sql", sql: architectureSql },
       { file: "project-tech-stack.sql", sql: stackStatements.join("\n\n").trimEnd() + "\n" },
       { file: "requirement-stage.sql", sql: stageStatements.join("\n\n").trimEnd() + "\n" },
+      { file: "access-requests.sql", sql: accessRequestSchema },
     ],
     source: BASELINE_SOURCE,
     schemaSha256: createHash("sha256").update(schemaBytes).digest("hex"),

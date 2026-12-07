@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture", "migrate-project-tech-stack", "migrate-requirement-stage"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture", "migrate-project-tech-stack", "migrate-requirement-stage", "migrate-access-requests"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -307,4 +307,25 @@ it("rolls back an incomplete historical plan schema and allows a pre-plan databa
     command("migrate-requirement-stage", filename);
     expect(db.prepare("SELECT stage FROM requirements").pluck().get()).toBe("产品定位");
   } finally { db.close(); }
+});
+
+it("preserves historical requests and permits only one pending request per applicant and object", async () => {
+  const filename = path.join(root, "access-requests.sqlite");
+  await legacyFixture(filename);
+  command("migrate-access-requests", filename);
+  const db = new Database(filename);
+  try {
+    const request = db.prepare("INSERT INTO access_requests(applicant_id, object_type, object_id, reason) VALUES (1, ?, 1, 'fixture')");
+    request.run("customer");
+    expect(() => request.run("customer")).toThrow(/UNIQUE constraint/);
+    request.run("project");
+    db.exec("UPDATE access_requests SET status='rejected', processed_by=1, processed_at=unixepoch() WHERE object_type='customer'");
+    request.run("customer");
+    command("migrate-access-requests", filename);
+    expect(db.prepare("SELECT status FROM access_requests ORDER BY id").pluck().all())
+      .toEqual(["rejected", "pending", "pending"]);
+    expect(db.prepare("SELECT username FROM users WHERE id=1").pluck().get()).toBe("fixture-owner");
+  } finally {
+    db.close();
+  }
 });
