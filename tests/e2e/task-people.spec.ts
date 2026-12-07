@@ -24,6 +24,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.evaluate(({ projectId, taskId }) => {
       localStorage.setItem(`fde:project-ui:v1:2:${projectId}:planning`, JSON.stringify({
         collaborators: { [taskId]: [3] },
+        stages: {}, hiddenRequirements: [], hiddenTasks: [], order: "desc",
       }));
     }, { projectId, taskId: task.id });
     const errors: string[] = [];
@@ -61,5 +62,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await second.goto(`/#/projects/${projectId}?tab=overview`);
       await expect(second.getByText("正在协作：分工任务").first()).toBeVisible();
     } finally { await context.close(); }
+    await api.project.removeMember.mutate({ projectId, memberId: member.id, expectedProjectVersion: await version() });
+    await page.goto(url);
+    await page.reload();
+    await requirement.getByRole("button", { name: /展开需求/ }).click();
+    await row.getByRole("button", { name: "编辑成员：分工任务" }).click();
+    await row.getByRole("checkbox", { name: memberName + "（已离开项目，可移除）", exact: true }).uncheck();
+    await row.getByRole("button", { name: "编辑成员：分工任务" }).click();
+    await expect(row.getByRole("group", { name: "选择任务成员" })).toHaveCount(0);
+    expect((await api.projectPlan.list.query({ projectId })).unassignedTasks[0].collaborators).toEqual([]);
   });
 }

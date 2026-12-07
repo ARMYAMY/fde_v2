@@ -335,6 +335,9 @@ function TaskCard({
               }}
             >
               <option value="">待分配</option>
+              {owner !== null && !model.members.some(m => m.userId === owner) && (
+                <option value={owner} disabled>{task.ownerName ?? "原负责人"}（已离开项目，请重新选择）</option>
+              )}
               {model.members.map(m => (
                 <option key={m.userId} value={m.userId}>
                   {memberName(m)}
@@ -344,6 +347,16 @@ function TaskCard({
           </label>
           <span className="p15-popover-label">协作人</span>
           <div className="p15-collaborator-options">
+            {(task.collaborators ?? []).filter(person =>
+              person.userId !== owner && !model.members.some(member => member.userId === person.userId)
+            ).map(person => (
+              <label key={person.userId}>
+                <input type="checkbox" checked={collabs.includes(person.userId)}
+                  disabled={model.busy || !collabs.includes(person.userId)}
+                  onChange={() => setCollabs(ids => ids.filter(id => id !== person.userId))} />
+                {person.displayName || person.username}（已离开项目，可移除）
+              </label>
+            ))}
             {model.members
               .filter(m => m.userId !== owner)
               .map(m => (
