@@ -38,6 +38,10 @@ work=$(mktemp -d "$RUNNER_TEMP/fde-mount-vm.XXXXXXXX")
 right_loop=
 wrong_loop=
 unit_installed=no
+proxy_installed=no
+network_installed=no
+server_net=fde-s-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
+client_net=fde-c-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
 cleanup() {
   local code=$? source
   if [[ "$code" != 0 && "$unit_installed" == yes ]]; then
@@ -46,6 +50,7 @@ cleanup() {
       grep -E '^FDE_(MOUNT|RELEASE|STORAGE|CONFIG)_REFUSED [a-z-]+$' | tail -10 || :
   fi
   if [[ "$unit_installed" == yes ]]; then sudo systemctl stop "$unit" || :; fi
+  if [[ "$proxy_installed" == yes ]]; then sudo systemctl stop fde-integration-proxy.service || :; fi
   source=$(findmnt -rn -M /data -o SOURCE) || source=
   if [[ -n "$source" && ( "$source" == "$right_loop" || "$source" == "$wrong_loop" ) ]]; then
     sudo umount /data || :
@@ -53,13 +58,18 @@ cleanup() {
   for device in "$right_loop" "$wrong_loop"; do
     if [[ -n "$device" ]]; then sudo losetup -d "$device" || :; fi
   done
+  if [[ "$network_installed" == yes ]]; then
+    sudo ip netns del "$client_net" || :
+    sudo ip netns del "$server_net" || :
+  fi
 }
 trap cleanup EXIT
 
 right_uuid=$(cat /proc/sys/kernel/random/uuid)
 wrong_uuid=$(cat /proc/sys/kernel/random/uuid)
 [[ "$right_uuid" != "$wrong_uuid" ]]
-right_size=$(( $(du -sb "$relocated" | cut -f1) * 5 / 4 + 402653184 ))
+# Two independent physical release copies plus >=1 GiB upload free-space guard.
+right_size=$(( $(du -sb "$relocated" | cut -f1) * 3 + 1610612736 ))
 truncate -s "$right_size" "$work/right.img"
 truncate -s 64M "$work/wrong.img"
 mkfs.ext4 -q -F -m 0 -U "$right_uuid" "$work/right.img"
@@ -84,6 +94,23 @@ sudo chmod 0644 "$check_uuid"
 sudo install -D -o root -g root -m 0755 "$templates/start.sh" "$wrapper"
 sudo install -o root -g root -m 0644 "$templates/$unit" "/etc/systemd/system/$unit"
 unit_installed=yes
+# Production uses one host network. Simulate that same topology inside a
+# dedicated server namespace, with a second client namespace and no egress.
+[[ ! -e "/run/netns/$server_net" && ! -e "/run/netns/$client_net" ]] || fail existing-namespace
+sudo ip netns add "$server_net"
+sudo ip netns add "$client_net"
+network_installed=yes
+sudo ip link add fde-vm-server type veth peer name fde-vm-client
+sudo ip link set fde-vm-server netns "$server_net"
+sudo ip link set fde-vm-client netns "$client_net"
+sudo ip -n "$server_net" address add 10.254.228.2/30 dev fde-vm-server
+sudo ip -n "$client_net" address add 10.254.228.1/30 dev fde-vm-client
+for ns in "$server_net" "$client_net"; do sudo ip -n "$ns" link set lo up; done
+sudo ip -n "$server_net" link set fde-vm-server up
+sudo ip -n "$client_net" link set fde-vm-client up
+sudo install -d -m 0755 "/etc/systemd/system/$unit.d"
+printf '[Service]\nNetworkNamespacePath=/run/netns/%s\n' "$server_net" >"$work/service-vm.conf"
+sudo install -o root -g root -m 0644 "$work/service-vm.conf" "/etc/systemd/system/$unit.d/vm.conf"
 sudo systemctl daemon-reload
 sudo install -d -m 0755 "$release" "$base/data"
 sudo cp -a --no-preserve=ownership "$relocated/." "$release/"
@@ -100,8 +127,10 @@ export FDE_TEST_RECEIPT="$work/receipt.json"
 {
   printf 'APP_SECRET=%s\n' "$(openssl rand -hex 32)"
   printf '%s\n' 'FEATURE_PROJECT_SPACE=true' 'FEATURE_PROJECT_MEMORY_WRITE=true'
+  printf '%s\n' 'NODE_USE_ENV_PROXY=1' 'NO_PROXY=127.0.0.1,localhost'
 } >"$work/application.env"
 sudo install -o root -g fde -m 0640 "$work/application.env" "$base/.env"
+config_sha=$(sudo sha256sum "$base/.env" | cut -d' ' -f1)
 FDE_BOOTSTRAP_ADMIN_NAME=$FDE_PROBE_USERNAME FDE_BOOTSTRAP_ADMIN_PASSWORD=$FDE_PROBE_PASSWORD_INITIAL \
   DATABASE_PATH=$database sudo --preserve-env=FDE_BOOTSTRAP_ADMIN_NAME,FDE_BOOTSTRAP_ADMIN_PASSWORD,DATABASE_PATH \
     -u fde "$release/runtime/node" "$release/tools/bootstrap/cli.mjs" init >/dev/null
@@ -163,7 +192,7 @@ refusal() {
     fail "missing-refusal-$reason"
   [[ $(systemctl show "$unit" -p MainPID --value) == 0 ]] || fail lingering-pid
   systemctl is-failed --quiet "$unit" || fail missing-failed-state
-  # PrivateNetwork isolates the listener from the host. Check that the unit
+  # The CI-only namespace isolates the listener from the host. Check that the unit
   # has no processes left anywhere in its cgroup and its dedicated UID is idle.
   if [[ -e "/sys/fs/cgroup$service_group/cgroup.events" ]]; then
     grep -Fxq 'populated 0' "/sys/fs/cgroup$service_group/cgroup.events" || fail lingering-service-process
@@ -193,9 +222,12 @@ await_app
 [[ "$app_pid" != "$second_pid" ]] || fail remount-same-pid
 session_probe read
 echo 'FDE_SYSTEMD_VM correct-remount authenticated-read'
+remount_pid=$app_pid
 sudo systemctl stop "$unit"
 
-python3 - "$output" "$work" "$first_pid" "$second_pid" "$app_pid" <<'PY'
+source "$GITHUB_WORKSPACE/scripts/ci/integration-release/systemd-vm/entry.sh"
+
+python3 - "$output" "$work" "$first_pid" "$second_pid" "$remount_pid" <<'PY'
 import json, os, pathlib, sys
 out = pathlib.Path(sys.argv[1])
 work = pathlib.Path(sys.argv[2])

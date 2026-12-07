@@ -1,3 +1,4 @@
+import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, like, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -25,14 +26,33 @@ import {
   writeMemoryChange,
 } from "../services/projectMemoryAccess";
 import { listProjectMembers } from "../repositories/projectRepository";
+import { duplicateRequirementCodes } from "../../domain/project/requirementTitles";
 
 const fields = z.object({
   title: z.string().trim().min(1).max(200),
   customerStatement: z.string().trim().max(5000).nullable().optional(),
   businessValue: z.string().trim().max(5000).nullable().optional(),
-  priority: z.enum(["high", "medium", "low"]).default("medium"),
+  priority: z.enum(["high", "medium", "low"]),
   ownerUserId: z.number().int().positive().nullable().optional(),
 });
+
+function projectDuplicateTitleCodes(
+  reader: Pick<ReturnType<typeof database>, "select">,
+  projectId: number,
+  title: string,
+  excludeRequirementId?: number
+) {
+  const rows = reader
+    .select({
+      id: requirements.id,
+      code: requirements.code,
+      title: requirements.title,
+    })
+    .from(requirements)
+    .where(eq(requirements.projectId, projectId))
+    .all();
+  return duplicateRequirementCodes(rows, title, excludeRequirementId);
+}
 
 function snapshot(
   row: typeof requirements.$inferSelect
@@ -44,6 +64,7 @@ function snapshot(
     businessValue: row.businessValue,
     priority: row.priority,
     status: row.status,
+    stage: row.stage,
     ownerUserId: row.ownerUserId,
     confirmationNote: row.confirmationNote,
     rejectionReason: row.rejectionReason,
@@ -168,9 +189,25 @@ export const requirementRouter = createRouter({
         );
       return { ...current, sources };
     }),
+  duplicateTitleCodes: protectedQuery
+    .input(
+      z.object({
+        projectId: z.number().int().positive(),
+        title: fields.shape.title,
+        excludeRequirementId: z.number().int().positive().optional(),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      assertProjectMemoryWriteEnabled();
+      await requireProjectAccess(projectActor(ctx.user), input.projectId, "edit");
+      return projectDuplicateTitleCodes(
+        database(), input.projectId, input.title, input.excludeRequirementId
+      );
+    }),
   create: protectedQuery
     .input(
       fields.extend({
+        priority: fields.shape.priority.default("medium"),
         projectId: z.number().int().positive(),
         expectedProjectVersion: z.number().int().nonnegative(),
         activityId: z.string().uuid().optional(),
@@ -219,12 +256,18 @@ export const requirementRouter = createRouter({
           ),
           afterJson: snapshot(created),
         });
-        return created;
+        return {
+          ...created,
+          duplicateCodes: projectDuplicateTitleCodes(
+            tx, created.projectId, created.title, created.id
+          ),
+        };
       });
     }),
   update: protectedQuery
     .input(
       fields.partial().extend({
+        stage: z.enum(REQUIREMENT_STAGES).optional(),
         requirementId: z.number().int().positive(),
         expectedVersion: z.number().int().nonnegative(),
         expectedProjectVersion: z.number().int().nonnegative(),
@@ -255,6 +298,7 @@ export const requirementRouter = createRouter({
           message: "项目已更新，请刷新后重试",
         });
       const changes = {
+        ...(input.stage !== undefined ? { stage: input.stage } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.customerStatement !== undefined
           ? { customerStatement: input.customerStatement }
@@ -316,7 +360,12 @@ export const requirementRouter = createRouter({
           beforeJson: snapshot(loaded.current),
           afterJson: snapshot(after),
         });
-        return after;
+        return {
+          ...after,
+          duplicateCodes: input.title === undefined
+            ? []
+            : projectDuplicateTitleCodes(tx, after.projectId, after.title, after.id),
+        };
       });
     }),
   confirm: protectedQuery

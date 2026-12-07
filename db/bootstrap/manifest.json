@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261204-v5",
-  "initialSource": "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
-  "schemaSha256": "a50baf402aa0e8160dcccd6dde308247835862e3a2201ea719c49ca422e22254",
+  "baselineId": "fde-core-20261207-v6-customer-master",
+  "initialSource": "cd29b3b09e4996c6bcae3f027a140570eb6bd5fc",
+  "schemaSha256": "95fe6036c42a5d2917144eb4024eaf37ad63fc2be4ad3a5f690fa66e577da7fe",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -33,6 +33,12 @@
       "kind": "schema",
       "file": "project-tech-stack.sql",
       "sha256": "a381c9c3dbbcdf061f2588aec2605804d599ab931df67e0a668bf732adc6fb7f"
+    },
+    {
+      "id": "20261203-requirement-stage-v1",
+      "kind": "schema",
+      "file": "requirement-stage.sql",
+      "sha256": "b80e7170989f5296b92292ab2d1f3e6c1a0fce8f647f67cec14dbd55a2ef8116"
     },
     {
       "id": "20261203-customer-master-profiles-v1",

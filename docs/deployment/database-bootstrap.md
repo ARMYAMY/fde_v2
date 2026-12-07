@@ -15,9 +15,13 @@
 
 v4 清单 `fde-core-20261203-v4` 依次执行 v3 的四个步骤和 `project-tech-stack.sql`。第五步创建项目技术栈表及提交回执表。已有业务库使用增量迁移 `db/migrate-project-tech-stack.ts`，先在备份副本上演练。
 
-v5 清单 `fde-core-20261204-v5` 保留 v4 的全部五个步骤和摘要，并追加 `customer-master-profiles.sql`。第六步创建客户主档资料表。已有业务库使用增量迁移 `db/migrate-customer-master-profile.ts`，升级前在一致副本上演练并保留原库和匹配的初始化标记。该工具只新增资料表与迁移记录，不修改已有主档、拜访、项目或初始化标记。
+#195 的新库清单 `fde-core-20261204-v5` 在集成基线 `cd3a8d000d44971cf6b9b768ca02a9254bad2deb` 上保留 v4 前五步的原编号、内容和摘要。第六步执行 `requirement-stage.sql`，为需求增加独立的阶段字段，默认值为“产品定位”。历史 v4 清单不改写或复用，技术栈与需求阶段的增量迁移工具均随运行包交付。
 
-核查或恢复 v1 至 v4 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。初始化入口仅接受空库或由同一清单创建的库。
+历史业务库需先保全副本，再用本版 `tools/legacy/migrate-requirement-stage.js` 对指定绝对路径 `DATABASE_PATH` 作增量迁移。脚本以同项目、编号最早的关联任务为准，沿用其有效的七阶段之一；没有可用依据时写入“产品定位”。迁移重复运行保留之后的成员编辑。回退应用版本时可以保留新增列。历史库完成增量迁移后，结构指纹会变化，原始标记仍用于核验迁移前的备份。需要恢复迁移前结构时，应一并还原当时的数据库、标记和版本清单。
+
+v6 清单 `fde-core-20261207-v6-customer-master` 保留 v5 的六个步骤和摘要，在第七步执行 `customer-master-profiles.sql`，创建客户主档资料表。已有业务库先在一致备份上演练运行包中的 `tools/legacy/migrate-customer-master-profile.js`，核对主档、拜访和项目关联后再升级。该迁移只新增资料表与迁移记录。恢复时使用相互匹配的数据库、初始化标记和运行包。
+
+核查或恢复 v1 至 v5 数据库时，使用创建它的运行包、相应清单和原有 `.fde-bootstrap.json` 标记。已经发生结构漂移的 v1 库仍会被严格拒绝。已有业务库接入架构图片需在保全副本后，单独演练 #183 的增量迁移及回退。各版本的初始化入口仅接受空库或由同一清单创建的库。
 
 ## 新库创建与版本登记
 
@@ -42,6 +46,7 @@ tools/bootstrap/
 ├── quote-estimate-jobs.sql
 ├── project-architecture-images.sql
 ├── project-tech-stack.sql
+├── requirement-stage.sql
 └── customer-master-profiles.sql
 ```
 
