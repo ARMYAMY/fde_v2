@@ -7,6 +7,7 @@ import { build } from "esbuild";
 import Database from "better-sqlite3";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { initializeDatabase, readBootstrapBundle } from "../../db/bootstrap/initialize";
+import { fixtureFetch } from "../support/setup";
 
 const actorPath = path.join(process.env.FDE_TEST_ROOT!, "actors", "manual-kb-shutdown.mjs");
 const children = new Set<ChildProcess>(), servers = new Set<Server>(), requests = new Set<ClientRequest>();
@@ -94,10 +95,10 @@ async function fixture() {
     return messages.find(message => message.kind === kind)!;
   };
   const port = (await wait("ready")).port!;
-  const response = await fetch(`http://127.0.0.1:${port}/api/trpc/auth.login`, { method: "POST",
+  const login = await fixtureFetch(`http://127.0.0.1:${port}/api/trpc/auth.login`, { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ json: { username: "manual-kb-admin", password } }) });
-  expect(response.status).toBe(200);
-  const token = ((await response.json()) as { result: { data: { json: { token: string } } } }).result.data.json.token;
+  expect(login.status).toBe(200);
+  const token = ((await login.json()) as { result: { data: { json: { token: string } } } }).result.data.json.token;
   const manual = request({ hostname: "127.0.0.1", port, path: "/api/trpc/openjiuwenKb.syncNow", method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` } }); requests.add(manual);
   manual.on("error", () => {}); manual.on("response", res => res.resume()); manual.end(JSON.stringify({ json: { batch: 2 } }));
