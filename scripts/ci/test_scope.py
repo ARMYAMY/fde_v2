@@ -137,6 +137,18 @@ class Rules(unittest.TestCase):
                 self.assertTrue(result["business"] and result["package"] and result["package_vm"])
                 self.assertFalse(result["legacy_vm"])
 
+    def test_new_vm_script_references_in_both_versions_and_encoded_paths_require_vm(self):
+        for name in ["docs/deployment/integration-release.md", "docs/deployment/database-bootstrap.md",
+                     "docs/deployment/workspace-worker-stop.md"]:
+            for command in ["bash scripts/ci/integration-release/systemd-vm/run.sh",
+                            "bash scripts/ci/integration-release/systemd-vm/entry.sh",
+                            "scripts%2Fci%2Fintegration-release%2Fsystemd-vm%2Fprobe.py"]:
+                for contents in [["Package instructions", command], [command, "Package instructions"]]:
+                    with self.subTest(name=name, command=command, contents=contents):
+                        result = scope.classify([name], lambda _: contents)
+                        self.assertTrue(result["business"] and result["package"] and result["package_vm"])
+                        self.assertFalse(result["legacy_vm"])
+
     def test_real_mapped_docs_and_worker_pr_keep_package_without_unrelated_vms(self):
         repository = Path(__file__).resolve().parents[2]
         for name, expected in scope.DEPLOYMENT_DOC_LANES.items():

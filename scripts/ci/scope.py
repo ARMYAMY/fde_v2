@@ -108,7 +108,7 @@ CROSS_TOPOLOGY_OPERATION = re.compile(
 
 
 NEW_TOPOLOGY_OPERATION = re.compile(
-    r"deploy/integration-(?:nginx|systemd)|fde-integration(?:-proxy)?[.]service|"
+    r"scripts/ci/integration-release/systemd-vm/|deploy/integration-(?:nginx|systemd)|fde-integration(?:-proxy)?[.]service|"
     r"\b(?:systemctl|mount|umount|mountpoint|findmnt|nginx)\s", re.I)
 
 
