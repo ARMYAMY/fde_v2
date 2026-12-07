@@ -1,10 +1,25 @@
-import { beforeAll, beforeEach, afterEach, afterAll, describe, it, expect } from "vitest";
+import { beforeAll, beforeEach, afterEach, afterAll, describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import { eq } from "drizzle-orm";
 import * as schema from "@db/schema";
+
+// Bind only the connection to a dedicated real SQLite file; HTTP, SQL and transactions stay real.
+vi.mock("../../api/queries/connection", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../api/queries/connection")>();
+  const { default: Database } = await import("better-sqlite3");
+  const { drizzle } = await import("drizzle-orm/better-sqlite3");
+  const { join } = await import("node:path");
+  const tables = await import("@db/schema");
+  const relations = await import("@db/relations");
+  const sqlite = new Database(join(process.env.FDE_TEST_ROOT!, "task-people.sqlite"));
+  actual.configureSqliteClient(sqlite);
+  const db = drizzle(sqlite, { schema: { ...tables, ...relations } });
+  return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
+});
+
 import { createApp } from "../../api/app";
 import type { AppRouter } from "../../api/router";
 import { getDb, getSqliteClient } from "../../api/queries/connection";

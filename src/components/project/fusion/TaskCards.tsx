@@ -352,8 +352,11 @@ function TaskCard({
             ).map(person => (
               <label key={person.userId}>
                 <input type="checkbox" checked={collabs.includes(person.userId)}
-                  disabled={model.busy || !collabs.includes(person.userId)}
-                  onChange={() => setCollabs(ids => ids.filter(id => id !== person.userId))} />
+                  disabled={model.busy}
+                  onChange={event => {
+                    if (event.target.checked) notify.info("已离开项目的成员只能移除；取消编辑可保留原分工。");
+                    else setCollabs(ids => ids.filter(id => id !== person.userId));
+                  }} />
                 {person.displayName || person.username}（已离开项目，可移除）
               </label>
             ))}
