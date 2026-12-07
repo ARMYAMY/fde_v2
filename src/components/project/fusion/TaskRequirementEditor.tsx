@@ -146,7 +146,7 @@ export function TaskRequirementEditor({
             </p>
           )}
           <select
-            className="h-9 min-w-0 max-w-full flex-1 rounded-md border bg-white px-2"
+            className="h-9 w-full min-w-0 max-w-full flex-none rounded-md border bg-white px-2 sm:w-auto sm:flex-1"
             aria-label={`所属需求：${task.title}`}
             value={target}
             disabled={busy || hasPending || (!snapshot?.valid && !canManage)}
@@ -166,7 +166,7 @@ export function TaskRequirementEditor({
           </select>
           {snapshot && !snapshot.valid && canManage && (
             <input
-              className="h-9 min-w-0 max-w-full rounded-md border px-2"
+              className="h-9 w-full min-w-0 max-w-full rounded-md border px-2 sm:w-auto"
               aria-label="归属处理原因"
               placeholder="说明核对依据"
               maxLength={1000}
