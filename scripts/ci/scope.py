@@ -104,7 +104,7 @@ CROSS_TOPOLOGY_OPERATION = re.compile(
     r"deploy/https|fde-https|https-systemd-vm|systemd-guest|https_cutover|"
     r"18890|18990|8621c85|scripts/local-ops|[.]github/workflows|"
     r"scripts/ci/(?!integration-release/)|Caddyfile|tls-(?:internal|provided)[.]caddy|"
-    r"\bFDE_(?:GATEWAY_MODE|TLS_CONFIG|ADMIN_SOCKET|PUBLIC_IP|HTTPS_PORT|APP_PORT|CERT_CHAIN|CERT_KEY|CA_FILE)\b|"
+    r"\bFDE_(?:BOOT_ENTRY|BIND_HOST|GATEWAY_MODE|TLS_CONFIG|ADMIN_SOCKET|PUBLIC_IP|HTTPS_PORT|APP_PORT|CERT_CHAIN|CERT_KEY|CA_FILE)\b|"
     r"\bcaddy\s+(?:run|reload|validate|adapt|stop|start)\b", re.I)
 
 

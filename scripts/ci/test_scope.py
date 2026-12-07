@@ -181,6 +181,36 @@ class Rules(unittest.TestCase):
                         result = scope.classify([name], lambda _: versions)
                         self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
 
+    def test_legacy_backend_entry_added_or_removed_requires_all_lanes(self):
+        for name in scope.DEPLOYMENT_DOC_LANES:
+            for text in ["FDE_BOOT_ENTRY", "FDE_BOOT_ENTRY=/opt/example/old/boot.js",
+                         "FDE%5FBOOT%5FENTRY", "FDE%5FBOOT%5FENTRY%3D%2Fopt%2Fexample%2Fold%2Fboot.js",
+                         "${FDE_BOOT_ENTRY}", "fde_boot_entry=/opt/example/old/boot.js",
+                         "FDE_BIND_HOST=127.0.0.1", "FDE%5FBIND%5FHOST%3D127.0.0.1",
+                         "systemctl restart example.service; FDE_BOOT_ENTRY=/opt/example/old/boot.js"]:
+                for versions in [[text, "New integration instructions"], ["Old integration instructions", text]]:
+                    with self.subTest(name=name, text=text, versions=versions):
+                        result = scope.classify([name], lambda _: versions)
+                        self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
+
+    def test_actual_legacy_service_configuration_cannot_escape_doc_checks(self):
+        # Extract the external deployment contract, not the classifier's list.
+        # A newly introduced service setting must receive a scope decision too.
+        import re
+        legacy = Path(__file__).resolve().parents[2] / "deploy/https"
+        assets = sorted((legacy / "systemd").glob("*.service"))
+        assets += [legacy / "Caddyfile", legacy / "tls-provided.caddy", legacy / "check.py"]
+        settings = set()
+        for asset in assets:
+            settings.update(re.findall(r"\bFDE_[A-Z][A-Z0-9_]*\b", asset.read_text(encoding="utf-8")))
+        self.assertTrue({"FDE_BOOT_ENTRY", "FDE_BIND_HOST", "FDE_TLS_CONFIG", "FDE_GATEWAY_MODE"} <= settings)
+        for name in scope.DEPLOYMENT_DOC_LANES:
+            for setting in sorted(settings):
+                for versions in [[setting, "New integration instructions"], ["Old integration instructions", setting]]:
+                    with self.subTest(name=name, setting=setting, versions=versions):
+                        result = scope.classify([name], lambda _: versions)
+                        self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
+
     def test_mixed_changes_union_and_renamed_old_topology_never_shrink(self):
         paths = scope.parse_changes(b"R100\0deploy/https/README.md\0docs/deployment/integration-release.md\0")
         self.assertTrue(self.classify(paths)["legacy_vm"])
