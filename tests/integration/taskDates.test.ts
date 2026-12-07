@@ -211,3 +211,74 @@ it("reads legacy invalid dates without silently repairing them and permits unrel
     expectedProjectVersion: f.version(), ...dates });
   expect(readTask(task.id)).toMatchObject(dates);
 });
+
+for (const itemType of ["task", "phase"] as const) {
+  it.each([
+    { plannedStartDate: "2026-03-01", plannedEndDate: null },
+    { plannedStartDate: "2026-02-30", plannedEndDate: "2026-03-01" },
+  ])(`${itemType} full-form notes save preserves an unchanged legacy pair: %j`, async legacyDates => {
+    const f = fixture();
+    const item = itemType === "task"
+      ? (await f.add("历史任务"))[0]
+      : await f.api.projectPlan.createPhase({
+          projectId: f.target.projectId,
+          expectedProjectVersion: f.version(),
+          title: "历史阶段",
+        });
+    db.update(schema.projectPlanItems).set(legacyDates)
+      .where(eq(schema.projectPlanItems.id, item.id)).run();
+    // Match ProjectPlanPanel's full-form request, including the unchanged dates.
+    const fullForm = {
+      title: item.title,
+      description: item.description,
+      expectedOutcome: item.expectedOutcome,
+      ...(itemType === "task" ? {
+        priority: item.priority,
+        estimatedDays: item.estimatedDays,
+        actualOutcome: item.actualOutcome,
+        dependencyNote: item.dependencyNote,
+      } : {}),
+      ...legacyDates,
+      notes: "仅修改备注",
+    };
+    const request = () => ({
+      itemId: item.id,
+      expectedVersion: readTask(item.id).version,
+      expectedProjectVersion: f.version(),
+      ...fullForm,
+    });
+    const firstRequest = request();
+    await f.memberApi.projectPlan.updateItem(firstRequest);
+    const plan = await f.api.projectPlan.list({ projectId: f.target.projectId });
+    expect([...plan.phases, ...plan.unassignedTasks].find(row => row.id === item.id))
+      .toMatchObject({ ...legacyDates, notes: fullForm.notes, version: item.version + 1 });
+
+    const saved = stateSnapshot();
+    await expect(f.api.projectPlan.updateItem({
+      ...firstRequest, expectedProjectVersion: f.version(), notes: "旧版本不能绕过",
+    })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(stateSnapshot()).toEqual(saved);
+
+    for (const invalid of [
+      { plannedStartDate: "2026-03-02", plannedEndDate: null },
+      { plannedStartDate: "2026-03-02", plannedEndDate: "2026-03-01" },
+      { plannedStartDate: "2027-02-29", plannedEndDate: "2027-03-01" },
+    ]) {
+      await expect(f.api.projectPlan.updateItem({
+        ...request(), ...invalid, notes: "非法日期不能部分保存备注",
+      })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(stateSnapshot()).toEqual(saved);
+    }
+
+    // Each repair starts from the legacy pair, not from a previous valid repair.
+    for (const repaired of [
+      { plannedStartDate: null, plannedEndDate: null },
+      dates,
+    ]) {
+      db.update(schema.projectPlanItems).set(legacyDates)
+        .where(eq(schema.projectPlanItems.id, item.id)).run();
+      await f.api.projectPlan.updateItem({ ...request(), ...repaired });
+      expect(readTask(item.id)).toMatchObject({ ...repaired, notes: fullForm.notes });
+    }
+  });
+}

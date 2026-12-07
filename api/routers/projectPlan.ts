@@ -479,8 +479,12 @@ export const projectPlanRouter = createRouter({
           .where(and(eq(projectPlanItems.id, input.itemId), isNull(projectPlanItems.deletedAt))).get();
         if (!current || current.version !== input.expectedVersion)
           throw new TRPCError({ code: "CONFLICT", message: "计划项已被其他人更新，请重新核对" });
-        // Unrelated edits remain possible on legacy records with invalid dates.
-        if (fields.plannedStartDate !== undefined || fields.plannedEndDate !== undefined)
+        // Full forms echo saved dates even when only notes changed. Preserve an
+        // unchanged legacy pair; any actual date change must pass the shared rule.
+        const datesChanged =
+          (fields.plannedStartDate !== undefined && fields.plannedStartDate !== current.plannedStartDate) ||
+          (fields.plannedEndDate !== undefined && fields.plannedEndDate !== current.plannedEndDate);
+        if (datesChanged)
           Object.assign(fields, validatedPlanDates(fields, current));
         const result = tx
           .update(projectPlanItems)

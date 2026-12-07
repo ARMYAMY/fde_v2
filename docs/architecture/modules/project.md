@@ -124,7 +124,7 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 [planDates 纯规则](../../../domain/project/planDates.ts) 是前后端共同入口；[后端适配](../../../api/application/project/planDates.ts) 将错误转换为 BAD_REQUEST，供 projectPlan.createPhase/createTasks/updateItem、requirement.confirmAndCreateTask 和 AI acceptCandidate 使用。日期是 YYYY-MM-DD 业务日，不转换为本地时间戳；同时为空、同日和升序有效，单端、倒置、非真实公历日期拒绝。PATCH 未传的一端保留数据库值，显式 null 表示清空；updateItem 在原事务内核对当前版本并合并校验，任何失败整笔回滚。
 
-TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留草稿方便修正。编辑开始时固定版本；成功、冲突或响应丢失沿用 PlanModel.run 的统一回读，再关闭已提交草稿，提示核对最新日期。任务列表、需求甘特图、项目日历及时间线使用同一份已保存排期。历史异常在列表／旧计划面板提示，在日历范围计算中排除；读取及无关字段修改不自动修正日期，修改排期时须形成合法组合或双空。
+TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留草稿方便修正。编辑开始时固定版本；成功、冲突或响应丢失沿用 PlanModel.run 的统一回读，再关闭已提交草稿，提示核对最新日期。任务列表、需求甘特图、项目日历及时间线使用同一份已保存排期。历史异常在列表／旧计划面板提示，在日历范围计算中排除；读取及无关字段修改不自动修正日期。updateItem 在核对版本后比较已提供的日期与库存值：任务／阶段全字段表单回传完全相同的旧日期时，允许保存备注等字段；任何一端实际变化时，合并后的排期须形成合法组合或双空。此兼容例外不放宽新增或 AI 确认的日期规则。
 
 专属验证见 [规则用例](../../../tests/unit/planDates.test.ts)、[事务用例](../../../tests/integration/taskDates.test.ts)、[浏览器用例](../../../tests/e2e/task-dates.spec.ts)，AI 确认回滚补入既有 projectAiWorkflow.test.ts。覆盖闰年、部分更新、批量与确认回滚、旧值保留、历史兼容、双账号跨时区、多视图、冲突和网络故障；桌面及手机宽度均执行。正式结果以 #217 关联 PR 的隔离 CI 为准，未运行不得记为通过。
 
