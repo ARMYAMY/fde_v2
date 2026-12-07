@@ -2,6 +2,15 @@
 import { assertTestEnvironment } from "./environment";
 assertTestEnvironment(process.env, process.cwd());
 if (!process.send) throw Error("FIXTURE_IPC_REQUIRED");
+// Keep the shared test guard unchanged. Only after it accepts this private
+// marked run may the actor select the parent-owned loopback HTTP replacement.
+const provider = new URL(process.env.FDE_KB_FIXTURE_PROVIDER_URL || "");
+if (provider.protocol !== "http:" || provider.hostname !== "127.0.0.1" || !provider.port ||
+    provider.username || provider.password || provider.pathname !== "/" || provider.search || provider.hash)
+  throw Error("FIXTURE_PROVIDER_MUST_BE_LOOPBACK");
+process.env.LLM_MOCK = "0";
+process.env.LLM_BASE_URL = provider.origin;
+process.env.LLM_API_KEY = "synthetic-offline-provider-key";
 const [{ createApp }, { serve }, { appLifecycle, installShutdownSignals }, { registerHttpShutdown },
   { getSqliteClient }, { migrateQuoteContractSchema }] = await Promise.all([
   import("../../api/app"), import("@hono/node-server"), import("../../api/core/runtime/lifecycle"),

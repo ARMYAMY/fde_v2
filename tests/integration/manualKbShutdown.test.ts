@@ -33,7 +33,7 @@ async function fixture() {
   const runId = randomUUID(), root = path.resolve(".local/test-runs", runId);
   for (const dir of [root, path.join(root, "files"), path.join(root, "tmp")]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(root, "run.json"), JSON.stringify({ runId, purpose: "fde-test-fixtures-only" }), { flag: "wx" });
-  fs.writeFileSync(path.join(root, "test.env"), "# synthetic manual KB shutdown fixture", { flag: "wx" });
+  fs.writeFileSync(path.join(root, "test.env"), "# FDE fixture environment only", { flag: "wx" });
   const filename = path.join(root, "fixture.sqlite"), password = "Synthetic-Manual-KB-Fixture2026!";
   initializeDatabase({ databasePath: filename, bundle: readBootstrapBundle(path.resolve("db/bootstrap")),
     adminUsername: "manual-kb-admin", adminPassword: password });
@@ -70,10 +70,12 @@ async function fixture() {
   await new Promise<void>(done => provider.listen(0, "127.0.0.1", done));
   const providerPort = (provider.address() as { port: number }).port;
   const env: NodeJS.ProcessEnv = { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: process.env.HOME, NODE_ENV: "test",
-    APP_SECRET: "synthetic-manual-kb-fixture-app-secret-2026", FDE_TEST_ROOT: root, FDE_TEST_RUN_ID: runId,
+    APP_SECRET: "test-only-manual-kb-fixture-app-secret-2026", FDE_TEST_ROOT: root, FDE_TEST_RUN_ID: runId,
     DATABASE_PATH: filename, PROJECT_FILE_ROOT: path.join(root, "files"), DOTENV_CONFIG_PATH: path.join(root, "test.env"),
     TMPDIR: path.join(root, "tmp"), TEMP: path.join(root, "tmp"), TMP: path.join(root, "tmp"),
-    LLM_MOCK: "0", LLM_API_KEY: "synthetic-offline-provider-key", LLM_BASE_URL: `http://127.0.0.1:${providerPort}`,
+    LLM_MOCK: "1", LLM_BASE_URL: "http://127.0.0.1:1", GITHUB_API_BASE_URL: "http://127.0.0.1:1",
+    FDE_KB_FIXTURE_PROVIDER_URL: `http://127.0.0.1:${providerPort}`,
+    FEATURE_PROJECT_GITHUB_SYNC: "false", FEATURE_PROJECT_MEMORY_SEARCH: "false",
     FEATURE_OPENJIUWEN_KB_SYNC: "false", FEATURE_PROJECT_MEMORY_WORKER: "false", VISIT_AI_ANALYSIS_ENABLED: "false" };
   const child = fork(actorPath, [], { env, execArgv: [], stdio: ["ignore", "pipe", "pipe", "ipc"] }); children.add(child);
   let stdout = "", exited = false;
