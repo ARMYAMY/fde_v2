@@ -47,7 +47,7 @@ cleanup() {
   if [[ "$code" != 0 && "$unit_installed" == yes ]]; then
     systemctl show "$unit" -p LoadState -p ActiveState -p SubState -p Result -p ExecMainStatus || :
     sudo journalctl -b --no-pager -u "$unit" -o cat |
-      grep -E '^FDE_(MOUNT|RELEASE|STORAGE|CONFIG)_REFUSED [a-z-]+$' | tail -10 || :
+      grep -E '^FDE_(MOUNT|RELEASE|STORAGE|CONFIG)_REFUSED [a-z-]+$|^APP_(STARTUP_FAILED|SHUTDOWN_(STOPPED|FAILED|TIMEOUT))$|^\{"status":"refused","code":"BOOTSTRAP_[A-Z_]+"\}$' | tail -10 || :
   fi
   if [[ "$unit_installed" == yes ]]; then sudo systemctl stop "$unit" || :; fi
   if [[ "$proxy_installed" == yes ]]; then sudo systemctl stop fde-integration-proxy.service || :; fi

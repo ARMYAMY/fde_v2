@@ -103,7 +103,9 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   expect(state.integrity).toBe("ok");
   expect(state.foreignKeys).toEqual([]);
   expect(state.tables).toEqual([...(await generateBootstrapBaseline(process.cwd())).tables,
-    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs"].sort());
+    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs",
+    "ai_model_endpoints", "openjiuwen_configs", "openjiuwen_memory_jobs",
+    "openjiuwen_kb_docs", "openjiuwen_kb_chunks", "openjiuwen_kb_sync_jobs", "openjiuwen_kb_sync_state"].sort());
   expect(verifyDatabase(filename, expected).status).toBe("verified");
 });
 
@@ -252,7 +254,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "ai-runtime.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
@@ -272,6 +274,9 @@ it.each([
   { baselineId: "fde-core-20261203-v4", steps: 5, source: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
     schemaSha256: "240e3291e17410df555f25193320944907454f3b0b9488e48b0f80a5558a66de",
     sha256: "1886fc83ea3e39acddcba85cbea11f2ddb6a64be0d4df25aab180632caccd560" },
+  { baselineId: "fde-core-20261204-v5", steps: 6, source: "cd3a8d000d44971cf6b9b768ca02a9254bad2deb",
+    schemaSha256: "f87d2620f0533656f0d192d39bf760dcd5a68deadf61216e2e1890dafa0179f4",
+    sha256: "d21be959c7a68e1cdcf4192d6881e32b05cf3cec6b665af9fd5c03ef146bc46f" },
 ])("preserves $baselineId on incompatible bootstrap and upgrades its stage by explicit migration", historical => {
   const directory = copiedBundle();
   const manifest = bundle().manifest;
@@ -299,9 +304,9 @@ it.each([
   expect(read(filename, db => db.prepare("SELECT baseline_id FROM fde_bootstrap_state WHERE id=1").pluck().get()))
     .toBe(historical.baselineId);
 });
-it("initializes a fresh v5 database with requirement stages, quote jobs, architecture images and tech stacks", () => {
+it("initializes a fresh AI-ready database with requirement stages, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261204-v5");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261207-ai-v1");
   migrateRequirementStage(filename);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
   expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(

@@ -46,10 +46,25 @@ const bootstrap = { available: fs.existsSync("db/bootstrap/manifest.json") };
 if (bootstrap.available) {
   const to = path.join(output, "tools/bootstrap"); fs.mkdirSync(to);
   await build({ ...options, entryPoints: ["db/bootstrap/cli.ts"], outfile: path.join(to, "cli.mjs") });
-  for (const name of ["manifest.json", "baseline.sql", "foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql"]) {
-    fs.copyFileSync(path.join("db/bootstrap", name), path.join(to, name));
+  const manifestBytes = fs.readFileSync("db/bootstrap/manifest.json");
+  const manifest = JSON.parse(manifestBytes.toString("utf8"));
+  if (manifest.formatVersion !== 1 || !Array.isArray(manifest.steps) || !manifest.steps.length || manifest.steps.length > 32)
+    throw Error("Invalid bootstrap steps");
+  const copied = new Set();
+  for (const step of manifest.steps) {
+    if (typeof step?.file !== "string" || !/^[a-z0-9][a-z0-9_.-]*\.sql$/.test(step.file) ||
+        typeof step.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(step.sha256) || copied.has(step.file))
+      throw Error("Invalid bootstrap file registration");
+    const source = path.join("db/bootstrap", step.file), stat = fs.lstatSync(source);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 256_000)
+      throw Error("Unsafe bootstrap file");
+    const bytes = fs.readFileSync(source);
+    if (sha256(bytes) !== step.sha256) throw Error("Bootstrap SQL checksum mismatch");
+    fs.writeFileSync(path.join(to, step.file), bytes, { flag: "wx" });
+    copied.add(step.file);
   }
-  bootstrap.manifestSha256 = sha256(fs.readFileSync(path.join(to, "manifest.json")));
+  fs.writeFileSync(path.join(to, "manifest.json"), manifestBytes, { flag: "wx" });
+  bootstrap.manifestSha256 = sha256(manifestBytes);
 }
 for (const name of ["verify.mjs", "policy.mjs"]) fs.copyFileSync(path.join("scripts/ci/integration-release", name), path.join(output, "tools", name));
 fs.copyFileSync("scripts/ci/integration-release/launch.sh", path.join(output, "bin/fde"));
