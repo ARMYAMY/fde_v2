@@ -1,7 +1,7 @@
 export type StopResult = { status: "stopped" | "failed" | "timeout" };
 
 /** Process-local coordination only; durable ownership stays with each queue. */
-export function createLifecycle(timeoutMs = 25_000) {
+export function createLifecycle(timeoutMs = 25_000, allowDevelopmentReplacement = false) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs >= 30_000) throw Error("INVALID_SHUTDOWN_BUDGET");
   const pending = new Set<Promise<unknown>>();
   const stoppers = new Map<string, () => unknown>();
@@ -30,7 +30,13 @@ export function createLifecycle(timeoutMs = 25_000) {
       catch (error) { return observe(Promise.reject(error)); }
     },
     onStop(name: string, stop: () => unknown) {
-      if (stoppers.has(name)) throw Error("DUPLICATE_SHUTDOWN_OWNER");
+      const previous = stoppers.get(name);
+      if (previous) {
+        if (!allowDevelopmentReplacement || stopping) throw Error("DUPLICATE_SHUTDOWN_OWNER");
+        // Vite can reload a Worker while this dependency remains cached. Stop
+        // the previous module's timers and still observe its in-flight cleanup.
+        try { observe(Promise.resolve(previous())); } catch { failed = true; }
+      }
       stoppers.set(name, stop);
       if (stopping) invoke(name, stop);
     },
@@ -59,7 +65,7 @@ export function createLifecycle(timeoutMs = 25_000) {
   };
 }
 
-export const appLifecycle = createLifecycle();
+export const appLifecycle = createLifecycle(25_000, process.env.NODE_ENV !== "production");
 
 export function installShutdownSignals(
   lifecycle: ReturnType<typeof createLifecycle>,

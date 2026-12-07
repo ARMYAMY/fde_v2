@@ -101,4 +101,17 @@ describe("application shutdown coordination", () => {
     closeDone();
     await expect(stop).resolves.toEqual({ status: "stopped" });
   });
+  it("replaces development hot-reloaded owners without losing their in-flight cleanup", async () => {
+    const runtime = createLifecycle(25_000, true), oldWork = gate();
+    const oldStop = vi.fn(() => oldWork.promise), newStop = vi.fn();
+    runtime.onStop("reloaded-worker", oldStop);
+    runtime.onStop("reloaded-worker", newStop);
+    expect(oldStop).toHaveBeenCalledTimes(1);
+    const stop = runtime.stop();
+    expect(newStop).toHaveBeenCalledTimes(1);
+    let finished = false;
+    void stop.then(() => { finished = true; });
+    await Promise.resolve(); expect(finished).toBe(false);
+    oldWork.release(); await expect(stop).resolves.toEqual({ status: "stopped" });
+  });
 });
