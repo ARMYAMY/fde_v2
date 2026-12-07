@@ -103,7 +103,8 @@ DEPLOYMENT_DOC_LANES = {
 CROSS_TOPOLOGY_OPERATION = re.compile(
     r"deploy/https|fde-https|https-systemd-vm|systemd-guest|https_cutover|"
     r"18890|18990|8621c85|scripts/local-ops|[.]github/workflows|"
-    r"scripts/ci/(?:scope[.]py|check-results[.]py|build-release[.]mjs)", re.I)
+    r"scripts/ci/(?!integration-release/)|Caddyfile|tls-internal[.]caddy|"
+    r"\bcaddy\s+(?:run|reload|validate|adapt|stop|start)\b", re.I)
 
 
 def deployment_doc_lanes(name, contents):

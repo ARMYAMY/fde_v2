@@ -141,7 +141,8 @@ class Rules(unittest.TestCase):
         self.assertFalse(result["legacy_vm"] or result["package_vm"])
 
     def test_both_doc_versions_and_legacy_references_expand(self):
-        for text in ["systemctl start fde-https-backend.service", "deploy%2Fhttps/systemd", ".github/workflows/test-foundation.yml"]:
+        for text in ["systemctl start fde-https-backend.service", "deploy%2Fhttps/systemd", ".github/workflows/test-foundation.yml",
+                     "scripts/ci/Dockerfile", "scripts/ci/native-cache.mjs", "caddy validate --config /tmp/gateway"]:
             for versions in [[text, "new integration instructions"], ["old integration instructions", text]]:
                 result = scope.classify(["docs/deployment/integration-release.md"], lambda _: versions)
                 self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
