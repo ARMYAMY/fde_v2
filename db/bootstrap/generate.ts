@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "../schema";
 
-export const BASELINE_SOURCE = "830d1dc41a306209dd2c6e62b4ad86a893c9ec89";
+export const BASELINE_SOURCE = "eb7e4f7ba6c7181b4c57436d49c421950c83c7f8";
 const originalSource = "4186721f27fd0f02387857dc857c9f34f61df9ec";
 const architectureTables = new Set<unknown>([
   schema.projectArchitectureFiles, schema.projectArchitectureCollections,
