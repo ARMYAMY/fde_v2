@@ -317,3 +317,20 @@ it("protects the last owner, permits an atomic explicit reassignment and deletes
       .unassignedTasks[0].requirements[0].id
   ).toBe(f.other.id);
 });
+
+it("excludes deleted requirements from title checks and create/update warnings", async () => {
+  const f = fixture();
+  const projectId = f.target.projectId;
+  expect(await f.api.requirement.duplicateTitleCodes({ projectId, title: f.req.title })).toEqual([f.req.code]);
+  await f.remove((await f.preview()).confirmation);
+  expect(await f.api.requirement.duplicateTitleCodes({ projectId, title: f.req.title })).toEqual([]);
+  const created = await f.api.requirement.create({
+    projectId, expectedProjectVersion: f.version(), title: f.req.title, priority: "medium",
+  });
+  expect(created.duplicateCodes).toEqual([]);
+  const updated = await f.api.requirement.update({
+    requirementId: f.other.id, expectedVersion: f.other.version,
+    expectedProjectVersion: f.version(), title: f.req.title, changeReason: "合并回归",
+  });
+  expect(updated.duplicateCodes).toEqual([created.code]);
+});

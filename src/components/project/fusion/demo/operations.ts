@@ -4,6 +4,7 @@ import { browserProjectId } from "./enabled";
 import { mutateRisk } from "./riskMutations";
 import { mutatePlan, sampleDeletionPreview } from "./planMutations";
 import { mutateProjectLocalBatch } from "../localState";
+import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
 
 function overview(state: BrowserData) {
   const tasks = [
@@ -44,6 +45,13 @@ function read(state: BrowserData, path: string, input: Record<string, unknown>) 
       return state.requirements.filter(req => !req.deletedAt);
     case "requirement.previewDelete":
       return sampleDeletionPreview(state, Number(input.requirementId));
+    case "requirement.duplicateTitleCodes":
+      if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
+      return duplicateRequirementCodes(
+        state.requirements.filter(req => !req.deletedAt),
+        String(input.title ?? ""),
+        typeof input.excludeRequirementId === "number" ? input.excludeRequirementId : undefined
+      );
     case "projectRisk.list":
       return state.risks;
     case "projectMemory.listSources":

@@ -194,14 +194,17 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
       utils.projectMemory.timeline.invalidate(),
       utils.projectMemory.progressTimeline.invalidate(),
     ]);
-  async function run(work: () => Promise<unknown>, success = "已保存") {
+  async function run(work: () => Promise<unknown>, success: string | null = "已保存") {
     if (!canEdit || lock.current) return false;
     lock.current = true;
     setBusy(true);
     try {
       await work();
-      await refresh();
-      notify.success(success);
+      // Read-only checks share the edit lock and have no saved changes to announce or refetch.
+      if (success !== null) {
+        await refresh();
+        notify.success(success);
+      }
       return true;
     } catch (e) {
       notify.error(
