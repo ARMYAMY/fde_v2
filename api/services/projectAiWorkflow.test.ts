@@ -2056,7 +2056,7 @@ describe("AI project review workflow on isolated SQLite", () => {
     const after = snapshot();
     await expect(
       f.ownerApi.requirement.confirmAndCreateTask(input)
-    ).rejects.toThrow();
+    ).resolves.toEqual(result);
     expect(snapshot()).toEqual(after);
     expect(
       (await f.ownerApi.requirement.get({ requirementId: req.id })).ownerUserId

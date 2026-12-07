@@ -1,3 +1,5 @@
+import { useRef } from "react";
+import { TaskRequirementEditor } from "./fusion/TaskRequirementEditor";
 import { useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
@@ -5,7 +7,6 @@ import {
   ChevronRight,
   Pencil,
   Plus,
-  Unlink,
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Badge } from "@/components/ui/badge";
@@ -161,12 +162,23 @@ export function ProjectPlanPanel({
 
   const createPhase = trpc.projectPlan.createPhase.useMutation();
   const createTasks = trpc.projectPlan.createTasks.useMutation();
+  const pendingCreate = useRef<Parameters<typeof createTasks.mutateAsync>[0] | null>(null);
+  async function createOnce(input: Parameters<typeof createTasks.mutateAsync>[0]) {
+    pendingCreate.current ??= { ...input, operationId: crypto.randomUUID() };
+    try {
+      const result = await createTasks.mutateAsync(pendingCreate.current);
+      pendingCreate.current = null;
+      return result;
+    } catch (e) {
+      if (["CONFLICT", "BAD_REQUEST", "FORBIDDEN", "NOT_FOUND"].includes(
+        (e as { data?: { code?: string } }).data?.code ?? "")) pendingCreate.current = null;
+      throw e;
+    }
+  }
   const updateItem = trpc.projectPlan.updateItem.useMutation();
   const assignTask = trpc.projectPlan.assignTask.useMutation();
   const moveTask = trpc.projectPlan.moveTask.useMutation();
   const changeStatus = trpc.projectPlan.changeTaskStatus.useMutation();
-  const linkRequirement = trpc.projectPlan.linkRequirement.useMutation();
-  const unlinkRequirement = trpc.projectPlan.unlinkRequirement.useMutation();
 
   const allTasks = useMemo(
     () => [
@@ -796,7 +808,7 @@ export function ProjectPlanPanel({
               onClick={() =>
                 run(
                   () =>
-                    createTasks.mutateAsync({
+                    createOnce({
                       projectId,
                       phaseId: task.phaseId ? Number(task.phaseId) : null,
                       expectedProjectVersion: projectVersion,
@@ -824,7 +836,7 @@ export function ProjectPlanPanel({
                 )
               }
             >
-              创建任务
+              {pendingCreate.current ? "重试原任务提交" : "创建任务"}
             </Button>
           </div>
         </SheetContent>
@@ -1099,59 +1111,16 @@ export function ProjectPlanPanel({
                           className="gap-1"
                         >
                           {item.code} {item.title}
-                          {canEdit && selectedTask.requirements.length > 1 && (
-                            <button
-                              aria-label={`解除${item.code}关联`}
-                              onClick={() =>
-                                run(() =>
-                                  unlinkRequirement.mutateAsync({
-                                    taskId: selectedTask.id,
-                                    requirementId: item.id,
-                                    expectedProjectVersion: projectVersion,
-                                  })
-                                )
-                              }
-                            >
-                              <Unlink className="h-3 w-3" />
-                            </button>
-                          )}
+
                         </Badge>
                       ))
                     ) : (
                       <span className="text-sm text-zinc-400">暂未关联</span>
                     )}
                   </div>
-                  {canEdit && selectedTask.requirements.length <= 1 && (
-                    <select
-                      className="mt-3 h-9 w-full rounded-md border bg-white px-3 text-sm"
-                      defaultValue=""
-                      onChange={event => {
-                        if (event.target.value)
-                          run(() =>
-                            linkRequirement.mutateAsync({
-                              taskId: selectedTask.id,
-                              requirementId: Number(event.target.value),
-                              previousRequirementId: selectedTask.requirements[0]?.id,
-                              expectedProjectVersion: projectVersion,
-                            })
-                          );
-                      }}
-                    >
-                      <option value="">{selectedTask.requirements.length ? "改挂到其他已确认需求…" : "选择所属需求…"}</option>
-                      {confirmedRequirements
-                        .filter(
-                          req =>
-                            !selectedTask.requirements.some(
-                              link => link.id === req.id
-                            )
-                        )
-                        .map(req => (
-                          <option key={req.id} value={req.id}>
-                            {req.code} {req.title}
-                          </option>
-                        ))}
-                    </select>
-                  )}
+                  {canEdit && <TaskRequirementEditor key={selectedTask.id} task={selectedTask} projectId={projectId}
+                    requirements={requirements.data ?? []} canManage={canManage} onSaved={refresh} />}
+
                 </section>
                 {canManage && (
                   <section>
