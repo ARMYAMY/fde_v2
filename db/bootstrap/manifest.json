@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261204-v5",
+  "baselineId": "fde-core-20261207-v6",
   "initialSource": "830d1dc41a306209dd2c6e62b4ad86a893c9ec89",
-  "schemaSha256": "3f6799faefcc0f4aa569fb8ae79ca6baf3abafb328f5535c00370381e0b923d1",
+  "schemaSha256": "6792c18d294562c0563c81e8909f6a10aa1053eb952053bcb5d91db4e30a199f",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -33,6 +33,12 @@
       "kind": "schema",
       "file": "project-tech-stack.sql",
       "sha256": "a381c9c3dbbcdf061f2588aec2605804d599ab931df67e0a668bf732adc6fb7f"
+    },
+    {
+      "id": "20261203-requirement-stage-v1",
+      "kind": "schema",
+      "file": "requirement-stage.sql",
+      "sha256": "b80e7170989f5296b92292ab2d1f3e6c1a0fce8f647f67cec14dbd55a2ef8116"
     },
     {
       "id": "20261203-requirement-task-deletion-v1",

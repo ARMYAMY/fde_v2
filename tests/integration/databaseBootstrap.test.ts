@@ -39,9 +39,17 @@ function cli(filename: string, command = "init", extra: Record<string, string> =
   if (result.error) throw result.error;
   return result;
 }
+function migrateRequirementStage(filename: string) {
+  const result = spawnSync(process.execPath, [path.join(tools, "requirement-stage.mjs")], {
+    env: { ...process.env, DATABASE_PATH: filename }, encoding: "utf8", timeout: 30_000,
+  });
+  if (result.error) throw result.error;
+  expect(result.status, result.stderr).toBe(0);
+}
 beforeAll(async () => {
   fs.mkdirSync(tools, { recursive: true, mode: 0o700 });
-  await build({ entryPoints: { cli: "db/bootstrap/cli.ts", actor: "tests/support/databaseBootstrapActor.ts" },
+  await build({ entryPoints: { cli: "db/bootstrap/cli.ts", actor: "tests/support/databaseBootstrapActor.ts",
+      "requirement-stage": "db/migrate-requirement-stage.ts" },
     outdir: tools, bundle: true, packages: "external", platform: "node", format: "esm",
     outExtension: { ".js": ".mjs" }, logLevel: "silent",
     banner: { js: 'import { createRequire as bootstrapRequire } from "node:module"; const require = bootstrapRequire(import.meta.url);' },
@@ -52,7 +60,7 @@ beforeAll(async () => {
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
   expect(generated.steps.map(step => step.file)).toEqual([
-    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-task-deletion.sql",
+    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql",
   ]);
   for (const { file, sql } of generated.steps) {
     const filename = path.join(source, file);
@@ -244,27 +252,33 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-task-deletion.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
 
-const originalSchema = {
-  initialSource: "4186721f27fd0f02387857dc857c9f34f61df9ec",
+const initialBootstrapSchema = {
+  source: "4186721f27fd0f02387857dc857c9f34f61df9ec",
   schemaSha256: "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855",
 };
 it.each([
-  { ...originalSchema, baselineId: "fde-core-20261201-v1", steps: 2, sha256: "5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7" },
-  { ...originalSchema, baselineId: "fde-core-20261202-v2", steps: 3, sha256: "7ceec426c3ea7e086ee5a5ae84a8d640cfb45c2802616caaf4d0095cb331a7b2" },
-  { baselineId: "fde-core-20261202-v3", steps: 4, sha256: "46b59db5443b8c4f8bc25d55aec39c9b3c3cc51e48fcfdf229f437ff918bbe87",
-    initialSource: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b", schemaSha256: "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c" },
-  { baselineId: "fde-core-20261203-v4", steps: 5, sha256: "1886fc83ea3e39acddcba85cbea11f2ddb6a64be0d4df25aab180632caccd560",
-    initialSource: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b", schemaSha256: "240e3291e17410df555f25193320944907454f3b0b9488e48b0f80a5558a66de" },
-])("refuses to verify or reinitialize a $baselineId database with the current bundle and preserves its files", historical => {
+  { baselineId: "fde-core-20261201-v1", steps: 2, ...initialBootstrapSchema,
+    sha256: "5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7" },
+  { baselineId: "fde-core-20261202-v2", steps: 3, ...initialBootstrapSchema,
+    sha256: "7ceec426c3ea7e086ee5a5ae84a8d640cfb45c2802616caaf4d0095cb331a7b2" },
+  { baselineId: "fde-core-20261202-v3", steps: 4, source: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
+    schemaSha256: "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c",
+    sha256: "46b59db5443b8c4f8bc25d55aec39c9b3c3cc51e48fcfdf229f437ff918bbe87" },
+  { baselineId: "fde-core-20261203-v4", steps: 5, source: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
+    schemaSha256: "240e3291e17410df555f25193320944907454f3b0b9488e48b0f80a5558a66de",
+    sha256: "1886fc83ea3e39acddcba85cbea11f2ddb6a64be0d4df25aab180632caccd560" },
+  { baselineId: "fde-core-20261204-v5", steps: 6, source: "cd3a8d000d44971cf6b9b768ca02a9254bad2deb",
+    schemaSha256: "f87d2620f0533656f0d192d39bf760dcd5a68deadf61216e2e1890dafa0179f4", sha256: "d21be959c7a68e1cdcf4192d6881e32b05cf3cec6b665af9fd5c03ef146bc46f" },
+])("preserves $baselineId on incompatible bootstrap and upgrades its stage by explicit migration", historical => {
   const directory = copiedBundle();
   const manifest = bundle().manifest;
   manifest.baselineId = historical.baselineId;
-  manifest.initialSource = historical.initialSource;
+  manifest.initialSource = historical.source;
   manifest.schemaSha256 = historical.schemaSha256;
   manifest.steps = manifest.steps.slice(0, historical.steps);
   fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
@@ -280,10 +294,21 @@ it.each([
   expect(() => initialize(filename)).toThrow("BOOTSTRAP_MARKER_MISMATCH");
   expect(files()).toEqual(before);
   expect(verifyDatabase(filename, original).status).toBe("verified");
+  migrateRequirementStage(filename);
+  expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
+    expect.objectContaining({ name: "stage", notnull: 1, dflt_value: "'产品定位'" })
+  );
+  expect(read(filename, db => db.prepare("SELECT baseline_id FROM fde_bootstrap_state WHERE id=1").pluck().get()))
+    .toBe(historical.baselineId);
 });
-it("initializes quote jobs, architecture images, tech stacks and deletion markers together in a fresh v5 database", () => {
+it("initializes a fresh v6 database with deletion markers, requirement stages, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261204-v5");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261207-v6");
+  migrateRequirementStage(filename);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+  expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
+    expect.objectContaining({ name: "stage", notnull: 1, dflt_value: "'产品定位'" })
+  );
   read(filename, db => {
     for (const table of ["requirements", "project_plan_items"]) {
       expect(db.pragma(`table_info(${table})`)).toEqual(expect.arrayContaining([
