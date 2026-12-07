@@ -114,4 +114,35 @@ describe("application shutdown coordination", () => {
     await Promise.resolve(); expect(finished).toBe(false);
     oldWork.release(); await expect(stop).resolves.toEqual({ status: "stopped" });
   });
+  it("forwards shutdown cancellation to the existing KB sync boundary and waits for its result", async () => {
+    vi.resetModules();
+    let signal!: AbortSignal;
+    const persisted = gate();
+    const sync = vi.fn(async (options: { signal: AbortSignal }) => {
+      signal = options.signal;
+      await persisted.promise;
+      return { discovered: 0, processed: 0, synced: 0, skipped: 0, failed: 0, errors: [] };
+    });
+    vi.doMock("../../api/lib/env", () => ({ env: { featureOpenjiuwenKbSync: true } }));
+    vi.doMock("../../api/services/openjiuwenKbSync", () => ({ runOpenjiuwenKbSync: sync }));
+    try {
+      const { appLifecycle } = await import("../../api/core/runtime/lifecycle");
+      const { runKbSyncOnce } = await import("../../api/workers/openjiuwenKbWorker");
+      const work = runKbSyncOnce("fixture");
+      const stop = appLifecycle.stop();
+      expect(signal.aborted).toBe(true);
+      let finished = false;
+      void stop.then(() => { finished = true; });
+      await Promise.resolve(); expect(finished).toBe(false);
+      persisted.release(); await work;
+      await expect(stop).resolves.toEqual({ status: "stopped" });
+      expect(await runKbSyncOnce("after-stop")).toBeNull();
+      expect(sync).toHaveBeenCalledTimes(1);
+    } finally {
+      persisted.release();
+      vi.doUnmock("../../api/lib/env");
+      vi.doUnmock("../../api/services/openjiuwenKbSync");
+      vi.resetModules();
+    }
+  });
 });

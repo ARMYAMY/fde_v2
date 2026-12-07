@@ -17,7 +17,13 @@ export function kbSyncIntervalMs(): number {
 
 let running = false;
 const timers = new Set<ReturnType<typeof setTimeout>>();
-appLifecycle.onStop("openjiuwen-kb", () => { for (const timer of timers) clearTimeout(timer); });
+let activeController: AbortController | undefined;
+appLifecycle.onStop("openjiuwen-kb", () => {
+  for (const timer of timers) clearTimeout(timer);
+  // The existing sync implementation returns not-yet-processed claimed items
+  // to pending when aborted, instead of leaving them syncing on a normal stop.
+  activeController?.abort();
+});
 
 /** 跑一轮同步；已在跑时直接返回 null（避免重复领取任务）。 */
 export async function runKbSyncOnce(reason: string) {
@@ -27,8 +33,10 @@ export async function runKbSyncOnce(reason: string) {
 
 async function syncBody(reason: string) {
   running = true;
+  const controller = new AbortController();
+  activeController = controller;
   try {
-    const result = await runOpenjiuwenKbSync({ batch: 20 });
+    const result = await runOpenjiuwenKbSync({ batch: 20, signal: controller.signal });
     if (result.discovered || result.processed || result.failed) {
       console.log(
         `[OpenjiuwenKb] ${reason} discovered=${result.discovered} synced=${result.synced} skipped=${result.skipped} failed=${result.failed}`
@@ -40,6 +48,7 @@ async function syncBody(reason: string) {
     return null;
   } finally {
     running = false;
+    if (activeController === controller) activeController = undefined;
   }
 }
 
