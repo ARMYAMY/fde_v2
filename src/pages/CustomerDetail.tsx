@@ -1,5 +1,5 @@
 import { useState, useMemo, type ComponentProps } from 'react';
-import { useParams, Link, useNavigate } from 'react-router';
+import { useParams, Link, useNavigate, useSearchParams } from 'react-router';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
@@ -9,7 +9,7 @@ import {
   Shield, Sparkles, Users, Tag, Loader2, Trash2,
   BarChart3, Calendar, CheckCircle2, Circle, Plus, Flag, Milestone,
 } from 'lucide-react';
-import { trpc } from '@/providers/trpc';
+import { trpc, type RouterOutputs } from '@/providers/trpc';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { useAuth } from '@/hooks/useAuth';
 import { useNotify } from '@/components/common/AppNotifications';
@@ -27,6 +27,7 @@ import {
   useCustomerUpdate,
 } from '@/hooks/useCustomerModules';
 import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import SectionCard from '@/components/common/SectionCard';
 import RiskBadge from '@/components/common/RiskBadge';
@@ -40,6 +41,7 @@ import {
 import MethodologyEditForm from '@/components/customer/MethodologyEditForm';
 import ProfileEditForm from '@/components/customer/ProfileEditForm';
 import StakeholderCard from '@/components/customer/StakeholderCard';
+import CustomerMasterDialog from '@/components/customer/CustomerMasterDialog';
 import type {
   PainPoint, AiOpportunity, TalkTrack,
   FaqItem, RiskItem, PocScenario,
@@ -80,6 +82,10 @@ const asArr = <T,>(v: unknown, fallback: T[] = []): T[] => {
 export default function CustomerDetail() {
   const { customerId: customerNameParam } = useParams<{ customerId: string }>();
   const routeName = customerNameParam || '';
+  const [searchParams] = useSearchParams();
+  const groupParam = searchParams.get('groupId');
+  const requestedGroupId = groupParam && /^\d+$/.test(groupParam) ? Number(groupParam) : 0;
+  const validGroupId = Number.isSafeInteger(requestedGroupId) && requestedGroupId > 0;
   const navigate = useNavigate();
   const { user, isAdmin } = useAuth();
   const { deleteCustomer, isDeleting } = useApiCustomers();
@@ -87,15 +93,20 @@ export default function CustomerDetail() {
   const confirmDialog = useConfirm();
   const notify = useNotify();
 
-  // Fetch all visits for this customer name
+  const masterQuery = trpc.customerGroup.getMaster.useQuery(
+    validGroupId ? { groupId: requestedGroupId } : { name: routeName },
+    { enabled: validGroupId || (groupParam === null && !!routeName), retry: false }
+  );
+  const needsLegacyLookup = groupParam === null && !!routeName && masterQuery.isSuccess && !masterQuery.data;
+  // 兼容早期客户名链接及未关联客户组的拜访。
   const primaryVisitsQuery = trpc.customer.listByName.useQuery(
     { name: routeName },
-    { enabled: !!routeName, retry: false }
+    { enabled: needsLegacyLookup, retry: false }
   );
 
   // 历史链接可能把 slug 当路由参数：名称查不到时用 getBySlug 取回名称再按名称查询。
   const needsSlugFallback =
-    !!routeName &&
+    needsLegacyLookup &&
     primaryVisitsQuery.isSuccess &&
     (primaryVisitsQuery.data?.length ?? 0) === 0;
   const slugLookupQuery = trpc.customer.getBySlug.useQuery(
@@ -108,10 +119,19 @@ export default function CustomerDetail() {
     { enabled: !!fallbackName && fallbackName !== routeName, retry: false }
   );
 
-  const allVisits = primaryVisitsQuery.data?.length
+  const legacyVisits = primaryVisitsQuery.data?.length
     ? primaryVisitsQuery.data
     : fallbackVisitsQuery.data;
+  const legacyGroupId = needsLegacyLookup ? legacyVisits?.find(visit => visit.customerGroupId)?.customerGroupId ?? 0 : 0;
+  const legacyMasterQuery = trpc.customerGroup.getMaster.useQuery(
+    { groupId: legacyGroupId },
+    { enabled: legacyGroupId > 0, retry: false }
+  );
+  const master = masterQuery.data ?? legacyMasterQuery.data;
+  const allVisits = master?.visits ?? (needsLegacyLookup ? legacyVisits : undefined);
   const visitsLoading =
+    masterQuery.isLoading ||
+    legacyMasterQuery.isLoading ||
     primaryVisitsQuery.isLoading ||
     (needsSlugFallback && slugLookupQuery.isLoading) ||
     (!!fallbackName && fallbackVisitsQuery.isLoading);
@@ -150,8 +170,8 @@ export default function CustomerDetail() {
   // ── Data from selected visit ──
   const numericId = customer?.id;
   const slug = customer?.slug || '';
-  const name = customer?.name || customerName || '';
-  const industry = customer?.industry || '未知行业';
+  const name = master?.name ?? customer?.name ?? customerName;
+  const industry = master?.industry ?? customer?.industry ?? '未知行业';
   const summary = customer?.summary || '';
   const data = (customer?.data || {}) as Record<string, unknown>;
   const oneMinuteBrief = String(data.one_minute_brief || summary || '');
@@ -244,11 +264,13 @@ export default function CustomerDetail() {
     });
     if (confirmed) {
       await deleteCustomer(slug);
-      // Force refresh listByName and list queries
-      await utils.customer.listByName.invalidate({ name: customerName! });
-      await utils.customer.list.invalidate();
-      // Refresh the list
-      if (sortedVisits.length <= 1) {
+      await Promise.all([
+        utils.customer.listByName.invalidate({ name: customerName }),
+        utils.customer.list.invalidate(),
+        utils.customerGroup.directory.invalidate(),
+        utils.customerGroup.getMaster.invalidate(),
+      ]);
+      if (!master && sortedVisits.length <= 1) {
         navigate('/customers');
       }
       // selectedIndex 由 safeIndex 钳制，无需额外重置
@@ -259,7 +281,13 @@ export default function CustomerDetail() {
     return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#ed1c24] animate-spin" /></div>;
   }
 
-  if (!customer) {
+  if (masterQuery.isError || legacyMasterQuery.isError || (needsLegacyLookup && (
+    primaryVisitsQuery.isError || (needsSlugFallback && slugLookupQuery.isError) || (!!fallbackName && fallbackVisitsQuery.isError)
+  ))) {
+    return <p className="py-12 text-center text-sm text-red-600" role="alert">客户详情暂时无法加载，请刷新重试。</p>;
+  }
+
+  if (!customer && !master) {
     return <div className="flex items-center justify-center py-20"><p className="text-[#a1a1aa]">未找到客户</p></div>;
   }
 
@@ -283,16 +311,18 @@ export default function CustomerDetail() {
       <div className="flex items-center gap-2 text-sm">
         <Link to="/customers" className="text-[#71717a] hover:text-[#ed1c24] transition-colors">客户总览</Link>
         <span className="text-[#d4d4d8]">/</span>
-        <span className="text-[#3f3f46] font-medium">{name}</span>
+        <span className="break-all text-[#3f3f46] font-medium">{name}</span>
       </div>
 
+      {master && <CustomerMasterSummary key={master.id} master={master} canWrite={Boolean(user && master.canWrite)} />}
+      {customer && <>
       {/* ── Battle Card ── */}
       <Card className="bg-[#18181b] text-white border-0">
         <CardContent className="p-6">
           <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-4">
             <div className="flex-1">
               <div className="flex items-center gap-3 mb-2 flex-wrap">
-                <h1 className="text-2xl font-bold">{name}</h1>
+                <h1 className="break-all text-2xl font-bold">{name}</h1>
                 <span className="px-2 py-0.5 bg-white/10 text-white/80 text-xs rounded-full">{industry}</span>
                 {customer?.visitNumber && (
                   <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 text-xs rounded-full">
@@ -690,7 +720,58 @@ export default function CustomerDetail() {
           <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
         </TabsContent>
       </Tabs>
+      </>}
     </div>
+  );
+}
+
+function CustomerMasterSummary({ master, canWrite }: {
+  master: NonNullable<RouterOutputs['customerGroup']['getMaster']>;
+  canWrite: boolean;
+}) {
+  const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
+  const projects = trpc.project.list.useInfiniteQuery(
+    { customerGroupId: master.id, limit: 30 },
+    { enabled: flags.data?.projectSpace === true, getNextPageParam: page => page.nextCursor, retry: false },
+  );
+  const related = projects.data?.pages.flatMap(page => page.items) ?? [];
+
+  return (
+    <Card>
+      <CardContent className="space-y-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {master.visits.length === 0
+            ? <h1 className="min-w-0 break-all text-xl font-semibold">{master.name}</h1>
+            : <h2 className="text-base font-semibold">客户主档</h2>}
+          {canWrite && <CustomerMasterDialog master={master} trigger={
+            <Button variant="outline" size="sm"><Pencil className="size-4" />编辑客户资料</Button>
+          } />}
+        </div>
+        <dl className="grid grid-cols-2 gap-3 text-sm md:flex md:flex-wrap md:gap-6">
+          <div><dt className="text-zinc-500">所属行业</dt><dd className="break-all">{master.industry ?? '—'}</dd></div>
+          <div><dt className="text-zinc-500">当前重点方向阶段</dt><dd>{master.focusStageName ?? '—'}</dd></div>
+          <div><dt className="text-zinc-500">拜访数</dt><dd>{master.visits.length} 次拜访</dd></div>
+          <div><dt className="text-zinc-500">最近拜访</dt><dd>{master.lastVisitAt?.toLocaleDateString('zh-CN') ?? '—'}</dd></div>
+          {master.initialFollowerName && <div><dt className="text-zinc-500">跟进人</dt><dd>{master.initialFollowerName}</dd></div>}
+        </dl>
+        {master.visits.length === 0 && <p className="text-sm text-zinc-500">暂无拜访记录</p>}
+        {flags.data?.projectSpace === true && (
+          <div className="space-y-2 border-t pt-3 text-sm">
+            <h3 className="font-medium">关联项目</h3>
+            {projects.isLoading && <p role="status" className="text-zinc-500">正在加载项目…</p>}
+            {projects.isError && <p role="alert" className="text-red-600">暂时无法加载关联项目。</p>}
+            {projects.isSuccess && related.length === 0 && <p className="text-zinc-500">暂无可查看的关联项目</p>}
+            {related.length > 0 && <ul className="flex flex-wrap gap-3">
+              {related.map(project => <li key={project.id}>
+                <Link to={`/projects/${project.id}`} className="break-all text-primary underline-offset-2 hover:underline">{project.name}</Link>
+              </li>)}
+            </ul>}
+            {projects.hasNextPage && <Button variant="outline" size="sm" disabled={projects.isFetchingNextPage}
+              onClick={() => void projects.fetchNextPage()}>加载更多项目</Button>}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

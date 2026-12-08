@@ -6,7 +6,7 @@ import {
   customers,
   groupRoleAssignments,
 } from "@db/schema";
-import { getDb } from "../queries/connection";
+import { getDb, type AppDatabase } from "../queries/connection";
 
 /**
  * 客户/客户组写权限策略。
@@ -88,14 +88,14 @@ export async function requireCustomerChildWrite(
 }
 
 /** 客户组内“最新一次拜访”，排序口径与 customerGroup.setStage 保持一致。 */
-export async function latestVisitForGroup(groupId: number) {
-  const rows = await getDb()
+export function latestVisitForGroup(groupId: number, db: Pick<AppDatabase, "select"> = getDb()) {
+  return db
     .select({ id: customers.id, userId: customers.userId })
     .from(customers)
     .where(eq(customers.customerGroupId, groupId))
     .orderBy(desc(customers.visitAt), desc(customers.id))
-    .limit(1);
-  return rows[0] ?? null;
+    .limit(1)
+    .get() ?? null;
 }
 
 /** 允许的未来时钟误差：避免浏览器/服务器时钟偏差把“现在”误判成未来。 */
@@ -137,34 +137,32 @@ export const CUSTOMER_GROUP_WRITABLE_ROLES: string[] = [
   "project_manager",
 ];
 
-async function hasExplicitGroupRole(
-  actorId: number,
-  groupId: number
-): Promise<boolean> {
-  const rows = await getDb()
+export function canWriteCustomerGroupIn(
+  actor: CustomerActor,
+  groupId: number,
+  db: Pick<AppDatabase, "select">
+): boolean {
+  if (actor.role === "admin") return true;
+  const role = db
     .select({ id: groupRoleAssignments.id })
     .from(groupRoleAssignments)
     .where(
       and(
         eq(groupRoleAssignments.customerGroupId, groupId),
-        eq(groupRoleAssignments.userId, actorId),
+        eq(groupRoleAssignments.userId, actor.id),
         inArray(groupRoleAssignments.role, CUSTOMER_GROUP_WRITABLE_ROLES)
       )
     )
-    .limit(1);
-  return rows.length > 0;
+    .limit(1)
+    .get();
+  return Boolean(role) || latestVisitForGroup(groupId, db)?.userId === actor.id;
 }
 
 export async function canWriteCustomerGroup(
   actor: CustomerActor,
   groupId: number
 ): Promise<boolean> {
-  if (actor.role === "admin") return true;
-  const [hasRole, latest] = await Promise.all([
-    hasExplicitGroupRole(actor.id, groupId),
-    latestVisitForGroup(groupId),
-  ]);
-  return hasRole || (latest !== null && latest.userId === actor.id);
+  return canWriteCustomerGroupIn(actor, groupId, getDb());
 }
 
 /** 客户组级写操作（改名/阶段/业务状态/转项目）统一守卫。 */
