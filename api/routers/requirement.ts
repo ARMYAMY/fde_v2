@@ -26,6 +26,7 @@ import {
   writeMemoryChange,
 } from "../services/projectMemoryAccess";
 import { listProjectMembers } from "../repositories/projectRepository";
+import { prepareTaskPeople } from "../application/project/taskPeople";
 import { requirementDeletionProcedures } from "./requirementDeletion";
 import { duplicateRequirementCodes } from "../../domain/project/requirementTitles";
 
@@ -547,6 +548,7 @@ export const requirementRouter = createRouter({
           });
       }
       return database().transaction(tx => {
+        prepareTaskPeople(tx, loaded.current.projectId, input.task.ownerUserId ?? null, []);
         const now = new Date();
         const confirmed = tx
           .update(requirements)

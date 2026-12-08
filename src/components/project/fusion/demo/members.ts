@@ -28,7 +28,7 @@ export function saveBrowserMembers(
       tasks.some(
         t =>
           t.ownerUserId === m.userId ||
-          planning.collaborators[t.id]?.includes(m.userId)
+          t.collaborators?.some(person => person.userId === m.userId)
       )
   );
   if (occupied.length)

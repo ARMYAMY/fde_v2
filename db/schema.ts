@@ -2342,3 +2342,19 @@ export const projectTechStackOperations = sqliteTable(
   },
   table => [primaryKey({ columns: [table.projectId, table.actorId, table.operationId] })]
 );
+
+export const projectTaskCollaborators = sqliteTable(
+  "project_task_collaborators",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    taskId: integer("task_id").notNull().references(() => projectPlanItems.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  table => [
+    uniqueIndex("idx_project_task_collaborator_unique").on(table.taskId, table.userId),
+    index("idx_project_task_collaborator_project").on(table.projectId, table.taskId),
+  ]
+);
