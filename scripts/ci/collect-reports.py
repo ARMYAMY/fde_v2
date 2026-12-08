@@ -15,10 +15,10 @@ if log.exists():
     all_passed = False
     with log.open("rb") as source:
         while True:
-            line = source.readline(3 * 1024 * 1024)
+            line = source.readline(6 * 1024 * 1024)
             if not line:
                 break
-            if len(line) >= 3 * 1024 * 1024:
+            if len(line) >= 6 * 1024 * 1024:
                 raise ValueError("Oversized report/log line")
             if not line.startswith(b"FDE_REPORT "):
                 if line.strip() == f"FDE_LANE_PASSED {lane}".encode():
@@ -28,7 +28,8 @@ if log.exists():
             if name not in (b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"):
                 raise ValueError("Unexpected report name")
             data = base64.b64decode(encoded, validate=True)
-            if len(data) > 2 * 1024 * 1024 or not isinstance(json.loads(data), dict):
+            report_limit = 4 * 1024 * 1024 if name == b"browser-results.json" else 2 * 1024 * 1024
+            if len(data) > report_limit or not isinstance(json.loads(data), dict):
                 raise ValueError("Invalid report")
             with (output / name.decode("ascii")).open("xb") as target:
                 target.write(data)

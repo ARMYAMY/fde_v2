@@ -1,28 +1,23 @@
 // @vitest-environment happy-dom
-/**
- * #44 导航过滤回归：非管理员不渲染「人员资源库」，管理员才可见。
- */
 import { describe, expect, it } from "vitest";
 import { buildNavItems, visibleNavItemsFor } from "../src/components/layout/appNav";
 
 const navItems = buildNavItems("https://asset-center.fixture.invalid/workbench");
 
-describe("#44 人员资源库导航仅管理员可见", () => {
-  it("navItems 将 /staff 标记为 adminOnly", () => {
-    const staff = navItems.find(item => item.path === "/staff");
-    expect(staff?.label).toBe("人员资源库");
-    expect(staff?.adminOnly).toBe(true);
+describe("#246 consolidated primary navigation", () => {
+  it("keeps the eight confirmed entries with system settings last", () => {
+    expect(navItems.map(item => item.label)).toEqual(["工作台", "知识包生成", "客户", "项目", "知识库", "合同", "报价", "系统设置"]);
   });
-
-  it("普通成员导航不含人员资源库，管理员导航包含", () => {
-    const member = visibleNavItemsFor(navItems, false, true).map(item => item.path);
-    const admin = visibleNavItemsFor(navItems, true, true).map(item => item.path);
-    expect(member).not.toContain("/staff");
-    expect(admin).toContain("/staff");
-    expect(member).toContain("/dashboard");
+  it("places staff tools inside settings rather than duplicating a primary entry", () => {
+    for (const admin of [false, true]) {
+      const paths = visibleNavItemsFor(navItems, admin, true).map(item => item.path);
+      expect(paths).not.toContain("/staff");
+      expect(paths).toContain("/system-settings");
+      expect(paths).toHaveLength(8);
+    }
+    // Admin-only staff tools and direct-route guards remain covered in browser/adminRoute tests.
   });
-
-  it("项目特性开关仍独立生效", () => {
+  it("still honors the independent project feature switch", () => {
     expect(visibleNavItemsFor(navItems, true, false).map(item => item.path)).not.toContain("/projects");
     expect(visibleNavItemsFor(navItems, false, false).map(item => item.path)).not.toContain("/projects");
   });
