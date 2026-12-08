@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb, getSqliteClient } from "../queries/connection";
-import { stages, customers } from "@db/schema";
+import { stages, customers, customerMasterProfiles } from "@db/schema";
 import { eq, sql } from "drizzle-orm";
 
 export const stageRouter = createRouter({
@@ -108,17 +108,15 @@ export const stageRouter = createRouter({
   // ── Delete stage (only if no customers) ─────────
   delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
-    .mutation(async ({ input }) => {
+    .mutation(({ input }) => {
       const db = getDb();
-      // Check if any customer uses this stage
-      const customerCount = await db
-        .select({ count: sql<number>`count(*)` })
-        .from(customers)
-        .where(eq(customers.stageId, input.id));
-      if (customerCount[0].count > 0) {
-        throw new Error("该阶段下有关联客户，无法删除");
-      }
-      await db.delete(stages).where(eq(stages.id, input.id));
+      db.transaction(tx => {
+        const visit = tx.select({ id: customers.id }).from(customers).where(eq(customers.stageId, input.id)).get();
+        const master = tx.select({ id: customerMasterProfiles.customerGroupId }).from(customerMasterProfiles)
+          .where(eq(customerMasterProfiles.focusStageId, input.id)).get();
+        if (visit || master) throw new Error("该阶段下有关联客户，无法删除");
+        tx.delete(stages).where(eq(stages.id, input.id)).run();
+      }, { behavior: "immediate" });
       return { success: true };
     }),
 

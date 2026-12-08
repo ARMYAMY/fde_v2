@@ -125,7 +125,7 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 ## #214 手工任务名称同名确认
 
-例外基线为未合并 PR #244 的 `7deccb093a6ac8e964f0ba10d77c3514fbdb666a`。#214 独立分支／worktree 开发，草稿 PR 暂以 `codex/lxyand1-213-task-requirement` 为目标；依赖合入后再合并最新 dev-architecture、调整目标并验证最终候选。记录仅说明开发安排，合入与验收以 Issue/PR 为准。
+例外开发基线为当时未合并 PR #244 的 `7deccb093a6ac8e964f0ba10d77c3514fbdb666a`，#214 独立分支／worktree 开发，原草稿 PR 暂以 #213 分支为目标。#244 合入后，PR #247 已改回 dev-architecture；本次将目标 `2d00d33563cde741409f8d83222da359c01c185b` 合并到任务分支。创建事务同时保留同名确认与成员资格校验，并以改名、人员／日期保留、改挂、删除原需求的组合回归验证集成。CI、评审和最终合入状态以 Issue/PR 最新记录为准。
 
 `projectPlan.checkTaskTitle` 经项目编辑授权委托 [taskTitles 用例](../../../api/application/project/taskTitles.ts)，由 [taskTitles 仓储](../../../db/repositories/project-plan/taskTitles.ts) 只读查询同项目任务及同项目需求归属。名称沿用 #196 的精确 trim 比较，大小写、内部空白不折叠；包含 done，排除 cancelled、deletedAt 与阶段项。历史无有效需求时提示未关联，异常跨项目需求信息不返回。需求同名提示仍保持保存后的非阻断提醒，不因本单改变。
 

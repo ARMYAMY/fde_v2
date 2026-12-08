@@ -505,3 +505,54 @@ it("does not expose foreign requirement details and denies revoked membership be
     .run();
   await expect(preview(f, "可见")).rejects.toThrow();
 });
+
+it("combines title consent with persisted people, dates, moving and deleting the former requirement", async () => {
+  const f = fixture();
+  const [task] = await f.add("原任务");
+  await f.add("同名目标", [f.other.id]);
+  await f.api.projectPlan.assignTask({
+    taskId: task.id,
+    ownerUserId: f.owner.id,
+    collaboratorIds: [f.member.id],
+    expectedVersion: taskRow(task.id).version,
+    expectedProjectVersion: f.version(),
+  });
+  await f.api.projectPlan.updateItem({
+    itemId: task.id,
+    plannedStartDate: "2026-12-10",
+    plannedEndDate: "2026-12-11",
+    expectedVersion: taskRow(task.id).version,
+    expectedProjectVersion: f.version(),
+  });
+  const consent = await preview(f, "同名目标", task.id);
+  await f.api.projectPlan.updateItem({
+    itemId: task.id,
+    title: "同名目标",
+    duplicateTitleConfirmation: consent.confirmation,
+    expectedVersion: taskRow(task.id).version,
+    expectedProjectVersion: f.version(),
+  });
+  await f.api.projectPlan.linkRequirement({
+    taskId: task.id,
+    requirementId: f.other.id,
+    previousRequirementId: f.req.id,
+    expectedVersion: taskRow(task.id).version,
+    expectedProjectVersion: f.version(),
+    operationId: randomUUID(),
+  });
+  await f.remove((await f.preview()).confirmation);
+  const current = (
+    await f.memberApi.projectPlan.list({ projectId: f.target.projectId })
+  ).unassignedTasks.find(row => row.id === task.id)!;
+  expect(current).toMatchObject({
+    title: "同名目标",
+    ownerUserId: f.owner.id,
+    plannedStartDate: "2026-12-10",
+    plannedEndDate: "2026-12-11",
+    deletedAt: null,
+  });
+  expect(current.collaborators.map(person => person.userId)).toEqual([
+    f.member.id,
+  ]);
+  expect(current.requirements.map(req => req.id)).toEqual([f.other.id]);
+});

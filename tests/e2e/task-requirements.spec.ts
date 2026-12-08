@@ -314,9 +314,21 @@ for (const viewport of [
         ...initialPlan.phases.flatMap(phase => phase.tasks),
       ][0];
       const today = new Date().toISOString().slice(0, 10);
+      await api.projectPlan.assignTask.mutate({
+        taskId: task.id,
+        ownerUserId: 3,
+        collaboratorIds: [2],
+        expectedVersion: task.version,
+        expectedProjectVersion: await version(),
+      });
+      const assignedPlan = await api.projectPlan.list.query({ projectId });
+      const assigned = [
+        ...assignedPlan.unassignedTasks,
+        ...assignedPlan.phases.flatMap(phase => phase.tasks),
+      ].find(item => item.id === task.id)!;
       await api.projectPlan.updateItem.mutate({
         itemId: task.id,
-        expectedVersion: task.version,
+        expectedVersion: assigned.version,
         expectedProjectVersion: await version(),
         notes: "应保留的备注",
         plannedStartDate: today,
@@ -355,6 +367,18 @@ for (const viewport of [
       await expect(member.locator("#fusion-req-" + b.id)).toContainText(
         "新任务"
       );
+      const memberPlan = await projectApi(member).projectPlan.list.query({ projectId });
+      const moved = [
+        ...memberPlan.unassignedTasks,
+        ...memberPlan.phases.flatMap(phase => phase.tasks),
+      ].find(item => item.id === task.id)!;
+      expect(moved).toMatchObject({
+        ownerUserId: 3,
+        plannedStartDate: today,
+        plannedEndDate: today,
+        requirements: [{ id: b.id }],
+      });
+      expect(moved.collaborators.map(person => person.userId)).toEqual([2]);
       const preview = await api.requirement.previewDelete.query({
         projectId,
         requirementId: a.id,

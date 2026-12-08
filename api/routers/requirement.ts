@@ -28,6 +28,7 @@ import {
 import { listProjectMembers } from "../repositories/projectRepository";
 import { beginTaskOperation, replayTasks, assertTaskAssignee } from "../application/project/taskOperations";
 import { recordCreatedTask } from "../application/project/taskRequirements";
+import { prepareTaskPeople } from "../application/project/taskPeople";
 import { requirementDeletionProcedures } from "./requirementDeletion";
 import { duplicateRequirementCodes } from "../../domain/project/requirementTitles";
 
@@ -604,6 +605,7 @@ export const requirementRouter = createRouter({
                 message: "所选项目阶段不存在",
               });
           }
+          prepareTaskPeople(tx, op.project.id, input.task.ownerUserId ?? null, []);
           const now = new Date();
           const confirmed = tx
             .update(requirements)
