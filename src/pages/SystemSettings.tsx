@@ -21,6 +21,8 @@ export default function SystemSettings() {
     ] : []),
     { key: "tools", label: "工具", href: "/system-settings/tools", icon: Wrench },
   ];
+  // Preserve the existing AI page denial destination, including legacy bookmarks.
+  if (!isAdmin && (active === "ai" || active === "users")) return <Navigate to="/dashboard" replace />;
   if (!tabs.some(tab => tab.key === active) && active !== "icons") return <Navigate to="/system-settings/personal" replace />;
   return <section className="min-w-0 space-y-5">
     <header className="print:hidden"><p className="mb-2 text-[10px] font-medium uppercase tracking-[0.2em] text-zinc-400">FDE · SETTINGS</p>

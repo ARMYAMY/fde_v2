@@ -22,11 +22,25 @@ for (const width of [1440, 1024, 390, 375]) {
     await loginProjectUser(page);
     const nav = page.getByRole("navigation", { name: "主导航" });
     await expect(nav.getByRole("button")).toHaveText(order);
+    await choose(page, "工作台");
     await expect(page.getByRole("tab", { name: "个人视图", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("heading", { name: "我的工作台", exact: true })).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "正在加载项目" })).toHaveCount(0);
     await noOverflow(page);
     await info.attach("workbench-" + width, { body: await page.screenshot({ animations: "disabled", type: "jpeg", quality: 65 }), contentType: "image/jpeg" });
+    if (width === 1440) {
+      await page.getByRole("tab", { name: "团队视图", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "团队工作台", exact: true })).toBeVisible();
+      const kinds = page.getByRole("group", { name: "团队看板类型" });
+      await expect(kinds.getByRole("button", { name: "项目", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("link").filter({ hasText: "远程测试项目" })).toBeVisible();
+      await info.attach("team-workbench", { body: await page.screenshot({ animations: "disabled", type: "jpeg", quality: 65 }), contentType: "image/jpeg" });
+      await kinds.getByRole("button", { name: "商机", exact: true }).click();
+      await expect(kinds.getByRole("button", { name: "商机", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await page.getByRole("tab", { name: "个人视图", exact: true }).focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(page.getByRole("tab", { name: "团队视图", exact: true })).toHaveAttribute("aria-selected", "true");
+    }
     await page.getByRole("tab", { name: "我的任务", exact: true }).click();
     await expect(page).toHaveURL(/#\/dashboard\/tasks$/);
     await expect(page.getByRole("heading", { name: "我的任务", exact: true })).toBeVisible();
@@ -58,7 +72,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await page.getByRole("tab", { name: "工具", exact: true }).click();
     await expect(page.getByRole("link", { name: /人员资源库/ })).toHaveCount(0);
     await page.goto("/#/system-settings/ai?tab=settings");
-    await expect(page).toHaveURL(/#\/system-settings\/personal$/);
+    await expect(page).toHaveURL(/#\/dashboard$/);
     await noOverflow(page);
     expect(consoleErrors).toEqual([]);
   });
