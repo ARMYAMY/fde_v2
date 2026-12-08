@@ -1,3 +1,4 @@
+import { checkTaskTitle, assertTaskTitleApproved } from "../application/project/taskTitles";
 import { validatedPlanDates } from "../application/project/planDates";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -44,6 +45,7 @@ const DateSchema = z
   .optional();
 
 const taskFields = z.object({
+  duplicateTitleConfirmation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(5000).nullable().optional(),
   ownerUserId: z.number().int().positive().nullable().optional(),
@@ -135,6 +137,13 @@ function assertProjectVersion(actual: number, expected: number) {
 }
 
 export const projectPlanRouter = createRouter({
+  checkTaskTitle: protectedQuery.input(z.object({
+    projectId: z.number().int().positive(), title: z.string().trim().min(1).max(200),
+    excludeTaskId: z.number().int().positive().optional(),
+  })).query(({ input, ctx }) => {
+    assertProjectPlanEnabled();
+    return checkTaskTitle(projectActor(ctx.user), input);
+  }),
   list: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
@@ -387,6 +396,7 @@ export const projectPlanRouter = createRouter({
               )
               .get()?.value ?? 0;
           const created = input.tasks.map((task, index) => {
+            assertTaskTitleApproved(tx, input.projectId, task.title, task.duplicateTitleConfirmation);
             prepareTaskPeople(tx, input.projectId, task.ownerUserId ?? null, []);
             const row = tx
               .insert(projectPlanItems)
@@ -443,6 +453,7 @@ export const projectPlanRouter = createRouter({
     .input(
       z.object({
         itemId: z.number().int().positive(),
+        duplicateTitleConfirmation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
         expectedVersion: z.number().int().nonnegative(),
         expectedProjectVersion: z.number().int().nonnegative(),
         title: z.string().trim().min(1).max(200).optional(),
@@ -466,15 +477,18 @@ export const projectPlanRouter = createRouter({
       );
       const {
         itemId: _itemId,
+        duplicateTitleConfirmation: _confirmation,
         expectedVersion: _expectedVersion,
         expectedProjectVersion: _expectedProjectVersion,
         ...fields
       } = input;
       return database().transaction(tx => {
-        const current = tx.select().from(projectPlanItems)
-          .where(and(eq(projectPlanItems.id, input.itemId), isNull(projectPlanItems.deletedAt))).get();
+        // Recheck authorization and project version in the same IMMEDIATE transaction.
+        const op = beginTaskOperation(tx, projectActor(ctx.user), loaded.item.projectId, "updateItem", input);
+        const current = tx.select().from(projectPlanItems).where(and(eq(projectPlanItems.id, input.itemId),
+          isNull(projectPlanItems.deletedAt))).get();
         if (!current || current.version !== input.expectedVersion)
-          throw new TRPCError({ code: "CONFLICT", message: "计划项已被其他人更新，请重新核对" });
+          throw new TRPCError({ code: "CONFLICT", message: "计划项已被其他人更新" });
         // Full forms echo saved dates even when only notes changed. Preserve an
         // unchanged legacy pair; any actual date change must pass the shared rule.
         const datesChanged =
@@ -482,6 +496,9 @@ export const projectPlanRouter = createRouter({
           (fields.plannedEndDate !== undefined && fields.plannedEndDate !== current.plannedEndDate);
         if (datesChanged)
           Object.assign(fields, validatedPlanDates(fields, current));
+        if (current.itemType === "task" && input.title !== undefined && input.title !== current.title)
+          assertTaskTitleApproved(tx, current.projectId, input.title, input.duplicateTitleConfirmation, current.id);
+
         const result = tx
           .update(projectPlanItems)
           .set({
@@ -516,7 +533,7 @@ export const projectPlanRouter = createRouter({
           })
           .run();
         writeMemoryChange(tx, {
-          project: loaded.access.project,
+          project: op.project,
           actorId: ctx.user.id,
           entityType: "project_plan_item",
           entityId: loaded.item.id,
@@ -529,7 +546,7 @@ export const projectPlanRouter = createRouter({
           afterJson: itemSnapshot(after),
         });
         return after;
-      });
+      }, { behavior: "immediate" });
     }),
 
   assignTask: protectedQuery
