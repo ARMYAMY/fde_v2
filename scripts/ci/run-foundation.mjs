@@ -9,13 +9,15 @@ process.on("exit",()=>{
   for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json"]) {
     const filename=path.join("/scratch/reports",name);
     if(!fs.existsSync(filename))continue;
-    let fd;
+    let fd, reportSize;
     try {
       const dir=fs.lstatSync("/scratch/reports");
       if(!dir.isDirectory() || dir.isSymbolicLink())throw Error("Unsafe report directory");
       fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
       const before=fs.fstatSync(fd);
-      if(!before.isFile() || before.nlink!==1 || before.size>2*1024*1024)throw Error("Unsafe report file");
+      reportSize=before.size;
+      const reportLimit=name==="browser-results.json" ? 4*1024*1024 : 2*1024*1024;
+      if(!before.isFile() || before.nlink!==1 || before.size>reportLimit)throw Error("Unsafe report file");
       const data=Buffer.alloc(before.size);
       let offset=0;
       while(offset<data.length) {
@@ -37,8 +39,8 @@ process.on("exit",()=>{
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
         }
       }
-    } catch {
-      console.error(`REPORT_EXPORT_FAILED ${name}`);process.exitCode=1;
+    } catch(error) {
+      console.error(`REPORT_EXPORT_FAILED ${name} bytes=${reportSize ?? "unknown"} code=${error.code ?? "INVALID_REPORT"}`);process.exitCode=1;
     } finally {if(fd!==undefined)fs.closeSync(fd);}
   }
 });
