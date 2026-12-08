@@ -199,6 +199,9 @@ export default function ProcessRecording() {
   const createFromPack = trpc.customer.createFromPack.useMutation({
     onSuccess: () => {
       utils.customer.list.invalidate();
+      utils.customerGroup.getMaster.invalidate();
+      utils.customerGroup.directory.invalidate();
+      utils.customerGroup.list.invalidate();
       clearSavedState();
     },
   });
