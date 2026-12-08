@@ -1,0 +1,192 @@
+import { test, expect, type Page } from "@playwright/test";
+import { loginProjectUser, projectApi } from "../support/projectBrowser";
+
+async function fixture(page: Page) {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    name: "同名任务验收",
+    customerGroupId: 1,
+    ownerUserId: 2,
+    businessType: "project",
+  });
+  const version = async () =>
+    (await api.project.get.query({ projectId })).project.version;
+  async function requirement(title: string) {
+    const req = await api.requirement.create.mutate({
+      projectId,
+      title,
+      expectedProjectVersion: await version(),
+    });
+    await api.requirement.confirm.mutate({
+      requirementId: req.id,
+      expectedVersion: req.version,
+      expectedProjectVersion: await version(),
+      confirmationNote: "合成验收",
+    });
+    return req;
+  }
+  const a = await requirement("需求 A"),
+    b = await requirement("需求 B");
+  async function add(title: string, requirementId = a.id) {
+    const consent = await api.projectPlan.checkTaskTitle.query({
+      projectId,
+      title,
+    });
+    return (
+      await api.projectPlan.createTasks.mutate({
+        projectId,
+        expectedProjectVersion: await version(),
+        tasks: [
+          {
+            title,
+            requirementIds: [requirementId],
+            duplicateTitleConfirmation: consent.confirmation,
+          },
+        ],
+      })
+    )[0];
+  }
+  const existing = await add("复核材料"),
+    target = await add("原任务", b.id);
+  return { api, projectId, version, a, b, add, existing, target };
+}
+async function open(page: Page, f: Awaited<ReturnType<typeof fixture>>) {
+  await page.goto(`/#/projects/${f.projectId}?tab=requirements`);
+  await page
+    .getByRole("button", { name: "展开需求 " + f.b.title, exact: true })
+    .click();
+  const row = page.locator(`[data-task-id="${f.target.id}"]`);
+  await row
+    .getByRole("button", { name: "编辑任务：原任务", exact: true })
+    .click();
+  return {
+    row,
+    input: row.getByRole("textbox", { name: "任务名称", exact: true }),
+  };
+}
+for (const width of [1440, 1024, 390, 375]) {
+  test(`duplicate task consent, cancellation and refresh at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const f = await fixture(page);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const { row, input } = await open(page, f);
+    await info.attach("before-" + width, {
+      body: await page.screenshot({ type: "jpeg", quality: 45 }),
+      contentType: "image/jpeg",
+    });
+    await input.fill("　复核材料 ");
+    await input.press("Enter");
+    const consent = row.getByRole("group", { name: "同名任务确认" });
+    await expect(consent).toContainText(f.existing.code);
+    await expect(consent).toContainText(f.a.code + " " + f.a.title);
+    const before = await f.version();
+    await consent
+      .getByRole("button", { name: "继续修改", exact: true })
+      .click();
+    await expect(input).toHaveValue("　复核材料 ");
+    expect(await f.version()).toBe(before);
+    expect(
+      (
+        await f.api.projectPlan.list.query({ projectId: f.projectId })
+      ).unassignedTasks.find(t => t.id === f.target.id)!.title
+    ).toBe("原任务");
+    await input.press("Enter");
+    await expect(consent).toBeVisible();
+    await consent
+      .getByRole("button", { name: "仍然保存", exact: true })
+      .click();
+    await expect(
+      row.getByRole("button", { name: "编辑任务：复核材料", exact: true })
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      )
+    ).toBe(true);
+    expect(errors).toEqual([]);
+    await info.attach("after-" + width, {
+      body: await page.screenshot({ type: "jpeg", quality: 45 }),
+      contentType: "image/jpeg",
+    });
+    await page.reload();
+    const expand = page.getByRole("button", {
+      name: "展开需求 " + f.b.title,
+      exact: true,
+    });
+    if (await expand.count()) await expand.click();
+    await expect(page.locator(`[data-task-id="${f.target.id}"]`)).toContainText(
+      "复核材料"
+    );
+    // Existing requirement-name advisories still work independently.
+    const reqConsent = await f.api.requirement.duplicateTitleCodes.query({
+      projectId: f.projectId,
+      title: f.a.title,
+      excludeRequirementId: f.b.id,
+    });
+    expect(reqConsent).toEqual([f.a.code]);
+  });
+}
+
+test("a second account adds a duplicate after confirmation lookup; failed saves retain the draft", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const f = await fixture(page);
+  await f.api.project.addMember.mutate({
+    projectId: f.projectId,
+    userId: 3,
+    role: "developer",
+    expectedProjectVersion: await f.version(),
+  });
+  const memberPage = await browser.newPage({
+    baseURL: new URL(page.url()).origin,
+  });
+  try {
+    await loginProjectUser(memberPage, "fixture-member");
+    const { row, input } = await open(memberPage, f);
+    await input.fill("复核材料");
+    await input.press("Enter");
+    const consent = row.getByRole("group", { name: "同名任务确认" });
+    await expect(consent).toBeVisible();
+    const concurrent = await f.add("复核材料");
+    await consent
+      .getByRole("button", { name: "仍然保存", exact: true })
+      .click();
+    await expect(
+      memberPage
+        .getByRole("alert")
+        .filter({ hasText: /更新|变化/ })
+        .first()
+    ).toBeVisible();
+    await expect(input).toHaveValue("复核材料");
+    await expect(input).toBeEditable();
+    await input.press("Enter");
+    await expect(consent).toContainText(concurrent.code);
+    await consent
+      .getByRole("button", { name: "继续修改", exact: true })
+      .click();
+    await input.fill("独立新名称");
+    await memberPage.route(
+      "**/api/trpc/projectPlan.updateItem*",
+      route => route.abort("failed"),
+      { times: 1 }
+    );
+    await input.press("Enter");
+    await expect(
+      memberPage.getByRole("alert").filter({ hasText: "操作未完成" }).first()
+    ).toBeVisible();
+    await expect(input).toHaveValue("独立新名称");
+    await expect(input).toBeEditable();
+    await input.press("Enter");
+    await expect(
+      row.getByRole("button", { name: "编辑任务：独立新名称", exact: true })
+    ).toBeVisible();
+  } finally {
+    await memberPage.close();
+  }
+});

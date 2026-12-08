@@ -1,3 +1,4 @@
+import { useTaskTitles, TaskTitleCancelled } from "./useTaskTitles";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { useRef, useState } from "react";
 import { trpc } from "@/providers/trpc";
@@ -70,6 +71,7 @@ function TaskCard({
   const { user } = useAuth();
   const notify = useNotify();
   const confirm = useConfirm();
+  const titles = useTaskTitles(model.projectId);
   const mutationOptions = {
     trpc: { context: { fusionProjectId: model.projectId } },
   };
@@ -79,13 +81,14 @@ function TaskCard({
     trpc.projectPlan.changeTaskStatus.useMutation(mutationOptions);
   const cancel = useRef(false);
   const inFlight = useRef(false);
+  const titleApproval = useRef<string | undefined>(undefined);
   const canEdit = editable && model.canWrite && model.planEnabled;
   const canStatus =
     canEdit && (model.canManage || user?.id === task.ownerUserId);
   const canField = (next: Field) =>
     canEdit && (next === "status" ? canStatus : true);
   function open(next: Field) {
-    if (!canField(next) || model.busy) return;
+    if (!canField(next) || model.busy || inFlight.current) return;
     cancel.current = false;
     setDraft(
       next === "notes"
@@ -171,8 +174,9 @@ function TaskCard({
         return;
       }
       if (draft.trim() !== task.title)
-        apply = () =>
-          update.mutateAsync({ itemId: task.id, ...ids, title: draft.trim() });
+        apply = async () => {
+          return update.mutateAsync({ itemId: task.id, ...ids, title: draft.trim(), duplicateTitleConfirmation: titleApproval.current });
+        };
     } else if (draft.trim() !== (task.notes ?? ""))
       apply = () =>
         update.mutateAsync({
@@ -186,7 +190,11 @@ function TaskCard({
     }
     inFlight.current = true;
     try {
+      if (field === "title") titleApproval.current = await titles.approve(draft, task.id);
       if (await model.run(apply)) setField(null);
+    } catch (error) {
+      if (!(error instanceof TaskTitleCancelled))
+        notify.error("名称未保存", error instanceof Error ? error.message : "请重试");
     } finally {
       inFlight.current = false;
     }
@@ -249,7 +257,7 @@ function TaskCard({
         }}
         onKeyDown={event => {
           if (!showing || event.nativeEvent.isComposing) return;
-          if (event.key === "Escape" && !model.busy) {
+          if (event.key === "Escape" && !model.busy && !inFlight.current) {
             event.stopPropagation();
             cancel.current = true;
             setField(null);
@@ -308,6 +316,7 @@ function TaskCard({
           className="p15-inline-title-input"
           autoFocus
           aria-label="任务名称"
+          readOnly={titles.busy}
           value={draft}
           maxLength={200}
           onChange={e => setDraft(e.target.value)}
@@ -475,6 +484,7 @@ function TaskCard({
         />,
         "p24-text-value"
       )}
+      {titles.confirmation}
       {canEdit && <TaskRequirementEditor task={task} projectId={model.projectId} requirements={model.reqs}
         canManage={model.canManage} disabled={model.busy} onSaved={model.refresh} />}
     </article>

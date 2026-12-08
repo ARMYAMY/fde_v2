@@ -1,3 +1,4 @@
+import { assertTaskTitleApproved } from "../application/project/taskTitles";
 import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
@@ -486,6 +487,7 @@ export const requirementRouter = createRouter({
           .nullable()
           .optional(),
         task: z.object({
+          duplicateTitleConfirmation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
           title: z.string().trim().min(1).max(200),
           description: z.string().trim().max(5000).nullable().optional(),
           phaseId: z.number().int().positive().nullable().optional(),
@@ -548,6 +550,7 @@ export const requirementRouter = createRouter({
           if (!current)
             throw new TRPCError({ code: "NOT_FOUND", message: "需求不存在" });
           const latest = { current, access: { project: op.project } };
+          assertTaskTitleApproved(tx, op.project.id, input.task.title, input.task.duplicateTitleConfirmation);
           if (latest.current.status !== "proposed")
             throw new TRPCError({
               code: "BAD_REQUEST",
