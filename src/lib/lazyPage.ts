@@ -24,4 +24,3 @@ export function lazyPage<T extends ComponentType>(load: () => Promise<{ default:
     }
   });
 }
-
