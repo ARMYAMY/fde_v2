@@ -63,6 +63,7 @@ function TaskCard({
 }) {
   const [field, setField] = useState<Field | null>(null);
   const [draft, setDraft] = useState("");
+  const [savingName, setSavingName] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [status, setStatus] = useState<Status>("not_started");
@@ -189,6 +190,7 @@ function TaskCard({
       return;
     }
     inFlight.current = true;
+    if (field === "title") setSavingName(true);
     try {
       if (field === "title") titleApproval.current = await titles.approve(draft, task.id);
       if (await model.run(apply)) setField(null);
@@ -197,6 +199,7 @@ function TaskCard({
         notify.error("名称未保存", error instanceof Error ? error.message : "请重试");
     } finally {
       inFlight.current = false;
+      setSavingName(false);
     }
   }
   async function remove() {
@@ -316,8 +319,8 @@ function TaskCard({
           className="p15-inline-title-input"
           autoFocus
           aria-label="任务名称"
-          readOnly={titles.busy || model.busy}
-          aria-busy={titles.busy || model.busy}
+          readOnly={savingName || model.busy}
+          aria-busy={savingName || model.busy}
           value={draft}
           maxLength={200}
           onChange={e => setDraft(e.target.value)}
