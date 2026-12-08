@@ -104,20 +104,6 @@ function nextCode(
   return `${prefix}${String(Number.isFinite(n) ? n : 1).padStart(3, "0")}`;
 }
 
-async function assertProjectAssignee(
-  projectId: number,
-  userId: number | null | undefined
-) {
-  if (!userId) return;
-  const members = await listProjectMembers(projectId);
-  if (!members.some(member => member.userId === userId)) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "任务只能分配给当前项目成员",
-    });
-  }
-}
-
 async function loadItem(
   user: { id: number; role: string },
   itemId: number,
