@@ -1,4 +1,5 @@
 import { checkTaskTitle, assertTaskTitleApproved } from "../application/project/taskTitles";
+import { validatedPlanDates } from "../application/project/planDates";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -292,8 +293,7 @@ export const projectPlanRouter = createRouter({
             code: nextCode(tx, input.projectId, "phase"),
             title: input.title,
             description: input.description ?? null,
-            plannedStartDate: input.plannedStartDate ?? null,
-            plannedEndDate: input.plannedEndDate ?? null,
+            ...validatedPlanDates(input),
             expectedOutcome: input.expectedOutcome ?? null,
             notes: input.notes ?? null,
             sortOrder: maxOrder + 10,
@@ -411,8 +411,7 @@ export const projectPlanRouter = createRouter({
                 assignedBy: task.ownerUserId ? ctx.user.id : null,
                 assignedAt: task.ownerUserId ? new Date() : null,
                 priority: task.priority,
-                plannedStartDate: task.plannedStartDate ?? null,
-                plannedEndDate: task.plannedEndDate ?? null,
+                ...validatedPlanDates(task),
                 estimatedDays: task.estimatedDays ?? null,
                 expectedOutcome: task.expectedOutcome ?? null,
                 dependencyNote: task.dependencyNote ?? null,
@@ -490,6 +489,13 @@ export const projectPlanRouter = createRouter({
           isNull(projectPlanItems.deletedAt))).get();
         if (!current || current.version !== input.expectedVersion)
           throw new TRPCError({ code: "CONFLICT", message: "计划项已被其他人更新" });
+        // Full forms echo saved dates even when only notes changed. Preserve an
+        // unchanged legacy pair; any actual date change must pass the shared rule.
+        const datesChanged =
+          (fields.plannedStartDate !== undefined && fields.plannedStartDate !== current.plannedStartDate) ||
+          (fields.plannedEndDate !== undefined && fields.plannedEndDate !== current.plannedEndDate);
+        if (datesChanged)
+          Object.assign(fields, validatedPlanDates(fields, current));
         if (current.itemType === "task" && input.title !== undefined && input.title !== current.title)
           assertTaskTitleApproved(tx, current.projectId, input.title, input.duplicateTitleConfirmation, current.id);
 

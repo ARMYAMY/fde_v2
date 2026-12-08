@@ -1,4 +1,5 @@
 import { assertTaskTitleApproved } from "../application/project/taskTitles";
+import { validatedPlanDates } from "../application/project/planDates";
 import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
@@ -661,8 +662,7 @@ export const requirementRouter = createRouter({
               assignedBy: input.task.ownerUserId ? ctx.user.id : null,
               assignedAt: input.task.ownerUserId ? now : null,
               priority: input.task.priority,
-              plannedStartDate: input.task.plannedStartDate ?? null,
-              plannedEndDate: input.task.plannedEndDate ?? null,
+              ...validatedPlanDates(input.task),
               expectedOutcome: input.task.expectedOutcome ?? null,
               dependencyNote: input.task.dependencyNote ?? null,
               notes: input.task.notes ?? null,

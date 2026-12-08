@@ -1,4 +1,5 @@
 import { useTaskTitles, TaskTitleCancelled } from "./fusion/useTaskTitles";
+import { planDatesError } from "../../../domain/project/planDates";
 import { createBusinessId } from "@/lib/businessId";
 import { useRef } from "react";
 import { TaskRequirementEditor } from "./fusion/TaskRequirementEditor";
@@ -1485,6 +1486,7 @@ function DateRange({
   start?: string | null;
   end?: string | null;
 }) {
+  if (planDatesError(start, end)) return <span className="text-amber-700">历史排期异常，请重新设置</span>;
   if (!start && !end) return <>未设置</>;
   const short = (value?: string | null) =>
     value ? value.slice(5).replace("-", "/") : "—";
