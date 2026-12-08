@@ -908,6 +908,8 @@ export function FusionOrganizer({
                   <article className="rounded border p-3 text-sm" key={i}>
                     <span className="text-xs text-zinc-500">
                       {item.label} · {item.accepted ? "已采用" : "未采用"}
+                      {processed.data?.pages.flatMap(page => page.items).some(candidate =>
+                        candidate.id === item.candidateId && candidate.acceptedTargetDeleted) && " · 关联任务已删除"}
                     </span>
                     <p className="mt-1 whitespace-pre-wrap">{item.content}</p>
                     {item.fields?.length ? (
@@ -955,6 +957,7 @@ export function FusionOrganizer({
                     {candidateKinds[item.candidateType as ReviewType][1]} ·{" "}
                     {item.status === "accepted" ? "已采用" : "未采用"} ·{" "}
                     {item.sourceTitle}
+                    {item.acceptedTargetDeleted && " · 关联任务已删除"}
                   </p>
                   {contentText(
                     item.candidateType as ReviewType,

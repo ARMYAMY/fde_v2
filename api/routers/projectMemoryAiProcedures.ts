@@ -1,3 +1,4 @@
+import { deletedHistoryTaskIds } from "../application/project/deleteTask";
 import { TRPCError } from "@trpc/server";
 import { and, isNull, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -697,6 +698,9 @@ export const projectMemoryAiProcedures = {
         .from(projectAiCandidates)
         .where(and(...baseFilters))
         .groupBy(projectAiCandidates.candidateType);
+      const deletedTasks = deletedHistoryTaskIds(input.projectId, rows
+        .filter(row => row.candidate.candidateType === "action_item" && row.candidate.status === "accepted")
+        .flatMap(row => [row.candidate.acceptedEntityId ?? row.candidate.targetEntityId].filter((id): id is number => id != null)));
       const targetIds = rows
         .map(row => row.candidate.targetEntityId)
         .filter((id): id is number => Boolean(id));
@@ -819,6 +823,8 @@ export const projectMemoryAiProcedures = {
           payloadJson: candidateReviewPayload(candidate.payloadJson),
           evidenceQuote: undefined,
           evidenceLocatorJson: undefined,
+          acceptedTargetDeleted: candidate.candidateType === "action_item" && candidate.status === "accepted" &&
+            deletedTasks.has(candidate.acceptedEntityId ?? candidate.targetEntityId ?? -1),
           reviewerName: extra.reviewerName ?? extra.reviewerUsername ?? null,
           sourceTitle: extra.sourceTitle,
           currentValue:

@@ -70,9 +70,9 @@ export function FusionOverview({
     ...(plan.data?.unassignedTasks ?? []),
   ].filter(
     t =>
-      !planning.hiddenTasks.includes(t.id) &&
+      (!isBrowserProject(projectId) || !planning.hiddenTasks.includes(t.id)) &&
       (!t.requirements.length ||
-        t.requirements.some(r => !planning.hiddenRequirements.includes(r.id)))
+        t.requirements.some(r => !isBrowserProject(projectId) || !planning.hiddenRequirements.includes(r.id)))
   );
   const members = data.members.map((member, index) => {
     const own = tasks.filter(

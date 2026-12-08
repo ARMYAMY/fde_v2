@@ -1,3 +1,5 @@
+import { TaskDeletionSchema, TaskDeletionTargetSchema } from "@contracts/taskDeletion";
+import { deleteTask, previewTaskDeletion } from "../application/project/deleteTask";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -147,6 +149,10 @@ function assertProjectVersion(actual: number, expected: number) {
 }
 
 export const projectPlanRouter = createRouter({
+  previewDeleteTask: protectedQuery.input(TaskDeletionTargetSchema)
+    .query(({ ctx, input }) => previewTaskDeletion(ctx.user!, input)),
+  deleteTask: protectedQuery.input(TaskDeletionSchema)
+    .mutation(({ ctx, input }) => deleteTask(ctx.user!, input)),
   list: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {

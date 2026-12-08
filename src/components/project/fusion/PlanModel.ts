@@ -94,8 +94,9 @@ export function projectSchedule(
   plan: RouterOutputs["projectPlan"]["list"] | null | undefined,
   local: PlanningLocal
 ) {
-  const hiddenReqs = new Set(local.hiddenRequirements);
-  const hiddenTasks = new Set(local.hiddenTasks);
+  const sample = requirements.some(row => isBrowserProject(row.projectId));
+  const hiddenReqs = new Set(sample ? local.hiddenRequirements : []);
+  const hiddenTasks = new Set(sample ? local.hiddenTasks : []);
   const reqs = requirements
     .filter(row => !hiddenReqs.has(row.id))
     .sort((a, b) => a.id - b.id);

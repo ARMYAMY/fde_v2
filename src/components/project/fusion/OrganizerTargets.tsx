@@ -136,9 +136,9 @@ export function useManualTargets(projectId: number, enabled: boolean) {
     taskCollaborators: tasks
       .filter(
         t =>
-          !local.hiddenTasks.includes(t.id) &&
+          (!isBrowserProject(projectId) || !local.hiddenTasks.includes(t.id)) &&
           (!t.requirements.length ||
-            t.requirements.some(r => !local.hiddenRequirements.includes(r.id)))
+            t.requirements.some(r => !isBrowserProject(projectId) || !local.hiddenRequirements.includes(r.id)))
       )
       .map(t => ({ id: String(t.id), name: t.title, owner: t.ownerUserId })),
     riskCollaborators: (risk.data ?? [])
@@ -466,7 +466,7 @@ function writeManualRecords(
         (item.target === "requirementStage" &&
           planning.hiddenRequirements.includes(Number(entity))) ||
         (item.target === "taskCollaborators" &&
-          planning.hiddenTasks.includes(Number(entity))) ||
+          isBrowserProject(projectId) && planning.hiddenTasks.includes(Number(entity))) ||
         (item.target.startsWith("risk") && risks[entity]?.hidden) ||
         (item.target === "fileStage" &&
           (files[entity]?.deletedAt || files[entity]?.purged))
