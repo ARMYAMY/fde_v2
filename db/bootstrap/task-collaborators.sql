@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS `project_task_collaborators` (
 	FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action
 );
 
+
 CREATE UNIQUE INDEX IF NOT EXISTS `idx_project_task_collaborator_unique` ON `project_task_collaborators` (`task_id`,`user_id`);
 
 CREATE INDEX IF NOT EXISTS `idx_project_task_collaborator_project` ON `project_task_collaborators` (`project_id`,`task_id`);
