@@ -131,4 +131,4 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 TaskCards 只挂载独立 DeleteTaskButton。确认对话框失败保留，成功后刷新共享查询；正式页面不再让历史 hiddenTasks 缓存覆盖服务端，隔离样例仍保留本机存储模式。AI 已采用记录仍可读，按同项目任务的删除标记展示“关联任务已删除”，不改确认历史、不跳转到删除目标。
 
-开发依赖 #244@7deccb093a6ac8e964f0ba10d77c3514fbdb666a（临时基线，未合并时不得冒充最终集成）。#242 人员持久化仍待合入，其协作关系随同任务失效并保留历史。依赖合入后需同步 dev-architecture，补“设置人员/日期→改挂→删除→再删需求”的最终联合验收。专属测试为 taskDeletion.test.ts 和 task-deletion.spec.ts；实际通过状态以 PR 的当前 SHA 和 CI 记录为准。无新表、迁移或依赖；回退保留删除标记和过滤能力，不通过清库或运行不识别标记的旧版本恢复数据。
+最初临时依赖基线为 #244@7deccb093a6ac8e964f0ba10d77c3514fbdb666a。#244 和 #242 合并后已同步 dev-architecture@2d00d33563cde741409f8d83222da359c01c185b；协作关系随同任务失效并保留历史。联合测试覆盖“设置人员/日期→改挂→删除→再删需求”，实际通过状态以最终候选 CI 为准。专属测试为 taskDeletion.test.ts 和 task-deletion.spec.ts；实际通过状态以 PR 的当前 SHA 和 CI 记录为准。无新表、迁移或依赖；回退保留删除标记和过滤能力，不通过清库或运行不识别标记的旧版本恢复数据。

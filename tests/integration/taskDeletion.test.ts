@@ -171,7 +171,7 @@ async function deletion(f: ReturnType<typeof fixture>, taskId: number) {
 }
 function businessSnapshot() {
   return JSON.stringify(["projects", "requirements", "project_plan_items", "project_task_requirement_links",
-    "project_plan_item_events", "project_events", "audit_logs", "domain_outbox"]
+    "project_task_collaborators", "project_plan_item_events", "project_events", "audit_logs", "domain_outbox"]
     .map(table => sqlite.prepare(`select * from ${table} order by rowid`).all()));
 }
 
@@ -242,8 +242,19 @@ it("rolls back deletion, links, task events, project version and audit on an out
 
 it("moves A to B, deletes the last task, then withdraws both requirements without double deletion", async () => {
   const f = fixture(); const [task] = await f.add("改挂后删除");
+  await f.api.projectPlan.assignTask({ taskId: task.id, ownerUserId: f.owner.id,
+    collaboratorIds: [f.member.id], expectedVersion: task.version, expectedProjectVersion: f.version() });
+  await f.api.projectPlan.updateItem({ itemId: task.id, expectedVersion: task.version + 1,
+    expectedProjectVersion: f.version(), plannedStartDate: "2026-12-08", plannedEndDate: "2026-12-09" });
+  const people = db.select().from(schema.projectTaskCollaborators)
+    .where(eq(schema.projectTaskCollaborators.taskId, task.id)).all();
+  expect(people.map(person => person.userId)).toEqual([f.member.id]);
   await f.api.projectPlan.linkRequirement({ taskId: task.id, requirementId: f.other.id,
-    previousRequirementId: f.req.id, expectedVersion: task.version, expectedProjectVersion: f.version(), operationId: randomUUID() });
+    previousRequirementId: f.req.id, expectedVersion: task.version + 2, expectedProjectVersion: f.version(), operationId: randomUUID() });
+  const moved = (await f.memberApi.projectPlan.list({ projectId: f.target.projectId })).unassignedTasks[0];
+  expect(moved).toMatchObject({ ownerUserId: f.owner.id, plannedStartDate: "2026-12-08", plannedEndDate: "2026-12-09" });
+  expect(moved.collaborators.map(person => person.userId)).toEqual([f.member.id]);
+  expect(moved.requirements.map(requirement => requirement.id)).toEqual([f.other.id]);
   await f.api.projectPlan.deleteTask(await deletion(f, task.id));
   const rows = await f.memberApi.requirement.list({ projectId: f.target.projectId });
   expect(rows.map(r => r.taskCount)).toEqual([0, 0]);
@@ -252,7 +263,13 @@ it("moves A to B, deletes the last task, then withdraws both requirements withou
   expect(await f.remove((await f.preview()).confirmation)).toMatchObject({ taskCount: 0 });
   const target = { projectId: f.target.projectId, requirementId: f.other.id };
   expect(await f.api.requirement.deleteWithTasks({ ...target, confirmation: (await f.api.requirement.previewDelete(target)).confirmation })).toMatchObject({ taskCount: 0 });
-  expect((await f.api.projectPlan.eventHistory({ itemId: task.id })).filter(r => r.event.eventType === "deleted")).toHaveLength(1);
+  const history = await f.api.projectPlan.eventHistory({ itemId: task.id });
+  expect(history.filter(r => r.event.eventType === "deleted")).toHaveLength(1);
+  expect(history.map(r => r.event.eventType)).toEqual(expect.arrayContaining(["assigned", "requirement_changed"]));
+  expect(db.select().from(schema.projectTaskCollaborators)
+    .where(eq(schema.projectTaskCollaborators.taskId, task.id)).all()).toEqual(people);
+  expect(db.select().from(schema.projectPlanItems).where(eq(schema.projectPlanItems.id, task.id)).get())
+    .toMatchObject({ deletedAt: expect.any(Date), ownerUserId: f.owner.id, plannedStartDate: "2026-12-08", plannedEndDate: "2026-12-09" });
 });
 
 it("recomputes phase progress and zero-task state while keeping cancelled tasks distinct from deleted tasks", async () => {

@@ -130,3 +130,57 @@ test("stale confirmation requires review; failure preserves task and lost respon
   expect(await f.version()).toBe(before + 1);
   await expect(page.locator("#fusion-req-" + f.a.id)).toContainText("0项任务");
 });
+
+
+test("assigned and dated task moves before deletion, then its requirement can be deleted across accounts", async ({ page, browser }) => {
+  test.setTimeout(60_000);
+  const f = await setup(page);
+  await f.api.projectPlan.assignTask.mutate({ taskId: f.tasks[0].id, ownerUserId: 2,
+    collaboratorIds: [3], expectedVersion: f.tasks[0].version, expectedProjectVersion: await f.version() });
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  await f.api.projectPlan.updateItem.mutate({ itemId: f.tasks[0].id, expectedVersion: f.tasks[0].version + 1,
+    expectedProjectVersion: await f.version(), plannedStartDate: today, plannedEndDate: tomorrow });
+  const second = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const member = await second.newPage();
+    await loginProjectUser(member, "fixture-member");
+    await member.goto(f.url + "?tab=overview");
+    await expect(member.getByText("正在协作：待删除任务").first()).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "展开需求 " + f.a.title, exact: true }).click();
+    const a = page.locator("#fusion-req-" + f.a.id);
+    await a.getByRole("button", { name: "调整所属需求：待删除任务", exact: true }).click();
+    const selection = a.getByRole("combobox", { name: "所属需求：待删除任务", exact: true });
+    await expect(selection).toBeEnabled();
+    await selection.selectOption(String(f.b.id));
+    await a.getByRole("button", { name: "保存归属", exact: true }).click();
+    await expect(a).toContainText("0项任务");
+    const moved = (await f.api.projectPlan.list.query({ projectId: f.projectId })).unassignedTasks.find(t => t.id === f.tasks[0].id)!;
+    expect(moved).toMatchObject({ ownerUserId: 2, plannedStartDate: today, plannedEndDate: tomorrow });
+    expect(moved.collaborators.map(person => person.userId)).toEqual([3]);
+    expect(moved.requirements.map(requirement => requirement.id)).toEqual([f.b.id]);
+    await page.getByRole("button", { name: "展开需求 " + f.b.title, exact: true }).click();
+    const b = page.locator("#fusion-req-" + f.b.id);
+    await expect(b).toContainText("2项任务");
+    await b.getByRole("button", { name: "删除任务 待删除任务", exact: true }).click();
+    await page.getByRole("dialog", { name: "删除任务", exact: true }).getByRole("button", { name: "确认删除" }).click();
+    await expect(b).toContainText("1项任务");
+    await expect(b.getByRole("button", { name: "删除任务 保留任务", exact: true })).toBeVisible();
+    await member.reload();
+    await expect(member.getByText("成员近况", { exact: true })).toBeVisible();
+    await expect(member.locator(".fo-activity").filter({ hasText: "待删除任务" })).toHaveCount(0);
+    await b.getByRole("button", { name: "删除需求 " + f.b.title, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "删除需求", exact: true });
+    await expect(dialog).toContainText("及其下 1 项任务");
+    await dialog.getByRole("button", { name: "确认删除", exact: true }).click();
+    await expect(b).toHaveCount(0);
+    await member.goto(f.url + "?tab=requirements");
+    await expect(member.locator("#fusion-req-" + f.a.id)).toBeVisible();
+    await expect(member.locator("#fusion-req-" + f.b.id)).toHaveCount(0);
+    expect((await projectApi(member).projectPlan.list.query({ projectId: f.projectId })).unassignedTasks).toEqual([]);
+    const history = await projectApi(member).projectPlan.eventHistory.query({ itemId: f.tasks[0].id });
+    expect(history.filter(row => row.event.eventType === "deleted")).toHaveLength(1);
+    expect(history.map(row => row.event.eventType)).toEqual(expect.arrayContaining(["assigned", "requirement_changed"]));
+  } finally { await second.close(); }
+});

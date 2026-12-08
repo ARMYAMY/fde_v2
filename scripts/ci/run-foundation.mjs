@@ -119,6 +119,8 @@ if (["all", "browser"].includes(lane)) {
   });
   check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","production","--outDir","/scratch/browser-public","--emptyOutDir","false"],{...browserEnv, NODE_ENV:"production"});
   check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
-  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv);
+  // The full serial browser suite outgrew the generic four-minute budget.
+  // Keep individual test deadlines and the outer container deadline unchanged.
+  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,480_000);
 }
 console.log(`FDE_LANE_PASSED ${lane}`);
