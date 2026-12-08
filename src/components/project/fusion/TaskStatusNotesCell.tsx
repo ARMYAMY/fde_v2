@@ -36,7 +36,9 @@ export function TaskStatusNotesCell({ task, model, field, editable }: {
     setEditing(true);
   }
   async function read() {
-    const plan = await utils.projectPlan.list.fetch({ projectId: model.projectId });
+    const plan = await utils.projectPlan.list.fetch(
+      { projectId: model.projectId }, { staleTime: 0, retry: false }
+    );
     const current = [...plan.phases.flatMap(p => p.tasks), ...plan.unassignedTasks]
       .find(row => row.id === task.id);
     if (!current) throw new Error("任务已删除或不可访问，草稿已保留");
@@ -57,7 +59,9 @@ export function TaskStatusNotesCell({ task, model, field, editable }: {
         try {
           if (retry) {
             const current = await read();
-            const detail = await utils.project.get.fetch({ projectId: model.projectId });
+            const detail = await utils.project.get.fetch(
+              { projectId: model.projectId }, { staleTime: 0, retry: false }
+            );
             snapshot.current = { task: current, projectVersion: detail.project.version };
           }
           const base = snapshot.current;
