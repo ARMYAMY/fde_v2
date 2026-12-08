@@ -70,7 +70,7 @@ test("admin configures the SenseTime fallback in AI 中台 settings, tests and s
   await login(page, "fixture-admin");
   // 旧 /settings 入口应重定向到 AI 中台「设置」Tab，不再有独立 API 设置页。
   await page.goto("/#/settings");
-  await expect(page).toHaveURL(/#\/ai-middle\?tab=settings$/);
+  await expect(page).toHaveURL(/#\/system-settings\/ai\?tab=settings$/);
   await expect(
     page.getByRole("heading", { name: "AI 中台", exact: true })
   ).toBeVisible();

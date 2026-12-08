@@ -8,10 +8,10 @@ def stream(source, console, retained):
     started = time.monotonic()
     stats = dict(retainedBytes=0, reportFrames=0, oversizedConsoleLines=0)
     while True:
-        line = source.readline(3 * 1024 * 1024)
+        line = source.readline(6 * 1024 * 1024)
         if not line:
             return {**stats, "elapsedSeconds": round(time.monotonic() - started, 3)}
-        if len(line) >= 3 * 1024 * 1024:
+        if len(line) >= 6 * 1024 * 1024:
             raise ValueError("Oversized CI log line")
         retained.write(line)
         stats["retainedBytes"] += len(line)
