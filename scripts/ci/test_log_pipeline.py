@@ -29,7 +29,7 @@ class LogPipeline(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix="fde-log-pipe-"))
         producer = root / "producer.py"
         producer.write_text("""import base64,json,sys
-payload=json.dumps({'stats':dict(expected=1,unexpected=0,skipped=0,flaky=0),'padding':'x'*1400000}).encode()
+payload=json.dumps({'stats':dict(expected=1,unexpected=0,skipped=0,flaky=0),'padding':'x'*2800000}).encode()
 sys.stdout.buffer.write(b'FDE_LANE_PASSED browser\\nFDE_REPORT browser-results.json '+base64.b64encode(payload)+b'\\n')
 raise SystemExit(int(sys.argv[1]))
 """, encoding="utf-8")
@@ -44,11 +44,11 @@ raise SystemExit(int(sys.argv[1]))
         self.assertLess(len(result.stdout), 2048)
         frame = next(line for line in retained.read_bytes().splitlines() if line.startswith(b"FDE_REPORT "))
         data = json.loads(base64.b64decode(frame.split(b" ", 2)[2], validate=True))
-        self.assertEqual(data["padding"], "x" * 1400000)
+        self.assertEqual(data["padding"], "x" * 2800000)
         self.assertEqual(data["stats"]["expected"], 1)
         summary = json.loads(next(line for line in result.stdout.splitlines() if line.startswith(b"FDE_LOG_SUMMARY ")).split(b" ", 1)[1])
         self.assertEqual(summary["reportFrames"], 1)
-        self.assertGreater(summary["retainedBytes"], 1800000)
+        self.assertGreater(summary["retainedBytes"], 3700000)
         print(f"LOG_PIPELINE_PROFILE exit={code} elapsedSeconds={time.monotonic()-started:.3f} consoleBytes={len(result.stdout)} retainedBytes={summary['retainedBytes']}")
         return root, retained
 
