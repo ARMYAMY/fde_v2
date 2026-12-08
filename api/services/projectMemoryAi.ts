@@ -1,7 +1,7 @@
 import { resolveEvidenceLocator } from "../../domain/project-ai/candidateRules";
 import { candidateDedupeKey } from "../core/project-ai/candidateDedupeKey";
 import path from "node:path";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   backgroundJobs,
   decisions,
@@ -386,6 +386,7 @@ export function attachProjectCandidateEvidence(input: {
         .from(requirements)
         .where(
           and(
+            isNull(requirements.deletedAt),
             eq(requirements.id, input.entityId),
             eq(requirements.projectId, input.project.id)
           )
@@ -411,6 +412,7 @@ export function attachProjectCandidateEvidence(input: {
         .from(projectPlanItems)
         .where(
           and(
+            isNull(projectPlanItems.deletedAt),
             eq(projectPlanItems.id, input.entityId),
             eq(projectPlanItems.projectId, input.project.id),
             eq(
@@ -578,6 +580,7 @@ export async function handleSummaryJob(
       .from(requirements)
       .where(
         and(
+          isNull(requirements.deletedAt),
           eq(requirements.projectId, projectId),
           inArray(requirements.status, [
             "confirmed",
@@ -602,6 +605,7 @@ export async function handleSummaryJob(
       .from(projectPlanItems)
       .where(
         and(
+          isNull(projectPlanItems.deletedAt),
           eq(projectPlanItems.projectId, projectId),
           eq(projectPlanItems.itemType, "task")
         )

@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, isNull, eq, sql } from "drizzle-orm";
 import type { ProjectAiCandidate } from "@contracts/projectMemoryAi";
 import {
   backgroundJobs,
@@ -7,7 +7,9 @@ import {
   projectPlanItems,
   projects,
   projectTaskRequirementLinks,
+  requirements,
 } from "@db/schema";
+import { assignTaskRequirement } from "../project-plan/taskRequirement";
 import { getDb, type AppTransaction } from "../../../api/queries/connection";
 import {
   assertReviewDeliveryAllowed,
@@ -41,6 +43,7 @@ export function validateStoredReviewDependencies(
               .from(projectPlanItems)
               .where(
                 and(
+                  isNull(projectPlanItems.deletedAt),
                   eq(projectPlanItems.id, phase.taskId),
                   eq(projectPlanItems.projectId, projectId),
                   eq(projectPlanItems.itemType, "task")
@@ -55,6 +58,7 @@ export function validateStoredReviewDependencies(
           .from(projectPlanItems)
           .where(
             and(
+              isNull(projectPlanItems.deletedAt),
               eq(projectPlanItems.id, phaseId),
               eq(projectPlanItems.projectId, projectId),
               eq(projectPlanItems.itemType, "phase")
@@ -67,6 +71,21 @@ export function validateStoredReviewDependencies(
     if (ids.length) {
       const found = countReviewRequirements(tx, projectId, ids);
       assertReviewRequirementsFound(ids.length, found);
+    }
+    if (item.payload.type === "action_item") {
+      const payload = item.payload;
+      const selected = ids.length + new Set(payload.requirementCandidateKeys ?? []).size;
+      const updating = payload.targetEntityId && payload.operation !== "create";
+      if (selected !== 1 && !(selected === 0 && updating))
+        throw new Error("每项任务必须选择同项目的一条所属需求");
+      if (selected === 0 && updating) {
+        const owners = tx.select({ id: requirements.id }).from(projectTaskRequirementLinks)
+          .innerJoin(requirements, eq(requirements.id, projectTaskRequirementLinks.requirementId))
+          .where(and(eq(projectTaskRequirementLinks.taskId, payload.targetEntityId!),
+            eq(projectTaskRequirementLinks.projectId, projectId), eq(requirements.projectId, projectId),
+            isNull(requirements.deletedAt))).all();
+        if (owners.length !== 1) throw new Error("请先明确任务所属的唯一需求");
+      }
     }
     if (item.payload.type === "delivery_draft")
       assertReviewDeliveryAllowed(item.payload, deliveryEnabled);
@@ -190,20 +209,8 @@ function createReviewTx(
       if (updated.changes !== 1) throw new Error("候选已被其他人处理");
     },
 
-    linkTaskRequirement(
-      taskId: number,
-      requirementId: number,
-      actorId: number
-    ) {
-      tx.insert(projectTaskRequirementLinks)
-        .values({
-          projectId: project.id,
-          taskId,
-          requirementId,
-          createdBy: actorId,
-        })
-        .onConflictDoNothing()
-        .run();
+    assignTaskRequirement(taskId: number, requirementIds: number[], actorId: number) {
+      return assignTaskRequirement(tx, { projectId: project.id, taskId }, requirementIds, actorId);
     },
 
     enqueueSummary(memoryRevision: number, actorId: number) {

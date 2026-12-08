@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261204-v5",
-  "initialSource": "cd3a8d000d44971cf6b9b768ca02a9254bad2deb",
-  "schemaSha256": "f87d2620f0533656f0d192d39bf760dcd5a68deadf61216e2e1890dafa0179f4",
+  "baselineId": "fde-core-20261208-ai-v3-customer-master",
+  "initialSource": "ae81ccbaf7d5ceaa80ba6c1bbe057843c90ba331",
+  "schemaSha256": "307974e2edcf146424d382203381e96e2a403409f209f98d12d86326540d1125",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -39,6 +39,24 @@
       "kind": "schema",
       "file": "requirement-stage.sql",
       "sha256": "b80e7170989f5296b92292ab2d1f3e6c1a0fce8f647f67cec14dbd55a2ef8116"
+    },
+    {
+      "id": "20261203-requirement-task-deletion-v1",
+      "kind": "schema",
+      "file": "requirement-task-deletion.sql",
+      "sha256": "99cd17ef7033dd25a19595305cbb8e79e772178f4b2367636a6bc95a56da1aa1"
+    },
+    {
+      "id": "20261207-ai-runtime-v1",
+      "kind": "schema",
+      "file": "ai-runtime.sql",
+      "sha256": "b424c830be981c2db0ee50767106e367df50ffebc697fbbabe137924e1be979b"
+    },
+    {
+      "id": "20261203-customer-master-profiles-v1",
+      "kind": "schema",
+      "file": "customer-master-profiles.sql",
+      "sha256": "11882d39d23c7374da777489c3637dd5b7a0904f66d815fe4904e89e7e7000bd"
     }
   ]
 }

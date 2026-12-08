@@ -1,5 +1,5 @@
 import { fusionStages as stages } from "./stages";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
 import { useProjectLocal } from "./localState";
@@ -159,6 +159,23 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     "planning",
     emptyPlanning
   );
+  // Older cards hid a requirement and its exclusively owned tasks in this browser.
+  // Reveal server records again; a stored local preference never authorizes a deletion.
+  useEffect(() => {
+    if (!plan.data || !local.hiddenRequirements.length) return;
+    const allTasks = [...plan.data.phases.flatMap(phase => phase.tasks), ...plan.data.unassignedTasks];
+    try {
+      setLocal(previous => {
+        const hidden = new Set(previous.hiddenRequirements);
+        const formerlyHidden = new Set(allTasks.filter(task =>
+          task.requirements.length && task.requirements.every(req => hidden.has(req.id))
+        ).map(task => task.id));
+        return { ...previous, hiddenRequirements: [], hiddenTasks: previous.hiddenTasks.filter(id => !formerlyHidden.has(id)) };
+      });
+    } catch {
+      // useProjectLocal reports a failed preference write.
+    }
+  }, [plan.data, local.hiddenRequirements, setLocal]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const notify = useNotify();
@@ -218,6 +235,7 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     setLocal,
     busy,
     run,
+    refresh,
     projectVersion: detail.data?.project.version ?? 0,
     canManage: canEdit && detail.data?.abilities.canManage === true,
     canWrite: canEdit && detail.data?.abilities.canEdit === true,
