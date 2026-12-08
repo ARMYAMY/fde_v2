@@ -3,17 +3,15 @@ import { DeleteTaskButton } from "./DeleteTaskButton";
 import { planDatesError } from "../../../../domain/project/planDates";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { useRef, useState } from "react";
+import { TaskStatusNotesCell } from "./TaskStatusNotesCell";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { useNotify } from "@/components/common/AppNotifications";
 import {
   memberName,
-  statuses,
-  statusText,
   taskPeople,
   type Model,
   type Task,
-  type Status,
 } from "./PlanModel";
 
 export function TaskCards({
@@ -50,7 +48,7 @@ export function TaskCards({
     </div>
   );
 }
-type Field = "title" | "notes" | "people" | "status" | "date";
+type Field = "title" | "people" | "date";
 function TaskCard({
   task,
   model,
@@ -67,7 +65,6 @@ function TaskCard({
   const [savingName, setSavingName] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
-  const [status, setStatus] = useState<Status>("not_started");
   const [owner, setOwner] = useState<number | null>(null);
   const [collabs, setCollabs] = useState<number[]>([]);
   const peopleVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
@@ -79,8 +76,6 @@ function TaskCard({
   };
   const update = trpc.projectPlan.updateItem.useMutation(mutationOptions);
   const assign = trpc.projectPlan.assignTask.useMutation(mutationOptions);
-  const changeStatus =
-    trpc.projectPlan.changeTaskStatus.useMutation(mutationOptions);
   const dateVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const cancel = useRef(false);
   const inFlight = useRef(false);
@@ -89,33 +84,24 @@ function TaskCard({
   const canStatus =
     canEdit && (model.canManage || user?.id === task.ownerUserId);
   const canField = (next: Field) =>
-    canEdit && (next === "status" ? canStatus : next === "people" ? model.canManage : true);
+    canEdit && (next === "people" ? model.canManage : true);
   function open(next: Field) {
     if (!canField(next) || model.busy || inFlight.current) return;
     cancel.current = false;
     if (next === "date") dateVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
-    setDraft(
-      next === "notes"
-        ? (task.notes ?? "")
-        : next === "status"
-          ? (task.blockerNote ?? "")
-          : task.title
-    );
+    setDraft(task.title);
     peopleVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
     setOwner(task.ownerUserId);
     setCollabs((task.collaborators ?? []).map(person => person.userId));
     setStart(task.plannedStartDate ?? "");
     setEnd(task.plannedEndDate ?? "");
-    setStatus(
-      task.status in statuses ? (task.status as Status) : "not_started"
-    );
     setField(next);
   }
   const ids = {
     expectedVersion: task.version,
     expectedProjectVersion: model.projectVersion,
   };
-  async function save(nextStatus = status) {
+  async function save() {
     if (cancel.current || inFlight.current || !field || !canField(field))
       return;
     let apply: (() => Promise<unknown>) | null = null;
@@ -143,22 +129,6 @@ function TaskCard({
         apply = () => assign.mutateAsync({
           taskId: task.id, ...peopleVersion.current, ownerUserId: owner, collaboratorIds: next,
         });
-    } else if (field === "status") {
-      if (nextStatus === "blocked" && !draft.trim()) {
-        notify.error("请填写受阻原因");
-        return;
-      }
-      if (
-        nextStatus !== task.status ||
-        (nextStatus === "blocked" && draft !== task.blockerNote)
-      )
-        apply = () =>
-          changeStatus.mutateAsync({
-            taskId: task.id,
-            ...ids,
-            status: nextStatus,
-            blockerNote: nextStatus === "blocked" ? draft.trim() : null,
-          });
     } else if (field === "title") {
       if (!draft.trim()) {
         notify.error("任务名称不能为空");
@@ -168,13 +138,7 @@ function TaskCard({
         apply = async () => {
           return update.mutateAsync({ itemId: task.id, ...ids, title: draft.trim(), duplicateTitleConfirmation: titleApproval.current });
         };
-    } else if (draft.trim() !== (task.notes ?? ""))
-      apply = () =>
-        update.mutateAsync({
-          itemId: task.id,
-          ...ids,
-          notes: draft.trim() || null,
-        });
+    }
     if (!apply) {
       setField(null);
       return;
@@ -197,14 +161,6 @@ function TaskCard({
   const people = taskPeople(task, model);
   const primary = people.find(person => person.role === "主负责人");
   const collaborators = people.filter(person => person.role === "协作");
-  const kind =
-    task.status === "blocked"
-      ? "blocked"
-      : task.status === "in_progress"
-        ? "active"
-        : task.status === "done"
-          ? "done"
-          : "neutral";
   function cell(
     key: Field,
     label: string,
@@ -218,7 +174,7 @@ function TaskCard({
     const css =
       key === "title"
         ? "p15-task-title-cell"
-        : "p15-task-cell" + (key === "notes" ? " p32-task-note" : "");
+        : "p15-task-cell";
     return (
       <div
         className={"fp-task-cell " + css}
@@ -364,48 +320,7 @@ function TaskCard({
         </div>,
         "p15-members-value p15-edit-value"
       )}
-      {cell(
-        "status",
-        "状态",
-        <span className={"p2-status " + kind}>
-          <span className="p2-status-point" />
-          {statusText(task.status)}
-        </span>,
-        <div>
-          <select
-            className="p1-select p15-status-select"
-            autoFocus
-            aria-label="任务状态"
-            value={status}
-            onChange={e => {
-              const next = e.target.value as Status;
-              setStatus(next);
-              if (next !== "blocked") void save(next);
-            }}
-          >
-            {Object.entries(statuses).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          {status === "blocked" && (
-            <input
-              className="fp-blocker"
-              autoFocus
-              placeholder="受阻原因"
-              maxLength={5000}
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing)
-                  void save();
-              }}
-            />
-          )}
-        </div>,
-        "p15-edit-value"
-      )}
+      <TaskStatusNotesCell task={task} model={model} field="status" editable={canStatus} />
       {cell(
         "date",
         "计划时间",
@@ -456,24 +371,7 @@ function TaskCard({
         </div>,
         "p15-dates-value p15-edit-value"
       )}
-      {cell(
-        "notes",
-        "备注",
-        task.notes || (
-          <span className="p24-text-placeholder">
-            {canEdit ? "点击填写备注" : "—"}
-          </span>
-        ),
-        <textarea
-          className="p24-text-input"
-          autoFocus
-          aria-label="任务备注"
-          value={draft}
-          maxLength={5000}
-          onChange={e => setDraft(e.target.value)}
-        />,
-        "p24-text-value"
-      )}
+      <TaskStatusNotesCell task={task} model={model} field="notes" editable={canEdit} />
       {titles.confirmation}
       {canEdit && <TaskRequirementEditor task={task} projectId={model.projectId} requirements={model.reqs}
         canManage={model.canManage} disabled={model.busy} onSaved={model.refresh} />}
