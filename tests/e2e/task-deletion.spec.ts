@@ -1,6 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+// Emit bounded failure evidence immediately: the enclosing CI process has a
+// total time limit, so an end-of-suite report may not be produced after failure.
+test.afterEach(async ({ page }, info) => {
+  if (info.status !== info.expectedStatus) {
+    console.log("TASK_DELETE_FAILURE", JSON.stringify(info.errors.map(error => error.message)));
+    console.log("TASK_DELETE_PAGE", (await page.locator("body").innerText().catch(() => "unavailable")).slice(-7000));
+  }
+});
+
 async function setup(page: Page) {
   await loginProjectUser(page);
   const api = projectApi(page);
