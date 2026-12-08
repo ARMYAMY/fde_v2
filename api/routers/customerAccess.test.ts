@@ -342,6 +342,35 @@ describe("customer read/write matrix (A, B, admin)", () => {
 });
 
 describe("project read/write matrix (A, B, admin)", () => {
+  it("applies historical visibility consistently to the project list and detail", async () => {
+    const f = seed();
+    const id = f.projectArchiveB.id;
+    const outsider = callerFor(createUser("user", "outsider"));
+    async function check(api: typeof outsider, allowed: boolean) {
+      const list = await api.project.list({ limit: 30 });
+      expect(list.items.some(row => row.id === id)).toBe(allowed);
+      const detail = api.project.get({ projectId: id });
+      if (allowed) await expect(detail).resolves.toMatchObject({ project: { id } });
+      else await expect(detail).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    const level = sqlite.prepare("UPDATE projects SET access_level=? WHERE id=?");
+    db.insert(schema.projectMembers).values({
+      projectId: id, userId: f.alice.id, role: "member", createdBy: f.bob.id,
+    }).run();
+    await check(outsider, true);
+    level.run("restricted", id);
+    await check(outsider, false);
+    await check(f.aliceApi, true);
+    level.run("confidential", id);
+    await check(f.adminApi, true);
+    await check(f.bobApi, true);
+    await check(f.aliceApi, false);
+    sqlite.prepare("UPDATE project_members SET can_view_confidential=1 WHERE project_id=? AND user_id=?").run(id, f.alice.id);
+    await check(f.aliceApi, true);
+    level.run("unknown", id);
+    await check(f.aliceApi, false);
+  });
+
   it("lets members read internal projects but only owner/active members can write them", async () => {
     const f: Seed = seed();
 
