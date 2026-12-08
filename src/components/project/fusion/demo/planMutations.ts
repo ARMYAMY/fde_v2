@@ -1,3 +1,4 @@
+import { assertSampleTaskTitle } from "./taskTitles";
 import { mergePlanDates, planDatesError } from "../../../../../domain/project/planDates";
 import type { RequirementDeletionPreview } from "@contracts/requirementDeletion";
 import { requirementStatus, type Task, type Requirement } from "../PlanModel";
@@ -145,6 +146,7 @@ export function mutatePlan(
   const owner = members.find(m => m.userId === project.ownerUserId);
   const now = new Date().toISOString();
   function makeTask(draft: Draft, req: Requirement) {
+    assertSampleTaskTitle(tasks, titleOf(draft.title), draft.duplicateTitleConfirmation);
     const parentId = draft.phaseId ?? input.phaseId ?? null,
       phase = phases.find(p => p.id === parentId);
     if (parentId !== null && !phase) throw Error("阶段不存在");
@@ -291,7 +293,11 @@ export function mutatePlan(
       if (task.status === "done") task.progress = 100;
       else if (task.status === "not_started") task.progress = 0;
     } else {
-      if (input.title !== undefined) task.title = titleOf(input.title);
+      if (input.title !== undefined) {
+        const title = titleOf(input.title);
+        if (title !== task.title) assertSampleTaskTitle(tasks, title, input.duplicateTitleConfirmation, task.id);
+        task.title = title;
+      }
       if (input.notes !== undefined)
         task.notes = input.notes === null ? null : String(input.notes);
       if ("plannedStartDate" in input || "plannedEndDate" in input) {

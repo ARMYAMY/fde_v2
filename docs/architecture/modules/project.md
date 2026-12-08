@@ -128,6 +128,19 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 需求修订、任务事件、交付引用和资料原件保留。工作视图、搜索、统计与新的关联选择排除已删除记录。发布前应在一致副本上运行随构建提供的 `migrate-workspace-plan` 扩展迁移，旧库新增可空删除时间和操作者。回退需保留识别删除标记的读写逻辑，直接运行旧版本会重新展示已撤回记录。
 
+
+## #214 手工任务名称同名确认
+
+例外开发基线为当时未合并 PR #244 的 `7deccb093a6ac8e964f0ba10d77c3514fbdb666a`，#214 独立分支／worktree 开发，原草稿 PR 暂以 #213 分支为目标。#244 合入后，PR #247 已改回 dev-architecture；本次先整合 `2d00d33563cde741409f8d83222da359c01c185b`，再整合包含 #250 的目标 `031df700ec606449d0e4dd7e78587d37fc3e0fdc`。共享 CI 保留目标分支由协调人统一合入的浏览器预算与有界报告导出改动。创建事务同时保留同名确认与成员资格校验，并以改名、人员／日期保留、改挂、删除原需求的组合回归验证集成。CI、评审和最终合入状态以 Issue/PR 最新记录为准。
+
+`projectPlan.checkTaskTitle` 经项目编辑授权委托 [taskTitles 用例](../../../api/application/project/taskTitles.ts)，由 [taskTitles 仓储](../../../db/repositories/project-plan/taskTitles.ts) 只读查询同项目任务及同项目需求归属。名称沿用 #196 的精确 trim 比较，大小写、内部空白不折叠；包含 done，排除 cancelled、deletedAt 与阶段项。历史无有效需求时提示未关联，异常跨项目需求信息不返回。需求同名提示仍保持保存后的非阻断提醒，不因本单改变。
+
+手工创建、需求确认建任务及任务重命名在原写事务内复查同名。确认摘要绑定项目、名称、排除自身和当前匹配任务及归属集合；集合变化须重新核对。默认“新任务”只在创建时豁免，重命名不豁免；旧表单原样提交名称不阻断其他字段。沿用原权限、版本、事务、事件／审计／Outbox 和 #213 回执重放；未新增存储结构或同名唯一约束。AI 的候选同名规则不在本单改动范围。
+
+Fusion 任务卡片及已有计划表单使用就地确认区展示任务编号、名称、需求。取消只保留草稿，提交失败不清空草稿；不自动覆盖版本冲突。浏览器示例使用相同精确比较和本地确认流程，正式项目不以示例缓存覆盖服务端结果。
+
+冻结的五个初始化／打包共享文件、db/schema.ts、package.json、锁文件与 CI 配置均无本单修改。专属验证定义在 `tests/integration/taskTitles.test.ts` 与 `tests/e2e/task-titles.spec.ts`，包含事务回滚、确认后出现新匹配、重放、权限／跨项目隔离、默认连续新增、取消／保稿、1440／1024／390／375 布局和双账号操作。实际通过结果查关联 CI；#215／#217 的最终联合验收另行记录。
+
 ## 任务排期规则（Issue #217）
 
 [planDates 纯规则](../../../domain/project/planDates.ts) 是前后端共同入口；[后端适配](../../../api/application/project/planDates.ts) 将错误转换为 BAD_REQUEST，供 projectPlan.createPhase/createTasks/updateItem、requirement.confirmAndCreateTask 和 AI acceptCandidate 使用。日期是 YYYY-MM-DD 业务日，不转换为本地时间戳；同时为空、同日和升序有效，单端、倒置、非真实公历日期拒绝。PATCH 未传的一端保留数据库值，显式 null 表示清空；updateItem 在原事务内核对当前版本并合并校验，任何失败整笔回滚。
