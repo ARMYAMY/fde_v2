@@ -15,7 +15,10 @@ process.on("exit",()=>{
       if(!dir.isDirectory() || dir.isSymbolicLink())throw Error("Unsafe report directory");
       fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
       const before=fs.fstatSync(fd);
-      if(!before.isFile() || before.nlink!==1 || before.size>2*1024*1024)throw Error("Unsafe report file");
+      const maxBytes=(name==="browser-results.json" ? 4 : 2)*1024*1024;
+      console.log(`FDE_REPORT_SIZE ${JSON.stringify({name,bytes:before.size,maxBytes})}`);
+      if(!before.isFile() || before.nlink!==1)throw Error("Unsafe report file");
+      if(before.size>maxBytes)throw Error("Report exceeds bounded size limit");
       const data=Buffer.alloc(before.size);
       let offset=0;
       while(offset<data.length) {
@@ -37,8 +40,8 @@ process.on("exit",()=>{
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
         }
       }
-    } catch {
-      console.error(`REPORT_EXPORT_FAILED ${name}`);process.exitCode=1;
+    } catch(error) {
+      console.error(`REPORT_EXPORT_FAILED ${name}: ${String(error.message).slice(0,200)}`);process.exitCode=1;
     } finally {if(fd!==undefined)fs.closeSync(fd);}
   }
 });
