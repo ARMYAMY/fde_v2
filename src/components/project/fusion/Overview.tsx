@@ -153,6 +153,7 @@ export function FusionOverview({
         <span className="fo-activity">
           {blocked && <span className="fo-blocked">受阻</span>}
           {status}
+          {blocked && t.blockerNote && <span className="block text-xs" style={{ overflowWrap: "anywhere" }}>受阻原因：{t.blockerNote}</span>}
         </span>
       </button>
     );

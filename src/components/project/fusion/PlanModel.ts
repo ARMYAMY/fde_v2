@@ -248,7 +248,11 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
       detail.isLoading ||
       flags.isLoading ||
       (flags.data?.projectPlan === true && plan.isLoading),
-    error: reqQuery.error ?? detail.error ?? flags.error ?? plan.error,
+    // Keep the mounted editors and drafts when a background read fails.
+    error: (!reqQuery.data ? reqQuery.error : null) ??
+      (!detail.data ? detail.error : null) ??
+      (!flags.data ? flags.error : null) ??
+      (!plan.data ? plan.error : null),
   };
 }
 export type Model = ReturnType<typeof usePlanModel>;
