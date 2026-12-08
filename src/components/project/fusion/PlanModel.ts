@@ -269,8 +269,7 @@ export function requirementStatus(tasks: Task[]): Status {
 export function memberName(member: Member) {
   return member.displayName || member.username;
 }
-export function taskPeople(task: Task, model: Model) {
-  const collab = model.local.collaborators[task.id] ?? [];
+export function taskPeople(task: Task, _model: Model) {
   return [
     ...(task.ownerUserId
       ? [
@@ -281,8 +280,8 @@ export function taskPeople(task: Task, model: Model) {
           },
         ]
       : []),
-    ...model.members
-      .filter(m => m.userId !== task.ownerUserId && collab.includes(m.userId))
-      .map(m => ({ id: m.userId, name: memberName(m), role: "协作" })),
+    ...(task.collaborators ?? [])
+      .filter(m => m.userId !== task.ownerUserId)
+      .map(m => ({ id: m.userId, name: m.displayName || m.username, role: "协作" })),
   ];
 }

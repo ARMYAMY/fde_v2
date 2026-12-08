@@ -94,3 +94,40 @@ for (const width of [1440, 390]) {
     } finally { await second.close(); }
   });
 }
+
+test("a second account reads people and dates after requirement reassignment", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    customerGroupId: 1, ownerUserId: 2, name: "人员排期归属联合验收", businessType: "project",
+  });
+  const version = async () => (await api.project.get.query({ projectId })).project.version;
+  await api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: await version() });
+  const reqs = [];
+  for (const title of ["原需求", "新需求"]) {
+    const req = await api.requirement.create.mutate({ projectId, title, priority: "medium", expectedProjectVersion: await version() });
+    await api.requirement.confirm.mutate({ requirementId: req.id, expectedVersion: req.version,
+      expectedProjectVersion: await version(), confirmationNote: "合成联合验收" });
+    reqs.push(req);
+  }
+  const [task] = await api.projectPlan.createTasks.mutate({ projectId, expectedProjectVersion: await version(),
+    tasks: [{ title: "联合任务", priority: "medium", requirementIds: [reqs[0].id],
+      plannedStartDate: "2028-02-28", plannedEndDate: "2028-02-29" }] });
+  await api.projectPlan.assignTask.mutate({ taskId: task.id, ownerUserId: 3, collaboratorIds: [2],
+    expectedVersion: task.version, expectedProjectVersion: await version() });
+  const current = (await api.projectPlan.list.query({ projectId })).unassignedTasks.find(row => row.id === task.id)!;
+  await api.projectPlan.linkRequirement.mutate({ taskId: task.id, requirementId: reqs[1].id,
+    previousRequirementId: reqs[0].id, expectedVersion: current.version, expectedProjectVersion: await version() });
+  const second = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const member = await second.newPage();
+    await loginProjectUser(member, "fixture-member");
+    const saved = (await projectApi(member).projectPlan.list.query({ projectId })).unassignedTasks.find(row => row.id === task.id)!;
+    expect(saved).toMatchObject({ ownerUserId: 3, plannedStartDate: "2028-02-28", plannedEndDate: "2028-02-29" });
+    expect(saved.collaborators.map(person => person.userId)).toEqual([2]);
+    expect(saved.requirements.map(req => req.id)).toEqual([reqs[1].id]);
+    await member.goto("/#/projects/" + projectId + "?tab=requirements");
+    await member.getByRole("button", { name: "展开需求 新需求", exact: true }).click();
+    await expect(member.getByRole("button", { name: "编辑计划时间：联合任务" })).toContainText("2028-02-29");
+  } finally { await second.close(); }
+});
