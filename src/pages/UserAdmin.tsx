@@ -598,11 +598,13 @@ export default function UserAdmin() {
   const resetDisabled = busy || passwordProblem(newPassword) !== null;
 
   const addUsernameTrimmed = addUsername.trim();
+  const usernameHasWhitespace = /\s/.test(addUsernameTrimmed);
   const addPasswordProblem = addPassword ? passwordProblem(addPassword) : null;
   // 管理员默认拥有全部权限，必须同时设置初始密码，否则该管理员无法登录。
   const addSubmitDisabled =
     createMemberMut.isPending ||
     addUsernameTrimmed.length < 2 ||
+    usernameHasWhitespace ||
     Boolean(addPasswordProblem) ||
     !addConfirmedInKeycloak ||
     (addRole === "admin" && !addPassword);
@@ -1106,6 +1108,8 @@ export default function UserAdmin() {
               </label>
               <input
                 id="add-member-username"
+                aria-invalid={usernameHasWhitespace}
+                aria-describedby={usernameHasWhitespace ? "add-member-username-error" : undefined}
                 type="text"
                 value={addUsername}
                 onChange={event => { setAddUsername(event.target.value); setAddError(""); }}
@@ -1114,6 +1118,11 @@ export default function UserAdmin() {
                 autoComplete="off"
                 className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-100"
               />
+              {usernameHasWhitespace && (
+                <p id="add-member-username-error" className="mt-1 text-[11px] text-red-600">
+                  用户名不能包含空白字符
+                </p>
+              )}
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
