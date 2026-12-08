@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261207-ai-v2",
-  "initialSource": "eb7e4f7ba6c7181b4c57436d49c421950c83c7f8",
-  "schemaSha256": "6792c18d294562c0563c81e8909f6a10aa1053eb952053bcb5d91db4e30a199f",
+  "baselineId": "fde-core-20261208-ai-v3-customer-master",
+  "initialSource": "ae81ccbaf7d5ceaa80ba6c1bbe057843c90ba331",
+  "schemaSha256": "307974e2edcf146424d382203381e96e2a403409f209f98d12d86326540d1125",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -51,6 +51,12 @@
       "kind": "schema",
       "file": "ai-runtime.sql",
       "sha256": "b424c830be981c2db0ee50767106e367df50ffebc697fbbabe137924e1be979b"
+    },
+    {
+      "id": "20261203-customer-master-profiles-v1",
+      "kind": "schema",
+      "file": "customer-master-profiles.sql",
+      "sha256": "11882d39d23c7374da777489c3637dd5b7a0904f66d815fe4904e89e7e7000bd"
     }
   ]
 }

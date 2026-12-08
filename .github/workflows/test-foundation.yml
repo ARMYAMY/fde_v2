@@ -78,11 +78,9 @@ jobs:
 
   deployment:
     name: legacy-https-deployment
-    needs: [scope, business, package]
-    if: >-
-      always() && needs.scope.outputs.legacy_vm == 'true' &&
-      (needs.business.result == 'success' || needs.scope.outputs.business == 'false') &&
-      (needs.package.result == 'success' || needs.scope.outputs.package == 'false')
+    # Independent runner and inputs; do not wait for unrelated validation.
+    needs: scope
+    if: needs.scope.outputs.legacy_vm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -115,8 +113,50 @@ jobs:
           path: ${{ runner.temp }}/fde-systemd-diagnostics/*.log
           if-no-files-found: ignore
           retention-days: 1
+
+  production-release:
+    # Keep artifact generation behind every applicable check after VM fan-out.
+    needs: [scope, business, deployment, package]
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && !inputs.rollback_only && !inputs.business_only &&
+      needs.scope.result == 'success' && needs.scope.outputs.valid == 'true' &&
+      needs.business.result == 'success' && needs.deployment.result == 'success' &&
+      needs.package.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Recheck all selected results before generating a production artifact
+        env:
+          FDE_NEEDS: ${{ toJSON(needs) }}
+          FDE_LANES: '{"business":"business","deployment":"legacy_vm","package":"package"}'
+        run: python3 scripts/ci/check-results.py
+      - uses: ./scripts/ci
+        with:
+          cache_write: 'false'
+      - name: Checkout first-cut rollback source without credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8621c85919bcb648353be4f448ab0f9b2ccb53fc
+          path: .ci-https-rollback
+          persist-credentials: false
+          clean: false
+      - name: Prepare exact production source and pinned recovery snapshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .ci-https-rollback rev-parse HEAD)" = 8621c85919bcb648353be4f448ab0f9b2ccb53fc
+          source_dir="${RUNNER_TEMP}/fde-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          rollback_dir="${RUNNER_TEMP}/fde-https-rollback-${GITHUB_RUN_ID}"
+          mkdir "$source_dir" "$rollback_dir"
+          git archive HEAD | tar -x -C "$source_dir"
+          git -C .ci-https-rollback archive HEAD | tar -x -C "$rollback_dir"
       - name: Build an exact-commit production release after checks
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only && !inputs.business_only
         shell: bash
         run: |
           set -euo pipefail
@@ -143,7 +183,6 @@ jobs:
                 node scripts/ci/build-release.mjs
             '
       - name: Retain verified production release
-        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only && !inputs.business_only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: production-release-${{ github.sha }}
@@ -163,7 +202,7 @@ jobs:
   foundation:
     # Manual subsets must never satisfy the required full foundation context.
     name: ${{ inputs.business_only && 'business-benchmark-result' || inputs.rollback_only && 'rollback-rehearsal-result' || 'foundation' }}
-    needs: [scope, business, deployment, package]
+    needs: [scope, business, deployment, package, production-release]
     if: always() && needs.scope.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -174,6 +213,7 @@ jobs:
           clean: false
       - name: Require every selected check to succeed
         env:
+          FDE_PRODUCTION_RELEASE_REQUIRED: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.rollback_only && !inputs.business_only }}
           FDE_NEEDS: ${{ toJSON(needs) }}
           FDE_LANES: '{"business":"business","deployment":"legacy_vm","package":"package"}'
         run: python3 scripts/ci/check-results.py
