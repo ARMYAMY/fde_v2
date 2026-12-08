@@ -31,6 +31,10 @@ Issue #238 的 `fde-core-20261207-ai-v2` 清单保留 #204 的 v6 前七步及�
 
 已有历史库的客户主档增量工具 `tools/legacy/migrate-customer-master-profile.js` 只新增资料表与迁移记录，需先在一致副本检查主档、拜访和项目关联及重复执行。本候选的新库清单不是已有 `ai-v2` 初始化库的受控升级工具：原侧车标记、清单摘要与结构指纹不会因增量 SQL 自动升级，直接用新包 `verify` 会拒绝。不能通过修改标记、更新账本或放宽校验绕过；既有初始化库的升级/回退与新旧包校验兼容需另行交付并验收。在此完成前，本候选只声明新库就绪，不声明可直接替换既有实例。
 
+#242 在已合入 #210 的真实 dev 基线上追加第十步 `task-collaborators.sql`，清单为 `fde-core-20261208-ai-v4-task-people`，完整保留上述客户主档 v3 前九步。生成器对这一个新关系表的建表/建索引语句保留 `IF NOT EXISTS`，与其专属 SQL 重复执行的既有契约一致；新库首次初始化就具备四条外键及唯一/排序索引。本轮同步基线为 `1db79ccfcf65e487e0d6346c5a5617ac3e042b21`；是否通过以 #242 最终真实候选的隔离 CI 和复审为准。
+
+该专属 SQL 已有重复执行回归，但本单未新增或登记历史库可执行迁移工具；已有标记库的受控升级和新旧包启动校验依然待单独交付。不能在真实库手工跑 SQL 后便宣称新旧版本兼容。
+
 ## 新库创建与版本登记
 
 `baseline.sql` 是受版本控制的结构来源，保留固定源码 SHA；不在应用启动时调用 Drizzle 生成或 push。`foundation.sql` 只创建启动兼容所需的迁移记录表、GitHub 唯一索引，以及七个项目阶段；不运行会清空客户的 seed，不插入示例客户、项目或拜访。
@@ -57,7 +61,8 @@ tools/bootstrap/
 ├── requirement-stage.sql
 ├── requirement-task-deletion.sql
 ├── ai-runtime.sql
-└── customer-master-profiles.sql
+├── customer-master-profiles.sql
+└── task-collaborators.sql
 ```
 
 A 在与目标一致的 Node 环境打包 `db/bootstrap/cli.ts` 为 ESM，运行依赖中提供匹配的 `better-sqlite3`；运行工具不包含 Drizzle 生成器、dotenv、应用入口或后台 Worker。不能只复制 TypeScript 源码就称为可执行运行包。发布清单还要记录本初始化清单的摘要。
