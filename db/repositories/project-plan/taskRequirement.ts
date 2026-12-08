@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import {
   projectPlanItems,
   projectTaskRequirementLinks as links,
@@ -8,6 +9,89 @@ import {
 import type { AppTransaction } from "../../../api/queries/connection";
 
 type TaskTarget = { projectId: number; taskId: number };
+
+export function inspectTaskRequirement(tx: AppTransaction, target: TaskTarget) {
+  const task = tx
+    .select()
+    .from(projectPlanItems)
+    .where(
+      and(
+        eq(projectPlanItems.id, target.taskId),
+        eq(projectPlanItems.projectId, target.projectId),
+        eq(projectPlanItems.itemType, "task"),
+        isNull(projectPlanItems.deletedAt)
+      )
+    )
+    .get();
+  if (!task)
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "当前项目中找不到此任务",
+    });
+  const rows = tx
+    .select({ link: links, requirement: requirements })
+    .from(links)
+    .leftJoin(requirements, eq(requirements.id, links.requirementId))
+    .where(eq(links.taskId, target.taskId))
+    .orderBy(asc(links.id))
+    .all();
+  const valid =
+    rows.length === 1 &&
+    rows.every(
+      ({ link, requirement }) =>
+        link.projectId === target.projectId &&
+        requirement?.projectId === target.projectId &&
+        !requirement.deletedAt &&
+        requirement.status !== "rejected"
+    );
+  const snapshot = rows.map(({ link, requirement }) => ({
+    id: link.id,
+    projectId: link.projectId,
+    requirementId: link.requirementId,
+    requirementProjectId: requirement?.projectId ?? null,
+    requirementStatus: requirement?.status ?? null,
+    requirementDeletedAt: requirement?.deletedAt?.toISOString() ?? null,
+  }));
+  const fingerprint = createHash("sha256")
+    .update(
+      JSON.stringify({ taskId: task.id, version: task.version, snapshot })
+    )
+    .digest("hex");
+  return {
+    task,
+    valid,
+    snapshot,
+    fingerprint,
+    requirementId: valid ? rows[0].link.requirementId : null,
+  };
+}
+
+// Historic anomalies require an explicit, reviewed replacement. No migration
+// chooses an owner or drops links; the application records this exact snapshot.
+export function repairTaskRequirement(
+  tx: AppTransaction,
+  target: TaskTarget,
+  requirementId: number,
+  actorId: number,
+  expectedFingerprint: string
+) {
+  const before = inspectTaskRequirement(tx, target);
+  if (before.fingerprint !== expectedFingerprint)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "历史关联已变化，请重新核对后处理",
+    });
+  if (before.valid)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "任务归属正常，请使用调整归属",
+    });
+  tx.delete(links).where(eq(links.taskId, target.taskId)).run();
+  assignTaskRequirement(tx, target, [requirementId], actorId, {
+    requireConfirmed: true,
+  });
+  return before.snapshot;
+}
 
 function currentOwners(tx: AppTransaction, target: TaskTarget) {
   const task = tx
@@ -57,7 +141,7 @@ export function assignTaskRequirement(
   const ids = requested.length
     ? [...new Set(requested)]
     : owners.map(row => row.requirementId);
-  if (ids.length !== 1)
+  if (ids.length !== 1 || requested.length > 1)
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "每项任务必须选择同项目的一条所属需求",

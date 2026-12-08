@@ -1,3 +1,4 @@
+import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { useRef, useState } from "react";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
@@ -489,6 +490,8 @@ function TaskCard({
         />,
         "p24-text-value"
       )}
+      {canEdit && <TaskRequirementEditor task={task} projectId={model.projectId} requirements={model.reqs}
+        canManage={model.canManage} disabled={model.busy} onSaved={model.refresh} />}
     </article>
   );
 }
