@@ -15,37 +15,40 @@ import {
   canWriteCustomerGroup,
   requireCustomerGroupWrite,
 } from "../services/customerPolicy";
+import {
+  createCustomerMaster,
+  linkLegacyCustomerVisits,
+  listCustomerDirectory,
+  readCustomerMaster,
+  updateCustomerMaster,
+} from "../services/customerMaster";
+
+const MasterFields = z.object({
+  name: z.string().trim().min(1, "请输入客户名称").max(200),
+  industry: z.string().trim().max(100).optional(),
+  focusStageId: z.number().int().positive().nullable().optional(),
+});
+const GroupId = z.number().int().positive();
 
 export const customerGroupRouter = createRouter({
+  directory: protectedQuery.query(() => listCustomerDirectory()),
+
+  getMaster: protectedQuery
+    .input(z.union([z.object({ groupId: GroupId }), z.object({ name: z.string().min(1) })]))
+    .query(({ input, ctx }) => readCustomerMaster(ctx.user, input)),
+
+  createMaster: protectedQuery.input(MasterFields)
+    .mutation(({ input, ctx }) => createCustomerMaster(ctx.user, input)),
+
+  updateMaster: protectedQuery.input(MasterFields.extend({ groupId: GroupId }))
+    .mutation(({ input, ctx }) => updateCustomerMaster(ctx.user, input.groupId, input)),
+
   // ── 全部客户分组（供录入页下拉选择）──
   // 兜底：历史数据里的 customers 可能尚未回填 customer_group_id（migrate-v2 只在
   // 部署路径上执行）。这里按客户名幂等地补建分组并回填，保证下拉不为空。
   list: protectedQuery.query(async () => {
     const db = getDb();
-    const orphans = await db
-      .select({ id: customers.id, name: customers.name })
-      .from(customers)
-      .where(sql`${customers.customerGroupId} IS NULL`);
-    for (const orphan of orphans) {
-      const normalized = normalizeCustomerGroupName(orphan.name);
-      const existing = await db
-        .select({ id: customerGroups.id })
-        .from(customerGroups)
-        .where(eq(customerGroups.normalizedName, normalized))
-        .limit(1);
-      let groupId = existing[0]?.id;
-      if (!groupId) {
-        const inserted = await db
-          .insert(customerGroups)
-          .values({ name: orphan.name, normalizedName: normalized })
-          .returning({ id: customerGroups.id });
-        groupId = inserted[0].id;
-      }
-      await db
-        .update(customers)
-        .set({ customerGroupId: groupId, updatedAt: new Date() })
-        .where(eq(customers.id, orphan.id));
-    }
+    db.transaction(linkLegacyCustomerVisits, { behavior: "immediate" });
     // 口径：v2.1 中一行 customers 就是一次真实拜访（每行有独立 visit_at / 原稿 /
     // 拜访总结；同次拜访补材料属于同一行的增量，见 #78），没有独立的 visits 表。
     // 用显式 LEFT JOIN + GROUP BY 计数：不用相关子查询，避免 SQLite 把未限定表名的
@@ -99,23 +102,9 @@ export const customerGroupRouter = createRouter({
 
   // ── 改名（编号不变，历史数据不断链，规范化名同步）──
   rename: protectedQuery
-    .input(z.object({ id: z.number().int(), name: z.string().min(1).max(200) }))
-    .mutation(async ({ input, ctx }) => {
-      await requireCustomerGroupWrite(ctx.user, input.id, "只能修改自己负责的客户组");
-      const db = getDb();
-      const normalized = normalizeCustomerGroupName(input.name);
-      const existing = await db
-        .select({ id: customerGroups.id })
-        .from(customerGroups)
-        .where(eq(customerGroups.normalizedName, normalized))
-        .limit(1);
-      if (existing.length > 0 && existing[0].id !== input.id) {
-        throw new TRPCError({ code: "CONFLICT", message: "已存在同名客户组" });
-      }
-      await db
-        .update(customerGroups)
-        .set({ name: input.name.trim(), normalizedName: normalized, updatedAt: new Date() })
-        .where(eq(customerGroups.id, input.id));
+    .input(MasterFields.pick({ name: true }).extend({ id: GroupId }))
+    .mutation(({ input, ctx }) => {
+      updateCustomerMaster(ctx.user, input.id, { name: input.name });
       return { success: true };
     }),
 
