@@ -98,10 +98,18 @@ test("duplicate task consent and cancellation across four widths, then confirm a
         () => document.documentElement.scrollWidth <= window.innerWidth
       )
     ).toBe(true);
-    await info.attach("before-" + width, {
-      body: await page.screenshot({ type: "jpeg", quality: 45 }),
-      contentType: "image/jpeg",
-    });
+    if (width === 1440 || width === 375) {
+      const image = await consent.screenshot({
+        type: "jpeg",
+        quality: 30,
+        animations: "disabled",
+      });
+      console.log("TASK_TITLE_IMAGE_BYTES", "before", width, image.length);
+      await info.attach("before-" + width, {
+        body: image,
+        contentType: "image/jpeg",
+      });
+    }
     await consent
       .getByRole("button", { name: "继续修改", exact: true })
       .click();
@@ -127,10 +135,18 @@ test("duplicate task consent and cancellation across four widths, then confirm a
         () => document.documentElement.scrollWidth <= window.innerWidth
       )
     ).toBe(true);
-    await info.attach("after-" + width, {
-      body: await page.screenshot({ type: "jpeg", quality: 45 }),
-      contentType: "image/jpeg",
-    });
+    if (width === 1440 || width === 375) {
+      const image = await row.screenshot({
+        type: "jpeg",
+        quality: 30,
+        animations: "disabled",
+      });
+      console.log("TASK_TITLE_IMAGE_BYTES", "after", width, image.length);
+      await info.attach("after-" + width, {
+        body: image,
+        contentType: "image/jpeg",
+      });
+    }
   }
   expect(errors).toEqual([]);
   await page.reload();
