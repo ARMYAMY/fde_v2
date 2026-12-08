@@ -1,3 +1,4 @@
+import type { RequirementDeletionPreview } from "@contracts/requirementDeletion";
 import { requirementStatus, type Task, type Requirement } from "../PlanModel";
 import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
 
@@ -23,7 +24,7 @@ function summarize(
 ) {
   const active = phases
     .flatMap(p => p.tasks)
-    .filter(t => t.status !== "cancelled");
+    .filter(t => !t.deletedAt && t.status !== "cancelled");
   const open = active.filter(t => t.status !== "done");
   return {
     total: active.length,
@@ -59,8 +60,22 @@ type PlanState = {
     summary: ReturnType<typeof summarize>;
   };
 };
+export function sampleDeletionPreview(state: PlanState, requirementId: number): RequirementDeletionPreview {
+  const req = state.requirements.find(row => row.id === requirementId && !row.deletedAt);
+  if (!req) throw Error("需求不存在或已删除");
+  const tasks = [...state.plan.phases.flatMap(phase => phase.tasks), ...state.plan.unassignedTasks]
+    .filter(task => !task.deletedAt && task.requirements.some(owner => owner.id === req.id))
+    .sort((a, b) => a.id - b.id);
+  return {
+    title: req.title, taskCount: tasks.length,
+    confirmation: JSON.stringify([state.detail.project.version, req.id, req.version, tasks.map(task => [task.id, task.version])]),
+    blockedTasks: tasks.filter(task => task.requirements.length !== 1).map(({ code, title }) => ({ code, title })),
+  };
+}
+
 const routes = new Set([
   "requirement.create",
+  "requirement.deleteWithTasks",
   "requirement.update",
   "requirement.confirmAndCreateTask",
   "projectPlan.createTasks",
@@ -110,14 +125,14 @@ export function mutatePlan(
     throw Error("当前项目不存在这条记录");
   matches(input.expectedProjectVersion, project.version);
   const getReq = (id: unknown) => {
-    const req = state.requirements.find(r => r.id === id);
+    const req = state.requirements.find(r => r.id === id && !r.deletedAt);
     if (!req) throw Error("找不到关联需求");
     return req;
   };
   function withDuplicateCodes(req: Requirement) {
     return {
       ...req,
-      duplicateCodes: duplicateRequirementCodes(state.requirements, req.title, req.id),
+      duplicateCodes: duplicateRequirementCodes(state.requirements.filter(row => !row.deletedAt), req.title, req.id),
     };
   }
   function getPerson(id: unknown) {
@@ -216,6 +231,21 @@ export function mutatePlan(
     req.version++;
     updateLinks(req);
     if (path === "requirement.update") result = withDuplicateCodes(req);
+  } else if (path === "requirement.deleteWithTasks") {
+    const req = state.requirements.find(row => row.id === input.requirementId);
+    if (!req) throw Error("需求不存在");
+    if (req.deletedAt) return { handled: true, result: { status: "alreadyDeleted" } };
+    const preview = sampleDeletionPreview(state, req.id);
+    if (preview.blockedTasks.length || preview.confirmation !== input.confirmation)
+      return { handled: true, result: { status: "changed", preview } };
+    const stamp = new Date();
+    req.deletedAt = stamp;
+    req.version++;
+    for (const task of tasks.filter(row => !row.deletedAt && row.requirements.some(owner => owner.id === req.id))) {
+      task.deletedAt = stamp;
+      task.version++;
+    }
+    result = { status: "deleted", taskCount: preview.taskCount };
   } else if (path === "projectPlan.createTasks") {
     if (!Array.isArray(input.tasks) || !input.tasks.length)
       throw Error("缺少任务");
@@ -228,7 +258,7 @@ export function mutatePlan(
       return makeTask(draft, getReq(draft.requirementIds[0]));
     });
   } else {
-    const task = tasks.find(t => t.id === (input.itemId ?? input.taskId));
+    const task = tasks.find(t => t.id === (input.itemId ?? input.taskId) && !t.deletedAt);
     if (!task) throw Error("找不到任务");
     matches(input.expectedVersion, task.version);
     if (path === "projectPlan.assignTask") {
@@ -261,9 +291,10 @@ export function mutatePlan(
     result = path === "projectPlan.updateItem" ? task : { ok: true };
   }
   for (const phase of phases) {
-    phase.progress = progress(phase.tasks);
+    const active = phase.tasks.filter(task => !task.deletedAt);
+    phase.progress = progress(active);
     if (phase.status !== "cancelled")
-      phase.status = requirementStatus(phase.tasks);
+      phase.status = requirementStatus(active);
   }
   const local = new Date();
   const today = new Date(local.getTime() - local.getTimezoneOffset() * 60000)

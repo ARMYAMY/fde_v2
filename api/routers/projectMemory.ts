@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   decisions,
@@ -172,7 +172,7 @@ export const projectMemoryRouter = createRouter({
                 status: requirements.status,
               })
               .from(requirements)
-              .where(inArray(requirements.id, requirementIds))
+              .where(and(isNull(requirements.deletedAt), inArray(requirements.id, requirementIds)))
           : [],
         decisionIds.length
           ? database()
@@ -198,6 +198,7 @@ export const projectMemoryRouter = createRouter({
             .from(requirements)
             .where(
               and(
+                isNull(requirements.deletedAt),
                 eq(requirements.projectId, input.projectId),
                 eq(requirements.status, "proposed")
               )

@@ -23,6 +23,7 @@ import {
   calculatePhaseStatus,
   projectPlanSummary,
 } from "../services/projectPlan";
+import { changeTaskRequirement } from "../application/project/taskRequirements";
 import { listProjectMembers } from "../repositories/projectRepository";
 
 const StatusSchema = z.enum([
@@ -50,7 +51,7 @@ const taskFields = z.object({
   expectedOutcome: z.string().trim().max(5000).nullable().optional(),
   dependencyNote: z.string().trim().max(5000).nullable().optional(),
   notes: z.string().trim().max(5000).nullable().optional(),
-  requirementIds: z.array(z.number().int().positive()).max(50).default([]),
+  requirementIds: z.array(z.number().int().positive()).length(1, "每项任务必须选择同项目的一条所属需求"),
 });
 
 function dateToday() {
@@ -118,12 +119,13 @@ async function assertProjectAssignee(
 async function loadItem(
   user: { id: number; role: string },
   itemId: number,
-  mode: "read" | "edit" | "manage" = "read"
+  mode: "read" | "edit" | "manage" = "read",
+  includeDeleted = false,
 ) {
   const rows = await database()
     .select()
     .from(projectPlanItems)
-    .where(eq(projectPlanItems.id, itemId))
+    .where(and(eq(projectPlanItems.id, itemId), includeDeleted ? undefined : isNull(projectPlanItems.deletedAt)))
     .limit(1);
   if (!rows[0])
     throw new TRPCError({ code: "NOT_FOUND", message: "计划项不存在" });
@@ -163,7 +165,7 @@ export const projectPlanRouter = createRouter({
           })
           .from(projectPlanItems)
           .leftJoin(users, eq(users.id, projectPlanItems.ownerUserId))
-          .where(eq(projectPlanItems.projectId, input.projectId))
+          .where(and(eq(projectPlanItems.projectId, input.projectId), isNull(projectPlanItems.deletedAt)))
           .orderBy(asc(projectPlanItems.sortOrder), asc(projectPlanItems.id)),
         database()
           .select({
@@ -178,7 +180,7 @@ export const projectPlanRouter = createRouter({
             requirements,
             eq(requirements.id, projectTaskRequirementLinks.requirementId)
           )
-          .where(eq(projectTaskRequirementLinks.projectId, input.projectId))
+          .where(and(eq(projectTaskRequirementLinks.projectId, input.projectId), isNull(requirements.deletedAt)))
           .orderBy(asc(requirements.code)),
         listProjectMembers(input.projectId),
       ]);
@@ -360,31 +362,15 @@ export const projectPlanRouter = createRouter({
       }
       for (const task of input.tasks)
         await assertProjectAssignee(input.projectId, task.ownerUserId);
-      const requirementIds = [
-        ...new Set(input.tasks.flatMap(task => task.requirementIds)),
-      ];
-      if (requirementIds.length) {
-        const found = await database()
-          .select({ id: requirements.id, status: requirements.status })
-          .from(requirements)
-          .where(
-            and(
-              eq(requirements.projectId, input.projectId),
-              inArray(requirements.id, requirementIds)
-            )
-          );
-        if (found.length !== requirementIds.length)
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "部分需求不存在或不属于当前项目",
-          });
-        if (found.some(item => ["proposed", "rejected"].includes(item.status)))
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "只有已确认或执行中的需求可以拆分任务",
-          });
-      }
       return database().transaction(tx => {
+        const ids = [...new Set(input.tasks.map(task => task.requirementIds[0]))];
+        const found = tx.select({ id: requirements.id, status: requirements.status }).from(requirements)
+          .where(and(eq(requirements.projectId, input.projectId), isNull(requirements.deletedAt),
+            inArray(requirements.id, ids))).all();
+        if (found.length !== ids.length)
+          throw new TRPCError({ code: "BAD_REQUEST", message: "部分需求不存在或不属于当前项目" });
+        if (found.some(item => ["proposed", "rejected"].includes(item.status)))
+          throw new TRPCError({ code: "BAD_REQUEST", message: "只有已确认或执行中的需求可以拆分任务" });
         const maxOrder =
           tx
             .select({
@@ -425,15 +411,9 @@ export const projectPlanRouter = createRouter({
             })
             .returning()
             .get();
-          for (const requirementId of task.requirementIds)
-            tx.insert(projectTaskRequirementLinks)
-              .values({
-                projectId: input.projectId,
-                taskId: row.id,
-                requirementId,
-                createdBy: ctx.user.id,
-              })
-              .run();
+          tx.insert(projectTaskRequirementLinks).values({
+            projectId: input.projectId, taskId: row.id, requirementId: task.requirementIds[0], createdBy: ctx.user.id,
+          }).run();
           tx.insert(projectPlanItemEvents)
             .values({
               itemId: row.id,
@@ -769,6 +749,7 @@ export const projectPlanRouter = createRouter({
               .from(projectPlanItems)
               .where(
                 and(
+                  isNull(projectPlanItems.deletedAt),
                   eq(projectPlanItems.parentId, loaded.item.parentId),
                   eq(projectPlanItems.itemType, "task")
                 )
@@ -889,117 +870,32 @@ export const projectPlanRouter = createRouter({
     }),
 
   linkRequirement: protectedQuery
-    .input(
-      z.object({
-        taskId: z.number().int().positive(),
-        requirementId: z.number().int().positive(),
-        expectedProjectVersion: z.number().int().nonnegative(),
-      })
-    )
+    .input(z.object({
+      taskId: z.number().int().positive(),
+      requirementId: z.number().int().positive(),
+      previousRequirementId: z.number().int().positive().optional(),
+      expectedProjectVersion: z.number().int().nonnegative(),
+    }))
     .mutation(async ({ input, ctx }) => {
       assertProjectPlanEnabled();
-      const loaded = await loadItem(ctx.user, input.taskId, "edit");
-      if (loaded.item.itemType !== "task")
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "只有任务可以关联需求",
-        });
-      assertProjectVersion(
-        loaded.access.project.version,
-        input.expectedProjectVersion
-      );
-      const req = await database()
-        .select()
-        .from(requirements)
-        .where(
-          and(
-            eq(requirements.id, input.requirementId),
-            eq(requirements.projectId, loaded.item.projectId)
-          )
-        )
-        .limit(1);
-      if (!req[0])
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "需求不存在或不属于当前项目",
-        });
-      if (["proposed", "rejected"].includes(req[0].status))
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "只能关联已确认或执行中的需求",
-        });
-      return database().transaction(tx => {
-        const inserted = tx
-          .insert(projectTaskRequirementLinks)
-          .values({
-            projectId: loaded.item.projectId,
-            taskId: loaded.item.id,
-            requirementId: req[0].id,
-            createdBy: ctx.user.id,
-          })
-          .onConflictDoNothing()
-          .run();
-        if (inserted.changes)
-          writeMemoryChange(tx, {
-            project: loaded.access.project,
-            actorId: ctx.user.id,
-            entityType: "project_plan_item",
-            entityId: loaded.item.id,
-            action: "project_plan.requirement_linked",
-            eventType: "project_state",
-            importance: "detail",
-            title: `任务关联需求：${loaded.item.code}`,
-            summary: `${req[0].code} ${req[0].title}`,
-            uniqueKey: `project_plan:${loaded.item.id}:requirement:${req[0].id}`,
-          });
-        return { linked: inserted.changes === 1 };
-      });
+      const { item, access } = await loadItem(ctx.user, input.taskId, "edit");
+      assertProjectVersion(access.project.version, input.expectedProjectVersion);
+      const linked = changeTaskRequirement(access.project, item, ctx.user.id, input, "link");
+      return { linked };
     }),
 
   unlinkRequirement: protectedQuery
-    .input(
-      z.object({
-        taskId: z.number().int().positive(),
-        requirementId: z.number().int().positive(),
-        expectedProjectVersion: z.number().int().nonnegative(),
-      })
-    )
+    .input(z.object({
+      taskId: z.number().int().positive(),
+      requirementId: z.number().int().positive(),
+      expectedProjectVersion: z.number().int().nonnegative(),
+    }))
     .mutation(async ({ input, ctx }) => {
       assertProjectPlanEnabled();
-      const loaded = await loadItem(ctx.user, input.taskId, "edit");
-      if (loaded.item.itemType !== "task")
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "只有任务可以解除需求关联",
-        });
-      assertProjectVersion(
-        loaded.access.project.version,
-        input.expectedProjectVersion
-      );
-      return database().transaction(tx => {
-        const result = tx
-          .delete(projectTaskRequirementLinks)
-          .where(
-            and(
-              eq(projectTaskRequirementLinks.taskId, input.taskId),
-              eq(projectTaskRequirementLinks.requirementId, input.requirementId)
-            )
-          )
-          .run();
-        if (result.changes)
-          writeMemoryChange(tx, {
-            project: loaded.access.project,
-            actorId: ctx.user.id,
-            entityType: "project_plan_item",
-            entityId: loaded.item.id,
-            action: "project_plan.requirement_unlinked",
-            eventType: "project_state",
-            importance: "detail",
-            title: `任务解除需求关联：${loaded.item.title}`,
-            uniqueKey: `project_plan:${loaded.item.id}:requirement:${input.requirementId}:removed:v${loaded.item.version}`,
-          });
-        return { unlinked: result.changes === 1 };
-      });
+      const { item, access } = await loadItem(ctx.user, input.taskId, "edit");
+      assertProjectVersion(access.project.version, input.expectedProjectVersion);
+      const unlinked = changeTaskRequirement(access.project, item, ctx.user.id, input, "unlink");
+      return { unlinked };
     }),
 
   myTasks: protectedQuery
@@ -1014,6 +910,7 @@ export const projectPlanRouter = createRouter({
     .query(async ({ input, ctx }) => {
       assertProjectPlanEnabled();
       const filters = [
+        isNull(projectPlanItems.deletedAt),
         eq(projectPlanItems.itemType, "task"),
         input?.assignedByMe
           ? eq(projectPlanItems.assignedBy, ctx.user.id)
@@ -1055,7 +952,7 @@ export const projectPlanRouter = createRouter({
   eventHistory: protectedQuery
     .input(z.object({ itemId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
-      await loadItem(ctx.user, input.itemId, "read");
+      await loadItem(ctx.user, input.itemId, "read", true);
       return database()
         .select({
           event: projectPlanItemEvents,

@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   backgroundJobs,
@@ -719,6 +719,7 @@ export const projectMemoryAiProcedures = {
               .from(requirements)
               .where(
                 and(
+                  isNull(requirements.deletedAt),
                   eq(requirements.projectId, input.projectId),
                   inArray(requirements.id, targetIds)
                 )
@@ -741,6 +742,7 @@ export const projectMemoryAiProcedures = {
               .from(projectPlanItems)
               .where(
                 and(
+                  isNull(projectPlanItems.deletedAt),
                   eq(projectPlanItems.projectId, input.projectId),
                   inArray(projectPlanItems.id, targetIds)
                 )

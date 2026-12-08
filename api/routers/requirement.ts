@@ -1,6 +1,6 @@
 import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, like, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   evidenceLinks,
@@ -26,6 +26,7 @@ import {
   writeMemoryChange,
 } from "../services/projectMemoryAccess";
 import { listProjectMembers } from "../repositories/projectRepository";
+import { requirementDeletionProcedures } from "./requirementDeletion";
 import { duplicateRequirementCodes } from "../../domain/project/requirementTitles";
 
 const fields = z.object({
@@ -49,7 +50,7 @@ function projectDuplicateTitleCodes(
       title: requirements.title,
     })
     .from(requirements)
-    .where(eq(requirements.projectId, projectId))
+    .where(and(eq(requirements.projectId, projectId), isNull(requirements.deletedAt)))
     .all();
   return duplicateRequirementCodes(rows, title, excludeRequirementId);
 }
@@ -74,12 +75,13 @@ function snapshot(
 async function requirementWithAccess(
   user: { id: number; role: string },
   id: number,
-  mode: "read" | "edit" | "manage"
+  mode: "read" | "edit" | "manage",
+  includeDeleted = false,
 ) {
   const rows = await database()
     .select()
     .from(requirements)
-    .where(eq(requirements.id, id))
+    .where(and(eq(requirements.id, id), includeDeleted ? undefined : isNull(requirements.deletedAt)))
     .limit(1);
   if (!rows[0])
     throw new TRPCError({ code: "NOT_FOUND", message: "需求不存在" });
@@ -132,6 +134,7 @@ function nextTaskCode(
 }
 
 export const requirementRouter = createRouter({
+  ...requirementDeletionProcedures,
   list: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
@@ -147,12 +150,12 @@ export const requirementRouter = createRouter({
           ownerName: sql<
             string | null
           >`coalesce(${users.displayName}, ${users.username})`,
-          taskCount: sql<number>`(select count(*) from ${projectTaskRequirementLinks} ptrl where ptrl.requirement_id = ${requirements.id})`,
+          taskCount: sql<number>`(select count(*) from ${projectTaskRequirementLinks} ptrl inner join ${projectPlanItems} task on task.id = ptrl.task_id where ptrl.requirement_id = ${requirements.id} and task.deleted_at is null)`,
           sourceCount: sql<number>`(select count(*) from ${evidenceLinks} el where el.entity_type = 'requirement' and el.entity_id = ${requirements.id})`,
         })
         .from(requirements)
         .leftJoin(users, eq(users.id, requirements.ownerUserId))
-        .where(eq(requirements.projectId, input.projectId))
+        .where(and(eq(requirements.projectId, input.projectId), isNull(requirements.deletedAt)))
         .orderBy(desc(requirements.id));
       return rows.map(row => ({
         ...row.requirement,
@@ -735,7 +738,7 @@ export const requirementRouter = createRouter({
   history: protectedQuery
     .input(z.object({ requirementId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
-      await requirementWithAccess(ctx.user, input.requirementId, "read");
+      await requirementWithAccess(ctx.user, input.requirementId, "read", true);
       return database()
         .select()
         .from(requirementRevisions)
