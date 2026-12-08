@@ -31,7 +31,7 @@ export function TaskStatusNotesCell({ task, model, field, editable }: {
     snapshot.current = { task, projectVersion: model.projectVersion };
     cancelled.current = false;
     setDraft(field === "notes" ? task.notes ?? "" : task.blockerNote ?? "");
-    setStatus(task.status as Status);
+    setStatus(task.status in statuses ? task.status as Status : "not_started");
     setError("");
     setEditing(true);
   }
@@ -66,7 +66,14 @@ export function TaskStatusNotesCell({ task, model, field, editable }: {
           const matches = (row: Task) => field === "notes"
             ? (row.notes ?? null) === notes
             : row.status === nextStatus && (row.blockerNote ?? null) === blockerNote;
-          if (matches(base.task)) { setEditing(false); return; }
+          if (matches(base.task)) {
+            if (retry) {
+              await model.refresh();
+              notify.success("回读确认当前值已保存");
+            }
+            setEditing(false);
+            return;
+          }
           const ids = { expectedVersion: base.task.version, expectedProjectVersion: base.projectVersion };
           let recovered = false;
           try {
@@ -126,7 +133,7 @@ export function TaskStatusNotesCell({ task, model, field, editable }: {
       {field === "notes" ? task.notes || <span className="p24-text-placeholder">点击填写备注</span>
         : <span className={"p2-status " + (task.status === "blocked" ? "blocked" : task.status === "done" ? "done" : task.status === "in_progress" ? "active" : "neutral")}>
           <span className="p2-status-point" />{statusText(task.status)}</span>}
-    </button> : <div className="p24-text-value is-readonly">{saved}</div> : <div className="min-w-0 space-y-1">
+    </button> : <div className="p24-text-value is-readonly">{field === "notes" ? saved : statusText(task.status)}</div> : <div className="min-w-0 space-y-1">
       <p className="break-words text-xs text-zinc-500" style={{ overflowWrap: "anywhere" }}>已保存：{saved}</p>
       {field === "status" && <select className="p1-select p15-status-select" autoFocus
         aria-label="任务状态" disabled={pending || !editable} value={status}
@@ -139,7 +146,12 @@ export function TaskStatusNotesCell({ task, model, field, editable }: {
       {(field === "notes" || status === "blocked") && <>
         <textarea className="p24-text-input" autoFocus aria-label={field === "notes" ? "任务备注" : "受阻原因"}
           disabled={pending} value={draft} aria-invalid={oversized || undefined}
-          onChange={event => { setDraft(event.target.value); setError(""); }} />
+          onChange={event => { setDraft(event.target.value); setError(""); }}
+          onKeyDown={event => {
+            if (field === "status" && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault(); void save();
+            }
+          }} />
         <p className={"text-xs " + (oversized ? "text-red-600" : "text-zinc-500")}>
           {text.length}/5000 字（不计首尾空白）{oversized ? "，超限，完整草稿已保留" : ""}
         </p>

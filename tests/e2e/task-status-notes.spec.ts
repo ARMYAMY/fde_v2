@@ -131,3 +131,23 @@ test("oversize, failures, conflicts and lost responses retain or confirm the exa
   await expect(reason).toHaveCount(0);
   expect(await f.read()).toMatchObject({ status: "blocked", blockerNote: "丢失响应的受阻原因", notes: "成功响应丢失" });
 });
+
+
+test("failed readback leaves the mounted draft intact and a rejected permission never reports success", async ({ page }) => {
+  const f = await setup(page);
+  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
+  const input = f.card.getByRole("textbox", { name: "任务备注" });
+  await input.fill("回读失败也保留的完整草稿");
+  await page.route(/\/api\/trpc\/[^?]*projectPlan\.(updateItem|list)/, route => route.abort());
+  await page.getByRole("heading", { name: "项目需求", exact: true }).click();
+  await expect(f.card.getByRole("alert")).toContainText("未能确认");
+  await expect(input).toHaveValue("回读失败也保留的完整草稿");
+  await page.unroute(/\/api\/trpc\/[^?]*projectPlan\.(updateItem|list)/);
+  await page.route("**/api/trpc/projectPlan.updateItem*", route => route.fulfill({ status: 403,
+    contentType: "application/json", body: JSON.stringify([{ error: { json: { message: "无权限", code: -32003,
+      data: { code: "FORBIDDEN", httpStatus: 403, path: "projectPlan.updateItem" } } } }]) }));
+  await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
+  await expect(f.card.getByRole("alert")).toContainText("当前无保存权限");
+  await expect(input).toHaveValue("回读失败也保留的完整草稿");
+  expect((await f.read()).notes).toBe("原备注");
+});
