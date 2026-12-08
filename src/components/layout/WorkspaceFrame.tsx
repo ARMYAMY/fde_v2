@@ -50,7 +50,7 @@ export function WorkspaceFrame({
           </div>
           <button aria-label="关闭侧边栏" className="text-zinc-400 hover:text-zinc-600 lg:hidden" onClick={() => setSidebarOpen(false)}><X className="h-5 w-5" /></button>
         </div>
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+        <nav aria-label="主导航" className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
           {navItems.map(item => {
             const external = Boolean(item.externalUrl);
             const active = !external && isActive(item.path);
@@ -66,7 +66,7 @@ export function WorkspaceFrame({
               {!external && !item.planned && !(item.badge !== undefined && item.badge > 0) && active && <ChevronRight className="ml-auto h-3.5 w-3.5" />}
             </>;
             return external ? <a key={item.path} href={item.externalUrl} target="_blank" rel="noopener noreferrer" aria-label={`${item.label}（在新标签打开）`} onClick={() => setSidebarOpen(false)} className={className}>{content}</a>
-              : <button key={item.path} onClick={() => { onNavigate(item.path); setSidebarOpen(false); }} className={className}>{content}</button>;
+              : <button key={item.path} aria-current={active ? "page" : undefined} onClick={() => { onNavigate(item.path); setSidebarOpen(false); }} className={className}>{content}</button>;
           })}
           {sidebarExtra}
         </nav>
