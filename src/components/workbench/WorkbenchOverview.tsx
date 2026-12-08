@@ -26,14 +26,29 @@ export function WorkbenchOverview({ mine }: { mine: boolean }) {
   const loading = flags.isLoading || (flags.data?.projectSpace && catalog.isLoading);
   const failed = flags.isError || (flags.data?.projectSpace && catalog.isError);
   const count = (check: (detail: ProjectDetail) => boolean) => loading || failed || !flags.data?.projectSpace ? "—" : all.filter(check).length;
-  const taskCount = taskStats.isError || tasks.isError || taskStats.isLoading || (flags.data?.projectPlan && tasks.isLoading)
-    ? "—" : (taskStats.data?.totalOpen ?? 0) + (tasks.data?.length ?? 0);
+  const planEnabled = flags.data?.projectPlan === true;
+  const flagsKnown = flags.isSuccess && typeof flags.data?.projectPlan === "boolean";
+  const taskFailed = flags.isError || taskStats.isError || (planEnabled && tasks.isError);
+  const taskLoading = !flagsKnown || taskStats.isLoading || taskStats.data == null
+    || (planEnabled && (tasks.isLoading || tasks.data == null));
+  const taskCount = taskFailed || taskLoading ? "—"
+    : taskStats.data!.totalOpen + (planEnabled ? tasks.data!.length : 0);
+  const taskNote = taskFailed ? "待办加载失败，请重试" : taskLoading ? "正在汇总待办…" : "查看任务与到期情况";
+  async function retryTaskSummary() {
+    const refreshed = await flags.refetch();
+    if (refreshed.isError || typeof refreshed.data?.projectPlan !== "boolean") return;
+    await Promise.allSettled([taskStats.refetch(), ...(refreshed.data.projectPlan ? [tasks.refetch()] : [])]);
+  }
   return <div className="min-w-0 space-y-5">
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       <Metric icon={FolderKanban} label={mine ? "我的项目" : "可见项目"} value={count(() => true)} note={mine ? "本人负责或参与" : "当前账号有权查看"} />
       <Metric icon={Briefcase} label="进行中的项目" value={count(d => d.project.status === "active")} note="按实际项目状态统计" />
       <Metric icon={AlertCircle} label="受阻项目" value={count(d => d.project.isBlocked === 1 && d.project.status === "active")} note="需要关注的项目卡点" />
-      <Link to="/dashboard/tasks" className="rounded-xl focus-visible:outline-red-500"><Metric icon={ClipboardCheck} label="我的待办" value={taskCount} note={taskStats.isError || tasks.isError ? "待办加载失败，请进入任务页重试" : "查看任务与到期情况"} /></Link>
+      <div className="flex min-w-0 flex-col gap-2">
+        <Link to="/dashboard/tasks" aria-label="我的待办" className="block flex-1 rounded-xl focus-visible:outline-red-500"><Metric icon={ClipboardCheck} label="我的待办" value={taskCount} note={taskNote} /></Link>
+        {taskFailed && <button type="button" onClick={() => void retryTaskSummary()} disabled={flags.isFetching || taskStats.isFetching || tasks.isFetching}
+          className="self-start rounded-lg px-2 py-1 text-xs text-red-600 underline disabled:opacity-50">重试待办</button>}
+      </div>
     </div>
     <section className="overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-sm">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-4 py-4 sm:px-5">
