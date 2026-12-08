@@ -1,6 +1,15 @@
 import { test, expect, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+test.afterEach(async ({}, info) => {
+  if (info.status !== info.expectedStatus)
+    console.error(
+      "TASK_TITLE_FAILURE",
+      info.title,
+      JSON.stringify(info.errors)
+    );
+});
+
 async function fixture(page: Page) {
   await loginProjectUser(page);
   const api = projectApi(page);
@@ -117,7 +126,7 @@ for (const width of [1440, 1024, 390, 375]) {
       name: "展开需求 " + f.b.title,
       exact: true,
     });
-    if (await expand.count()) await expand.click();
+    await expand.click();
     await expect(page.locator(`[data-task-id="${f.target.id}"]`)).toContainText(
       "复核材料"
     );
