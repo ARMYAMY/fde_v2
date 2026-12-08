@@ -149,6 +149,13 @@ export const customerGroups = sqliteTable("customer_groups", {
   ),
 });
 
+export const customerMasterProfiles = sqliteTable("customer_master_profiles", {
+  customerGroupId: integer("customer_group_id").primaryKey().references(() => customerGroups.id),
+  industry: text("industry"),
+  focusStageId: integer("focus_stage_id").references(() => stages.id),
+  initialFollowerUserId: integer("initial_follower_user_id").references(() => users.id, { onDelete: "set null" }),
+});
+
 // ── Workspace Projects（客户与项目分离的项目空间）───────
 
 export const projects = sqliteTable(
@@ -2334,4 +2341,20 @@ export const projectTechStackOperations = sqliteTable(
     payloadHash: text("payload_hash").notNull(),
   },
   table => [primaryKey({ columns: [table.projectId, table.actorId, table.operationId] })]
+);
+
+export const projectTaskCollaborators = sqliteTable(
+  "project_task_collaborators",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    taskId: integer("task_id").notNull().references(() => projectPlanItems.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  table => [
+    uniqueIndex("idx_project_task_collaborator_unique").on(table.taskId, table.userId),
+    index("idx_project_task_collaborator_project").on(table.projectId, table.taskId),
+  ]
 );

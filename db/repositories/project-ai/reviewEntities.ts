@@ -1,3 +1,4 @@
+import { readTaskCollaborators, validateTaskPeople } from "../project-plan/taskPeople";
 import { and, isNull, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   decisionOptions,
@@ -218,6 +219,8 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .get();
     },
     createPlanItem(fields: NewPlanItem) {
+      if (fields.itemType === "task")
+        validateTaskPeople(tx, projectId, fields.ownerUserId ?? null, []);
       const code = nextCode(
         tx,
         projectPlanItems,
@@ -238,6 +241,11 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .get();
     },
     updatePlanItem(id: number, fields: PhaseFields | TaskFields) {
+      if ("ownerUserId" in fields) {
+        const collaboratorIds = readTaskCollaborators(tx, projectId)
+          .filter(person => person.taskId === id).map(person => person.userId);
+        validateTaskPeople(tx, projectId, fields.ownerUserId ?? null, collaboratorIds);
+      }
       return tx
         .update(projectPlanItems)
         .set({
