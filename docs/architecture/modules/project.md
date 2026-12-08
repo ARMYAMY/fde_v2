@@ -83,6 +83,12 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 禁止跳过服务端权限、仅隐藏按钮代替授权、删审计／Outbox 来降低依赖，或把当前主库用于“只读”验证。连接本身含 WAL 与结构自愈；调用 API 读取不等于数据库绝对无写入。业务写入、真实附件和模型副作用另按任务范围验证。
 
 
+## #248 关联证据与拒绝候选
+
+旧服务的 `attachProjectCandidateEvidence` 保留原签名，委托 [reviewActions](../../../api/application/project-ai/reviewActions.ts)。应用层安排目标存在性检查、证据登记、项目变更、候选状态更新和末次摘要；[reviewRepository](../../../db/repositories/project-ai/reviewRepository.ts) 在同一同步事务中复用已有证据、摘要入队和唯一 `writeMemoryChange`。原八种目标检查及已删除需求、计划项过滤保留。
+
+`rejectAiCandidate` 路由保留参数、开关与用户范围检查，应用层按原次序读取候选、调用项目管理权限检查、条件更新 pending/version。拒绝只更新候选，不推进项目修订或新增审计、事件、Outbox、摘要任务。工作流测试追加真实 SQLite 的拒绝/重复/越权和关联失败回滚回归；实际运行以 #248 对应 PR 隔离 CI 为准。
+
 ## #188 九类候选的人工确认
 
 [projectMemoryAi](../../../api/services/projectMemoryAi.ts) 保留 `acceptProjectCandidate`、`acceptProjectCandidatesBatch` 和 `commitProjectReviewBatch` 三个兼容入口。[reviewCandidates](../../../api/application/project-ai/reviewCandidates.ts) 编排单条、同类批量和混合批量确认，登记证据、项目变更和候选状态。同类按请求顺序处理，混合批次按类型排序，同类型保持请求顺序。[acceptCandidate](../../../api/application/project-ai/acceptCandidate.ts) 按九类候选处理正式业务对象。
