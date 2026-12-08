@@ -1,4 +1,5 @@
 import { DeleteTaskButton } from "./DeleteTaskButton";
+import { planDatesError } from "../../../../domain/project/planDates";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { useRef, useState } from "react";
 import { trpc } from "@/providers/trpc";
@@ -77,6 +78,7 @@ function TaskCard({
   const assign = trpc.projectPlan.assignTask.useMutation(mutationOptions);
   const changeStatus =
     trpc.projectPlan.changeTaskStatus.useMutation(mutationOptions);
+  const dateVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const cancel = useRef(false);
   const inFlight = useRef(false);
   const canEdit = editable && model.canWrite && model.planEnabled;
@@ -87,6 +89,7 @@ function TaskCard({
   function open(next: Field) {
     if (!canField(next) || model.busy) return;
     cancel.current = false;
+    if (next === "date") dateVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
     setDraft(
       next === "notes"
         ? (task.notes ?? "")
@@ -113,12 +116,9 @@ function TaskCard({
       return;
     let apply: (() => Promise<unknown>) | null = null;
     if (field === "date") {
-      if (!!start !== !!end || (start && start > end)) {
-        notify.error(
-          "计划时间未保存",
-          "请同时填写开始和结束日期，开始日应早于或等于结束日。"
-        );
-        setField(null);
+      const dateError = planDatesError(start || null, end || null);
+      if (dateError) {
+        notify.error("计划时间未保存", dateError);
         return;
       }
       if (
@@ -128,7 +128,7 @@ function TaskCard({
         apply = () =>
           update.mutateAsync({
             itemId: task.id,
-            ...ids,
+            ...dateVersion.current,
             plannedStartDate: start || null,
             plannedEndDate: end || null,
           });
@@ -176,7 +176,9 @@ function TaskCard({
     }
     inFlight.current = true;
     try {
-      if (await model.run(apply)) setField(null);
+      const saved = await model.run(apply, "已保存", field === "date" ? "排期保存未确认，请核对最新日期" : "操作未完成");
+      // Close stale date drafts after recovery; reopening captures the fetched versions.
+      if (saved || field === "date") setField(null);
     } finally {
       inFlight.current = false;
     }
@@ -394,7 +396,9 @@ function TaskCard({
       {cell(
         "date",
         "计划时间",
-        task.plannedStartDate || task.plannedEndDate ? (
+        planDatesError(task.plannedStartDate, task.plannedEndDate) ? (
+          <span className="p15-date-error" title={planDatesError(task.plannedStartDate, task.plannedEndDate)!}>历史排期异常，请重新设置</span>
+        ) : task.plannedStartDate || task.plannedEndDate ? (
           <>
             <span>{task.plannedStartDate || "待安排"}</span>
             <span>— {task.plannedEndDate || "待安排"}</span>
@@ -415,6 +419,7 @@ function TaskCard({
               autoFocus
               type="date"
               aria-label="计划开始日期"
+              disabled={model.busy}
               value={start}
               onChange={e => setStart(e.target.value)}
             />
@@ -425,13 +430,14 @@ function TaskCard({
               type="date"
               min={start || undefined}
               aria-label="计划结束日期"
+              disabled={model.busy}
               value={end}
               onChange={e => setEnd(e.target.value)}
             />
           </label>
-          {start && end && start > end && (
+          {planDatesError(start || null, end || null) && (
             <p className="p15-date-error" role="alert">
-              结束日期不能早于开始日期
+              {planDatesError(start || null, end || null)}
             </p>
           )}
         </div>,
