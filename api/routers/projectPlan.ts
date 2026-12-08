@@ -25,6 +25,7 @@ import {
 } from "../services/projectPlan";
 import { beginTaskOperation, replayTasks, assertTaskAssignee } from "../application/project/taskOperations";
 import { changeTaskRequirement, recordCreatedTask, readTaskRequirementState } from "../application/project/taskRequirements";
+import { projectTaskPeople, prepareTaskPeople, assignTaskPeople } from "../application/project/taskPeople";
 import { listProjectMembers } from "../repositories/projectRepository";
 
 const StatusSchema = z.enum([
@@ -202,7 +203,9 @@ export const projectPlanRouter = createRouter({
           ...(requirementsByTask.get(link.taskId) ?? []),
           link,
         ]);
+      const peopleByTask = projectTaskPeople(input.projectId);
       const enriched = rows.map(row => ({
+        collaborators: peopleByTask.get(row.item.id) ?? [],
         ...row.item,
         ownerName: row.ownerName,
         requirements: requirementsByTask.get(row.item.id) ?? [],
@@ -398,6 +401,7 @@ export const projectPlanRouter = createRouter({
               )
               .get()?.value ?? 0;
           const created = input.tasks.map((task, index) => {
+            prepareTaskPeople(tx, input.projectId, task.ownerUserId ?? null, []);
             const row = tx
               .insert(projectPlanItems)
               .values({
@@ -537,6 +541,7 @@ export const projectPlanRouter = createRouter({
       z.object({
         taskId: z.number().int().positive(),
         ownerUserId: z.number().int().positive().nullable(),
+        collaboratorIds: z.array(z.number().int().positive()).optional(),
         expectedVersion: z.number().int().nonnegative(),
         expectedProjectVersion: z.number().int().nonnegative(),
       })
@@ -553,54 +558,7 @@ export const projectPlanRouter = createRouter({
         loaded.access.project.version,
         input.expectedProjectVersion
       );
-      await assertProjectAssignee(loaded.item.projectId, input.ownerUserId);
-      return database().transaction(tx => {
-        const now = new Date();
-        const result = tx
-          .update(projectPlanItems)
-          .set({
-            ownerUserId: input.ownerUserId,
-            assignedBy: input.ownerUserId ? ctx.user.id : null,
-            assignedAt: input.ownerUserId ? now : null,
-            version: sql`${projectPlanItems.version} + 1`,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(projectPlanItems.id, loaded.item.id),
-              eq(projectPlanItems.version, input.expectedVersion)
-            )
-          )
-          .run();
-        if (result.changes !== 1)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "任务已被其他人更新",
-          });
-        tx.insert(projectPlanItemEvents)
-          .values({
-            itemId: loaded.item.id,
-            eventType: input.ownerUserId ? "assigned" : "unassigned",
-            oldValueJson: { ownerUserId: loaded.item.ownerUserId },
-            newValueJson: { ownerUserId: input.ownerUserId },
-            createdBy: ctx.user.id,
-          })
-          .run();
-        writeMemoryChange(tx, {
-          project: loaded.access.project,
-          actorId: ctx.user.id,
-          entityType: "project_plan_item",
-          entityId: loaded.item.id,
-          action: "project_plan.task_assigned",
-          eventType: "project_state",
-          importance: "detail",
-          title: `${input.ownerUserId ? "分配" : "取消分配"}任务：${loaded.item.title}`,
-          uniqueKey: `project_plan:${loaded.item.id}:assigned:v${loaded.item.version + 1}`,
-          beforeJson: { ownerUserId: loaded.item.ownerUserId },
-          afterJson: { ownerUserId: input.ownerUserId },
-        });
-        return { ok: true };
-      });
+      return assignTaskPeople(loaded.access.project, loaded.item, ctx.user.id, input);
     }),
 
   moveTask: protectedQuery

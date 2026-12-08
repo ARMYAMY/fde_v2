@@ -163,7 +163,7 @@ export async function collectProjectExport({
       " · " +
       statusText(t.status) +
       " · " +
-      [t.ownerName, ...(planLocal.collaborators[t.id] || []).map(name)]
+      [t.ownerName, ...(t.collaborators ?? []).map(person => person.displayName || person.username)]
         .filter(Boolean)
         .join("、") +
       " · " +

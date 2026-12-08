@@ -67,6 +67,7 @@ function TaskCard({
   const [status, setStatus] = useState<Status>("not_started");
   const [owner, setOwner] = useState<number | null>(null);
   const [collabs, setCollabs] = useState<number[]>([]);
+  const peopleVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const { user } = useAuth();
   const notify = useNotify();
   const confirm = useConfirm();
@@ -83,7 +84,7 @@ function TaskCard({
   const canStatus =
     canEdit && (model.canManage || user?.id === task.ownerUserId);
   const canField = (next: Field) =>
-    canEdit && (next === "status" ? canStatus : true);
+    canEdit && (next === "status" ? canStatus : next === "people" ? model.canManage : true);
   function open(next: Field) {
     if (!canField(next) || model.busy) return;
     cancel.current = false;
@@ -94,8 +95,9 @@ function TaskCard({
           ? (task.blockerNote ?? "")
           : task.title
     );
+    peopleVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
     setOwner(task.ownerUserId);
-    setCollabs(model.local.collaborators[task.id] ?? []);
+    setCollabs((task.collaborators ?? []).map(person => person.userId));
     setStart(task.plannedStartDate ?? "");
     setEnd(task.plannedEndDate ?? "");
     setStatus(
@@ -132,23 +134,12 @@ function TaskCard({
             plannedEndDate: end || null,
           });
     } else if (field === "people") {
-      const next = collabs.filter(id => id !== owner);
-      const changed =
-        next.join() !== (model.local.collaborators[task.id] ?? []).join();
-      if (owner !== task.ownerUserId || changed)
-        apply = async () => {
-          if (owner !== task.ownerUserId)
-            await assign.mutateAsync({
-              taskId: task.id,
-              ...ids,
-              ownerUserId: owner,
-            });
-          if (changed)
-            model.setLocal(old => ({
-              ...old,
-              collaborators: { ...old.collaborators, [task.id]: next },
-            }));
-        };
+      const next = [...new Set(collabs)].sort((a, b) => a - b);
+      const previous = (task.collaborators ?? []).map(person => person.userId).sort((a, b) => a - b);
+      if (owner !== task.ownerUserId || next.join() !== previous.join())
+        apply = () => assign.mutateAsync({
+          taskId: task.id, ...peopleVersion.current, ownerUserId: owner, collaboratorIds: next,
+        });
     } else if (field === "status") {
       if (nextStatus === "blocked" && !draft.trim()) {
         notify.error("请填写受阻原因");
@@ -333,11 +324,21 @@ function TaskCard({
             <select
               className="p1-select"
               autoFocus
-              disabled={!model.canManage}
+              disabled={!model.canManage || model.busy}
               value={owner ?? ""}
-              onChange={e => setOwner(Number(e.target.value) || null)}
+              onChange={e => {
+                const nextOwner = Number(e.target.value) || null;
+                if (nextOwner && collabs.includes(nextOwner)) {
+                  setCollabs(ids => ids.filter(id => id !== nextOwner));
+                  notify.info("已将该成员从协作人调整为主负责人");
+                }
+                setOwner(nextOwner);
+              }}
             >
               <option value="">待分配</option>
+              {owner !== null && !model.members.some(m => m.userId === owner) && (
+                <option value={owner} disabled>{task.ownerName ?? "原负责人"}（已离开项目，请重新选择）</option>
+              )}
               {model.members.map(m => (
                 <option key={m.userId} value={m.userId}>
                   {memberName(m)}
@@ -347,6 +348,19 @@ function TaskCard({
           </label>
           <span className="p15-popover-label">协作人</span>
           <div className="p15-collaborator-options">
+            {(task.collaborators ?? []).filter(person =>
+              person.userId !== owner && !model.members.some(member => member.userId === person.userId)
+            ).map(person => (
+              <label key={person.userId}>
+                <input type="checkbox" checked={collabs.includes(person.userId)}
+                  disabled={model.busy}
+                  onChange={event => {
+                    if (event.target.checked) notify.info("已离开项目的成员只能移除；取消编辑可保留原分工。");
+                    else setCollabs(ids => ids.filter(id => id !== person.userId));
+                  }} />
+                {person.displayName || person.username}（已离开项目，可移除）
+              </label>
+            ))}
             {model.members
               .filter(m => m.userId !== owner)
               .map(m => (
@@ -354,6 +368,7 @@ function TaskCard({
                   <input
                     type="checkbox"
                     checked={collabs.includes(m.userId)}
+                    disabled={model.busy}
                     onChange={e =>
                       setCollabs(list =>
                         e.target.checked

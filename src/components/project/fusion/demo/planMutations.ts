@@ -161,6 +161,7 @@ export function mutatePlan(
       progress: 0,
       ownerUserId: member?.userId ?? null,
       ownerName: member?.displayName || member?.username || null,
+      collaborators: [],
       plannedStartDate: null,
       plannedEndDate: null,
       notes: null,
@@ -263,6 +264,15 @@ export function mutatePlan(
     matches(input.expectedVersion, task.version);
     if (path === "projectPlan.assignTask") {
       const member = getPerson(input.ownerUserId);
+      const ids = input.collaboratorIds ?? (task.collaborators ?? []).map(person => person.userId);
+      if (!Array.isArray(ids) || ids.some(id => !Number.isInteger(id) || id <= 0))
+        throw Error("协作人名单无效");
+      const collaborators = [...new Set(ids as number[])].sort((a, b) => a - b).map(id => {
+        if (id === member?.userId) throw Error("主负责人不能同时是协作人");
+        const person = getPerson(id)!;
+        return { taskId: task.id, userId: id, username: person.username, displayName: person.displayName ?? null };
+      });
+      task.collaborators = collaborators;
       task.ownerUserId = member?.userId ?? null;
       task.ownerName = member?.displayName || member?.username || null;
     } else if (path === "projectPlan.changeTaskStatus") {
