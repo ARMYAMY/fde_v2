@@ -78,7 +78,7 @@ export function FusionOverview({
     const own = tasks.filter(
       t =>
         t.ownerUserId === member.userId ||
-        planning.collaborators[t.id]?.includes(member.userId)
+        t.collaborators?.some(person => person.userId === member.userId)
     );
     const current =
       own.find(t => t.status === "blocked") ??

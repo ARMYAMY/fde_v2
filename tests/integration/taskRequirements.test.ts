@@ -249,6 +249,13 @@ it("serializes two creates using one project version and rolls back a failed bat
 it("moves atomically, preserves all task fields and never replays over a later move", async () => {
   const f = fixture();
   const [task] = await f.add("保留字段");
+  await f.api.projectPlan.assignTask({
+    taskId: task.id,
+    ownerUserId: f.member.id,
+    collaboratorIds: [f.owner.id],
+    expectedVersion: task.version,
+    expectedProjectVersion: f.version(),
+  });
   db.update(schema.projectPlanItems)
     .set({
       notes: "备注",
@@ -271,7 +278,7 @@ it("moves atomically, preserves all task fields and never replays over a later m
     taskId: task.id,
     requirementId: f.other.id,
     previousRequirementId: f.req.id,
-    expectedVersion: task.version,
+    expectedVersion: before.version,
     expectedProjectVersion: f.version(),
     operationId: randomUUID(),
   };
@@ -284,6 +291,15 @@ it("moves atomically, preserves all task fields and never replays over a later m
     version: before.version,
     updatedAt: before.updatedAt,
   }).toEqual(before);
+  const reread = (await f.memberApi.projectPlan.list({ projectId: f.target.projectId }))
+    .unassignedTasks.find(item => item.id === task.id)!;
+  expect(reread).toMatchObject({
+    ownerUserId: f.member.id,
+    plannedStartDate: "2026-12-01",
+    plannedEndDate: "2026-12-02",
+    requirements: [{ id: f.other.id }],
+  });
+  expect(reread.collaborators.map(person => person.userId)).toEqual([f.owner.id]);
   await f.memberApi.projectPlan.linkRequirement({
     ...input,
     operationId: randomUUID(),
