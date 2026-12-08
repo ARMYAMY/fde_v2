@@ -180,15 +180,20 @@ test("a second account adds a duplicate after confirmation lookup; failed saves 
       .getByRole("button", { name: "继续修改", exact: true })
       .click();
     await input.fill("独立新名称");
+    let failedRequests = 0;
     await memberPage.route(
       "**/api/trpc/projectPlan.updateItem*",
-      route => route.abort("failed"),
+      async route => {
+        failedRequests++;
+        await route.abort("failed");
+      },
       { times: 1 }
     );
     await input.press("Enter");
     await expect(
       memberPage.getByRole("alert").filter({ hasText: "操作未完成" }).first()
     ).toBeVisible();
+    await expect.poll(() => failedRequests).toBe(1);
     await expect(input).toHaveValue("独立新名称");
     await expect(input).toBeEditable();
     await input.press("Enter");

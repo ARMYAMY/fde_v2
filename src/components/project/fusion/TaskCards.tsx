@@ -316,7 +316,8 @@ function TaskCard({
           className="p15-inline-title-input"
           autoFocus
           aria-label="任务名称"
-          readOnly={titles.busy}
+          readOnly={titles.busy || model.busy}
+          aria-busy={titles.busy || model.busy}
           value={draft}
           maxLength={200}
           onChange={e => setDraft(e.target.value)}
