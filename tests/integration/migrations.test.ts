@@ -14,7 +14,7 @@ const legacyTables = ["users", "customer_groups", "customers", "stages", "transc
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture", "migrate-project-tech-stack", "migrate-requirement-stage"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
+  await build({entryPoints:[...scripts, "backup-sqlite", "migrate-password-change", "migrate-project-acceptance", "migrate-project-catalog", "migrate-project-key-items", "migrate-project-architecture", "migrate-project-tech-stack", "migrate-requirement-stage", "migrate-customer-master-profile"].map(name=>`db/${name}.ts`),outdir:path.join(root,"tools"),bundle:true,packages:"external",platform:"node",format:"esm",outExtension:{".js":".mjs"},logLevel:"silent"});
 });
 
 function command(name: string, filename: string, extra: Record<string,string> = {}, success = true) {
@@ -45,6 +45,26 @@ async function legacyFixture(filename: string) {
     `);
   } finally { db.close(); }
 }
+
+it("adds customer profiles to a legacy database without changing the existing customer or visit", async () => {
+  const filename = path.join(root, "customer-master-legacy.sqlite");
+  await legacyFixture(filename);
+  const db = new Database(filename);
+  try {
+    const groups = db.prepare("SELECT * FROM customer_groups").all();
+    const visits = db.prepare("SELECT * FROM customers").all();
+    command("migrate-customer-master-profile", filename);
+    db.prepare("INSERT INTO customer_master_profiles(customer_group_id,industry,initial_follower_user_id) VALUES(1,?,1)").run("软件");
+    command("migrate-customer-master-profile", filename);
+    expect(db.prepare("SELECT * FROM customer_groups").all()).toEqual(groups);
+    expect(db.prepare("SELECT * FROM customers").all()).toEqual(visits);
+    expect(db.prepare("SELECT industry,initial_follower_user_id FROM customer_master_profiles").all())
+      .toEqual([{ industry: "软件", initial_follower_user_id: 1 }]);
+    expect(db.prepare("SELECT count(*) FROM schema_migrations WHERE id=?").pluck().get("20261203_customer_master_profiles_v1")).toBe(1);
+  } finally {
+    db.close();
+  }
+});
 
 it("adds the password flag twice without invalidating existing users or clearing a later reset", async () => {
   const filename = path.join(root, "account.sqlite");

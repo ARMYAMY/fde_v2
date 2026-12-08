@@ -60,7 +60,7 @@ beforeAll(async () => {
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
   expect(generated.steps.map(step => step.file)).toEqual([
-    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql",
+    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "customer-master-profiles.sql",
   ]);
   for (const { file, sql } of generated.steps) {
     const filename = path.join(source, file);
@@ -254,7 +254,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
@@ -279,6 +279,8 @@ it.each([
     sha256: "d21be959c7a68e1cdcf4192d6881e32b05cf3cec6b665af9fd5c03ef146bc46f" },
   { baselineId: "fde-core-20261207-v6", steps: 7, source: "eb7e4f7ba6c7181b4c57436d49c421950c83c7f8",
     schemaSha256: "6792c18d294562c0563c81e8909f6a10aa1053eb952053bcb5d91db4e30a199f", sha256: "476f59a967c640a6b8c3fd75faf9b8fdfebe183064813e0e6276f532b0965b9b" },
+  { baselineId: "fde-core-20261207-ai-v2", steps: 8, source: "eb7e4f7ba6c7181b4c57436d49c421950c83c7f8",
+    schemaSha256: "6792c18d294562c0563c81e8909f6a10aa1053eb952053bcb5d91db4e30a199f", sha256: "be91f78374638df5893dc69742dde89749b0b48a71d9de51ca94d80b9507760e" },
 ])("preserves $baselineId on incompatible bootstrap and upgrades its stage by explicit migration", historical => {
   const directory = copiedBundle();
   const manifest = bundle().manifest;
@@ -306,9 +308,9 @@ it.each([
   expect(read(filename, db => db.prepare("SELECT baseline_id FROM fde_bootstrap_state WHERE id=1").pluck().get()))
     .toBe(historical.baselineId);
 });
-it("initializes a fresh AI-ready database with requirement stages, quote jobs, architecture images and tech stacks", () => {
+it("initializes a fresh AI-ready database with customer profiles, deletion markers, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261207-ai-v2");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261208-ai-v3-customer-master");
   migrateRequirementStage(filename);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
   expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
@@ -325,8 +327,8 @@ it("initializes a fresh AI-ready database with requirement stages, quote jobs, a
       );
     }
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
-      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name='quote_estimate_jobs') ORDER BY name`).pluck().all();
-    expect(tables).toEqual(["project_architecture_collections", "project_architecture_drafts",
+      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles')) ORDER BY name`).pluck().all();
+    expect(tables).toEqual(["customer_master_profiles", "project_architecture_collections", "project_architecture_drafts",
       "project_architecture_files", "project_architecture_revisions",
       "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);
     const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
