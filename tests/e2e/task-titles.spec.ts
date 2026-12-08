@@ -74,40 +74,51 @@ async function open(page: Page, f: Awaited<ReturnType<typeof fixture>>) {
     input: row.getByRole("textbox", { name: "任务名称", exact: true }),
   };
 }
-for (const width of [1440, 1024, 390, 375]) {
-  test(`duplicate task consent, cancellation and refresh at ${width}px`, async ({
-    page,
-  }, info) => {
+test("duplicate task consent and cancellation across four widths, then confirm and refresh", async ({
+  page,
+}, info) => {
+  const widths = [1440, 1024, 390, 375];
+  await page.setViewportSize({ width: widths[0], height: 900 });
+  const f = await fixture(page);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const { row, input } = await open(page, f);
+  await input.fill("　复核材料 ");
+  const before = await f.version();
+  const consent = row.getByRole("group", { name: "同名任务确认" });
+  // Reuse the same isolated project/session rather than repeating login and setup
+  // four times. Every width still exercises the editable draft and cancellation.
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 900 });
-    const f = await fixture(page);
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
-    const { row, input } = await open(page, f);
+    await input.press("Enter");
+    await expect(consent).toContainText(f.existing.code);
+    await expect(consent).toContainText(f.a.code + " " + f.a.title);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      )
+    ).toBe(true);
     await info.attach("before-" + width, {
       body: await page.screenshot({ type: "jpeg", quality: 45 }),
       contentType: "image/jpeg",
     });
-    await input.fill("　复核材料 ");
-    await input.press("Enter");
-    const consent = row.getByRole("group", { name: "同名任务确认" });
-    await expect(consent).toContainText(f.existing.code);
-    await expect(consent).toContainText(f.a.code + " " + f.a.title);
-    const before = await f.version();
     await consent
       .getByRole("button", { name: "继续修改", exact: true })
       .click();
     await expect(input).toHaveValue("　复核材料 ");
+    await expect(input).toBeEditable();
     expect(await f.version()).toBe(before);
     expect(
       (
         await f.api.projectPlan.list.query({ projectId: f.projectId })
       ).unassignedTasks.find(t => t.id === f.target.id)!.title
     ).toBe("原任务");
-    await input.press("Enter");
-    await expect(consent).toBeVisible();
-    await consent
-      .getByRole("button", { name: "仍然保存", exact: true })
-      .click();
+  }
+  await input.press("Enter");
+  await expect(consent).toBeVisible();
+  await consent.getByRole("button", { name: "仍然保存", exact: true }).click();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
     await expect(
       row.getByRole("button", { name: "编辑任务：复核材料", exact: true })
     ).toBeVisible();
@@ -116,29 +127,27 @@ for (const width of [1440, 1024, 390, 375]) {
         () => document.documentElement.scrollWidth <= window.innerWidth
       )
     ).toBe(true);
-    expect(errors).toEqual([]);
     await info.attach("after-" + width, {
       body: await page.screenshot({ type: "jpeg", quality: 45 }),
       contentType: "image/jpeg",
     });
-    await page.reload();
-    const expand = page.getByRole("button", {
-      name: "展开需求 " + f.b.title,
-      exact: true,
-    });
-    await expand.click();
-    await expect(page.locator(`[data-task-id="${f.target.id}"]`)).toContainText(
-      "复核材料"
-    );
-    // Existing requirement-name advisories still work independently.
-    const reqConsent = await f.api.requirement.duplicateTitleCodes.query({
+  }
+  expect(errors).toEqual([]);
+  await page.reload();
+  await page
+    .getByRole("button", { name: "展开需求 " + f.b.title, exact: true })
+    .click();
+  await expect(page.locator(`[data-task-id="${f.target.id}"]`)).toContainText(
+    "复核材料"
+  );
+  expect(
+    await f.api.requirement.duplicateTitleCodes.query({
       projectId: f.projectId,
       title: f.a.title,
       excludeRequirementId: f.b.id,
-    });
-    expect(reqConsent).toEqual([f.a.code]);
-  });
-}
+    })
+  ).toEqual([f.a.code]);
+});
 
 test("a second account adds a duplicate after confirmation lookup; failed saves retain the draft", async ({
   page,
