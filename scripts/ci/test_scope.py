@@ -211,6 +211,31 @@ class Rules(unittest.TestCase):
                         result = scope.classify([name], lambda _: versions)
                         self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
 
+    def test_chinese_adjacent_legacy_settings_in_both_doc_versions(self):
+        settings = ["FDE_BOOT_ENTRY", "FDE_BIND_HOST", "FDE_GATEWAY_MODE", "FDE_TLS_CONFIG",
+                    "FDE_ADMIN_SOCKET", "FDE_PUBLIC_IP", "FDE_HTTPS_PORT", "FDE_APP_PORT",
+                    "FDE_CERT_CHAIN", "FDE_CERT_KEY", "FDE_CA_FILE"]
+        for name in scope.DEPLOYMENT_DOC_LANES:
+            for setting in settings:
+                for text in [f"回退前请检查{setting}是否指向旧版本。",
+                             f"检查{setting.lower()}是否正确", f"检查{setting.replace('_', '%5F')}是否正确"]:
+                    for versions in [[text, "New integration instructions"], ["Old integration instructions", text]]:
+                        with self.subTest(name=name, text=text, versions=versions):
+                            result = scope.classify([name], lambda _: versions)
+                            self.assertTrue(all(result[k] for k in ("business", "package", "package_vm", "legacy_vm")))
+
+    def test_longer_ascii_identifiers_do_not_select_legacy_vm(self):
+        for name, expected in scope.DEPLOYMENT_DOC_LANES.items():
+            for text in ["检查FDE_BOOT_ENTRY_EXTRA是否正确", "检查FDE_BOOT_ENTRY2是否正确",
+                         "检查FDE_BOOT_ENTRYx是否正确", "检查XFDE_BOOT_ENTRY是否正确",
+                         "检查1FDE_BOOT_ENTRY是否正确", "检查_FDE_BOOT_ENTRY是否正确",
+                         "检查FDE%5FBOOT%5FENTRY%5FEXTRA是否正确",
+                         "检查FDE_GATEWAY_MODE_EXTRA是否正确", "检查FDE_TLS_CONFIG_EXTRA是否正确"]:
+                for versions in [[text, "New integration instructions"], ["Old integration instructions", text]]:
+                    with self.subTest(name=name, text=text, versions=versions):
+                        result = scope.classify([name], lambda _: versions)
+                        self.assertEqual({k for k in ("business", "package", "package_vm", "legacy_vm") if result[k]}, set(expected))
+
     def test_mixed_changes_union_and_renamed_old_topology_never_shrink(self):
         paths = scope.parse_changes(b"R100\0deploy/https/README.md\0docs/deployment/integration-release.md\0")
         self.assertTrue(self.classify(paths)["legacy_vm"])
