@@ -29,97 +29,6 @@ async function setup(page: Page) {
   return { api, projectId, task, req, url, card, read, version };
 }
 
-// Run fault cases first so their existing per-test deadline can report before the suite budget.
-test("oversize, failures, conflicts and lost responses retain or confirm the exact draft", async ({ page }) => {
-  test.setTimeout(120_000);
-  // Fail a stalled UI action promptly so the full runner can print its call log.
-  page.setDefaultTimeout(10_000);
-  console.log("STATUS_NOTES_CHECK setup");
-  const f = await setup(page);
-  const input = f.card.getByRole("textbox", { name: "任务备注" });
-  const blur = () => page.getByRole("heading", { name: "项目需求", exact: true }).click();
-  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
-  const oversized = "完整草稿".repeat(1251);
-  console.log("STATUS_NOTES_CHECK oversize");
-  await input.fill(oversized); await blur();
-  await expect(input).toHaveValue(oversized);
-  await expect(f.card.getByRole("alert")).toContainText("5000");
-  expect((await f.read()).notes).toBe("原备注");
-  await input.fill("故障草稿");
-  console.log("STATUS_NOTES_CHECK failed save");
-  await page.route("**/api/trpc/projectPlan.updateItem*", route => route.abort());
-  await blur();
-  await expect(f.card.getByRole("alert")).toContainText("未能确认");
-  await expect(input).toHaveValue("故障草稿");
-  await page.unroute("**/api/trpc/projectPlan.updateItem*");
-  console.log("STATUS_NOTES_CHECK retry failed save");
-  await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
-  console.log("STATUS_NOTES_CHECK retry clicked");
-  await expect(input).toHaveCount(0);
-  console.log("STATUS_NOTES_CHECK retry editor closed");
-  expect((await f.read()).notes).toBe("故障草稿");
-  console.log("STATUS_NOTES_CHECK retry persisted");
-
-  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
-  console.log("STATUS_NOTES_CHECK conflict editor clicked");
-  await input.fill("冲突草稿");
-  console.log("STATUS_NOTES_CHECK conflict");
-  const before = await f.read();
-  await f.api.projectPlan.updateItem.mutate({ itemId: f.task.id, expectedVersion: before.version,
-    expectedProjectVersion: await f.version(), notes: "其他人新备注" });
-  await blur();
-  await expect(f.card.getByRole("alert")).toContainText("记录已被更新");
-  await expect(input).toHaveValue("冲突草稿");
-  await expect(f.card).toContainText("已保存：其他人新备注");
-  expect((await f.read()).notes).toBe("其他人新备注");
-  console.log("STATUS_NOTES_CHECK retry conflict");
-  await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
-  await expect(input).toHaveCount(0);
-
-  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
-  await input.fill("成功响应丢失");
-  console.log("STATUS_NOTES_CHECK lost notes response");
-  await page.route("**/api/trpc/projectPlan.updateItem*", async route => { await route.fetch(); await route.abort(); });
-  await blur();
-  await expect(input).toHaveCount(0);
-  await expect(page.getByText("回读确认当前值已保存", { exact: true })).toBeVisible();
-  expect((await f.read()).notes).toBe("成功响应丢失");
-  await page.unroute("**/api/trpc/projectPlan.updateItem*");
-
-  await f.card.getByRole("button", { name: "编辑状态：" + f.task.title }).click();
-  console.log("STATUS_NOTES_CHECK blank blocker");
-  await f.card.getByRole("combobox", { name: "任务状态" }).selectOption("blocked");
-  const reason = f.card.getByRole("textbox", { name: "受阻原因" });
-  await reason.fill("  "); await blur();
-  await expect(f.card.getByRole("alert")).toContainText("请填写受阻原因");
-  await reason.fill("丢失响应的受阻原因");
-  console.log("STATUS_NOTES_CHECK lost status response");
-  await page.route("**/api/trpc/projectPlan.changeTaskStatus*", async route => { await route.fetch(); await route.abort(); });
-  await blur();
-  await expect(reason).toHaveCount(0);
-  expect(await f.read()).toMatchObject({ status: "blocked", blockerNote: "丢失响应的受阻原因", notes: "成功响应丢失" });
-});
-
-
-test("failed readback leaves the mounted draft intact and a rejected permission never reports success", async ({ page }) => {
-  const f = await setup(page);
-  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
-  const input = f.card.getByRole("textbox", { name: "任务备注" });
-  await input.fill("回读失败也保留的完整草稿");
-  await page.route(/\/api\/trpc\/[^?]*projectPlan\.(updateItem|list)/, route => route.abort());
-  await page.getByRole("heading", { name: "项目需求", exact: true }).click();
-  await expect(f.card.getByRole("alert")).toContainText("未能确认");
-  await expect(input).toHaveValue("回读失败也保留的完整草稿");
-  await page.unroute(/\/api\/trpc\/[^?]*projectPlan\.(updateItem|list)/);
-  await page.route("**/api/trpc/projectPlan.updateItem*", route => route.fulfill({ status: 403,
-    contentType: "application/json", body: JSON.stringify([{ error: { json: { message: "无权限", code: -32003,
-      data: { code: "FORBIDDEN", httpStatus: 403, path: "projectPlan.updateItem" } } } }]) }));
-  await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
-  await expect(f.card.getByRole("alert")).toContainText("当前无保存权限");
-  await expect(input).toHaveValue("回读失败也保留的完整草稿");
-  expect((await f.read()).notes).toBe("原备注");
-});
-
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`status and notes stay consistent across accounts and views at ${viewport.width}px`, async ({ page, browser }, info) => {
     test.setTimeout(120_000);
@@ -178,3 +87,80 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     } finally { await context.close(); }
   });
 }
+
+test("oversize, failures, conflicts and lost responses retain or confirm the exact draft", async ({ page }) => {
+  test.setTimeout(120_000);
+  // Bound real UI actions so unstable controls fail with a call log instead of exhausting the suite budget.
+  page.setDefaultTimeout(10_000);
+  const f = await setup(page);
+  const input = f.card.getByRole("textbox", { name: "任务备注" });
+  const blur = () => page.getByRole("heading", { name: "项目需求", exact: true }).click();
+  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
+  const oversized = "完整草稿".repeat(1251);
+  await input.fill(oversized); await blur();
+  await expect(input).toHaveValue(oversized);
+  await expect(f.card.getByRole("alert")).toContainText("5000");
+  expect((await f.read()).notes).toBe("原备注");
+  await input.fill("故障草稿");
+  await page.route("**/api/trpc/projectPlan.updateItem*", route => route.abort());
+  await blur();
+  await expect(f.card.getByRole("alert")).toContainText("未能确认");
+  await expect(input).toHaveValue("故障草稿");
+  await page.unroute("**/api/trpc/projectPlan.updateItem*");
+  await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
+  await expect(input).toHaveCount(0);
+  expect((await f.read()).notes).toBe("故障草稿");
+
+  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
+  await input.fill("冲突草稿");
+  const before = await f.read();
+  await f.api.projectPlan.updateItem.mutate({ itemId: f.task.id, expectedVersion: before.version,
+    expectedProjectVersion: await f.version(), notes: "其他人新备注" });
+  await blur();
+  await expect(f.card.getByRole("alert")).toContainText("记录已被更新");
+  await expect(input).toHaveValue("冲突草稿");
+  await expect(f.card).toContainText("已保存：其他人新备注");
+  expect((await f.read()).notes).toBe("其他人新备注");
+  await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
+  await expect(input).toHaveCount(0);
+
+  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
+  await input.fill("成功响应丢失");
+  await page.route("**/api/trpc/projectPlan.updateItem*", async route => { await route.fetch(); await route.abort(); });
+  await blur();
+  await expect(input).toHaveCount(0);
+  await expect(page.getByText("回读确认当前值已保存", { exact: true })).toBeVisible();
+  expect((await f.read()).notes).toBe("成功响应丢失");
+  await page.unroute("**/api/trpc/projectPlan.updateItem*");
+
+  await f.card.getByRole("button", { name: "编辑状态：" + f.task.title }).click();
+  await f.card.getByRole("combobox", { name: "任务状态" }).selectOption("blocked");
+  const reason = f.card.getByRole("textbox", { name: "受阻原因" });
+  await reason.fill("  "); await blur();
+  await expect(f.card.getByRole("alert")).toContainText("请填写受阻原因");
+  await reason.fill("丢失响应的受阻原因");
+  await page.route("**/api/trpc/projectPlan.changeTaskStatus*", async route => { await route.fetch(); await route.abort(); });
+  await blur();
+  await expect(reason).toHaveCount(0);
+  expect(await f.read()).toMatchObject({ status: "blocked", blockerNote: "丢失响应的受阻原因", notes: "成功响应丢失" });
+});
+
+
+test("failed readback leaves the mounted draft intact and a rejected permission never reports success", async ({ page }) => {
+  const f = await setup(page);
+  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
+  const input = f.card.getByRole("textbox", { name: "任务备注" });
+  await input.fill("回读失败也保留的完整草稿");
+  await page.route(/\/api\/trpc\/[^?]*projectPlan\.(updateItem|list)/, route => route.abort());
+  await page.getByRole("heading", { name: "项目需求", exact: true }).click();
+  await expect(f.card.getByRole("alert")).toContainText("未能确认");
+  await expect(input).toHaveValue("回读失败也保留的完整草稿");
+  await page.unroute(/\/api\/trpc\/[^?]*projectPlan\.(updateItem|list)/);
+  await page.route("**/api/trpc/projectPlan.updateItem*", route => route.fulfill({ status: 403,
+    contentType: "application/json", body: JSON.stringify([{ error: { json: { message: "无权限", code: -32003,
+      data: { code: "FORBIDDEN", httpStatus: 403, path: "projectPlan.updateItem" } } } }]) }));
+  await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
+  await expect(f.card.getByRole("alert")).toContainText("当前无保存权限");
+  await expect(input).toHaveValue("回读失败也保留的完整草稿");
+  expect((await f.read()).notes).toBe("原备注");
+});
