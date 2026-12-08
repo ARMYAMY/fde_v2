@@ -152,7 +152,7 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
   );
   const plan = trpc.projectPlan.list.useQuery(
     { projectId },
-    { enabled: flags.data?.projectPlan === true, retry: false }
+    { enabled: flags.data?.projectPlan === true, retry: false, staleTime: 0 }
   );
   const [local, setLocal] = useProjectLocal(
     projectId,
