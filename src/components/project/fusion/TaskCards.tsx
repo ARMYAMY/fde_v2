@@ -1,3 +1,5 @@
+import { planDatesError } from "../../../../domain/project/planDates";
+import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { useRef, useState } from "react";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
@@ -66,6 +68,7 @@ function TaskCard({
   const [status, setStatus] = useState<Status>("not_started");
   const [owner, setOwner] = useState<number | null>(null);
   const [collabs, setCollabs] = useState<number[]>([]);
+  const peopleVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const { user } = useAuth();
   const notify = useNotify();
   const confirm = useConfirm();
@@ -76,16 +79,18 @@ function TaskCard({
   const assign = trpc.projectPlan.assignTask.useMutation(mutationOptions);
   const changeStatus =
     trpc.projectPlan.changeTaskStatus.useMutation(mutationOptions);
+  const dateVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const cancel = useRef(false);
   const inFlight = useRef(false);
   const canEdit = editable && model.canWrite && model.planEnabled;
   const canStatus =
     canEdit && (model.canManage || user?.id === task.ownerUserId);
   const canField = (next: Field) =>
-    canEdit && (next === "status" ? canStatus : true);
+    canEdit && (next === "status" ? canStatus : next === "people" ? model.canManage : true);
   function open(next: Field) {
     if (!canField(next) || model.busy) return;
     cancel.current = false;
+    if (next === "date") dateVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
     setDraft(
       next === "notes"
         ? (task.notes ?? "")
@@ -93,8 +98,9 @@ function TaskCard({
           ? (task.blockerNote ?? "")
           : task.title
     );
+    peopleVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
     setOwner(task.ownerUserId);
-    setCollabs(model.local.collaborators[task.id] ?? []);
+    setCollabs((task.collaborators ?? []).map(person => person.userId));
     setStart(task.plannedStartDate ?? "");
     setEnd(task.plannedEndDate ?? "");
     setStatus(
@@ -111,12 +117,9 @@ function TaskCard({
       return;
     let apply: (() => Promise<unknown>) | null = null;
     if (field === "date") {
-      if (!!start !== !!end || (start && start > end)) {
-        notify.error(
-          "计划时间未保存",
-          "请同时填写开始和结束日期，开始日应早于或等于结束日。"
-        );
-        setField(null);
+      const dateError = planDatesError(start || null, end || null);
+      if (dateError) {
+        notify.error("计划时间未保存", dateError);
         return;
       }
       if (
@@ -126,28 +129,17 @@ function TaskCard({
         apply = () =>
           update.mutateAsync({
             itemId: task.id,
-            ...ids,
+            ...dateVersion.current,
             plannedStartDate: start || null,
             plannedEndDate: end || null,
           });
     } else if (field === "people") {
-      const next = collabs.filter(id => id !== owner);
-      const changed =
-        next.join() !== (model.local.collaborators[task.id] ?? []).join();
-      if (owner !== task.ownerUserId || changed)
-        apply = async () => {
-          if (owner !== task.ownerUserId)
-            await assign.mutateAsync({
-              taskId: task.id,
-              ...ids,
-              ownerUserId: owner,
-            });
-          if (changed)
-            model.setLocal(old => ({
-              ...old,
-              collaborators: { ...old.collaborators, [task.id]: next },
-            }));
-        };
+      const next = [...new Set(collabs)].sort((a, b) => a - b);
+      const previous = (task.collaborators ?? []).map(person => person.userId).sort((a, b) => a - b);
+      if (owner !== task.ownerUserId || next.join() !== previous.join())
+        apply = () => assign.mutateAsync({
+          taskId: task.id, ...peopleVersion.current, ownerUserId: owner, collaboratorIds: next,
+        });
     } else if (field === "status") {
       if (nextStatus === "blocked" && !draft.trim()) {
         notify.error("请填写受阻原因");
@@ -185,7 +177,9 @@ function TaskCard({
     }
     inFlight.current = true;
     try {
-      if (await model.run(apply)) setField(null);
+      const saved = await model.run(apply, "已保存", field === "date" ? "排期保存未确认，请核对最新日期" : "操作未完成");
+      // Close stale date drafts after recovery; reopening captures the fetched versions.
+      if (saved || field === "date") setField(null);
     } finally {
       inFlight.current = false;
     }
@@ -332,11 +326,21 @@ function TaskCard({
             <select
               className="p1-select"
               autoFocus
-              disabled={!model.canManage}
+              disabled={!model.canManage || model.busy}
               value={owner ?? ""}
-              onChange={e => setOwner(Number(e.target.value) || null)}
+              onChange={e => {
+                const nextOwner = Number(e.target.value) || null;
+                if (nextOwner && collabs.includes(nextOwner)) {
+                  setCollabs(ids => ids.filter(id => id !== nextOwner));
+                  notify.info("已将该成员从协作人调整为主负责人");
+                }
+                setOwner(nextOwner);
+              }}
             >
               <option value="">待分配</option>
+              {owner !== null && !model.members.some(m => m.userId === owner) && (
+                <option value={owner} disabled>{task.ownerName ?? "原负责人"}（已离开项目，请重新选择）</option>
+              )}
               {model.members.map(m => (
                 <option key={m.userId} value={m.userId}>
                   {memberName(m)}
@@ -346,6 +350,19 @@ function TaskCard({
           </label>
           <span className="p15-popover-label">协作人</span>
           <div className="p15-collaborator-options">
+            {(task.collaborators ?? []).filter(person =>
+              person.userId !== owner && !model.members.some(member => member.userId === person.userId)
+            ).map(person => (
+              <label key={person.userId}>
+                <input type="checkbox" checked={collabs.includes(person.userId)}
+                  disabled={model.busy}
+                  onChange={event => {
+                    if (event.target.checked) notify.info("已离开项目的成员只能移除；取消编辑可保留原分工。");
+                    else setCollabs(ids => ids.filter(id => id !== person.userId));
+                  }} />
+                {person.displayName || person.username}（已离开项目，可移除）
+              </label>
+            ))}
             {model.members
               .filter(m => m.userId !== owner)
               .map(m => (
@@ -353,6 +370,7 @@ function TaskCard({
                   <input
                     type="checkbox"
                     checked={collabs.includes(m.userId)}
+                    disabled={model.busy}
                     onChange={e =>
                       setCollabs(list =>
                         e.target.checked
@@ -413,7 +431,9 @@ function TaskCard({
       {cell(
         "date",
         "计划时间",
-        task.plannedStartDate || task.plannedEndDate ? (
+        planDatesError(task.plannedStartDate, task.plannedEndDate) ? (
+          <span className="p15-date-error" title={planDatesError(task.plannedStartDate, task.plannedEndDate)!}>历史排期异常，请重新设置</span>
+        ) : task.plannedStartDate || task.plannedEndDate ? (
           <>
             <span>{task.plannedStartDate || "待安排"}</span>
             <span>— {task.plannedEndDate || "待安排"}</span>
@@ -434,6 +454,7 @@ function TaskCard({
               autoFocus
               type="date"
               aria-label="计划开始日期"
+              disabled={model.busy}
               value={start}
               onChange={e => setStart(e.target.value)}
             />
@@ -444,13 +465,14 @@ function TaskCard({
               type="date"
               min={start || undefined}
               aria-label="计划结束日期"
+              disabled={model.busy}
               value={end}
               onChange={e => setEnd(e.target.value)}
             />
           </label>
-          {start && end && start > end && (
+          {planDatesError(start || null, end || null) && (
             <p className="p15-date-error" role="alert">
-              结束日期不能早于开始日期
+              {planDatesError(start || null, end || null)}
             </p>
           )}
         </div>,
@@ -474,6 +496,8 @@ function TaskCard({
         />,
         "p24-text-value"
       )}
+      {canEdit && <TaskRequirementEditor task={task} projectId={model.projectId} requirements={model.reqs}
+        canManage={model.canManage} disabled={model.busy} onSaved={model.refresh} />}
     </article>
   );
 }

@@ -1,3 +1,4 @@
+import { isBusinessDate, planDatesError } from "../../../../domain/project/planDates";
 import { fusionStages as stages } from "./stages";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
@@ -53,7 +54,7 @@ export function civilDay(date: Date) {
   );
 }
 export function dayValue(value: string | null | undefined) {
-  if (!value) return null;
+  if (!value || !isBusinessDate(value)) return null;
   const day = Date.parse(value + "T00:00:00Z") / 86400000;
   return Number.isFinite(day) ? day : null;
 }
@@ -79,6 +80,7 @@ export function dayLabel(day: number, mode: "short" | "long" = "short") {
     : d.getUTCMonth() + 1 + "/" + d.getUTCDate();
 }
 export function taskRange(task: Task) {
+  if (planDatesError(task.plannedStartDate, task.plannedEndDate)) return null;
   const start = dayValue(task.plannedStartDate),
     end = dayValue(task.plannedEndDate);
   return start === null && end === null
@@ -138,7 +140,7 @@ export function projectSchedule(
       color: stageColors[index],
       rows,
       percent: rows.length ? Math.round((100 * done) / rows.length) : 0,
-      start: dayValue(firstTask?.plannedStartDate),
+      start: firstTask ? taskRange(firstTask)?.start ?? null : null,
     };
   });
   return { reqs, tasks, byRequirement, groups };
@@ -267,8 +269,7 @@ export function requirementStatus(tasks: Task[]): Status {
 export function memberName(member: Member) {
   return member.displayName || member.username;
 }
-export function taskPeople(task: Task, model: Model) {
-  const collab = model.local.collaborators[task.id] ?? [];
+export function taskPeople(task: Task, _model: Model) {
   return [
     ...(task.ownerUserId
       ? [
@@ -279,8 +280,8 @@ export function taskPeople(task: Task, model: Model) {
           },
         ]
       : []),
-    ...model.members
-      .filter(m => m.userId !== task.ownerUserId && collab.includes(m.userId))
-      .map(m => ({ id: m.userId, name: memberName(m), role: "协作" })),
+    ...(task.collaborators ?? [])
+      .filter(m => m.userId !== task.ownerUserId)
+      .map(m => ({ id: m.userId, name: m.displayName || m.username, role: "协作" })),
   ];
 }

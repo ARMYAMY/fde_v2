@@ -1103,6 +1103,7 @@ describe("AI project review workflow on isolated SQLite", () => {
         operation: "update",
         targetEntityId: parent.entityId,
         title: "第二阶段",
+        plannedStartDate: "2026-03-01",
         plannedEndDate: "2026-03-01",
       })
     );
@@ -2056,7 +2057,7 @@ describe("AI project review workflow on isolated SQLite", () => {
     const after = snapshot();
     await expect(
       f.ownerApi.requirement.confirmAndCreateTask(input)
-    ).rejects.toThrow();
+    ).resolves.toEqual(result);
     expect(snapshot()).toEqual(after);
     expect(
       (await f.ownerApi.requirement.get({ requirementId: req.id })).ownerUserId
@@ -2848,4 +2849,19 @@ describe("evidence attachment and rejection compatibility", () => {
       .rejects.toMatchObject({ code: "NOT_FOUND", message: "候选不存在" });
     expect(snapshot()).toEqual(after);
   });
+});
+
+it.each([
+  { plannedStartDate: null, dueDate: "2026-03-01" },
+  { plannedStartDate: "2026-02-30", dueDate: "2026-03-01" },
+  { plannedStartDate: "2026-03-02", dueDate: "2026-03-01" },
+])("rejects invalid AI task dates without changing facts or review state: %j", async dates => {
+  const f = fixture();
+  const accept = f.ownerApi.projectMemory.acceptAiCandidate;
+  const parent = await accept(f.add(phase));
+  const req = await accept(f.add(requirement));
+  const candidate = f.add({ ...task, ...dates, requirementCandidateKeys: [], dependsOnKeys: [], requirementIds: [req.entityId] });
+  const before = snapshot();
+  await expect(accept({ ...candidate, phaseId: parent.entityId })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  expect(snapshot()).toEqual(before);
 });

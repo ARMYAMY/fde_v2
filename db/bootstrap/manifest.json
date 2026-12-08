@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261208-ai-v3-customer-master",
-  "initialSource": "ae81ccbaf7d5ceaa80ba6c1bbe057843c90ba331",
-  "schemaSha256": "307974e2edcf146424d382203381e96e2a403409f209f98d12d86326540d1125",
+  "baselineId": "fde-core-20261208-ai-v4-task-people",
+  "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
+  "schemaSha256": "5120506dde0b4218b32ea78b1479553acb6962fdde8be4300cf5792e4314b394",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -57,6 +57,12 @@
       "kind": "schema",
       "file": "customer-master-profiles.sql",
       "sha256": "11882d39d23c7374da777489c3637dd5b7a0904f66d815fe4904e89e7e7000bd"
+    },
+    {
+      "id": "20261208-task-collaborators-v1",
+      "kind": "schema",
+      "file": "task-collaborators.sql",
+      "sha256": "a2633f979dcd9de6fea397f40853442f7fb9a2b97a0f3697f1e71a75dca847b7"
     }
   ]
 }
