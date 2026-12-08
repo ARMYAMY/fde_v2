@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
-test.afterEach(async ({}, info) => {
+test.afterEach(async ({ page: _page }, info) => {
   if (info.status !== info.expectedStatus)
     console.error(
       "TASK_TITLE_FAILURE",
