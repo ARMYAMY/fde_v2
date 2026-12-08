@@ -72,6 +72,7 @@ for (const width of [1440, 1024, 390, 375]) {
       await expect(card).toContainText("暂无任务");
       await expect(remove).toHaveCount(0);
       await page.reload();
+      await page.getByRole("button", { name: "展开需求 " + f.a.title, exact: true }).click();
       await expect(page.locator("#fusion-req-" + f.a.id)).toContainText("0项任务");
       await member.reload();
       await expect(member.getByRole("button", { name: /：保留任务$/ }).first()).toBeVisible();
@@ -80,6 +81,7 @@ for (const width of [1440, 1024, 390, 375]) {
       await expect(member.getByRole("button", { name: /：保留任务$/ }).first()).toBeVisible();
       await expect(member.getByRole("button", { name: /：待删除任务$/ })).toHaveCount(0);
       await member.goto(f.url + "?tab=requirements");
+      await member.getByRole("button", { name: "展开需求 " + f.a.title, exact: true }).click();
       await expect(member.locator("#fusion-req-" + f.a.id)).toContainText("0项任务");
       await expect(member.locator(".p17-gantt-labels").getByRole("button", { name: f.b.title, exact: true })).toBeVisible();
       await member.goto(f.url + "?tab=overview");
