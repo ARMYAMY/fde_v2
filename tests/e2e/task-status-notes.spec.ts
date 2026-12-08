@@ -32,6 +32,8 @@ async function setup(page: Page) {
 // Run fault cases first so their existing per-test deadline can report before the suite budget.
 test("oversize, failures, conflicts and lost responses retain or confirm the exact draft", async ({ page }) => {
   test.setTimeout(120_000);
+  // Fail a stalled UI action promptly so the full runner can print its call log.
+  page.setDefaultTimeout(10_000);
   console.log("STATUS_NOTES_CHECK setup");
   const f = await setup(page);
   const input = f.card.getByRole("textbox", { name: "任务备注" });
@@ -52,10 +54,14 @@ test("oversize, failures, conflicts and lost responses retain or confirm the exa
   await page.unroute("**/api/trpc/projectPlan.updateItem*");
   console.log("STATUS_NOTES_CHECK retry failed save");
   await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
+  console.log("STATUS_NOTES_CHECK retry clicked");
   await expect(input).toHaveCount(0);
+  console.log("STATUS_NOTES_CHECK retry editor closed");
   expect((await f.read()).notes).toBe("故障草稿");
+  console.log("STATUS_NOTES_CHECK retry persisted");
 
   await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
+  console.log("STATUS_NOTES_CHECK conflict editor clicked");
   await input.fill("冲突草稿");
   console.log("STATUS_NOTES_CHECK conflict");
   const before = await f.read();
