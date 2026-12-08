@@ -1,3 +1,4 @@
+import { createBusinessId } from "@/lib/businessId";
 import { useRef, useState } from "react";
 import {
   REQUIREMENT_STAGES,
@@ -53,6 +54,11 @@ export function RequirementCard({
   const createTasks = trpc.projectPlan.createTasks.useMutation(mutationOptions);
   const confirmTask =
     trpc.requirement.confirmAndCreateTask.useMutation(mutationOptions);
+  const pendingCreate = useRef<
+    { kind: "create"; input: Parameters<typeof createTasks.mutateAsync>[0] } |
+    { kind: "confirm"; input: Parameters<typeof confirmTask.mutateAsync>[0] } | null
+  >(null);
+  const [hasPendingCreate, setHasPendingCreate] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmationNote, setConfirmationNote] = useState("");
   const canRename =
@@ -145,11 +151,12 @@ export function RequirementCard({
   async function addTask() {
     const phaseId = model.phases.find(p => p.title === stage)?.id;
     const task = { title: "新任务", priority: "medium" as const };
-    if (req.status === "proposed" && !confirming) {
+    if (!pendingCreate.current && req.status === "proposed" && !confirming) {
       setConfirming(true);
       return;
     }
     if (
+      !pendingCreate.current &&
       req.status === "proposed" &&
       !confirmationNote.trim() &&
       !req.sourceCount
@@ -158,24 +165,49 @@ export function RequirementCard({
       return;
     }
     if (
-      await model.run(
-        () =>
-          req.status === "proposed"
-            ? confirmTask.mutateAsync({
-                requirementId: req.id,
-                expectedVersion: req.version,
-                expectedProjectVersion: model.projectVersion,
-                confirmationNote: confirmationNote.trim() || null,
-                task: { ...task, phaseId },
-              })
-            : createTasks.mutateAsync({
-                projectId: model.projectId,
-                phaseId,
-                expectedProjectVersion: model.projectVersion,
-                tasks: [{ ...task, requirementIds: [req.id] }],
-              }),
-        "已新增任务"
-      )
+      await model.run(async () => {
+        try {
+          pendingCreate.current ??=
+            req.status === "proposed"
+              ? {
+                  kind: "confirm",
+                  input: {
+                    requirementId: req.id,
+                    expectedVersion: req.version,
+                    expectedProjectVersion: model.projectVersion,
+                    confirmationNote: confirmationNote.trim() || null,
+                    task: { ...task, phaseId },
+                    operationId: createBusinessId(),
+                  },
+                }
+              : {
+                  kind: "create",
+                  input: {
+                    projectId: model.projectId,
+                    phaseId,
+                    expectedProjectVersion: model.projectVersion,
+                    tasks: [{ ...task, requirementIds: [req.id] }],
+                    operationId: createBusinessId(),
+                  },
+                };
+          setHasPendingCreate(true);
+          const pending = pendingCreate.current;
+          if (pending.kind === "confirm")
+            await confirmTask.mutateAsync(pending.input);
+          else await createTasks.mutateAsync(pending.input);
+          pendingCreate.current = null;
+        } catch (e) {
+          if (
+            ["CONFLICT", "BAD_REQUEST", "FORBIDDEN", "NOT_FOUND"].includes(
+              (e as { data?: { code?: string } }).data?.code ?? ""
+            )
+          )
+            pendingCreate.current = null;
+          throw e;
+        } finally {
+          setHasPendingCreate(pendingCreate.current !== null);
+        }
+      }, "已新增任务")
     ) {
       setConfirming(false);
       setConfirmationNote("");
@@ -338,7 +370,7 @@ export function RequirementCard({
                 onClick={() => void addTask()}
               >
                 <Plus />
-                新增任务
+                {hasPendingCreate ? "重试新增任务" : "新增任务"}
               </Button>
             )}
           </header>
