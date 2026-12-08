@@ -20,6 +20,12 @@ async function setup(page: Page) {
     { title: "待删除任务", priority: "medium", requirementIds: [a.id], ownerUserId: 3, plannedStartDate: today, plannedEndDate: today },
     { title: "保留任务", priority: "medium", requirementIds: [b.id], plannedStartDate: today, plannedEndDate: today },
   ] });
+  // Old browser-only deletion must no longer hide a server task.
+  await page.evaluate(({ projectId, taskId }) => {
+    localStorage.setItem(`fde:project-ui:v1:2:${projectId}`, JSON.stringify({ planning: {
+      stages: {}, collaborators: {}, hiddenRequirements: [], hiddenTasks: [taskId], order: "desc",
+    } }));
+  }, { projectId, taskId: tasks[0].id });
   const url = `/#/projects/${projectId}`;
   await page.goto(url + "?tab=requirements");
   await page.getByRole("button", { name: "展开需求 " + a.title, exact: true }).click();

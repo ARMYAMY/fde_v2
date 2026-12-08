@@ -943,7 +943,7 @@ export function FusionOrganizer({
               .flatMap(p => p.items)
               .filter(
                 i =>
-                  !overview.reviews?.some(h =>
+                  i.acceptedTargetDeleted || !overview.reviews?.some(h =>
                     h.id === "server-" + i.aiRunId &&
                     h.items.some(item => item.candidateId === i.id ||
                       (item.candidateId === undefined && item.accepted &&

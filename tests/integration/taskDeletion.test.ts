@@ -255,6 +255,26 @@ it("moves A to B, deletes the last task, then withdraws both requirements withou
   expect((await f.api.projectPlan.eventHistory({ itemId: task.id })).filter(r => r.event.eventType === "deleted")).toHaveLength(1);
 });
 
+it("recomputes phase progress and zero-task state while keeping cancelled tasks distinct from deleted tasks", async () => {
+  const f = fixture();
+  const projectId = f.target.projectId;
+  const phase = await f.api.projectPlan.createPhase({ projectId, title: "阶段", expectedProjectVersion: f.version() });
+  const [done, waiting, cancelled] = await f.api.projectPlan.createTasks({ projectId, phaseId: phase.id,
+    expectedProjectVersion: f.version(), tasks: ["已完成", "待执行", "已取消"].map(title => ({ title, priority: "medium" as const, requirementIds: [f.req.id] })) });
+  db.update(schema.projectPlanItems).set({ status: "done", progress: 100 }).where(eq(schema.projectPlanItems.id, done.id)).run();
+  db.update(schema.projectPlanItems).set({ status: "cancelled" }).where(eq(schema.projectPlanItems.id, cancelled.id)).run();
+  expect((await f.memberApi.projectPlan.list({ projectId })).phases[0].progress).toBe(50);
+  await f.api.projectPlan.deleteTask(await deletion(f, waiting.id));
+  expect((await f.memberApi.projectPlan.list({ projectId })).phases[0]).toMatchObject({ progress: 100, status: "done" });
+  await f.api.projectPlan.deleteTask(await deletion(f, done.id));
+  expect((await f.memberApi.projectPlan.list({ projectId })).phases[0].tasks.map(t => t.id)).toEqual([cancelled.id]);
+  await f.api.projectPlan.deleteTask(await deletion(f, cancelled.id));
+  const plan = await f.memberApi.projectPlan.list({ projectId });
+  expect(plan.phases[0]).toMatchObject({ progress: 0, status: "not_started", tasks: [] });
+  expect(plan.summary).toMatchObject({ total: 0, completed: 0, overallProgress: 0 });
+  expect((await f.memberApi.requirement.list({ projectId })).find(r => r.id === f.req.id)?.taskCount).toBe(0);
+});
+
 it("serializes concurrent exact retries and rejects phases or ambiguous historical ownership", async () => {
   const f = fixture(); const [task] = await f.add("并发删除"); const input = await deletion(f, task.id);
   const results = await Promise.all([f.api.projectPlan.deleteTask(input), f.api.projectPlan.deleteTask(input)]);
@@ -284,4 +304,3 @@ it("retains accepted AI records and explicitly marks their removed task", async 
   expect(history.items.find(row => row.id === candidate.id)).toMatchObject({ status: "accepted", acceptedTargetDeleted: true, payloadJson: { title: "历史目标" } });
   expect(db.select().from(schema.projectAiCandidates).where(eq(schema.projectAiCandidates.id, candidate.id)).get()).toEqual(candidate);
 });
-
