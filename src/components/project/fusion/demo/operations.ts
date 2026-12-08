@@ -1,3 +1,4 @@
+import { sampleTaskTitleCheck } from "./taskTitles";
 import seed from "./sample-project.json";
 import { readBrowserData, type BrowserData } from "./data";
 import { browserProjectId } from "./enabled";
@@ -36,6 +37,10 @@ function read(state: BrowserData, path: string, input: Record<string, unknown>) 
       return state.detail;
     case "project.getOverview":
       return overview(state);
+    case "projectPlan.checkTaskTitle":
+      if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
+      return sampleTaskTitleCheck([...state.plan.phases.flatMap(p => p.tasks), ...state.plan.unassignedTasks],
+        String(input.title ?? ""), typeof input.excludeTaskId === "number" ? input.excludeTaskId : undefined);
     case "projectPlan.list":
       return { ...state.plan,
         phases: state.plan.phases.map(phase => ({ ...phase, tasks: phase.tasks.filter(task => !task.deletedAt) })),

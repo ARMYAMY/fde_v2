@@ -1,3 +1,4 @@
+import { useTaskTitles, TaskTitleCancelled } from "./useTaskTitles";
 import { DeleteTaskButton } from "./DeleteTaskButton";
 import { planDatesError } from "../../../../domain/project/planDates";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
@@ -63,6 +64,7 @@ function TaskCard({
 }) {
   const [field, setField] = useState<Field | null>(null);
   const [draft, setDraft] = useState("");
+  const [savingName, setSavingName] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [status, setStatus] = useState<Status>("not_started");
@@ -71,6 +73,7 @@ function TaskCard({
   const peopleVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const { user } = useAuth();
   const notify = useNotify();
+  const titles = useTaskTitles(model.projectId);
   const mutationOptions = {
     trpc: { context: { fusionProjectId: model.projectId } },
   };
@@ -81,13 +84,14 @@ function TaskCard({
   const dateVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const cancel = useRef(false);
   const inFlight = useRef(false);
+  const titleApproval = useRef<string | undefined>(undefined);
   const canEdit = editable && model.canWrite && model.planEnabled;
   const canStatus =
     canEdit && (model.canManage || user?.id === task.ownerUserId);
   const canField = (next: Field) =>
     canEdit && (next === "status" ? canStatus : next === "people" ? model.canManage : true);
   function open(next: Field) {
-    if (!canField(next) || model.busy) return;
+    if (!canField(next) || model.busy || inFlight.current) return;
     cancel.current = false;
     if (next === "date") dateVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
     setDraft(
@@ -161,8 +165,9 @@ function TaskCard({
         return;
       }
       if (draft.trim() !== task.title)
-        apply = () =>
-          update.mutateAsync({ itemId: task.id, ...ids, title: draft.trim() });
+        apply = async () => {
+          return update.mutateAsync({ itemId: task.id, ...ids, title: draft.trim(), duplicateTitleConfirmation: titleApproval.current });
+        };
     } else if (draft.trim() !== (task.notes ?? ""))
       apply = () =>
         update.mutateAsync({
@@ -175,12 +180,18 @@ function TaskCard({
       return;
     }
     inFlight.current = true;
+    if (field === "title") setSavingName(true);
     try {
+      if (field === "title") titleApproval.current = await titles.approve(draft, task.id);
       const saved = await model.run(apply, "已保存", field === "date" ? "排期保存未确认，请核对最新日期" : "操作未完成");
       // Close stale date drafts after recovery; reopening captures the fetched versions.
       if (saved || field === "date") setField(null);
+    } catch (error) {
+      if (!(error instanceof TaskTitleCancelled))
+        notify.error("名称未保存", error instanceof Error ? error.message : "请重试");
     } finally {
       inFlight.current = false;
+      setSavingName(false);
     }
   }
   const people = taskPeople(task, model);
@@ -218,7 +229,7 @@ function TaskCard({
         }}
         onKeyDown={event => {
           if (!showing || event.nativeEvent.isComposing) return;
-          if (event.key === "Escape" && !model.busy) {
+          if (event.key === "Escape" && !model.busy && !inFlight.current) {
             event.stopPropagation();
             cancel.current = true;
             setField(null);
@@ -266,6 +277,8 @@ function TaskCard({
           className="p15-inline-title-input"
           autoFocus
           aria-label="任务名称"
+          readOnly={savingName || model.busy}
+          aria-busy={savingName || model.busy}
           value={draft}
           maxLength={200}
           onChange={e => setDraft(e.target.value)}
@@ -461,6 +474,7 @@ function TaskCard({
         />,
         "p24-text-value"
       )}
+      {titles.confirmation}
       {canEdit && <TaskRequirementEditor task={task} projectId={model.projectId} requirements={model.reqs}
         canManage={model.canManage} disabled={model.busy} onSaved={model.refresh} />}
     </article>
