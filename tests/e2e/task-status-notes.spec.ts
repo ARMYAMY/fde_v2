@@ -16,6 +16,8 @@ async function setup(page: Page) {
   const [task] = await api.projectPlan.createTasks.mutate({ projectId, expectedProjectVersion: await version(),
     tasks: [{ title: "状态备注合成任务", priority: "medium", requirementIds: [req.id], ownerUserId: 2,
       plannedStartDate: day, plannedEndDate: day, notes: "原备注" }] });
+  await api.projectPlan.assignTask.mutate({ taskId: task.id, expectedVersion: task.version,
+    expectedProjectVersion: await version(), ownerUserId: 2, collaboratorIds: [3] });
   const url = `/#/projects/${projectId}?tab=requirements&requirement=${req.id}`;
   await page.goto(url);
   const card = page.locator(`[data-task-id="${task.id}"]`);
@@ -58,8 +60,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await reader.getByRole("button", { name: "切换到项目日历" }).click();
         await expect(reader.getByRole("button", { name: new RegExp("：" + f.task.title + "$" ) }).first()).toBeVisible();
         await reader.goto(`/#/projects/${f.projectId}?tab=overview`);
-        if (status === "blocked") await expect(reader.locator(".fo-person.is-blocked")).toContainText("等待验收接口");
-        else await expect(reader.locator(".fo-person.is-blocked")).toHaveCount(0);
+        if (status === "blocked") {
+          await expect(reader.locator(".fo-person.is-blocked")).toHaveCount(2);
+          await expect(reader.locator(".fo-person.is-blocked").filter({ hasText: "正在协作：" })).toContainText("等待验收接口");
+          await expect(reader.locator(".fo-person.is-blocked").filter({ hasText: "正在处理：" })).toContainText("等待验收接口");
+        } else {
+          await expect(reader.locator(".fo-person.is-blocked")).toHaveCount(0);
+          if (status === "in_progress" || status === "not_started")
+            await expect(reader.locator(".fo-person").filter({ hasText: "正在协作：" })).toContainText(f.task.title);
+          else await expect(reader.locator(".fo-person").filter({ hasText: "正在协作：" })).toHaveCount(0);
+        }
+        expect((await f.read()).collaborators.map(person => person.userId)).toEqual([3]);
       }
       await page.goto(f.url);
       await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();

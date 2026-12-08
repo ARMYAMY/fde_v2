@@ -17,48 +17,35 @@ export type AccessActor = { id: number; role: string };
 
 type ProjectIdColumn = SQL | SQLiteColumn;
 
-function projectReadScope(actor: AccessActor, projectIdColumn: ProjectIdColumn): SQL | undefined {
-  if (actor.role === "admin") return undefined;
-  return sql`EXISTS (
-    SELECT 1
-    FROM projects p_scope
-    WHERE p_scope.id = ${projectIdColumn}
-      AND (
-        p_scope.access_level = 'internal'
-        OR EXISTS (
-          SELECT 1
-          FROM project_members pm_scope
-          WHERE pm_scope.project_id = p_scope.id
-            AND pm_scope.user_id = ${actor.id}
-            AND pm_scope.left_at IS NULL
-            AND (
-              p_scope.access_level <> 'confidential'
-              OR pm_scope.role = 'owner'
-              OR pm_scope.can_view_confidential = 1
-            )
-        )
-      )
-  )`;
-}
-
-/** 项目列表/详情使用的范围谓词（与原先 projectRepository.projectScope 同口径）。 */
-export function projectScope(actor: AccessActor): SQL | undefined {
-  if (actor.role === "admin") return undefined;
+/** SQL counterpart of domain/project/access.ts. Unknown levels grant no member access. */
+function readableProject(actor: AccessActor, id: ProjectIdColumn, level: ProjectIdColumn, owner: ProjectIdColumn): SQL {
   return sql`(
-    ${projects.accessLevel} = 'internal'
+    ${level} = 'internal'
+    OR (${level} = 'confidential' AND ${owner} = ${actor.id})
     OR EXISTS (
-      SELECT 1
-      FROM project_members pm_scope_read
-      WHERE pm_scope_read.project_id = ${projects.id}
-        AND pm_scope_read.user_id = ${actor.id}
-        AND pm_scope_read.left_at IS NULL
+      SELECT 1 FROM project_members pm_scope
+      WHERE pm_scope.project_id = ${id}
+        AND pm_scope.user_id = ${actor.id}
+        AND pm_scope.left_at IS NULL
         AND (
-          ${projects.accessLevel} <> 'confidential'
-          OR pm_scope_read.role = 'owner'
-          OR pm_scope_read.can_view_confidential = 1
+          ${level} = 'restricted'
+          OR (${level} = 'confidential' AND (pm_scope.role = 'owner' OR pm_scope.can_view_confidential = 1))
         )
     )
   )`;
+}
+
+function projectReadScope(actor: AccessActor, projectIdColumn: ProjectIdColumn): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM projects p_scope
+    WHERE p_scope.id = ${projectIdColumn}
+      AND ${readableProject(actor, sql`p_scope.id`, sql`p_scope.access_level`, sql`p_scope.owner_user_id`)}
+  )`;
+}
+
+export function projectScope(actor: AccessActor): SQL | undefined {
+  if (actor.role === "admin") return undefined;
+  return readableProject(actor, projects.id, projects.accessLevel, projects.ownerUserId);
 }
 
 /** 报价列表/详情：负责人、未挂项目（视同 internal）或项目可读者。columns 允许传入带表别名的列（如记忆检索里的 q.*）。 */
@@ -71,14 +58,14 @@ export function quoteScope(
   },
 ): SQL | undefined {
   if (actor.role === "admin" || options.readAll) return undefined;
-  const projectPredicate = projectReadScope(actor, columns.projectId) ?? sql`1 = 1`;
+  const projectPredicate = projectReadScope(actor, columns.projectId);
   return sql`(${columns.ownerUserId} = ${actor.id} OR ${columns.projectId} IS NULL OR ${projectPredicate})`;
 }
 
 /** 合同列表：合同所属报价负责人、未挂项目（视同 internal）或项目可读者。 */
 export function contractScope(actor: AccessActor, options: { readAll?: boolean } = {}): SQL | undefined {
   if (actor.role === "admin" || options.readAll) return undefined;
-  const projectPredicate = projectReadScope(actor, sql`q_scope.project_id`) ?? sql`1 = 1`;
+  const projectPredicate = projectReadScope(actor, sql`q_scope.project_id`);
   return sql`EXISTS (
     SELECT 1
     FROM quotes q_scope

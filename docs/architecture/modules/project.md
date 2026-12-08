@@ -116,6 +116,8 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 ## 需求撤回与任务归属（#197）
 
+#213 的任务归属增量入口为 [taskRequirements](../../../api/application/project/taskRequirements.ts) 与 [taskOperations](../../../api/application/project/taskOperations.ts)，界面复用 [TaskRequirementEditor](../../../src/components/project/fusion/TaskRequirementEditor.tsx)。复用既有项目事件保存事务回执，历史异常由管理者核对快照后显式修复，不自动选择归属。兼容、恢复和专属测试见 [#213 说明](../../tasks/213-task-requirements.md)，实际验证状态以对应 PR 为准。
+
 项目负责人或系统管理员通过需求卡片预览服务端任务集合，确认后在同一写事务中撤回需求和任务。重新校验项目版本、需求版本和任务 ID 及版本。集合变化需重新确认，涉及历史多重归属时提示任务并保留整组数据。任务新增要求一条同项目的有效需求，改挂需要明确原归属。AI 行动项在人工采纳时执行同一约束。
 
 需求修订、任务事件、交付引用和资料原件保留。工作视图、搜索、统计与新的关联选择排除已删除记录。发布前应在一致副本上运行随构建提供的 `migrate-workspace-plan` 扩展迁移，旧库新增可空删除时间和操作者。回退需保留识别删除标记的读写逻辑，直接运行旧版本会重新展示已撤回记录。
