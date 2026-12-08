@@ -9,12 +9,13 @@ process.on("exit",()=>{
   for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json"]) {
     const filename=path.join("/scratch/reports",name);
     if(!fs.existsSync(filename))continue;
-    let fd;
+    let fd, reportSize;
     try {
       const dir=fs.lstatSync("/scratch/reports");
       if(!dir.isDirectory() || dir.isSymbolicLink())throw Error("Unsafe report directory");
       fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
       const before=fs.fstatSync(fd);
+      reportSize=before.size;
       const maxBytes=(name==="browser-results.json" ? 4 : 2)*1024*1024;
       console.log(`FDE_REPORT_SIZE ${JSON.stringify({name,bytes:before.size,maxBytes})}`);
       if(!before.isFile() || before.nlink!==1)throw Error("Unsafe report file");
@@ -41,7 +42,7 @@ process.on("exit",()=>{
         }
       }
     } catch(error) {
-      console.error(`REPORT_EXPORT_FAILED ${name}: ${String(error.message).slice(0,200)}`);process.exitCode=1;
+      console.error(`REPORT_EXPORT_FAILED ${name} bytes=${reportSize ?? "unknown"} code=${error.code ?? "INVALID_REPORT"} reason=${String(error.message).slice(0,200)}`);process.exitCode=1;
     } finally {if(fd!==undefined)fs.closeSync(fd);}
   }
 });

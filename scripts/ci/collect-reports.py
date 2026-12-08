@@ -29,8 +29,8 @@ if log.exists():
             if name not in (b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"):
                 raise ValueError("Unexpected report name")
             data = base64.b64decode(encoded, validate=True)
-            max_bytes = (4 if name == b"browser-results.json" else 2) * 1024 * 1024
-            if len(data) > max_bytes or not isinstance(json.loads(data), dict):
+            report_limit = 4 * 1024 * 1024 if name == b"browser-results.json" else 2 * 1024 * 1024
+            if len(data) > report_limit or not isinstance(json.loads(data), dict):
                 raise ValueError("Invalid report")
             with (output / name.decode("ascii")).open("xb") as target:
                 target.write(data)
