@@ -1,3 +1,4 @@
+import { validatedPlanDates } from "../project/planDates";
 import type { ProjectAiCandidate } from "@contracts/projectMemoryAi";
 import type { ReviewEntities } from "../../../db/repositories/project-ai/reviewEntities";
 import { assertReviewDeliveryAllowed } from "../../../domain/project-ai/reviewDependencies";
@@ -136,8 +137,7 @@ export function writeReviewedEntity(
       const fields = {
         title,
         description,
-        plannedStartDate,
-        plannedEndDate,
+        ...validatedPlanDates({ plannedStartDate, plannedEndDate }, existing),
         expectedOutcome,
       };
       const row = existing
@@ -170,8 +170,7 @@ export function writeReviewedEntity(
           ? actorId
           : (existing?.assignedBy ?? null),
         priority: payload.priority,
-        plannedStartDate: payload.plannedStartDate ?? null,
-        plannedEndDate: payload.dueDate,
+        ...validatedPlanDates({ plannedStartDate: payload.plannedStartDate, plannedEndDate: payload.dueDate }, existing),
         expectedOutcome: payload.expectedOutcome ?? null,
         dependencyNote: payload.dependencyNote ?? null,
       };

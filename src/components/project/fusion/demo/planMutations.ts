@@ -1,3 +1,4 @@
+import { mergePlanDates, planDatesError } from "../../../../../domain/project/planDates";
 import type { RequirementDeletionPreview } from "@contracts/requirementDeletion";
 import { requirementStatus, type Task, type Requirement } from "../PlanModel";
 import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
@@ -148,6 +149,12 @@ export function mutatePlan(
       phase = phases.find(p => p.id === parentId);
     if (parentId !== null && !phase) throw Error("阶段不存在");
     const member = getPerson(draft.ownerUserId ?? project.ownerUserId);
+    const dates = mergePlanDates({}, {
+      plannedStartDate: draft.plannedStartDate as string | null | undefined,
+      plannedEndDate: draft.plannedEndDate as string | null | undefined,
+    });
+    const dateError = planDatesError(dates.plannedStartDate, dates.plannedEndDate);
+    if (dateError) throw Error(dateError);
     const task = {
       id: nextId(tasks, 1001),
       code: nextCode(tasks, "TASK"),
@@ -162,8 +169,7 @@ export function mutatePlan(
       ownerUserId: member?.userId ?? null,
       ownerName: member?.displayName || member?.username || null,
       collaborators: [],
-      plannedStartDate: null,
-      plannedEndDate: null,
+      ...dates,
       notes: null,
       blockerNote: null,
       createdAt: now,
@@ -289,12 +295,13 @@ export function mutatePlan(
       if (input.notes !== undefined)
         task.notes = input.notes === null ? null : String(input.notes);
       if ("plannedStartDate" in input || "plannedEndDate" in input) {
-        const start = input.plannedStartDate,
-          end = input.plannedEndDate;
-        if (!!start !== !!end || (start && end && String(start) > String(end)))
-          throw Error("计划日期无效");
-        task.plannedStartDate = start ? String(start) : null;
-        task.plannedEndDate = end ? String(end) : null;
+        const dates = mergePlanDates(task, {
+          plannedStartDate: input.plannedStartDate as string | null | undefined,
+          plannedEndDate: input.plannedEndDate as string | null | undefined,
+        });
+        const error = planDatesError(dates.plannedStartDate, dates.plannedEndDate);
+        if (error) throw Error(error);
+        Object.assign(task, dates);
       }
     }
     task.version++;

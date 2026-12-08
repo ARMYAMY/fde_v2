@@ -16,7 +16,7 @@ vi.mock("../src/components/project/fusion/demo/enabled", () => ({
 import { readBrowserData } from "../src/components/project/fusion/demo/data";
 import { readProjectLocal } from "../src/components/project/fusion/localState";
 import {
-  emptyPlanning, projectSchedule, stages, type Model, type PlanningLocal,
+  dayValue, taskRange, emptyPlanning, projectSchedule, stages, type Model, type PlanningLocal,
 } from "../src/components/project/fusion/PlanModel";
 import { RequirementGantt } from "../src/components/project/fusion/RequirementGantt";
 
@@ -90,4 +90,18 @@ describe("public project sample through planning consumers", () => {
       host.remove();
     }
   });
+});
+
+it("does not turn legacy invalid task dates into calendar or Gantt ranges", () => {
+  const { schedule } = initializeSample();
+  const task = schedule.tasks[0];
+  for (const dates of [
+    { plannedStartDate: "2026-02-30", plannedEndDate: "2026-03-02" },
+    { plannedStartDate: "2026-02-28", plannedEndDate: null },
+    { plannedStartDate: null, plannedEndDate: "2026-02-28" },
+    { plannedStartDate: "2026-03-02", plannedEndDate: "2026-03-01" },
+  ]) expect(taskRange({ ...task, ...dates })).toBeNull();
+  expect(dayValue("2026-02-30")).toBeNull();
+  expect(taskRange({ ...task, plannedStartDate: "2028-02-29", plannedEndDate: "2028-02-29" }))
+    .toEqual({ start: dayValue("2028-02-29"), end: dayValue("2028-02-29") });
 });
