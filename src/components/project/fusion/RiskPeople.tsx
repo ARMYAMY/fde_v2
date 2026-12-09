@@ -98,7 +98,7 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
         {eligible.map(p => <option key={p.userId} value={p.userId}>{name(p.userId)}</option>)}
       </select></label>
       <span>协作人</span>
-      {[...choices].filter(id => id !== selected.ownerUserId).map(id => <label key={id}>
+      {[...choices].filter(id => id !== selected.ownerUserId).map(id => <label key={id} className="risk-person-choice">
         <input type="checkbox" aria-label={"风险协作人 " + name(id)} disabled={busy || (!active.has(id) && !selected.collaboratorIds.includes(id))}
           checked={selected.collaboratorIds.includes(id)} onChange={event => setDraft({ ...selected,
             collaboratorIds: event.target.checked ? [...selected.collaboratorIds, id] : selected.collaboratorIds.filter(p => p !== id) })} />
