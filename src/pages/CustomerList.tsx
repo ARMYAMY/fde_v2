@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
+import { PENDING_VISIT_MATERIALS } from '@contracts/visitMaterials';
 
 export default function CustomerList() {
   const directory = trpc.customerGroup.directory.useQuery(undefined, { retry: false });
@@ -46,7 +47,8 @@ export default function CustomerList() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#18181b]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.customers} size={20} /></span>客户总览</h1>
-          {directory.data && <p className="text-sm text-[#71717a] mt-1">团队共享客户知识库，{groups.length} 个客户（共 {groups.reduce((total, group) => total + group.visits.length, 0)} 次拜访）</p>}
+          <p className="text-sm text-[#71717a] mt-1">查看重点方向、跟进行动和需要核对的资料。</p>
+          {directory.data && <p className="mt-1 text-xs text-zinc-500">{groups.length} 个可查看客户 · {groups.reduce((total, group) => total + group.visits.length, 0)} 次沟通记录</p>}
         </div>
         <CustomerMasterDialog trigger={<Button><Plus className="size-4" />新建客户</Button>} />
       </div>
@@ -63,6 +65,7 @@ export default function CustomerList() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#a1a1aa]" />
           <Input
             placeholder="搜索客户名称、行业..."
+            aria-label="搜索客户"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             className="pl-9 bg-white"
@@ -70,6 +73,7 @@ export default function CustomerList() {
         </div>
         <select
           value={industryFilter}
+          aria-label="所属行业筛选"
           onChange={e => setIndustryFilter(e.target.value)}
           className="px-3 py-2 rounded-lg border border-[#e4e4e7] bg-white text-sm text-[#3f3f46] focus:outline-none focus:ring-2 focus:ring-[#ed1c24]"
         >
@@ -106,18 +110,23 @@ export default function CustomerList() {
                   </div>
                 </div>
 
-                <p className="text-xs text-[#71717a] line-clamp-2 mb-3">{g.latestSummary || ''}</p>
+                <div className="mb-3 rounded-lg bg-zinc-50 p-3">
+                  <p className="mb-1 text-xs font-medium text-zinc-600">最近沟通摘要</p>
+                  <p className="line-clamp-2 break-words text-sm text-zinc-700">{g.latestSummary || (g.visits.length ? '暂无沟通摘要' : '已建档，尚无沟通记录')}</p>
+                </div>
+                {g.visits.some(visit => visit.source === PENDING_VISIT_MATERIALS) && <p className="mb-3 text-xs text-amber-700">{g.visits.filter(visit => visit.source === PENDING_VISIT_MATERIALS).length} 次沟通资料待整理</p>}
 
                 {/* Show all visit info */}
                 {g.visits.filter(v => v.visitNumber || v.meetingContext).length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mb-3">
                     {g.visits
                       .filter(v => v.visitNumber || v.meetingContext)
-                      .map(v => (
+                      .slice(0, 3).map(v => (
                         <span key={v.id} className="px-2 py-0.5 bg-amber-50 text-amber-700 text-[10px] rounded-full">
                           {v.visitNumber ? `第${v.visitNumber}次拜访${v.visitPurpose ? ` - ${v.visitPurpose}` : ''}` : v.meetingContext}
                         </span>
                       ))}
+                    {g.visits.filter(v => v.visitNumber || v.meetingContext).length > 3 && <span className="text-xs text-zinc-500">更多记录请进入客户查看</span>}
                   </div>
                 )}
 
