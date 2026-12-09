@@ -45,7 +45,6 @@ for (const width of [1440, 1024, 390, 375]) {
     await page.getByRole("textbox", { name: "搜索客户", exact: true }).fill(name);
     const card = page.getByRole("link", { name: new RegExp(name) });
     await expect(card).toContainText("1 次沟通资料待整理");
-    await capture("customer-directory");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await card.click();
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
@@ -88,7 +87,6 @@ for (const width of [1440, 1024, 390, 375]) {
     await expect(page.getByText("暂无可查看的关联项目", { exact: true })).toBeVisible();
     await page.goBack();
     await expect(detailNavigation(page).getByRole("link", { name: "沟通话术", exact: true })).toHaveAttribute("aria-current", "page");
-    await capture("customer-talktracks");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
