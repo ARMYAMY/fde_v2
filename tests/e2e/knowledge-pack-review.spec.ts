@@ -49,7 +49,8 @@ for (const width of [1440, 390]) {
     await page.getByRole("textbox", { name: "客户画像 / 名称", exact: true }).fill("核对后的企业名称");
     await page.getByRole("tab", { name: "风险与待确认" }).click();
     await page.getByRole("combobox", { name: "风险 / 第 1 项 / 风险等级" }).selectOption("medium");
-    await expect(page.getByText("虚构原文依据", { exact: true })).toBeVisible();
+    await expect(page.getByRole("tabpanel", { name: "风险与待确认" }).getByText(/虚构原文依据/)).toBeVisible();
+    await expect(page.getByRole("textbox", { name: /来源依据/ })).toHaveCount(0);
     await page.getByRole("tab", { name: "沟通与行动" }).click();
     await page.getByRole("checkbox", { name: "常见问答 / 第 1 项 / 需要内部确认" }).uncheck();
     await page.reload();
