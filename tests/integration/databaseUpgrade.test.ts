@@ -198,3 +198,34 @@ it("uses real authenticated quote approval, contract finalization/signing and re
   expect(open(filename, structureFingerprint)).toBe(before);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
 }, 65_000);
+
+
+it("appends risk deletion to the exact thirteen-step source and preserves risk/person/image history", () => {
+  const filename = fixture(), current = bundle();
+  const origin = current.manifest.upgradeOrigins!.find(item => item.baselineId === "fde-core-20261209-risk-people-images")!;
+  expect(origin.stepCount).toBe(13);
+  const historical = { ...current, manifestSha256: origin.manifestSha256,
+    manifest: { ...current.manifest, baselineId: origin.baselineId, upgradeOrigins: undefined,
+      steps: current.manifest.steps.slice(0, 13) }, steps: current.steps.slice(0, 13) };
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  open(filename, db => db.exec(`
+    INSERT INTO customer_groups(id,name,normalized_name) VALUES(1,'Risk upgrade','risk upgrade');
+    INSERT INTO projects(id,code,name,customer_group_id,owner_user_id) VALUES(1,'UP','Risk upgrade',1,1);
+    INSERT INTO project_risks(id,project_id,code,description,owner_user_id,created_by) VALUES(1,1,'RISK-001','Preserved',1,1);
+    INSERT INTO project_risk_collaborators(project_id,risk_id,user_id,created_by) VALUES(1,1,1,1);
+  `));
+  const before = open(filename, db => ({ risks: db.prepare("SELECT * FROM project_risks").all(),
+    people: db.prepare("SELECT * FROM project_risk_collaborators").all(),
+    receipts: db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all() }));
+  const marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  expect(upgradeDatabase(filename, current).status).toBe("upgraded");
+  expect(upgradeDatabase(filename, current).status).toBe("verified");
+  const after = open(filename, db => ({ risks: db.prepare("SELECT * FROM project_risks").all(),
+    people: db.prepare("SELECT * FROM project_risk_collaborators").all(),
+    receipts: db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all() }));
+  expect(after.people).toEqual(before.people);
+  expect(after.receipts.slice(0, 13)).toEqual(before.receipts);
+  expect(after.risks).toEqual(before.risks.map(row => ({ ...(row as object), deleted_at: null, deleted_by: null })));
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+});

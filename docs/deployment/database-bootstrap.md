@@ -161,3 +161,7 @@ HTTP 请求使用适配器，不是 TCP、浏览器或真实服务器验收；�
 运行包显式登记 `tools/legacy/migrate-risk-collaborators.js` 与 `migrate-project-risk-images.js`；从同包 `tools/bootstrap` 读取专属 SQL。仅在另行获准的既有库备份副本上以明确 `DATABASE_PATH` 执行，重复执行保留原关系。两个迁移不读取浏览器本地偏好，不改变人员权限，也不自动启动。新增表与历史审计应在应用回退时保留。
 
 这些增量工具不更新旧初始化侧车标记和账本指纹；不能把新库 bootstrap 清单当作既有标记库的受控升级方案。真实升级、匹配标记/清单恢复以及发布授权仍须单独安排。本批仅声明代码和合成验收范围，是否通过见对应 CI，不代表已经部署。
+
+### #257 风险删除增量
+
+在第一批13步后尾追加 `20261209-risk-deletion-v1`，只给project_risks增nullable deleted_at/deleted_by。原13步不重写，继续保留10/11步来源；新增13步来源fde-core-20261209-risk-people-images（manifest SHA-256 `cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118`）。本批唯一整合人为#257，#254/#256已交接。托管库通过既有受控upgrade升级，保留sidecar/历史/业务记录；未登记库仍拒绝。发布包按manifest纳入新SQL，无生产升级执行。CI核对新库生成一致性及旧13步到14步重复升级；实际结果见#257 PR。

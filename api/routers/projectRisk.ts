@@ -1,3 +1,4 @@
+import { riskDeletionProcedures } from "./projectRiskDeletionProcedures";
 import { riskEditFields } from "../../contracts/riskEditing";
 import { createRisk, getRiskCreateDefaults, updateRisk } from "../application/project/riskOperations";
 import { z } from "zod";
@@ -11,6 +12,7 @@ import { changeRiskStatus, readProjectRisks } from "../application/project/riskS
 const fields = riskEditFields;
 
 export const projectRiskRouter = createRouter({
+  ...riskDeletionProcedures,
   ...riskPeopleProcedures,
   createDefaults: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))

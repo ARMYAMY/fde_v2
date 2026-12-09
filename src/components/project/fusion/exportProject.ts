@@ -204,7 +204,7 @@ export async function collectProjectExport({
     const risks = await api.projectRisk.list.query(input, call);
     const people = await api.projectRisk.people.query(input, call);
     const lines: string[] = [];
-    for (const risk of risks.filter(r => !meta[r.id]?.hidden)) {
+    for (const risk of risks.filter(r => !isBrowserProject(projectId) || !meta[r.id]?.hidden)) {
       const roster = people.risks.find(row => row.riskId === risk.id);
       const level = { high: "高风险", medium: "中风险", low: "低风险" }[
         risk.likelihood

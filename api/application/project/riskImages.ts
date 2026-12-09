@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import type { ProjectActor } from "../../../domain/project/access";
 import { riskImageLimits, type RiskImageInput, type RiskImageScope } from "../../../contracts/projectRiskImages";
 import * as repo from "../../../db/repositories/project/riskImagesRepository";
-import { requireRiskAccess } from "./riskAccess";
+import { requireRiskAccess, requireRiskProject } from "./riskAccess";
 import { inspectRiskImage } from "../../core/riskImageValidation";
 import { storePrivateProjectImage, loadArchitectureImage, removeStagedArchitectureImage } from "../../core/projectArchitectureFiles";
 import { assertProjectSpaceEnabled } from "../../services/featureFlags";
@@ -59,10 +59,22 @@ export async function readRiskImage(actor: ProjectActor, input: RiskImageInput) 
 }
 /** Remove only an explicitly identified retired file. A failed unlink leaves durable retry state. */
 export async function cleanupRiskImage(actor: ProjectActor, input: RiskImageInput) {
+  return cleanupImageFiles(actor, input, false);
+}
+function authorizeDeleted(store: repo.RiskImageStore, actor: ProjectActor, input: RiskImageScope) {
+  assertProjectSpaceEnabled();
+  if (!env.featureProjectMemoryWrite) throw new TRPCError({ code: "FORBIDDEN", message: "项目写入功能当前未启用" });
+  requireRiskProject(store.access, actor, input.projectId, "manage");
+  const risk = store.access.getRisk(input.riskId);
+  if (!risk || risk.projectId !== input.projectId || !risk.deletedAt) missing();
+}
+async function cleanupImageFiles(actor: ProjectActor, input: RiskImageInput, deleted: boolean) {
   const { row, intents } = repo.riskImageTransaction(store => {
-    authorize(store, actor, input, "edit");
+    if (deleted) authorizeDeleted(store, actor, input);
+    else authorize(store, actor, input, "edit");
     const row = store.find(input);
     if (!row) missing();
+    if (deleted && row.state !== "deleted") conflict("风险图片尚未停用");
     if (row.state === "uploading") conflict("图片仍在上传中");
     if (row.leaseUntil > Date.now()) conflict("上传仍在结束中，请稍后重试清理");
     // Capture intent keys in the same transaction; a concurrent retry must not add its new key to this cleanup.
@@ -79,7 +91,12 @@ export async function cleanupRiskImage(actor: ProjectActor, input: RiskImageInpu
         store.update(row.id, { clearedAt: Date.now() });
     });
   }
-  return riskImageOperation(actor, input);
+  return repo.riskImageTransaction(store => {
+    if (deleted) authorizeDeleted(store, actor, input);
+    else authorize(store, actor, input, "read");
+    const row = store.find(input)!;
+    return result(row, pendingOrphan(store, row));
+  });
 }
 export async function uploadRiskImage(actor: ProjectActor, input: RiskImageInput, file: File) {
   repo.riskImageTransaction(store => authorize(store, actor, input, "edit"));
@@ -177,4 +194,31 @@ export async function deleteRiskImage(actor: ProjectActor, input: RiskImageInput
   });
   try { await cleanupRiskImage(actor, input); } catch { /* association is retired; report pending cleanup */ }
   return riskImageOperation(actor, input)!;
+}
+
+/** Parent deletion has a separate manage-only cleanup capability, never a new image access path. */
+export async function cleanupDeletedRiskImages(actor: ProjectActor, input: RiskImageScope) {
+  const rows = repo.riskImageTransaction(store => {
+    authorizeDeleted(store, actor, input);
+    return store.list(input);
+  });
+  let pending = 0;
+  for (const row of rows) {
+    try {
+      const state = await cleanupImageFiles(actor, { ...input, key: row.key }, true);
+      if (state.cleanupPending) pending++;
+    } catch { pending++; /* leases/unlink failures remain represented by durable file intents */ }
+  }
+  return { cleanupPending: pending > 0, pendingImages: pending };
+}
+export function pendingDeletedRiskImages(actor: ProjectActor, projectId: number) {
+  return repo.riskImageTransaction(store => {
+    requireRiskProject(store.access, actor, projectId, "manage");
+    return store.deletedRisks(projectId).flatMap(risk => {
+      const pending = store.list({ projectId, riskId: risk.id }).filter(row =>
+        row.clearedAt === null || pendingOrphan(store, row) || row.leaseUntil > Date.now());
+      return pending.length ? [{ riskId: risk.id, code: risk.code, description: risk.description,
+        pendingImages: pending.length }] : [];
+    });
+  });
 }

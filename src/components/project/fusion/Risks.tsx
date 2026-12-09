@@ -1,3 +1,5 @@
+import { DeleteRiskButton } from "@/features/project/risk/DeleteRiskButton";
+import { RiskDeletionCleanup } from "@/features/project/risk/RiskDeletionCleanup";
 import { isBrowserProject } from "./demo/enabled";
 import { RiskStatusMitigation } from "@/features/project/risk/RiskStatusMitigation";
 import { riskCounts } from "../../../../domain/project/riskStatus";
@@ -194,6 +196,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
           </Button>
         )}
       </header>
+      {manage && !isBrowserProject(projectId) && <RiskDeletionCleanup projectId={projectId} />}
       {people.isError && <p role="alert">人员读取失败，<button onClick={() => void people.refetch()}>重新读取人员</button></p>}
       {createError && <p role="alert">{createError}</p>}
       {query.isError && <p role="alert">读取失败，已保留当前内容与草稿。<button onClick={() => void query.refetch()}>重新读取风险</button></p>}
@@ -255,7 +258,8 @@ export function FusionRisks({ projectId, canEdit }: Props) {
                     </div>
                   </div>}
                 </div>
-                {editable && (
+                {manage && !isBrowserProject(projectId) && <DeleteRiskButton projectId={projectId} risk={risk} onDeleted={refresh} />}
+                {editable && isBrowserProject(projectId) && (
                   <button
                     className="fr-remove"
                     aria-label={"删除风险 " + risk.code}

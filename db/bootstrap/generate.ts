@@ -15,21 +15,36 @@ const architectureTables = new Set<unknown>([
 
 const techStackTables = new Set<unknown>([schema.projectTechStacks, schema.projectTechStackOperations]);
 
+type BootstrapSnapshot = Awaited<ReturnType<typeof generateSQLiteDrizzleJson>>;
+function withoutRiskDeletion(snapshot: BootstrapSnapshot): BootstrapSnapshot {
+  const previous = structuredClone(snapshot);
+  const risk = previous.tables.project_risks;
+  if (risk) {
+    delete risk.columns.deleted_at;
+    delete risk.columns.deleted_by;
+    for (const key of Object.keys(risk.foreignKeys)) {
+      if (risk.foreignKeys[key].columnsFrom.includes("deleted_by")) delete risk.foreignKeys[key];
+    }
+  }
+  return previous;
+}
+
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
+  const currentRiskDeletion = await generateSQLiteDrizzleJson({ ...schema, ...riskImageSchema });
   // Keep the shipped core, v3 images and v4 tech stack steps immutable. Each subsequent
   // Drizzle step is the delta against the schema at the preceding release.
   const taskSchema = Object.entries(schema).filter(([, table]) => table !== schema.projectRiskCollaborators);
   const customerSchema = taskSchema.filter(([, table]) => table !== schema.projectTaskCollaborators);
   const stageSchema = customerSchema.filter(([, table]) => table !== schema.customerMasterProfiles);
   const imageSchema = stageSchema.filter(([, table]) => !techStackTables.has(table));
-  const core = await generateSQLiteDrizzleJson(Object.fromEntries(
+  const core = withoutRiskDeletion(await generateSQLiteDrizzleJson(Object.fromEntries(
     imageSchema.filter(([, table]) => !architectureTables.has(table)),
-  ));
-  const withImages = await generateSQLiteDrizzleJson(Object.fromEntries(imageSchema));
-  const snapshot = await generateSQLiteDrizzleJson(schema);
-  const withRiskImages = await generateSQLiteDrizzleJson({ ...schema, ...riskImageSchema });
-  const withDeletion = await generateSQLiteDrizzleJson(Object.fromEntries(stageSchema));
+  )));
+  const withImages = withoutRiskDeletion(await generateSQLiteDrizzleJson(Object.fromEntries(imageSchema)));
+  const snapshot = withoutRiskDeletion(await generateSQLiteDrizzleJson(schema));
+  const withRiskImages = withoutRiskDeletion(await generateSQLiteDrizzleJson({ ...schema, ...riskImageSchema }));
+  const withDeletion = withoutRiskDeletion(await generateSQLiteDrizzleJson(Object.fromEntries(stageSchema)));
   const withTechStacks = structuredClone(withDeletion);
   const withStages = structuredClone(withDeletion);
   for (const previous of [core, withImages, withTechStacks]) delete previous.tables.requirements.columns.stage;
@@ -49,10 +64,10 @@ export async function generateBootstrapBaseline(workspace: string) {
   const stackStatements = await generateSQLiteMigration(withImages, withTechStacks);
   const stageStatements = await generateSQLiteMigration(withTechStacks, withStages);
   const deletionStatements = await generateSQLiteMigration(withStages, withDeletion);
-  const withCustomer = await generateSQLiteDrizzleJson(Object.fromEntries(customerSchema));
+  const withCustomer = withoutRiskDeletion(await generateSQLiteDrizzleJson(Object.fromEntries(customerSchema)));
   const customerMasterStatements = await generateSQLiteMigration(withDeletion, withCustomer);
   // The dedicated legacy SQL remains safely repeatable; preserve that contract.
-  const withTasks = await generateSQLiteDrizzleJson(Object.fromEntries(taskSchema));
+  const withTasks = withoutRiskDeletion(await generateSQLiteDrizzleJson(Object.fromEntries(taskSchema)));
   const collaboratorStatements = (await generateSQLiteMigration(withCustomer, withTasks)).map(statement =>
     statement.replace(/^CREATE TABLE /, "CREATE TABLE IF NOT EXISTS ")
       .replace(/^CREATE UNIQUE INDEX /, "CREATE UNIQUE INDEX IF NOT EXISTS ")
@@ -73,6 +88,7 @@ export async function generateBootstrapBaseline(workspace: string) {
     statement.replace(/^CREATE TABLE /, "CREATE TABLE IF NOT EXISTS ")
       .replace(/^CREATE UNIQUE INDEX /, "CREATE UNIQUE INDEX IF NOT EXISTS ")
       .replace(/^CREATE INDEX /, "CREATE INDEX IF NOT EXISTS ")).join("\n\n").trimEnd() + "\n";
+  const riskDeletionStatements = await generateSQLiteMigration(withRiskImages, currentRiskDeletion);
   return {
     steps: [
       { file: "baseline.sql", sql: coreSql },
@@ -84,6 +100,7 @@ export async function generateBootstrapBaseline(workspace: string) {
       { file: "task-collaborators.sql", sql: collaboratorStatements.join("\n\n").trimEnd() + "\n" },
       { file: "risk-collaborators.sql", sql: riskPeopleStatements.join("\n\n").trimEnd() + "\n" },
       { file: "project-risk-images.sql", sql: riskImageSql },
+      { file: "risk-deletion.sql", sql: riskDeletionStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,
     // The manifest attests both schema inputs in this fixed order.
