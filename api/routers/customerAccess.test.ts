@@ -738,7 +738,7 @@ it("keeps standalone master permissions and profile fields when an authorized ac
 
 it("does not hide the confirmed directory summary behind newly registered pending materials", async () => {
   const f = seed();
-  sqlite.prepare("UPDATE customers SET summary=? WHERE id=?").run("已有虚构确认摘要", f.customerB.id);
+  sqlite.prepare("UPDATE customers SET summary=? WHERE customer_group_id=?").run("已有虚构确认摘要", f.groupB.id);
   await f.bobApi.customer.saveVisitMaterials({ submissionId: randomUUID(), customerGroupId: f.groupB.id, content: "新资料没有生成摘要" });
   expect((await f.bobApi.customerGroup.directory()).find(group => group.id === f.groupB.id))
     .toMatchObject({ latestSummary: "已有虚构确认摘要", visits: expect.arrayContaining([

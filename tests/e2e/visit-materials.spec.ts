@@ -137,7 +137,7 @@ test("adds first pending materials to a cached standalone master without losing 
   await page.goto("/#/customers");
   await page.getByRole("link", { name: new RegExp(name) }).click();
   await expect(page.getByText("暂无拜访记录", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "知识包生成", exact: true }).click();
+  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "知识包生成", exact: true }).click();
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   await page.locator("select").filter({ has: page.locator(`option[value="${master.id}"]`) }).selectOption(String(master.id));
   await page.getByRole("textbox", { name: "拜访原文" }).fill("虚构主档第一次资料，应保留原行业及身份。");
