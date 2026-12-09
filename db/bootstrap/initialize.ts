@@ -146,7 +146,8 @@ export function verifyDatabase(databasePath: string, bundle: BootstrapBundle) {
       const extraObjects = validateManagedStructure(db, bundle, identity.appliedCount, false);
       validateBusinessHistory(db, true);
       integrity(db);
-      return { status: "verified" as const, baselineId: identity.baselineId, databasePath, extraObjects };
+      return { status: "verified" as const, baselineId: identity.baselineId,
+        version: bundle.steps.at(-1)!.id, databasePath, extraObjects };
     }
     const hasState = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fde_bootstrap_state'").get();
     if (!hasState) refuse("BOOTSTRAP_INCOMPLETE_DATABASE");
@@ -179,12 +180,12 @@ function schemaObjects(db: Database.Database): SchemaObject[] {
     WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY type,name`).all() as SchemaObject[];
 }
 
-// Preserve literals and CHECK predicates. Ignore formatting and identifier quoting,
+// Preserve quoted literals/identifiers and CHECK predicates. Ignore formatting,
 // not columns, constraints, index order, collation, expressions or predicates.
 function canonicalSql(sql: string) {
   return (sql.match(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`[^`]*`|\[[^\]]*\]|[a-zA-Z_][a-zA-Z_0-9]*|[^\s]/g) ?? [])
     .filter(token => !token.startsWith("--") && !token.startsWith("/*"))
-    .map(token => token.startsWith("'") ? token : token.replace(/^["`\[]([a-zA-Z_][a-zA-Z_0-9]*)["`\]]$/, "$1").toLowerCase())
+    .map(token => ["'", '"', "`", "["].includes(token[0]) ? token : token.toLowerCase())
     .join(" ");
 }
 
@@ -212,10 +213,8 @@ function managedIdentity(db: Database.Database, marker: Marker, bundle: Bootstra
   if (applied.length < origin.stepCount || applied.length > bundle.steps.length ||
       applied.some((row, index) => row.sequence !== index || row.id !== bundle.steps[index].id || row.sha256 !== bundle.steps[index].sha256))
     refuse("BOOTSTRAP_HISTORY_MISMATCH");
-  // The only supported old origin is the reviewed ten-step release. No implicit
-  // compatibility with arbitrary historical prefixes or unknown future versions.
-  if (applied.length !== origin.stepCount && applied.length !== bundle.steps.length)
-    refuse("BOOTSTRAP_HISTORY_MISMATCH");
+  // Initialization origins are explicitly registered. A current version is a
+  // continuous known prefix, so subsequent append-only upgrades remain possible.
   return { appliedCount: applied.length, baselineId: state.baseline_id };
 }
 
@@ -235,7 +234,8 @@ function validateManagedStructure(db: Database.Database, bundle: BootstrapBundle
     else {
       // Unknown migration-time objects need investigation. Extra tables/indexes
       // after deployment are diagnostics, while unknown executable DDL is refused.
-      if (upgrading || row.type === "trigger" || row.type === "view") refuse("BOOTSTRAP_STRUCTURE_MISMATCH");
+      if (upgrading || row.type === "trigger" || row.type === "view" ||
+          (row.type === "index" && /^CREATE\s+UNIQUE\s+INDEX/i.test(row.sql))) refuse("BOOTSTRAP_STRUCTURE_MISMATCH");
       extras.push(row.name);
     }
   }
@@ -261,8 +261,14 @@ export function upgradeDatabase(databasePath: string, bundle: BootstrapBundle) {
   // Read-only admission first: unknown/malformed sources are never opened writable.
   const source = new Database(databasePath, { readonly: true, fileMustExist: true });
   let appliedCount: number;
+  let existingObjects: string[];
+  let sourceBaselineId: string;
   try {
-    appliedCount = managedIdentity(source, marker, bundle).appliedCount;
+    const identity = managedIdentity(source, marker, bundle);
+    appliedCount = identity.appliedCount;
+    sourceBaselineId = identity.baselineId;
+    const prior = new Set(referenceObjects(bundle, appliedCount).map(row => row.name));
+    existingObjects = schemaObjects(source).filter(row => !prior.has(row.name)).map(row => row.name);
     validateManagedStructure(source, bundle, appliedCount, true);
     validateBusinessHistory(source, appliedCount === bundle.steps.length);
     integrity(source);
@@ -287,7 +293,8 @@ export function upgradeDatabase(databasePath: string, bundle: BootstrapBundle) {
     }).immediate();
   } finally { db.close(); }
   verifyDatabase(databasePath, bundle);
-  return { status: "upgraded" as const, databasePath, version: bundle.steps.at(-1)!.id };
+  return { status: "upgraded" as const, databasePath, sourceBaselineId,
+    version: bundle.steps.at(-1)!.id, existingObjects };
 }
 
 export function initializeDatabase(input: {

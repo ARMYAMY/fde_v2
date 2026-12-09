@@ -79,6 +79,14 @@ it("refuses a business migration receipt whose required tables are missing", () 
   expect(() => upgradeDatabase(filename, bundle())).toThrow("BOOTSTRAP_BUSINESS_HISTORY_MISMATCH");
 });
 
+it("reports a non-unique additive index but rejects an unregistered unique constraint", () => {
+  const filename = fixture(); legacy(filename); upgradeDatabase(filename, bundle());
+  open(filename, db => db.exec("CREATE INDEX synthetic_extra_lookup ON customer_groups(name)"));
+  expect(verifyDatabase(filename, bundle()).extraObjects).toEqual(["synthetic_extra_lookup"]);
+  open(filename, db => db.exec("CREATE UNIQUE INDEX synthetic_extra_constraint ON customer_groups(name)"));
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_STRUCTURE_MISMATCH");
+});
+
 it("does not silently initialize or adopt an unmarked database", () => {
   const filename = fixture(); openFresh();
   function openFresh() { const db = new Database(filename); db.exec("CREATE TABLE private_data(value TEXT)"); db.close(); }
@@ -118,7 +126,10 @@ it("rolls back a process killed after real upgrade DDL, then safely upgrades on 
   try {
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(Error("Upgrade did not reach transaction checkpoint")), 15_000);
-      child.once("message", message => { clearTimeout(timeout); message === "ddl-before-commit" ? resolve() : reject(Error("Wrong checkpoint")); });
+      child.once("message", message => {
+        clearTimeout(timeout);
+        if (message === "ddl-before-commit") resolve(); else reject(Error("Wrong checkpoint"));
+      });
       child.once("error", reject);
       child.once("exit", () => { clearTimeout(timeout); reject(Error("Upgrade exited before checkpoint")); });
     });
