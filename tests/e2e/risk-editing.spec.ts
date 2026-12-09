@@ -1,0 +1,136 @@
+import { test, expect } from "@playwright/test";
+import { loginProjectUser, projectApi } from "../support/projectBrowser";
+
+for (const width of [1440, 390])
+  test(`risk edit drafts, conflicts, replay and second account at ${width}px`, async ({
+    page,
+    browser,
+  }, info) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 900 });
+    await loginProjectUser(page);
+    const api = projectApi(page);
+    const { id: projectId } = await api.project.create.mutate({
+      customerGroupId: 1,
+      ownerUserId: 2,
+      name: `风险保存 ${width}`,
+      businessType: "project",
+    });
+    const version = async () =>
+      (await api.project.get.query({ projectId })).project.version;
+    await api.project.addMember.mutate({
+      projectId,
+      userId: 3,
+      role: "developer",
+      expectedProjectVersion: await version(),
+    });
+    await page.goto(`/#/projects/${projectId}?tab=risks`);
+    const requests: (string | null)[] = [];
+    await page.route("**/api/trpc/projectRisk.create*", async route => {
+      requests.push(route.request().postData());
+      const response = await route.fetch();
+      if (requests.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+    await page.getByRole("button", { name: "新增风险", exact: true }).click();
+    await page
+      .getByRole("button", { name: "重试新增风险", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "新增风险", exact: true })
+    ).toBeVisible();
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toBe(requests[1]);
+    let rows = await api.projectRisk.list.query({ projectId });
+    expect(rows).toHaveLength(1);
+    const id = rows[0].id,
+      label = `风险内容 ${rows[0].code}`;
+    const card = page.getByRole("article");
+    // A lost create response may already refresh the card before replay selects it.
+    if (!(await page.getByRole("textbox", { name: label }).count()))
+      await page.getByRole("button", { name: label }).click();
+    const input = page.getByRole("textbox", { name: label });
+    await input.fill(" ");
+    await input.press("Enter");
+    await expect(card.getByRole("alert")).toContainText("不能为空");
+    await expect(input).toHaveValue(" ");
+    await input.fill("x".repeat(5001));
+    await input.press("Enter");
+    await expect(input).toHaveValue("x".repeat(5001));
+    await expect(card.getByRole("alert")).toContainText("5000");
+    await input.fill("我的未保存草稿");
+    await api.projectRisk.update.mutate({
+      riskId: id,
+      expectedVersion: rows[0].version,
+      description: "他人已保存",
+      mitigation: "保留应对",
+    });
+    await input.press("Enter");
+    await expect(card.getByRole("alert")).toContainText("更新");
+    await expect(input).toHaveValue("我的未保存草稿");
+    await card.getByRole("button", { name: "重新核对", exact: true }).click();
+    await expect(card).toContainText("他人已保存");
+    const updates: (string | null)[] = [];
+    await page.route("**/api/trpc/projectRisk.update*", async route => {
+      updates.push(route.request().postData());
+      const response = await route.fetch();
+      if (updates.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+    await card.getByRole("button", { name: "保存", exact: true }).click();
+    await card.getByRole("button", { name: "重试原提交", exact: true }).click();
+    await expect(page.getByRole("button", { name: label })).toHaveText(
+      "我的未保存草稿"
+    );
+    expect(updates).toHaveLength(2);
+    expect(updates[0]).toBe(updates[1]);
+    await page.unroute("**/api/trpc/projectRisk.update*");
+    await page
+      .getByRole("button", { name: `风险程度 ${rows[0].code}`, exact: true })
+      .click();
+    await page
+      .getByRole("combobox", { name: `风险程度 ${rows[0].code}`, exact: true })
+      .selectOption("high");
+    await expect(
+      page.getByRole("button", {
+        name: `风险程度 ${rows[0].code}`,
+        exact: true,
+      })
+    ).toHaveText("高风险");
+    const second = await browser.newContext({
+      baseURL: new URL(page.url()).origin,
+      viewport: { width, height: 900 },
+    });
+    try {
+      const member = await second.newPage();
+      await loginProjectUser(member, "fixture-member");
+      await member.goto(`/#/projects/${projectId}?tab=risks`);
+      await expect(
+        member.getByText("我的未保存草稿", { exact: true })
+      ).toBeVisible();
+      await expect(member.getByRole("button", { name: label })).toHaveCount(0);
+      rows = await projectApi(member).projectRisk.list.query({ projectId });
+      expect(rows[0]).toMatchObject({
+        id,
+        description: "我的未保存草稿",
+        likelihood: "high",
+        mitigation: "保留应对",
+        ownerUserId: 2,
+      });
+      await page.reload();
+      await expect(page.getByRole("button", { name: label })).toHaveText(
+        "我的未保存草稿"
+      );
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      ).toBe(true);
+      await info.attach(`风险编辑-${width}`, {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      });
+    } finally {
+      await second.close();
+    }
+  });

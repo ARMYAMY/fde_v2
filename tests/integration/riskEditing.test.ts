@@ -1,0 +1,233 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  generateSQLiteDrizzleJson,
+  generateSQLiteMigration,
+} from "drizzle-kit/api";
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import * as schema from "@db/schema";
+import { appRouter } from "../../api/router";
+import { getDb, getSqliteClient } from "../../api/queries/connection";
+
+vi.mock("../../api/lib/env", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../api/lib/env")>();
+  return {
+    ...actual,
+    env: {
+      ...actual.env,
+      featureProjectSpace: true,
+      featureProjectPlan: true,
+      featureProjectMemoryWrite: true,
+      featureProjectDelivery: true,
+      featureProjectMemorySearch: true,
+    },
+  };
+});
+
+vi.mock("../../api/queries/connection", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../api/queries/connection")>();
+  const { default: Database } = await import("better-sqlite3");
+  const { drizzle } = await import("drizzle-orm/better-sqlite3");
+  const tables = await import("@db/schema");
+  const relations = await import("@db/relations");
+  const sqlite = new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  const db = drizzle(sqlite, { schema: { ...tables, ...relations } });
+  return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
+});
+
+const db = getDb(),
+  sqlite = getSqliteClient();
+beforeAll(async () => {
+  const empty = await generateSQLiteDrizzleJson({});
+  for (const sql of await generateSQLiteMigration(
+    empty,
+    await generateSQLiteDrizzleJson(schema)
+  ))
+    sqlite.exec(sql);
+  sqlite.exec(`CREATE TABLE project_memory_search_chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
+    source_type TEXT NOT NULL, source_id INTEGER NOT NULL, title TEXT NOT NULL,
+    content TEXT NOT NULL, raw_only INTEGER NOT NULL DEFAULT 0, content_hash TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+  )`);
+  sqlite.exec(
+    "CREATE VIRTUAL TABLE project_memory_search_fts USING fts5(title,content,tokenize='trigram')"
+  );
+});
+beforeEach(() => {
+  sqlite.exec("SAVEPOINT deletion_test");
+});
+afterEach(() => {
+  sqlite.exec("ROLLBACK TO deletion_test; RELEASE deletion_test");
+});
+afterAll(() => {
+  sqlite.close();
+});
+
+function fixture() {
+  const user = (username: string) =>
+    db
+      .insert(schema.users)
+      .values({
+        username,
+        passwordHash: "fixture-no-login",
+        status: "approved",
+      })
+      .returning()
+      .get();
+  const owner = user("owner"),
+    member = user("member");
+  const customer = db
+    .insert(schema.customerGroups)
+    .values({ name: "合成客户", normalizedName: "synthetic" })
+    .returning()
+    .get();
+  const project = db
+    .insert(schema.projects)
+    .values({
+      code: "PRJ-1",
+      name: "合成项目",
+      customerGroupId: customer.id,
+      ownerUserId: owner.id,
+    })
+    .returning()
+    .get();
+  for (const u of [owner, member])
+    db.insert(schema.projectMembers)
+      .values({
+        projectId: project.id,
+        userId: u.id,
+        role: "developer",
+        createdBy: owner.id,
+      })
+      .run();
+  const client = (actor: typeof owner) =>
+    appRouter.createCaller({
+      req: new Request("http://isolated.test"),
+      resHeaders: new Headers(),
+      user: actor,
+    });
+  const api = client(owner),
+    memberApi = client(member);
+  const version = () =>
+    db
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.id, project.id))
+      .get()!.version;
+  return { owner, member, project, api, memberApi, version };
+}
+
+it("replays creation and editing without repeating audit, preserves independent fields", async () => {
+  const f = fixture();
+  const input = {
+    projectId: f.project.id,
+    expectedProjectVersion: f.version(),
+    operationId: randomUUID(),
+    description: "风险",
+    ownerUserId: f.member.id,
+    mitigation: "保留应对",
+    likelihood: "high" as const,
+  };
+  const row = await f.api.projectRisk.create(input);
+  const counts = () =>
+    [
+      schema.projectRisks,
+      schema.projectEvents,
+      schema.auditLogs,
+      schema.domainOutbox,
+    ].map(table => db.select().from(table).all().length);
+  const before = counts();
+  expect((await f.api.projectRisk.create(input)).id).toBe(row.id);
+  expect(counts()).toEqual(before);
+  const change = {
+    riskId: row.id,
+    expectedVersion: row.version,
+    description: "更新",
+    operationId: randomUUID(),
+  };
+  await f.memberApi.projectRisk.update(change);
+  const edited = counts();
+  await f.memberApi.projectRisk.update(change);
+  expect(counts()).toEqual(edited);
+  const current = (
+    await f.api.projectRisk.list({ projectId: f.project.id })
+  )[0];
+  expect(current).toMatchObject({
+    description: "更新",
+    ownerUserId: f.member.id,
+    mitigation: "保留应对",
+    likelihood: "high",
+  });
+  await expect(
+    f.api.projectRisk.update({
+      ...change,
+      operationId: randomUUID(),
+      description: "过期",
+    })
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(
+    f.api.projectRisk.create({ ...input, description: "换内容" })
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+});
+
+it("rejects blank/overlong/invalid fields, other members, and revoked replay without changing data", async () => {
+  const f = fixture();
+  const input = {
+    projectId: f.project.id,
+    expectedProjectVersion: f.version(),
+    description: "风险",
+    ownerUserId: f.owner.id,
+    operationId: randomUUID(),
+  };
+  await expect(
+    f.api.projectRisk.create({ ...input, description: "   " })
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  await expect(
+    f.api.projectRisk.create({ ...input, description: "x".repeat(5001) })
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  const row = await f.api.projectRisk.create(input);
+  await expect(
+    f.memberApi.projectRisk.update({
+      riskId: row.id,
+      expectedVersion: 0,
+      description: "越权",
+    })
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  db.update(schema.users)
+    .set({ status: "rejected" })
+    .where(eq(schema.users.id, f.owner.id))
+    .run();
+  await expect(f.api.projectRisk.create(input)).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
+  expect(db.select().from(schema.projectRisks).all()).toHaveLength(1);
+});
+
+it("rolls back risk and receipt when the event insert fails; original request can safely retry", async () => {
+  const f = fixture();
+  const input = {
+    projectId: f.project.id,
+    expectedProjectVersion: f.version(),
+    description: "事务",
+    operationId: randomUUID(),
+  };
+  sqlite.exec(
+    "CREATE TEMP TRIGGER fail_risk_event BEFORE INSERT ON project_events BEGIN SELECT RAISE(ABORT, 'synthetic event failure'); END"
+  );
+  await expect(f.api.projectRisk.create(input)).rejects.toThrow();
+  expect(db.select().from(schema.projectRisks).all()).toHaveLength(0);
+  expect(f.version()).toBe(input.expectedProjectVersion);
+  sqlite.exec("DROP TRIGGER fail_risk_event");
+  expect((await f.api.projectRisk.create(input)).description).toBe("事务");
+});
