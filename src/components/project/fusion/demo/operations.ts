@@ -3,7 +3,7 @@ import seed from "./sample-project.json";
 import { readBrowserData, type BrowserData } from "./data";
 import { browserProjectId } from "./enabled";
 import { mutateRisk } from "./riskMutations";
-import { mutatePlan, sampleDeletionPreview } from "./planMutations";
+import { mutatePlan, sampleDeletionPreview, sampleTaskDeletionPreview } from "./planMutations";
 import { mutateProjectLocalBatch } from "../localState";
 import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
 
@@ -48,6 +48,8 @@ function read(state: BrowserData, path: string, input: Record<string, unknown>) 
       };
     case "requirement.list":
       return state.requirements.filter(req => !req.deletedAt);
+    case "projectPlan.previewDeleteTask":
+      return sampleTaskDeletionPreview(state, Number(input.taskId));
     case "requirement.previewDelete":
       return sampleDeletionPreview(state, Number(input.requirementId));
     case "requirement.duplicateTitleCodes":
@@ -131,7 +133,7 @@ export function runBrowserOperation(
     JSON.parse(localStorage.getItem("ai_fde_user") || "null")?.id
   );
   const state = readBrowserData(uid, seed);
-  if ((path === "requirement.previewDelete" || path === "requirement.deleteWithTasks") && !state.detail.abilities.canManage)
+  if ((["requirement.previewDelete", "requirement.deleteWithTasks", "projectPlan.previewDeleteTask", "projectPlan.deleteTask"].includes(path)) && !state.detail.abilities.canManage)
     throw Error("只有项目负责人或系统管理员可以删除需求");
   if (!mutation) return read(state, path, input);
   if (!state.detail.abilities.canEdit) throw Error("当前项目只读");

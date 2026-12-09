@@ -75,7 +75,16 @@ export function sampleDeletionPreview(state: PlanState, requirementId: number): 
   };
 }
 
+export function sampleTaskDeletionPreview(state: PlanState, taskId: number) {
+  const task = [...state.plan.phases.flatMap(p => p.tasks), ...state.plan.unassignedTasks].find(t => t.id === taskId && !t.deletedAt);
+  if (!task) throw Error("任务不存在或已删除");
+  return { title: task.title, code: task.code, requirementId: task.requirements[0]?.id ?? null,
+    expectedVersion: task.version, expectedProjectVersion: state.detail.project.version,
+    expectedFingerprint: "0".repeat(64) };
+}
+
 const routes = new Set([
+  "projectPlan.deleteTask",
   "requirement.create",
   "requirement.deleteWithTasks",
   "requirement.update",
@@ -270,7 +279,9 @@ export function mutatePlan(
     const task = tasks.find(t => t.id === (input.itemId ?? input.taskId) && !t.deletedAt);
     if (!task) throw Error("找不到任务");
     matches(input.expectedVersion, task.version);
-    if (path === "projectPlan.assignTask") {
+    if (path === "projectPlan.deleteTask") {
+      task.deletedAt = new Date();
+    } else if (path === "projectPlan.assignTask") {
       const member = getPerson(input.ownerUserId);
       const ids = input.collaboratorIds ?? (task.collaborators ?? []).map(person => person.userId);
       if (!Array.isArray(ids) || ids.some(id => !Number.isInteger(id) || id <= 0))

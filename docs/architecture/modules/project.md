@@ -148,6 +148,16 @@ Fusion 任务卡片及已有计划表单使用就地确认区展示任务编号�
 
 冻结的五个初始化／打包共享文件、db/schema.ts、package.json、锁文件与 CI 配置均无本单修改。专属验证定义在 `tests/integration/taskTitles.test.ts` 与 `tests/e2e/task-titles.spec.ts`，包含事务回滚、确认后出现新匹配、重放、权限／跨项目隔离、默认连续新增、取消／保稿、1440／1024／390／375 布局和双账号操作。实际通过结果查关联 CI；#215／#217 的最终联合验收另行记录。
 
+## 单条任务删除（#218）
+
+`projectPlan.previewDeleteTask/deleteTask` 委托 `api/application/project/deleteTask.ts`，权限沿用 #197 的项目负责人/管理员 manage 权限。确认固定任务版本、项目版本和 #213 归属指纹；事务内重查账号与权限，历史异常先核对，不自动选择所属需求。`beginTaskOperation` 为确切请求保存回执，权限撤回后不能重放；同 operationId 换任务/换参数拒绝。丢响应只能重试原请求或重新核对，不自动覆盖其他人的修改。
+
+#197 和 #218 共用 `db/repositories/project-plan/taskDeletion.ts` 的逻辑删除标记。任务、当前归属及人员关系不物理删除，关系随任务的 deletedAt 退出有效集合，保留审计/AI/交付引用；不把 cancelled 状态当作删除。单条删除连同项目修订、任务事件、审计和 Outbox 同事务提交，列表/任务数/阶段与成员视图读取有效任务。当前需求与其他任务保留，最后一项回到零任务空态。
+
+TaskCards 只挂载独立 DeleteTaskButton。确认对话框失败保留，成功后刷新共享查询；正式页面不再让历史 hiddenTasks 缓存覆盖服务端，隔离样例仍保留本机存储模式。AI 已采用记录仍可读，按同项目任务的删除标记展示“关联任务已删除”，不改确认历史、不跳转到删除目标。
+
+最初临时依赖基线为 #244@7deccb093a6ac8e964f0ba10d77c3514fbdb666a。#244 和 #242 合并后已同步 dev-architecture@2d00d33563cde741409f8d83222da359c01c185b；协作关系随同任务失效并保留历史。联合测试覆盖“设置人员/日期→改挂→删除→再删需求”，实际通过状态以最终候选 CI 为准。专属测试为 taskDeletion.test.ts 和 task-deletion.spec.ts；实际通过状态以 PR 的当前 SHA 和 CI 记录为准。无新表、迁移或依赖；回退保留删除标记和过滤能力，不通过清库或运行不识别标记的旧版本恢复数据。
+
 ## 任务排期规则（Issue #217）
 
 [planDates 纯规则](../../../domain/project/planDates.ts) 是前后端共同入口；[后端适配](../../../api/application/project/planDates.ts) 将错误转换为 BAD_REQUEST，供 projectPlan.createPhase/createTasks/updateItem、requirement.confirmAndCreateTask 和 AI acceptCandidate 使用。日期是 YYYY-MM-DD 业务日，不转换为本地时间戳；同时为空、同日和升序有效，单端、倒置、非真实公历日期拒绝。PATCH 未传的一端保留数据库值，显式 null 表示清空；updateItem 在原事务内核对当前版本并合并校验，任何失败整笔回滚。

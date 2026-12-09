@@ -1,11 +1,11 @@
 import { useTaskTitles, TaskTitleCancelled } from "./useTaskTitles";
+import { DeleteTaskButton } from "./DeleteTaskButton";
 import { planDatesError } from "../../../../domain/project/planDates";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { useRef, useState } from "react";
 import { TaskStatusNotesCell } from "./TaskStatusNotesCell";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
-import { useConfirm } from "@/components/common/AppConfirm";
 import { useNotify } from "@/components/common/AppNotifications";
 import {
   memberName,
@@ -70,7 +70,6 @@ function TaskCard({
   const peopleVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const { user } = useAuth();
   const notify = useNotify();
-  const confirm = useConfirm();
   const titles = useTaskTitles(model.projectId);
   const mutationOptions = {
     trpc: { context: { fusionProjectId: model.projectId } },
@@ -159,29 +158,6 @@ function TaskCard({
       setSavingName(false);
     }
   }
-  async function remove() {
-    if (!canEdit || model.busy) return;
-    if (
-      await confirm({
-        title: "删除这项任务？",
-        description: <span className="fp-delete-name">{task.title}</span>,
-        details: "此操作仅影响当前浏览器中的项目视图。",
-        tone: "danger",
-        confirmLabel: "删除任务",
-      })
-    ) {
-      try {
-        model.setLocal(old => ({
-          ...old,
-          hiddenTasks: [...new Set([...old.hiddenTasks, task.id])],
-        }));
-      } catch {
-        return;
-      }
-      notify.success("已从当前浏览器移除");
-    }
-  }
-
   const people = taskPeople(task, model);
   const primary = people.find(person => person.role === "主负责人");
   const collaborators = people.filter(person => person.role === "协作");
@@ -248,18 +224,7 @@ function TaskCard({
         (focused ? " fp-focused" : "")
       }
     >
-      {canEdit && (
-        <button
-          type="button"
-          className="fp-remove p15-card-remove"
-          aria-label={"删除任务 " + task.title}
-          title="删除任务"
-          disabled={model.busy}
-          onClick={() => void remove()}
-        >
-          ×
-        </button>
-      )}
+      {canEdit && model.canManage && model.memoryWrite && <DeleteTaskButton task={task} model={model} />}
       {cell(
         "title",
         "任务",

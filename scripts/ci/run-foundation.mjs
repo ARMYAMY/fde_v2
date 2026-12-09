@@ -16,8 +16,10 @@ process.on("exit",()=>{
       fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
       const before=fs.fstatSync(fd);
       reportSize=before.size;
-      const reportLimit=name==="browser-results.json" ? 4*1024*1024 : 2*1024*1024;
-      if(!before.isFile() || before.nlink!==1 || before.size>reportLimit)throw Error("Unsafe report file");
+      const maxBytes=(name==="browser-results.json" ? 4 : 2)*1024*1024;
+      console.log(`FDE_REPORT_SIZE ${JSON.stringify({name,bytes:before.size,maxBytes})}`);
+      if(!before.isFile() || before.nlink!==1)throw Error("Unsafe report file");
+      if(before.size>maxBytes)throw Error("Report exceeds bounded size limit");
       const data=Buffer.alloc(before.size);
       let offset=0;
       while(offset<data.length) {
@@ -40,7 +42,7 @@ process.on("exit",()=>{
         }
       }
     } catch(error) {
-      console.error(`REPORT_EXPORT_FAILED ${name} bytes=${reportSize ?? "unknown"} code=${error.code ?? "INVALID_REPORT"}`);process.exitCode=1;
+      console.error(`REPORT_EXPORT_FAILED ${name} bytes=${reportSize ?? "unknown"} code=${error.code ?? "INVALID_REPORT"} reason=${String(error.message).slice(0,200)}`);process.exitCode=1;
     } finally {if(fd!==undefined)fs.closeSync(fd);}
   }
 });
@@ -121,7 +123,8 @@ if (["all", "browser"].includes(lane)) {
   });
   check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","production","--outDir","/scratch/browser-public","--emptyOutDir","false"],{...browserEnv, NODE_ENV:"production"});
   check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
-  // The complete serial suite has grown past four minutes; keep per-test and container limits.
-  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,360_000);
+  // The full serial browser suite outgrew the generic four-minute budget.
+  // Keep individual test deadlines and the outer container deadline unchanged.
+  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,480_000);
 }
 console.log(`FDE_LANE_PASSED ${lane}`);

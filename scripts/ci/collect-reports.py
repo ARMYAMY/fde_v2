@@ -18,7 +18,8 @@ if log.exists():
             line = source.readline(6 * 1024 * 1024)
             if not line:
                 break
-            if len(line) >= 6 * 1024 * 1024:
+            limit = (6 if line.startswith(b"FDE_REPORT ") else 3) * 1024 * 1024
+            if len(line) >= limit:
                 raise ValueError("Oversized report/log line")
             if not line.startswith(b"FDE_REPORT "):
                 if line.strip() == f"FDE_LANE_PASSED {lane}".encode():

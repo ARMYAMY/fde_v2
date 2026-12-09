@@ -354,7 +354,11 @@ class LogTransport(unittest.TestCase):
 
     def test_oversized_line_fails(self):
         with self.assertRaises(ValueError):
-            transport.stream(io.BytesIO(b"a" * (6 * 1024 * 1024)), io.BytesIO(), io.BytesIO())
+            transport.stream(io.BytesIO(b"a" * (3 * 1024 * 1024)), io.BytesIO(), io.BytesIO())
+
+    def test_oversized_report_frame_fails(self):
+        with self.assertRaises(ValueError):
+            transport.stream(io.BytesIO(b"FDE_REPORT " + b"a" * (6 * 1024 * 1024)), io.BytesIO(), io.BytesIO())
 
 
 class ReportGate(unittest.TestCase):
@@ -371,6 +375,16 @@ class ReportGate(unittest.TestCase):
 
     def test_successful_browser_evidence(self):
         self.assertEqual(self.collect(self.report(dict(expected=3, unexpected=0, skipped=0, flaky=0))), 0)
+
+    def test_per_report_limits_and_unknown_names(self):
+        for name, lane, padding in [(b"browser-results.json", "browser", 4 * 1024 * 1024),
+                                    (b"frontend-type-report.json", "quality", 2 * 1024 * 1024),
+                                    (b"coverage-summary.json", "backend", 2 * 1024 * 1024),
+                                    (b"unexpected.json", "browser", 1)]:
+            payload = json.dumps({"stats": dict(expected=1, unexpected=0, skipped=0, flaky=0), "padding": "x" * padding}).encode()
+            frame = f"FDE_LANE_PASSED {lane}\n".encode() + b"FDE_REPORT " + name + b" " + base64.b64encode(payload) + b"\n"
+            with self.subTest(name=name):
+                self.assertNotEqual(self.collect(frame, lane), 0)
 
     def test_browser_report_budget_and_other_report_limits(self):
         def frame(name, report):
