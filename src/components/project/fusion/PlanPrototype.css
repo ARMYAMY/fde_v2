@@ -317,9 +317,10 @@
 :where(.fp-view) .p15-requirement-card,
 :where(.fp-view) .p15-task-card { transition: transform 180ms ease,box-shadow 180ms ease,border-color 180ms ease; }
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
-:where(.fp-view) .p19-calendar-task:hover,
-:where(.fp-view) .p15-task-card:hover { transform: translateY(-6px); box-shadow: 0 6px 14px rgba(40,57,82,.12); z-index: 3; }
-:where(.fp-view) .p15-requirement-card:hover:not(:has(.p15-task-card:hover,.p15-task-card:focus-within,.p15-popover)) { transform: translateY(-6px); box-shadow: 0 6px 14px rgba(40,57,82,.10); z-index: 2; }
+:where(.fp-view) .p19-calendar-task:hover { transform: translateY(-6px); box-shadow: 0 6px 14px rgba(40,57,82,.12); z-index: 3; }
+/* Inline editors resize these nested cards; moving their hover hit area can oscillate under a stationary pointer. */
+:where(.fp-view) .p15-task-card:hover { box-shadow: 0 6px 14px rgba(40,57,82,.12); z-index: 3; }
+:where(.fp-view) .p15-requirement-card:hover:not(:has(.p15-task-card:hover,.p15-task-card:focus-within,.p15-popover)) { box-shadow: 0 6px 14px rgba(40,57,82,.10); z-index: 2; }
 :where(.fp-view) .p22-is-dragging .p19-calendar-task { transform: none; box-shadow: none; transition: none; }
 }
 :where(.fp-view) .p15-requirement-card:has(.p15-popover),

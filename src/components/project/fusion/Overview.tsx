@@ -40,7 +40,7 @@ export function FusionOverview({
     { projectId },
     { retry: false }
   );
-  const plan = trpc.projectPlan.list.useQuery({ projectId }, { retry: false });
+  const plan = trpc.projectPlan.list.useQuery({ projectId }, { retry: false, staleTime: 0 });
   const update = trpc.project.update.useMutation();
   const [model, save] = useProjectLocal(projectId, "overview", emptyOverview);
   const [planning] = useProjectLocal(projectId, "planning", emptyPlanning);
@@ -70,9 +70,9 @@ export function FusionOverview({
     ...(plan.data?.unassignedTasks ?? []),
   ].filter(
     t =>
-      !planning.hiddenTasks.includes(t.id) &&
+      (!isBrowserProject(projectId) || !planning.hiddenTasks.includes(t.id)) &&
       (!t.requirements.length ||
-        t.requirements.some(r => !planning.hiddenRequirements.includes(r.id)))
+        t.requirements.some(r => !isBrowserProject(projectId) || !planning.hiddenRequirements.includes(r.id)))
   );
   const members = data.members.map((member, index) => {
     const own = tasks.filter(
@@ -153,6 +153,7 @@ export function FusionOverview({
         <span className="fo-activity">
           {blocked && <span className="fo-blocked">受阻</span>}
           {status}
+          {blocked && t.blockerNote && <span className="block text-xs" style={{ overflowWrap: "anywhere" }}>受阻原因：{t.blockerNote}</span>}
         </span>
       </button>
     );

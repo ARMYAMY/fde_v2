@@ -1,3 +1,5 @@
+import { useTaskTitles, TaskTitleCancelled } from "./fusion/useTaskTitles";
+import { planDatesError } from "../../../domain/project/planDates";
 import { createBusinessId } from "@/lib/businessId";
 import { useRef } from "react";
 import { TaskRequirementEditor } from "./fusion/TaskRequirementEditor";
@@ -151,6 +153,8 @@ export function ProjectPlanPanel({
       onChanged(),
     ]);
   };
+  const taskTitles = useTaskTitles(projectId);
+  const titleWriteLock = useRef(false);
   const run = async (work: () => Promise<unknown>, after?: () => void) => {
     setError("");
     try {
@@ -158,7 +162,9 @@ export function ProjectPlanPanel({
       await refresh();
       after?.();
     } catch (err) {
+      if (err instanceof TaskTitleCancelled) return;
       setError(err instanceof Error ? err.message : "操作失败");
+      await refresh().catch(() => undefined);
     }
   };
 
@@ -167,8 +173,15 @@ export function ProjectPlanPanel({
   const pendingCreate = useRef<Parameters<typeof createTasks.mutateAsync>[0] | null>(null);
   const [hasPendingCreate, setHasPendingCreate] = useState(false);
   async function createOnce(input: Parameters<typeof createTasks.mutateAsync>[0]) {
+    if (titleWriteLock.current) throw new TaskTitleCancelled();
+    titleWriteLock.current = true;
     try {
-      pendingCreate.current ??= { ...input, operationId: createBusinessId() };
+      if (!pendingCreate.current) {
+        const tasks = [];
+        for (const task of input.tasks) tasks.push({ ...task,
+          duplicateTitleConfirmation: await taskTitles.approve(task.title) });
+        pendingCreate.current = { ...input, tasks, operationId: createBusinessId() };
+      }
       setHasPendingCreate(true);
       const result = await createTasks.mutateAsync(pendingCreate.current);
       pendingCreate.current = null;
@@ -178,6 +191,7 @@ export function ProjectPlanPanel({
         (e as { data?: { code?: string } }).data?.code ?? "")) pendingCreate.current = null;
       throw e;
     } finally {
+      titleWriteLock.current = false;
       setHasPendingCreate(pendingCreate.current !== null);
     }
   }
@@ -808,9 +822,10 @@ export function ProjectPlanPanel({
                 </div>
               </fieldset>
             )}
+            {taskTitles.confirmation}
             <Button
               className="w-full"
-              disabled={!task.title.trim() || task.requirementIds.length !== 1 || createTasks.isPending}
+              disabled={taskTitles.awaitingConfirmation || !task.title.trim() || task.requirementIds.length !== 1 || createTasks.isPending}
               onClick={() =>
                 run(
                   () =>
@@ -1020,10 +1035,11 @@ export function ProjectPlanPanel({
                         }
                       />
                     </label>
+                    {taskTitles.confirmation}
                     <Button
                       className="w-full"
                       disabled={
-                        !taskEdit.title.trim() ||
+                        taskTitles.awaitingConfirmation || !taskEdit.title.trim() ||
                         updateItem.isPending ||
                         moveTask.isPending
                       }
@@ -1042,7 +1058,13 @@ export function ProjectPlanPanel({
                             await refresh();
                             return;
                           }
+                          if (titleWriteLock.current) throw new TaskTitleCancelled();
+                          titleWriteLock.current = true;
+                          try {
+                          const duplicateTitleConfirmation = taskEdit.title.trim() !== selectedTask.title
+                            ? await taskTitles.approve(taskEdit.title, selectedTask.id) : undefined;
                           await updateItem.mutateAsync({
+                            duplicateTitleConfirmation,
                             itemId: selectedTask.id,
                             expectedVersion: selectedTask.version,
                             expectedProjectVersion: projectVersion,
@@ -1060,6 +1082,7 @@ export function ProjectPlanPanel({
                             dependencyNote: taskEdit.dependencyNote || null,
                             notes: taskEdit.notes || null,
                           });
+                          } finally { titleWriteLock.current = false; }
                         })
                       }
                     >
@@ -1463,6 +1486,7 @@ function DateRange({
   start?: string | null;
   end?: string | null;
 }) {
+  if (planDatesError(start, end)) return <span className="text-amber-700">历史排期异常，请重新设置</span>;
   if (!start && !end) return <>未设置</>;
   const short = (value?: string | null) =>
     value ? value.slice(5).replace("-", "/") : "—";

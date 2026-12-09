@@ -1,3 +1,5 @@
+import { deletedHistoryTaskIds } from "../application/project/deleteTask";
+import { rejectCandidate } from "../application/project-ai/reviewActions";
 import { TRPCError } from "@trpc/server";
 import { and, isNull, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -697,6 +699,9 @@ export const projectMemoryAiProcedures = {
         .from(projectAiCandidates)
         .where(and(...baseFilters))
         .groupBy(projectAiCandidates.candidateType);
+      const deletedTasks = deletedHistoryTaskIds(input.projectId, rows
+        .filter(row => row.candidate.candidateType === "action_item" && row.candidate.status === "accepted")
+        .flatMap(row => [row.candidate.acceptedEntityId ?? row.candidate.targetEntityId].filter((id): id is number => id != null)));
       const targetIds = rows
         .map(row => row.candidate.targetEntityId)
         .filter((id): id is number => Boolean(id));
@@ -819,6 +824,8 @@ export const projectMemoryAiProcedures = {
           payloadJson: candidateReviewPayload(candidate.payloadJson),
           evidenceQuote: undefined,
           evidenceLocatorJson: undefined,
+          acceptedTargetDeleted: candidate.candidateType === "action_item" && candidate.status === "accepted" &&
+            deletedTasks.has(candidate.acceptedEntityId ?? candidate.targetEntityId ?? -1),
           reviewerName: extra.reviewerName ?? extra.reviewerUsername ?? null,
           sourceTitle: extra.sourceTitle,
           currentValue:
@@ -1357,41 +1364,9 @@ export const projectMemoryAiProcedures = {
     .mutation(async ({ input, ctx }) => {
       assertProjectMemoryAiEnabled();
       assertAiAudience(ctx.user);
-      const rows = await database()
-        .select()
-        .from(projectAiCandidates)
-        .where(eq(projectAiCandidates.id, input.candidateId))
-        .limit(1);
-      if (!rows[0])
-        throw new TRPCError({ code: "NOT_FOUND", message: "候选不存在" });
-      await requireProjectAccess(
-        projectActor(ctx.user),
-        rows[0].projectId,
-        "manage"
+      return rejectCandidate(input, ctx.user.id, projectId =>
+        requireProjectAccess(projectActor(ctx.user), projectId, "manage")
       );
-      const result = await database()
-        .update(projectAiCandidates)
-        .set({
-          status: "rejected",
-          reviewReason: input.reason,
-          reviewedBy: ctx.user.id,
-          reviewedAt: new Date(),
-          version: sql`${projectAiCandidates.version} + 1`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(projectAiCandidates.id, input.candidateId),
-            eq(projectAiCandidates.status, "pending"),
-            eq(projectAiCandidates.version, input.expectedVersion)
-          )
-        );
-      if (result.changes !== 1)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "候选已被其他人处理",
-        });
-      return { ok: true };
     }),
 
   getSummary: protectedQuery

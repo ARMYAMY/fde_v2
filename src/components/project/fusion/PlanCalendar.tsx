@@ -216,9 +216,8 @@ function Timeline({
     const groups = new Map<number, Task[]>();
     const listed = model.tasks
       .flatMap(task => {
-        const day =
-          dayValue(task.plannedStartDate) ?? dayValue(task.plannedEndDate);
-        return day === null ? [] : [{ day, task }];
+        const range = taskRange(task);
+        return range === null ? [] : [{ day: range.start, task }];
       })
       .sort(
         (a, b) => a.day - b.day || a.task.title.localeCompare(b.task.title)

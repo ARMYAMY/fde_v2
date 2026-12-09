@@ -1891,6 +1891,7 @@ export function ProjectAiInbox({
                       {processed ? (
                         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
                           <span className="text-zinc-500">
+                            {candidate.acceptedTargetDeleted && "关联任务已删除 · "}
                             {candidate.reviewerName
                               ? `${candidate.reviewerName} · `
                               : ""}
@@ -1906,7 +1907,7 @@ export function ProjectAiInbox({
                               : ""}
                           </span>
                           {candidate.status === "accepted" &&
-                            candidate.acceptedEntityId && (
+                            candidate.acceptedEntityId && !candidate.acceptedTargetDeleted && (
                               <Button
                                 size="sm"
                                 variant="outline"

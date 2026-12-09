@@ -1,3 +1,5 @@
+import { assertSampleTaskTitle } from "./taskTitles";
+import { mergePlanDates, planDatesError } from "../../../../../domain/project/planDates";
 import type { RequirementDeletionPreview } from "@contracts/requirementDeletion";
 import { requirementStatus, type Task, type Requirement } from "../PlanModel";
 import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
@@ -73,7 +75,16 @@ export function sampleDeletionPreview(state: PlanState, requirementId: number): 
   };
 }
 
+export function sampleTaskDeletionPreview(state: PlanState, taskId: number) {
+  const task = [...state.plan.phases.flatMap(p => p.tasks), ...state.plan.unassignedTasks].find(t => t.id === taskId && !t.deletedAt);
+  if (!task) throw Error("任务不存在或已删除");
+  return { title: task.title, code: task.code, requirementId: task.requirements[0]?.id ?? null,
+    expectedVersion: task.version, expectedProjectVersion: state.detail.project.version,
+    expectedFingerprint: "0".repeat(64) };
+}
+
 const routes = new Set([
+  "projectPlan.deleteTask",
   "requirement.create",
   "requirement.deleteWithTasks",
   "requirement.update",
@@ -144,10 +155,17 @@ export function mutatePlan(
   const owner = members.find(m => m.userId === project.ownerUserId);
   const now = new Date().toISOString();
   function makeTask(draft: Draft, req: Requirement) {
+    assertSampleTaskTitle(tasks, titleOf(draft.title), draft.duplicateTitleConfirmation);
     const parentId = draft.phaseId ?? input.phaseId ?? null,
       phase = phases.find(p => p.id === parentId);
     if (parentId !== null && !phase) throw Error("阶段不存在");
     const member = getPerson(draft.ownerUserId ?? project.ownerUserId);
+    const dates = mergePlanDates({}, {
+      plannedStartDate: draft.plannedStartDate as string | null | undefined,
+      plannedEndDate: draft.plannedEndDate as string | null | undefined,
+    });
+    const dateError = planDatesError(dates.plannedStartDate, dates.plannedEndDate);
+    if (dateError) throw Error(dateError);
     const task = {
       id: nextId(tasks, 1001),
       code: nextCode(tasks, "TASK"),
@@ -162,8 +180,7 @@ export function mutatePlan(
       ownerUserId: member?.userId ?? null,
       ownerName: member?.displayName || member?.username || null,
       collaborators: [],
-      plannedStartDate: null,
-      plannedEndDate: null,
+      ...dates,
       notes: null,
       blockerNote: null,
       createdAt: now,
@@ -262,7 +279,9 @@ export function mutatePlan(
     const task = tasks.find(t => t.id === (input.itemId ?? input.taskId) && !t.deletedAt);
     if (!task) throw Error("找不到任务");
     matches(input.expectedVersion, task.version);
-    if (path === "projectPlan.assignTask") {
+    if (path === "projectPlan.deleteTask") {
+      task.deletedAt = new Date();
+    } else if (path === "projectPlan.assignTask") {
       const member = getPerson(input.ownerUserId);
       const ids = input.collaboratorIds ?? (task.collaborators ?? []).map(person => person.userId);
       if (!Array.isArray(ids) || ids.some(id => !Number.isInteger(id) || id <= 0))
@@ -285,16 +304,21 @@ export function mutatePlan(
       if (task.status === "done") task.progress = 100;
       else if (task.status === "not_started") task.progress = 0;
     } else {
-      if (input.title !== undefined) task.title = titleOf(input.title);
+      if (input.title !== undefined) {
+        const title = titleOf(input.title);
+        if (title !== task.title) assertSampleTaskTitle(tasks, title, input.duplicateTitleConfirmation, task.id);
+        task.title = title;
+      }
       if (input.notes !== undefined)
         task.notes = input.notes === null ? null : String(input.notes);
       if ("plannedStartDate" in input || "plannedEndDate" in input) {
-        const start = input.plannedStartDate,
-          end = input.plannedEndDate;
-        if (!!start !== !!end || (start && end && String(start) > String(end)))
-          throw Error("计划日期无效");
-        task.plannedStartDate = start ? String(start) : null;
-        task.plannedEndDate = end ? String(end) : null;
+        const dates = mergePlanDates(task, {
+          plannedStartDate: input.plannedStartDate as string | null | undefined,
+          plannedEndDate: input.plannedEndDate as string | null | undefined,
+        });
+        const error = planDatesError(dates.plannedStartDate, dates.plannedEndDate);
+        if (error) throw Error(error);
+        Object.assign(task, dates);
       }
     }
     task.version++;

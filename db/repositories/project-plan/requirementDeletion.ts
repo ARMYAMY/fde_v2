@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import {
   projectPlanItems,
   projects,
@@ -11,6 +11,8 @@ import {
 import type { RequirementDeletionPreview } from "@contracts/requirementDeletion";
 import { canManageProject } from "../../../domain/project/access";
 import type { AppTransaction } from "../../../api/queries/connection";
+
+import { markTasksDeleted } from "./taskDeletion";
 
 type Target = { projectId: number; requirementId: number };
 
@@ -111,22 +113,10 @@ export function markDeleted(
 ) {
   const now = new Date();
   const marker = { deletedAt: now, deletedBy: actorId, updatedAt: now };
-  const linkedIds = tx
-    .select({ id: projectTaskRequirementLinks.taskId })
-    .from(projectTaskRequirementLinks)
-    .where(eq(projectTaskRequirementLinks.requirementId, requirement.id));
-  const tasks = tx
-    .update(projectPlanItems)
-    .set({ ...marker, version: sql`${projectPlanItems.version} + 1` })
-    .where(
-      and(
-        eq(projectPlanItems.projectId, project.id),
-        eq(projectPlanItems.itemType, "task"),
-        isNull(projectPlanItems.deletedAt),
-        inArray(projectPlanItems.id, linkedIds)
-      )
-    )
-    .run();
+  const taskIds = readImpact(tx, { project, requirement }).taskIds;
+  if (taskIds.length !== expectedCount)
+    throw new TRPCError({ code: "CONFLICT", message: "删除范围已变化，请重新确认" });
+  markTasksDeleted(tx, project.id, taskIds, actorId, now);
   const deleted = tx
     .update(requirements)
     .set({ ...marker, version: sql`${requirements.version} + 1` })
@@ -134,7 +124,7 @@ export function markDeleted(
       and(eq(requirements.id, requirement.id), isNull(requirements.deletedAt))
     )
     .run();
-  if (tasks.changes !== expectedCount || deleted.changes !== 1)
+  if (deleted.changes !== 1)
     throw new TRPCError({
       code: "CONFLICT",
       message: "删除范围已变化，请重新确认",

@@ -11,7 +11,8 @@ def stream(source, console, retained):
         line = source.readline(6 * 1024 * 1024)
         if not line:
             return {**stats, "elapsedSeconds": round(time.monotonic() - started, 3)}
-        if len(line) >= 6 * 1024 * 1024:
+        limit = (6 if line.startswith(b"FDE_REPORT ") else 3) * 1024 * 1024
+        if len(line) >= limit:
             raise ValueError("Oversized CI log line")
         retained.write(line)
         stats["retainedBytes"] += len(line)

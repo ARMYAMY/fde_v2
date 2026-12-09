@@ -83,6 +83,12 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 禁止跳过服务端权限、仅隐藏按钮代替授权、删审计／Outbox 来降低依赖，或把当前主库用于“只读”验证。连接本身含 WAL 与结构自愈；调用 API 读取不等于数据库绝对无写入。业务写入、真实附件和模型副作用另按任务范围验证。
 
 
+## #248 关联证据与拒绝候选
+
+旧服务的 `attachProjectCandidateEvidence` 保留原签名，委托 [reviewActions](../../../api/application/project-ai/reviewActions.ts)。应用层安排目标存在性检查、证据登记、项目变更、候选状态更新和末次摘要；[reviewRepository](../../../db/repositories/project-ai/reviewRepository.ts) 在同一同步事务中复用已有证据、摘要入队和唯一 `writeMemoryChange`。原八种目标检查及已删除需求、计划项过滤保留。
+
+`rejectAiCandidate` 路由保留参数、开关与用户范围检查，应用层按原次序读取候选、调用项目管理权限检查、条件更新 pending/version。拒绝只更新候选，不推进项目修订或新增审计、事件、Outbox、摘要任务。工作流测试追加真实 SQLite 的拒绝/重复/越权和关联失败回滚回归；实际运行以 #248 对应 PR 隔离 CI 为准。
+
 ## #188 九类候选的人工确认
 
 [projectMemoryAi](../../../api/services/projectMemoryAi.ts) 保留 `acceptProjectCandidate`、`acceptProjectCandidatesBatch` 和 `commitProjectReviewBatch` 三个兼容入口。[reviewCandidates](../../../api/application/project-ai/reviewCandidates.ts) 编排单条、同类批量和混合批量确认，登记证据、项目变更和候选状态。同类按请求顺序处理，混合批次按类型排序，同类型保持请求顺序。[acceptCandidate](../../../api/application/project-ai/acceptCandidate.ts) 按九类候选处理正式业务对象。
@@ -121,3 +127,43 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 项目负责人或系统管理员通过需求卡片预览服务端任务集合，确认后在同一写事务中撤回需求和任务。重新校验项目版本、需求版本和任务 ID 及版本。集合变化需重新确认，涉及历史多重归属时提示任务并保留整组数据。任务新增要求一条同项目的有效需求，改挂需要明确原归属。AI 行动项在人工采纳时执行同一约束。
 
 需求修订、任务事件、交付引用和资料原件保留。工作视图、搜索、统计与新的关联选择排除已删除记录。发布前应在一致副本上运行随构建提供的 `migrate-workspace-plan` 扩展迁移，旧库新增可空删除时间和操作者。回退需保留识别删除标记的读写逻辑，直接运行旧版本会重新展示已撤回记录。
+
+## 任务状态与备注保存（#216）
+
+[TaskStatusNotesCell](../../../src/components/project/fusion/TaskStatusNotesCell.tsx) 承接任务卡片的状态及备注行内编辑，分别复用 `changeTaskStatus` 和 `updateItem`。草稿按字段独立保留，编辑开始记录版本；状态与原因共同提交，备注请求只包含备注及版本。字数沿用后端 trim 后 5000 UTF-16 长度限制，超限不截断输入。
+
+明确的权限或版本错误保留草稿，用户核对当前保存值后显式重试；网络结果不明时回读任务字段及预期下一版本，不能确认不报成功。正常保存也回读当前值，再刷新既有计划、需求、概览及时间线查询。后台查询错误不卸载已有缓存页面，避免丢失编辑器。现有状态、进度、事务、事件及 AI 历史规则保持；协作人员近况需与 #215 服务端名单联合验证。
+
+回归入口：[后端状态与备注](../../../tests/integration/taskStatusNotes.test.ts)、[浏览器保存与跨账号视图](../../../tests/e2e/task-status-notes.spec.ts)。实际通过范围与候选提交以 #216 PR 的隔离 CI 为准，不代表部署或联合验收完成。
+
+## #214 手工任务名称同名确认
+
+例外开发基线为当时未合并 PR #244 的 `7deccb093a6ac8e964f0ba10d77c3514fbdb666a`，#214 独立分支／worktree 开发，原草稿 PR 暂以 #213 分支为目标。#244 合入后，PR #247 已改回 dev-architecture；本次先整合 `2d00d33563cde741409f8d83222da359c01c185b`，再整合包含 #250 的目标 `031df700ec606449d0e4dd7e78587d37fc3e0fdc`。共享 CI 保留目标分支由协调人统一合入的浏览器预算与有界报告导出改动。创建事务同时保留同名确认与成员资格校验，并以改名、人员／日期保留、改挂、删除原需求的组合回归验证集成。CI、评审和最终合入状态以 Issue/PR 最新记录为准。
+
+`projectPlan.checkTaskTitle` 经项目编辑授权委托 [taskTitles 用例](../../../api/application/project/taskTitles.ts)，由 [taskTitles 仓储](../../../db/repositories/project-plan/taskTitles.ts) 只读查询同项目任务及同项目需求归属。名称沿用 #196 的精确 trim 比较，大小写、内部空白不折叠；包含 done，排除 cancelled、deletedAt 与阶段项。历史无有效需求时提示未关联，异常跨项目需求信息不返回。需求同名提示仍保持保存后的非阻断提醒，不因本单改变。
+
+手工创建、需求确认建任务及任务重命名在原写事务内复查同名。确认摘要绑定项目、名称、排除自身和当前匹配任务及归属集合；集合变化须重新核对。默认“新任务”只在创建时豁免，重命名不豁免；旧表单原样提交名称不阻断其他字段。沿用原权限、版本、事务、事件／审计／Outbox 和 #213 回执重放；未新增存储结构或同名唯一约束。AI 的候选同名规则不在本单改动范围。
+
+Fusion 任务卡片及已有计划表单使用就地确认区展示任务编号、名称、需求。取消只保留草稿，提交失败不清空草稿；不自动覆盖版本冲突。浏览器示例使用相同精确比较和本地确认流程，正式项目不以示例缓存覆盖服务端结果。
+
+冻结的五个初始化／打包共享文件、db/schema.ts、package.json、锁文件与 CI 配置均无本单修改。专属验证定义在 `tests/integration/taskTitles.test.ts` 与 `tests/e2e/task-titles.spec.ts`，包含事务回滚、确认后出现新匹配、重放、权限／跨项目隔离、默认连续新增、取消／保稿、1440／1024／390／375 布局和双账号操作。实际通过结果查关联 CI；#215／#217 的最终联合验收另行记录。
+
+## 单条任务删除（#218）
+
+`projectPlan.previewDeleteTask/deleteTask` 委托 `api/application/project/deleteTask.ts`，权限沿用 #197 的项目负责人/管理员 manage 权限。确认固定任务版本、项目版本和 #213 归属指纹；事务内重查账号与权限，历史异常先核对，不自动选择所属需求。`beginTaskOperation` 为确切请求保存回执，权限撤回后不能重放；同 operationId 换任务/换参数拒绝。丢响应只能重试原请求或重新核对，不自动覆盖其他人的修改。
+
+#197 和 #218 共用 `db/repositories/project-plan/taskDeletion.ts` 的逻辑删除标记。任务、当前归属及人员关系不物理删除，关系随任务的 deletedAt 退出有效集合，保留审计/AI/交付引用；不把 cancelled 状态当作删除。单条删除连同项目修订、任务事件、审计和 Outbox 同事务提交，列表/任务数/阶段与成员视图读取有效任务。当前需求与其他任务保留，最后一项回到零任务空态。
+
+TaskCards 只挂载独立 DeleteTaskButton。确认对话框失败保留，成功后刷新共享查询；正式页面不再让历史 hiddenTasks 缓存覆盖服务端，隔离样例仍保留本机存储模式。AI 已采用记录仍可读，按同项目任务的删除标记展示“关联任务已删除”，不改确认历史、不跳转到删除目标。
+
+最初临时依赖基线为 #244@7deccb093a6ac8e964f0ba10d77c3514fbdb666a。#244 和 #242 合并后已同步 dev-architecture@2d00d33563cde741409f8d83222da359c01c185b；协作关系随同任务失效并保留历史。联合测试覆盖“设置人员/日期→改挂→删除→再删需求”，实际通过状态以最终候选 CI 为准。专属测试为 taskDeletion.test.ts 和 task-deletion.spec.ts；实际通过状态以 PR 的当前 SHA 和 CI 记录为准。无新表、迁移或依赖；回退保留删除标记和过滤能力，不通过清库或运行不识别标记的旧版本恢复数据。
+
+## 任务排期规则（Issue #217）
+
+[planDates 纯规则](../../../domain/project/planDates.ts) 是前后端共同入口；[后端适配](../../../api/application/project/planDates.ts) 将错误转换为 BAD_REQUEST，供 projectPlan.createPhase/createTasks/updateItem、requirement.confirmAndCreateTask 和 AI acceptCandidate 使用。日期是 YYYY-MM-DD 业务日，不转换为本地时间戳；同时为空、同日和升序有效，单端、倒置、非真实公历日期拒绝。PATCH 未传的一端保留数据库值，显式 null 表示清空；updateItem 在原事务内核对当前版本并合并校验，任何失败整笔回滚。
+
+TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留草稿方便修正。编辑开始时固定版本；成功、冲突或响应丢失沿用 PlanModel.run 的统一回读，再关闭已提交草稿，提示核对最新日期。任务列表、需求甘特图、项目日历及时间线使用同一份已保存排期。历史异常在列表／旧计划面板提示，在日历范围计算中排除；读取及无关字段修改不自动修正日期。updateItem 在核对版本后比较已提供的日期与库存值：任务／阶段全字段表单回传完全相同的旧日期时，允许保存备注等字段；任何一端实际变化时，合并后的排期须形成合法组合或双空。此兼容例外不放宽新增或 AI 确认的日期规则。
+
+专属验证见 [规则用例](../../../tests/unit/planDates.test.ts)、[事务用例](../../../tests/integration/taskDates.test.ts)、[浏览器用例](../../../tests/e2e/task-dates.spec.ts)，AI 确认回滚补入既有 projectAiWorkflow.test.ts。覆盖闰年、部分更新、批量与确认回滚、旧值保留、历史兼容、双账号跨时区、多视图、冲突和网络故障；桌面及手机宽度均执行。正式结果以 #217 关联 PR 的隔离 CI 为准，未运行不得记为通过。
+
+并行边界：#213 负责归属／创建事务，#215 负责人员，#217 仅在共享写入口挂接日期校验，不整段替换保存逻辑；整合时须保留各项校验在同一事务内。基线为 acc59a3ca559ccacb4c792a0921dea181509bf2e。无表结构、初始化、依赖或部署变更；回退采用任务反向提交，保留已经保存的合法日期。合入前仍需非作者评审及联合验收，未部署。
