@@ -13,9 +13,9 @@ try {
   db.pragma("foreign_keys = ON");
   db.transaction(() => {
     if (!(db.pragma("table_info(project_risks)") as unknown[]).length) throw Error("Risk foundation is required");
-    const ddl = fs.readFileSync(source, "utf8").replace(/^CREATE TABLE /gm, "CREATE TABLE IF NOT EXISTS ")
-      .replace(/^CREATE UNIQUE INDEX /gm, "CREATE UNIQUE INDEX IF NOT EXISTS ")
-      .replace(/^CREATE INDEX /gm, "CREATE INDEX IF NOT EXISTS ");
+    const ddl = fs.readFileSync(source, "utf8").replace(/^CREATE TABLE (?!IF NOT EXISTS )/gm, "CREATE TABLE IF NOT EXISTS ")
+      .replace(/^CREATE UNIQUE INDEX (?!IF NOT EXISTS )/gm, "CREATE UNIQUE INDEX IF NOT EXISTS ")
+      .replace(/^CREATE INDEX (?!IF NOT EXISTS )/gm, "CREATE INDEX IF NOT EXISTS ");
     db.exec(ddl);
     db.prepare("SELECT storage_key, state, lease_until, cleared_at FROM project_risk_images LIMIT 0").all();
     db.prepare("SELECT storage_key, image_id, cleared_at FROM project_risk_image_files LIMIT 0").all();

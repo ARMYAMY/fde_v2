@@ -49,18 +49,21 @@ function migrateRequirementStage(filename: string) {
 beforeAll(async () => {
   fs.mkdirSync(tools, { recursive: true, mode: 0o700 });
   await build({ entryPoints: { cli: "db/bootstrap/cli.ts", actor: "tests/support/databaseBootstrapActor.ts",
+      "legacy/migrate-risk-collaborators": "db/migrate-risk-collaborators.ts",
       "requirement-stage": "db/migrate-requirement-stage.ts" },
     outdir: tools, bundle: true, packages: "external", platform: "node", format: "esm",
     outExtension: { ".js": ".mjs" }, logLevel: "silent",
     banner: { js: 'import { createRequire as bootstrapRequire } from "node:module"; const require = bootstrapRequire(import.meta.url);' },
   });
   copyBundleTo(tools);
+  fs.mkdirSync(path.join(tools, "bootstrap"));
+  fs.copyFileSync(path.join(source, "risk-collaborators.sql"), path.join(tools, "bootstrap/risk-collaborators.sql"));
 });
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
   expect(generated.steps.map(step => step.file)).toEqual([
-    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "customer-master-profiles.sql", "task-collaborators.sql",
+    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "customer-master-profiles.sql", "task-collaborators.sql", "risk-collaborators.sql", "project-risk-images.sql",
   ]);
   for (const { file, sql } of generated.steps) {
     const filename = path.join(source, file);
@@ -82,6 +85,22 @@ it("keeps the reviewed SQL baseline synchronized with its declared schema inputs
     expect(manifest.steps).toContainEqual(expect.objectContaining({ kind: "schema", file, sha256: hash(sql) }));
   }
 }, 30_000);
+
+it("expands an existing risk database through the packaged personnel migration twice", () => {
+  const filename = fixture(); initialize(filename);
+  const db = new Database(filename);
+  const original = structureFingerprint(db);
+  const usersBefore = db.prepare("SELECT * FROM users").all();
+  db.exec("DROP TABLE project_risk_collaborators"); db.close();
+  for (let i = 0; i < 2; i++) {
+    const result = spawnSync(process.execPath, [path.join(tools, "legacy/migrate-risk-collaborators.mjs")], {
+      env: { ...process.env, DATABASE_PATH: filename }, encoding: "utf8", timeout: 30_000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+  }
+  expect(read(filename, structureFingerprint)).toBe(original);
+  expect(read(filename, connection => connection.prepare("SELECT * FROM users").all())).toEqual(usersBefore);
+});
 
 it("creates a real empty database, all reviewed schema objects, controlled admin and no sample business data", async () => {
   const filename = fixture();
@@ -254,7 +273,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql", "risk-collaborators.sql", "project-risk-images.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });

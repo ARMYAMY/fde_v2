@@ -1,4 +1,4 @@
-CREATE TABLE `project_risk_images` (
+CREATE TABLE IF NOT EXISTS `project_risk_images` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`project_id` integer NOT NULL,
 	`risk_id` integer NOT NULL,
@@ -19,11 +19,11 @@ CREATE TABLE `project_risk_images` (
 );
 
 
-CREATE UNIQUE INDEX `idx_risk_image_operation` ON `project_risk_images` (`project_id`,`risk_id`,`key`);
+CREATE UNIQUE INDEX IF NOT EXISTS `idx_risk_image_operation` ON `project_risk_images` (`project_id`,`risk_id`,`key`);
 
-CREATE INDEX `idx_risk_image_cleanup` ON `project_risk_images` (`state`,`cleared_at`);
+CREATE INDEX IF NOT EXISTS `idx_risk_image_cleanup` ON `project_risk_images` (`state`,`cleared_at`);
 
-CREATE TABLE `project_risk_image_files` (
+CREATE TABLE IF NOT EXISTS `project_risk_image_files` (
 	`storage_key` text PRIMARY KEY NOT NULL,
 	`image_id` integer NOT NULL,
 	`cleared_at` integer,

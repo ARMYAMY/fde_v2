@@ -2358,3 +2358,19 @@ export const projectTaskCollaborators = sqliteTable(
     index("idx_project_task_collaborator_project").on(table.projectId, table.taskId),
   ]
 );
+
+export const projectRiskCollaborators = sqliteTable(
+  "project_risk_collaborators",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    riskId: integer("risk_id").notNull().references(() => projectRisks.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  table => [
+    uniqueIndex("idx_project_risk_collaborator_unique").on(table.riskId, table.userId),
+    index("idx_project_risk_collaborator_project").on(table.projectId, table.riskId),
+  ]
+);
