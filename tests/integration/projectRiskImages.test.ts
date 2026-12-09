@@ -57,6 +57,9 @@ import { issueAccessToken } from "../../api/services/authToken";
 import * as storage from "../../api/core/projectArchitectureFiles";
 import { riskImageTransaction } from "../../db/repositories/project/riskImagesRepository";
 import { riskImageLimits } from "@contracts/projectRiskImages";
+import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
+import superjson from "superjson";
+import type { AppRouter } from "../../api/router";
 
 const app = createApp(), db = getDb(), sqlite = getSqliteClient();
 const canvas = createCanvas(2, 2);
@@ -75,6 +78,11 @@ async function upload(key = randomUUID(), user = 1, bytes: Uint8Array = png, nam
 }
 const image = (key: string, user = 3) => request(root + "/images/" + key, "GET", user);
 const rows = () => db.select().from(images).all();
+const riskClient = (user: number) => createTRPCProxyClient<AppRouter>({ links: [httpBatchLink({
+  url: "http://fixture.invalid/api/trpc", transformer: superjson,
+  headers: { Authorization: `Bearer ${tokens[user - 1]}` },
+  fetch: (input, init) => app.fetch(new Request(String(input), init)),
+})] });
 beforeAll(async () => {
   if (sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length) throw Error("New owned fixture required");
   for (const sql of await generateSQLiteMigration(await generateSQLiteDrizzleJson({}),
@@ -116,6 +124,25 @@ it("persists private images for a second account, enforcing project/risk access 
   expect((await upload(randomUUID(), 3)).response.status).toBe(403);
   db.update(schema.users).set({ status: "disabled" }).where(eq(schema.users.id, 3)).run();
   expect((await image(key, 3)).status).not.toBe(200);
+});
+
+it("preserves images across description and personnel edits and rechecks the former owner's write access", async () => {
+  const original = await upload(randomUUID(), 2);
+  expect(original.response.status).toBe(200);
+  await riskClient(2).projectRisk.update.mutate({ riskId: 1, expectedVersion: 0, description: "联合验收已编辑描述" });
+  await riskClient(1).projectRisk.assignPeople.mutate({ riskId: 1, expectedVersion: 1, ownerUserId: 5, collaboratorIds: [2] });
+  expect((await image(original.key, 2)).status).toBe(200);
+  expect((await upload(randomUUID(), 2)).response.status).toBe(403);
+  expect((await request(`${root}/images/${original.key}`, "DELETE", 2)).status).toBe(403);
+  expect(Buffer.from(await (await image(original.key, 5)).arrayBuffer())).toEqual(png);
+  const next = await upload(randomUUID(), 5);
+  expect(next.response.status).toBe(200);
+  expect((await request(`${root}/images/${next.key}`, "DELETE", 5)).status).toBe(200);
+  expect((await image(next.key, 5)).status).toBe(404);
+  expect(Buffer.from(await (await image(original.key, 5)).arrayBuffer())).toEqual(png);
+  expect((await riskClient(5).projectRisk.list.query({ projectId: 1 }))[0])
+    .toMatchObject({ description: "联合验收已编辑描述", ownerUserId: 5 });
+  expect((await riskClient(5).projectRisk.people.query({ projectId: 1 })).risks[0].collaborators.map(person => person.userId)).toEqual([2]);
 });
 
 it("rejects mismatched MIME, corruption, fake signatures, oversized images and active slot overflow", async () => {

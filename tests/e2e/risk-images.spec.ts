@@ -107,7 +107,7 @@ test("same-name selection after success and refresh uploads new bytes, while exp
   expect(await (await page.request.get(`${root}/images/${first.key}`)).body()).toEqual(png);
   expect(await (await page.request.get(`${root}/images/${next.key}`)).body()).toEqual(different);
 
-  // A real committed POST with both its response and immediate receipt lookup lost survives refresh.
+  // Lose a real committed POST and its immediate receipt lookup, then explicitly retry the same key.
   let hideReceipt = false;
   await page.route(`**${root}/uploads`, async route => {
     await route.fetch(); hideReceipt = true; await route.abort("failed");
@@ -124,4 +124,58 @@ test("same-name selection after success and refresh uploads new bytes, while exp
   await page.reload();
   expect(await (await page.request.get(`${root}/images/${lost.key}`)).body()).toEqual(png);
   await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]").length, receiptKey)).toBe(0);
+});
+
+test("risk text, personnel and images remain consistent when ownership changes across accounts", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name: "风险三功能联合验收", businessType: "project" });
+  for (const userId of [3, 4]) {
+    const { project } = await api.project.get.query({ projectId });
+    await api.project.addMember.mutate({ projectId, userId, role: "developer", expectedProjectVersion: project.version });
+  }
+  const detail = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: detail.project.version,
+    description: "联合验收原描述", ownerUserId: 3 });
+  const member = detail.members.find(person => person.userId === 3)!;
+  const memberName = member.displayName || member.username;
+  const url = `/#/projects/${projectId}?tab=risks`;
+  const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const former = await context.newPage();
+    await loginProjectUser(former, "fixture-member"); await former.goto(url);
+    await former.getByLabel(`添加风险图片 ${risk.id}`, { exact: true }).setInputFiles(file("preserved.png"));
+    await expect(former.getByRole("button", { name: "放大 preserved.png" })).toBeVisible();
+    await former.getByRole("button", { name: "风险内容 " + risk.code, exact: true }).click();
+    await former.getByRole("textbox", { name: "风险内容 " + risk.code, exact: true }).fill("联合验收已编辑描述");
+    await former.getByRole("textbox", { name: "风险内容 " + risk.code, exact: true }).press("Enter");
+    await expect(former.getByRole("button", { name: "风险内容 " + risk.code, exact: true })).toContainText("联合验收已编辑描述");
+    await page.goto(url);
+    await page.getByRole("button", { name: "编辑风险成员 " + risk.code }).click();
+    await page.getByLabel("风险主负责人 " + risk.code, { exact: true }).selectOption("4");
+    await page.getByRole("checkbox", { name: "风险协作人 " + memberName, exact: true }).check();
+    await page.getByRole("button", { name: "保存人员", exact: true }).click();
+    await expect(page.getByRole("group", { name: "选择风险成员" })).toHaveCount(0);
+    await former.reload();
+    await expect(former.getByRole("button", { name: "放大 preserved.png" })).toBeVisible();
+    await expect(former.getByLabel(`添加风险图片 ${risk.id}`, { exact: true })).toHaveCount(0);
+    await expect(former.getByRole("button", { name: "删除图片 preserved.png" })).toHaveCount(0);
+    await expect(former.getByRole("article")).toContainText("联合验收已编辑描述");
+    // Switch account in the isolated context; the new owner can modify the same server-backed images.
+    await context.clearCookies();
+    const current = await context.newPage();
+    await loginProjectUser(current, "fixture-viewer"); await current.goto(url);
+    await expect(current.getByRole("button", { name: "放大 preserved.png" })).toBeVisible();
+    await current.getByLabel(`添加风险图片 ${risk.id}`, { exact: true }).setInputFiles(file("new-owner.png"));
+    await expect(current.getByRole("button", { name: "放大 new-owner.png" })).toBeVisible();
+    await current.getByRole("button", { name: "删除图片 new-owner.png" }).click();
+    await current.getByRole("button", { name: "删除图片", exact: true }).click();
+    await expect(current.getByRole("button", { name: "放大 new-owner.png" })).toHaveCount(0);
+    await current.reload();
+    await expect(current.getByRole("button", { name: "放大 preserved.png" })).toBeVisible();
+    const saved = (await api.projectRisk.list.query({ projectId }))[0];
+    expect(saved).toMatchObject({ description: "联合验收已编辑描述", ownerUserId: 4 });
+    expect((await api.projectRisk.people.query({ projectId })).risks[0].collaborators.map(person => person.userId)).toEqual([3]);
+  } finally { await context.close(); }
 });
