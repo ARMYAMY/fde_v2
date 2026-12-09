@@ -2,7 +2,10 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-vi.mock("../src/components/project/fusion/demo/enabled", () => ({ isBrowserProject: () => true }));
+vi.mock("../src/components/project/fusion/demo/enabled", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/components/project/fusion/demo/enabled")>(),
+  isBrowserProject: () => true,
+}));
 import { RiskImages } from "../src/components/project/fusion/RiskImages";
 
 it("the isolated sample shows a read-only explanation without mounting server uploads", () => {

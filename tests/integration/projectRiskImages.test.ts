@@ -81,7 +81,7 @@ const rows = () => db.select().from(images).all();
 const riskClient = (user: number) => createTRPCProxyClient<AppRouter>({ links: [httpBatchLink({
   url: "http://fixture.invalid/api/trpc", transformer: superjson,
   headers: { Authorization: `Bearer ${tokens[user - 1]}` },
-  fetch: (input, init) => app.fetch(new Request(String(input), init)),
+  fetch: async (input, init) => app.fetch(new Request(String(input), init)),
 })] });
 beforeAll(async () => {
   if (sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length) throw Error("New owned fixture required");

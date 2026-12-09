@@ -98,12 +98,16 @@ test("same-name selection after success and refresh uploads new bytes, while exp
   changed.getContext("2d").fillRect(0, 0, 4, 4);
   const different = changed.toBuffer("image/png");
   expect(different.equals(png)).toBe(false);
-  const posted = page.waitForRequest(request => request.url().endsWith(root + "/uploads") && request.method() === "POST");
+  const posted = page.waitForResponse(response => response.url().endsWith(root + "/uploads") && response.request().method() === "POST");
   await input.setInputFiles({ name: "same.png", mimeType: "image/png", buffer: different });
-  expect((await posted).postData()).not.toContain(first.key);
+  const uploaded = await posted;
+  expect(uploaded.status()).toBe(200);
+  const uploadedKey = (await uploaded.json()).image.key;
+  expect(uploadedKey).not.toBe(first.key);
   await expect(component.getByRole("button", { name: "放大 same.png" })).toHaveCount(2);
   const saved = await snapshots();
   const next = saved.find(image => image.key !== first.key)!;
+  expect(next.key).toBe(uploadedKey);
   expect(await (await page.request.get(`${root}/images/${first.key}`)).body()).toEqual(png);
   expect(await (await page.request.get(`${root}/images/${next.key}`)).body()).toEqual(different);
 
