@@ -331,7 +331,7 @@ it.each([
 });
 it("initializes a fresh AI-ready database with customer profiles, deletion markers, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261208-ai-v4-task-people");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261209-risk-people-images");
   migrateRequirementStage(filename);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
   expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
@@ -348,9 +348,10 @@ it("initializes a fresh AI-ready database with customer profiles, deletion marke
       );
     }
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
-      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles', 'project_task_collaborators')) ORDER BY name`).pluck().all();
+      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles', 'project_task_collaborators', 'project_risk_collaborators', 'project_risk_images', 'project_risk_image_files')) ORDER BY name`).pluck().all();
     expect(tables).toEqual(["customer_master_profiles", "project_architecture_collections", "project_architecture_drafts",
       "project_architecture_files", "project_architecture_revisions",
+      "project_risk_collaborators", "project_risk_image_files", "project_risk_images",
       "project_task_collaborators", "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);
     const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
       WHERE tbl.type='table' AND tbl.name GLOB 'project_architecture_*' AND idx."unique"=1 AND idx.origin='c'

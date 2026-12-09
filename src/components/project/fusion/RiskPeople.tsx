@@ -27,6 +27,7 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
   const [needsCheck, setNeedsCheck] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const confirmReadback = useRef(true);
   const names = new Map(eligible.map(p => [p.userId, p.displayName || p.username]));
   for (const person of roster?.collaborators ?? []) names.set(person.userId, person.displayName || person.username);
   if (roster?.ownerUserId) names.set(roster.ownerUserId, roster.displayName || roster.username || "原项目成员");
@@ -37,16 +38,17 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
     notify.success("风险人员已保存");
     try { await refresh(); } catch { notify.error("人员已保存，列表刷新失败，请刷新页面核对"); }
   };
-  async function check(submitted: Draft) {
+  async function check(submitted: Draft, failure = "") {
     try {
-      const fresh = await utils.projectRisk.people.fetch({ projectId });
+      // Recovery must reach the server even while the normal 30-second cache is fresh.
+      const fresh = await utils.projectRisk.people.fetch({ projectId }, { staleTime: 0, retry: false });
       const actual = fresh.risks.find(risk => risk.riskId === riskId);
       if (!actual) throw Error("风险不可用或已无权访问");
-      if (actual.version > submitted.expectedVersion && samePeople(actual, submitted)) {
+      if (confirmReadback.current && actual.version > submitted.expectedVersion && samePeople(actual, submitted)) {
         await complete();
       } else {
         setReview(actual); setNeedsCheck(false);
-        setMessage("选择已保留，请核对服务端人员，再确认重试。");
+        setMessage(`${failure ? failure + "。" : ""}选择已保留，请核对服务端人员，再确认重试。`);
       }
     } catch {
       setNeedsCheck(true);
@@ -61,8 +63,9 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
       await mutation.mutateAsync({ riskId, ...submitted });
       await complete();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "保存失败，选择已保留");
-      await check(submitted);
+      const code = (error as { data?: { code?: string } } | null)?.data?.code;
+      confirmReadback.current = !["FORBIDDEN", "UNAUTHORIZED", "NOT_FOUND", "BAD_REQUEST"].includes(code ?? "");
+      await check(submitted, error instanceof Error ? error.message : "保存失败");
     } finally { lock.current = false; setBusy(false); }
   }
   const selected = draft ?? (roster ? { ownerUserId: roster.ownerUserId,

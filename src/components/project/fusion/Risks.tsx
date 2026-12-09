@@ -265,7 +265,6 @@ export function FusionRisks({ projectId, canEdit }: Props) {
     detail.data?.abilities.canEdit === true &&
     flags.data?.projectMemoryWrite === true;
   const manage = editable && detail.data?.abilities.canManage;
-  const members = detail.data?.members ?? [];
   const refresh = async () => {
     await Promise.all([
       utils.projectRisk.list.invalidate({ projectId }),

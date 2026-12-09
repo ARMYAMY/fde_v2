@@ -72,7 +72,12 @@ test("risk personnel retain drafts after conflicts and failed writes and recover
   await row.getByRole("button", { name: "已核对，保留选择重试" }).click();
   // Request never reaches the server: preserve the pending selection and read back old roster.
   await page.route("**/api/trpc/projectRisk.assignPeople*", route => route.abort("failed"));
+  await page.route(/\/api\/trpc\/[^?]*projectRisk\.people/, route => route.abort("failed"));
   await row.getByRole("button", { name: "保存人员", exact: true }).click();
+  await expect(row.getByRole("button", { name: "重新核对", exact: true })).toBeVisible();
+  await expect(checkbox).toBeChecked();
+  await page.unroute(/\/api\/trpc\/[^?]*projectRisk\.people/);
+  await row.getByRole("button", { name: "重新核对", exact: true }).click();
   await expect(row.getByRole("button", { name: "已核对，保留选择重试" })).toBeVisible();
   await expect(checkbox).toBeChecked();
   await page.unroute("**/api/trpc/projectRisk.assignPeople*");
@@ -85,4 +90,16 @@ test("risk personnel retain drafts after conflicts and failed writes and recover
   expect(people.collaborators.map(p => p.userId)).toEqual([3]);
   expect(people.version).toBe(2);
   expect((await api.projectRisk.list.query({ projectId }))[0].description).toBe("他人修改的描述");
+  await page.unroute("**/api/trpc/projectRisk.assignPeople*");
+  await editor.click();
+  await checkbox.uncheck();
+  // Matching current state must not disguise an explicit permission rejection as success.
+  await api.projectRisk.assignPeople.mutate({ riskId: risk.id, expectedVersion: 2, ownerUserId: 2, collaboratorIds: [] });
+  await page.route("**/api/trpc/projectRisk.assignPeople*", route => route.fulfill({ status: 403,
+    contentType: "application/json", body: JSON.stringify([{ error: { json: { message: "无权限", code: -32003,
+      data: { code: "FORBIDDEN", httpStatus: 403, path: "projectRisk.assignPeople" } } } }]) }));
+  await row.getByRole("button", { name: "保存人员", exact: true }).click();
+  await expect(row.getByRole("alert")).toContainText("无权限");
+  await expect(checkbox).not.toBeChecked();
+  await expect(row.getByRole("group", { name: "选择风险成员" })).toBeVisible();
 });
