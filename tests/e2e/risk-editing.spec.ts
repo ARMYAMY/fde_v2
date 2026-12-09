@@ -7,6 +7,8 @@ for (const width of [1440, 390])
     browser,
   }, info) => {
     test.setTimeout(90_000);
+    const pageErrors: string[] = [];
+    page.on("pageerror", error => pageErrors.push(error.message));
     await page.setViewportSize({ width, height: 900 });
     await loginProjectUser(page);
     const api = projectApi(page);
@@ -85,6 +87,10 @@ for (const width of [1440, 390])
     expect(updates).toHaveLength(2);
     expect(updates[0]).toBe(updates[1]);
     await page.unroute("**/api/trpc/projectRisk.update*");
+    // Deliberate aborts/conflict above generate expected network diagnostics.
+    // The successful save/reload flow below must have no console errors.
+    const consoleErrors: string[] = [];
+    page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
     await page
       .getByRole("button", { name: `风险程度 ${rows[0].code}`, exact: true })
       .click();
@@ -103,6 +109,8 @@ for (const width of [1440, 390])
     });
     try {
       const member = await second.newPage();
+      member.on("pageerror", error => pageErrors.push(error.message));
+      member.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
       await loginProjectUser(member, "fixture-member");
       await member.goto(`/#/projects/${projectId}?tab=risks`);
       await expect(
@@ -127,9 +135,11 @@ for (const width of [1440, 390])
         )
       ).toBe(true);
       await info.attach(`风险编辑-${width}`, {
-        body: await page.screenshot(),
+        body: await page.screenshot({ animations: "disabled" }),
         contentType: "image/png",
       });
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
     } finally {
       await second.close();
     }
