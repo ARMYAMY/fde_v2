@@ -29,7 +29,7 @@ export function mutateRisk(
         ownerUserId: null,
         createdBy: project.ownerUserId,
         version: 0,
-        sourceDocumentId: null,
+        sourceDocumentId: null, deletedAt: null, deletedBy: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       } satisfies BrowserData["risks"][number])

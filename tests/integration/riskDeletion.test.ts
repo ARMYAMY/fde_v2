@@ -1,3 +1,4 @@
+import { searchProjectMemory } from "../../api/services/projectMemorySearch";
 import {
   beforeAll,
   beforeEach,
@@ -196,6 +197,7 @@ it("rolls back parent, image retirement, audit, event and outbox after a real SQ
 });
 
 it("replays a lost successful deletion without duplicate audit or broader scope, then rejects revoked replay", async () => {
+  await upload();
   const input = await removal();
   await expect(riskClient(1, true).projectRisk.delete.mutate(input)).rejects.toThrow();
   const committed = snapshot();
@@ -311,4 +313,19 @@ it("runs edit, people, images, close, reopen and delete with consistent statisti
   await manager.projectRisk.delete.mutate(await removal());
   expect((await riskClient(3).projectRisk.people.query({ projectId: 1 })).risks).toEqual([]);
   expect((await riskClient(3).project.getOverview.query({ projectId: 1 })).counts.openRisks).toBe(0);
+});
+
+
+it("filters a stale risk search index in both full-text and short-query paths", async () => {
+  sqlite.exec(`CREATE TABLE project_memory_search_chunks(id INTEGER PRIMARY KEY, project_id INTEGER,
+    source_type TEXT, source_id INTEGER, title TEXT, content TEXT, raw_only INTEGER, updated_at INTEGER);
+    CREATE VIRTUAL TABLE project_memory_search_fts USING fts5(title,content,tokenize='trigram');
+    INSERT INTO project_memory_search_chunks VALUES(1,1,'risk',1,'Risk token','Synthetic risktoken',0,1);
+    INSERT INTO project_memory_search_fts(rowid,title,content) VALUES(1,'Risk token','Synthetic risktoken');`);
+  expect(searchProjectMemory(1, "risktoken", 10, false)).toHaveLength(1);
+  expect(searchProjectMemory(1, "ri", 10, false)).toHaveLength(1);
+  await riskClient(1).projectRisk.delete.mutate(await removal());
+  expect(searchProjectMemory(1, "risktoken", 10, false)).toEqual([]);
+  expect(searchProjectMemory(1, "ri", 10, false)).toEqual([]);
+  expect(sqlite.prepare("SELECT COUNT(*) AS count FROM project_memory_search_chunks").get()).toEqual({ count: 1 });
 });

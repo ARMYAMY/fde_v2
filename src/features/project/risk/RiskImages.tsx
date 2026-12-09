@@ -66,7 +66,8 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
     // Only unresolved operation IDs survive reloads; new selections are always independent.
     setMessage(batch.every(item => !item.file) ? "已核对上传结果" : succeeded === batch.length ? `已上传${succeeded}张图片` : `已上传${succeeded}张，${batch.length - succeeded}张未完成，可重试`);
     setBusy(false); lock.current = false;
-    if (succeeded) onChanged?.();
+    // Failed reservations/compensation can also advance the parent version.
+    onChanged?.();
   }
   async function remove(image: ServerRiskImage) {
     if (lock.current || !(await confirm({ title: "删除这张风险图片？", description: image.name,
@@ -95,7 +96,7 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
       if (latest.state === "active" || latest.state === "deleted") forgetImageUploads(receiptKey, [result.image.key]);
       await query.refetch(); setMessage("已核对服务端结果；未完成的上传请通过原记录重试");
     } catch (error) { setMessage(error instanceof Error ? error.message : "核对失败，请重试"); }
-    finally { lock.current = false; setBusy(false); }
+    finally { lock.current = false; setBusy(false); onChanged?.(); }
   }
   return <div className="min-w-0 space-y-2" aria-label="服务端风险图片">
     <div className="flex flex-wrap gap-2">

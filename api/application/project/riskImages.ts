@@ -85,9 +85,9 @@ async function cleanupImageFiles(actor: ProjectActor, input: RiskImageInput, del
     // Re-check even a previously cleared intent: a process may have resumed after its lease expired.
     await removeStagedArchitectureImage(intent.storageKey);
     repo.riskImageTransaction(store => {
-      store.markFile(intent.storageKey, Date.now());
+      if (intent.clearedAt === null) store.markFile(intent.storageKey, Date.now());
       const current = store.find(input)!;
-      if (current.storageKey === intent.storageKey && (current.state === "deleted" || current.state === "failed"))
+      if (current.storageKey === intent.storageKey && current.clearedAt === null && (current.state === "deleted" || current.state === "failed"))
         store.update(row.id, { clearedAt: Date.now() });
     });
   }
