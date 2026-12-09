@@ -582,28 +582,6 @@
     },
     {
       "rule": "interface-data-access",
-      "source": "api/routers/projectRisk.ts",
-      "target": "db/schema.ts",
-      "kind": "runtime",
-      "reason": "Existing router/context persistence coupling retained at fixed source; move through an application use case without changing authorization or transaction behavior.",
-      "owner": "module maintainer; assignment pending",
-      "issue": "#112",
-      "removeWhen": "Remove in the same reviewed PR when this exact dependency is eliminated or its module is migrated.",
-      "reviewStatus": "Pending non-author PR review; not a security approval"
-    },
-    {
-      "rule": "interface-data-access",
-      "source": "api/routers/projectRisk.ts",
-      "target": "drizzle-orm",
-      "kind": "runtime",
-      "reason": "Existing router/context persistence coupling retained at fixed source; move through an application use case without changing authorization or transaction behavior.",
-      "owner": "module maintainer; assignment pending",
-      "issue": "#112",
-      "removeWhen": "Remove in the same reviewed PR when this exact dependency is eliminated or its module is migrated.",
-      "reviewStatus": "Pending non-author PR review; not a security approval"
-    },
-    {
-      "rule": "interface-data-access",
       "source": "api/routers/projectStakeholder.ts",
       "target": "db/schema.ts",
       "kind": "runtime",
