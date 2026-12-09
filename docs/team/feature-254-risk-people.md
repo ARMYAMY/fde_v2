@@ -23,6 +23,8 @@ AI 审核的 createRisk/updateRisk 仓储边界同样复用资格与互斥校验
 
 ## 验证及待办
 
+260-2 复审补验：正常停用项目负责人只改变账号状态，历史成员关系及已有风险引用应保留；这些引用不能作为新增的有效候选。共享默认负责人选择由 #253 统一修复，采用 approved 有效候选，无合法人选时为 null，服务端资格校验不放宽。本单真实 HTTP 回归经 userAdmin.disable 停用账号，核对历史引用、有效名单、非法分配拒绝、null 负责人创建、丢响应后的原请求回放及第二账号读取。共享浏览器回归从真实新增入口验证；结果绑定本轮最新 CI，不沿用旧正常账号场景的通过记录。
+
 本轮功能开发需同步按《功能开发随同架构重构-Codex执行要求》整理架构，要求持续生效。人员链路为 `projectRiskPeopleProcedures → application/project/riskPeople → db/repositories/project-risk/riskPeople`，去重、角色互斥、新增资格及历史保留规则在 `domain/project/riskPeople.ts`，应用以最小操作接口组织权限、版本、写入及审计。SQL 与原始 Drizzle 事务只由仓储持有，写入保持同步 IMMEDIATE。旧 create/update 及 AI 仓储的资格适配复用同一纯规则；owner-only 更新返回前后名单，继续由原事务统一记录事件及回滚。
 
 共享 `riskAccessReader` 和新增/基础编辑事务由 #253 唯一迁移并整合；#254 接入人员 helper，#261 接入图片仓储。组长 260-1/259-1 的新增默认负责人缺陷由 #253 统一修复：非成员管理员仍可管理风险，但不能因其管理员身份被默认为有效风险人员。人员资格校验不放宽。风险 router 中尚未涉及的状态/列表等旧路径、全项目 `writeMemoryChange` 基础能力保持原位置，不声称全模块完成迁移。
