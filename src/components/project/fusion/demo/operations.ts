@@ -1,3 +1,4 @@
+import { riskCounts } from "../../../../../domain/project/riskStatus";
 import { sampleTaskTitleCheck } from "./taskTitles";
 import seed from "./sample-project.json";
 import { readBrowserData, type BrowserData } from "./data";
@@ -29,7 +30,7 @@ function overview(state: BrowserData) {
       milestones: { total: 0, upcoming: 0 },
       weeklyProgress: 0,
       pendingAiCandidates: 0,
-      openRisks: state.risks.filter(r => r.status !== "closed").length,
+      openRisks: riskCounts(state.risks).unclosed,
     },
   };
 }
