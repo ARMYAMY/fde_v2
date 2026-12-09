@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { asc, desc, eq, isNull } from "drizzle-orm";
 import { normalizeCustomerGroupName } from "@db/customerGroupIdentity";
 import { customerGroups, customerMasterProfiles, customers, stages, users } from "@db/schema";
@@ -64,7 +65,7 @@ export function listCustomerDirectory() {
     return {
       ...group,
       industry: group.industry ?? historicIndustry(visits.find(visit => historicIndustry(visit.industry))?.industry),
-      latestSummary: visits[0]?.summary ?? null,
+      latestSummary: visits.find(visit => visit.source !== PENDING_VISIT_MATERIALS)?.summary ?? null,
       lastVisitAt: visits[0]?.visitAt ?? null,
       visits,
     };

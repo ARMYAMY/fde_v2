@@ -25,8 +25,18 @@ import { normalizeCustomerDataStakeholders } from "@contracts/stakeholders";
 import { enqueueAnalysis } from "../services/analysisWorker";
 import { assertCanWriteCustomer, assertVisitAtNotFuture } from "../services/customerPolicy";
 import { env } from "../lib/env";
+import { PENDING_VISIT_MATERIALS, saveVisitMaterialsInput } from "@contracts/visitMaterials";
+import { getVisitMaterials, saveVisitMaterials } from "../services/visitMaterials";
 
 export const customerRouter = createRouter({
+  saveVisitMaterials: protectedQuery
+    .input(saveVisitMaterialsInput)
+    .mutation(({ input, ctx }) => saveVisitMaterials(ctx.user, input)),
+
+  getVisitMaterials: protectedQuery
+    .input(z.object({ visitId: z.number().int().positive() }))
+    .query(({ input, ctx }) => getVisitMaterials(ctx.user, input.visitId)),
+
   // ── List all customers ────────────────────────────
   list: protectedQuery.query(async () => {
     const db = getDb();
@@ -85,7 +95,7 @@ export const customerRouter = createRouter({
         industry: z.string().max(100).optional(),
         summary: z.string().optional(),
         data: z.record(z.string(), z.unknown()),
-        source: z.string().default("upload"),
+        source: z.string().refine(source => source !== PENDING_VISIT_MATERIALS, "请通过拜访资料登记保存待整理记录").default("upload"),
       })
     )
     .mutation(async ({ input, ctx }) => {

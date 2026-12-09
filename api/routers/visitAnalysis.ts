@@ -8,6 +8,7 @@ import { retryFailedTask } from "../services/analysisTaskLifecycle";
 import {
   assertCanReadVisitRawData,
   assertCanReviewVisit,
+  assertCanUseLegacyAnalysis,
 } from "../services/visitAccessPolicy";
 import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
 
@@ -17,7 +18,7 @@ export const visitAnalysisRouter = createRouter({
     .input(z.object({ customerId: z.number().int(), force: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
       assertVisitAiAnalysisEnabled();
-      await assertCanReadVisitRawData(ctx.user, input.customerId);
+      await assertCanUseLegacyAnalysis(ctx.user, input.customerId);
       const db = getDb();
       const existing = await db
         .select({ id: visitSummaries.id })
@@ -165,7 +166,7 @@ export const visitAnalysisRouter = createRouter({
     .input(z.object({ customerId: z.number().int() }))
     .mutation(async ({ input, ctx }) => {
       assertVisitAiAnalysisEnabled();
-      await assertCanReadVisitRawData(ctx.user, input.customerId);
+      await assertCanUseLegacyAnalysis(ctx.user, input.customerId);
       const db = getDb();
       const t = await db
         .insert(analysisTasks)
@@ -223,7 +224,7 @@ export const visitAnalysisRouter = createRouter({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      await assertCanReadVisitRawData(ctx.user, input.customerId);
+      await assertCanUseLegacyAnalysis(ctx.user, input.customerId);
       const db = getDb();
       const existing = await db
         .select({ id: transcripts.id })
