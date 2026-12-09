@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 import { customers, groupRoleAssignments } from "@db/schema";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { getDb } from "../queries/connection";
 
 export type VisitActor = { id: number; role: string };
@@ -33,6 +34,7 @@ async function getVisitOrThrow(customerId: number) {
       id: customers.id,
       userId: customers.userId,
       customerGroupId: customers.customerGroupId,
+      source: customers.source,
     })
     .from(customers)
     .where(eq(customers.id, customerId))
@@ -58,6 +60,13 @@ export async function canReadVisitRawData(actor: VisitActor, customerId: number)
 export async function assertCanReadVisitRawData(actor: VisitActor, customerId: number) {
   if (!(await canReadVisitRawData(actor, customerId))) {
     throw new TRPCError({ code: "FORBIDDEN", message: "无权查看或处理该拜访的原始资料" });
+  }
+}
+
+export async function assertCanUseLegacyAnalysis(actor: VisitActor, customerId: number) {
+  await assertCanReadVisitRawData(actor, customerId);
+  if ((await getVisitOrThrow(customerId)).source === PENDING_VISIT_MATERIALS) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该拜访资料已保存，等待整理" });
   }
 }
 
