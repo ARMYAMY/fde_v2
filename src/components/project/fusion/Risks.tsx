@@ -13,13 +13,12 @@ import {
 } from "@/components/ui/dialog";
 import { useProjectLocal } from "./localState";
 import {
-  dropRiskImage,
   readRiskImage,
-  saveRiskImage,
   type RiskImage,
   type RiskExtras,
 } from "./RisksMedia";
 import "./Risks.css";
+import { RiskImages } from "./RiskImages";
 
 type Risk = RouterOutputs["projectRisk"]["list"][number];
 type Person = RouterOutputs["project"]["get"]["members"][number];
@@ -382,7 +381,6 @@ export function FusionRisks({ projectId, canEdit }: Props) {
   );
   const [createdId, setCreatedId] = useState<number>();
   const [view, setView] = useState<{ name: string; url: string } | null>(null);
-  const [mediaBusy, setMediaBusy] = useState(false);
   const lock = useRef(false);
   const notify = useNotify();
   const confirm = useConfirm();
@@ -429,61 +427,11 @@ export function FusionRisks({ projectId, canEdit }: Props) {
       lock.current = false;
     }
   }
-  async function addImages(riskId: number, files: File[]) {
-    if (!user || !files.length) return;
-    if (
-      files.some(
-        file =>
-          !file.type.startsWith("image/") &&
-          !/\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i.test(file.name)
-      )
-    )
-      throw new Error("请选择图片文件。");
-    setMediaBusy(true);
-    const stored: RiskImage[] = [];
-    try {
-      for (const file of files) {
-        const url = URL.createObjectURL(file);
-        try {
-          const image = new Image();
-          image.src = url;
-          await image.decode();
-          if (!image.naturalWidth || !image.naturalHeight) throw Error();
-        } catch {
-          throw new Error("图片无法打开，请选择浏览器支持的图片格式。");
-        } finally {
-          URL.revokeObjectURL(url);
-        }
-        const image = { id: crypto.randomUUID(), name: file.name };
-        await saveRiskImage([user.id, projectId, riskId, image.id], file);
-        stored.push(image);
-      }
-      setExtras(current => {
-        if (current[riskId]?.hidden) throw new Error("风险已移除");
-        return {
-          ...current,
-          [riskId]: {
-            ...current[riskId],
-            images: [...(current[riskId]?.images ?? []), ...stored],
-          },
-        };
-      });
-    } catch (error) {
-      await Promise.all(
-        stored.map(image =>
-          dropRiskImage([user.id, projectId, riskId, image.id])
-        )
-      );
-      throw error;
-    } finally {
-      setMediaBusy(false);
-    }
-  }
   const visible = (query.data ?? [])
     .filter(risk => !extras[risk.id]?.hidden)
     .sort((a, b) => a.id - b.id);
   const busy =
-    create.isPending || update.isPending || changeStatus.isPending || mediaBusy;
+    create.isPending || update.isPending || changeStatus.isPending;
   return (
     <section className="fr-panel" aria-labelledby="fusion-project-risk">
       <header>
@@ -623,69 +571,17 @@ export function FusionRisks({ projectId, canEdit }: Props) {
                     save={mitigation => editRisk(risk, { mitigation })}
                   />
                 </div>
-                <div data-field="图片" className="fr-images">
-                  {!editable && !extra.images?.length && (
-                    <span className="fr-no-images">—</span>
-                  )}
-                  {user &&
-                    extra.images?.map(img => (
-                      <Photo
-                        key={img.id}
-                        image={img}
-                        riskId={risk.id}
-                        projectId={projectId}
-                        userId={user.id}
-                        onView={url => setView({ url, name: img.name })}
-                        onRemove={
-                          editable
-                            ? () =>
-                                void run(async () => {
-                                  if (
-                                    !(await confirm({
-                                      title: "删除这张风险图片？",
-                                      description: img.name,
-                                      confirmLabel: "删除图片",
-                                      tone: "danger",
-                                    }))
-                                  )
-                                    return;
-                                  setExtras(cur => ({
-                                    ...cur,
-                                    [risk.id]: {
-                                      ...cur[risk.id],
-                                      images: cur[risk.id]?.images?.filter(
-                                        i => i.id !== img.id
-                                      ),
-                                    },
-                                  }));
-                                  await dropRiskImage([
-                                    user.id,
-                                    projectId,
-                                    risk.id,
-                                    img.id,
-                                  ]);
-                                })
-                            : undefined
-                        }
-                      />
-                    ))}
-                  {editable && user && (
-                    <label className="fr-add" title="添加图片">
-                      <Plus size={21} />
-                      <input
-                        aria-label={"添加风险图片 " + risk.code}
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        disabled={busy}
-                        onChange={e => {
-                          const files = Array.from(e.target.files ?? []);
-                          e.target.value = "";
-                          void run(() => addImages(risk.id, files));
-                        }}
-                      />
-                    </label>
-                  )}
+                <div data-field="图片" className="min-w-0">
+                  <RiskImages key={`${user?.id}:${risk.id}`} projectId={projectId} riskId={risk.id}
+                    editable={editable && (!!manage || risk.ownerUserId === user?.id)} />
+                  {!!extra.images?.length && <div className="mt-2 space-y-1">
+                    <p className="text-[11px] text-zinc-500">旧图片仅保存在本账号当前浏览器，尚未上传；请另存后手动上传。</p>
+                    <div className="fr-images">
+                      {user && extra.images.map(img => <Photo key={img.id} image={img}
+                        riskId={risk.id} projectId={projectId} userId={user.id}
+                        onView={url => setView({ url, name: img.name })} />)}
+                    </div>
+                  </div>}
                 </div>
                 {editable && (
                   <button
@@ -705,14 +601,9 @@ export function FusionRisks({ projectId, canEdit }: Props) {
                           return;
                         setExtras(cur => ({
                           ...cur,
-                          [risk.id]: { hidden: true },
+                          [risk.id]: { ...cur[risk.id], hidden: true },
                         }));
-                        if (user)
-                          await Promise.all(
-                            (extra.images ?? []).map(i =>
-                              dropRiskImage([user.id, projectId, risk.id, i.id])
-                            )
-                          );
+
                       })
                     }
                   >
