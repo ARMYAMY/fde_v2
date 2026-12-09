@@ -900,7 +900,7 @@ function PendingVisitMaterials({ visitId, purpose, visitAt }: {
       </dl>
       {materials.isLoading && <p role="status" className="mt-4 text-sm text-zinc-500">正在读取材料…</p>}
       {materials.error && <div role="alert" className="mt-4 text-sm text-red-700">{materials.error.message}<Button variant="outline" size="sm" className="ml-2" onClick={() => void materials.refetch()} disabled={materials.isFetching}>重新读取</Button></div>}
-      {materials.isSuccess && !materials.data && <p className="mt-4 text-sm text-zinc-500">未找到本次拜访的原文。</p>}
+      {materials.isSuccess && !materials.data && <LegacyVisitTranscript key={visitId} visitId={visitId} />}
       {materials.data && (
         <details className="mt-4">
           <summary className="cursor-pointer text-sm font-medium">查看原文</summary>
@@ -909,6 +909,25 @@ function PendingVisitMaterials({ visitId, purpose, visitAt }: {
       )}
     </SectionCard>
   );
+}
+
+function LegacyVisitTranscript({ visitId }: { visitId: number }) {
+  const transcript = trpc.visitAnalysis.transcript.useQuery({ customerId: visitId }, { retry: false });
+  return <>
+    {transcript.isLoading && <p role="status" className="mt-4 text-sm text-zinc-500">正在读取原稿…</p>}
+    {transcript.error && <div role="alert" className="mt-4 text-sm text-red-700">
+      {transcript.error.message}
+      <Button variant="outline" size="sm" className="ml-2" onClick={() => void transcript.refetch()} disabled={transcript.isFetching}>重新读取</Button>
+    </div>}
+    {transcript.isSuccess && !transcript.data.found && <p className="mt-4 text-sm text-zinc-500">未找到本次拜访的原文。</p>}
+    {transcript.data?.found && <>
+      <p className="mt-4 text-xs text-zinc-500">历史原稿（未登记材料版本）</p>
+      <details className="mt-3">
+        <summary className="cursor-pointer text-sm font-medium">查看原文</summary>
+        <p className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-zinc-50 p-4 text-sm">{transcript.data.content}</p>
+      </details>
+    </>}
+  </>;
 }
 
 // ── Stage Badge Component ───────────────────────────

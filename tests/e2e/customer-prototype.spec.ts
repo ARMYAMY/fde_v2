@@ -7,20 +7,12 @@ function detailNavigation(page: Page) {
 }
 
 for (const width of [1440, 1024, 390, 375]) {
-  test(`customer views retain the selected visit without starting AI at ${width}px`, async ({ page }, testInfo) => {
+  test(`customer views retain the selected visit without starting AI at ${width}px`, async ({ page }) => {
     const errors: string[] = [];
     const writes: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
-    const capture = async (name: string, allWidths = false) => {
-      // Keep readable evidence within the existing 4 MiB browser-report budget.
-      if (allWidths || width === 1440 || width === 390) {
-        await testInfo.attach(`${name}-${width}`, {
-          body: await page.screenshot({ type: "jpeg", quality: 65 }), contentType: "image/jpeg",
-        });
-      }
-    };
     await loginProjectUser(page);
     const api = projectApi(page);
     const name = `虚构融合版客户 ${width} ${Date.now()}`;
@@ -51,7 +43,6 @@ for (const width of [1440, 1024, 390, 375]) {
     await expect(detailNavigation(page).getByRole("link")).toHaveText(["客户概览", "沟通记录", "关联项目", "沟通话术"]);
     await expect(page.getByText("旧会议的独立摘要", { exact: true })).toBeVisible();
     await expect(page.getByText("客户累积档案尚未接通", { exact: false })).toBeVisible();
-    await capture("customer-overview", true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
     await detailNavigation(page).getByRole("link", { name: "沟通记录", exact: true }).click();
@@ -100,6 +91,8 @@ test("material read failure can be retried and another customer's visit cannot s
   const master = await api.customerGroup.createMaster.mutate({ name: `虚构资料重试 ${Date.now()}` });
   const own = await api.customer.saveVisitMaterials.mutate({ submissionId: randomUUID(), customerGroupId: master.id, content: "当前客户原文" });
   const other = await api.customer.saveVisitMaterials.mutate({ submissionId: randomUUID(), newCustomerName: `另一虚构客户 ${Date.now()}`, content: "另一客户原文" });
+  const legacyReads: string[] = [];
+  page.on("request", request => { if (request.url().includes("visitAnalysis.transcript")) legacyReads.push(request.url()); });
   await page.route("**/api/trpc/*customer.getVisitMaterials*", route => route.abort(), { times: 1 });
   await page.goto(`/#/customers/profile?groupId=${master.id}&view=visits&visit=${encodeURIComponent(other.slug)}`);
   await expect(page.getByRole("button", { name: "重新读取", exact: true })).toBeVisible();
@@ -109,6 +102,96 @@ test("material read failure can be retried and another customer's visit cannot s
   await expect(page.getByText("另一客户原文", { exact: true })).toHaveCount(0);
   const current = await api.customerGroup.getMaster.query({ groupId: master.id });
   expect(current?.visits.map(visit => visit.id)).toEqual([own.visitId]);
+  expect(legacyReads).toEqual([]);
+});
+
+for (const width of [1440, 390]) {
+  test(`reads a generated-and-saved transcript from customer records at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+    await loginProjectUser(page);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    const api = projectApi(page);
+    const name = `虚构生成保存客户 ${width} ${Date.now()}`;
+    const original = "虚构生成保存原稿：保留完整正文。\n第二行含  两个空格、中文标点与𠮷字。";
+    const saved = await api.customer.createFromPack.mutate({
+      name, slug: `fixture-saved-pack-${randomUUID()}`, newCustomerGroupName: name,
+      summary: "虚构已整理会议摘要", data: {}, transcriptText: original, transcriptSource: "paste",
+    });
+    expect(saved.analysisDisabled).toBe(true);
+    expect(await api.customer.getVisitMaterials.query({ visitId: saved.customerId })).toBeNull();
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (request.method() === "POST" && /\/api\/(ai\/|trpc\/)/.test(request.url())) writes.push(request.url());
+    });
+    await page.goto("/#/customers");
+    await page.reload();
+    await page.getByRole("textbox", { name: "搜索客户", exact: true }).fill(name);
+    await page.getByRole("link", { name: new RegExp(name) }).click();
+    await detailNavigation(page).getByRole("link", { name: "沟通记录", exact: true }).click();
+    await expect(page.getByText("历史原稿（未登记材料版本）", { exact: true })).toBeVisible();
+    await expect(page.getByText("未找到本次拜访的原文。", { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/第 \d+ 版/)).toHaveCount(0);
+    const expectOriginal = async () => {
+      await page.getByText("查看原文", { exact: true }).click();
+      const content = page.locator("details[open] p").filter({ hasText: "虚构生成保存原稿" });
+      await expect(content).toBeVisible();
+      expect(await content.textContent()).toBe(original);
+    };
+    await expectOriginal();
+    await page.reload();
+    await expectOriginal();
+    await page.getByRole("button", { name: "查看本次会议分析", exact: true }).click();
+    await page.getByRole("button", { name: "查看原始资料", exact: true }).click();
+    await expectOriginal();
+    // Earlier four-width overview evidence remains valid for the unchanged layout.
+    // Capture the repaired source panel within the shared 4 MiB report budget.
+    if (width === 390) await testInfo.attach("legacy-transcript-original", {
+      body: await page.locator("details[open]").screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg",
+    });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("legacy transcript failures remain errors and a second account cannot read the saved original", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const name = `虚构原稿错误与权限 ${Date.now()}`;
+  const original = "虚构受保护的生成原稿，读取失败时不能被当成没有原文。";
+  const saved = await api.customer.createFromPack.mutate({
+    name, slug: `fixture-protected-pack-${randomUUID()}`, newCustomerGroupName: name,
+    data: {}, transcriptText: original,
+  });
+  expect(saved.analysisDisabled).toBe(true);
+  await page.route("**/api/trpc/*visitAnalysis.transcript*", route => route.abort(), { times: 1 });
+  const path = `/#/customers/${saved.slug}?view=visits`;
+  await page.goto(path);
+  await expect(page.getByRole("button", { name: "重新读取", exact: true })).toBeVisible();
+  await expect(page.getByText("未找到本次拜访的原文。", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "重新读取", exact: true }).click();
+  await page.getByText("查看原文", { exact: true }).click();
+  await expect(page.getByText(original, { exact: true })).toBeVisible();
+
+  const context = await browser.newContext();
+  try {
+    const viewer = await context.newPage();
+    await loginProjectUser(viewer, "fixture-viewer");
+    const legacyReads: string[] = [];
+    viewer.on("request", request => { if (request.url().includes("visitAnalysis.transcript")) legacyReads.push(request.url()); });
+    await viewer.goto(path);
+    await expect(viewer.getByRole("alert")).toContainText("无权查看或处理该拜访的原始资料");
+    await expect(viewer.getByText(original, { exact: true })).toHaveCount(0);
+    await expect(viewer.getByText("未找到本次拜访的原文。", { exact: true })).toHaveCount(0);
+    await expect(viewer.getByText("查看原文", { exact: true })).toHaveCount(0);
+    expect(legacyReads).toEqual([]);
+    await expect(projectApi(viewer).visitAnalysis.transcript.query({ customerId: saved.customerId }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+  } finally {
+    await context.close();
+  }
 });
 
 test("a separate read-only session can use customer views without edit controls", async ({ page, browser }) => {
