@@ -102,7 +102,7 @@ export function RiskFieldEditor({
       setBusy(false);
     }
   }
-  const display = levels ? levels[value] : value;
+  const display = levels ? <span className={"fr-pill fr-" + value}>{levels[value]}</span> : value;
   if (!editing)
     return (
       <div className="min-w-0">
