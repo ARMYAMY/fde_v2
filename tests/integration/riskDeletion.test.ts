@@ -344,6 +344,8 @@ it.each(["current", "prior-intent"])("persists a failed re-cleanup of a late %s 
   expect(await riskClient(1).projectRisk.deletionCleanup.query({ projectId: 1 })).toEqual([]);
   // A stale process wrote an already acknowledged file after cleanup completed.
   await storage.storePrivateProjectImage(key, new Uint8Array(png));
+  const filename = path.join(process.env.PROJECT_FILE_ROOT!, key);
+  expect(fs.existsSync(filename)).toBe(true);
   const remove = storage.removeStagedArchitectureImage;
   vi.spyOn(storage, "removeStagedArchitectureImage").mockImplementation(async storageKey => {
     if (storageKey === key) throw Error("Synthetic unlink unavailable");
@@ -357,5 +359,6 @@ it.each(["current", "prior-intent"])("persists a failed re-cleanup of a late %s 
   vi.restoreAllMocks();
   expect(await riskClient(1).projectRisk.retryDeletionCleanup.mutate(target)).toMatchObject({ cleanupPending: false });
   expect(await riskClient(1).projectRisk.deletionCleanup.query({ projectId: 1 })).toEqual([]);
+  expect(fs.existsSync(filename)).toBe(false);
   expect(currentRisk()).toEqual(tombstone);
 });
