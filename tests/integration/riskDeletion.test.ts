@@ -43,6 +43,10 @@ const riskDeletionFixture = await vi.hoisted(async () => {
   assertTestEnvironment(process.env, process.cwd());
   return { previous };
 });
+vi.mock("../../api/lib/env", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../api/lib/env")>();
+  return { ...actual, env: { ...actual.env, featureProjectMemoryAi: true, projectMemoryAiAudience: "owners" } };
+});
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -248,7 +252,7 @@ it("retains AI history with a deleted marker and blocks stale AI updates", async
     evidenceQuote: "Synthetic evidence", evidenceLocatorJson: {}, dedupeKey: "risk-deletion-history",
     acceptedEntityType: "risk", acceptedEntityId: 1, reviewedBy: 1 }).returning().get();
   await riskClient(1).projectRisk.delete.mutate(await removal());
-  const history = await riskClient(3).projectMemory.aiReviewQueue.query({ projectId: 1, view: "processed", scope: "all" });
+  const history = await riskClient(1).projectMemory.aiReviewQueue.query({ projectId: 1, view: "processed", scope: "all" });
   expect(history.items.find(row => row.id === candidate.id)).toMatchObject({ status: "accepted", acceptedTargetDeleted: true,
     payloadJson: { description: "Synthetic risk" } });
   expect(db.select().from(schema.projectAiCandidates).where(eq(schema.projectAiCandidates.id, candidate.id)).get()).toEqual(candidate);
@@ -256,7 +260,7 @@ it("retains AI history with a deleted marker and blocks stale AI updates", async
   expect(timeline.items.some(row => row.title.includes("关联风险已删除"))).toBe(true);
   const before = snapshot();
   expect(() => db.transaction(tx => createReviewEntities(tx, 1).updateRisk(1, {
-    description: "Resurrect", likelihood: "medium", mitigation: null, impact: null, ownerUserId: 2,
+    description: "Resurrect", likelihood: "medium", mitigation: null, impact: null, ownerUserId: 2, sourceDocumentId: null,
   }))).toThrow("风险不存在或已删除");
   expect(snapshot()).toEqual(before);
 });
