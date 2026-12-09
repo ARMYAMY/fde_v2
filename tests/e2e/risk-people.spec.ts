@@ -28,7 +28,7 @@ for (const width of [1440, 1024, 390, 375]) {
     const checkbox = row.getByRole("checkbox", { name: "风险协作人 " + name, exact: true });
     await expect(checkbox).not.toBeChecked();
     await expect(row).toContainText("尚未同步");
-    await info.attach(`risk-people-before-${width}`, { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
+    await info.attach(`risk-people-before-${width}`, { body: await page.screenshot({ animations: "disabled", type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
     await checkbox.check();
     await row.getByRole("button", { name: "保存人员", exact: true }).click();
     await expect(row.getByRole("group", { name: "选择风险成员" })).toHaveCount(0);
@@ -37,7 +37,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await expect(row).toContainText(name);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(errors).toEqual([]);
-    await info.attach(`risk-people-after-${width}`, { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
+    await info.attach(`risk-people-after-${width}`, { body: await page.screenshot({ animations: "disabled", type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
     const context = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width, height: 844 } });
     try {
       const second = await context.newPage();

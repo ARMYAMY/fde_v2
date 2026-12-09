@@ -73,6 +73,33 @@ async function fixture() {
 }
 
 describe("risk personnel through authenticated HTTP and real SQLite", () => {
+  it("lets a nonmember admin manage valid members without making that admin assignable", async () => {
+    const f = await fixture();
+    db.update(schema.users).set({ role: "admin" }).where(eq(schema.users.id, f.outsider.id)).run();
+    const admin = await f.client(f.outsider.id);
+    const options = await admin.projectRisk.people.query({ projectId: f.project.id });
+    expect(options.eligible.map(person => person.userId)).not.toContain(f.outsider.id);
+    await admin.projectRisk.assignPeople.mutate(f.input);
+    const saved = f.stored();
+    await expect(admin.projectRisk.assignPeople.mutate({ ...f.input, expectedVersion: 1, ownerUserId: f.outsider.id }))
+      .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    expect(f.stored()).toEqual(saved);
+    expect((await f.reader.projectRisk.people.query({ projectId: f.project.id })).risks[0])
+      .toMatchObject({ ownerUserId: f.member.id, version: 1 });
+  });
+
+  it("rolls back collaborator promotion in the legacy owner entry when its outbox fails", async () => {
+    const f = await fixture();
+    await f.manager.projectRisk.assignPeople.mutate(f.input);
+    const before = f.stored();
+    const outbox = db.select().from(schema.domainOutbox).all();
+    sqlite.exec("CREATE TEMP TRIGGER fail_owner_outbox BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+    await expect(f.manager.projectRisk.update.mutate({ riskId: f.risk.id, expectedVersion: 1, ownerUserId: f.collaborator.id }))
+      .rejects.toThrow();
+    expect(f.stored()).toEqual(before);
+    expect(db.select().from(schema.domainOutbox).all()).toEqual(outbox);
+  });
+
   it("applies the same personnel invariants at the AI persistence boundary without removing collaborators", async () => {
     const f = await fixture();
     const fields = { description: "AI review", impact: null, likelihood: "high", mitigation: null,

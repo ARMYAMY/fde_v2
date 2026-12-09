@@ -4,6 +4,8 @@
 
 ## 当前实现入口
 
+风险人员（#254）使用 [riskPeople 应用用例](../../../api/application/project/riskPeople.ts) 编排读取、管理权限、版本检查、人员与审计写入；[riskPeople 纯规则](../../../domain/project/riskPeople.ts) 接收普通人员 ID 和资格事实，保留原有历史角色；[人员仓储](../../../db/repositories/project-risk/riskPeople.ts) 以最小操作接口封装真实同步事务，复用共享权限 reader 与 writeMemoryChange。旧 create/update 的 owner 适配以及 AI 审核仓储复用同一规则，不暴露原始事务给人员应用层。当前行为、回退、专属测试及与 #253/#256/#257 的待验范围见 [#254 记录](../../team/feature-254-risk-people.md)，不代表整个风险模块已完成迁移或联合验收。
+
 首次盘点基于 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`；项目读取样板见 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114)，项目基础信息更新样板见 [Issue #118](https://github.com/ARMYAMY/fde_v2/issues/118)。A 的密码登录与项目读取已进入 `dev-architecture`，工程基础见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)。各项远程 CI、评审、审批例外及合入证据统一查关联 PR／Issue，不在模块卡缓存临时状态。源码已实现不等于完成业务验收，也不授予 main 发布或服务器操作权限。
 
 | 职责 | 实际路径 | 边界与验证证据 |

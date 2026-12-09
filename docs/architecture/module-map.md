@@ -30,6 +30,8 @@
 
 ## 公共影响与维护规则
 
+M08 风险人员保存（#254）：[人员用例](../../api/application/project/riskPeople.ts) 组织权限、版本及事务内操作；[纯人员规则](../../domain/project/riskPeople.ts) 处理去重、角色互斥及历史资格；[人员仓储](../../db/repositories/project-risk/riskPeople.ts) 持有 SQL、同步事务及旧 owner 入口适配。验证入口为 [真实 HTTP/SQLite](../../tests/integration/riskPeople.test.ts) 和 [浏览器](../../tests/e2e/risk-people.spec.ts)，与 #253/#256 的共享整合及未验项见 [本单记录](../team/feature-254-risk-people.md)。
+
 身份与账号、项目、客户、资料／AI、报价／合同、知识、外部平台及运行底座是常见任务归属。一个模块可以跨页面、接口、应用、规则、契约、数据和测试；不能只改页面而忽略权限或关联表。
 
 | 改动区域 | 需要一并核对 |
