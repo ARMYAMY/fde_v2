@@ -5,6 +5,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { projectRisks } from "@db/schema";
 import { createRouter, protectedQuery } from "../middleware";
+import { riskPeopleProcedures } from "./projectRiskPeopleProcedures";
 import { assertProjectMemoryWriteEnabled } from "../services/featureFlags";
 import {
   database,
@@ -16,6 +17,7 @@ import {
 const fields = riskEditFields;
 
 export const projectRiskRouter = createRouter({
+  ...riskPeopleProcedures,
   createDefaults: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(({ input, ctx }) => {
