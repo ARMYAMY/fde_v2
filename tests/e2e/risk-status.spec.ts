@@ -17,11 +17,12 @@ for (const width of [1440, 390]) test(`risk closure and reopening synchronize co
   await page.goto(`/#/projects/${projectId}?tab=risks`);
   const card = page.getByRole("article", { name: "风险卡片 合成风险" });
   await expect(page.getByRole("heading", { name: /项目风险 未关闭 1/ })).toBeVisible();
-  await card.getByRole("button", { name: `编辑风险状态 ${risk.code}` }).click();
-  await card.getByRole("combobox", { name: `风险状态 ${risk.code}` }).selectOption("closed");
-  await expect(card.getByRole("alert")).toContainText("有效应对措施");
+  await card.getByRole("button", { name: `风险应对 ${risk.code}`, exact: true }).click();
   await card.getByRole("textbox", { name: `风险应对 ${risk.code}` }).fill("已安排应对负责人和检查");
-  await card.getByRole("button", { name: "保存应对及状态" }).click();
+  // Moving inside this editor must not autosave the measure before choosing status.
+  const selector = card.getByRole("combobox", { name: `风险状态 ${risk.code}` });
+  await selector.focus();
+  await selector.selectOption("closed");
   await expect(card.getByRole("status")).toHaveText("已保存");
   await expect(page.getByRole("heading", { name: /项目风险 未关闭 0 · 已关闭 1/ })).toBeVisible();
   expect((await api.project.getOverview.query({ projectId })).counts.openRisks).toBe(0);
@@ -102,4 +103,27 @@ test("risk drafts survive excess length, failed transport, conflicts and later w
   await expect(field).toHaveValue("其他操作先保存");
   expect(requests).toHaveLength(2); expect(requests[0]).toBe(requests[1]);
   expect((await api.projectRisk.list.query({ projectId }))[0].mitigation).toBe("丢响应后的其他修改");
+});
+
+
+test("filling measures before selecting closure does not partially save on status failure", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2, name: "组合提交失败", businessType: "project" });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: (await api.project.get.query({ projectId })).project.version, description: "原子编辑", ownerUserId: 2 });
+  await page.goto(`/#/projects/${projectId}?tab=risks`);
+  const card = page.getByRole("article", { name: "风险卡片 原子编辑" });
+  let independentUpdates = 0;
+  await page.route(/\/api\/trpc\/projectRisk\.update(?:\?|$)/, async route => { independentUpdates++; await route.continue(); });
+  await page.route(/\/api\/trpc\/projectRisk\.changeStatus(?:\?|$)/, route => route.abort("failed"));
+  await card.getByRole("button", { name: `风险应对 ${risk.code}`, exact: true }).click();
+  const field = card.getByRole("textbox", { name: `风险应对 ${risk.code}` });
+  await field.fill("尚未落库的完整应对草稿");
+  const selector = card.getByRole("combobox", { name: `风险状态 ${risk.code}` });
+  await selector.focus();
+  await selector.selectOption("closed");
+  await expect(card.getByRole("alert")).toContainText("结果待确认");
+  await expect(field).toHaveValue("尚未落库的完整应对草稿");
+  expect(independentUpdates).toBe(0);
+  expect((await api.projectRisk.list.query({ projectId }))[0]).toMatchObject({ status: "open", mitigation: null, version: risk.version });
 });
