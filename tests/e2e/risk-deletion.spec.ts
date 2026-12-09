@@ -33,6 +33,7 @@ for (const width of [1440, 1024, 390, 375]) {
     expect((await f.api.projectRisk.list.query({ projectId: f.projectId }))[0].description).toBe("待删除风险");
     await remove.click();
     await dialog.getByRole("button", { name: "确认删除", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("article", { name: /风险卡片/ })).toHaveCount(0);
     await expect(page.locator(".fr-panel")).toContainText("未关闭 0 · 已关闭 0");
     await page.reload();
@@ -108,6 +109,7 @@ test("risk edit, personnel, image, close/reopen and deletion compose in the real
   expect((await f.api.projectRisk.people.query({ projectId: f.projectId })).risks[0].collaborators.length).toBe(1);
   await page.getByRole("button", { name: "删除风险 组合验证风险", exact: true }).click();
   await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("article", { name: /风险卡片/ })).toHaveCount(0);
   expect((await f.api.project.getOverview.query({ projectId: f.projectId })).counts.openRisks).toBe(0);
 });
