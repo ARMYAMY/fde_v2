@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS quote_approval_policy (
           FOREIGN KEY (quote_id, revision_no) REFERENCES quote_revisions(quote_id, revision_no)
         );
         CREATE INDEX IF NOT EXISTS idx_quote_approval_assignee ON quote_approval_assignments (assignee_id, quote_id, revision_no);
-      
+
 
       CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL DEFAULT (unixepoch()));
       CREATE TABLE IF NOT EXISTS quote_write_requests (
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS quote_approval_policy (
       CREATE INDEX IF NOT EXISTS idx_quotes_amount_page ON quotes(total_cents DESC, id DESC);
       CREATE INDEX IF NOT EXISTS idx_quotes_updated_page ON quotes(COALESCE(updated_at, 0) DESC, id DESC);
       INSERT OR IGNORE INTO schema_migrations(id) VALUES ('20261115_quote_write_safety_v1');
-    
+
 
       CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL DEFAULT (unixepoch()));
       CREATE TABLE IF NOT EXISTS quote_contracts (
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS quote_approval_policy (
       CREATE INDEX IF NOT EXISTS idx_quote_contracts_quote ON quote_contracts(quote_id, id);
       CREATE INDEX IF NOT EXISTS idx_quote_contracts_status ON quote_contracts(status, id);
       INSERT OR IGNORE INTO schema_migrations(id) VALUES ('20261116_quote_contract_v1');
-    
+
 CREATE TABLE IF NOT EXISTS quote_contract_signed_snapshots (
       contract_id INTEGER PRIMARY KEY REFERENCES quote_contracts(id),
       document_json TEXT NOT NULL,
