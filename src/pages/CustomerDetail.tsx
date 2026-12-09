@@ -339,7 +339,7 @@ export default function CustomerDetail() {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="break-all text-2xl font-bold text-zinc-900">{name}</h1>
-          <p className="mt-1 text-sm text-zinc-500"><span>{industry}</span> · 查看客户资料、沟通记录与关联项目</p>
+          <p className="mt-1 text-sm text-zinc-500">{!(mainView === 'overview' && !meetingMode && master) && <><span>{industry}</span> · </>}查看客户资料、沟通记录与关联项目</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {master && confirmedVisit && <VisitBriefDrawer customerGroupId={master.id} customerName={name} canWrite={canWriteGroup} />}
