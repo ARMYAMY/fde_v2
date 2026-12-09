@@ -17,7 +17,9 @@ function listRiskImageRows(tx: AppTransaction, scope: RiskImageScope) {
 }
 function riskImageUsage(tx: AppTransaction, projectId: number) {
   return tx.select({ bytes: sql<number>`coalesce(sum(${images.size}),0)` }).from(images)
-    .where(and(eq(images.projectId, projectId), isNull(images.clearedAt))).get()!.bytes;
+    .where(and(eq(images.projectId, projectId), sql`(${images.clearedAt} IS NULL OR EXISTS (
+      SELECT 1 FROM ${files} WHERE ${files.imageId} = ${images.id} AND ${files.clearedAt} IS NULL
+    ))`)).get()!.bytes;
 }
 function touchRisk(tx: AppTransaction, riskId: number) {
   tx.update(projectRisks).set({ version: sql`${projectRisks.version} + 1`, updatedAt: new Date() })

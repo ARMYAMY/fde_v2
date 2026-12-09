@@ -354,11 +354,13 @@ it.each(["current", "prior-intent"])("persists a failed re-cleanup of a late %s 
   expect(await riskClient(1).projectRisk.retryDeletionCleanup.mutate(target)).toMatchObject({ cleanupPending: true });
   expect(await riskClient(1).projectRisk.deletionCleanup.query({ projectId: 1 })).toHaveLength(1);
   expect(db.select().from(files).where(eq(files.storageKey, key)).get()?.clearedAt).toBeNull();
+  expect(riskImageTransaction(store => store.usage(1))).toBe(row.size);
   expect(currentRisk()).toEqual(tombstone);
   expect((await image(row.key)).status).toBe(404);
   vi.restoreAllMocks();
   expect(await riskClient(1).projectRisk.retryDeletionCleanup.mutate(target)).toMatchObject({ cleanupPending: false });
   expect(await riskClient(1).projectRisk.deletionCleanup.query({ projectId: 1 })).toEqual([]);
   expect(fs.existsSync(filename)).toBe(false);
+  expect(riskImageTransaction(store => store.usage(1))).toBe(0);
   expect(currentRisk()).toEqual(tombstone);
 });
