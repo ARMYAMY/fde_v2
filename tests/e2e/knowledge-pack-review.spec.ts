@@ -65,6 +65,7 @@ for (const width of [1440, 390]) {
     // Two clicks in the same DOM turn exercise the in-flight guard without Playwright waiting for a re-enabled button.
     await save.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
     await expect(page.getByRole("status").filter({ hasText: "客户知识包已保存" })).toBeVisible();
+    await expect(page.getByText(/保存到数据库失败/)).toHaveCount(0);
     expect(saveCalls).toBe(2);
     const visits = await projectApi(page).customer.listByName.query({ name });
     expect(visits).toHaveLength(1);

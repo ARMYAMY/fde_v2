@@ -108,6 +108,7 @@ describe("#56 classified knowledge pack review", () => {
     expect(api.save.mock.calls[1][0].data.customer_summary).toBe("失败后仍保留");
     await act(async () => resolve({ analysisTaskId: null }));
     expect(host.textContent).toContain("客户知识包已保存");
+    expect(host.textContent).not.toContain("临时保存失败");
   });
 
   it("persists an invalid numeric draft across refresh and keeps numbers numeric when corrected", async () => {

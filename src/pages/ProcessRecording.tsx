@@ -504,7 +504,7 @@ export default function ProcessRecording() {
         newCustomerGroupName: state.customerGroupId == null ? state.customerName.trim() : undefined,
         visitAt: visitAtSec,
       });
-      update({ step: 'saved' });
+      update({ step: 'saved', error: '' });
       clearSavedState();
       if (result.analysisTaskId) {
         setCancelNotice('材料包已保存，AI 正在后台生成本次拜访总结与环比分析，稍后可在客户详情页查看');
