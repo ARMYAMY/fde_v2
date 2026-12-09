@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import type { FocusEvent } from "react";
 import { trpc } from "@/providers/trpc";
 import type { RouterOutputs } from "@/providers/trpc";
 import { createBusinessId } from "@/lib/businessId";
@@ -31,6 +32,8 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
   const [notice, setNotice] = useState("");
   const request = useRef<Submission | null>(null);
   const lock = useRef(false);
+  const statusCell = useRef<HTMLDivElement>(null);
+  const measureCell = useRef<HTMLDivElement>(null);
   const changingStatus = status !== snapshot.status;
   const limit = changingStatus && measure.trim() !== (snapshot.mitigation ?? "")
     ? RISK_STATUS_NOTE_LIMIT : RISK_TEXT_LIMIT;
@@ -38,6 +41,11 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
   function begin() {
     setSnapshot(risk); setStatus(risk.status); setMeasure(risk.mitigation ?? "");
     setEditing(true); setError(""); setNotice(""); setConflict(false);
+  }
+  function leaveEditor(event: FocusEvent<HTMLDivElement>) {
+    const next = event.relatedTarget;
+    if (next && (statusCell.current?.contains(next) || measureCell.current?.contains(next))) return;
+    if (editing && !error && !conflict && !notice) void commit();
   }
   async function commit(nextStatus = status) {
     if (lock.current || conflict) return;
@@ -99,7 +107,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
     finally { lock.current = false; setBusy(false); }
   }
   return <>
-    <div data-field="状态">
+    <div data-field="状态" ref={statusCell} onBlur={leaveEditor}>
       {editing && canManage ? <select className="fr-select" aria-label={"风险状态 " + risk.code}
         value={status} disabled={busy || pending}
         onChange={e => { const next = e.target.value as RiskStatus; setStatus(next); void commit(next); }}>
@@ -108,12 +116,11 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
         <span className={"fr-pill fr-" + risk.status}>{labels[risk.status]}</span>
       </button> : <span className={"fr-pill fr-" + risk.status}>{labels[risk.status]}</span>}
     </div>
-    <div data-field="应对" className="min-w-0 space-y-1">
+    <div data-field="应对" className="min-w-0 space-y-1" ref={measureCell} onBlur={leaveEditor}>
       {editing ? <>
         <textarea aria-label={"风险应对 " + risk.code} rows={2} className="w-full min-w-0"
           value={measure} readOnly={busy || pending || !canEdit}
           onChange={e => { setMeasure(e.target.value); }}
-          onBlur={() => { if (!error && !conflict && !notice) void commit(); }}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault(); void commit();
           } }} />
