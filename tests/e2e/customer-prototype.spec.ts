@@ -40,6 +40,8 @@ for (const width of [1440, 1024, 390, 375]) {
     });
 
     await page.goto("/#/customers");
+    // API fixture setup bypasses the UI mutations' cache invalidation.
+    await page.reload();
     await page.getByRole("textbox", { name: "搜索客户", exact: true }).fill(name);
     const card = page.getByRole("link", { name: new RegExp(name) });
     await expect(card).toContainText("1 次沟通资料待整理");
