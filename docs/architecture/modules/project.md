@@ -4,6 +4,8 @@
 
 ## 当前实现入口
 
+风险人员（#254）使用 [riskPeople 应用用例](../../../api/application/project/riskPeople.ts) 编排读取、管理权限、版本检查、人员与审计写入；[riskPeople 纯规则](../../../domain/project/riskPeople.ts) 接收普通人员 ID 和资格事实，保留原有历史角色；[人员仓储](../../../db/repositories/project-risk/riskPeople.ts) 以最小操作接口封装真实同步事务，复用共享权限 reader 与 writeMemoryChange。旧 create/update 的 owner 适配以及 AI 审核仓储复用同一规则，不暴露原始事务给人员应用层。当前行为、回退、专属测试及与 #253/#256/#257 的待验范围见 [#254 记录](../../team/feature-254-risk-people.md)，不代表整个风险模块已完成迁移或联合验收。
+
 风险基础编辑 #253：原 projectRisk create/update 委托 [riskOperations](../../../api/application/project/riskOperations.ts)，[riskAccess](../../../api/application/project/riskAccess.ts)接收模块 reader 并复用 domain 权限。SQL 和同步事务由 [riskEditingRepository](../../../db/repositories/project-risk/riskEditingRepository.ts) 与 [riskAccessRepository](../../../db/repositories/project-risk/riskAccessRepository.ts) 持有，原始 Drizzle 事务不再流入这两个应用文件。[riskEditing 纯计算](../../../domain/project/riskEditing.ts)负责默认负责人/编号；[技术回执键](../../../api/core/project/riskOperationKey.ts)保留原指纹协议。输入/错误/版本/审计/Outbox 保持原链路兼容；相邻状态与 AI 操作不在本单迁移范围。权限 reader 由人员/图片仓储在自身事务中复用，顺序集成和联合验证见 [#253 记录](../../tasks/253-risk-editing.md)。
 
 首次盘点基于 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`；项目读取样板见 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114)，项目基础信息更新样板见 [Issue #118](https://github.com/ARMYAMY/fde_v2/issues/118)。A 的密码登录与项目读取已进入 `dev-architecture`，工程基础见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)。各项远程 CI、评审、审批例外及合入证据统一查关联 PR／Issue，不在模块卡缓存临时状态。源码已实现不等于完成业务验收，也不授予 main 发布或服务器操作权限。

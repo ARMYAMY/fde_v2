@@ -49,18 +49,21 @@ function migrateRequirementStage(filename: string) {
 beforeAll(async () => {
   fs.mkdirSync(tools, { recursive: true, mode: 0o700 });
   await build({ entryPoints: { cli: "db/bootstrap/cli.ts", actor: "tests/support/databaseBootstrapActor.ts",
+      "legacy/migrate-risk-collaborators": "db/migrate-risk-collaborators.ts",
       "requirement-stage": "db/migrate-requirement-stage.ts" },
     outdir: tools, bundle: true, packages: "external", platform: "node", format: "esm",
     outExtension: { ".js": ".mjs" }, logLevel: "silent",
     banner: { js: 'import { createRequire as bootstrapRequire } from "node:module"; const require = bootstrapRequire(import.meta.url);' },
   });
   copyBundleTo(tools);
+  fs.mkdirSync(path.join(tools, "bootstrap"));
+  fs.copyFileSync(path.join(source, "risk-collaborators.sql"), path.join(tools, "bootstrap/risk-collaborators.sql"));
 });
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
   expect(generated.steps.map(step => step.file)).toEqual([
-    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "customer-master-profiles.sql", "task-collaborators.sql",
+    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "customer-master-profiles.sql", "task-collaborators.sql", "risk-collaborators.sql", "project-risk-images.sql",
   ]);
   for (const { file, sql } of generated.steps) {
     const filename = path.join(source, file);
@@ -82,6 +85,22 @@ it("keeps the reviewed SQL baseline synchronized with its declared schema inputs
     expect(manifest.steps).toContainEqual(expect.objectContaining({ kind: "schema", file, sha256: hash(sql) }));
   }
 }, 30_000);
+
+it("expands an existing risk database through the packaged personnel migration twice", () => {
+  const filename = fixture(); initialize(filename);
+  const db = new Database(filename);
+  const original = structureFingerprint(db);
+  const usersBefore = db.prepare("SELECT * FROM users").all();
+  db.exec("DROP TABLE project_risk_collaborators"); db.close();
+  for (let i = 0; i < 2; i++) {
+    const result = spawnSync(process.execPath, [path.join(tools, "legacy/migrate-risk-collaborators.mjs")], {
+      env: { ...process.env, DATABASE_PATH: filename }, encoding: "utf8", timeout: 30_000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+  }
+  expect(read(filename, structureFingerprint)).toBe(original);
+  expect(read(filename, connection => connection.prepare("SELECT * FROM users").all())).toEqual(usersBefore);
+});
 
 it("creates a real empty database, all reviewed schema objects, controlled admin and no sample business data", async () => {
   const filename = fixture();
@@ -256,7 +275,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql", "risk-collaborators.sql", "project-risk-images.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
@@ -315,7 +334,7 @@ it.each([
 });
 it("initializes a fresh AI-ready database with customer profiles, deletion markers, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261209-quote-contract-v1");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261209-risk-people-images");
   migrateRequirementStage(filename);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
   expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
@@ -332,9 +351,10 @@ it("initializes a fresh AI-ready database with customer profiles, deletion marke
       );
     }
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
-      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles', 'project_task_collaborators')) ORDER BY name`).pluck().all();
+      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles', 'project_task_collaborators', 'project_risk_collaborators', 'project_risk_images', 'project_risk_image_files')) ORDER BY name`).pluck().all();
     expect(tables).toEqual(["customer_master_profiles", "project_architecture_collections", "project_architecture_drafts",
       "project_architecture_files", "project_architecture_revisions",
+      "project_risk_collaborators", "project_risk_image_files", "project_risk_images",
       "project_task_collaborators", "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);
     const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
       WHERE tbl.type='table' AND tbl.name GLOB 'project_architecture_*' AND idx."unique"=1 AND idx.origin='c'
