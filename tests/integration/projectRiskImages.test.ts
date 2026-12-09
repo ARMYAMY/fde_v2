@@ -154,8 +154,10 @@ it("keeps private images usable on an unassigned risk after the project owner is
   const detail = await admin.project.get.query({ projectId: 1 });
   expect(detail.members.some(person => person.userId === 1)).toBe(true);
   expect(detail.members.some(person => person.userId === 4)).toBe(false);
-  const risk = await admin.projectRisk.create.mutate({ projectId: 1, expectedProjectVersion: detail.project.version,
-    description: "停用项目负责人后的未分配风险", ownerUserId: null });
+  const defaults = await admin.projectRisk.createDefaults.query({ projectId: 1 });
+  expect(defaults).toEqual({ ownerUserId: null, expectedProjectVersion: detail.project.version });
+  const risk = await admin.projectRisk.create.mutate({ projectId: 1, ...defaults,
+    description: "停用项目负责人后的未分配风险" });
   expect(risk.ownerUserId).toBeNull();
   const newRoot = `/api/project-risk-images/1/${risk.id}`;
   const key = randomUUID(), form = new FormData();
