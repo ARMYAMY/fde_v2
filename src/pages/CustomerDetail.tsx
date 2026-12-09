@@ -10,6 +10,7 @@ import {
   BarChart3, Calendar, CheckCircle2, Circle, Plus, Flag, Milestone,
 } from 'lucide-react';
 import { trpc, type RouterOutputs } from '@/providers/trpc';
+import { PENDING_VISIT_MATERIALS } from '@contracts/visitMaterials';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { useAuth } from '@/hooks/useAuth';
 import { useNotify } from '@/components/common/AppNotifications';
@@ -147,11 +148,13 @@ export default function CustomerDetail() {
     });
   }, [allVisits]);
 
-  // Selected visit index (default 0 = newest)
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  // 拜访列表变化后把选中项钳制到有效范围（派生值，不再在 useMemo 中 setState）
-  const safeIndex = sortedVisits.length > 0 ? Math.min(selectedIndex, sortedVisits.length - 1) : 0;
-  const customer = sortedVisits[safeIndex];
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const confirmedVisit = sortedVisits.find(visit => visit.source !== PENDING_VISIT_MATERIALS);
+  const linkedVisit = slugLookupQuery.data?.source === PENDING_VISIT_MATERIALS
+    ? slugLookupQuery.data.slug : null;
+  const customer = sortedVisits.find(visit => visit.slug === (selectedSlug ?? linkedVisit))
+    ?? confirmedVisit ?? sortedVisits[0];
+  const isPendingVisit = customer?.source === PENDING_VISIT_MATERIALS;
 
   // ── 写权限：本人拜访可写、他人拜访只读、管理员全量 ──
   const groupId = customer?.customerGroupId ?? 0;
@@ -171,7 +174,7 @@ export default function CustomerDetail() {
   const numericId = customer?.id;
   const slug = customer?.slug || '';
   const name = master?.name ?? customer?.name ?? customerName;
-  const industry = master?.industry ?? customer?.industry ?? '未知行业';
+  const industry = master?.industry ?? (isPendingVisit ? confirmedVisit?.industry ?? customer?.industry : customer?.industry) ?? '未知行业';
   const summary = customer?.summary || '';
   const data = (customer?.data || {}) as Record<string, unknown>;
   const oneMinuteBrief = String(data.one_minute_brief || summary || '');
@@ -273,7 +276,6 @@ export default function CustomerDetail() {
       if (!master && sortedVisits.length <= 1) {
         navigate('/customers');
       }
-      // selectedIndex 由 safeIndex 钳制，无需额外重置
     }
   };
 
@@ -340,7 +342,7 @@ export default function CustomerDetail() {
               <p className="text-white/70 text-sm max-w-2xl">{oneMinuteBrief || summary || ''}</p>
             </div>
             <div className="flex gap-2">
-              {customer?.customerGroupId != null && (
+              {customer?.customerGroupId != null && confirmedVisit && (
                 <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canWriteGroup} />
               )}
               {customer?.customerGroupId != null && (
@@ -371,44 +373,51 @@ export default function CustomerDetail() {
           </div>
 
           {/* Meeting Context Switcher */}
-          {sortedVisits.length > 1 && (
+          {(sortedVisits.length > 1 || isPendingVisit) && (
             <div className="mb-4 pb-4 border-b border-white/10">
-              <p className="text-white/40 text-xs mb-2">选择拜访记录</p>
+              <p className="text-white/70 text-xs mb-2">沟通记录</p>
               <div className="flex flex-wrap gap-2">
                 {sortedVisits.map((v, i) => (
                   <button
                     key={v.slug}
-                    onClick={() => setSelectedIndex(i)}
+                    onClick={() => setSelectedSlug(v.slug)}
+                    aria-pressed={v.slug === customer?.slug}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                      i === safeIndex
+                      v.slug === customer?.slug
                         ? 'bg-[#ed1c24] text-white'
                         : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white'
                     }`}
                   >
                     {v.visitNumber ? `第${v.visitNumber}次拜访${v.visitPurpose ? ` - ${v.visitPurpose}` : ''}` : (v.meetingContext || `拜访 #${sortedVisits.length - i}`)}
-                    <span className="ml-1 opacity-60">
-                      {v.createdAt ? new Date(v.createdAt).toLocaleDateString('zh-CN') : ''}
-                    </span>
+                    {v.source === PENDING_VISIT_MATERIALS ? (
+                      <span className="ml-2">已保存，待整理</span>
+                    ) : v.createdAt && (
+                      <span className="ml-1 opacity-60">{new Date(v.createdAt).toLocaleDateString('zh-CN')}</span>
+                    )}
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {!isPendingVisit && <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div><p className="text-white/40 text-xs mb-1">AI 成熟度</p><p className="text-sm font-medium text-white/90">{(data.customer_profile as Record<string, unknown>)?.ai_maturity ? String((data.customer_profile as Record<string, unknown>).ai_maturity) : '未评估'}</p></div>
             <div><p className="text-white/40 text-xs mb-1">首推 POC</p><p className="text-sm font-medium text-white/90">{pocList[0]?.name || '无'}</p></div>
             <div><p className="text-white/40 text-xs mb-1">拜访红线</p><p className="text-sm font-medium text-red-300">{riskList.filter(r => r.level === 'high').length > 0 ? `${riskList.filter(r => r.level === 'high').length} 条` : '无'}</p></div>
             <div><p className="text-white/40 text-xs mb-1">话术数</p><p className="text-sm font-medium text-green-300">{talkList.length} 条</p></div>
-          </div>
+          </div>}
         </CardContent>
       </Card>
 
       {/* ── AI 拜访总结 + 环比（v2.1）── */}
-      {numericId != null && (
+      {isPendingVisit && customer && (
+        <PendingVisitMaterials visitId={customer.id} purpose={customer.visitPurpose} visitAt={customer.visitAt} />
+      )}
+      {!isPendingVisit && numericId != null && (
         <VisitAiSummaryCard visitId={numericId} customerGroupId={customer?.customerGroupId} />
       )}
 
+      {!isPendingVisit && <>
       {/* ── Quick Stats ── */}
       <div className="grid grid-cols-4 gap-3">
         {stats.map(stat => {
@@ -772,6 +781,38 @@ function CustomerMasterSummary({ master, canWrite }: {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function PendingVisitMaterials({ visitId, purpose, visitAt }: {
+  visitId: number;
+  purpose: string | null;
+  visitAt: Date | null;
+}) {
+  const materials = trpc.customer.getVisitMaterials.useQuery({ visitId }, { retry: false });
+  return (
+    <SectionCard title="拜访资料">
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt className="text-zinc-500">拜访时间</dt><dd>{visitAt ? new Date(visitAt).toLocaleString('zh-CN') : '—'}</dd></div>
+        <div><dt className="text-zinc-500">拜访目的</dt><dd>{purpose || '—'}</dd></div>
+        {materials.data && <>
+          <div><dt className="text-zinc-500">参与人</dt><dd>{materials.data.participants || '—'}</dd></div>
+          <div>
+            <dt className="text-zinc-500">材料版本</dt>
+            <dd>第 {materials.data.version} 版{materials.data.fileName ? ` · ${materials.data.fileName}` : ''}</dd>
+          </div>
+        </>}
+      </dl>
+      {materials.isLoading && <p role="status" className="mt-4 text-sm text-zinc-500">正在读取材料…</p>}
+      {materials.error && <p role="alert" className="mt-4 text-sm text-red-700">{materials.error.message}</p>}
+      {materials.isSuccess && !materials.data && <p className="mt-4 text-sm text-zinc-500">未找到本次拜访的原文。</p>}
+      {materials.data && (
+        <details className="mt-4">
+          <summary className="cursor-pointer text-sm font-medium">查看原文</summary>
+          <p className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-zinc-50 p-4 text-sm">{materials.data.content}</p>
+        </details>
+      )}
+    </SectionCard>
   );
 }
 

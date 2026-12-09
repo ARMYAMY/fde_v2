@@ -39,7 +39,7 @@ function open<T>(filename: string, fn: (db: Database.Database) => T): T {
 function oldRuntime(db: Database.Database, all: boolean) {
   // A legacy application had no managed gate. Reproduce its DDL using the same
   // versioned SQL, selecting statements to model partial vs complete first use.
-  const sql = bundle().steps.at(-1)!.sql;
+  const sql = bundle().steps.find(step => step.id === "20261209-quote-contract-runtime-v1")!.sql;
   if (all) db.exec(sql);
   else db.exec(sql.slice(0, sql.indexOf("CREATE TABLE IF NOT EXISTS quote_write_requests")));
 }
@@ -174,3 +174,46 @@ it("uses real authenticated quote approval, contract finalization/signing and re
   expect(open(filename, structureFingerprint)).toBe(before);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
 }, 65_000);
+
+
+it("upgrades the exact published eleven-step bundle and preserves a verifiable original checkpoint through material use and restart", async () => {
+  const current = bundle();
+  const bytes = fs.readFileSync(path.resolve("tests/fixtures/bootstrap-quote-contract-20261209.json"));
+  const manifestSha256 = hash(bytes);
+  expect(manifestSha256).toBe("bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575");
+  const historical = { ...current, manifest: JSON.parse(bytes.toString("utf8")), manifestSha256,
+    steps: current.steps.slice(0, 11) };
+  expect(historical.manifest.steps).toEqual(current.manifest.steps.slice(0, 11));
+  const filename = fixture(), checkpoint = fixture();
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  const marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  const users = open(filename, db => db.prepare("SELECT * FROM users").all());
+  const db = new Database(filename);
+  try { await db.backup(checkpoint); } finally { db.close(); }
+  fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
+  expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
+  expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261203-customer-visit-materials-v1" });
+  expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+  const fingerprint = open(filename, structureFingerprint);
+  for (const phase of ["materials-create", "materials-readback"]) {
+    await new Promise<void>((resolve, reject) => {
+      const child = fork(actor, [], { env: { ...process.env, FDE_UPGRADE_FIXTURE: filename, FDE_UPGRADE_PHASE: phase },
+        stdio: ["ignore", "ignore", "ignore", "ipc"], timeout: 30_000 });
+      let passed = false, stage = "unknown";
+      child.on("message", message => {
+        if (message === "business-passed") passed = true;
+        else if (message && typeof message === "object" && "failedStage" in message) stage = String(message.failedStage);
+      });
+      child.once("error", reject);
+      child.once("exit", code => code === 0 && passed ? resolve() : reject(Error(`Material upgrade actor failed (${phase}/${stage})`)));
+    });
+    expect(open(filename, structureFingerprint)).toBe(fingerprint);
+    expect(verifyDatabase(filename, current).status).toBe("verified");
+  }
+  expect(upgradeDatabase(filename, current).status).toBe("verified");
+  expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
+  expect(open(checkpoint, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
+}, 70_000);

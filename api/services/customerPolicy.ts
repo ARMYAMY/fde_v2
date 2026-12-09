@@ -1,11 +1,12 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AnySQLiteTable, SQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   customerGroups,
   customers,
   groupRoleAssignments,
 } from "@db/schema";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { getDb, type AppDatabase } from "../queries/connection";
 
 /**
@@ -87,13 +88,13 @@ export async function requireCustomerChildWrite(
   await requireCustomerWrite(actor, customerId, message);
 }
 
-/** 客户组内“最新一次拜访”，排序口径与 customerGroup.setStage 保持一致。 */
+/** 优先取已整理拜访；待整理材料不能改变已有客户组的归属和阶段。 */
 export function latestVisitForGroup(groupId: number, db: Pick<AppDatabase, "select"> = getDb()) {
   return db
-    .select({ id: customers.id, userId: customers.userId })
+    .select({ id: customers.id, userId: customers.userId, stageId: customers.stageId })
     .from(customers)
     .where(eq(customers.customerGroupId, groupId))
-    .orderBy(desc(customers.visitAt), desc(customers.id))
+    .orderBy(sql`${customers.source} = ${PENDING_VISIT_MATERIALS}`, desc(customers.visitAt), desc(customers.id))
     .limit(1)
     .get() ?? null;
 }

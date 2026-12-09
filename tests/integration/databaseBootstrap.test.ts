@@ -104,7 +104,7 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   expect(state.foreignKeys).toEqual([]);
   expect(state.tables).toEqual([...(await generateBootstrapBaseline(process.cwd())).tables,
     "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs",
-    "quote_approval_policy", "quote_approval_assignments", "quote_write_requests", "quote_revision_approvals",
+    "customer_visit_materials", "quote_approval_policy", "quote_approval_assignments", "quote_write_requests", "quote_revision_approvals",
     "quote_contracts", "quote_contract_signed_snapshots", "quote_contract_finalized_snapshots", "quote_contract_ai_reviews",
     "ai_model_endpoints", "openjiuwen_configs", "openjiuwen_memory_jobs",
     "openjiuwen_kb_docs", "openjiuwen_kb_chunks", "openjiuwen_kb_sync_jobs", "openjiuwen_kb_sync_state"].sort());
@@ -256,7 +256,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql", "quote-contract-runtime.sql", "customer-visit-materials.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
@@ -315,7 +315,7 @@ it.each([
 });
 it("initializes a fresh AI-ready database with customer profiles, deletion markers, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261209-quote-contract-v1");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261209-visit-materials-v1");
   migrateRequirementStage(filename);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
   expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
@@ -332,8 +332,8 @@ it("initializes a fresh AI-ready database with customer profiles, deletion marke
       );
     }
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
-      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles', 'project_task_collaborators')) ORDER BY name`).pluck().all();
-    expect(tables).toEqual(["customer_master_profiles", "project_architecture_collections", "project_architecture_drafts",
+      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles', 'project_task_collaborators', 'customer_visit_materials')) ORDER BY name`).pluck().all();
+    expect(tables).toEqual(["customer_master_profiles", "customer_visit_materials", "project_architecture_collections", "project_architecture_drafts",
       "project_architecture_files", "project_architecture_revisions",
       "project_task_collaborators", "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);
     const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
