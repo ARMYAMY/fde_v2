@@ -9,7 +9,6 @@ import { nextRiskCode } from "../../../domain/project/riskEditing";
 import { riskOperationKey } from "../../core/project/riskOperationKey";
 import { riskEditingTransaction } from "../../../db/repositories/project-risk/riskEditingRepository";
 import type { RiskEditingStore } from "../../../db/repositories/project-risk/riskEditingRepository";
-import type { RiskAccessReader } from "../../../db/repositories/project-risk/riskAccessRepository";
 import { requireRiskAccess, requireRiskProject } from "./riskAccess";
 
 function receipt(
@@ -42,17 +41,6 @@ function receipt(
     });
   return { uniqueKey, replay, metadata };
 }
-function validateOwner(
-  reader: RiskAccessReader,
-  projectId: number,
-  ownerId?: number | null
-) {
-  if (ownerId && !reader.getMembership(projectId, ownerId))
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "请选择当前项目有效成员",
-    });
-}
 export function createRisk(actor: ProjectActor, input: RiskCreateInput) {
   return riskEditingTransaction(store => {
     const access = requireRiskProject(store.access, actor, input.projectId);
@@ -72,7 +60,7 @@ export function createRisk(actor: ProjectActor, input: RiskCreateInput) {
         code: "FORBIDDEN",
         message: "只有项目管理者可以分配其他负责人",
       });
-    validateOwner(store.access, input.projectId, input.ownerUserId);
+    store.validateOwner(input.projectId, input.ownerUserId ?? null);
     const row = store.insert({
       projectId: input.projectId,
       code: nextRiskCode(store.listCodes(input.projectId)),
@@ -122,7 +110,9 @@ export function updateRisk(actor: ProjectActor, input: RiskUpdateInput) {
         code: "FORBIDDEN",
         message: "只有项目管理者可以调整负责人",
       });
-    validateOwner(store.access, access.project.id, patch.ownerUserId);
+    const people = patch.ownerUserId === undefined ? undefined : store.changeOwner(
+      access.project.id, riskId, patch.ownerUserId, actor.id
+    );
     const row = store.update(riskId, expectedVersion, patch);
     if (!row)
       throw new TRPCError({
@@ -139,8 +129,8 @@ export function updateRisk(actor: ProjectActor, input: RiskUpdateInput) {
       title: `更新风险：${row.code}`,
       uniqueKey: op.uniqueKey,
       metadata: op.metadata,
-      beforeJson: access.risk,
-      afterJson: patch,
+      beforeJson: { ...access.risk, ...(people ? { collaboratorIds: people.before.collaboratorIds } : {}) },
+      afterJson: { ...patch, ...(people ? { collaboratorIds: people.after.collaboratorIds } : {}) },
     });
     return { ok: true, risk: row };
   });

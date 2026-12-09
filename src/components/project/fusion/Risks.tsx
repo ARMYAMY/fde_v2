@@ -1,3 +1,4 @@
+import { RiskPeople } from "./RiskPeople";
 import { RiskFieldEditor } from "./RiskFieldEditor";
 import { createBusinessId } from "@/lib/businessId";
 import { defaultRiskOwner } from "../../../../domain/project/riskEditing";
@@ -24,7 +25,6 @@ import "./Risks.css";
 import { RiskImages } from "./RiskImages";
 
 type Risk = RouterOutputs["projectRisk"]["list"][number];
-type Person = RouterOutputs["project"]["get"]["members"][number];
 type Props = { projectId: number; canEdit: boolean };
 type Level = "high" | "medium" | "low";
 type Status = "open" | "mitigating" | "closed";
@@ -180,138 +180,6 @@ function RiskChoice<T extends string>({
   );
 }
 
-function RiskMembers({
-  risk,
-  members,
-  others,
-  canEdit,
-  busy,
-  changeOwner,
-  changeOthers,
-}: {
-  risk: Risk;
-  members: Person[];
-  others: number[];
-  canEdit: boolean;
-  busy: boolean;
-  changeOwner: (id: number) => void;
-  changeOthers: (ids: number[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const cell = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => {
-      if (!cell.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  const name = (id: number | null) => {
-    const m = members.find(p => p.userId === id);
-    return m?.displayName || m?.username || (id ? "原项目成员" : "待指定");
-  };
-  const collaborators = others.filter(id => id !== risk.ownerUserId);
-  const content = (
-    <>
-      <span>
-        {name(risk.ownerUserId)}
-        <small>主负责人</small>
-      </span>
-      {collaborators.length > 0 && (
-        <span>
-          {collaborators.map(name).join("、")}
-          <small>协作</small>
-        </span>
-      )}
-    </>
-  );
-  return (
-    <div
-      data-field="成员"
-      ref={cell}
-      onBlur={e => {
-        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
-          setOpen(false);
-      }}
-    >
-      {canEdit ? (
-        <button
-          ref={trigger}
-          className="fr-members"
-          aria-label={"编辑风险成员 " + risk.code}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {content}
-        </button>
-      ) : (
-        <div className="fr-members">{content}</div>
-      )}
-      {open && canEdit && (
-        <div role="dialog" aria-label="选择风险成员" className="fr-popover">
-          <label>
-            主负责人
-            <select
-              className="fr-select"
-              autoFocus
-              aria-label={"风险主负责人 " + risk.code}
-              value={risk.ownerUserId ?? ""}
-              disabled={busy}
-              onChange={e => changeOwner(Number(e.target.value))}
-            >
-              {!risk.ownerUserId && (
-                <option value="" disabled>
-                  请选择负责人
-                </option>
-              )}
-              {members.map(p => (
-                <option key={p.userId} value={p.userId}>
-                  {name(p.userId)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <span>协作人</span>
-          <div>
-            {members
-              .filter(p => p.userId !== risk.ownerUserId)
-              .map(p => (
-                <label key={p.userId}>
-                  <input
-                    type="checkbox"
-                    disabled={busy}
-                    aria-label={"风险协作人 " + name(p.userId)}
-                    checked={collaborators.includes(p.userId)}
-                    onChange={e =>
-                      changeOthers(
-                        e.target.checked
-                          ? [...collaborators, p.userId]
-                          : collaborators.filter(id => id !== p.userId)
-                      )
-                    }
-                  />
-                  {name(p.userId)}
-                </label>
-              ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function Photo({
   image,
   userId,
@@ -372,6 +240,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
   const flags = trpc.project.featureFlags.useQuery();
   const detail = trpc.project.get.useQuery({ projectId });
   const query = trpc.projectRisk.list.useQuery({ projectId });
+  const people = trpc.projectRisk.people.useQuery({ projectId });
   const mutationOptions = { trpc: { context: { fusionProjectId: projectId } } };
   const create = trpc.projectRisk.create.useMutation(mutationOptions);
   const update = trpc.projectRisk.update.useMutation(mutationOptions);
@@ -399,6 +268,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
   const refresh = async () => {
     await Promise.all([
       utils.projectRisk.list.invalidate({ projectId }),
+      utils.projectRisk.people.invalidate({ projectId }),
       utils.project.get.invalidate({ projectId }),
       utils.project.getOverview.invalidate({ projectId }),
     ]);
@@ -489,6 +359,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
           </Button>
         )}
       </header>
+      {people.isError && <p role="alert">人员读取失败，<button onClick={() => void people.refetch()}>重新读取人员</button></p>}
       {createError && <p role="alert">{createError}</p>}
       {query.isError ? (
         <p role="alert">
@@ -524,35 +395,10 @@ export function FusionRisks({ projectId, canEdit }: Props) {
                     save={(value, version, id) => saveField(risk, "description", value, version, id)}
                     reload={() => reloadField(risk.id, "description")} />
                 </div>
-                <RiskMembers
-                  risk={risk}
-                  members={members}
-                  others={extra.collaborators ?? []}
-                  canEdit={editable}
-                  busy={busy}
-                  changeOwner={id =>
-                    void run(async () => {
-                      await editRisk(risk, { ownerUserId: id });
-                      setExtras(current => ({
-                        ...current,
-                        [risk.id]: {
-                          ...current[risk.id],
-                          collaborators: (
-                            current[risk.id]?.collaborators ?? []
-                          ).filter(member => member !== id),
-                        },
-                      }));
-                    })
-                  }
-                  changeOthers={ids =>
-                    void run(async () => {
-                      setExtras(current => ({
-                        ...current,
-                        [risk.id]: { ...current[risk.id], collaborators: ids },
-                      }));
-                    })
-                  }
-                />
+                <RiskPeople projectId={projectId} riskId={risk.id} code={risk.code}
+                  roster={people.data?.risks.find(row => row.riskId === risk.id)}
+                  eligible={people.data?.eligible ?? []} canManage={!!manage}
+                  hasLegacySelection={!!extra.collaborators?.length} refresh={refresh} />
                 <div data-field="程度">
                   <RiskFieldEditor label={"风险程度 " + risk.code}
                     editable={canEditRisk} value={risk.likelihood} version={risk.version} levels={levels}

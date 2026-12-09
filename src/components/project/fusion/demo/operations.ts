@@ -3,6 +3,7 @@ import seed from "./sample-project.json";
 import { readBrowserData, type BrowserData } from "./data";
 import { browserProjectId } from "./enabled";
 import { mutateRisk } from "./riskMutations";
+import { readSampleRiskPeople, assignSampleRiskPeople } from "./riskPeople";
 import { mutatePlan, sampleDeletionPreview, sampleTaskDeletionPreview } from "./planMutations";
 import { mutateProjectLocalBatch } from "../localState";
 import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
@@ -61,6 +62,8 @@ function read(state: BrowserData, path: string, input: Record<string, unknown>) 
       );
     case "projectRisk.list":
       return state.risks;
+    case "projectRisk.people":
+      return readSampleRiskPeople(state);
     case "projectMemory.listSources":
       return { items: [], canReadRaw: true, nextCursor: undefined };
     case "githubIntegration.listRepositories":
@@ -101,6 +104,7 @@ function write(
   const planning = mutatePlan(state, path, input);
   if (planning.handled) return planning.result;
   const risk = mutateRisk(state, path, input);
+  if (path === "projectRisk.assignPeople") return assignSampleRiskPeople(state, input);
   if (risk.handled) return risk.result;
   switch (path) {
     case "project.update":
