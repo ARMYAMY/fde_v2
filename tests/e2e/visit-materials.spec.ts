@@ -135,6 +135,8 @@ test("adds first pending materials to a cached standalone master without losing 
   const name = `虚构主档首笔材料-${Date.now()}`;
   const master = await projectApi(page).customerGroup.createMaster.mutate({ name, industry: "虚构保留行业" });
   await page.goto("/#/customers");
+  // API seeding bypasses the creation dialog invalidation; discard login directory cache before warming this master.
+  await page.reload();
   await page.getByRole("link", { name: new RegExp(name) }).click();
   await expect(page.getByText("暂无拜访记录", { exact: true })).toBeVisible();
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "知识包生成", exact: true }).click();
