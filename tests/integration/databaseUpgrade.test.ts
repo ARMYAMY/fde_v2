@@ -247,3 +247,53 @@ it("rejects a prematurely altered known-prefix table rather than accepting the f
   expect(() => upgradeDatabase(filename, bundle())).toThrow("BOOTSTRAP_STRUCTURE_MISMATCH");
   expect(open(filename, structureFingerprint)).toBe(before);
 });
+
+it.each([
+  { fixtureName: "bootstrap-quote-contract-20261209.json", stepCount: 11, expectedHash: "bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575" },
+  { fixtureName: "bootstrap-risk-people-images-20261209.json", stepCount: 13, expectedHash: "cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118" },
+  { fixtureName: "bootstrap-risk-people-images-materials-20261209.json", stepCount: 14, expectedHash: "465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c" },
+])("upgrades exact $stepCount-step history, exercises material APIs after restart and preserves its recovery point", async ({ fixtureName, stepCount, expectedHash }) => {
+  const current = bundle();
+  const bytes = fs.readFileSync(path.resolve("tests/fixtures", fixtureName));
+  const manifestSha256 = hash(bytes);
+  expect(manifestSha256).toBe(expectedHash);
+  const historical = { ...current, manifest: JSON.parse(bytes.toString("utf8")), manifestSha256,
+    steps: current.steps.slice(0, stepCount) };
+  expect(historical.manifest.steps).toEqual(current.manifest.steps.slice(0, stepCount));
+  const filename = fixture(), checkpoint = fixture();
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  const marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  const runMaterialPhase = async (phase: string) => {
+    await new Promise<void>((resolve, reject) => {
+      const child = fork(actor, [], { env: { ...process.env, FDE_UPGRADE_FIXTURE: filename, FDE_UPGRADE_PHASE: phase },
+        stdio: ["ignore", "ignore", "ignore", "ipc"], timeout: 30_000 });
+      let passed = false, stage = "unknown";
+      child.on("message", message => {
+        if (message === "business-passed") passed = true;
+        else if (message && typeof message === "object" && "failedStage" in message) stage = String(message.failedStage);
+      });
+      child.once("error", reject);
+      child.once("exit", code => code === 0 && passed ? resolve() : reject(Error(`Material upgrade actor failed (${phase}/${stage})`)));
+    });
+  };
+  if (stepCount === 14) await runMaterialPhase("materials-create");
+  const users = open(filename, db => db.prepare("SELECT * FROM users").all());
+  const db = new Database(filename);
+  try { await db.backup(checkpoint); } finally { db.close(); }
+  fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
+  expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
+  expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261209-risk-deletion-v1" });
+  expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+  const fingerprint = open(filename, structureFingerprint);
+  for (const phase of stepCount === 14 ? ["materials-readback"] : ["materials-create", "materials-readback"]) {
+    await runMaterialPhase(phase);
+    expect(open(filename, structureFingerprint)).toBe(fingerprint);
+    expect(verifyDatabase(filename, current).status).toBe("verified");
+  }
+  expect(upgradeDatabase(filename, current).status).toBe("verified");
+  expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
+  expect(open(checkpoint, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
+}, 70_000);

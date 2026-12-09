@@ -13,6 +13,7 @@ import {
 } from "@db/schema";
 import {
   canWriteCustomerGroup,
+  latestVisitForGroup,
   requireCustomerGroupWrite,
 } from "../services/customerPolicy";
 import {
@@ -142,12 +143,7 @@ export const customerGroupRouter = createRouter({
         .where(eq(customerGroups.id, input.groupId))
         .limit(1);
       if (!groups[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
-      const visits = await db
-        .select({ id: customers.id, stageId: customers.stageId })
-        .from(customers)
-        .where(eq(customers.customerGroupId, input.groupId))
-        .orderBy(desc(customers.visitAt), desc(customers.id))
-        .limit(1);
+      const latest = latestVisitForGroup(input.groupId);
       const history = await db
         .select()
         .from(businessStateHistory)
@@ -156,7 +152,7 @@ export const customerGroupRouter = createRouter({
         .limit(20);
       return {
         ...groups[0],
-        currentStageId: visits[0]?.stageId ?? null,
+        currentStageId: latest?.stageId ?? null,
         canWrite: await canWriteCustomerGroup(ctx.user, input.groupId),
         history,
       };
@@ -173,22 +169,17 @@ export const customerGroupRouter = createRouter({
       if (stage[0].stageType !== group[0].primaryBusinessState) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "阶段类型与客户当前主要业务状态不匹配" });
       }
-      const latest = await db
-        .select({ id: customers.id, stageId: customers.stageId })
-        .from(customers)
-        .where(eq(customers.customerGroupId, input.groupId))
-        .orderBy(desc(customers.visitAt), desc(customers.id))
-        .limit(1);
-      if (!latest[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组暂无拜访记录" });
-      if (latest[0].stageId === input.stageId) return { success: true, changed: false };
+      const latest = latestVisitForGroup(input.groupId);
+      if (!latest) throw new TRPCError({ code: "NOT_FOUND", message: "客户组暂无拜访记录" });
+      if (latest.stageId === input.stageId) return { success: true, changed: false };
       db.transaction((tx) => {
         tx.update(customers)
           .set({ stageId: input.stageId, updatedAt: new Date() })
-          .where(eq(customers.id, latest[0].id))
+          .where(eq(customers.id, latest.id))
           .run();
         tx.insert(customerStageHistory).values({
-          customerId: latest[0].id,
-          fromStageId: latest[0].stageId,
+          customerId: latest.id,
+          fromStageId: latest.stageId,
           toStageId: input.stageId,
           changedBy: ctx.user.id,
           note: input.note ?? null,
@@ -217,36 +208,31 @@ export const customerGroupRouter = createRouter({
         .where(eq(stages.stageType, input.primaryBusinessState))
         .orderBy(asc(stages.order));
       if (!targetStages[0]) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "目标类型尚未配置阶段" });
-      const latest = await db
-        .select({ id: customers.id, stageId: customers.stageId })
-        .from(customers)
-        .where(eq(customers.customerGroupId, input.groupId))
-        .orderBy(desc(customers.visitAt), desc(customers.id))
-        .limit(1);
+      const latest = latestVisitForGroup(input.groupId);
       db.transaction((tx) => {
         tx.update(customerGroups)
           .set({ primaryBusinessState: input.primaryBusinessState, updatedAt: new Date() })
           .where(eq(customerGroups.id, input.groupId))
           .run();
-        if (latest[0]) {
+        if (latest) {
           tx.update(customers)
             .set({ stageId: targetStages[0].id, updatedAt: new Date() })
-            .where(eq(customers.id, latest[0].id))
+            .where(eq(customers.id, latest.id))
             .run();
         }
         tx.insert(businessStateHistory).values({
           customerGroupId: input.groupId,
           fromState: group[0].primaryBusinessState,
           toState: input.primaryBusinessState,
-          fromStageId: latest[0]?.stageId ?? null,
+          fromStageId: latest?.stageId ?? null,
           toStageId: targetStages[0].id,
           changedBy: ctx.user.id,
           note: input.note ?? null,
         }).run();
-        if (latest[0]) {
+        if (latest) {
           tx.insert(customerStageHistory).values({
-            customerId: latest[0].id,
-            fromStageId: latest[0].stageId,
+            customerId: latest.id,
+            fromStageId: latest.stageId,
             toStageId: targetStages[0].id,
             changedBy: ctx.user.id,
             note: input.note ?? `切换为${input.primaryBusinessState === "project" ? "项目" : "商机"}`,
@@ -271,32 +257,27 @@ export const customerGroupRouter = createRouter({
         .orderBy(asc(stages.order))
         .limit(1);
       if (!startStage[0]) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "项目阶段尚未初始化" });
-      const latest = await db
-        .select({ id: customers.id, stageId: customers.stageId })
-        .from(customers)
-        .where(eq(customers.customerGroupId, input.groupId))
-        .orderBy(desc(customers.visitAt), desc(customers.id))
-        .limit(1);
+      const latest = latestVisitForGroup(input.groupId);
       db.transaction((tx) => {
         tx.update(customerGroups).set({ primaryBusinessState: "project", updatedAt: new Date() })
           .where(eq(customerGroups.id, input.groupId)).run();
-        if (latest[0]) {
+        if (latest) {
           tx.update(customers).set({ stageId: startStage[0].id, updatedAt: new Date() })
-            .where(eq(customers.id, latest[0].id)).run();
+            .where(eq(customers.id, latest.id)).run();
         }
         tx.insert(businessStateHistory).values({
           customerGroupId: input.groupId,
           fromState: group[0].primaryBusinessState,
           toState: "project",
-          fromStageId: latest[0]?.stageId ?? null,
+          fromStageId: latest?.stageId ?? null,
           toStageId: startStage[0].id,
           changedBy: ctx.user.id,
           note: input.note ?? "商机赢单转项目",
         }).run();
-        if (latest[0]) {
+        if (latest) {
           tx.insert(customerStageHistory).values({
-            customerId: latest[0].id,
-            fromStageId: latest[0].stageId,
+            customerId: latest.id,
+            fromStageId: latest.stageId,
             toStageId: startStage[0].id,
             changedBy: ctx.user.id,
             note: input.note ?? "商机赢单转项目",

@@ -28,12 +28,40 @@ async function business() {
   })] });
   const changed = "Synthetic-Upgrade-Changed2026!";
   stage = "business-auth";
-  if (phase === "business") {
+  if (phase === "business" || phase === "materials-create") {
     const first = await api().auth.login.mutate({ username: "upgrade-admin", password: "Synthetic-Upgrade-2026!" });
     await api(first.token).auth.changePassword.mutate({ oldPassword: "Synthetic-Upgrade-2026!", newPassword: changed });
   }
   const logged = await api().auth.login.mutate({ username: "upgrade-admin", password: changed });
   const client = api(logged.token), sqlite = getSqliteClient();
+  if (phase === "materials-create" || phase === "materials-readback") {
+    stage = "materials-registration";
+    if (phase === "materials-create") {
+      const master = await client.customerGroup.createMaster.mutate({ name: "Synthetic material master", industry: "Synthetic retained industry" });
+      const input = { submissionId: "29a1ee29-a264-4c7d-9888-e5724104f0d6", customerGroupId: master.id,
+        content: "Synthetic material after an eleven-step database upgrade", participants: "Synthetic attendee" };
+      const saved = await client.customer.saveVisitMaterials.mutate(input);
+      assert.deepEqual(await client.customer.saveVisitMaterials.mutate(input), saved);
+    }
+    stage = "materials-readback";
+    const directory = await client.customerGroup.directory.query();
+    const group = directory.find(item => item.name === "Synthetic material master");
+    assert.ok(group);
+    const master = await client.customerGroup.getMaster.query({ groupId: group.id });
+    assert.ok(master);
+    assert.equal(master.industry, "Synthetic retained industry");
+    assert.equal(master.visits.length, 1);
+    assert.equal(master.visits[0].visitAt, null);
+    assert.equal(master.visits[0].source, "visit_materials_pending");
+    const material = await client.customer.getVisitMaterials.query({ visitId: master.visits[0].id });
+    assert.ok(material);
+    assert.equal(material.version, 1);
+    assert.equal(material.content, "Synthetic material after an eleven-step database upgrade");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) FROM analysis_tasks").pluck().get(), 0);
+    process.send?.("business-passed");
+    sqlite.close();
+    return;
+  }
   if (phase === "business") {
     // A second synthetic admin is a real database identity, not a mocked policy.
     sqlite.exec(`INSERT INTO users(username,password_hash,role,status,source,must_change_password)
@@ -88,7 +116,7 @@ if (phase === "interrupt") {
   };
 }
 try {
-  if (phase === "business" || phase === "readback") await business();
+  if (phase === "business" || phase === "readback" || phase === "materials-create" || phase === "materials-readback") await business();
   else {
     const result = upgradeDatabase(filename, bundle);
     process.send?.(result.status);

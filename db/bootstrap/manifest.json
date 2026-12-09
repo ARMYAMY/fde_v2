@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261209-risk-deletion",
+  "baselineId": "fde-core-20261209-risk-materials-deletion-v1",
   "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
   "schemaSha256": "bfde8849d85511010e09104d0c997213337352385e53e2af8b805a93f22f3f1d",
   "steps": [
@@ -83,6 +83,12 @@
       "sha256": "89a93345a0922fc0812e1728e0569ca0a20274eaf1178ba0a7311a2d0ec4f931"
     },
     {
+      "id": "20261203-customer-visit-materials-v1",
+      "kind": "schema",
+      "file": "customer-visit-materials.sql",
+      "sha256": "873a684b1ffb05eece5a56c84e8abf459badfb508f939502159cb0dfaf9c312d"
+    },
+    {
       "id": "20261209-risk-deletion-v1",
       "kind": "schema",
       "file": "risk-deletion.sql",
@@ -104,6 +110,11 @@
       "baselineId": "fde-core-20261209-risk-people-images",
       "manifestSha256": "cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118",
       "stepCount": 13
+    },
+    {
+      "baselineId": "fde-core-20261209-risk-people-images-materials-v1",
+      "manifestSha256": "465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c",
+      "stepCount": 14
     }
   ]
 }
