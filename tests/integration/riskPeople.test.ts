@@ -72,6 +72,24 @@ async function fixture() {
 }
 
 describe("risk personnel through authenticated HTTP and real SQLite", () => {
+  it("validates the existing create/owner-update entry and keeps both roles exclusive", async () => {
+    const f = await fixture();
+    db.update(schema.users).set({ status: "disabled" }).where(eq(schema.users.id, f.outsider.id)).run();
+    await expect(f.manager.projectRisk.create.mutate({ projectId: f.project.id, expectedProjectVersion: 0,
+      description: "Rejected", ownerUserId: f.outsider.id })).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    await f.manager.projectRisk.assignPeople.mutate(f.input);
+    await f.manager.projectRisk.update.mutate({ riskId: f.risk.id, expectedVersion: 1, ownerUserId: f.collaborator.id });
+    expect(f.stored().risk?.ownerUserId).toBe(f.collaborator.id);
+    expect(f.stored().people.map(p => p.userId)).toEqual([f.owner.id]);
+    expect(f.stored().audits.at(-1)).toMatchObject({
+      beforeJson: expect.objectContaining({ collaboratorIds: f.input.collaboratorIds }),
+      afterJson: expect.objectContaining({ collaboratorIds: [f.owner.id] }),
+    });
+    const before = f.stored();
+    await expect(f.manager.projectRisk.update.mutate({ riskId: f.risk.id, expectedVersion: 1, ownerUserId: f.owner.id }))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(f.stored()).toEqual(before);
+  });
   it("reads legacy risks with no collaborators, deduplicates and shares an atomic roster", async () => {
     const f = await fixture();
     expect((await f.reader.projectRisk.people.query({ projectId: f.project.id })).risks[0].collaborators).toEqual([]);
@@ -196,4 +214,3 @@ describe("risk personnel through authenticated HTTP and real SQLite", () => {
     expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 });
-

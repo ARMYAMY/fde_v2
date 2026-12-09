@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
-import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { useNotify } from "@/components/ui/AppNotifications";
+import { trpc, type RouterOutputs } from "@/providers/trpc";
+import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
 import "./RiskPeople.css";
 

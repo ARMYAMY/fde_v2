@@ -6,7 +6,7 @@ import type { z } from "zod";
 import type { riskEditFields } from "../../../contracts/riskEditing";
 import type { ProjectActor } from "../../../domain/project/access";
 import { canManageProject } from "../../../domain/project/access";
-import { getCatalogMember } from "../../../db/repositories/project/catalogRepository";
+import { prepareRiskPeople, prepareRiskOwnerChange } from "./riskPeople";
 import {
   database,
   writeMemoryChange,
@@ -67,17 +67,6 @@ function receipt(
     });
   return { uniqueKey, replay, metadata: { riskOperationHash: fingerprint } };
 }
-function validateOwner(
-  tx: AppTransaction,
-  projectId: number,
-  ownerId?: number | null
-) {
-  if (ownerId && !getCatalogMember(tx, projectId, ownerId))
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "请选择当前项目有效成员",
-    });
-}
 export function createRisk(actor: ProjectActor, input: Create) {
   return database().transaction(
     tx => {
@@ -98,7 +87,7 @@ export function createRisk(actor: ProjectActor, input: Create) {
           code: "FORBIDDEN",
           message: "只有项目管理者可以分配其他负责人",
         });
-      validateOwner(tx, input.projectId, input.ownerUserId);
+      prepareRiskPeople(tx, input.projectId, input.ownerUserId ?? null, []);
       const codes = tx
         .select({ code: projectRisks.code })
         .from(projectRisks)
@@ -164,7 +153,9 @@ export function updateRisk(actor: ProjectActor, input: Update) {
           code: "FORBIDDEN",
           message: "只有项目管理者可以调整负责人",
         });
-      validateOwner(tx, access.project.id, patch.ownerUserId);
+      const people = patch.ownerUserId === undefined ? undefined : prepareRiskOwnerChange(
+        tx, access.project.id, input.riskId, patch.ownerUserId, actor.id
+      );
       const row = tx
         .update(projectRisks)
         .set({
@@ -195,8 +186,8 @@ export function updateRisk(actor: ProjectActor, input: Update) {
         title: `更新风险：${row.code}`,
         uniqueKey: op.uniqueKey,
         metadata: op.metadata,
-        beforeJson: access.risk,
-        afterJson: patch,
+        beforeJson: people ? { ...access.risk, collaboratorIds: people.before.collaboratorIds } : access.risk,
+        afterJson: people ? { ...patch, collaboratorIds: people.after.collaboratorIds } : patch,
       });
       return { ok: true, risk: row };
     },

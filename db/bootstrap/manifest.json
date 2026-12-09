@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261209-risk-people",
+  "baselineId": "fde-core-20261209-risk-people-images",
   "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
-  "schemaSha256": "2f6405b288e1c9a2f713f2dea8f285babd9d3961c67ee1f4bee01113248c65a4",
+  "schemaSha256": "1aa6cae2169bf89a9fa115ed6f6e82f723b3f3a89117d524c26ff01cbaec36fd",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -69,6 +69,12 @@
       "kind": "schema",
       "file": "risk-collaborators.sql",
       "sha256": "c0428f78754400696dada082c49c855d5f54287d60bafcceaf072919352a12b9"
+    },
+    {
+      "id": "20261209-project-risk-images-v1",
+      "kind": "schema",
+      "file": "project-risk-images.sql",
+      "sha256": "89a93345a0922fc0812e1728e0569ca0a20274eaf1178ba0a7311a2d0ec4f931"
     }
   ]
 }

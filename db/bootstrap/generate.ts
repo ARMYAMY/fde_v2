@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "../schema";
+import * as riskImageSchema from "../project-risk-images-schema";
 
 export const BASELINE_SOURCE = "1db79ccfcf65e487e0d6346c5a5617ac3e042b21";
 const originalSource = "4186721f27fd0f02387857dc857c9f34f61df9ec";
@@ -27,6 +28,7 @@ export async function generateBootstrapBaseline(workspace: string) {
   ));
   const withImages = await generateSQLiteDrizzleJson(Object.fromEntries(imageSchema));
   const snapshot = await generateSQLiteDrizzleJson(schema);
+  const withRiskImages = await generateSQLiteDrizzleJson({ ...schema, ...riskImageSchema });
   const withDeletion = await generateSQLiteDrizzleJson(Object.fromEntries(stageSchema));
   const withTechStacks = structuredClone(withDeletion);
   const withStages = structuredClone(withDeletion);
@@ -66,6 +68,11 @@ export async function generateBootstrapBaseline(workspace: string) {
   ].join("\n\n").trimEnd() + "\n";
   const architectureSql = architectureStatements.join("\n\n").trimEnd() + "\n";
   const schemaBytes = fs.readFileSync(path.join(workspace, "db/schema.ts"));
+  const riskImageStatements = await generateSQLiteMigration(snapshot, withRiskImages);
+  const riskImageSql = riskImageStatements.map(statement =>
+    statement.replace(/^CREATE TABLE /, "CREATE TABLE IF NOT EXISTS ")
+      .replace(/^CREATE UNIQUE INDEX /, "CREATE UNIQUE INDEX IF NOT EXISTS ")
+      .replace(/^CREATE INDEX /, "CREATE INDEX IF NOT EXISTS ")).join("\n\n").trimEnd() + "\n";
   return {
     steps: [
       { file: "baseline.sql", sql: coreSql },
@@ -76,10 +83,13 @@ export async function generateBootstrapBaseline(workspace: string) {
       { file: "customer-master-profiles.sql", sql: customerMasterStatements.join("\n\n").trimEnd() + "\n" },
       { file: "task-collaborators.sql", sql: collaboratorStatements.join("\n\n").trimEnd() + "\n" },
       { file: "risk-collaborators.sql", sql: riskPeopleStatements.join("\n\n").trimEnd() + "\n" },
+      { file: "project-risk-images.sql", sql: riskImageSql },
     ],
     source: BASELINE_SOURCE,
-    schemaSha256: createHash("sha256").update(schemaBytes).digest("hex"),
-    tables: Object.values(snapshot.tables).map(table => {
+    // The manifest attests both schema inputs in this fixed order.
+    schemaSha256: createHash("sha256").update(schemaBytes)
+      .update(fs.readFileSync(path.join(workspace, "db/project-risk-images-schema.ts"))).digest("hex"),
+    tables: Object.values(withRiskImages.tables).map(table => {
       if (!table || typeof table !== "object" || !("name" in table) || typeof table.name !== "string")
         throw Error("Invalid generated table metadata");
       return table.name;
