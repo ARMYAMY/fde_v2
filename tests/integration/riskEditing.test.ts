@@ -125,8 +125,37 @@ function fixture() {
       .from(schema.projects)
       .where(eq(schema.projects.id, project.id))
       .get()!.version;
-  return { owner, member, project, api, memberApi, version };
+  return { owner, member, project, api, memberApi, version, client };
 }
+
+it("allows a nonmember administrator to create for a project member and replay once, without relaxing owner validation", async () => {
+  const f = fixture();
+  const admin = db.insert(schema.users).values({ username: "admin", passwordHash: "fixture-no-login", status: "approved", role: "admin" }).returning().get();
+  const api = f.client(admin);
+  const input = { projectId: f.project.id, expectedProjectVersion: f.version(), description: "管理员风险", ownerUserId: f.owner.id, operationId: randomUUID() };
+  await expect(api.projectRisk.create({ ...input, ownerUserId: admin.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  const created = await api.projectRisk.create(input);
+  const counts = () => [schema.projectRisks, schema.projectEvents, schema.auditLogs, schema.domainOutbox].map(table => db.select().from(table).all().length);
+  const committed = counts();
+  expect((await api.projectRisk.create(input)).id).toBe(created.id);
+  expect(counts()).toEqual(committed);
+  expect((await f.api.projectRisk.list({ projectId: f.project.id }))[0]).toMatchObject({ id: created.id, ownerUserId: f.owner.id, createdBy: admin.id });
+});
+
+it("rolls back field/version/audit/outbox together when updating the event fails", async () => {
+  const f = fixture();
+  const row = await f.api.projectRisk.create({ projectId: f.project.id, expectedProjectVersion: f.version(), description: "原内容", ownerUserId: f.owner.id });
+  const counts = () => [schema.projectEvents, schema.auditLogs, schema.domainOutbox].map(table => db.select().from(table).all().length);
+  const committed = counts(), version = f.version();
+  const input = { riskId: row.id, expectedVersion: row.version, description: "新内容", operationId: randomUUID() };
+  sqlite.exec("CREATE TEMP TRIGGER fail_risk_update BEFORE INSERT ON project_events BEGIN SELECT RAISE(ABORT, 'synthetic update failure'); END");
+  await expect(f.api.projectRisk.update(input)).rejects.toThrow();
+  expect(counts()).toEqual(committed);
+  expect(f.version()).toBe(version);
+  expect((await f.api.projectRisk.list({ projectId: f.project.id }))[0]).toMatchObject({ description: "原内容", version: row.version });
+  sqlite.exec("DROP TRIGGER fail_risk_update");
+  expect((await f.api.projectRisk.update(input)).risk).toMatchObject({ description: "新内容", version: row.version + 1 });
+});
 
 it("replays creation and editing without repeating audit, preserves independent fields", async () => {
   const f = fixture();

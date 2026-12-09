@@ -1,6 +1,55 @@
 import { test, expect } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+for (const width of [1024, 375])
+  test(`nonmember administrator creates and recovers lost risk response at ${width}px`, async ({ page, browser }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await loginProjectUser(page);
+    const ownerApi = projectApi(page);
+    const { id: projectId } = await ownerApi.project.create.mutate({ customerGroupId: 1, ownerUserId: 2, name: `管理员风险 ${width}`, businessType: "project" });
+    const second = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width, height: 900 } });
+    try {
+      const admin = await second.newPage();
+      admin.on("pageerror", error => errors.push(error.message));
+      await loginProjectUser(admin, "fixture-admin");
+      const api = projectApi(admin);
+      const detail = await api.project.get.query({ projectId });
+      expect(detail.members.some(member => member.userId === 1)).toBe(false);
+      expect(detail.abilities.canManage).toBe(true);
+      await admin.goto(`/#/projects/${projectId}?tab=risks`);
+      const requests: (string | null)[] = [];
+      await admin.route("**/api/trpc/projectRisk.create*", async route => {
+        requests.push(route.request().postData());
+        const response = await route.fetch();
+        if (requests.length === 1) await route.abort("failed");
+        else await route.fulfill({ response });
+      });
+      await admin.getByRole("button", { name: "新增风险", exact: true }).click();
+      await admin.getByRole("button", { name: "重试新增风险", exact: true }).click();
+      await expect(admin.getByRole("button", { name: "新增风险", exact: true })).toBeVisible();
+      expect(requests).toHaveLength(2);
+      expect(requests[0]).toBe(requests[1]);
+      const rows = await api.projectRisk.list.query({ projectId });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ ownerUserId: 2, createdBy: 1, description: "新风险" });
+      // Intentional transport failure above is excluded from normal-flow diagnostics.
+      admin.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+      page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+      await admin.reload();
+      await expect(admin.getByRole("article")).toHaveCount(1);
+      await expect(admin.getByRole("button", { name: `风险内容 ${rows[0].code}`, exact: true })).toHaveText("新风险");
+      await page.goto(`/#/projects/${projectId}?tab=risks`);
+      await expect(page.getByRole("article")).toHaveCount(1);
+      await expect(page.getByRole("button", { name: `风险内容 ${rows[0].code}`, exact: true })).toHaveText("新风险");
+      expect((await ownerApi.projectRisk.list.query({ projectId }))).toEqual(rows);
+      for (const current of [admin, page]) expect(await current.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await info.attach(`管理员新增风险-${width}`, { body: await admin.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      expect(errors).toEqual([]);
+    } finally { await second.close(); }
+  });
+
 for (const width of [1440, 390])
   test(`risk edit drafts, conflicts, replay and second account at ${width}px`, async ({
     page,
