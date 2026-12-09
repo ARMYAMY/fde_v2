@@ -129,8 +129,8 @@ it("persists private images for a second account, enforcing project/risk access 
 it("preserves images across description and personnel edits and rechecks the former owner's write access", async () => {
   const original = await upload(randomUUID(), 2);
   expect(original.response.status).toBe(200);
-  await riskClient(2).projectRisk.update.mutate({ riskId: 1, expectedVersion: 0, description: "联合验收已编辑描述" });
-  await riskClient(1).projectRisk.assignPeople.mutate({ riskId: 1, expectedVersion: 1, ownerUserId: 5, collaboratorIds: [2] });
+  await riskClient(2).projectRisk.update.mutate({ riskId: 1, expectedVersion: 2, description: "联合验收已编辑描述" });
+  await riskClient(1).projectRisk.assignPeople.mutate({ riskId: 1, expectedVersion: 3, ownerUserId: 5, collaboratorIds: [2] });
   expect((await image(original.key, 2)).status).toBe(200);
   expect((await upload(randomUUID(), 2)).response.status).toBe(403);
   expect((await request(`${root}/images/${original.key}`, "DELETE", 2)).status).toBe(403);

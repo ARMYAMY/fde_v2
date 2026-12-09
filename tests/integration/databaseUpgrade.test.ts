@@ -200,9 +200,58 @@ it("uses real authenticated quote approval, contract finalization/signing and re
 }, 65_000);
 
 
+it("appends risk deletion to the exact thirteen-step source and preserves risk/person/image history", () => {
+  const filename = fixture(), current = bundle();
+  const origin = current.manifest.upgradeOrigins!.find(item => item.baselineId === "fde-core-20261209-risk-people-images")!;
+  expect(origin.stepCount).toBe(13);
+  const historical = { ...current, manifestSha256: origin.manifestSha256,
+    manifest: { ...current.manifest, baselineId: origin.baselineId, upgradeOrigins: undefined,
+      steps: current.manifest.steps.slice(0, 13) }, steps: current.steps.slice(0, 13) };
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  open(filename, db => db.exec(`
+    INSERT INTO customer_groups(id,name,normalized_name) VALUES(1,'Risk upgrade','risk upgrade');
+    INSERT INTO projects(id,code,name,customer_group_id,owner_user_id) VALUES(1,'UP','Risk upgrade',1,1);
+    INSERT INTO project_risks(id,project_id,code,description,owner_user_id,created_by) VALUES(1,1,'RISK-001','Preserved',1,1);
+    INSERT INTO project_risk_collaborators(project_id,risk_id,user_id,created_by) VALUES(1,1,1,1);
+    INSERT INTO project_risk_images(id,project_id,risk_id,key,uploaded_by,name,mime_type,size,sha256,storage_key,state,lease_until,created_at)
+      VALUES(1,1,1,'synthetic-image',1,'synthetic.png','image/png',8,'synthetic-hash','risk-images/1/synthetic.png','active',0,100);
+    INSERT INTO project_risk_image_files(storage_key,image_id) VALUES('risk-images/1/synthetic.png',1);
+  `));
+  const before = open(filename, db => ({ risks: db.prepare("SELECT * FROM project_risks").all(),
+    people: db.prepare("SELECT * FROM project_risk_collaborators").all(),
+    images: db.prepare("SELECT * FROM project_risk_images").all(),
+    files: db.prepare("SELECT * FROM project_risk_image_files").all(),
+    receipts: db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all() }));
+  const marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  expect(upgradeDatabase(filename, current).status).toBe("upgraded");
+  expect(upgradeDatabase(filename, current).status).toBe("verified");
+  const after = open(filename, db => ({ risks: db.prepare("SELECT * FROM project_risks").all(),
+    people: db.prepare("SELECT * FROM project_risk_collaborators").all(),
+    images: db.prepare("SELECT * FROM project_risk_images").all(),
+    files: db.prepare("SELECT * FROM project_risk_image_files").all(),
+    receipts: db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all() }));
+  expect(after.people).toEqual(before.people);
+  expect(after.images).toEqual(before.images);
+  expect(after.files).toEqual(before.files);
+  expect(after.receipts.slice(0, 13)).toEqual(before.receipts);
+  expect(after.risks).toEqual(before.risks.map(row => ({ ...(row as object), deleted_at: null, deleted_by: null })));
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+});
+
+
+it("rejects a prematurely altered known-prefix table rather than accepting the future shape", () => {
+  const filename = fixture(); legacy(filename);
+  open(filename, db => db.exec("ALTER TABLE project_risks ADD COLUMN deleted_at INTEGER"));
+  const before = open(filename, structureFingerprint);
+  expect(() => upgradeDatabase(filename, bundle())).toThrow("BOOTSTRAP_STRUCTURE_MISMATCH");
+  expect(open(filename, structureFingerprint)).toBe(before);
+});
+
 it.each([
   { fixtureName: "bootstrap-quote-contract-20261209.json", stepCount: 11, expectedHash: "bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575" },
   { fixtureName: "bootstrap-risk-people-images-20261209.json", stepCount: 13, expectedHash: "cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118" },
+  { fixtureName: "bootstrap-risk-people-images-materials-20261209.json", stepCount: 14, expectedHash: "465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c" },
 ])("upgrades exact $stepCount-step history, exercises material APIs after restart and preserves its recovery point", async ({ fixtureName, stepCount, expectedHash }) => {
   const current = bundle();
   const bytes = fs.readFileSync(path.resolve("tests/fixtures", fixtureName));
@@ -215,17 +264,7 @@ it.each([
   initializeDatabase({ databasePath: filename, bundle: historical,
     adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
   const marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
-  const users = open(filename, db => db.prepare("SELECT * FROM users").all());
-  const db = new Database(filename);
-  try { await db.backup(checkpoint); } finally { db.close(); }
-  fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
-  expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
-  expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
-  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261203-customer-visit-materials-v1" });
-  expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
-  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
-  const fingerprint = open(filename, structureFingerprint);
-  for (const phase of ["materials-create", "materials-readback"]) {
+  const runMaterialPhase = async (phase: string) => {
     await new Promise<void>((resolve, reject) => {
       const child = fork(actor, [], { env: { ...process.env, FDE_UPGRADE_FIXTURE: filename, FDE_UPGRADE_PHASE: phase },
         stdio: ["ignore", "ignore", "ignore", "ipc"], timeout: 30_000 });
@@ -237,6 +276,20 @@ it.each([
       child.once("error", reject);
       child.once("exit", code => code === 0 && passed ? resolve() : reject(Error(`Material upgrade actor failed (${phase}/${stage})`)));
     });
+  };
+  if (stepCount === 14) await runMaterialPhase("materials-create");
+  const users = open(filename, db => db.prepare("SELECT * FROM users").all());
+  const db = new Database(filename);
+  try { await db.backup(checkpoint); } finally { db.close(); }
+  fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
+  expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
+  expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261209-risk-deletion-v1" });
+  expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+  const fingerprint = open(filename, structureFingerprint);
+  for (const phase of stepCount === 14 ? ["materials-readback"] : ["materials-create", "materials-readback"]) {
+    await runMaterialPhase(phase);
     expect(open(filename, structureFingerprint)).toBe(fingerprint);
     expect(verifyDatabase(filename, current).status).toBe("verified");
   }

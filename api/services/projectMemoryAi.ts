@@ -1,3 +1,4 @@
+import { readSummaryRisks } from "../../db/repositories/project-risk/riskLifecycleQueries";
 import { attachCandidateEvidence } from "../application/project-ai/reviewActions";
 import { resolveEvidenceLocator } from "../../domain/project-ai/candidateRules";
 import { candidateDedupeKey } from "../core/project-ai/candidateDedupeKey";
@@ -10,7 +11,6 @@ import {
   projectAiRuns,
   projectPlanItems,
   projectProgressUpdates,
-  projectRisks,
   projectStakeholders,
   projectSummaries,
   projects,
@@ -456,16 +456,7 @@ export async function handleSummaryJob(
         )
       )
       .all();
-    const risks = tx
-      .select()
-      .from(projectRisks)
-      .where(
-        and(
-          eq(projectRisks.projectId, projectId),
-          inArray(projectRisks.status, ["open", "mitigating"])
-        )
-      )
-      .all();
+    const risks = readSummaryRisks(tx, projectId);
     const stakeholders = tx
       .select()
       .from(projectStakeholders)
