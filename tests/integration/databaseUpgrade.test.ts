@@ -238,3 +238,12 @@ it("appends risk deletion to the exact thirteen-step source and preserves risk/p
   expect(after.risks).toEqual(before.risks.map(row => ({ ...(row as object), deleted_at: null, deleted_by: null })));
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
 });
+
+
+it("rejects a prematurely altered known-prefix table rather than accepting the future shape", () => {
+  const filename = fixture(); legacy(filename);
+  open(filename, db => db.exec("ALTER TABLE project_risks ADD COLUMN deleted_at INTEGER"));
+  const before = open(filename, structureFingerprint);
+  expect(() => upgradeDatabase(filename, bundle())).toThrow("BOOTSTRAP_STRUCTURE_MISMATCH");
+  expect(open(filename, structureFingerprint)).toBe(before);
+});
