@@ -24,6 +24,7 @@ import { createApp } from "../../api/app";
 import type { AppRouter } from "../../api/router";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken } from "../../api/services/authToken";
+import { createReviewEntities } from "../../db/repositories/project-ai/reviewEntities";
 
 const db = getDb(), sqlite = getSqliteClient(), app = createApp();
 beforeAll(async () => {
@@ -72,6 +73,21 @@ async function fixture() {
 }
 
 describe("risk personnel through authenticated HTTP and real SQLite", () => {
+  it("applies the same personnel invariants at the AI persistence boundary without removing collaborators", async () => {
+    const f = await fixture();
+    const fields = { description: "AI review", impact: null, likelihood: "high", mitigation: null,
+      sourceDocumentId: null, ownerUserId: f.outsider.id };
+    expect(() => db.transaction(tx => createReviewEntities(tx, f.project.id).createRisk({ ...fields, createdBy: f.owner.id })))
+      .toThrow("有效成员");
+    await f.manager.projectRisk.assignPeople.mutate(f.input);
+    const before = f.stored();
+    expect(() => db.transaction(tx => createReviewEntities(tx, f.project.id).updateRisk(f.risk.id,
+      { ...fields, ownerUserId: f.collaborator.id }))).toThrow("不能同时");
+    db.update(schema.users).set({ status: "disabled" }).where(eq(schema.users.id, f.owner.id)).run();
+    expect(() => db.transaction(tx => createReviewEntities(tx, f.project.id).updateRisk(f.risk.id,
+      { ...fields, ownerUserId: f.owner.id }))).toThrow();
+    expect(f.stored()).toEqual(before);
+  });
   it("validates the existing create/owner-update entry and keeps both roles exclusive", async () => {
     const f = await fixture();
     db.update(schema.users).set({ status: "disabled" }).where(eq(schema.users.id, f.outsider.id)).run();
