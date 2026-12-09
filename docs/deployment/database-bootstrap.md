@@ -157,7 +157,7 @@ HTTP 请求使用适配器，不是 TCP、浏览器或真实服务器验收；�
 
 ## 拜访材料登记清单与已发布版本升级（#208 / #220）
 
-同步基线为 dev-architecture `cd2e76e167971fb9b62e4d7aeddd145142d8cfb1`。新清单 `fde-core-20261209-visit-materials-v1` 保留已发布的前 11 步编号、顺序、SQL 字节和摘要，第 12 步追加 `customer-visit-materials.sql`。运行包继续按 manifest 安全枚举，不恢复旧版硬编码文件列表；不收入未合并的访问申请或分析历史 SQL。
+首次同步基线为 `cd2e76e167971fb9b62e4d7aeddd145142d8cfb1`，提交前再同步含 #259 的最新 dev-architecture `98f9d11f3df51fd02bb257c2b7bb6202d29b360d`，保留风险模块改动。新清单 `fde-core-20261209-visit-materials-v1` 保留已发布的前 11 步编号、顺序、SQL 字节和摘要，第 12 步追加 `customer-visit-materials.sql`。运行包继续按 manifest 安全枚举，不恢复旧版硬编码文件列表；不收入未合并的访问申请或分析历史 SQL。
 
 既有初始化来源保留原十步白名单，并登记已发布十一项清单的原始 SHA-256 `bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575`。从十步出生后已升级到十一项的数据库仍沿用原侧车，不改写出生身份；已完整建成十一项的新库也能明确识别。新库直接初始化十二步。新增 step 后不通过重复 init 自动升级旧库。
 

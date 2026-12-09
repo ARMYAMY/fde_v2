@@ -4,6 +4,8 @@
 
 ## 当前实现入口
 
+风险基础编辑 #253：原 projectRisk create/update 委托 [riskOperations](../../../api/application/project/riskOperations.ts)，[riskAccess](../../../api/application/project/riskAccess.ts)接收模块 reader 并复用 domain 权限。SQL 和同步事务由 [riskEditingRepository](../../../db/repositories/project-risk/riskEditingRepository.ts) 与 [riskAccessRepository](../../../db/repositories/project-risk/riskAccessRepository.ts) 持有，原始 Drizzle 事务不再流入这两个应用文件。[riskEditing 纯计算](../../../domain/project/riskEditing.ts)负责默认负责人/编号；[技术回执键](../../../api/core/project/riskOperationKey.ts)保留原指纹协议。输入/错误/版本/审计/Outbox 保持原链路兼容；相邻状态与 AI 操作不在本单迁移范围。权限 reader 由人员/图片仓储在自身事务中复用，顺序集成和联合验证见 [#253 记录](../../tasks/253-risk-editing.md)。
+
 首次盘点基于 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`；项目读取样板见 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114)，项目基础信息更新样板见 [Issue #118](https://github.com/ARMYAMY/fde_v2/issues/118)。A 的密码登录与项目读取已进入 `dev-architecture`，工程基础见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)。各项远程 CI、评审、审批例外及合入证据统一查关联 PR／Issue，不在模块卡缓存临时状态。源码已实现不等于完成业务验收，也不授予 main 发布或服务器操作权限。
 
 | 职责 | 实际路径 | 边界与验证证据 |
