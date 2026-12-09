@@ -28,6 +28,14 @@ it("a dropped POST response is reconciled only against the same persisted file d
   await expect(attempt()).resolves.toEqual(receipt());
 });
 
+it("an explicit non-JSON rejection is not mistaken for a dropped successful response", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(receipt()))
+    .mockResolvedValueOnce(new Response("Forbidden", { status: 403 }));
+  await expect(attempt()).rejects.toThrow("HTTP 403");
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it("an old active receipt with different content cannot turn a network failure into success", async () => {
   vi.spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json(receipt("old-content")))

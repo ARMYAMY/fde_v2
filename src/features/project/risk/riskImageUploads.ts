@@ -5,8 +5,13 @@ export type ImageUploadReceipt = { key: string; name: string };
 export class RiskImageHttpError extends Error {}
 export async function riskImageRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: "same-origin", ...init });
-  const result = await response.json();
-  if (!response.ok) throw new RiskImageHttpError(result.error || "图片操作失败，请重试");
+  let result;
+  try { result = await response.json(); }
+  catch (error) {
+    if (!response.ok) throw new RiskImageHttpError(`图片请求失败（HTTP ${response.status}），请重试`);
+    throw error;
+  }
+  if (!response.ok) throw new RiskImageHttpError(typeof result?.error === "string" ? result.error : "图片操作失败，请重试");
   return result as T;
 }
 export function readImageUploadReceipts(storageKey: string): ImageUploadReceipt[] {
