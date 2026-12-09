@@ -730,6 +730,7 @@ export default function CustomerDetail() {
         </TabsContent>
       </Tabs>
       </>}
+      </>}
     </div>
   );
 }
