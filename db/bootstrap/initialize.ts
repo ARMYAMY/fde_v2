@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { hashPasswordSync } from "../../api/core/security/passwords";
 import { passwordProblem } from "../../contracts/passwordPolicy";
+import { QUOTE_CONTRACT_STEP, quoteContractMigrations } from "../managed-schema";
 
 type Step = { id: string; file: string; sha256: string; kind: "schema" | "foundation" };
 export type BootstrapManifest = {
@@ -13,6 +14,7 @@ export type BootstrapManifest = {
   initialSource: string;
   schemaSha256: string;
   steps: Step[];
+  upgradeOrigins?: Array<{ baselineId: string; manifestSha256: string; stepCount: number }>;
 };
 export type BootstrapBundle = {
   manifest: BootstrapManifest;
@@ -58,6 +60,12 @@ export function readBootstrapBundle(directory: string): BootstrapBundle {
       !Array.isArray(manifest.steps) || manifest.steps.length < 1 || manifest.steps.length > 32)
     refuse("BOOTSTRAP_INVALID_MANIFEST");
   const ids = new Set<string>();
+  if (manifest.upgradeOrigins !== undefined && (!Array.isArray(manifest.upgradeOrigins) ||
+      manifest.upgradeOrigins.length > 32 || manifest.upgradeOrigins.some(origin => !origin ||
+        typeof origin.baselineId !== "string" || !id.test(origin.baselineId) ||
+        typeof origin.manifestSha256 !== "string" || !hex.test(origin.manifestSha256) ||
+        !Number.isInteger(origin.stepCount) || origin.stepCount < 1 || origin.stepCount >= manifest.steps.length)))
+    refuse("BOOTSTRAP_INVALID_MANIFEST");
   const steps = manifest.steps.map(step => {
     if (!step || typeof step !== "object" || typeof step.id !== "string" || !id.test(step.id) || ids.has(step.id) ||
         typeof step.file !== "string" || !/^[a-z0-9][a-z0-9_.-]*\.sql$/.test(step.file) ||
@@ -119,7 +127,8 @@ function readMarker(markerPath: string, bundle: BootstrapBundle): Marker {
   catch { return refuse("BOOTSTRAP_INVALID_MARKER"); }
   if (!marker || typeof marker !== "object" || marker.format !== "fde-new-db-v1" ||
       typeof marker.token !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(marker.token) ||
-      marker.manifestSha256 !== bundle.manifestSha256)
+      (marker.manifestSha256 !== bundle.manifestSha256 &&
+        !bundle.manifest.upgradeOrigins?.some(origin => origin.manifestSha256 === marker.manifestSha256)))
     refuse("BOOTSTRAP_MARKER_MISMATCH");
   return marker;
 }
@@ -131,6 +140,14 @@ export function verifyDatabase(databasePath: string, bundle: BootstrapBundle) {
   const marker = readMarker(markerPath, bundle);
   const db = new Database(databasePath, { readonly: true, fileMustExist: true });
   try {
+    if (bundle.steps.some(step => step.id === QUOTE_CONTRACT_STEP)) {
+      const identity = managedIdentity(db, marker, bundle);
+      if (identity.appliedCount !== bundle.steps.length) refuse("BOOTSTRAP_UPGRADE_REQUIRED");
+      const extraObjects = validateManagedStructure(db, bundle, identity.appliedCount, false);
+      validateBusinessHistory(db, true);
+      integrity(db);
+      return { status: "verified" as const, baselineId: identity.baselineId, databasePath, extraObjects };
+    }
     const hasState = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fde_bootstrap_state'").get();
     if (!hasState) refuse("BOOTSTRAP_INCOMPLETE_DATABASE");
     const state = db.prepare("SELECT * FROM fde_bootstrap_state WHERE id=1").get() as
@@ -143,8 +160,134 @@ export function verifyDatabase(databasePath: string, bundle: BootstrapBundle) {
       refuse("BOOTSTRAP_HISTORY_MISMATCH");
     if (structureFingerprint(db) !== state.structure_sha256) refuse("BOOTSTRAP_STRUCTURE_DRIFT");
     integrity(db);
-    return { status: "verified" as const, baselineId: state.baseline_id, databasePath };
+    return { status: "verified" as const, baselineId: state.baseline_id, databasePath, extraObjects: [] as string[] };
   } finally { db.close(); }
+}
+
+type SchemaObject = { type: string; name: string; tbl_name: string; sql: string };
+const managedTablesSql = `CREATE TABLE fde_bootstrap_steps (
+  id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE, sha256 TEXT NOT NULL,
+  applied_at INTEGER NOT NULL DEFAULT (unixepoch())
+); CREATE TABLE fde_bootstrap_state (
+  id INTEGER PRIMARY KEY CHECK (id=1), token TEXT NOT NULL, baseline_id TEXT NOT NULL,
+  manifest_sha256 TEXT NOT NULL, structure_sha256 TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);`;
+
+function schemaObjects(db: Database.Database): SchemaObject[] {
+  return db.prepare(`SELECT type,name,tbl_name,sql FROM sqlite_master
+    WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY type,name`).all() as SchemaObject[];
+}
+
+// Preserve literals and CHECK predicates. Ignore formatting and identifier quoting,
+// not columns, constraints, index order, collation, expressions or predicates.
+function canonicalSql(sql: string) {
+  return (sql.match(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`[^`]*`|\[[^\]]*\]|[a-zA-Z_][a-zA-Z_0-9]*|[^\s]/g) ?? [])
+    .filter(token => !token.startsWith("--") && !token.startsWith("/*"))
+    .map(token => token.startsWith("'") ? token : token.replace(/^["`\[]([a-zA-Z_][a-zA-Z_0-9]*)["`\]]$/, "$1").toLowerCase())
+    .join(" ");
+}
+
+function referenceObjects(bundle: BootstrapBundle, count: number) {
+  const reference = new Database(":memory:");
+  try {
+    reference.exec(managedTablesSql);
+    for (const step of bundle.steps.slice(0, count)) reference.exec(step.sql);
+    return schemaObjects(reference);
+  } finally { reference.close(); }
+}
+
+function managedIdentity(db: Database.Database, marker: Marker, bundle: BootstrapBundle) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fde_bootstrap_state'").get())
+    refuse("BOOTSTRAP_INCOMPLETE_DATABASE");
+  const state = db.prepare("SELECT token,manifest_sha256,baseline_id FROM fde_bootstrap_state WHERE id=1").get() as
+    { token: string; manifest_sha256: string; baseline_id: string } | undefined;
+  const origin = marker.manifestSha256 === bundle.manifestSha256
+    ? { baselineId: bundle.manifest.baselineId, stepCount: bundle.steps.length }
+    : bundle.manifest.upgradeOrigins?.find(item => item.manifestSha256 === marker.manifestSha256);
+  if (!state || !origin || state.token !== marker.token || state.manifest_sha256 !== marker.manifestSha256 ||
+      state.baseline_id !== origin.baselineId) refuse("BOOTSTRAP_STATE_MISMATCH");
+  const applied = db.prepare("SELECT id,sequence,sha256 FROM fde_bootstrap_steps ORDER BY sequence").all() as
+    Array<{ id: string; sequence: number; sha256: string }>;
+  if (applied.length < origin.stepCount || applied.length > bundle.steps.length ||
+      applied.some((row, index) => row.sequence !== index || row.id !== bundle.steps[index].id || row.sha256 !== bundle.steps[index].sha256))
+    refuse("BOOTSTRAP_HISTORY_MISMATCH");
+  // The only supported old origin is the reviewed ten-step release. No implicit
+  // compatibility with arbitrary historical prefixes or unknown future versions.
+  if (applied.length !== origin.stepCount && applied.length !== bundle.steps.length)
+    refuse("BOOTSTRAP_HISTORY_MISMATCH");
+  return { appliedCount: applied.length, baselineId: state.baseline_id };
+}
+
+function validateManagedStructure(db: Database.Database, bundle: BootstrapBundle, count: number, upgrading: boolean) {
+  const required = referenceObjects(bundle, count);
+  const permitted = new Map(referenceObjects(bundle, bundle.steps.length).map(row => [row.name, row]));
+  const actual = new Map(schemaObjects(db).map(row => [row.name, row]));
+  const same = (a: SchemaObject, b: SchemaObject) => a.type === b.type && a.tbl_name === b.tbl_name && canonicalSql(a.sql) === canonicalSql(b.sql);
+  for (const row of required) {
+    const present = actual.get(row.name);
+    if (!present || !same(row, present)) refuse("BOOTSTRAP_STRUCTURE_MISMATCH");
+  }
+  const extras: string[] = [];
+  for (const row of actual.values()) {
+    const expected = permitted.get(row.name);
+    if (expected) { if (!same(expected, row)) refuse("BOOTSTRAP_STRUCTURE_MISMATCH"); }
+    else {
+      // Unknown migration-time objects need investigation. Extra tables/indexes
+      // after deployment are diagnostics, while unknown executable DDL is refused.
+      if (upgrading || row.type === "trigger" || row.type === "view") refuse("BOOTSTRAP_STRUCTURE_MISMATCH");
+      extras.push(row.name);
+    }
+  }
+  return extras;
+}
+
+function validateBusinessHistory(db: Database.Database, complete: boolean) {
+  const names = new Set(schemaObjects(db).map(row => row.name));
+  for (const [id, objects] of Object.entries(quoteContractMigrations)) {
+    const recorded = db.prepare("SELECT 1 FROM schema_migrations WHERE id=?").get(id);
+    if ((recorded && objects.some(name => !names.has(name))) || (complete && !recorded))
+      refuse("BOOTSTRAP_BUSINESS_HISTORY_MISMATCH");
+  }
+}
+
+/** Explicit offline upgrade. The sidecar continues to identify the original
+ * initialization; current version is the append-only SQL/receipt chain in SQLite. */
+export function upgradeDatabase(databasePath: string, bundle: BootstrapBundle) {
+  const { markerPath } = targetPaths(databasePath);
+  if (!statIfPresent(databasePath)) refuse("BOOTSTRAP_DATABASE_MISSING");
+  if (!bundle.steps.some(step => step.id === QUOTE_CONTRACT_STEP)) refuse("BOOTSTRAP_UPGRADE_UNSUPPORTED");
+  const marker = readMarker(markerPath, bundle);
+  // Read-only admission first: unknown/malformed sources are never opened writable.
+  const source = new Database(databasePath, { readonly: true, fileMustExist: true });
+  let appliedCount: number;
+  try {
+    appliedCount = managedIdentity(source, marker, bundle).appliedCount;
+    validateManagedStructure(source, bundle, appliedCount, true);
+    validateBusinessHistory(source, appliedCount === bundle.steps.length);
+    integrity(source);
+  } finally { source.close(); }
+  if (appliedCount === bundle.steps.length) return verifyDatabase(databasePath, bundle);
+  const db = new Database(databasePath, { fileMustExist: true });
+  try {
+    db.pragma("foreign_keys = ON");
+    db.pragma("busy_timeout = 1000");
+    db.transaction(() => {
+      const current = managedIdentity(db, readMarker(markerPath, bundle), bundle);
+      validateManagedStructure(db, bundle, current.appliedCount, true);
+      validateBusinessHistory(db, current.appliedCount === bundle.steps.length);
+      for (let index = current.appliedCount; index < bundle.steps.length; index++) {
+        const step = bundle.steps[index];
+        db.exec(step.sql);
+        db.prepare("INSERT INTO fde_bootstrap_steps(id,sequence,sha256) VALUES(?,?,?)").run(step.id, index, step.sha256);
+      }
+      validateManagedStructure(db, bundle, bundle.steps.length, true);
+      validateBusinessHistory(db, true);
+      integrity(db);
+    }).immediate();
+  } finally { db.close(); }
+  verifyDatabase(databasePath, bundle);
+  return { status: "upgraded" as const, databasePath, version: bundle.steps.at(-1)!.id };
 }
 
 export function initializeDatabase(input: {

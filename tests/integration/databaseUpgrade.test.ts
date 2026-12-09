@@ -1,0 +1,165 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { fork } from "node:child_process";
+import Database from "better-sqlite3";
+import { build } from "esbuild";
+import { beforeAll, expect, it } from "vitest";
+import { initializeDatabase, readBootstrapBundle, structureFingerprint, upgradeDatabase, verifyDatabase } from "../../db/bootstrap/initialize";
+import { migrateQuoteWrites } from "../../db/quote-write-schema";
+import { migrateQuoteContractSchema, migrateSignedContractSnapshots, migrateFinalizedContractSnapshots } from "../../api/services/quoteContractSchema";
+import { migrateQuoteContractAiReviews } from "../../api/services/quoteContractReviewSchema";
+
+const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+const bundle = () => readBootstrapBundle(path.resolve("db/bootstrap"));
+const actor = path.join(process.env.FDE_TEST_ROOT!, "database-upgrade", "actor.mjs");
+beforeAll(async () => {
+  await build({ entryPoints: ["tests/support/databaseUpgradeActor.ts"], outfile: actor,
+    platform: "node", format: "esm", packages: "external", bundle: true, logLevel: "silent",
+    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' } });
+});
+const fixture = () => {
+  const dir = path.join(process.env.FDE_TEST_ROOT!, "database-upgrade", randomUUID());
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return path.join(dir, "fixture.sqlite");
+};
+function legacy(filename: string) {
+  const current = bundle(), origin = current.manifest.upgradeOrigins![0];
+  const historical = { ...current, manifestSha256: origin.manifestSha256,
+    manifest: { ...current.manifest, baselineId: origin.baselineId, upgradeOrigins: undefined,
+      steps: current.manifest.steps.slice(0, origin.stepCount) }, steps: current.steps.slice(0, origin.stepCount) };
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  return historical;
+}
+function open<T>(filename: string, fn: (db: Database.Database) => T): T {
+  const db = new Database(filename, { fileMustExist: true });
+  try { return fn(db); } finally { db.close(); }
+}
+function oldRuntime(db: Database.Database, all: boolean) {
+  // A legacy application had no managed gate. Reproduce its DDL using the same
+  // versioned SQL, selecting statements to model partial vs complete first use.
+  const sql = bundle().steps.at(-1)!.sql;
+  if (all) db.exec(sql);
+  else db.exec(sql.slice(0, sql.indexOf("CREATE TABLE IF NOT EXISTS quote_write_requests")));
+}
+
+it.each(["unused", "partial", "complete"])("upgrades a known %s origin without resetting identity, data or sidecar", state => {
+  const filename = fixture(); legacy(filename);
+  open(filename, db => {
+    db.exec("INSERT INTO customer_groups(name,normalized_name) VALUES('Upgrade fixture','upgrade fixture')");
+    if (state !== "unused") oldRuntime(db, state === "complete");
+  });
+  const marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  const before = open(filename, db => db.prepare("SELECT * FROM users").all());
+  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+  expect(upgradeDatabase(filename, bundle()).status).toBe("upgraded");
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+  expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(before);
+  expect(open(filename, db => db.prepare("SELECT name FROM customer_groups").pluck().all())).toEqual(["Upgrade fixture"]);
+  const fingerprint = open(filename, structureFingerprint);
+  expect(upgradeDatabase(filename, bundle()).status).toBe("verified");
+  expect(open(filename, structureFingerprint)).toBe(fingerprint);
+});
+
+it("refuses mismatched known tables and unexplained objects before any migration write", () => {
+  for (const sql of ["CREATE TABLE quote_contracts(id INTEGER PRIMARY KEY, wrong TEXT)", "CREATE TABLE unexplained(value TEXT)"]) {
+    const filename = fixture(); legacy(filename); open(filename, db => db.exec(sql));
+    const before = open(filename, structureFingerprint);
+    expect(() => upgradeDatabase(filename, bundle())).toThrow("BOOTSTRAP_STRUCTURE_MISMATCH");
+    expect(open(filename, structureFingerprint)).toBe(before);
+    expect(open(filename, db => db.prepare("SELECT COUNT(*) FROM fde_bootstrap_steps").pluck().get())).toBe(10);
+  }
+});
+
+it("refuses a business migration receipt whose required tables are missing", () => {
+  const filename = fixture(); legacy(filename);
+  open(filename, db => db.exec("INSERT INTO schema_migrations(id) VALUES('20261116_quote_contract_v1')"));
+  expect(() => upgradeDatabase(filename, bundle())).toThrow("BOOTSTRAP_BUSINESS_HISTORY_MISMATCH");
+});
+
+it("does not silently initialize or adopt an unmarked database", () => {
+  const filename = fixture(); openFresh();
+  function openFresh() { const db = new Database(filename); db.exec("CREATE TABLE private_data(value TEXT)"); db.close(); }
+  const before = hash(fs.readFileSync(filename));
+  expect(() => upgradeDatabase(filename, bundle())).toThrow("BOOTSTRAP_UNKNOWN_EXISTING_DATABASE");
+  expect(hash(fs.readFileSync(filename))).toBe(before);
+});
+
+it("requires upgrade before managed business entry points and never lazily modifies an incomplete managed database", () => {
+  const filename = fixture(); legacy(filename);
+  const before = open(filename, structureFingerprint);
+  expect(() => open(filename, migrateQuoteWrites)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+  expect(() => open(filename, migrateQuoteContractSchema)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+  expect(open(filename, structureFingerprint)).toBe(before);
+});
+
+it("keeps schema and business receipts unchanged across all managed quote/contract initialization entry points", () => {
+  const filename = fixture(); legacy(filename); upgradeDatabase(filename, bundle());
+  const before = open(filename, db => ({ schema: structureFingerprint(db),
+    migrations: db.prepare("SELECT * FROM schema_migrations ORDER BY id").all() }));
+  open(filename, db => {
+    for (let pass = 0; pass < 2; pass++) {
+      migrateQuoteWrites(db); migrateQuoteContractSchema(db); migrateSignedContractSnapshots(db);
+      migrateFinalizedContractSnapshots(db); migrateQuoteContractAiReviews(db);
+    }
+  });
+  expect(open(filename, db => ({ schema: structureFingerprint(db),
+    migrations: db.prepare("SELECT * FROM schema_migrations ORDER BY id").all() }))).toEqual(before);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+});
+
+it("rolls back a process killed after real upgrade DDL, then safely upgrades on the next attempt", async () => {
+  const filename = fixture(); legacy(filename);
+  const before = open(filename, structureFingerprint);
+  const child = fork(actor, [], { env: { ...process.env, FDE_UPGRADE_FIXTURE: filename, FDE_UPGRADE_PHASE: "interrupt" },
+    stdio: ["ignore", "ignore", "ignore", "ipc"] });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error("Upgrade did not reach transaction checkpoint")), 15_000);
+      child.once("message", message => { clearTimeout(timeout); message === "ddl-before-commit" ? resolve() : reject(Error("Wrong checkpoint")); });
+      child.once("error", reject);
+      child.once("exit", () => { clearTimeout(timeout); reject(Error("Upgrade exited before checkpoint")); });
+    });
+    const exit = new Promise(resolve => child.once("exit", resolve));
+    child.kill("SIGKILL"); await exit;
+    expect(open(filename, structureFingerprint)).toBe(before);
+    expect(open(filename, db => db.prepare("SELECT COUNT(*) FROM fde_bootstrap_steps").pluck().get())).toBe(10);
+    expect(upgradeDatabase(filename, bundle()).status).toBe("upgraded");
+    expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+  } finally { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }
+}, 25_000);
+
+it("serializes real competing upgrade processes without duplicate receipts", async () => {
+  const filename = fixture(); legacy(filename);
+  const start = () => new Promise<number | null>((resolve, reject) => {
+    const child = fork(actor, [], { env: { ...process.env, FDE_UPGRADE_FIXTURE: filename }, stdio: "ignore", timeout: 20_000 });
+    child.once("error", reject); child.once("exit", code => resolve(code));
+  });
+  expect(await Promise.all([start(), start()])).toContain(0);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+  expect(open(filename, db => db.prepare("SELECT COUNT(*) FROM fde_bootstrap_steps").pluck().get())).toBe(bundle().steps.length);
+}, 30_000);
+
+it("uses real authenticated quote approval, contract finalization/signing and review persistence, then restarts and reads back", async () => {
+  const filename = fixture(); legacy(filename); upgradeDatabase(filename, bundle());
+  const before = open(filename, structureFingerprint);
+  const run = (phase: string) => new Promise<void>((resolve, reject) => {
+    const child = fork(actor, [], { env: { ...process.env, FDE_UPGRADE_FIXTURE: filename, FDE_UPGRADE_PHASE: phase },
+      stdio: ["ignore", "ignore", "ignore", "ipc"], timeout: 30_000 });
+    let passed = false, failedStage = "unknown";
+    child.on("message", message => {
+      if (message === "business-passed") passed = true;
+      else if (message && typeof message === "object" && "failedStage" in message) failedStage = String(message.failedStage);
+    });
+    child.once("error", reject);
+    child.once("exit", code => code === 0 && passed ? resolve() : reject(Error(`Upgrade business actor failed (${phase}/${failedStage})`)));
+  });
+  await run("business");
+  expect(open(filename, structureFingerprint)).toBe(before);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+  await run("readback");
+  expect(open(filename, structureFingerprint)).toBe(before);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+}, 65_000);

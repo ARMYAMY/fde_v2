@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261208-ai-v4-task-people",
+  "baselineId": "fde-core-20261209-quote-contract-v1",
   "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
   "schemaSha256": "5120506dde0b4218b32ea78b1479553acb6962fdde8be4300cf5792e4314b394",
   "steps": [
@@ -63,6 +63,19 @@
       "kind": "schema",
       "file": "task-collaborators.sql",
       "sha256": "a2633f979dcd9de6fea397f40853442f7fb9a2b97a0f3697f1e71a75dca847b7"
+    },
+    {
+      "id": "20261209-quote-contract-runtime-v1",
+      "kind": "schema",
+      "file": "quote-contract-runtime.sql",
+      "sha256": "6b170d5befcdd82b720ad80873ee46594506fb0910a196a98504d58ee2de322a"
+    }
+  ],
+  "upgradeOrigins": [
+    {
+      "baselineId": "fde-core-20261208-ai-v4-task-people",
+      "manifestSha256": "268301fabe80b8a45a31d2edc2985afb275fece24593a697b56ce9ffe8bf06f9",
+      "stepCount": 10
     }
   ]
 }
