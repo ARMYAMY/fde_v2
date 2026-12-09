@@ -1,3 +1,4 @@
+import { countProjectRisks } from "../../db/repositories/project-risk/riskQueries";
 import { and, isNull, desc, eq, lt, or, sql, type SQL } from "drizzle-orm";
 import {
   actionItems,
@@ -6,7 +7,6 @@ import {
   projectAiCandidates,
   projectMembers,
   projectPlanItems,
-  projectRisks,
   projects,
   projectStateHistory,
   stages,
@@ -229,12 +229,7 @@ export async function getProjectOverviewCounts(projectId: number) {
             eq(projectAiCandidates.status, "pending")
           )
         ),
-      getDb()
-        .select({
-          open: sql<number>`sum(case when ${projectRisks.status} <> 'closed' then 1 else 0 end)`,
-        })
-        .from(projectRisks)
-        .where(eq(projectRisks.projectId, projectId)),
+      countProjectRisks(projectId),
     ]);
   return {
     actionItems: {
@@ -254,7 +249,7 @@ export async function getProjectOverviewCounts(projectId: number) {
     },
     weeklyProgress: progressRows[0]?.total ?? 0,
     pendingAiCandidates: candidateRows[0]?.pending ?? 0,
-    openRisks: riskRows[0]?.open ?? 0,
+    openRisks: riskRows.unclosed,
   };
 }
 

@@ -286,3 +286,48 @@ it("rolls back risk and receipt when the event insert fails; original request ca
   sqlite.exec("DROP TRIGGER fail_risk_event");
   expect((await f.api.projectRisk.create(input)).description).toBe("事务");
 });
+
+// #255: same isolated fixtures and first-batch receipt/transaction mechanisms.
+it("rejects blank closure and atomically saves status/measure without changing other fields", async () => {
+  const f = fixture();
+  const risk = await f.api.projectRisk.create({ projectId: f.project.id, expectedProjectVersion: f.version(), description: "状态样例", likelihood: "high", ownerUserId: f.member.id });
+  const input = { riskId: risk.id, expectedVersion: risk.version, status: "closed" as const, operationId: randomUUID() };
+  for (const note of [undefined, "", " \n\t "]) {
+    await expect(f.api.projectRisk.changeStatus({ ...input, note })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  }
+  await expect(f.memberApi.projectRisk.changeStatus({ ...input, note: "有效应对" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const before = [schema.projectEvents, schema.auditLogs, schema.domainOutbox].map(t => db.select().from(t).all().length);
+  const projectVersion = f.version();
+  sqlite.exec("CREATE TEMP TRIGGER fail_risk_status BEFORE INSERT ON project_events BEGIN SELECT RAISE(ABORT, 'synthetic status failure'); END");
+  await expect(f.api.projectRisk.changeStatus({ ...input, note: "有效应对" })).rejects.toThrow();
+  expect((await f.api.projectRisk.list({ projectId: f.project.id }))[0]).toEqual(risk);
+  expect(f.version()).toBe(projectVersion);
+  expect([schema.projectEvents, schema.auditLogs, schema.domainOutbox].map(t => db.select().from(t).all().length)).toEqual(before);
+  sqlite.exec("DROP TRIGGER fail_risk_status");
+  const { risk: closed } = await f.api.projectRisk.changeStatus({ ...input, note: "有效应对" });
+  expect(closed).toMatchObject({ status: "closed", mitigation: "有效应对", description: risk.description, likelihood: "high", ownerUserId: f.member.id, version: risk.version + 1 });
+  expect((await f.api.project.getOverview({ projectId: f.project.id })).counts.openRisks).toBe(0);
+  await expect(f.memberApi.projectRisk.update({ riskId: risk.id, expectedVersion: closed.version, mitigation: "  " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  const updated = await f.memberApi.projectRisk.update({ riskId: risk.id, expectedVersion: closed.version, mitigation: "独立应对更新" });
+  expect(updated.risk).toMatchObject({ status: "closed", mitigation: "独立应对更新", description: risk.description, likelihood: "high", ownerUserId: f.member.id });
+  await expect(f.api.projectRisk.changeStatus({ ...input, operationId: randomUUID(), status: "open" })).rejects.toMatchObject({ code: "CONFLICT" });
+  const reopened = await f.api.projectRisk.changeStatus({ riskId: risk.id, expectedVersion: updated.risk.version, status: "mitigating", operationId: randomUUID() });
+  expect(reopened.risk.mitigation).toBe("独立应对更新");
+  expect((await f.api.project.getOverview({ projectId: f.project.id })).counts.openRisks).toBe(1);
+  expect((await f.memberApi.projectRisk.list({ projectId: f.project.id }))[0]).toEqual(reopened.risk);
+  expect((await f.api.project.get({ projectId: f.project.id })).project.status).toBe(f.project.status);
+});
+
+it("confirms the original status receipt after lost response without overwriting later changes", async () => {
+  const f = fixture();
+  const risk = await f.api.projectRisk.create({ projectId: f.project.id, expectedProjectVersion: f.version(), description: "回执样例", ownerUserId: f.member.id });
+  const input = { riskId: risk.id, expectedVersion: risk.version, status: "closed" as const, note: "原措施", operationId: randomUUID() };
+  const committed = await f.api.projectRisk.changeStatus(input); // caller discards this response
+  const later = await f.memberApi.projectRisk.update({ riskId: risk.id, expectedVersion: committed.risk.version, mitigation: "他人后续措施", operationId: randomUUID() });
+  const before = [schema.projectEvents, schema.auditLogs, schema.domainOutbox].map(t => db.select().from(t).all().length);
+  expect((await f.api.projectRisk.changeStatus(input)).risk).toEqual(later.risk);
+  expect([schema.projectEvents, schema.auditLogs, schema.domainOutbox].map(t => db.select().from(t).all().length)).toEqual(before);
+  await expect(f.api.projectRisk.changeStatus({ ...input, note: "篡改原提交" })).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(f.api.projectRisk.changeStatus({ ...input, operationId: randomUUID(), note: "字".repeat(1001) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  await expect(f.memberApi.projectRisk.update({ riskId: risk.id, expectedVersion: later.risk.version, mitigation: "字".repeat(5001) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+});
