@@ -94,7 +94,8 @@ test("risk drafts survive excess length, failed transport, conflicts and later w
     if (++calls === 1) await route.abort("failed"); else await route.fulfill({ response });
   });
   await card.getByRole("combobox", { name: `风险状态 ${risk.code}` }).selectOption("closed");
-  await expect(card.getByRole("button", { name: "核对原提交" })).toBeVisible();
+  // Pending is rendered while the request is in flight; wait for its lost response to finish.
+  await expect(card.getByRole("button", { name: "核对原提交" })).toBeEnabled();
   const committed = (await api.projectRisk.list.query({ projectId }))[0];
   expect(committed.status).toBe("closed");
   await api.projectRisk.update.mutate({ riskId: risk.id, expectedVersion: committed.version, mitigation: "丢响应后的其他修改", operationId: randomUUID() });
