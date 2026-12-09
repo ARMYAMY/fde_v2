@@ -188,6 +188,6 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 ## 风险状态、应对与统计（#255）
 
-`projectRisk.changeStatus/list` 兼容入口分别委托 [状态/读取用例](../../../api/application/project/riskStatus.ts)；[状态契约](../../../contracts/riskStatus.ts) 保留枚举与 note 上限。应用通过 riskEditingStore 使用原版本 CAS/回执/writeMemoryChange，SQL 和原始事务留在 [编辑仓储](../../../db/repositories/project-risk/riskEditingRepository.ts)。[纯规则](../../../domain/project/riskStatus.ts) 校验关闭所需有效措施，并统一 open+mitigating 的未关闭统计；[riskQueries](../../../db/repositories/project-risk/riskQueries.ts) 统一列表和概览有效集合，删除过滤由 #257 顺序接入。
+`projectRisk.changeStatus/list` 兼容入口分别委托 [状态/读取用例](../../../api/application/project/riskStatus.ts)；[状态契约](../../../contracts/riskStatus.ts) 保留枚举与 note 上限。应用通过 riskEditingStore 使用原版本 CAS/回执/writeMemoryChange，SQL 和原始事务留在 [编辑仓储](../../../db/repositories/project-risk/riskEditingRepository.ts)。[纯规则](../../../domain/project/riskStatus.ts) 校验关闭所需有效措施，并统一 open+mitigating 的未关闭统计（兼容旧记录：未知非 closed 状态仍计入，禁止新写入未知枚举）；[riskQueries](../../../db/repositories/project-risk/riskQueries.ts) 统一列表和概览有效集合，删除过滤由 #257 顺序接入。
 
 [行内编辑组件](../../../src/features/project/risk/RiskStatusMitigation.tsx) 固定编辑起始版本，独立措施仅提交 mitigation；状态与措施同次保存走原状态接口。失败/超限保留完整草稿，未知结果核对原回执，出现后续写入时不覆盖。Risks、导航及概览消费同一规则。范围、依赖、验证与回退见 [任务记录](../../tasks/255-risk-status.md)，实际 CI 以最新候选为准；未迁整模块。

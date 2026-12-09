@@ -1,4 +1,4 @@
-import { riskCounts, OPEN_RISK_STATUSES } from "../../../domain/project/riskStatus";
+import { riskCounts, isUnclosedRiskStatus } from "../../../domain/project/riskStatus";
 import { Pencil, Plus, Search, ShieldAlert, UserRound } from "lucide-react";
 import { useState } from "react";
 import { trpc } from "@/providers/trpc";
@@ -202,7 +202,7 @@ export function ProjectMemoryInsights({
             <div className="mt-2 space-y-2">
               {risks.data?.length ? (
                 risks.data
-                  .filter(item => OPEN_RISK_STATUSES.some(status => status === item.status))
+                  .filter(item => isUnclosedRiskStatus(item.status))
                   .slice(0, 5)
                   .map(item => (
                     <button

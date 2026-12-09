@@ -4,6 +4,11 @@ export type RiskStatus = typeof RISK_STATUSES[number];
 export function isRiskStatus(value: string): value is RiskStatus {
   return RISK_STATUSES.some(status => status === value);
 }
+// Historical unknown values must not silently disappear from pending-risk counts.
+// This read compatibility does not permit new status values on writes.
+export function isUnclosedRiskStatus(status: string) {
+  return status !== "closed";
+}
 
 export function riskClosureError(status: string, mitigation: string | null | undefined) {
   return status === "closed" && !mitigation?.trim() ? "关闭风险前请填写有效应对措施" : null;
@@ -16,7 +21,7 @@ export function riskCounts(rows: readonly { status: string }[]) {
     if (row.status === "open") counts.open++;
     if (row.status === "mitigating") counts.mitigating++;
     if (row.status === "closed") counts.closed++;
+    if (isUnclosedRiskStatus(row.status)) counts.unclosed++;
   }
-  counts.unclosed = counts.open + counts.mitigating;
   return counts;
 }

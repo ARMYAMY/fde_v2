@@ -10,8 +10,9 @@ import type { RiskStatus } from "../../../../domain/project/riskStatus";
 
 type Risk = RouterOutputs["projectRisk"]["list"][number];
 const labels: Record<string, string> = { open: "待处理", mitigating: "跟进中", closed: "已关闭" };
-type Submission = { kind: "status" | "measure"; riskId: number; expectedVersion: number;
-  operationId: string; status: RiskStatus; mitigation: string; includeNote: boolean };
+type Submission = { riskId: number; expectedVersion: number; operationId: string;
+  mitigation: string; includeNote: boolean } &
+  ({ kind: "status"; status: RiskStatus } | { kind: "measure"; status: string });
 
 export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refresh }: {
   projectId: number; risk: Risk; canManage: boolean; canEdit: boolean;
@@ -53,7 +54,8 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
     if (!canEdit || (changing && !canManage)) {
       setError("当前权限不足，草稿已保留"); return;
     }
-    if (!isRiskStatus(nextStatus)) { setError("风险状态无效，请核对；草稿已保留"); return; }
+    const validStatus = isRiskStatus(nextStatus) ? nextStatus : null;
+    if (changing && !validStatus) { setError("风险状态无效，请核对；草稿已保留"); return; }
     const normalized = measure.trim();
     const includeNote = normalized !== (snapshot.mitigation ?? "");
     const max = changing && includeNote ? RISK_STATUS_NOTE_LIMIT : RISK_TEXT_LIMIT;
@@ -65,9 +67,13 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
     if (!request.current && !changing && !includeNote) { setEditing(false); return; }
     lock.current = true; setBusy(true); setError("");
     try {
-      request.current ??= { kind: changing ? "status" : "measure", riskId: risk.id,
-        expectedVersion: snapshot.version, operationId: createBusinessId(),
-        status: nextStatus, mitigation: normalized, includeNote };
+      if (!request.current) {
+        const base = { riskId: risk.id, expectedVersion: snapshot.version,
+          operationId: createBusinessId(), mitigation: normalized, includeNote };
+        request.current = changing && validStatus
+          ? { ...base, kind: "status", status: validStatus }
+          : { ...base, kind: "measure", status: nextStatus };
+      }
       setPending(true);
       const input = request.current;
       const result = input.kind === "status"
@@ -113,8 +119,8 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
         onChange={e => { const next = e.target.value as RiskStatus; setStatus(next); void commit(next); }}>
         {Object.entries(labels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </select> : canManage ? <button className="fr-choice" aria-label={"编辑风险状态 " + risk.code} onClick={begin}>
-        <span className={"fr-pill fr-" + risk.status}>{labels[risk.status]}</span>
-      </button> : <span className={"fr-pill fr-" + risk.status}>{labels[risk.status]}</span>}
+        <span className={"fr-pill fr-" + risk.status}>{labels[risk.status] ?? "状态待核对"}</span>
+      </button> : <span className={"fr-pill fr-" + risk.status}>{labels[risk.status] ?? "状态待核对"}</span>}
     </div>
     <div data-field="应对" className="min-w-0 space-y-1" ref={measureCell} onBlur={leaveEditor}>
       {editing ? <>
@@ -125,7 +131,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
             e.preventDefault(); void commit();
           } }} />
         <small>{measure.trim().length}/{limit} 字 · {busy ? "保存中" : pending ? "结果待确认" : "未保存草稿"}</small>
-        <p className="break-all text-xs text-slate-500">已保存（上次核对）：{labels[snapshot.status]} · {snapshot.mitigation || "未填写"}</p>
+        <p className="break-all text-xs text-slate-500">已保存（上次核对）：{labels[snapshot.status] ?? "状态待核对"} · {snapshot.mitigation || "未填写"}</p>
         {error && <p role="alert" className="break-all text-xs text-red-600">{error}</p>}
         <div className="flex flex-wrap gap-2 text-xs">
           <button disabled={busy || conflict || !canEdit} onClick={() => void commit()}>

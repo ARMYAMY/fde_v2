@@ -331,3 +331,17 @@ it("confirms the original status receipt after lost response without overwriting
   await expect(f.api.projectRisk.changeStatus({ ...input, operationId: randomUUID(), note: "字".repeat(1001) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   await expect(f.memberApi.projectRisk.update({ riskId: risk.id, expectedVersion: later.risk.version, mitigation: "字".repeat(5001) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
 });
+
+
+it("keeps historical unknown states pending while allowing independent measures without expanding write enums", async () => {
+  const f = fixture();
+  const risk = await f.api.projectRisk.create({ projectId: f.project.id, expectedProjectVersion: f.version(), description: "旧状态风险", ownerUserId: f.member.id });
+  db.update(schema.projectRisks).set({ status: "in_progress" }).where(eq(schema.projectRisks.id, risk.id)).run();
+  expect((await f.api.project.getOverview({ projectId: f.project.id })).counts.openRisks).toBe(1);
+  const updated = await f.memberApi.projectRisk.update({ riskId: risk.id, expectedVersion: risk.version, mitigation: "旧记录的应对" });
+  expect(updated.risk).toMatchObject({ status: "in_progress", mitigation: "旧记录的应对", description: risk.description });
+  // Runtime transport validation still rejects a value outside the public enum.
+  await expect(f.api.projectRisk.changeStatus({ riskId: risk.id, expectedVersion: updated.risk.version, status: "in_progress" as "open" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  await f.api.projectRisk.changeStatus({ riskId: risk.id, expectedVersion: updated.risk.version, status: "closed" });
+  expect((await f.api.project.getOverview({ projectId: f.project.id })).counts.openRisks).toBe(0);
+});
