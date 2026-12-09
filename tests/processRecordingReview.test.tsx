@@ -69,6 +69,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   await act(async () => root.unmount()); host.remove(); localStorage.clear();
 });
 
@@ -123,8 +124,12 @@ describe("#56 classified knowledge pack review", () => {
   });
 
   it("warns when draft storage fails without discarding the current edits", async () => {
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw Error("quota"); });
+    const storage = localStorage;
+    const write = vi.fn(() => { throw new DOMException("quota", "QuotaExceededError"); });
+    // happy-dom binds Storage instance methods; replacing the actual dependency also proves the failure was injected.
+    vi.stubGlobal("localStorage", { getItem: storage.getItem.bind(storage), removeItem: storage.removeItem.bind(storage), setItem: write });
     await fill(labelled("客户摘要"), "仍在本页");
+    expect(write).toHaveBeenCalled();
     expect(host.textContent).toContain("浏览器无法保存当前修改草稿");
     expect(labelled("客户摘要").value).toBe("仍在本页");
     await click(button("保存到客户知识库"));
