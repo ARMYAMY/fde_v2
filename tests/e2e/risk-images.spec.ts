@@ -70,3 +70,58 @@ for (const width of [1440, 390]) {
     await expect(component.getByRole("button", { name: "放大 second.png" })).toBeVisible();
   });
 }
+
+test("same-name selection after success and refresh uploads new bytes, while explicit retries keep their key", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name: "同名图片回执回归", businessType: "project" });
+  const { project } = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: project.version,
+    description: "同名不同字节", impact: "medium", likelihood: "medium", ownerUserId: 2 });
+  const root = `/api/project-risk-images/${projectId}/${risk.id}`;
+  const receiptKey = `fde:risk-image-uploads:2:${projectId}:${risk.id}`;
+  await page.goto(`/#/projects/${projectId}?tab=risks`);
+  const component = page.getByLabel("服务端风险图片");
+  const input = component.getByLabel(`添加风险图片 ${risk.id}`, { exact: true });
+  const snapshots = async () => (await (await page.request.get(root)).json()).images as { key: string; name: string }[];
+  await input.setInputFiles(file("same.png"));
+  await expect(component.getByRole("button", { name: "放大 same.png" })).toHaveCount(1);
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]").length, receiptKey)).toBe(0);
+  const first = (await snapshots())[0];
+  // An older app version may have persisted a successful receipt. Refresh must reconcile it.
+  await page.evaluate(({ receiptKey, first }) => localStorage.setItem(receiptKey, JSON.stringify([{ key: first.key, name: first.name }])), { receiptKey, first });
+  await page.reload();
+  await expect(component.getByRole("button", { name: "放大 same.png" })).toHaveCount(1);
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]").length, receiptKey)).toBe(0);
+  const changed = createCanvas(4, 4); changed.getContext("2d").fillStyle = "#ff0000";
+  changed.getContext("2d").fillRect(0, 0, 4, 4);
+  const different = changed.toBuffer("image/png");
+  expect(different.equals(png)).toBe(false);
+  const posted = page.waitForRequest(request => request.url().endsWith(root + "/uploads") && request.method() === "POST");
+  await input.setInputFiles({ name: "same.png", mimeType: "image/png", buffer: different });
+  expect((await posted).postData()).not.toContain(first.key);
+  await expect(component.getByRole("button", { name: "放大 same.png" })).toHaveCount(2);
+  const saved = await snapshots();
+  const next = saved.find(image => image.key !== first.key)!;
+  expect(await (await page.request.get(`${root}/images/${first.key}`)).body()).toEqual(png);
+  expect(await (await page.request.get(`${root}/images/${next.key}`)).body()).toEqual(different);
+
+  // A real committed POST with both its response and immediate receipt lookup lost survives refresh.
+  let hideReceipt = false;
+  await page.route(`**${root}/uploads`, async route => {
+    await route.fetch(); hideReceipt = true; await route.abort("failed");
+  });
+  await page.route(`**${root}/operations/*`, async route => hideReceipt ? route.abort("failed") : route.continue());
+  await input.setInputFiles(file("lost-refresh.png"));
+  await expect(component.getByRole("button", { name: "重试上传" })).toBeVisible();
+  const lost = (await snapshots()).find(image => image.name === "lost-refresh.png")!;
+  expect(lost).toBeTruthy();
+  await page.unroute(`**${root}/uploads`); await page.unroute(`**${root}/operations/*`);
+  await component.getByRole("button", { name: "重试上传" }).click();
+  await expect(component.getByRole("button", { name: "重试上传" })).toHaveCount(0);
+  expect((await snapshots()).filter(image => image.name === "lost-refresh.png")).toEqual([lost]);
+  await page.reload();
+  expect(await (await page.request.get(`${root}/images/${lost.key}`)).body()).toEqual(png);
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]").length, receiptKey)).toBe(0);
+});

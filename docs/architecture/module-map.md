@@ -49,4 +49,4 @@
 
 ### #256 风险图片入口
 
-风险图片由 [RiskImages](../../src/components/project/fusion/RiskImages.tsx) 经 [projectRiskImages HTTP路由](../../api/routes/projectRiskImages.ts) 调用 [riskImages应用服务](../../api/application/project/riskImages.ts) 与 [riskImagesRepository](../../db/repositories/project/riskImagesRepository.ts)。复用风险权限及附件底座；关联表、操作回执和文件意向位于 [独立schema](../../db/project-risk-images-schema.ts)。测试及生命周期边界见[项目模块卡](modules/project.md#风险图片256)。
+风险图片由 [RiskImages功能组件](../../src/features/project/risk/RiskImages.tsx) 和 [上传回执协调](../../src/features/project/risk/riskImageUploads.ts) 经 [projectRiskImages HTTP路由](../../api/routes/projectRiskImages.ts) 调用 [riskImages应用服务](../../api/application/project/riskImages.ts) 与 [riskImagesRepository](../../db/repositories/project/riskImagesRepository.ts)。原fusion组件路径仅兼容转发；应用通过最小操作接口调用仓储，SQL与真实事务留在仓储。复用风险权限及附件底座；关联表、操作回执和文件意向位于 [独立schema](../../db/project-risk-images-schema.ts)。测试及生命周期边界见[项目模块卡](modules/project.md#风险图片256)。

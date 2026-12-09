@@ -55,7 +55,7 @@ import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { createApp } from "../../api/app";
 import { issueAccessToken } from "../../api/services/authToken";
 import * as storage from "../../api/core/projectArchitectureFiles";
-import { retireRiskImages, riskImageTransaction } from "../../db/repositories/project/riskImagesRepository";
+import { riskImageTransaction } from "../../db/repositories/project/riskImagesRepository";
 import { riskImageLimits } from "@contracts/projectRiskImages";
 
 const app = createApp(), db = getDb(), sqlite = getSqliteClient();
@@ -195,7 +195,7 @@ it("recovers persisted expired upload intents after interruption and denies futu
   db.update(images).set({ state: "uploading", leaseUntil: 0 }).run();
   expect(await (await request(root + "/operations/" + key + "/recover", "POST")).json()).toMatchObject({ state: "active" });
   expect(rows()).toHaveLength(1);
-  riskImageTransaction(tx => retireRiskImages(tx, 1));
+  riskImageTransaction(store => store.retire(1));
   expect((await image(key)).status).toBe(404);
   expect((await request(root + "/operations/" + key + "/cleanup", "POST")).status).toBe(200);
 });

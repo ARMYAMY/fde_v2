@@ -17,4 +17,4 @@ export const RiskImageOperation = RiskImagesScope.extend({ key: z.string().uuid(
 export type RiskImageScope = z.infer<typeof RiskImagesScope>;
 export type RiskImageInput = z.infer<typeof RiskImageOperation>;
 export type ServerRiskImage = { key: string; name: string; size: number; mimeType: string };
-export type RiskImageResult = { image: ServerRiskImage; state: "uploading" | "active" | "failed" | "deleted"; cleanupPending: boolean };
+export type RiskImageResult = { image: ServerRiskImage; sha256: string; state: "uploading" | "active" | "failed" | "deleted"; cleanupPending: boolean };
