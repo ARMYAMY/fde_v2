@@ -202,8 +202,10 @@ export async function collectProjectExport({
   if (has("risks")) {
     const meta = local<RiskExtras>("riskExtras", {});
     const risks = await api.projectRisk.list.query(input, call);
+    const people = await api.projectRisk.people.query(input, call);
     const lines: string[] = [];
     for (const risk of risks.filter(r => !meta[r.id]?.hidden)) {
+      const roster = people.risks.find(row => row.riskId === risk.id);
       const level = { high: "高风险", medium: "中风险", low: "低风险" }[
         risk.likelihood
       ];
@@ -214,8 +216,8 @@ export async function collectProjectExport({
           { open: "待处理", mitigating: "跟进中", closed: "已关闭" }[
             risk.status
           ],
-          name(risk.ownerUserId),
-          ...(meta[risk.id]?.collaborators || []).map(name),
+          roster?.displayName || roster?.username || name(risk.ownerUserId),
+          ...(roster?.collaborators ?? []).map(person => person.displayName || person.username),
         ].join(" · "),
         "应对：" + (risk.mitigation || "—")
       );
