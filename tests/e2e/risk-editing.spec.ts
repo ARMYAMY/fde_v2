@@ -1,6 +1,63 @@
 import { test, expect } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+for (const width of [1440, 390])
+  test(`disabled project owner is not a creation default at ${width}px`, async ({ page, browser }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await loginProjectUser(page, "fixture-admin");
+    const api = projectApi(page);
+    const owner = await api.userAdmin.createMember.mutate({ username: `risk-disabled-owner-${width}`, displayName: "停用负责人样例" });
+    const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: owner.id, name: `停用负责人风险 ${width}`, businessType: "project" });
+    await api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: (await api.project.get.query({ projectId })).project.version });
+    await api.userAdmin.disable.mutate({ id: owner.id });
+    const detail = await api.project.get.query({ projectId });
+    expect(detail.members.some(member => member.userId === owner.id)).toBe(true);
+    expect(detail.members.some(member => member.userId === 1)).toBe(false);
+    await page.goto(`/#/projects/${projectId}?tab=risks`);
+    const requests: (string | null)[] = [];
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    let defaultsReads = 0;
+    await page.route("**/api/trpc/projectRisk.createDefaults*", async route => { defaultsReads++; await route.continue(); });
+    // Match the mutation alone, not the createDefaults read endpoint.
+    await page.route(/\/api\/trpc\/projectRisk\.create(?:\?|$)/, async route => {
+      requests.push(route.request().postData());
+      const response = await route.fetch();
+      if (requests.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+    await page.getByRole("button", { name: "新增风险", exact: true }).click();
+    await expect(page.getByRole("button", { name: "重试新增风险", exact: true })).toBeVisible();
+    // Eligibility changed after commit: replay must keep the original null owner.
+    await api.userAdmin.enable.mutate({ id: owner.id });
+    await page.getByRole("button", { name: "重试新增风险", exact: true }).click();
+    await expect(page.getByRole("button", { name: "新增风险", exact: true })).toBeVisible();
+    expect(defaultsReads).toBe(1);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toBe(requests[1]);
+    const rows = await api.projectRisk.list.query({ projectId });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].ownerUserId).toBeNull();
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await page.reload();
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: `风险内容 ${rows[0].code}`, exact: true })).toHaveText("新风险");
+    const second = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width, height: 900 } });
+    try {
+      const member = await second.newPage();
+      member.on("pageerror", error => errors.push(error.message));
+      member.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+      await loginProjectUser(member, "fixture-member");
+      await member.goto(`/#/projects/${projectId}?tab=risks`);
+      await expect(member.getByRole("article")).toHaveCount(1);
+      await expect(member.getByRole("article")).toContainText("新风险");
+      expect(await projectApi(member).projectRisk.list.query({ projectId })).toEqual(rows);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(errors).toEqual([]);
+      await info.attach(`停用负责人新增-${width}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    } finally { await second.close(); }
+  });
+
 for (const width of [1024, 375])
   test(`nonmember administrator creates and recovers lost risk response at ${width}px`, async ({ page, browser }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -20,7 +77,7 @@ for (const width of [1024, 375])
       expect(detail.abilities.canManage).toBe(true);
       await admin.goto(`/#/projects/${projectId}?tab=risks`);
       const requests: (string | null)[] = [];
-      await admin.route("**/api/trpc/projectRisk.create*", async route => {
+      await admin.route(/\/api\/trpc\/projectRisk\.create(?:\?|$)/, async route => {
         requests.push(route.request().postData());
         const response = await route.fetch();
         if (requests.length === 1) await route.abort("failed");
@@ -77,7 +134,7 @@ for (const width of [1440, 390])
     });
     await page.goto(`/#/projects/${projectId}?tab=risks`);
     const requests: (string | null)[] = [];
-    await page.route("**/api/trpc/projectRisk.create*", async route => {
+    await page.route(/\/api\/trpc\/projectRisk\.create(?:\?|$)/, async route => {
       requests.push(route.request().postData());
       const response = await route.fetch();
       if (requests.length === 1) await route.abort("failed");

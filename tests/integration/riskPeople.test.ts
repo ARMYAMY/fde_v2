@@ -83,9 +83,12 @@ describe("risk personnel through authenticated HTTP and real SQLite", () => {
     const roster = await admin.projectRisk.people.query({ projectId: f.project.id });
     expect(roster.eligible.map(person => person.userId)).not.toContain(f.owner.id);
     expect(roster.risks[0].ownerUserId).toBe(f.owner.id);
-    const input = { projectId: f.project.id, expectedProjectVersion: f.stored().project!.version,
-      description: "Unassigned after owner disabled", ownerUserId: null, operationId: randomUUID() };
     const before = f.stored();
+    const defaults = await admin.projectRisk.createDefaults.query({ projectId: f.project.id });
+    expect(defaults).toEqual({ ownerUserId: null, expectedProjectVersion: before.project!.version });
+    expect(f.stored()).toEqual(before);
+    const input = { projectId: f.project.id, ...defaults,
+      description: "Unassigned after owner disabled", operationId: randomUUID() };
     await expect(admin.projectRisk.create.mutate({ ...input, ownerUserId: f.owner.id }))
       .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
     expect(f.stored()).toEqual(before);
