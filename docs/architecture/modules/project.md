@@ -167,3 +167,9 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 专属验证见 [规则用例](../../../tests/unit/planDates.test.ts)、[事务用例](../../../tests/integration/taskDates.test.ts)、[浏览器用例](../../../tests/e2e/task-dates.spec.ts)，AI 确认回滚补入既有 projectAiWorkflow.test.ts。覆盖闰年、部分更新、批量与确认回滚、旧值保留、历史兼容、双账号跨时区、多视图、冲突和网络故障；桌面及手机宽度均执行。正式结果以 #217 关联 PR 的隔离 CI 为准，未运行不得记为通过。
 
 并行边界：#213 负责归属／创建事务，#215 负责人员，#217 仅在共享写入口挂接日期校验，不整段替换保存逻辑；整合时须保留各项校验在同一事务内。基线为 acc59a3ca559ccacb4c792a0921dea181509bf2e。无表结构、初始化、依赖或部署变更；回退采用任务反向提交，保留已经保存的合法日期。合入前仍需非作者评审及联合验收，未部署。
+
+## 风险图片（#256）
+
+风险图片使用 [RiskImages](../../../src/components/project/fusion/RiskImages.tsx)、[独立HTTP路由](../../../api/routes/projectRiskImages.ts)、[应用编排](../../../api/application/project/riskImages.ts) 与 [仓储](../../../db/repositories/project/riskImagesRepository.ts)。权限调用 #253 共用的 [riskAccess](../../../api/application/project/riskAccess.ts)，文件路径/哈希沿用附件底座，图片实际解码位于 [riskImageValidation](../../../api/core/riskImageValidation.ts)。独立 [schema](../../../db/project-risk-images-schema.ts) 记录关联、上传回执及每次文件写入意向；初始化/打包由 #254 协调登记。
+
+跨账号读取、损坏/限额、丢响应与清理恢复见 [HTTP测试](../../../tests/integration/projectRiskImages.test.ts)；界面与第二账号见 [浏览器测试](../../../tests/e2e/risk-images.spec.ts)。未执行或未通过的测试不能作为验收；完整基线及恢复边界见 [任务记录](../../tasks/256-risk-images.md)。旧浏览器图片保留，#257 完整风险删除另行接入停用关联/物理回收契约。

@@ -64,7 +64,8 @@ export async function inspectRiskImage(file: File, bytes: Uint8Array) {
       width * height > riskImageLimits.pixels) throw Error("图片尺寸不能超过8192像素或1600万像素总量");
   try {
     const decoded = await loadImage(buffer);
-    if (decoded.width !== width || decoded.height !== height) throw Error();
+    if (!((decoded.width === width && decoded.height === height) ||
+      (decoded.width === height && decoded.height === width))) throw Error();
     // Force pixel decoding, including formats whose header can be read despite corrupt data.
     const canvas = createCanvas(1, 1);
     canvas.getContext("2d").drawImage(decoded, 0, 0, 1, 1);

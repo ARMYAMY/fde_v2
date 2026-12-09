@@ -46,3 +46,7 @@
 规则和算法只维护一份权威实现，兼容入口只重导出，并登记调用方、负责人和清理条件。测试分散在 api、contracts、db 和 tests 是现有组织方式，不能把共址测试当成冗余业务代码删除。
 
 当前 UI、原型和内置客户资料要分开判断：原型是模拟参考；内置资料仍被部分正式代码和构建引用。历史部署与初始化脚本先核对实际用途，本文不授权删除、执行或替换它们。
+
+### #256 风险图片入口
+
+风险图片由 [RiskImages](../../src/components/project/fusion/RiskImages.tsx) 经 [projectRiskImages HTTP路由](../../api/routes/projectRiskImages.ts) 调用 [riskImages应用服务](../../api/application/project/riskImages.ts) 与 [riskImagesRepository](../../db/repositories/project/riskImagesRepository.ts)。复用风险权限及附件底座；关联表、操作回执和文件意向位于 [独立schema](../../db/project-risk-images-schema.ts)。测试及生命周期边界见[项目模块卡](modules/project.md#风险图片256)。

@@ -21,24 +21,27 @@ function authorize(tx: AppTransaction, actor: ProjectActor, input: RiskImageScop
 }
 function missing(): never { throw new TRPCError({ code: "NOT_FOUND", message: "图片不存在或无权访问" }); }
 function conflict(message: string): never { throw new TRPCError({ code: "CONFLICT", message }); }
-function result(row: repo.RiskImageRow) {
+function result(row: repo.RiskImageRow, orphanPending = false) {
   return { image: { key: row.key, name: row.name, size: row.size, mimeType: row.mimeType },
-    state: row.state, cleanupPending: row.state === "deleted" && row.clearedAt === null };
+    state: row.state, cleanupPending: orphanPending || (row.state === "deleted" && row.clearedAt === null) };
+}
+function pendingOrphan(tx: AppTransaction, row: repo.RiskImageRow) {
+  return repo.riskImageFileIntents(tx, row.id).some(file => file.storageKey !== row.storageKey && file.clearedAt === null);
 }
 export function listRiskImages(actor: ProjectActor, input: RiskImageScope) {
   return repo.riskImageTransaction(tx => {
     authorize(tx, actor, input, "read");
     const rows = repo.listRiskImageRows(tx, input);
     return { images: rows.filter(row => row.state === "active").map(row => result(row).image),
-      pending: rows.filter(row => row.state !== "active" &&
-        (row.state !== "deleted" || row.clearedAt === null)).map(result) };
+      pending: rows.filter(row => (row.state !== "active" && (row.state !== "deleted" || row.clearedAt === null)) || pendingOrphan(tx, row))
+        .map(row => result(row, pendingOrphan(tx, row))) };
   });
 }
 export function riskImageOperation(actor: ProjectActor, input: RiskImageInput) {
   return repo.riskImageTransaction(tx => {
     authorize(tx, actor, input, "read");
     const row = repo.findRiskImage(tx, input);
-    return row ? result(row) : null;
+    return row ? result(row, pendingOrphan(tx, row)) : null;
   });
 }
 export async function readRiskImage(actor: ProjectActor, input: RiskImageInput) {
@@ -58,15 +61,16 @@ export async function readRiskImage(actor: ProjectActor, input: RiskImageInput) 
 }
 /** Remove only an explicitly identified retired file. A failed unlink leaves durable retry state. */
 export async function cleanupRiskImage(actor: ProjectActor, input: RiskImageInput) {
-  const row = repo.riskImageTransaction(tx => {
+  const { row, intents } = repo.riskImageTransaction(tx => {
     authorize(tx, actor, input, "edit");
     const row = repo.findRiskImage(tx, input);
     if (!row) missing();
-    if (row.state !== "deleted" && row.state !== "failed") conflict("图片仍在使用中");
+    if (row.state === "uploading") conflict("图片仍在上传中");
     if (row.leaseUntil > Date.now()) conflict("上传仍在结束中，请稍后重试清理");
-    return row;
+    // Capture intent keys in the same transaction; a concurrent retry must not add its new key to this cleanup.
+    return { row, intents: repo.riskImageFileIntents(tx, row.id)
+      .filter(file => row.state !== "active" || file.storageKey !== row.storageKey) };
   });
-  const intents = repo.riskImageTransaction(tx => repo.riskImageFileIntents(tx, row.id));
   for (const intent of intents) {
     // Re-check even a previously cleared intent: a process may have resumed after its lease expired.
     await removeStagedArchitectureImage(intent.storageKey);
@@ -122,7 +126,10 @@ export async function uploadRiskImage(actor: ProjectActor, input: RiskImageInput
     });
   } catch (error) {
     const reconciled = repo.riskImageTransaction(tx => repo.findRiskImage(tx, input));
-    if (reconciled?.state === "active" && reconciled.storageKey === row.storageKey) return result(reconciled);
+    if (reconciled?.state === "active" && reconciled.storageKey === row.storageKey) {
+      repo.riskImageTransaction(tx => authorize(tx, actor, input, "read"));
+      return result(reconciled);
+    }
     // Compensation is outside the failed DB transaction; failure remains visible and retryable.
     repo.riskImageTransaction(tx => {
       repo.markRiskImageFile(tx, row.storageKey, null);

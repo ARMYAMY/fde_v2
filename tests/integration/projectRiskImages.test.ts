@@ -3,7 +3,6 @@ import {
   beforeEach,
   afterEach,
   afterAll,
-  describe,
   expect,
   it,
   vi,
@@ -207,4 +206,43 @@ it("rejects a tampered file and cross-site mutations", async () => {
   expect((await image(key)).status).toBe(400);
   expect((await app.request(root + "/images/" + key, { method: "DELETE", headers: {
     Authorization: `Bearer ${tokens[0]}`, Origin: "https://external.invalid" } })).status).toBe(403);
+});
+it.each([['image/jpeg', 'sample.jpg'], ['image/webp', 'sample.webp']] as const)("accepts fully decoded %s images", async (type, name) => {
+  const bytes = type === 'image/jpeg' ? canvas.toBuffer('image/jpeg') : canvas.toBuffer('image/webp');
+  const { key, response } = await upload(randomUUID(), 1, bytes, name, type);
+  expect(response.status).toBe(200);
+  expect((await image(key)).headers.get('content-type')).toBe(type);
+});
+
+it("rechecks ownership after filesystem writes and compensates when authority changed", async () => {
+  const actual = storage.storePrivateProjectImage;
+  vi.spyOn(storage, 'storePrivateProjectImage').mockImplementationOnce(async (key, bytes) => {
+    await actual(key, bytes);
+    db.update(schema.projectRisks).set({ ownerUserId: 5 }).where(eq(schema.projectRisks.id, 1)).run();
+    return key;
+  });
+  const { key, response } = await upload(randomUUID(), 2);
+  expect(response.status).toBe(403);
+  expect(rows()[0].state).toBe('failed');
+  expect((await image(key)).status).toBe(404);
+  expect(db.select().from(files).all()[0].clearedAt).not.toBeNull();
+});
+
+it("an earlier cleanup does not remove a concurrent retry's newly published file", async () => {
+  sqlite.exec("CREATE TRIGGER hold_image_failure BEFORE INSERT ON audit_logs WHEN NEW.action='image_upload' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;");
+  const first = await upload();
+  sqlite.exec('DROP TRIGGER hold_image_failure');
+  const actual = storage.removeStagedArchitectureImage;
+  let release!: () => void, reached!: () => void;
+  const pause = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { reached = resolve; });
+  vi.spyOn(storage, 'removeStagedArchitectureImage').mockImplementationOnce(async key => {
+    reached(); await pause; return actual(key);
+  });
+  const older = request(root + '/operations/' + first.key + '/cleanup', 'POST');
+  await started;
+  expect((await upload(first.key)).response.status).toBe(200);
+  release(); await older;
+  expect((await image(first.key)).status).toBe(200);
+  expect(rows()[0].state).toBe('active');
 });

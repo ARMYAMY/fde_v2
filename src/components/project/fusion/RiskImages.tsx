@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X, RotateCcw } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -8,7 +8,7 @@ import type { RiskImageResult, ServerRiskImage } from "@contracts/projectRiskIma
 
 type Item = { key: string; name: string; file?: File; state: "uploading" | "success" | "failed"; error?: string };
 type Snapshot = { images: ServerRiskImage[]; pending: RiskImageResult[] };
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: "same-origin", ...init });
   const result = await response.json();
   if (!response.ok) throw Error(result.error || "图片操作失败，请重试");
@@ -19,6 +19,15 @@ export function RiskImages({ projectId, riskId, editable, onChanged }: {
 }) {
   const { user } = useAuth();
   const confirm = useConfirm();
+  const transport = useRef(new AbortController());
+  useEffect(() => {
+    if (transport.current.signal.aborted) transport.current = new AbortController();
+    const controller = transport.current;
+    return () => controller.abort();
+  }, []);
+  function request<T>(url: string, init?: RequestInit) {
+    return fetchJson<T>(url, { ...init, signal: transport.current.signal });
+  }
   const root = `/api/project-risk-images/${projectId}/${riskId}`;
   const receiptKey = `fde:risk-image-uploads:${user?.id}:${projectId}:${riskId}`;
   const query = useQuery({ queryKey: ["risk-images", user?.id, projectId, riskId],
@@ -42,6 +51,7 @@ export function RiskImages({ projectId, riskId, editable, onChanged }: {
     lock.current = true; setBusy(true); setMessage("");
     let succeeded = 0;
     for (const item of batch) {
+      if (transport.current.signal.aborted) break;
       update(item.key, { state: "uploading", error: undefined });
       try {
         const existing = await request<RiskImageResult | null>(`${root}/operations/${item.key}`);
@@ -79,6 +89,11 @@ export function RiskImages({ projectId, riskId, editable, onChanged }: {
       }
       setMessage(result?.cleanupPending ? "已解除图片关联，文件清理未完成，可重试清理" : "图片已删除");
       if (view?.key === image.key) setView(null);
+      setItems(old => old.filter(item => item.key !== image.key));
+      try {
+        const receipts = JSON.parse(localStorage.getItem(receiptKey) || "[]") as { key: string; name: string }[];
+        localStorage.setItem(receiptKey, JSON.stringify(receipts.filter(item => item.key !== image.key)));
+      } catch { /* authoritative tombstone still prevents an old operation from resurrecting the image */ }
       await query.refetch(); onChanged?.();
     } catch (error) { setMessage(error instanceof Error ? error.message : "删除失败，图片已保留"); }
     finally { setBusy(false); lock.current = false; }
@@ -125,11 +140,13 @@ export function RiskImages({ projectId, riskId, editable, onChanged }: {
     {items.filter(item => !query.data?.images.some(image => image.key === item.key) || item.state === "success").map(item => <div key={item.key} className="break-all text-xs" role="status">
       {item.name}：{item.state === "uploading" ? "上传中…" : item.state === "success" ? "上传成功" : item.error}
       {item.state === "failed" && item.file && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void upload([item])}>重试上传</button>}
+      {item.state === "failed" && !item.file && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void upload([item])}>核对上传结果</button>}
     </div>)}
     {editable && query.data?.pending.map(item => <div key={item.image.key} className="break-all text-xs text-zinc-500">
-      {item.image.name}：{item.state === "deleted" ? "待清理" : "上传未完成"}
+      {item.image.name}：{item.cleanupPending ? "待清理" : "上传未完成"}
       <button disabled={busy} className="ml-2 inline-flex items-center gap-1 text-red-600" onClick={() => void recover(item)}>
-        <RotateCcw size={12} />{item.state === "deleted" ? "重试清理" : "核对结果"}</button>
+        <RotateCcw size={12} />{item.cleanupPending ? "重试清理" : "核对结果"}</button>
+      {item.state === "failed" && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void remove(item.image)}>放弃本次上传</button>}
     </div>)}
     {message && <p role="status" className="break-words text-xs text-zinc-600">{message}</p>}
     <Dialog open={!!view} onOpenChange={open => { if (!open) setView(null); }}>
