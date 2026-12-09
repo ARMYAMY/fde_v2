@@ -13,6 +13,14 @@ for (const width of [1440, 1024, 390, 375]) {
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+    const capture = async (name: string, allWidths = false) => {
+      // Keep readable evidence within the existing 4 MiB browser-report budget.
+      if (allWidths || width === 1440 || width === 390) {
+        await testInfo.attach(`${name}-${width}`, {
+          body: await page.screenshot({ type: "jpeg", quality: 65 }), contentType: "image/jpeg",
+        });
+      }
+    };
     await loginProjectUser(page);
     const api = projectApi(page);
     const name = `虚构融合版客户 ${width} ${Date.now()}`;
@@ -35,14 +43,14 @@ for (const width of [1440, 1024, 390, 375]) {
     await page.getByRole("textbox", { name: "搜索客户", exact: true }).fill(name);
     const card = page.getByRole("link", { name: new RegExp(name) });
     await expect(card).toContainText("1 次沟通资料待整理");
-    await testInfo.attach(`customer-directory-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+    await capture("customer-directory");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await card.click();
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(detailNavigation(page).getByRole("link")).toHaveText(["客户概览", "沟通记录", "关联项目", "沟通话术"]);
     await expect(page.getByText("旧会议的独立摘要", { exact: true })).toBeVisible();
     await expect(page.getByText("客户累积档案尚未接通", { exact: false })).toBeVisible();
-    await testInfo.attach(`customer-overview-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+    await capture("customer-overview", true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
     await detailNavigation(page).getByRole("link", { name: "沟通记录", exact: true }).click();
@@ -54,7 +62,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await page.reload();
     await expect(page).toHaveURL(selectedPath);
     await expect(page.getByRole("button", { name: /已保存，待整理/, pressed: true })).toBeVisible();
-    await testInfo.attach(`customer-visits-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+    await capture("customer-visits");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
     await page.getByRole("button", { name: /已有沟通资料/ }).click();
@@ -74,7 +82,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await expect(page.getByText("暂无可查看的关联项目", { exact: true })).toBeVisible();
     await page.goBack();
     await expect(detailNavigation(page).getByRole("link", { name: "沟通话术", exact: true })).toHaveAttribute("aria-current", "page");
-    await testInfo.attach(`customer-talktracks-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+    await capture("customer-talktracks");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
