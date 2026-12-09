@@ -3,6 +3,7 @@
  * 合同页读取时把所有用户的结果合并成批注 feed。迁移幂等，随合同服务懒执行。
  */
 import type Database from "better-sqlite3";
+import { managedQuoteSchemaReady } from "@db/managed-schema";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const MIGRATION_ID = "20261120_quote_contract_ai_reviews_v1";
@@ -28,6 +29,7 @@ export const quoteContractAiReviews = sqliteTable(
 );
 
 export function migrateQuoteContractAiReviews(db: Database.Database) {
+  if (managedQuoteSchemaReady(db)) return;
   const hasMigrations = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
     .get();

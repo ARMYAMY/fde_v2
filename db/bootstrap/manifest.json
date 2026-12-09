@@ -65,6 +65,12 @@
       "sha256": "a2633f979dcd9de6fea397f40853442f7fb9a2b97a0f3697f1e71a75dca847b7"
     },
     {
+      "id": "20261209-quote-contract-runtime-v1",
+      "kind": "schema",
+      "file": "quote-contract-runtime.sql",
+      "sha256": "edca3ed54ae51357fee5d896d81947ce7baa1b15a5c1144771b27323308df0ed"
+    },
+    {
       "id": "20261209-risk-collaborators-v1",
       "kind": "schema",
       "file": "risk-collaborators.sql",
@@ -75,6 +81,18 @@
       "kind": "schema",
       "file": "project-risk-images.sql",
       "sha256": "89a93345a0922fc0812e1728e0569ca0a20274eaf1178ba0a7311a2d0ec4f931"
+    }
+  ],
+  "upgradeOrigins": [
+    {
+      "baselineId": "fde-core-20261208-ai-v4-task-people",
+      "manifestSha256": "268301fabe80b8a45a31d2edc2985afb275fece24593a697b56ce9ffe8bf06f9",
+      "stepCount": 10
+    },
+    {
+      "baselineId": "fde-core-20261209-quote-contract-v1",
+      "manifestSha256": "bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575",
+      "stepCount": 11
     }
   ]
 }
