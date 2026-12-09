@@ -1,5 +1,5 @@
 import { riskEditFields } from "../../contracts/riskEditing";
-import { createRisk, updateRisk } from "../application/project/riskOperations";
+import { createRisk, getRiskCreateDefaults, updateRisk } from "../application/project/riskOperations";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -16,6 +16,12 @@ import {
 const fields = riskEditFields;
 
 export const projectRiskRouter = createRouter({
+  createDefaults: protectedQuery
+    .input(z.object({ projectId: z.number().int().positive() }))
+    .query(({ input, ctx }) => {
+      assertProjectMemoryWriteEnabled();
+      return getRiskCreateDefaults(projectActor(ctx.user), input.projectId);
+    }),
   list: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {

@@ -1,6 +1,5 @@
 import { RiskFieldEditor } from "./RiskFieldEditor";
 import { createBusinessId } from "@/lib/businessId";
-import { defaultRiskOwner } from "../../../../domain/project/riskEditing";
 import { useEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
@@ -439,10 +438,11 @@ export function FusionRisks({ projectId, canEdit }: Props) {
     await run(async () => {
       setCreateError("");
       try {
-        pendingCreate.current ??= { projectId,
-          expectedProjectVersion: detail.data!.project.version,
-          operationId: createBusinessId(), description: "新风险", likelihood: "medium",
-          ownerUserId: defaultRiskOwner(user!.id, detail.data!.project.ownerUserId, members) };
+        if (!pendingCreate.current) {
+          const defaults = await utils.projectRisk.createDefaults.fetch({ projectId }, { staleTime: 0 });
+          pendingCreate.current = { projectId, ...defaults,
+            operationId: createBusinessId(), description: "新风险", likelihood: "medium" };
+        }
         setHasPendingCreate(true);
         const created = await create.mutateAsync(pendingCreate.current);
         pendingCreate.current = null; setHasPendingCreate(false);

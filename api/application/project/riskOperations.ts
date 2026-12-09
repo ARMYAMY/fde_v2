@@ -5,12 +5,28 @@ import type {
 } from "../../../contracts/riskEditing";
 import type { ProjectActor } from "../../../domain/project/access";
 import { canManageProject } from "../../../domain/project/access";
-import { nextRiskCode } from "../../../domain/project/riskEditing";
+import { defaultRiskOwner, nextRiskCode } from "../../../domain/project/riskEditing";
 import { riskOperationKey } from "../../core/project/riskOperationKey";
 import { riskEditingTransaction } from "../../../db/repositories/project-risk/riskEditingRepository";
 import type { RiskEditingStore } from "../../../db/repositories/project-risk/riskEditingRepository";
 import type { RiskAccessReader } from "../../../db/repositories/project-risk/riskAccessRepository";
 import { requireRiskAccess, requireRiskProject } from "./riskAccess";
+
+// Historical project members intentionally include disabled accounts. Only this
+// creation default filters eligibility; do not hide historical assignments.
+export function getRiskCreateDefaults(actor: ProjectActor, projectId: number) {
+  return riskEditingTransaction(store => {
+    const { project } = requireRiskProject(store.access, actor, projectId);
+    const eligible = [...new Set([actor.id, project.ownerUserId])]
+      .filter(id => store.access.getAccount(id)?.status === "approved" &&
+        store.access.getMembership(projectId, id))
+      .map(userId => ({ userId }));
+    return {
+      ownerUserId: defaultRiskOwner(actor.id, project.ownerUserId, eligible),
+      expectedProjectVersion: project.version,
+    };
+  });
+}
 
 function receipt(
   store: RiskEditingStore,
