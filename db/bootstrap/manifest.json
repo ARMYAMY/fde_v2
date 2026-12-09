@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261209-quote-contract-v1",
+  "baselineId": "fde-core-20261209-risk-people-images",
   "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
-  "schemaSha256": "5120506dde0b4218b32ea78b1479553acb6962fdde8be4300cf5792e4314b394",
+  "schemaSha256": "1aa6cae2169bf89a9fa115ed6f6e82f723b3f3a89117d524c26ff01cbaec36fd",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -69,6 +69,18 @@
       "kind": "schema",
       "file": "quote-contract-runtime.sql",
       "sha256": "edca3ed54ae51357fee5d896d81947ce7baa1b15a5c1144771b27323308df0ed"
+    },
+    {
+      "id": "20261209-risk-collaborators-v1",
+      "kind": "schema",
+      "file": "risk-collaborators.sql",
+      "sha256": "c0428f78754400696dada082c49c855d5f54287d60bafcceaf072919352a12b9"
+    },
+    {
+      "id": "20261209-project-risk-images-v1",
+      "kind": "schema",
+      "file": "project-risk-images.sql",
+      "sha256": "89a93345a0922fc0812e1728e0569ca0a20274eaf1178ba0a7311a2d0ec4f931"
     }
   ],
   "upgradeOrigins": [
@@ -76,6 +88,11 @@
       "baselineId": "fde-core-20261208-ai-v4-task-people",
       "manifestSha256": "268301fabe80b8a45a31d2edc2985afb275fece24593a697b56ce9ffe8bf06f9",
       "stepCount": 10
+    },
+    {
+      "baselineId": "fde-core-20261209-quote-contract-v1",
+      "manifestSha256": "bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575",
+      "stepCount": 11
     }
   ]
 }

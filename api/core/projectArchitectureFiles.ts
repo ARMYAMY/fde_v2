@@ -53,7 +53,7 @@ async function rootDirectory() {
 }
 async function safeFile(storageKey: string) {
   if (
-    !/^architecture\/[1-9]\d*\/[a-f0-9-]+\.(png|jpe?g|webp)$/.test(storageKey)
+    !/^(architecture|risk-images)\/[1-9]\d*\/[a-f0-9-]+\.(png|jpe?g|webp)$/.test(storageKey)
   )
     throw Error("无效的架构图片路径");
   const root = await rootDirectory();
@@ -73,11 +73,16 @@ export async function storeArchitectureImage(
   extension: string,
   bytes: Uint8Array
 ) {
+  const storageKey = `architecture/${projectId}/${randomUUID()}${extension}`;
+  await storePrivateProjectImage(storageKey, bytes);
+  return storageKey;
+}
+/** Caller persists this exact key before I/O so interrupted writes remain discoverable. */
+export async function storePrivateProjectImage(storageKey: string, bytes: Uint8Array) {
   const root = await rootDirectory();
   const disk = await statfs(root);
   if (disk.bavail * disk.bsize - bytes.length < 1024 * 1024 * 1024)
     throw Error("可用磁盘低于1GB，已停止上传");
-  const storageKey = `architecture/${projectId}/${randomUUID()}${extension}`;
   // Only a successful exclusive open makes this upload responsible for cleanup.
   const file = await open(await safeFile(storageKey), "wx", 0o600);
   try {

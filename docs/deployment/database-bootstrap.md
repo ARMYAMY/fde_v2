@@ -153,3 +153,11 @@ HTTP 请求使用适配器，不是 TCP、浏览器或真实服务器验收；�
 现有旧库、旧迁移和 seed 不在本机执行；未知已有数据库不自动接管。所有正式生成、类型、构建和测试都在 GitHub 隔离 CI。
 
 生成器使用的 drizzle-kit 属于构建依赖，不应进入运行期 CLI。A/C 还需完成可搬迁运行包、全空白 Ubuntu 24.04 初始化登录、Nginx/集团入口、挂载保护、Worker 生命周期、只读发布目录及联合备份恢复；本单不提前替这些工作放行。
+
+## 风险人员与图片登记（#254 / #256）
+
+本批清单 `fde-core-20261209-risk-people-images` 保留此前十一个步骤（含 #263 的 `quote-contract-runtime.sql`），再追加 `risk-collaborators.sql` 和 `project-risk-images.sql`。登记原十步来源及 #263 十一步来源的精确清单摘要，保留升级前缀、sidecar 与业务数据。人员关系声明位于 `db/schema.ts`；图片声明由 #256 提供于 `db/project-risk-images-schema.ts`。`schemaSha256` 依次对这两个文件原始字节更新 SHA-256；生成器先排除新增人员表重建旧步骤，再生成人员与图片两个增量，不修改历史 SQL。报价合同运行表属于独立登记的 SQL，不纳入 Drizzle 生成快照。精确 DDL、新库及两个来源的重复升级由隔离 CI 比较确认；未运行不记为通过。
+
+运行包显式登记 `tools/legacy/migrate-risk-collaborators.js` 与 `migrate-project-risk-images.js`；从同包 `tools/bootstrap` 读取专属 SQL。仅在另行获准的既有库备份副本上以明确 `DATABASE_PATH` 执行，重复执行保留原关系。两个迁移不读取浏览器本地偏好，不改变人员权限，也不自动启动。新增表与历史审计应在应用回退时保留。
+
+这些增量工具不更新旧初始化侧车标记和账本指纹；不能把新库 bootstrap 清单当作既有标记库的受控升级方案。真实升级、匹配标记/清单恢复以及发布授权仍须单独安排。本批仅声明代码和合成验收范围，是否通过见对应 CI，不代表已经部署。

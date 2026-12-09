@@ -39,7 +39,7 @@ function open<T>(filename: string, fn: (db: Database.Database) => T): T {
 function oldRuntime(db: Database.Database, all: boolean) {
   // A legacy application had no managed gate. Reproduce its DDL using the same
   // versioned SQL, selecting statements to model partial vs complete first use.
-  const sql = bundle().steps.at(-1)!.sql;
+  const sql = bundle().steps.find(step => step.file === "quote-contract-runtime.sql")!.sql;
   if (all) db.exec(sql);
   else db.exec(sql.slice(0, sql.indexOf("CREATE TABLE IF NOT EXISTS quote_write_requests")));
 }
@@ -61,6 +61,30 @@ it.each(["unused", "partial", "complete"])("upgrades a known %s origin without r
   const fingerprint = open(filename, structureFingerprint);
   expect(upgradeDatabase(filename, bundle()).status).toBe("verified");
   expect(open(filename, structureFingerprint)).toBe(fingerprint);
+});
+
+it("upgrades the eleven-step quote baseline to risk tables without replacing its history or data", () => {
+  const filename = fixture(), current = bundle();
+  const origin = current.manifest.upgradeOrigins!.find(item => item.baselineId === "fde-core-20261209-quote-contract-v1")!;
+  expect(origin.stepCount).toBe(11);
+  const historical = { ...current, manifestSha256: origin.manifestSha256,
+    manifest: { ...current.manifest, baselineId: origin.baselineId, upgradeOrigins: undefined,
+      steps: current.manifest.steps.slice(0, origin.stepCount) }, steps: current.steps.slice(0, origin.stepCount) };
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  open(filename, db => db.exec("INSERT INTO customer_groups(name,normalized_name) VALUES('Preserve quote baseline','preserve quote baseline')"));
+  const marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  const history = open(filename, db => db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all());
+  const users = open(filename, db => db.prepare("SELECT * FROM users").all());
+  expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+  expect(upgradeDatabase(filename, current).status).toBe("upgraded");
+  expect(upgradeDatabase(filename, current).status).toBe("verified");
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+  expect(open(filename, db => db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all()).slice(0, 11)).toEqual(history);
+  expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
+  expect(open(filename, db => db.prepare("SELECT name FROM customer_groups").pluck().all())).toEqual(["Preserve quote baseline"]);
+  expect(open(filename, db => db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('project_risk_collaborators','project_risk_images','project_risk_image_files') ORDER BY name").pluck().all()))
+    .toEqual(["project_risk_collaborators", "project_risk_image_files", "project_risk_images"]);
 });
 
 it("refuses mismatched known tables and unexplained objects before any migration write", () => {
