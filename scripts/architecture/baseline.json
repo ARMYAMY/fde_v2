@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "rulesVersion": "fde-boundaries-v1",
-  "rulesSha256": "ac12965863b43b318d9b1141c0c3ddc2d06613548311fd18be0fbd9cf2e83611",
+  "rulesSha256": "e37aaaa1d369f9171334f767ab03df3ae28e757840e93277043ea0ef8e72329f",
   "sourceCommit": "5b0f2d79d7e28c6605d8a66caab4f557154c21d8",
   "generatedWith": {
     "typescript": "5.9.3",
