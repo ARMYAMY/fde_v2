@@ -74,7 +74,7 @@ export async function loadCandidateProjectContext(projectId: number) {
     getDb()
       .select()
       .from(projectRisks)
-      .where(eq(projectRisks.projectId, projectId)),
+      .where(and(eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt))),
     getDb()
       .select()
       .from(projectStakeholders)
@@ -205,7 +205,8 @@ function findCandidateDuplicate(
       .where(
         and(
           eq(projectRisks.projectId, projectId),
-          eq(projectRisks.description, candidate.description)
+          eq(projectRisks.description, candidate.description),
+          isNull(projectRisks.deletedAt)
         )
       )
       .limit(1)

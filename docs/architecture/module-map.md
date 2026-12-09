@@ -56,3 +56,5 @@ M08 风险状态/应对与统计（#255）：[状态用例](../../api/applicatio
 ### #256 风险图片入口
 
 风险图片由 [RiskImages功能组件](../../src/features/project/risk/RiskImages.tsx) 和 [上传回执协调](../../src/features/project/risk/riskImageUploads.ts) 经 [projectRiskImages HTTP路由](../../api/routes/projectRiskImages.ts) 调用 [riskImages应用服务](../../api/application/project/riskImages.ts) 与 [riskImagesRepository](../../db/repositories/project/riskImagesRepository.ts)。原fusion组件路径仅兼容转发；应用通过最小操作接口调用仓储，SQL与真实事务留在仓储。复用风险权限及附件底座；关联表、操作回执和文件意向位于 [独立schema](../../db/project-risk-images-schema.ts)。测试及生命周期边界见[项目模块卡](modules/project.md#风险图片256)。
+
+M08 单条风险删除（#257）：交互 `src/features/project/risk/DeleteRiskButton.tsx` / `RiskDeletionCleanup.tsx`，接口 `projectRiskDeletionProcedures`，应用 `deleteRisk`，数据 `db/repositories/project-risk/riskDeletion.ts`；有效过滤接 #255 riskQueries，同批迁移事实搜索SQL到 project仓储。人员/图片/AI历史和升级边界见[任务记录](../tasks/257-risk-deletion.md)。

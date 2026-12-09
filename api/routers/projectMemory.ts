@@ -1,3 +1,4 @@
+import { markDeletedRiskHistory } from "../application/project/deleteRisk";
 import { TRPCError } from "@trpc/server";
 import { and, isNull, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -133,7 +134,7 @@ export const projectMemoryRouter = createRouter({
         .orderBy(desc(projectEvents.occurredAt), desc(projectEvents.id))
         .limit(Math.min(input.limit * 50 + 1, 1001));
 
-      const rows = raw.slice(0, 1000).map(item => ({
+      const rows = markDeletedRiskHistory(input.projectId, raw.slice(0, 1000)).map(item => ({
         ...publicEvent(item, access.canReadRaw),
         actorName: item.actorName ?? item.actorUsername,
       }));
@@ -288,8 +289,7 @@ export const projectMemoryRouter = createRouter({
         .where(and(...filters))
         .orderBy(desc(projectEvents.occurredAt), desc(projectEvents.id))
         .limit(input.limit + 1);
-      const items = rows
-        .slice(0, input.limit)
+      const items = markDeletedRiskHistory(input.projectId, rows.slice(0, input.limit))
         .map(item => publicEvent(item, access.canReadRaw));
       const last = items.at(-1);
       return {
