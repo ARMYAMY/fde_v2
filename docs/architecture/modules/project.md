@@ -181,3 +181,10 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 风险图片使用 [RiskImages](../../../src/components/project/fusion/RiskImages.tsx)、[独立HTTP路由](../../../api/routes/projectRiskImages.ts)、[应用编排](../../../api/application/project/riskImages.ts) 与 [仓储](../../../db/repositories/project/riskImagesRepository.ts)。权限调用 #253 共用的 [riskAccess](../../../api/application/project/riskAccess.ts)，文件路径/哈希沿用附件底座，图片实际解码位于 [riskImageValidation](../../../api/core/riskImageValidation.ts)。独立 [schema](../../../db/project-risk-images-schema.ts) 记录关联、上传回执及每次文件写入意向；初始化/打包由 #254 协调登记。
 
 跨账号读取、损坏/限额、丢响应与清理恢复见 [HTTP测试](../../../tests/integration/projectRiskImages.test.ts)；界面与第二账号见 [浏览器测试](../../../tests/e2e/risk-images.spec.ts)。未执行或未通过的测试不能作为验收；完整基线及恢复边界见 [任务记录](../../tasks/256-risk-images.md)。旧浏览器图片保留，#257 完整风险删除另行接入停用关联/物理回收契约。
+
+
+## 风险状态、应对与统计（#255）
+
+`projectRisk.changeStatus/list` 兼容入口分别委托 [状态/读取用例](../../../api/application/project/riskStatus.ts)；[状态契约](../../../contracts/riskStatus.ts) 保留枚举与 note 上限。应用通过 riskEditingStore 使用原版本 CAS/回执/writeMemoryChange，SQL 和原始事务留在 [编辑仓储](../../../db/repositories/project-risk/riskEditingRepository.ts)。[纯规则](../../../domain/project/riskStatus.ts) 校验关闭所需有效措施，并统一 open+mitigating 的未关闭统计；[riskQueries](../../../db/repositories/project-risk/riskQueries.ts) 统一列表和概览有效集合，删除过滤由 #257 顺序接入。
+
+[行内编辑组件](../../../src/features/project/risk/RiskStatusMitigation.tsx) 固定编辑起始版本，独立措施仅提交 mitigation；状态与措施同次保存走原状态接口。失败/超限保留完整草稿，未知结果核对原回执，出现后续写入时不覆盖。Risks、导航及概览消费同一规则。范围、依赖、验证与回退见 [任务记录](../../tasks/255-risk-status.md)，实际 CI 以最新候选为准；未迁整模块。
