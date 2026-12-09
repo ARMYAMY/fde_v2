@@ -185,3 +185,9 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 ## #257 风险删除
 
 删除采用独立应用用例与仓储操作接口，原始事务/SQL留db/repositories；字段deletedAt/deletedBy不改变业务status，closed仍可见。#255统一统计读取riskQueries过滤未删除父对象；人员历史保留但退出有效集合，图片沿用#256停用/持久清理意图与租约机制。编辑/人员/图片/AI旧入口拒绝，历史引用标记删除。详见[契约、分工、测试及升级说明](../../tasks/257-risk-deletion.md)，CI和联合验收以PR实际候选记录为准。
+
+## 风险状态、应对与统计（#255）
+
+`projectRisk.changeStatus/list` 兼容入口分别委托 [状态/读取用例](../../../api/application/project/riskStatus.ts)；[状态契约](../../../contracts/riskStatus.ts) 保留枚举与 note 上限。应用通过 riskEditingStore 使用原版本 CAS/回执/writeMemoryChange，SQL 和原始事务留在 [编辑仓储](../../../db/repositories/project-risk/riskEditingRepository.ts)。[纯规则](../../../domain/project/riskStatus.ts) 校验关闭所需有效措施，并统一 open+mitigating 的未关闭统计；[riskQueries](../../../db/repositories/project-risk/riskQueries.ts) 统一列表和概览有效集合，删除过滤由 #257 顺序接入。
+
+[行内编辑组件](../../../src/features/project/risk/RiskStatusMitigation.tsx) 固定编辑起始版本，独立措施仅提交 mitigation；状态与措施同次保存走原状态接口。失败/超限保留完整草稿，未知结果核对原回执，出现后续写入时不覆盖。Risks、导航及概览消费同一规则。范围、依赖、验证与回退见 [任务记录](../../tasks/255-risk-status.md)，实际 CI 以最新候选为准；未迁整模块。
