@@ -62,6 +62,10 @@ for (const width of [1440, 1024, 390, 375]) {
     await page.reload();
     await expect(page).toHaveURL(selectedPath);
     await expect(page.getByRole("button", { name: /已保存，待整理/, pressed: true })).toBeVisible();
+    await page.getByRole("link", { name: "记录拜访", exact: true }).click();
+    await page.getByRole("link", { name: "返回客户详情", exact: true }).click();
+    await expect(page).toHaveURL(selectedPath);
+    await expect(page.getByRole("button", { name: /已保存，待整理/, pressed: true })).toBeVisible();
     await capture("customer-visits");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 

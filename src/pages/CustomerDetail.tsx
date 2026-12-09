@@ -1,5 +1,5 @@
 import { useState, useMemo, type ComponentProps } from 'react';
-import { useParams, Link, useNavigate, useSearchParams } from 'react-router';
+import { useParams, Link, useNavigate, useSearchParams, useLocation, createPath } from 'react-router';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
@@ -89,6 +89,7 @@ const asArr = <T,>(v: unknown, fallback: T[] = []): T[] => {
 };
 
 export default function CustomerDetail() {
+  const location = useLocation();
   const { customerId: customerNameParam } = useParams<{ customerId: string }>();
   const routeName = customerNameParam || '';
   const [searchParams, setSearchParams] = useSearchParams();
@@ -346,7 +347,7 @@ export default function CustomerDetail() {
           {master && user && master.canWrite && <CustomerMasterDialog master={master} trigger={
             <Button variant="outline" size="sm"><Pencil className="size-4" />编辑客户资料</Button>
           } />}
-          <Button asChild size="sm"><Link to="/process-recording"><Plus className="size-4" />记录拜访</Link></Button>
+          <Button asChild size="sm"><Link to="/process-recording" state={{ knowledgePackFrom: createPath(location) }}><Plus className="size-4" />记录拜访</Link></Button>
         </div>
       </header>
 
