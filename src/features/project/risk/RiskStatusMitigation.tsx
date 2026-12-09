@@ -4,11 +4,11 @@ import type { RouterOutputs } from "@/providers/trpc";
 import { createBusinessId } from "@/lib/businessId";
 import { RISK_TEXT_LIMIT } from "../../../../contracts/riskEditing";
 import { RISK_STATUS_NOTE_LIMIT } from "../../../../contracts/riskStatus";
-import { riskClosureError } from "../../../../domain/project/riskStatus";
+import { isRiskStatus, riskClosureError } from "../../../../domain/project/riskStatus";
 import type { RiskStatus } from "../../../../domain/project/riskStatus";
 
 type Risk = RouterOutputs["projectRisk"]["list"][number];
-const labels = { open: "待处理", mitigating: "跟进中", closed: "已关闭" };
+const labels: Record<string, string> = { open: "待处理", mitigating: "跟进中", closed: "已关闭" };
 type Submission = { kind: "status" | "measure"; riskId: number; expectedVersion: number;
   operationId: string; status: RiskStatus; mitigation: string; includeNote: boolean };
 
@@ -22,7 +22,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
   const update = trpc.projectRisk.update.useMutation(options);
   const [editing, setEditing] = useState(false);
   const [snapshot, setSnapshot] = useState(risk);
-  const [status, setStatus] = useState<RiskStatus>(risk.status);
+  const [status, setStatus] = useState(risk.status);
   const [measure, setMeasure] = useState(risk.mitigation ?? "");
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
@@ -45,6 +45,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
     if (!canEdit || (changing && !canManage)) {
       setError("当前权限不足，草稿已保留"); return;
     }
+    if (!isRiskStatus(nextStatus)) { setError("风险状态无效，请核对；草稿已保留"); return; }
     const normalized = measure.trim();
     const includeNote = normalized !== (snapshot.mitigation ?? "");
     const max = changing && includeNote ? RISK_STATUS_NOTE_LIMIT : RISK_TEXT_LIMIT;
