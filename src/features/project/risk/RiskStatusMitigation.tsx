@@ -1,0 +1,134 @@
+import { useRef, useState } from "react";
+import { trpc } from "@/providers/trpc";
+import type { RouterOutputs } from "@/providers/trpc";
+import { createBusinessId } from "@/lib/businessId";
+import { RISK_TEXT_LIMIT } from "../../../../contracts/riskEditing";
+import { RISK_STATUS_NOTE_LIMIT } from "../../../../contracts/riskStatus";
+import { riskClosureError } from "../../../../domain/project/riskStatus";
+import type { RiskStatus } from "../../../../domain/project/riskStatus";
+
+type Risk = RouterOutputs["projectRisk"]["list"][number];
+const labels = { open: "待处理", mitigating: "跟进中", closed: "已关闭" };
+type Submission = { kind: "status" | "measure"; riskId: number; expectedVersion: number;
+  operationId: string; status: RiskStatus; mitigation: string; includeNote: boolean };
+
+export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refresh }: {
+  projectId: number; risk: Risk; canManage: boolean; canEdit: boolean;
+  refresh: () => Promise<unknown>;
+}) {
+  const utils = trpc.useUtils();
+  const options = { trpc: { context: { fusionProjectId: projectId } } };
+  const statusMutation = trpc.projectRisk.changeStatus.useMutation(options);
+  const update = trpc.projectRisk.update.useMutation(options);
+  const [editing, setEditing] = useState(false);
+  const [snapshot, setSnapshot] = useState(risk);
+  const [status, setStatus] = useState<RiskStatus>(risk.status);
+  const [measure, setMeasure] = useState(risk.mitigation ?? "");
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const request = useRef<Submission | null>(null);
+  const lock = useRef(false);
+  const changingStatus = status !== snapshot.status;
+  const limit = changingStatus && measure.trim() !== (snapshot.mitigation ?? "")
+    ? RISK_STATUS_NOTE_LIMIT : RISK_TEXT_LIMIT;
+
+  function begin() {
+    setSnapshot(risk); setStatus(risk.status); setMeasure(risk.mitigation ?? "");
+    setEditing(true); setError(""); setNotice(""); setConflict(false);
+  }
+  async function commit(nextStatus = status) {
+    if (lock.current || conflict) return;
+    const changing = nextStatus !== snapshot.status;
+    if (!canEdit || (changing && !canManage)) {
+      setError("当前权限不足，草稿已保留"); return;
+    }
+    const normalized = measure.trim();
+    const includeNote = normalized !== (snapshot.mitigation ?? "");
+    const max = changing && includeNote ? RISK_STATUS_NOTE_LIMIT : RISK_TEXT_LIMIT;
+    if (!request.current && normalized.length > max) {
+      setError(`本次最多 ${max} 字，完整草稿已保留`); return;
+    }
+    const invalid = riskClosureError(nextStatus, normalized);
+    if (!request.current && invalid) { setError(invalid + "，草稿已保留"); return; }
+    if (!request.current && !changing && !includeNote) { setEditing(false); return; }
+    lock.current = true; setBusy(true); setError("");
+    try {
+      request.current ??= { kind: changing ? "status" : "measure", riskId: risk.id,
+        expectedVersion: snapshot.version, operationId: createBusinessId(),
+        status: nextStatus, mitigation: normalized, includeNote };
+      setPending(true);
+      const input = request.current;
+      const result = input.kind === "status"
+        ? await statusMutation.mutateAsync({ riskId: input.riskId, expectedVersion: input.expectedVersion,
+          operationId: input.operationId, status: input.status, ...(input.includeNote ? { note: input.mitigation } : {}) })
+        : await update.mutateAsync({ riskId: input.riskId, expectedVersion: input.expectedVersion,
+          operationId: input.operationId, mitigation: input.mitigation });
+      // Replaying the exact operation confirms its receipt, never a matching field guess.
+      const current = result.risk;
+      request.current = null; setPending(false); setSnapshot(current);
+      utils.projectRisk.list.setData({ projectId }, rows => rows?.map(row => row.id === current.id ? current : row));
+      if (current.status !== input.status || (current.mitigation ?? "") !== input.mitigation) {
+        setConflict(true);
+        setError("原提交已确认，之后已有其他修改；当前保存值已更新，草稿保留，请重新核对");
+      } else { setEditing(false); setNotice("已保存"); }
+      await refresh().catch(() => setNotice("原提交已确认，列表刷新失败，请重新读取"));
+    } catch (e) {
+      const code = (e as { data?: { code?: string } }).data?.code;
+      const definite = ["CONFLICT", "BAD_REQUEST", "FORBIDDEN", "NOT_FOUND"].includes(code ?? "");
+      if (definite) { request.current = null; setPending(false); }
+      setConflict(code === "CONFLICT");
+      setError(definite
+        ? `${e instanceof Error ? e.message : "保存失败"}；草稿已保留`
+        : "保存结果待确认，完整草稿已保留；请核对原提交");
+    } finally { lock.current = false; setBusy(false); }
+  }
+  async function reconcile() {
+    if (lock.current) return;
+    lock.current = true; setBusy(true);
+    try {
+      const rows = await utils.projectRisk.list.fetch({ projectId }, { staleTime: 0 });
+      const current = rows.find(row => row.id === risk.id);
+      if (!current) throw new Error("风险已不存在，草稿已保留");
+      setSnapshot(current); setConflict(false); setError("");
+      setNotice("已读取最新保存值，请比较草稿后显式保存");
+    } catch (e) { setError(e instanceof Error ? e.message : "核对失败，草稿已保留"); }
+    finally { lock.current = false; setBusy(false); }
+  }
+  return <>
+    <div data-field="状态">
+      {editing && canManage ? <select className="fr-select" aria-label={"风险状态 " + risk.code}
+        value={status} disabled={busy || pending}
+        onChange={e => { const next = e.target.value as RiskStatus; setStatus(next); void commit(next); }}>
+        {Object.entries(labels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      </select> : canManage ? <button className="fr-choice" aria-label={"编辑风险状态 " + risk.code} onClick={begin}>
+        <span className={"fr-pill fr-" + risk.status}>{labels[risk.status]}</span>
+      </button> : <span className={"fr-pill fr-" + risk.status}>{labels[risk.status]}</span>}
+    </div>
+    <div data-field="应对" className="min-w-0 space-y-1">
+      {editing ? <>
+        <textarea aria-label={"风险应对 " + risk.code} rows={2} className="w-full min-w-0"
+          value={measure} readOnly={busy || pending || !canEdit}
+          onChange={e => { setMeasure(e.target.value); }}
+          onBlur={() => { if (!error && !conflict && !notice) void commit(); }}
+          onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault(); void commit();
+          } }} />
+        <small>{measure.trim().length}/{limit} 字 · {busy ? "保存中" : pending ? "结果待确认" : "未保存草稿"}</small>
+        <p className="break-all text-xs text-slate-500">已保存（上次核对）：{labels[snapshot.status]} · {snapshot.mitigation || "未填写"}</p>
+        {error && <p role="alert" className="break-all text-xs text-red-600">{error}</p>}
+        <div className="flex flex-wrap gap-2 text-xs">
+          <button disabled={busy || conflict || !canEdit} onClick={() => void commit()}>
+            {pending ? "核对原提交" : "保存应对及状态"}</button>
+          {conflict && <button disabled={busy} onClick={() => void reconcile()}>重新核对</button>}
+          <button disabled={busy || pending} onClick={() => { setEditing(false); setError(""); setConflict(false); }}>取消</button>
+        </div>
+      </> : canEdit ? <button className={"fr-text" + (risk.mitigation ? "" : " is-empty")}
+        aria-label={"风险应对 " + risk.code} onClick={begin}>{risk.mitigation || "点击填写应对"}</button>
+        : <span className="fr-text">{risk.mitigation || "—"}</span>}
+      {notice && <small role="status">{notice}</small>}
+    </div>
+  </>;
+}

@@ -1,3 +1,6 @@
+import { isBrowserProject } from "./demo/enabled";
+import { RiskStatusMitigation } from "@/features/project/risk/RiskStatusMitigation";
+import { riskCounts } from "../../../../domain/project/riskStatus";
 import { RiskPeople } from "./RiskPeople";
 import { RiskFieldEditor } from "./RiskFieldEditor";
 import { createBusinessId } from "@/lib/businessId";
@@ -26,159 +29,11 @@ import { RiskImages } from "./RiskImages";
 type Risk = RouterOutputs["projectRisk"]["list"][number];
 type Props = { projectId: number; canEdit: boolean };
 type Level = "high" | "medium" | "low";
-type Status = "open" | "mitigating" | "closed";
 const levels: Record<Level, string> = {
   high: "高风险",
   medium: "中风险",
   low: "低风险",
 };
-const statuses: Record<Status, string> = {
-  open: "待处理",
-  mitigating: "跟进中",
-  closed: "已关闭",
-};
-
-function RiskText({
-  label,
-  value,
-  editable,
-  required,
-  initiallyEditing,
-  save,
-}: {
-  label: string;
-  value: string;
-  editable: boolean;
-  required?: boolean;
-  initiallyEditing?: boolean;
-  save: (next: string) => Promise<void>;
-}) {
-  const [draft, setDraft] = useState<string | null>(
-    initiallyEditing ? value : null
-  );
-  const [saving, setSaving] = useState(false);
-  const notify = useNotify();
-  function fit(element: HTMLTextAreaElement) {
-    element.style.height = "auto";
-    element.style.height = element.scrollHeight + "px";
-  }
-  async function commit() {
-    if (draft === null || saving) return;
-    const next = draft.trim();
-    if (required && !next) {
-      notify.error("风险内容不能为空，已保留原内容");
-      setDraft(null);
-      return;
-    }
-    if (next !== value) {
-      setSaving(true);
-      try {
-        await save(next);
-      } catch (error) {
-        notify.error(
-          "保存失败",
-          error instanceof Error ? error.message : undefined
-        );
-        return;
-      } finally {
-        setSaving(false);
-      }
-    }
-    setDraft(null);
-  }
-  if (!editable) return <span className="fr-text">{value || "—"}</span>;
-  if (draft === null)
-    return (
-      <button
-        className={"fr-text" + (value ? "" : " is-empty")}
-        aria-label={label}
-        onClick={() => setDraft(value)}
-      >
-        {value || "点击填写应对"}
-      </button>
-    );
-  return (
-    <textarea
-      autoFocus
-      onFocus={e => {
-        fit(e.currentTarget);
-        if (initiallyEditing) e.currentTarget.select();
-      }}
-      rows={1}
-      aria-label={label}
-      value={draft}
-      maxLength={5000}
-      disabled={saving}
-      onChange={e => {
-        setDraft(e.target.value);
-        fit(e.currentTarget);
-      }}
-      onBlur={() => void commit()}
-      onKeyDown={e => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          setDraft(null);
-        }
-        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-          e.preventDefault();
-          e.currentTarget.blur();
-        }
-      }}
-    />
-  );
-}
-
-function RiskChoice<T extends string>({
-  label,
-  value,
-  options,
-  editable,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: Record<T, string>;
-  editable: boolean;
-  onChange: (value: T) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const badge = <span className={"fr-pill fr-" + value}>{options[value]}</span>;
-  if (!editable) return badge;
-  if (!editing)
-    return (
-      <button
-        className="fr-choice"
-        aria-label={"编辑" + label}
-        onClick={() => setEditing(true)}
-      >
-        {badge}
-      </button>
-    );
-  return (
-    <select
-      className="fr-select"
-      aria-label={label}
-      value={value}
-      autoFocus
-      onBlur={() => setEditing(false)}
-      onKeyDown={e => {
-        if (e.key === "Escape") setEditing(false);
-      }}
-      onChange={e => {
-        onChange(e.target.value as T);
-        setEditing(false);
-      }}
-    >
-      {Object.keys(options).map(key => (
-        <option key={key} value={key}>
-          {options[key as T]}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 function Photo({
   image,
   userId,
@@ -238,13 +93,11 @@ export function FusionRisks({ projectId, canEdit }: Props) {
   const utils = trpc.useUtils();
   const flags = trpc.project.featureFlags.useQuery();
   const detail = trpc.project.get.useQuery({ projectId });
-  const query = trpc.projectRisk.list.useQuery({ projectId });
+  const query = trpc.projectRisk.list.useQuery({ projectId }, { staleTime: 0 });
   const people = trpc.projectRisk.people.useQuery({ projectId });
   const mutationOptions = { trpc: { context: { fusionProjectId: projectId } } };
   const create = trpc.projectRisk.create.useMutation(mutationOptions);
   const update = trpc.projectRisk.update.useMutation(mutationOptions);
-  const changeStatus =
-    trpc.projectRisk.changeStatus.useMutation(mutationOptions);
   const [extras, setExtras] = useProjectLocal<RiskExtras>(
     projectId,
     "riskExtras",
@@ -269,27 +122,9 @@ export function FusionRisks({ projectId, canEdit }: Props) {
       utils.projectRisk.people.invalidate({ projectId }),
       utils.project.get.invalidate({ projectId }),
       utils.project.getOverview.invalidate({ projectId }),
+      utils.project.list.invalidate(),
     ]);
   };
-  async function editRisk(
-    risk: Risk,
-    fields: {
-      description?: string;
-      mitigation?: string;
-      likelihood?: Level;
-      ownerUserId?: number | null;
-    }
-  ) {
-    try {
-      await update.mutateAsync({
-        riskId: risk.id,
-        expectedVersion: risk.version,
-        ...fields,
-      });
-    } finally {
-      await refresh();
-    }
-  }
   async function saveField(risk: Risk, field: "description" | "likelihood", value: string, version: number, operationId: string) {
     await update.mutateAsync({ riskId: risk.id, expectedVersion: version, operationId,
       ...(field === "description" ? { description: value } : { likelihood: value as Level }) });
@@ -338,14 +173,15 @@ export function FusionRisks({ projectId, canEdit }: Props) {
     }
   }
   const visible = (query.data ?? [])
-    .filter(risk => !extras[risk.id]?.hidden)
+    .filter(risk => !isBrowserProject(projectId) || !extras[risk.id]?.hidden)
     .sort((a, b) => a.id - b.id);
+  const counts = riskCounts(visible);
   const busy =
-    create.isPending || update.isPending || changeStatus.isPending;
+    create.isPending || update.isPending;
   return (
     <section className="fr-panel" aria-labelledby="fusion-project-risk">
       <header>
-        <h2 id="fusion-project-risk">项目风险</h2>
+        <h2 id="fusion-project-risk">项目风险 <small>未关闭 {counts.unclosed} · 已关闭 {counts.closed}</small></h2>
         {editable && (
           <Button
             size="sm"
@@ -360,7 +196,8 @@ export function FusionRisks({ projectId, canEdit }: Props) {
       </header>
       {people.isError && <p role="alert">人员读取失败，<button onClick={() => void people.refetch()}>重新读取人员</button></p>}
       {createError && <p role="alert">{createError}</p>}
-      {query.isError ? (
+      {query.isError && <p role="alert">读取失败，已保留当前内容与草稿。<button onClick={() => void query.refetch()}>重新读取风险</button></p>}
+      {query.isError && !query.data ? (
         <p role="alert">
           {query.error.message}{" "}
           <button onClick={() => void query.refetch()}>重试</button>
@@ -404,42 +241,11 @@ export function FusionRisks({ projectId, canEdit }: Props) {
                     save={(value, version, id) => saveField(risk, "likelihood", value, version, id)}
                     reload={() => reloadField(risk.id, "likelihood")} />
                 </div>
-                <div data-field="状态">
-                  <RiskChoice
-                    label={"风险状态 " + risk.code}
-                    value={risk.status as Status}
-                    options={statuses}
-                    editable={!!manage && !busy}
-                    onChange={status => {
-                      if (status === "closed" && !risk.mitigation?.trim()) {
-                        notify.error("关闭风险前请填写应对措施");
-                        return;
-                      }
-                      void run(async () => {
-                        try {
-                          await changeStatus.mutateAsync({
-                            riskId: risk.id,
-                            expectedVersion: risk.version,
-                            status,
-                          });
-                        } finally {
-                          await refresh();
-                        }
-                      });
-                    }}
-                  />
-                </div>
-                <div data-field="应对">
-                  <RiskText
-                    editable={editable}
-                    label={"风险应对 " + risk.code}
-                    value={risk.mitigation ?? ""}
-                    save={mitigation => editRisk(risk, { mitigation })}
-                  />
-                </div>
+                <RiskStatusMitigation projectId={projectId} risk={risk}
+                  canManage={!!manage} canEdit={canEditRisk} refresh={refresh} />
                 <div data-field="图片" className="min-w-0">
                   <RiskImages key={`${user?.id}:${risk.id}`} projectId={projectId} riskId={risk.id}
-                    editable={editable && (!!manage || risk.ownerUserId === user?.id)} />
+                    editable={editable && (!!manage || risk.ownerUserId === user?.id)} onChanged={() => void refresh()} />
                   {!!extra.images?.length && <div className="mt-2 space-y-1">
                     <p className="text-[11px] text-zinc-500">旧图片仅保存在本账号当前浏览器，尚未上传；请另存后手动上传。</p>
                     <div className="fr-images">

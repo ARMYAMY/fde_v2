@@ -1,3 +1,5 @@
+import { isBrowserProject } from "@/components/project/fusion/demo/enabled";
+import { riskCounts } from "../../domain/project/riskStatus";
 import { useState } from "react";
 import {
   Link,
@@ -44,7 +46,7 @@ import "@/components/project/fusion/ShellIntegration.css";
 export default function ProjectOverview() {
   useProjectSessionSync();
   const id = Number(useParams().projectId);
-  const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
+  const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false, staleTime: 0 });
   const detail = trpc.project.get.useQuery(
     { projectId: id },
     {
@@ -120,7 +122,7 @@ function ProjectContent({ detail }: { detail: ProjectDetail }) {
   );
   const risks = trpc.projectRisk.list.useQuery(
     { projectId: id },
-    { retry: false }
+    { retry: false, staleTime: 0 }
   );
   const rawTab =
     params.get("tab") || location.pathname.split("/")[3] || "overview";
@@ -128,9 +130,7 @@ function ProjectContent({ detail }: { detail: ProjectDetail }) {
   const active = findProjectDetailTab(rawTab, allowed)?.id ?? "overview";
   const common = { projectId: id, canEdit: abilities.canEdit };
   const values = presentationValues(detail, extra);
-  const riskCount = risks.data?.filter(
-    risk => !riskExtra[risk.id]?.hidden && risk.status !== "closed"
-  ).length;
+  const riskCount = riskCounts((risks.data ?? []).filter(risk => !isBrowserProject(id) || !riskExtra[risk.id]?.hidden)).unclosed;
   function changeTab(tab: string) {
     navigate({
       pathname: `/projects/${id}`,
