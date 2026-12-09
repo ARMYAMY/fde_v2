@@ -10,3 +10,16 @@ export const riskEditFields = z.object({
   mitigation: z.string().trim().max(RISK_TEXT_LIMIT).nullable().optional(),
   ownerUserId: z.number().int().positive().nullable().optional(),
 });
+
+export type RiskEditFields = z.infer<typeof riskEditFields>;
+export type RiskCreateInput = RiskEditFields & {
+  description: string;
+  projectId: number;
+  expectedProjectVersion: number;
+  operationId?: string;
+};
+export type RiskUpdateInput = RiskEditFields & {
+  riskId: number;
+  expectedVersion: number;
+  operationId?: string;
+};

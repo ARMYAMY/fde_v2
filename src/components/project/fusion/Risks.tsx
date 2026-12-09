@@ -1,6 +1,7 @@
 import { RiskPeople } from "./RiskPeople";
 import { RiskFieldEditor } from "./RiskFieldEditor";
 import { createBusinessId } from "@/lib/businessId";
+import { defaultRiskOwner } from "../../../../domain/project/riskEditing";
 import { useEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
@@ -265,6 +266,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
     detail.data?.abilities.canEdit === true &&
     flags.data?.projectMemoryWrite === true;
   const manage = editable && detail.data?.abilities.canManage;
+  const members = detail.data?.members ?? [];
   const refresh = async () => {
     await Promise.all([
       utils.projectRisk.list.invalidate({ projectId }),
@@ -310,7 +312,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
         pendingCreate.current ??= { projectId,
           expectedProjectVersion: detail.data!.project.version,
           operationId: createBusinessId(), description: "新风险", likelihood: "medium",
-          ownerUserId: user!.id };
+          ownerUserId: defaultRiskOwner(user!.id, detail.data!.project.ownerUserId, members) };
         setHasPendingCreate(true);
         const created = await create.mutateAsync(pendingCreate.current);
         pendingCreate.current = null; setHasPendingCreate(false);
