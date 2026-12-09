@@ -1,4 +1,6 @@
 import { RiskPeople } from "./RiskPeople";
+import { RiskFieldEditor } from "./RiskFieldEditor";
+import { createBusinessId } from "@/lib/businessId";
 import { useEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
@@ -249,6 +251,9 @@ export function FusionRisks({ projectId, canEdit }: Props) {
     "riskExtras",
     {}
   );
+  const pendingCreate = useRef<Parameters<typeof create.mutateAsync>[0] | null>(null);
+  const [hasPendingCreate, setHasPendingCreate] = useState(false);
+  const [createError, setCreateError] = useState("");
   const [createdId, setCreatedId] = useState<number>();
   const [view, setView] = useState<{ name: string; url: string } | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -287,6 +292,41 @@ export function FusionRisks({ projectId, canEdit }: Props) {
     } finally {
       await refresh();
     }
+  }
+  async function saveField(risk: Risk, field: "description" | "likelihood", value: string, version: number, operationId: string) {
+    await update.mutateAsync({ riskId: risk.id, expectedVersion: version, operationId,
+      ...(field === "description" ? { description: value } : { likelihood: value as Level }) });
+    await refresh().catch(() => undefined);
+  }
+  async function reloadField(riskId: number, field: "description" | "likelihood") {
+    const rows = await utils.projectRisk.list.fetch({ projectId }, { staleTime: 0 });
+    const risk = rows.find(row => row.id === riskId);
+    if (!risk) throw new Error("风险已不存在");
+    return { value: risk[field], version: risk.version };
+  }
+  async function addRisk() {
+    await run(async () => {
+      setCreateError("");
+      try {
+        pendingCreate.current ??= { projectId,
+          expectedProjectVersion: detail.data!.project.version,
+          operationId: createBusinessId(), description: "新风险", likelihood: "medium",
+          ownerUserId: user!.id };
+        setHasPendingCreate(true);
+        const created = await create.mutateAsync(pendingCreate.current);
+        pendingCreate.current = null; setHasPendingCreate(false);
+        setCreatedId(created.id);
+        notify.success("风险已新增");
+        await refresh().catch(() => undefined);
+      } catch (e) {
+        const code = (e as { data?: { code?: string } }).data?.code;
+        if (["CONFLICT", "BAD_REQUEST", "FORBIDDEN", "NOT_FOUND"].includes(code ?? "")) {
+          pendingCreate.current = null; setHasPendingCreate(false);
+        }
+        setCreateError(e instanceof Error ? e.message : "新增结果未确认，请重试原提交");
+        await refresh().catch(() => undefined);
+      }
+    });
   }
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
@@ -363,28 +403,15 @@ export function FusionRisks({ projectId, canEdit }: Props) {
             size="sm"
             variant="outline"
             disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const created = await create.mutateAsync({
-                  projectId,
-                  expectedProjectVersion: detail.data!.project.version,
-                  description: "新风险",
-                  likelihood: "medium",
-                  ownerUserId:
-                    members.find(m => m.userId === user?.id)?.userId ??
-                    detail.data!.project.ownerUserId,
-                });
-                setCreatedId(created.id);
-                await refresh();
-              })
-            }
+            onClick={() => void addRisk()}
           >
             <Plus size={16} />
-            新增风险
+            {hasPendingCreate ? "重试新增风险" : "新增风险"}
           </Button>
         )}
       </header>
       {people.isError && <p role="alert">人员读取失败，<button onClick={() => void people.refetch()}>重新读取人员</button></p>}
+      {createError && <p role="alert">{createError}</p>}
       {query.isError ? (
         <p role="alert">
           {query.error.message}{" "}
@@ -405,6 +432,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
           </div>
           {visible.map(risk => {
             const extra = extras[risk.id] ?? {};
+            const canEditRisk = editable && (!!manage || risk.ownerUserId === user?.id);
             return (
               <article
                 className="fr-row fr-grid"
@@ -412,29 +440,21 @@ export function FusionRisks({ projectId, canEdit }: Props) {
                 aria-label={"风险卡片 " + risk.description}
               >
                 <div data-field="风险">
-                  <RiskText
-                    label={"风险内容 " + risk.code}
-                    editable={editable}
-                    initiallyEditing={risk.id === createdId}
-                    required
-                    value={risk.description}
-                    save={description => editRisk(risk, { description })}
-                  />
+                  <RiskFieldEditor label={"风险内容 " + risk.code}
+                    editable={canEditRisk} initiallyEditing={risk.id === createdId}
+                    value={risk.description} version={risk.version}
+                    save={(value, version, id) => saveField(risk, "description", value, version, id)}
+                    reload={() => reloadField(risk.id, "description")} />
                 </div>
                 <RiskPeople projectId={projectId} riskId={risk.id} code={risk.code}
                   roster={people.data?.risks.find(row => row.riskId === risk.id)}
                   eligible={people.data?.eligible ?? []} canManage={!!manage}
                   hasLegacySelection={!!extra.collaborators?.length} refresh={refresh} />
                 <div data-field="程度">
-                  <RiskChoice
-                    label={"风险程度 " + risk.code}
-                    value={risk.likelihood as Level}
-                    options={levels}
-                    editable={editable && !busy}
-                    onChange={likelihood =>
-                      void run(() => editRisk(risk, { likelihood }))
-                    }
-                  />
+                  <RiskFieldEditor label={"风险程度 " + risk.code}
+                    editable={canEditRisk} value={risk.likelihood} version={risk.version} levels={levels}
+                    save={(value, version, id) => saveField(risk, "likelihood", value, version, id)}
+                    reload={() => reloadField(risk.id, "likelihood")} />
                 </div>
                 <div data-field="状态">
                   <RiskChoice
