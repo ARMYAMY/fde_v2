@@ -145,6 +145,31 @@ it("preserves images across description and personnel edits and rechecks the for
   expect((await riskClient(5).projectRisk.people.query({ projectId: 1 })).risks[0].collaborators.map(person => person.userId)).toEqual([2]);
 });
 
+it("keeps private images usable on an unassigned risk after the project owner is disabled", async () => {
+  const original = await upload(randomUUID(), 2);
+  expect(original.response.status).toBe(200);
+  db.update(schema.users).set({ role: "admin" }).where(eq(schema.users.id, 4)).run();
+  const admin = riskClient(4);
+  await admin.userAdmin.disable.mutate({ id: 1 });
+  const detail = await admin.project.get.query({ projectId: 1 });
+  expect(detail.members.some(person => person.userId === 1)).toBe(true);
+  expect(detail.members.some(person => person.userId === 4)).toBe(false);
+  const risk = await admin.projectRisk.create.mutate({ projectId: 1, expectedProjectVersion: detail.project.version,
+    description: "停用项目负责人后的未分配风险", ownerUserId: null });
+  expect(risk.ownerUserId).toBeNull();
+  const newRoot = `/api/project-risk-images/1/${risk.id}`;
+  const key = randomUUID(), form = new FormData();
+  form.set("key", key); form.set("file", new File([new Uint8Array(png)], "unassigned.png", { type: "image/png" }));
+  expect((await request(`${newRoot}/uploads`, "POST", 4, form)).status).toBe(200);
+  const url = `${newRoot}/images/${key}`;
+  expect(Buffer.from(await (await request(url, "GET", 2)).arrayBuffer())).toEqual(png);
+  expect((await request(url, "GET", 1)).status).toBe(401);
+  expect((await request(url, "DELETE", 2)).status).toBe(403);
+  expect((await request(url, "DELETE", 4)).status).toBe(200);
+  expect((await request(url, "GET", 2)).status).toBe(404);
+  expect(Buffer.from(await (await image(original.key, 2)).arrayBuffer())).toEqual(png);
+});
+
 it("rejects mismatched MIME, corruption, fake signatures, oversized images and active slot overflow", async () => {
   for (const [bytes, name, type] of [[png, "bad.svg", "image/svg+xml"], [png, "bad.jpg", "image/jpeg"],
     [png.subarray(0, 30), "truncated.png", "image/png"], [Buffer.from([137,80,78,71,13,10,26,10]), "fake.png", "image/png"],
