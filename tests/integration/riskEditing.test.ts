@@ -142,6 +142,32 @@ it("allows a nonmember administrator to create for a project member and replay o
   expect((await f.api.projectRisk.list({ projectId: f.project.id }))[0]).toMatchObject({ id: created.id, ownerUserId: f.owner.id, createdBy: admin.id });
 });
 
+it("selects creation defaults from approved active members while preserving disabled historical membership", async () => {
+  const f = fixture();
+  const admin = db.insert(schema.users).values({ username: "default-admin", passwordHash: "fixture-no-login", status: "approved", role: "admin" }).returning().get();
+  const api = f.client(admin);
+  const input = { projectId: f.project.id };
+  expect((await api.projectRisk.createDefaults(input)).ownerUserId).toBe(f.owner.id);
+  expect((await f.memberApi.projectRisk.createDefaults(input)).ownerUserId).toBe(f.member.id);
+  await api.userAdmin.disable({ id: f.owner.id });
+  expect((await api.project.get(input)).members.some(member => member.userId === f.owner.id)).toBe(true);
+  const counts = () => [schema.projectRisks, schema.projectEvents, schema.auditLogs, schema.domainOutbox].map(table => db.select().from(table).all().length);
+  const beforeRead = counts();
+  const defaults = await api.projectRisk.createDefaults(input);
+  expect(defaults).toEqual({ ownerUserId: null, expectedProjectVersion: f.version() });
+  expect(counts()).toEqual(beforeRead);
+  const request = { ...input, ...defaults, operationId: randomUUID(), description: "停用负责人后的新风险" };
+  const row = await api.projectRisk.create(request);
+  await api.userAdmin.enable({ id: f.owner.id });
+  expect((await api.projectRisk.createDefaults(input)).ownerUserId).toBe(f.owner.id);
+  expect((await api.projectRisk.create(request))).toMatchObject({ id: row.id, ownerUserId: null });
+  expect(db.select().from(schema.projectRisks).all()).toHaveLength(1);
+  db.update(schema.projectMembers).set({ role: "observer" }).where(eq(schema.projectMembers.userId, f.member.id)).run();
+  await expect(f.memberApi.projectRisk.createDefaults(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await api.userAdmin.disable({ id: f.member.id });
+  await expect(f.memberApi.projectRisk.createDefaults(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
+
 it("rolls back field/version/audit/outbox together when updating the event fails", async () => {
   const f = fixture();
   const row = await f.api.projectRisk.create({ projectId: f.project.id, expectedProjectVersion: f.version(), description: "原内容", ownerUserId: f.owner.id });

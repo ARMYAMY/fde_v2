@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, afterEach, afterAll, describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
@@ -73,6 +74,39 @@ async function fixture() {
 }
 
 describe("risk personnel through authenticated HTTP and real SQLite", () => {
+  it("keeps disabled owners as history, excludes them from new assignments and replays an unassigned create", async () => {
+    const f = await fixture();
+    db.update(schema.users).set({ role: "admin" }).where(eq(schema.users.id, f.outsider.id)).run();
+    const admin = await f.client(f.outsider.id);
+    await admin.userAdmin.disable.mutate({ id: f.owner.id });
+    expect(db.select().from(schema.projectMembers).where(eq(schema.projectMembers.userId, f.owner.id)).get()?.leftAt).toBeNull();
+    const roster = await admin.projectRisk.people.query({ projectId: f.project.id });
+    expect(roster.eligible.map(person => person.userId)).not.toContain(f.owner.id);
+    expect(roster.risks[0].ownerUserId).toBe(f.owner.id);
+    const before = f.stored();
+    const defaults = await admin.projectRisk.createDefaults.query({ projectId: f.project.id });
+    expect(defaults).toEqual({ ownerUserId: null, expectedProjectVersion: before.project!.version });
+    expect(f.stored()).toEqual(before);
+    const input = { projectId: f.project.id, ...defaults,
+      description: "Unassigned after owner disabled", operationId: randomUUID() };
+    await expect(admin.projectRisk.create.mutate({ ...input, ownerUserId: f.owner.id }))
+      .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    expect(f.stored()).toEqual(before);
+    const lost = await f.client(f.outsider.id, true);
+    await expect(lost.projectRisk.create.mutate(input)).rejects.toThrow();
+    const committed = f.stored();
+    const created = await admin.projectRisk.create.mutate(input);
+    expect(created.ownerUserId).toBeNull();
+    expect(f.stored()).toEqual(committed);
+    const rows = await f.reader.projectRisk.list.query({ projectId: f.project.id });
+    expect(rows).toHaveLength(2);
+    expect(rows.find(row => row.id === created.id)).toMatchObject({ ownerUserId: null, description: input.description });
+    expect(rows.find(row => row.id === f.risk.id)?.ownerUserId).toBe(f.owner.id);
+    await expect(admin.projectRisk.assignPeople.mutate({ riskId: created.id, expectedVersion: 0,
+      ownerUserId: f.owner.id, collaboratorIds: [] })).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    expect(f.stored()).toEqual(committed);
+  });
+
   it("lets a nonmember admin manage valid members without making that admin assignable", async () => {
     const f = await fixture();
     db.update(schema.users).set({ role: "admin" }).where(eq(schema.users.id, f.outsider.id)).run();
