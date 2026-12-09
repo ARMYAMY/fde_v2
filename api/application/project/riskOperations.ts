@@ -6,6 +6,7 @@ import type {
 import type { ProjectActor } from "../../../domain/project/access";
 import { canManageProject } from "../../../domain/project/access";
 import { defaultRiskOwner, nextRiskCode } from "../../../domain/project/riskEditing";
+import { riskClosureError } from "../../../domain/project/riskStatus";
 import { riskOperationKey } from "../../core/project/riskOperationKey";
 import { riskEditingTransaction } from "../../../db/repositories/project-risk/riskEditingRepository";
 import type { RiskEditingStore } from "../../../db/repositories/project-risk/riskEditingRepository";
@@ -27,12 +28,12 @@ export function getRiskCreateDefaults(actor: ProjectActor, projectId: number) {
   });
 }
 
-function receipt(
-  store: RiskEditingStore,
+export function resolveRiskOperation(
+  store: Pick<RiskEditingStore, "findReceipt" | "access">,
   projectId: number,
   actorId: number,
   action: string,
-  input: RiskCreateInput | RiskUpdateInput
+  input: { operationId?: string }
 ) {
   const { uniqueKey, fingerprint, metadata } = riskOperationKey(
     projectId,
@@ -60,7 +61,7 @@ function receipt(
 export function createRisk(actor: ProjectActor, input: RiskCreateInput) {
   return riskEditingTransaction(store => {
     const access = requireRiskProject(store.access, actor, input.projectId);
-    const op = receipt(store, input.projectId, actor.id, "create", input);
+    const op = resolveRiskOperation(store, input.projectId, actor.id, "create", input);
     if (op.replay) return op.replay;
     if (access.project.version !== input.expectedProjectVersion)
       throw new TRPCError({
@@ -110,7 +111,7 @@ export function createRisk(actor: ProjectActor, input: RiskCreateInput) {
 export function updateRisk(actor: ProjectActor, input: RiskUpdateInput) {
   return riskEditingTransaction(store => {
     const access = requireRiskAccess(store.access, actor, input.riskId);
-    const op = receipt(store, access.project.id, actor.id, "update", input);
+    const op = resolveRiskOperation(store, access.project.id, actor.id, "update", input);
     if (op.replay) return { ok: true, risk: op.replay };
     const {
       operationId: _operationId,
@@ -118,6 +119,10 @@ export function updateRisk(actor: ProjectActor, input: RiskUpdateInput) {
       riskId,
       ...patch
     } = input;
+    if (patch.mitigation !== undefined) {
+      const error = riskClosureError(access.risk.status, patch.mitigation);
+      if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
+    }
     if (
       patch.ownerUserId !== undefined &&
       !canManageProject(access.actor, access.project)

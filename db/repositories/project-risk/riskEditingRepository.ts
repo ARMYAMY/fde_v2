@@ -30,7 +30,7 @@ function createRiskEditingStore(tx: AppTransaction) {
         .all(),
     insert: (row: typeof projectRisks.$inferInsert) =>
       tx.insert(projectRisks).values(row).returning().get(),
-    update: (riskId: number, expectedVersion: number, patch: RiskEditFields) =>
+    update: (riskId: number, expectedVersion: number, patch: RiskEditFields & { status?: "open" | "mitigating" | "closed" }) =>
       tx
         .update(projectRisks)
         .set({
