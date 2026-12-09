@@ -35,6 +35,8 @@ import { presetIconSvg } from "@/components/icons/presetIcons";
 import { findProjectDetailTab } from '@/components/project/projectDetailTabs';
 import { createBusinessId } from '@/lib/businessId';
 import { MAX_VISIT_MATERIAL_LENGTH } from '@contracts/visitMaterials';
+import { KnowledgePackReview } from '@/components/knowledge-pack/KnowledgePackReview';
+import { invalidReviewNumbers, reviewRecord } from '@/components/knowledge-pack/reviewFields';
 
  type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
  type Mode = 'audio' | 'text';
@@ -58,6 +60,7 @@ interface ProcessState {
   materialSubmissionId: string | null;
   textFileName: string | null;
   textFileStatus: 'reading' | 'invalid' | null;
+  reviewNumberDrafts: Record<string, string>;
 }
 
 const STORAGE_KEY = 'fde_generate_state';
@@ -128,6 +131,7 @@ const initialState: ProcessState = {
   materialSubmissionId: null,
   textFileName: null,
   textFileStatus: null,
+  reviewNumberDrafts: {},
 };
 
 /** 生成客户知识包的主 CTA：纯色品牌红，禁用态保持高对比，音频/文字两种模式共用。 */
@@ -210,6 +214,8 @@ export default function ProcessRecording() {
   const textFileInputRef = useRef<HTMLInputElement>(null);
   const textFileRequest = useRef(0);
   const materialSaveInFlight = useRef(false);
+  const packSaveInFlight = useRef(false);
+  const [reviewDraftSaveFailed, setReviewDraftSaveFailed] = useState(false);
   const utils = trpc.useUtils();
   const { user } = useAuth();
 
@@ -417,6 +423,7 @@ export default function ProcessRecording() {
         step: 'review',
         rawResponse: response,
         parsedJson: json,
+        reviewNumberDrafts: {},
         error: json ? '' : 'AI 返回的内容无法解析为有效 JSON，建议点击“重新处理”重试，或查看原始响应手动处理。',
       });
     } catch (err: unknown) {
@@ -444,8 +451,15 @@ export default function ProcessRecording() {
 
   // ── Step 3: Save ────────────────────────────────────────
 
+  const handleReviewEdit = (parsedJson: object, reviewNumberDrafts: Record<string, string>) => {
+    const edited = { ...state, parsedJson, reviewNumberDrafts };
+    setReviewDraftSaveFailed(!saveState(edited));
+    setState(edited);
+  };
+
   const handleSave = async () => {
-    if (!state.parsedJson || !state.customerName) return;
+    if (packSaveInFlight.current || !reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || !state.customerName) return;
+    if (invalidReviewNumbers(state.reviewNumberDrafts)) return;
     if (!state.customerIndustry) {
       update({ error: '请选择客户行业' });
       return;
@@ -454,6 +468,7 @@ export default function ProcessRecording() {
       update({ error: '请填写第几次拜访' });
       return;
     }
+    packSaveInFlight.current = true;
     setSaving(true);
 
     // slug = name-normalized + visitNumber，确保同一客户不同次拜访有不同记录
@@ -498,6 +513,7 @@ export default function ProcessRecording() {
       const msg = err instanceof Error ? err.message : '保存失败';
       update({ error: `保存到数据库失败: ${msg}` });
     } finally {
+      packSaveInFlight.current = false;
       setSaving(false);
     }
   };
@@ -574,8 +590,10 @@ export default function ProcessRecording() {
 
   // 解析失败/需要调整时回到输入页重试：保留客户信息与材料，只清空上一次模型结果。
   const handleRetry = () => {
+    if (packSaveInFlight.current) return;
     setStreamText('');
-    update({ step: 'upload', error: '', rawResponse: '', parsedJson: null });
+    setReviewDraftSaveFailed(false);
+    update({ step: 'upload', error: '', rawResponse: '', parsedJson: null, reviewNumberDrafts: {} });
     setCancelNotice('已保留客户信息与材料，可直接重新生成客户知识包。');
   };
 
@@ -601,7 +619,7 @@ export default function ProcessRecording() {
   // ── Render ──────────────────────────────────────────────
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="mx-auto min-w-0 max-w-6xl space-y-6">
       {/* Header */}
       <div className="space-y-2">
         <Link to={back.path} replace className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-600 hover:bg-black/5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed1c24]">
@@ -609,8 +627,8 @@ export default function ProcessRecording() {
           {back.label}
         </Link>
         <div>
-          <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#18181b]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>录音处理</h1>
-          <p className="text-sm text-[#71717a]">上传音频自动转写，或直接上传已转写文字，AI 生成客户知识包</p>
+          <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#18181b]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>知识包生成</h1>
+          <p className="text-sm text-[#71717a]">将本次沟通资料整理成客户知识包，核对后保存；也可先保存资料，稍后处理。</p>
         </div>
       </div>
 
@@ -635,12 +653,12 @@ export default function ProcessRecording() {
 
       {/* Progress Steps */}
       {state.step !== 'saved' && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2" aria-label="知识包生成步骤">
           {[
-            { key: 'upload', label: '输入' },
+            { key: 'upload', label: '添加资料' },
             ...(state.mode === 'audio' ? [{ key: 'transcribing', label: '转写' }] : []),
-            { key: 'processing', label: 'AI处理' },
-            { key: 'review', label: '审核' },
+            { key: 'processing', label: '整理并预览' },
+            { key: 'review', label: '核对与保存' },
           ].map((s, i, arr) => {
             const stepOrder: Step[] = ['upload', 'transcribing', 'processing', 'review', 'saved'];
             const currentIdx = stepOrder.indexOf(state.step);
@@ -700,56 +718,11 @@ export default function ProcessRecording() {
       /*  MODE: UPLOAD                              */}
       {/* ═══════════════════════════════════════════ */}
       {state.step === 'upload' && (
-        <div className="space-y-5">
-          {/* Mode Switcher */}
-          <Card>
-            <CardContent className="p-5">
-              <p className="text-xs text-[#71717a] mb-3 font-medium">选择输入方式</p>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  onClick={() => switchMode('audio')}
-                  className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left ${
-                    state.mode === 'audio'
-                      ? 'border-[#ed1c24] bg-red-50'
-                      : 'border-[#e4e4e7] hover:border-[#ed1c24]/50'
-                  }`}
-                >
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                    state.mode === 'audio' ? 'bg-[#ed1c24] text-white' : 'bg-zinc-100 text-zinc-500'
-                  }`}>
-                    <Mic className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-[#18181b]">上传录音文件</p>
-                    <p className="text-xs text-[#71717a]">自动语音转写 + AI 处理</p>
-                  </div>
-                </button>
-                <button
-                  onClick={() => switchMode('text')}
-                  className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left ${
-                    state.mode === 'text'
-                      ? 'border-[#ed1c24] bg-red-50'
-                      : 'border-[#e4e4e7] hover:border-[#ed1c24]/50'
-                  }`}
-                >
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                    state.mode === 'text' ? 'bg-[#ed1c24] text-white' : 'bg-zinc-100 text-zinc-500'
-                  }`}>
-                    <Type className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-[#18181b]">上传转写文字</p>
-                    <p className="text-xs text-[#71717a]">直接 AI 处理，跳过转写</p>
-                  </div>
-                </button>
-              </div>
-            </CardContent>
-          </Card>
-
+        <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
           {/* Metadata Form */}
-          <Card>
+          <Card className="h-fit min-w-0">
             <CardContent className="p-5 space-y-4">
-              <p className="text-xs text-[#71717a] font-medium">客户与拜访信息</p>
+              <h2 className="text-sm font-semibold text-zinc-900">客户与本次拜访</h2>
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
@@ -876,6 +849,53 @@ export default function ProcessRecording() {
                   onChange={e => update({ participants: e.target.value })}
                   placeholder="例如：客户CTO、我方FDE"
                 />
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="min-w-0 space-y-5">
+            <div><h2 className="text-sm font-semibold text-zinc-900">添加拜访资料</h2><p className="mt-1 text-xs leading-5 text-zinc-500">先选择已有的录音或文字入口。当前一次处理一份正文；同次补录与多批材料仍由后续入口接入。</p></div>
+          {/* Mode Switcher */}
+          <Card>
+            <CardContent className="p-5">
+              <p className="text-xs text-[#71717a] mb-3 font-medium">选择输入方式</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <button
+                  onClick={() => switchMode('audio')}
+                  className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left ${
+                    state.mode === 'audio'
+                      ? 'border-[#ed1c24] bg-red-50'
+                      : 'border-[#e4e4e7] hover:border-[#ed1c24]/50'
+                  }`}
+                >
+                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+                    state.mode === 'audio' ? 'bg-[#ed1c24] text-white' : 'bg-zinc-100 text-zinc-500'
+                  }`}>
+                    <Mic className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-[#18181b]">上传录音文件</p>
+                    <p className="text-xs text-[#71717a]">自动语音转写 + AI 处理</p>
+                  </div>
+                </button>
+                <button
+                  onClick={() => switchMode('text')}
+                  className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left ${
+                    state.mode === 'text'
+                      ? 'border-[#ed1c24] bg-red-50'
+                      : 'border-[#e4e4e7] hover:border-[#ed1c24]/50'
+                  }`}
+                >
+                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+                    state.mode === 'text' ? 'bg-[#ed1c24] text-white' : 'bg-zinc-100 text-zinc-500'
+                  }`}>
+                    <Type className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-[#18181b]">上传转写文字</p>
+                    <p className="text-xs text-[#71717a]">直接 AI 处理，跳过转写</p>
+                  </div>
+                </button>
               </div>
             </CardContent>
           </Card>
@@ -1106,6 +1126,7 @@ export default function ProcessRecording() {
               </CardContent>
             </Card>
           )}
+          </div>
         </div>
       )}
 
@@ -1148,7 +1169,7 @@ export default function ProcessRecording() {
             </div>
             <p className="text-lg font-medium text-[#18181b]">AI 正在处理内容...</p>
             <p className="text-sm text-[#71717a] max-w-md mx-auto">
-              使用 qwen3.8-27b 模型分析{state.mode === 'audio' ? '对话' : '文字'}内容，提取客户画像、痛点、AI机会点、话术、FAQ 等信息
+              正在分析{state.mode === 'audio' ? '转写' : '文字'}内容，提取客户画像、痛点、场景及待核对事项。
             </p>
             <div className="flex flex-wrap justify-center gap-2 mt-4">
               {['客户画像', '业务痛点', 'AI场景', '拜访策略', '话术库', 'FAQ', '风险红线'].map(tag => (
@@ -1188,45 +1209,18 @@ export default function ProcessRecording() {
       {/* ═══════════════════════════════════════════ */}
       {state.step === 'review' && (
         <div className="space-y-4">
-          <Card>
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-sm font-semibold text-[#18181b] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#7c3aed]" />
-                  AI 处理结果
-                </h3>
-                {state.parsedJson && (
-                  <span className="px-2 py-0.5 bg-green-50 text-green-600 text-xs rounded-full">
-                    JSON 解析成功
-                  </span>
-                )}
-              </div>
+          {reviewRecord(state.parsedJson) ? <KnowledgePackReview
+            value={state.parsedJson} disabled={saving} numberDrafts={state.reviewNumberDrafts}
+            draftSaved={!reviewDraftSaveFailed} onChange={handleReviewEdit}
+          /> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法解析为知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
+          {reviewDraftSaveFailed && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">浏览器无法保存当前修改草稿，内容仍在本页。关闭页面前请先保存知识包。</p>}
+          {invalidReviewNumbers(state.reviewNumberDrafts) && <p role="alert" className="text-sm text-red-600">有数字字段尚未填写正确，请修正标红字段后保存。</p>}
+          <details className="min-w-0 rounded-lg border border-zinc-200 bg-white p-4"><summary className="cursor-pointer text-xs font-medium text-zinc-500">查看原始 AI 响应（只读）</summary><pre className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap break-all text-xs leading-6 text-zinc-600">{state.rawResponse || JSON.stringify(state.parsedJson, null, 2)}</pre></details>
 
-              {state.parsedJson ? (
-                <div className="p-4 bg-[#fafafa] rounded-lg border border-[#f4f4f5] max-h-96 overflow-y-auto">
-                  <pre className="text-xs text-[#3f3f46] whitespace-pre-wrap">
-                    {JSON.stringify(state.parsedJson, null, 2)}
-                  </pre>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div className="p-3 bg-orange-50 rounded-lg border border-orange-100">
-                    <p className="text-xs text-orange-700">
-                      AI 返回的内容无法自动解析为 JSON。您可以查看原始响应并手动提取 JSON。
-                    </p>
-                  </div>
-                  <div className="p-4 bg-[#fafafa] rounded-lg border border-[#f4f4f5] max-h-96 overflow-y-auto">
-                    <pre className="text-xs text-[#3f3f46] whitespace-pre-wrap">{state.rawResponse}</pre>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
               onClick={handleSave}
-              disabled={!state.parsedJson || saving}
+              disabled={!reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || invalidReviewNumbers(state.reviewNumberDrafts) || saving}
               className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#ed1c24] text-white text-sm font-medium rounded-lg hover:bg-[#d00018] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
@@ -1234,6 +1228,7 @@ export default function ProcessRecording() {
             </button>
             <button
               onClick={handleRetry}
+              disabled={saving}
               className="inline-flex items-center gap-2 px-5 py-3 border border-[#e4e4e7] text-[#71717a] text-sm font-medium rounded-lg hover:bg-[#fafafa] transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
