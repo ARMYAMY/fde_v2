@@ -8,7 +8,7 @@ import { RISK_STATUS_NOTE_LIMIT } from "../../../../contracts/riskStatus";
 import { isRiskStatus, riskClosureError } from "../../../../domain/project/riskStatus";
 import type { RiskStatus } from "../../../../domain/project/riskStatus";
 
-type Risk = RouterOutputs["projectRisk"]["list"][number];
+type Risk = Pick<RouterOutputs["projectRisk"]["list"][number], "id" | "code" | "status" | "mitigation" | "version">;
 const labels: Record<string, string> = { open: "待处理", mitigating: "跟进中", closed: "已关闭" };
 type Submission = { riskId: number; expectedVersion: number; operationId: string;
   mitigation: string; includeNote: boolean } &
@@ -117,6 +117,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
       {editing && canManage ? <select className="fr-select" aria-label={"风险状态 " + risk.code}
         value={status} disabled={busy || pending}
         onChange={e => { const next = e.target.value as RiskStatus; setStatus(next); void commit(next); }}>
+        {!isRiskStatus(status) && <option value={status} disabled>状态待核对</option>}
         {Object.entries(labels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </select> : canManage ? <button className="fr-choice" aria-label={"编辑风险状态 " + risk.code} onClick={begin}>
         <span className={"fr-pill fr-" + risk.status}>{labels[risk.status] ?? "状态待核对"}</span>
