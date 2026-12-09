@@ -214,17 +214,26 @@ it("appends risk deletion to the exact thirteen-step source and preserves risk/p
     INSERT INTO projects(id,code,name,customer_group_id,owner_user_id) VALUES(1,'UP','Risk upgrade',1,1);
     INSERT INTO project_risks(id,project_id,code,description,owner_user_id,created_by) VALUES(1,1,'RISK-001','Preserved',1,1);
     INSERT INTO project_risk_collaborators(project_id,risk_id,user_id,created_by) VALUES(1,1,1,1);
+    INSERT INTO project_risk_images(id,project_id,risk_id,key,uploaded_by,name,mime_type,size,sha256,storage_key,state,lease_until,created_at)
+      VALUES(1,1,1,'synthetic-image',1,'synthetic.png','image/png',8,'synthetic-hash','risk-images/1/synthetic.png','active',0,100);
+    INSERT INTO project_risk_image_files(storage_key,image_id) VALUES('risk-images/1/synthetic.png',1);
   `));
   const before = open(filename, db => ({ risks: db.prepare("SELECT * FROM project_risks").all(),
     people: db.prepare("SELECT * FROM project_risk_collaborators").all(),
+    images: db.prepare("SELECT * FROM project_risk_images").all(),
+    files: db.prepare("SELECT * FROM project_risk_image_files").all(),
     receipts: db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all() }));
   const marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
   expect(upgradeDatabase(filename, current).status).toBe("upgraded");
   expect(upgradeDatabase(filename, current).status).toBe("verified");
   const after = open(filename, db => ({ risks: db.prepare("SELECT * FROM project_risks").all(),
     people: db.prepare("SELECT * FROM project_risk_collaborators").all(),
+    images: db.prepare("SELECT * FROM project_risk_images").all(),
+    files: db.prepare("SELECT * FROM project_risk_image_files").all(),
     receipts: db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all() }));
   expect(after.people).toEqual(before.people);
+  expect(after.images).toEqual(before.images);
+  expect(after.files).toEqual(before.files);
   expect(after.receipts.slice(0, 13)).toEqual(before.receipts);
   expect(after.risks).toEqual(before.risks.map(row => ({ ...(row as object), deleted_at: null, deleted_by: null })));
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);

@@ -233,9 +233,10 @@ it("rejects every old write/read entry after deletion including AI owner changes
   const { key } = await upload();
   await riskClient(1).projectRisk.delete.mutate(await removal());
   const before = snapshot(), version = currentRisk().version;
-  await expect(riskClient(1).projectRisk.update.mutate({ riskId: 1, expectedVersion: version, description: "Resurrect" })).rejects.toBeDefined();
-  await expect(riskClient(1).projectRisk.assignPeople.mutate({ riskId: 1, expectedVersion: version, ownerUserId: 1, collaboratorIds: [] })).rejects.toBeDefined();
-  await expect(riskClient(1).projectRisk.changeStatus.mutate({ riskId: 1, expectedVersion: version, status: "closed", note: "No resurrection" })).rejects.toBeDefined();
+  await expect(riskClient(1).projectRisk.update.mutate({ riskId: 1, expectedVersion: version, description: "Resurrect" })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  await expect(riskClient(1).projectRisk.update.mutate({ riskId: 1, expectedVersion: version, ownerUserId: 1 })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  await expect(riskClient(1).projectRisk.assignPeople.mutate({ riskId: 1, expectedVersion: version, ownerUserId: 1, collaboratorIds: [] })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  await expect(riskClient(1).projectRisk.changeStatus.mutate({ riskId: 1, expectedVersion: version, status: "closed", note: "No resurrection" })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
   for (const [url, method] of [[root, "GET"], [root + "/operations/" + key, "GET"],
     [root + "/images/" + key, "DELETE"], [root + "/operations/" + key + "/recover", "POST"],
     [root + "/operations/" + key + "/cleanup", "POST"]]) expect((await request(url, method)).status).toBe(404);
@@ -328,4 +329,29 @@ it("filters a stale risk search index in both full-text and short-query paths", 
   expect(searchProjectMemory(1, "risktoken", 10, false)).toEqual([]);
   expect(searchProjectMemory(1, "ri", 10, false)).toEqual([]);
   expect(sqlite.prepare("SELECT COUNT(*) AS count FROM project_memory_search_chunks").get()).toEqual({ count: 1 });
+});
+
+
+it.each(["current", "prior-intent"])("persists a failed re-cleanup of a late %s file across refresh", async kind => {
+  await upload();
+  await riskClient(1).projectRisk.delete.mutate(await removal());
+  const row = rows()[0], tombstone = currentRisk();
+  const key = kind === "current" ? row.storageKey : `risk-images/1/${randomUUID()}.png`;
+  if (kind === "prior-intent") riskImageTransaction(store => {
+    store.trackFile({ ...row, storageKey: key });
+    store.markFile(key, Date.now());
+  });
+  expect(await riskClient(1).projectRisk.deletionCleanup.query({ projectId: 1 })).toEqual([]);
+  // A stale process wrote an already acknowledged file after cleanup completed.
+  await storage.storePrivateProjectImage(key, new Uint8Array(png));
+  vi.spyOn(storage, "removeStagedArchitectureImage").mockRejectedValue(Error("Synthetic unlink unavailable"));
+  expect(await riskClient(1).projectRisk.retryDeletionCleanup.mutate(target)).toMatchObject({ cleanupPending: true });
+  expect(await riskClient(1).projectRisk.deletionCleanup.query({ projectId: 1 })).toHaveLength(1);
+  expect(db.select().from(files).where(eq(files.storageKey, key)).get()?.clearedAt).toBeNull();
+  expect(currentRisk()).toEqual(tombstone);
+  expect((await image(row.key)).status).toBe(404);
+  vi.restoreAllMocks();
+  expect(await riskClient(1).projectRisk.retryDeletionCleanup.mutate(target)).toMatchObject({ cleanupPending: false });
+  expect(await riskClient(1).projectRisk.deletionCleanup.query({ projectId: 1 })).toEqual([]);
+  expect(currentRisk()).toEqual(tombstone);
 });
