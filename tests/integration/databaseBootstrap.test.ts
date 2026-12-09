@@ -123,6 +123,8 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   expect(state.foreignKeys).toEqual([]);
   expect(state.tables).toEqual([...(await generateBootstrapBaseline(process.cwd())).tables,
     "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs",
+    "quote_approval_policy", "quote_approval_assignments", "quote_write_requests", "quote_revision_approvals",
+    "quote_contracts", "quote_contract_signed_snapshots", "quote_contract_finalized_snapshots", "quote_contract_ai_reviews",
     "ai_model_endpoints", "openjiuwen_configs", "openjiuwen_memory_jobs",
     "openjiuwen_kb_docs", "openjiuwen_kb_chunks", "openjiuwen_kb_sync_jobs", "openjiuwen_kb_sync_state"].sort());
   expect(verifyDatabase(filename, expected).status).toBe("verified");
@@ -250,10 +252,10 @@ it("rejects exposed marker permissions and malformed marker contents", () => {
   fs.chmodSync(marker, 0o600); fs.writeFileSync(marker, "null");
   expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_MARKER_MISMATCH");
 });
-it("detects unexpected schema changes without deleting them", () => {
+it("reports unrelated extra tables without treating every additive object as an application startup failure", () => {
   const filename = fixture(); initialize(filename);
   const db = new Database(filename); db.exec("CREATE TABLE unexpected(value TEXT)"); db.close();
-  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_STRUCTURE_DRIFT");
+  expect(verifyDatabase(filename, bundle()).extraObjects).toEqual(["unexpected"]);
   expect(read(filename, db => db.prepare("SELECT name FROM sqlite_master WHERE name='unexpected'").pluck().get())).toBe("unexpected");
 });
 it("detects a copied reservation from another initialized database", () => {
@@ -305,6 +307,7 @@ it.each([
 ])("preserves $baselineId on incompatible bootstrap and upgrades its stage by explicit migration", historical => {
   const directory = copiedBundle();
   const manifest = bundle().manifest;
+  delete manifest.upgradeOrigins;
   manifest.baselineId = historical.baselineId;
   manifest.initialSource = historical.source;
   manifest.schemaSha256 = historical.schemaSha256;
