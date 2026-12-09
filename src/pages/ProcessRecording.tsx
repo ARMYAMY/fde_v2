@@ -1212,7 +1212,7 @@ export default function ProcessRecording() {
           {reviewRecord(state.parsedJson) ? <KnowledgePackReview
             value={state.parsedJson} disabled={saving} numberDrafts={state.reviewNumberDrafts}
             draftSaved={!reviewDraftSaveFailed} onChange={handleReviewEdit}
-          /> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法解析为知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
+          /> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法自动解析为 JSON 知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
           {reviewDraftSaveFailed && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">浏览器无法保存当前修改草稿，内容仍在本页。关闭页面前请先保存知识包。</p>}
           {invalidReviewNumbers(state.reviewNumberDrafts) && <p role="alert" className="text-sm text-red-600">有数字字段尚未填写正确，请修正标红字段后保存。</p>}
           <details className="min-w-0 rounded-lg border border-zinc-200 bg-white p-4"><summary className="cursor-pointer text-xs font-medium text-zinc-500">查看原始 AI 响应（只读）</summary><pre className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap break-all text-xs leading-6 text-zinc-600">{state.rawResponse || JSON.stringify(state.parsedJson, null, 2)}</pre></details>
