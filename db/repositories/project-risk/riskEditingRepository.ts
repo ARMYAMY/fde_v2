@@ -7,10 +7,15 @@ import {
   writeMemoryChange,
 } from "../../../api/services/projectMemoryAccess";
 import { createRiskAccessReader } from "./riskAccessRepository";
+import { prepareRiskPeople, prepareRiskOwnerChange } from "./riskPeople";
 
 function createRiskEditingStore(tx: AppTransaction) {
   return {
     access: createRiskAccessReader(tx),
+    validateOwner: (projectId: number, ownerUserId: number | null) =>
+      prepareRiskPeople(tx, projectId, ownerUserId, []),
+    changeOwner: (projectId: number, riskId: number, ownerUserId: number | null, actorId: number) =>
+      prepareRiskOwnerChange(tx, projectId, riskId, ownerUserId, actorId),
     findReceipt: (uniqueKey: string) =>
       tx
         .select()

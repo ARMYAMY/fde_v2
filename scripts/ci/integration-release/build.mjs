@@ -39,6 +39,8 @@ for (const name of ["prebuild", "build", "postbuild"]) {
   }
 }
 fs.mkdirSync(path.join(output, "tools/legacy"));
+tools.set("migrate-risk-collaborators.js", "db/migrate-risk-collaborators.ts");
+tools.set("migrate-project-risk-images.js", "db/migrate-project-risk-images.ts");
 for (const [name, entry] of tools) await build({ ...options, entryPoints: [entry], outfile: path.join(output, "tools/legacy", name) });
 
 // Consume B only from this exact source tree. Never borrow an unmerged branch.

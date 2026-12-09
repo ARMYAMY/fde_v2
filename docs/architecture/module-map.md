@@ -30,6 +30,8 @@
 
 ## 公共影响与维护规则
 
+M08 风险人员保存（#254）：[人员用例](../../api/application/project/riskPeople.ts) 组织权限、版本及事务内操作；[纯人员规则](../../domain/project/riskPeople.ts) 处理去重、角色互斥及历史资格；[人员仓储](../../db/repositories/project-risk/riskPeople.ts) 持有 SQL、同步事务及旧 owner 入口适配。验证入口为 [真实 HTTP/SQLite](../../tests/integration/riskPeople.test.ts) 和 [浏览器](../../tests/e2e/risk-people.spec.ts)，与 #253/#256 的共享整合及未验项见 [本单记录](../team/feature-254-risk-people.md)。
+
 M08 风险新增与内容/程度编辑（#253）：[应用编排](../../api/application/project/riskOperations.ts)与[共享权限](../../api/application/project/riskAccess.ts)通过最小操作接口调用[事务仓储](../../db/repositories/project-risk/riskEditingRepository.ts)及[权限读取适配](../../db/repositories/project-risk/riskAccessRepository.ts)；[纯计算](../../domain/project/riskEditing.ts)、[回执哈希](../../api/core/project/riskOperationKey.ts)各归职责层。原路由/页面入口兼容，状态及 AI 接纳链路尚未随本单迁移；边界与联合验收见[任务记录](../tasks/253-risk-editing.md)。
 
 身份与账号、项目、客户、资料／AI、报价／合同、知识、外部平台及运行底座是常见任务归属。一个模块可以跨页面、接口、应用、规则、契约、数据和测试；不能只改页面而忽略权限或关联表。
@@ -48,3 +50,7 @@ M08 风险新增与内容/程度编辑（#253）：[应用编排](../../api/appl
 规则和算法只维护一份权威实现，兼容入口只重导出，并登记调用方、负责人和清理条件。测试分散在 api、contracts、db 和 tests 是现有组织方式，不能把共址测试当成冗余业务代码删除。
 
 当前 UI、原型和内置客户资料要分开判断：原型是模拟参考；内置资料仍被部分正式代码和构建引用。历史部署与初始化脚本先核对实际用途，本文不授权删除、执行或替换它们。
+
+### #256 风险图片入口
+
+风险图片由 [RiskImages功能组件](../../src/features/project/risk/RiskImages.tsx) 和 [上传回执协调](../../src/features/project/risk/riskImageUploads.ts) 经 [projectRiskImages HTTP路由](../../api/routes/projectRiskImages.ts) 调用 [riskImages应用服务](../../api/application/project/riskImages.ts) 与 [riskImagesRepository](../../db/repositories/project/riskImagesRepository.ts)。原fusion组件路径仅兼容转发；应用通过最小操作接口调用仓储，SQL与真实事务留在仓储。复用风险权限及附件底座；关联表、操作回执和文件意向位于 [独立schema](../../db/project-risk-images-schema.ts)。测试及生命周期边界见[项目模块卡](modules/project.md#风险图片256)。

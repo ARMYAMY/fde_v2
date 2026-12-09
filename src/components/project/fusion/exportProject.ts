@@ -202,8 +202,10 @@ export async function collectProjectExport({
   if (has("risks")) {
     const meta = local<RiskExtras>("riskExtras", {});
     const risks = await api.projectRisk.list.query(input, call);
+    const people = await api.projectRisk.people.query(input, call);
     const lines: string[] = [];
     for (const risk of risks.filter(r => !meta[r.id]?.hidden)) {
+      const roster = people.risks.find(row => row.riskId === risk.id);
       const level = { high: "高风险", medium: "中风险", low: "低风险" }[
         risk.likelihood
       ];
@@ -214,11 +216,26 @@ export async function collectProjectExport({
           { open: "待处理", mitigating: "跟进中", closed: "已关闭" }[
             risk.status
           ],
-          name(risk.ownerUserId),
-          ...(meta[risk.id]?.collaborators || []).map(name),
+          roster?.displayName || roster?.username || name(risk.ownerUserId),
+          ...(roster?.collaborators ?? []).map(person => person.displayName || person.username),
         ].join(" · "),
         "应对：" + (risk.mitigation || "—")
       );
+      if (!isBrowserProject(projectId)) {
+        const root = `/api/project-risk-images/${projectId}/${risk.id}`;
+        const response = await fetch(root, { credentials: "same-origin", signal });
+        if (!response.ok) throw Error("无法读取服务端风险图片，请重试导出");
+        const snapshot = await response.json() as { images: { key: string; name: string }[] };
+        for (const image of snapshot.images) {
+          const path = `风险图片/${risk.id}_${filename(image.key)}_${filename(image.name)}`;
+          if (format === "zip" && images) await attach(path, (async () => {
+            const file = await fetch(`${root}/images/${encodeURIComponent(image.key)}`, { credentials: "same-origin", signal });
+            if (!file.ok) throw Error("无法读取风险图片：" + image.name);
+            return file.blob();
+          })());
+          lines.push("- " + (format === "zip" && images ? path : image.name));
+        }
+      }
       for (const img of meta[risk.id]?.images || []) {
         const path =
           "风险图片/" +
