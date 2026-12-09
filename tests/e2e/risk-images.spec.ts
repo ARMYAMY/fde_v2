@@ -1,0 +1,185 @@
+import { test, expect } from "@playwright/test";
+import { createCanvas } from "@napi-rs/canvas";
+import { loginProjectUser, projectApi } from "../support/projectBrowser";
+
+const canvas = createCanvas(4, 4);
+canvas.getContext("2d").fillRect(0, 0, 4, 4);
+const png = canvas.toBuffer("image/png");
+const file = (name: string) => ({ name, mimeType: "image/png", buffer: png });
+for (const width of [1440, 390]) {
+  test(`risk images upload, reconcile and share across accounts at ${width}px`, async ({ page, browser }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await loginProjectUser(page);
+    const api = projectApi(page);
+    const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+      name: `风险图片验收-${width}`, businessType: "project" });
+    const version = async () => (await api.project.get.query({ projectId })).project.version;
+    await api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: await version() });
+    const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: await version(),
+      description: "合成风险图片验收", impact: "medium", likelihood: "medium", ownerUserId: 2 });
+    const url = `/#/projects/${projectId}?tab=risks`;
+    await page.goto(url);
+    const component = page.getByLabel("服务端风险图片");
+    await component.locator("input[type=file]").setInputFiles([file("first.png"), file("second.png")]);
+    await expect(component.getByRole("button", { name: "放大 first.png" })).toBeVisible();
+    await expect(component.getByRole("button", { name: "放大 second.png" })).toBeVisible();
+    await component.getByRole("button", { name: "放大 first.png" }).click();
+    await expect(page.getByRole("dialog", { name: "first.png" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(component.getByRole("button", { name: "放大 first.png" })).toBeVisible();
+    const second = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width, height: 844 } });
+    try {
+      const member = await second.newPage();
+      await loginProjectUser(member, "fixture-member"); await member.goto(url);
+      await expect(member.getByRole("button", { name: "放大 first.png" })).toBeVisible();
+      await expect(member.getByLabel("服务端风险图片").locator("input[type=file]")).toHaveCount(0);
+      expect(await member.getByRole("img", { name: "first.png", exact: true }).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    } finally { await second.close(); }
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await component.getByRole("button", { name: "删除图片 first.png" }).click();
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(component.getByRole("button", { name: "放大 first.png" })).toBeVisible();
+    await component.getByRole("button", { name: "删除图片 first.png" }).click();
+    await page.getByRole("button", { name: "删除图片", exact: true }).click();
+    await expect(component.getByRole("button", { name: "放大 first.png" })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await info.attach(`risk-images-${width}`, { body: await component.screenshot({ type: "jpeg", quality: 65 }), contentType: "image/jpeg" });
+    // Failure simulations intentionally create network/HTTP console messages; assertions above cover the healthy UI.
+    await page.route(`**/api/project-risk-images/${projectId}/${risk.id}/uploads`, async route => {
+      if (route.request().postData()?.includes("lost.png")) { await route.fetch(); await route.abort("failed"); }
+      else if (route.request().postData()?.includes("failed.png")) await route.fulfill({ status: 503, json: { error: "合成上传故障" } });
+      else await route.continue();
+    });
+    await component.locator("input[type=file]").setInputFiles([file("lost.png"), file("failed.png")]);
+    await expect(component.getByRole("button", { name: "放大 lost.png" })).toBeVisible();
+    await expect(component.getByRole("button", { name: "重试上传" })).toBeVisible();
+    await page.unroute(`**/api/project-risk-images/${projectId}/${risk.id}/uploads`);
+    await component.getByRole("button", { name: "重试上传" }).click();
+    await expect(component.getByRole("button", { name: "放大 failed.png" })).toBeVisible();
+    await page.route(`**/api/project-risk-images/${projectId}/${risk.id}/images/*`, async route => {
+      if (route.request().method() === "DELETE") await route.fulfill({ status: 503, json: { error: "合成删除故障" } });
+      else await route.continue();
+    });
+    await component.getByRole("button", { name: "删除图片 second.png" }).click();
+    await page.getByRole("button", { name: "删除图片", exact: true }).click();
+    await expect(component.getByText("合成删除故障")).toBeVisible();
+    await expect(component.getByRole("button", { name: "放大 second.png" })).toBeVisible();
+  });
+}
+
+test("same-name selection after success and refresh uploads new bytes, while explicit retries keep their key", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name: "同名图片回执回归", businessType: "project" });
+  const { project } = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: project.version,
+    description: "同名不同字节", impact: "medium", likelihood: "medium", ownerUserId: 2 });
+  const root = `/api/project-risk-images/${projectId}/${risk.id}`;
+  const receiptKey = `fde:risk-image-uploads:2:${projectId}:${risk.id}`;
+  await page.goto(`/#/projects/${projectId}?tab=risks`);
+  const component = page.getByLabel("服务端风险图片");
+  const input = component.getByLabel(`添加风险图片 ${risk.id}`, { exact: true });
+  const snapshots = async () => (await (await page.request.get(root)).json()).images as { key: string; name: string }[];
+  await input.setInputFiles(file("same.png"));
+  await expect(component.getByRole("button", { name: "放大 same.png" })).toHaveCount(1);
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]").length, receiptKey)).toBe(0);
+  const first = (await snapshots())[0];
+  // An older app version may have persisted a successful receipt. Refresh must reconcile it.
+  await page.evaluate(({ receiptKey, first }) => localStorage.setItem(receiptKey, JSON.stringify([{ key: first.key, name: first.name }])), { receiptKey, first });
+  await page.reload();
+  await expect(component.getByRole("button", { name: "放大 same.png" })).toHaveCount(1);
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]").length, receiptKey)).toBe(0);
+  const changed = createCanvas(4, 4); changed.getContext("2d").fillStyle = "#ff0000";
+  changed.getContext("2d").fillRect(0, 0, 4, 4);
+  const different = changed.toBuffer("image/png");
+  expect(different.equals(png)).toBe(false);
+  const posted = page.waitForResponse(response => response.url().endsWith(root + "/uploads") && response.request().method() === "POST");
+  await input.setInputFiles({ name: "same.png", mimeType: "image/png", buffer: different });
+  const uploaded = await posted;
+  expect(uploaded.status()).toBe(200);
+  const uploadedKey = (await uploaded.json()).image.key;
+  expect(uploadedKey).not.toBe(first.key);
+  await expect(component.getByRole("button", { name: "放大 same.png" })).toHaveCount(2);
+  const saved = await snapshots();
+  const next = saved.find(image => image.key !== first.key)!;
+  expect(next.key).toBe(uploadedKey);
+  expect(await (await page.request.get(`${root}/images/${first.key}`)).body()).toEqual(png);
+  expect(await (await page.request.get(`${root}/images/${next.key}`)).body()).toEqual(different);
+
+  // Lose a real committed POST and its immediate receipt lookup, then explicitly retry the same key.
+  let hideReceipt = false;
+  await page.route(`**${root}/uploads`, async route => {
+    await route.fetch(); hideReceipt = true; await route.abort("failed");
+  });
+  await page.route(`**${root}/operations/*`, async route => hideReceipt ? route.abort("failed") : route.continue());
+  await input.setInputFiles(file("lost-refresh.png"));
+  await expect(component.getByRole("button", { name: "重试上传" })).toBeVisible();
+  const lost = (await snapshots()).find(image => image.name === "lost-refresh.png")!;
+  expect(lost).toBeTruthy();
+  await page.unroute(`**${root}/uploads`); await page.unroute(`**${root}/operations/*`);
+  await component.getByRole("button", { name: "重试上传" }).click();
+  await expect(component.getByRole("button", { name: "重试上传" })).toHaveCount(0);
+  expect((await snapshots()).filter(image => image.name === "lost-refresh.png")).toEqual([lost]);
+  await page.reload();
+  expect(await (await page.request.get(`${root}/images/${lost.key}`)).body()).toEqual(png);
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]").length, receiptKey)).toBe(0);
+});
+
+test("risk text, personnel and images remain consistent when ownership changes across accounts", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name: "风险三功能联合验收", businessType: "project" });
+  for (const userId of [3, 4]) {
+    const { project } = await api.project.get.query({ projectId });
+    await api.project.addMember.mutate({ projectId, userId, role: "developer", expectedProjectVersion: project.version });
+  }
+  const detail = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: detail.project.version,
+    description: "联合验收原描述", ownerUserId: 3 });
+  const member = detail.members.find(person => person.userId === 3)!;
+  const memberName = member.displayName || member.username;
+  const url = `/#/projects/${projectId}?tab=risks`;
+  const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const former = await context.newPage();
+    await loginProjectUser(former, "fixture-member"); await former.goto(url);
+    await former.getByLabel(`添加风险图片 ${risk.id}`, { exact: true }).setInputFiles(file("preserved.png"));
+    await expect(former.getByRole("button", { name: "放大 preserved.png" })).toBeVisible();
+    await former.getByRole("button", { name: "风险内容 " + risk.code, exact: true }).click();
+    await former.getByRole("textbox", { name: "风险内容 " + risk.code, exact: true }).fill("联合验收已编辑描述");
+    await former.getByRole("textbox", { name: "风险内容 " + risk.code, exact: true }).press("Enter");
+    await expect(former.getByRole("button", { name: "风险内容 " + risk.code, exact: true })).toContainText("联合验收已编辑描述");
+    await page.goto(url);
+    await page.getByRole("button", { name: "编辑风险成员 " + risk.code }).click();
+    await page.getByLabel("风险主负责人 " + risk.code, { exact: true }).selectOption("4");
+    await page.getByRole("checkbox", { name: "风险协作人 " + memberName, exact: true }).check();
+    await page.getByRole("button", { name: "保存人员", exact: true }).click();
+    await expect(page.getByRole("group", { name: "选择风险成员" })).toHaveCount(0);
+    await former.reload();
+    await expect(former.getByRole("button", { name: "放大 preserved.png" })).toBeVisible();
+    await expect(former.getByLabel(`添加风险图片 ${risk.id}`, { exact: true })).toHaveCount(0);
+    await expect(former.getByRole("button", { name: "删除图片 preserved.png" })).toHaveCount(0);
+    await expect(former.getByRole("article")).toContainText("联合验收已编辑描述");
+    // Switch account in the isolated context; the new owner can modify the same server-backed images.
+    await context.clearCookies();
+    const current = await context.newPage();
+    await loginProjectUser(current, "fixture-viewer"); await current.goto(url);
+    await expect(current.getByRole("button", { name: "放大 preserved.png" })).toBeVisible();
+    await current.getByLabel(`添加风险图片 ${risk.id}`, { exact: true }).setInputFiles(file("new-owner.png"));
+    await expect(current.getByRole("button", { name: "放大 new-owner.png" })).toBeVisible();
+    await current.getByRole("button", { name: "删除图片 new-owner.png" }).click();
+    await current.getByRole("button", { name: "删除图片", exact: true }).click();
+    await expect(current.getByRole("button", { name: "放大 new-owner.png" })).toHaveCount(0);
+    await current.reload();
+    await expect(current.getByRole("button", { name: "放大 preserved.png" })).toBeVisible();
+    const saved = (await api.projectRisk.list.query({ projectId }))[0];
+    expect(saved).toMatchObject({ description: "联合验收已编辑描述", ownerUserId: 4 });
+    expect((await api.projectRisk.people.query({ projectId })).risks[0].collaborators.map(person => person.userId)).toEqual([3]);
+  } finally { await context.close(); }
+});
