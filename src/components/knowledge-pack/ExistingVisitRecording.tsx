@@ -110,12 +110,20 @@ function RegisteredMaterial({ context, userId }: { context: Extract<MaterialCont
 function ResultReview({ refValue, userId, back }: { refValue: VisitMaterialResultReference; userId: number; back: string }) {
   const query = trpc.visitAnalysis.materialResult.useQuery(refValue, { retry: false, staleTime: 0, gcTime: 0 });
   if (query.isLoading) return <p role="status">正在读取本次整理结果…</p>;
-  if (query.error) return <Failure message={query.error.message} retry={() => void query.refetch()} />;
-  return query.data ? <ResultEditor value={query.data} refValue={refValue} userId={userId} back={back} /> : null;
+  if (query.error && !query.data) return <Failure message={query.error.message} retry={() => void query.refetch()} />;
+  return query.data ? <ResultEditor value={query.data} refValue={refValue} userId={userId} back={back}
+    readLatest={async () => {
+      const result = await query.refetch();
+      if (result.error) throw result.error;
+      if (!result.data) throw Error("未能读取最新核对结果，当前草稿仍保留。");
+      return result.data;
+    }} /> : null;
 }
 
-function ResultEditor({ value, refValue, userId, back }: {
+type MaterialResult = RouterOutputs["visitAnalysis"]["materialResult"];
+function ResultEditor({ value, refValue, userId, back, readLatest }: {
   value: RouterOutputs["visitAnalysis"]["materialResult"]; refValue: VisitMaterialResultReference; userId: number; back: string;
+  readLatest: () => Promise<MaterialResult>;
 }) {
   const key = `fde-material-review:${userId}:${JSON.stringify(refValue)}`;
   const [initial] = useState(() => {
@@ -124,6 +132,8 @@ function ResultEditor({ value, refValue, userId, back }: {
   });
   const [summary, setSummary] = useState<object>(initial.summary);
   const [token, setToken] = useState(initial.token);
+  const [taskVersion, setTaskVersion] = useState(value.taskVersion);
+  const [latest, setLatest] = useState<MaterialResult | null>(null);
   const [numbers, setNumbers] = useState<Record<string, string>>({});
   const [draftSaved, setDraftSaved] = useState(true);
   const [error, setError] = useState("");
@@ -132,12 +142,28 @@ function ResultEditor({ value, refValue, userId, back }: {
   const lock = useRef(false);
   const save = trpc.visitAnalysis.reviewMaterialResult.useMutation();
   const utils = trpc.useUtils();
+  async function compareLatest() {
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setError("");
+    try { setLatest(await readLatest()); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "读取失败，当前草稿仍保留。"); }
+    finally { lock.current = false; setBusy(false); }
+  }
+  function acceptLatest(useServerSummary: boolean) {
+    if (lock.current || !latest?.canReview) return;
+    const next = useServerSummary ? latest.summary : summary;
+    setSummary(next); setToken(latest.reviewToken); setTaskVersion(latest.taskVersion);
+    if (useServerSummary) setNumbers({});
+    setSaved(false); setError("");
+    setDraftSaved(storeDraft(key, { summary: next, token: latest.reviewToken }));
+    setLatest(null);
+  }
   async function submit() {
     const parsed = VisitSummarySchema.safeParse(summary);
     if (lock.current || !value.canReview || !parsed.success || invalidReviewNumbers(numbers)) return;
     lock.current = true; setBusy(true); setError("");
     try {
-      const result = await save.mutateAsync({ ...refValue, expectedTaskVersion: value.taskVersion, expectedReviewToken: token, summary: parsed.data });
+      const result = await save.mutateAsync({ ...refValue, expectedTaskVersion: taskVersion, expectedReviewToken: token, summary: parsed.data });
       setToken(result.reviewToken); setSaved(true); removeDraft(key);
       await Promise.all([utils.visitAnalysis.materialResult.invalidate(refValue),
         utils.visitAnalysis.listMaterialBatches.invalidate({ customerGroupId: refValue.customerGroupId, visitId: refValue.visitId })])
@@ -148,10 +174,21 @@ function ResultEditor({ value, refValue, userId, back }: {
   return <section aria-label="原拜访核对结果" className="space-y-4">
     <h2 className="text-lg font-semibold">本次整理结果核对</h2>
     <p className="text-sm text-zinc-500">核对只保存到原拜访结果，不会再次创建拜访，也不会自动合并到累计客户档案。</p>
-    {initial.token !== value.reviewToken && !saved && <p role="alert">服务端结果已有变化，旧草稿仍保留；提交时会核对版本，请勿覆盖他人的修改。</p>}
+    {token !== value.reviewToken && !saved && <p role="alert">服务端结果已有变化，旧草稿仍保留；请读取最新结果，核对后再保存。</p>}
     {!value.canReview && <p className="text-sm text-zinc-500">当前账号仅可查看，无权保存核对结果。</p>}
-    <KnowledgePackReview value={summary} disabled={busy || !value.canReview} numberDrafts={numbers} draftSaved={draftSaved}
-      onChange={(next, drafts) => { setSummary(next); setNumbers(drafts); setSaved(false); setDraftSaved(storeDraft(key, { summary: next, token })); }} />
+    <div role="region" aria-label="本地核对草稿"><KnowledgePackReview value={summary} disabled={busy || !value.canReview} numberDrafts={numbers} draftSaved={draftSaved}
+      onChange={(next, drafts) => { setSummary(next); setNumbers(drafts); setSaved(false); setDraftSaved(storeDraft(key, { summary: next, token })); }} /></div>
+    {value.canReview && <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy} onClick={() => void compareLatest()}>读取最新结果进行核对</button>}
+    {latest && <section aria-label="最新服务端核对结果" className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+      <h3 className="font-semibold">最新服务端结果（只读）</h3>
+      <p className="text-sm">上方草稿仍保留。请先将需要保留的他人修改合入上方草稿；选择继续使用草稿后，将提交上方完整内容。</p>
+      <KnowledgePackReview value={latest.summary} disabled numberDrafts={{}} draftSaved onChange={() => {}} />
+      {!latest.canReview && <p role="alert">当前已无核对权限，草稿保留，但不能继续保存。</p>}
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy || !latest.canReview} onClick={() => acceptLatest(true)}>采用最新结果，替换本地草稿</button>
+        <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy || !latest.canReview || invalidReviewNumbers(numbers)} onClick={() => acceptLatest(false)}>已核对并合并，使用当前草稿</button>
+      </div>
+    </section>}
     <details className="rounded-lg border border-zinc-200 bg-white p-4"><summary className="text-sm">查看原始生成结果与候选来源（只读）</summary>
       <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ summary: value.generatedSummary, candidates: value.candidates, delta: value.delta }, null, 2)}</pre>
     </details>
@@ -168,21 +205,26 @@ function AppendMaterials({ context, userId }: { context: Extract<MaterialContext
   const key = `fde-material-append:${userId}:${context.ref.customerGroupId}:${context.ref.visitId}`;
   const [initial] = useState(() => readDraft(key));
   const [id] = useState(() => typeof initial?.submissionId === "string" ? initial.submissionId : createBusinessId());
-  const [content, setContent] = useState(() => typeof initial?.content === "string" ? initial.content : "");
-  const [participants, setParticipants] = useState(() => typeof initial?.participants === "string" ? initial.participants : "");
-  const [fileName, setFileName] = useState(() => typeof initial?.fileName === "string" ? initial.fileName : "");
+  const [form, setForm] = useState(() => ({
+    content: typeof initial?.content === "string" ? initial.content : "",
+    participants: typeof initial?.participants === "string" ? initial.participants : "",
+    fileName: typeof initial?.fileName === "string" ? initial.fileName : "",
+  }));
+  const formRef = useRef(form);
+  const { content, participants, fileName } = form;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
   const [draftSaved, setDraftSaved] = useState(true);
   const lock = useRef(false);
   const fileRead = useRef(0);
+  useEffect(() => () => { fileRead.current++; }, []);
   const navigate = useNavigate();
   function update(next: { content?: string; participants?: string; fileName?: string }) {
-    if (next.content !== undefined) setContent(next.content);
-    if (next.participants !== undefined) setParticipants(next.participants);
-    if (next.fileName !== undefined) setFileName(next.fileName);
-    setDraftSaved(storeDraft(key, { submissionId: id, content, participants, fileName, ...next }));
+    const complete = { ...formRef.current, ...next };
+    formRef.current = complete;
+    setForm(complete);
+    setDraftSaved(storeDraft(key, { submissionId: id, ...complete }));
   }
   async function readFile(file: File) {
     const current = ++fileRead.current; setError(""); setReading(true);
