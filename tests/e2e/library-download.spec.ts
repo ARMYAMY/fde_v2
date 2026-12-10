@@ -3,6 +3,10 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+// The isolated launcher clears locale variables. Exercise a UTF-8 filesystem
+// locale for this multilingual save-name scenario.
+test.use({ launchOptions: { env: { ...process.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } } });
+
 for (const width of [1440, 1024, 390, 375]) {
   test(`downloads the server original after preview and retry at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width > 1000 ? 900 : 844 });
@@ -22,6 +26,7 @@ for (const width of [1440, 1024, 390, 375]) {
     } });
     expect(response.status()).toBe(201);
     const { item } = await response.json();
+    expect(item.originalFileName).toBe(name);
     await page.goto(`/#/projects/${project.id}?tab=sources`);
     await page.getByRole("button", { name: "展示名称与原件名不同.MD", exact: true }).click();
     const dialog = page.getByRole("dialog");
@@ -39,8 +44,13 @@ for (const width of [1440, 1024, 390, 375]) {
     page.on("console", message => {
       if (message.type() === "error") errors.push(message.text());
     });
+    const authorized = page.waitForResponse(response =>
+      response.url().endsWith(`/api/project-files/${item.id}/download`) && response.ok()
+    );
     const downloaded = page.waitForEvent("download");
     await dialog.getByRole("link", { name: "重试下载原文件" }).click();
+    const disposition = (await authorized).headers()["content-disposition"];
+    expect(decodeURIComponent(disposition.split("UTF-8''")[1])).toBe(name);
     const file = await downloaded;
     expect(file.suggestedFilename()).toBe(name);
     expect(await file.failure()).toBeNull();
