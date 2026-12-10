@@ -39,6 +39,7 @@ import { KnowledgePackReview } from '@/components/knowledge-pack/KnowledgePackRe
 import { invalidReviewNumbers, reviewRecord } from '@/components/knowledge-pack/reviewFields';
 import { parseMaterialContext } from '@/components/knowledge-pack/materialContext';
 import { ExistingVisitRecording } from '@/components/knowledge-pack/ExistingVisitRecording';
+import { CustomerIdentityFields } from '@/features/customer/CustomerIdentityFields';
 
  type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
  type Mode = 'audio' | 'text';
@@ -227,9 +228,6 @@ function NewVisitRecording() {
   const [reviewDraftSaveFailed, setReviewDraftSaveFailed] = useState(false);
   const utils = trpc.useUtils();
   const { user } = useAuth();
-
-  // v2.1：客户分组列表（下拉选择）
-  const { data: customerGroups } = trpc.customerGroup.list.useQuery();
 
   const createFromPack = trpc.customer.createFromPack.useMutation({
     onSuccess: () => {
@@ -741,84 +739,7 @@ function NewVisitRecording() {
             <CardContent className="p-5 space-y-4">
               <h2 className="text-sm font-semibold text-zinc-900">客户与本次拜访</h2>
               <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    客户名称 <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    disabled={saving}
-                    value={state.customerGroupId == null ? '__new__' : String(state.customerGroupId)}
-                    onChange={e => {
-                      if (e.target.value === '__new__') {
-                        update({ customerGroupId: null });
-                      } else {
-                        const gid = parseInt(e.target.value);
-                        const g = customerGroups?.find(x => x.id === gid);
-                        update({ customerGroupId: gid, customerName: g?.name || '' });
-                      }
-                    }}
-                    className={formSelectClass}
-                  >
-                    <option value="__new__">＋ 新建客户…</option>
-                    {customerGroups?.map(g => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}{g.visitCount > 0 ? `（已有 ${g.visitCount} 次拜访）` : ''}
-                      </option>
-                    ))}
-                  </select>
-                  {state.customerGroupId == null && (
-                    <Input
-                      className="mt-2"
-                      disabled={saving}
-                      value={state.customerName}
-                      onChange={e => update({ customerName: e.target.value })}
-                      placeholder="输入新客户名称，例如：演示制造企业"
-                    />
-                  )}
-                  {state.customerGroupId == null && state.customerName.trim() && customerGroups?.some(
-                    g => g.name.trim().toLowerCase().replace(/[\s\u3000]+/g, '') === state.customerName.trim().toLowerCase().replace(/[\s\u3000]+/g, '')
-                  ) && (
-                    <p className="text-xs text-orange-600 mt-1">
-                      提示：已有同名客户分组，建议直接从下拉框选择，避免重复建组
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    客户行业 <span className="text-[#a1a1aa]">(生成知识包时必填)</span>
-                  </label>
-                  <select
-                    disabled={saving}
-                    value={state.customerIndustry}
-                    onChange={e => update({ customerIndustry: e.target.value })}
-                    className={formSelectClass}
-                  >
-                    <option value="">请选择客户行业</option>
-                    <option value="农林牧渔业">农林牧渔业</option>
-                    <option value="采矿业">采矿业</option>
-                    <option value="制造业">制造业</option>
-                    <option value="电力、热力、燃气及水生产和供应业">电力、热力、燃气及水生产和供应业</option>
-                    <option value="建筑业">建筑业</option>
-                    <option value="批发和零售业">批发和零售业</option>
-                    <option value="交通运输、仓储和邮政业">交通运输、仓储和邮政业</option>
-                    <option value="住宿和餐饮业">住宿和餐饮业</option>
-                    <option value="信息传输、软件和信息技术服务业">信息传输、软件和信息技术服务业</option>
-                    <option value="金融业">金融业</option>
-                    <option value="房地产业">房地产业</option>
-                    <option value="租赁和商务服务业">租赁和商务服务业</option>
-                    <option value="科学研究和技术服务业">科学研究和技术服务业</option>
-                    <option value="水利、环境和公共设施管理业">水利、环境和公共设施管理业</option>
-                    <option value="居民服务、修理和其他服务业">居民服务、修理和其他服务业</option>
-                    <option value="教育">教育</option>
-                    <option value="卫生和社会工作">卫生和社会工作</option>
-                    <option value="文化、体育和娱乐业">文化、体育和娱乐业</option>
-                    <option value="公共管理、社会保障和社会组织">公共管理、社会保障和社会组织</option>
-                    <option value="国际组织">国际组织</option>
-                  </select>
-                  {!state.customerIndustry && (
-                    <p className="text-xs text-red-500 mt-1">请选择客户行业</p>
-                  )}
-                </div>
+                <CustomerIdentityFields value={state} disabled={saving} onChange={update} />
                 <div>
                   <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
                     第几次拜访 <span className="text-red-500">*</span>
