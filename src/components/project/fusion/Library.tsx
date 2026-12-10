@@ -22,13 +22,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { isBrowserProject } from "./demo/enabled";
-import { sourceUploadKind, uploadProjectSource } from "./sourceUpload";
+import { uploadLibraryOriginal } from "./uploadLibraryOriginal";
 import { useProjectLocal } from "./localState";
 import {
   materialTime,
   materialStages,
   prettySize,
-  storeLibraryBlob,
   deleteLibraryBlob,
   type LocalFile,
   type FileExtras,
@@ -75,7 +74,6 @@ export function FusionLibrary({
       retry: false,
     }
   );
-  const createText = trpc.projectMemory.createTextSource.useMutation();
   const rename = trpc.projectMemory.updateSourceMetadata.useMutation();
   const archive = trpc.projectMemory.archiveSource.useMutation();
   const bind = trpc.githubIntegration.bindRepository.useMutation();
@@ -135,7 +133,7 @@ export function FusionLibrary({
     return {
       id,
       name,
-      stage: metadata[id]?.stage || "其他",
+      stage: source.materialStage || metadata[id]?.stage || "其他",
       createdAt: new Date(source.createdAt ?? source.occurredAt).toISOString(),
       uploader:
         members.find(m => m.userId === source.createdBy)?.displayName ||
@@ -254,53 +252,16 @@ export function FusionLibrary({
       .version;
   async function uploadFile(file: File, stage: string) {
     if (!user || !editable) throw new Error("当前无权上传资料");
-    const kind = sourceUploadKind(file.name);
-    let id: string;
-    if (!isBrowserProject(projectId) && kind) {
-      const result = await uploadProjectSource(
-        file,
-        file.name,
-        projectId,
-        await latestVersion(),
-        createText.mutateAsync
-      );
-      if (result.duplicate)
-        throw new Error("项目中已有相同内容的文件：" + file.name);
-      id = String(result.id);
-      // The source text is authoritative if this optional original copy cannot be stored.
-      if (kind === "text") {
-        try {
-          await storeLibraryBlob(user.id, projectId, id, file);
-        } catch {
-          notify.error("原文件副本未保存在浏览器，文本已保存到项目");
-        }
-      }
-    } else {
-      id = "local:" + crypto.randomUUID();
-      await storeLibraryBlob(user.id, projectId, id, file);
-      try {
-        setLocalFiles(current => [
-          ...current,
-          {
-            id,
-            name: file.name,
-            size: file.size,
-            mime: file.type,
-            createdAt: new Date().toISOString(),
-            uploader: user.displayName || user.username,
-          },
-        ]);
-      } catch (e) {
-        await deleteLibraryBlob(user.id, projectId, id);
-        throw e;
-      }
-    }
-    try {
-      patchFile(id, { stage });
-    } catch {
-      notify.error("资料已保存，阶段未保存，可在列表中调整阶段");
-    }
+    if (isBrowserProject(projectId))
+      throw new Error("请选择服务端项目以上传原文件");
+    const result = await uploadLibraryOriginal(
+      file,
+      projectId,
+      await latestVersion(),
+      stage
+    );
     await refresh();
+    notify.success(result.duplicate ? "该文件已存在" : "资料已保存");
   }
   function selectCategory(next: string) {
     setCategory(next);
@@ -704,15 +665,19 @@ export function FusionLibrary({
                                     value: f.name,
                                   }),
                               },
-                              {
-                                label: "调整阶段",
-                                action: () =>
-                                  setEdit({
-                                    id: f.id,
-                                    mode: "stage",
-                                    value: f.stage,
-                                  }),
-                              },
+                              ...(f.source?.materialStage
+                                ? []
+                                : [
+                                    {
+                                      label: "调整阶段",
+                                      action: () =>
+                                        setEdit({
+                                          id: f.id,
+                                          mode: "stage",
+                                          value: f.stage,
+                                        }),
+                                    },
+                                  ]),
                               {
                                 label: "删除资料",
                                 danger: true,
@@ -763,11 +728,9 @@ export function FusionLibrary({
                 ? presentationValues(detail.data, presentation).stage
                 : "其他"
           }
-          existingNames={activeFiles.map(f => f.name)}
           onSave={uploadFile}
           onDone={() => {
             setUpload(false);
-            notify.success("资料已保存");
           }}
           onClose={() => setUpload(false)}
         />
