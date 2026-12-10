@@ -60,3 +60,7 @@ M08 风险状态/应对与统计（#255）：[状态用例](../../api/applicatio
 M08 单条风险删除（#257）：交互 `src/features/project/risk/DeleteRiskButton.tsx` / `RiskDeletionCleanup.tsx`，接口 `projectRiskDeletionProcedures`，应用 `deleteRisk`，数据 `db/repositories/project-risk/riskDeletion.ts`；有效过滤接 #255 riskQueries，同批迁移事实搜索SQL到 project仓储。人员/图片/AI历史和升级边界见[任务记录](../tasks/257-risk-deletion.md)。
 
 M08 资料库仓库信息（#270）：[项目模块卡](modules/project.md#资料库代码仓库270)、[应用用例](../../api/application/project/libraryRepositories.ts)、[事务仓储](../../db/repositories/project/libraryRepositories.ts)、[HTTP 验证](../../tests/integration/libraryRepositories.test.ts)。
+
+## 知识包客户选择（#84）
+
+新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源仍由 [customerMaster](../../api/services/customerMaster.ts) 的既有主档优先、有效历史回退规则提供，本批未迁移其 SQL 或改变权限。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。

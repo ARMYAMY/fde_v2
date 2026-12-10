@@ -16,7 +16,7 @@ vi.mock("mammoth", () => ({
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
     useUtils: () => ({ customer: { list: { invalidate: vi.fn() } } }),
-    customerGroup: { list: { useQuery: () => ({ data: [] }) } },
+    customerGroup: { directory: { useQuery: () => ({ data: [] }) } },
     customer: {
       createFromPack: { useMutation: () => ({ mutateAsync: vi.fn() }) },
     },
