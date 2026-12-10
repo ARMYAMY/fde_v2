@@ -9,17 +9,21 @@ export type BatchItem = {
 export function selectBatchFile(file: File, stage: string): BatchItem {
   return { id: createBusinessId(), file, stage, occurredAt: new Date().toISOString(), state: "waiting" };
 }
-async function request(url: string, init?: RequestInit) {
+async function requestJson(url: string, init?: RequestInit) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120_000);
-  try { return await fetch(url, { ...init, signal: controller.signal }); }
-  finally { clearTimeout(timer); }
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const body = await response.json();
+    return { response, body };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 async function lookup(projectId: number, id: string) {
-  const response = await request(`/api/project-files/uploads/${id}?projectId=${projectId}`);
+  const { response, body } = await requestJson(`/api/project-files/uploads/${id}?projectId=${projectId}`);
   if (!response.ok) throw Error("无法核对上传结果，请确认权限或网络后重试查询");
-  const body = await response.json();
-  if (!Object.hasOwn(body, "operation")) throw Error("上传结果尚未确认");
+  if (!body || !Object.hasOwn(body, "operation")) throw Error("上传结果尚未确认");
   return body.operation as LibraryOperation | null;
 }
 function confirmed(item: BatchItem, operation: LibraryOperation): BatchItem {
@@ -32,10 +36,15 @@ function confirmed(item: BatchItem, operation: LibraryOperation): BatchItem {
 }
 export async function submitBatchItem(item: BatchItem, projectId: number, version: () => Promise<number>): Promise<BatchItem> {
   if (item.state === "saved") return item;
+  let failureState: "unknown" | "failed" = item.state === "unknown" ? "unknown" : "failed";
   try {
     if (item.state === "unknown" || item.state === "failed") {
       const operation = await lookup(projectId, item.id);
-      if (operation && operation.state !== "failed") return confirmed(item, operation);
+      if (operation) {
+        const receipt = confirmed(item, operation);
+        if (receipt.state !== "failed") return receipt;
+        failureState = "failed";
+      }
       if (!operation && item.state === "unknown")
         return { ...item, state: "unknown", message: "尚无确定结果，请稍后核对；不会另建上传" };
     }
@@ -44,10 +53,10 @@ export async function submitBatchItem(item: BatchItem, projectId: number, versio
     form.set("title", item.file.name); form.set("materialStage", item.stage);
     form.set("operationId", item.id); form.set("occurredAt", item.occurredAt);
     form.set("expectedProjectVersion", String(await version()));
-    let response: Response;
-    try { response = await request("/api/project-files/upload", { method: "POST", body: form }); }
-    catch { return await reconcile(item, projectId); }
-    const result = await response.json().catch(() => null);
+    failureState = "unknown";
+    const { response, body: result } = await requestJson("/api/project-files/upload", { method: "POST", body: form })
+      .catch(() => ({ response: null, body: null }));
+    if (!response) return reconcile(item, projectId);
     if (response.ok && result?.operationId === item.id && Number.isSafeInteger(result.item?.id))
       return { ...item, state: "saved", sourceDocumentId: result.item.id,
         message: result.duplicate ? "相同内容已存在，保留原资料" : "已保存" };
@@ -56,7 +65,7 @@ export async function submitBatchItem(item: BatchItem, projectId: number, versio
     const checked = await reconcile(item, projectId);
     return { ...checked, message: checked.state === "saved" ? checked.message : result?.error || checked.message };
   } catch (error) {
-    return { ...item, state: item.state === "waiting" ? "failed" : "unknown",
+    return { ...item, state: failureState,
       message: error instanceof Error ? error.message : "结果待确认" };
   }
 }

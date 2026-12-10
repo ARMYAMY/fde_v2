@@ -42,3 +42,60 @@ for (const width of [1440,390]) test(`batch uploads show partial results and rec
     expect((await projectApi(member).projectMemory.listSources.query({projectId})).items).toHaveLength(2);
   } finally {await context.close();}
 });
+
+test("stalled upload and receipt bodies time out, release the queue and allow reconciliation", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    name: "Synthetic stalled upload bodies", businessType: "project", ownerUserId: 2, customerGroupId: 1,
+  });
+  await page.goto(`/#/projects/${projectId}?tab=sources`);
+  await page.locator(".fl-toolbar").getByRole("button", { name: "上传资料" }).click();
+  const dialog = page.getByRole("dialog", { name: "上传项目资料" });
+  await dialog.getByLabel("选择资料文件").setInputFiles(["first", "next"].map(name => ({
+    name: name + ".txt", mimeType: "text/plain", buffer: Buffer.from("synthetic " + name),
+  })));
+  await page.clock.install();
+  await page.evaluate(() => {
+    const realFetch = window.fetch.bind(window);
+    const seen = new Set<string>();
+    window.fetch = async (input, init) => {
+      const response = await realFetch(input, init);
+      const url = response.url;
+      const method = init?.method ?? "GET";
+      if (!url.includes("/api/project-files/upload") || seen.has(method)) return response;
+      seen.add(method);
+      const signal = init!.signal!;
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"'));
+          signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+          document.documentElement.setAttribute("data-stalled", method);
+        },
+      }), { status: response.status });
+    };
+  });
+  const posts: string[] = [];
+  const lookups: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/api/project-files/upload")) posts.push(request.url());
+    if (request.url().includes("/api/project-files/uploads/")) lookups.push(request.url());
+  });
+  await dialog.getByRole("button", { name: "保存到资料库" }).click();
+  for (const method of ["POST", "GET"]) {
+    await expect(page.locator("html")).toHaveAttribute("data-stalled", method);
+    await page.clock.fastForward(120_000);
+  }
+  const first = dialog.getByLabel("上传项 first.txt");
+  await expect(first).toContainText("结果待确认");
+  await expect(dialog.getByLabel("上传项 next.txt")).toContainText("已保存");
+  const retry = first.getByRole("button", { name: "核对结果" });
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(first).toContainText("已保存");
+  expect(posts).toHaveLength(2);
+  expect(lookups).toHaveLength(2);
+  expect(lookups[1]).toBe(lookups[0]);
+  await dialog.getByRole("button", { name: "关闭上传窗口" }).click();
+  await expect(dialog).toBeHidden();
+});

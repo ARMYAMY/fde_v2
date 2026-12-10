@@ -45,3 +45,23 @@ it("retries a definite failure with the exact ID, date, stage and a fresh versio
   expect(form.get("materialStage")).toBe(selected.stage);
   expect(form.get("expectedProjectVersion")).toBe("6");
 });
+
+it("preserves a definite pre-upload failure across lookup and version outages", async () => {
+  const selected = item();
+  const version = vi.fn().mockRejectedValueOnce(Error("version offline"))
+    .mockRejectedValueOnce(Error("version still offline")).mockResolvedValue(4);
+  const fetcher = vi.fn().mockRejectedValueOnce(Error("lookup offline"))
+    .mockResolvedValueOnce(json({ operation: null })).mockResolvedValueOnce(json({ operation: null }))
+    .mockResolvedValueOnce(json({ operationId: selected.id, item: { id: 9 } }, 201));
+  vi.stubGlobal("fetch", fetcher);
+  let current = selected;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    current = await submitBatchItem(current, 1, version);
+    expect(current).toMatchObject({ id: selected.id, state: "failed" });
+    expect(fetcher.mock.calls.every(([, init]) => init.method !== "POST")).toBe(true);
+  }
+  expect(await submitBatchItem(current, 1, version)).toMatchObject({ id: selected.id, state: "saved" });
+  const post = fetcher.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(post).toHaveLength(1);
+  expect(post[0][1].body.get("operationId")).toBe(selected.id);
+});
