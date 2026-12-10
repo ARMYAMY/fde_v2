@@ -62,7 +62,11 @@ for (const width of [1440, 390]) {
     await page.reload();
     await category.click();
     await expect(page.getByRole("button",{name:"核对后的名称",exact:true})).toBeVisible();
-    await info.attach("仓库列表-"+width,{body:await page.screenshot({type:"jpeg",quality:35}),contentType:"image/jpeg"});
+    const row = page.locator(".fl-repository-row").filter({has:page.getByRole("button",{name:"核对后的名称",exact:true})});
+    await info.attach("仓库记录-"+width,{
+      body:await row.screenshot({type:"jpeg",quality:30,animations:"disabled"}),
+      contentType:"image/jpeg",
+    });
     const context = await browser.newContext({baseURL:new URL(page.url()).origin,viewport:{width,height:900}});
     try {
       const second = await context.newPage();
