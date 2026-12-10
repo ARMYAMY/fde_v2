@@ -247,9 +247,17 @@ export default function ProcessRecording() {
   // ── Mode Switch ─────────────────────────────────────────
 
   const switchMode = (mode: Mode) => {
-    if (materialSaveInFlight.current) return;
+    if (materialSaveInFlight.current || state.mode === mode) return;
     textFileRequest.current++;
-    setState({ ...initialState, mode });
+    setStreamText('');
+    setCancelNotice('');
+    setReviewDraftSaveFailed(false);
+    // 仅清理上一种输入方式的材料及生成状态；客户归属与拜访信息由 update 保留并存入草稿。
+    update({
+      step: 'upload', mode, file: null, transcript: null, textInput: '',
+      rawResponse: '', parsedJson: null, error: '', materialSubmissionId: null,
+      textFileName: null, textFileStatus: null, reviewNumberDrafts: {},
+    });
   };
 
   // ── File Upload (Audio) ─────────────────────────────────
@@ -854,7 +862,7 @@ export default function ProcessRecording() {
           </Card>
 
           <div className="min-w-0 space-y-5">
-            <div><h2 className="text-sm font-semibold text-zinc-900">添加拜访资料</h2><p className="mt-1 text-xs leading-5 text-zinc-500">先选择已有的录音或文字入口。当前一次处理一份正文；同次补录与多批材料仍由后续入口接入。</p></div>
+            <div><h2 className="text-sm font-semibold text-zinc-900">添加拜访资料</h2><p className="mt-1 text-xs leading-5 text-zinc-500">当前一次处理一份正文；切换输入方式会保留客户与拜访信息，当前材料需重新选择或填写。同次补录与多批材料仍由后续入口接入。</p></div>
           {/* Mode Switcher */}
           <Card>
             <CardContent className="p-5">

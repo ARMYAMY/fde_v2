@@ -13,7 +13,7 @@ vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, userna
 vi.mock("../src/hooks/useAiServiceStatus", () => ({ useAiServiceStatus: () => ({ available: true, isLoading: false, isError: false }) }));
 vi.mock("../src/providers/trpc", () => ({ trpc: {
   useUtils: () => ({ customer: { list: { invalidate: api.invalidate } } }),
-  customerGroup: { list: { useQuery: () => ({ data: [], isLoading: false, error: null }) } },
+  customerGroup: { list: { useQuery: () => ({ data: [{ id: 42, name: "虚构已有企业", visitCount: 1 }], isLoading: false, error: null }) } },
   customer: { createFromPack: { useMutation: () => ({ mutateAsync: api.save, isPending: false }) } },
 } }));
 
@@ -46,6 +46,11 @@ function button(text: string) {
   if (!found) throw Error(`Missing button: ${text}`);
   return found;
 }
+function modeButton(text: "上传转写文字" | "上传录音文件") {
+  const found = Array.from(host.querySelectorAll("button")).filter(item => item.textContent?.trim().startsWith(text));
+  if (found.length !== 1) throw Error(`Missing or ambiguous input mode: ${text}`);
+  return found[0];
+}
 async function click(element: Element) {
   await act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
@@ -74,6 +79,35 @@ afterEach(async () => {
 });
 
 describe("#56 classified knowledge pack review", () => {
+  it.each([null, 42])("R1 preserves customer/visit metadata and durable drafts across actual switches (group=%s)", async customerGroupId => {
+    const metadata = { customerGroupId, customerName: customerGroupId ? "虚构已有企业" : "虚构新企业", customerIndustry: "制造业",
+      visitNumber: 3, visitAt: "2025-04-03T10:20", visitPurpose: "核对业务需求", participants: "虚构甲、虚构乙" };
+    localStorage.setItem(key, JSON.stringify({ ...metadata, step: "upload", mode: "audio", textInput: "旧材料",
+      parsedJson: pack, rawResponse: "旧结果", materialSubmissionId: "旧资料提交", textFileName: "旧材料.txt" }));
+    await refresh();
+    await click(modeButton("上传转写文字"));
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ ...metadata, mode: "text", step: "upload",
+      textInput: "", parsedJson: null, rawResponse: "", materialSubmissionId: null, textFileName: null });
+    await fill(labelled("拜访原文"), "新材料必须保留");
+    const draft = localStorage.getItem(key);
+    await click(modeButton("上传转写文字"));
+    expect(localStorage.getItem(key)).toBe(draft);
+    expect(labelled("拜访原文").value).toBe("新材料必须保留");
+    await refresh();
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ ...metadata, mode: "text", textInput: "新材料必须保留" });
+    expect((host.querySelector('input[type="datetime-local"]') as HTMLInputElement).value).toBe(metadata.visitAt);
+    expect((host.querySelector('input[placeholder*="技术交流"]') as HTMLInputElement).value).toBe(metadata.visitPurpose);
+    expect((host.querySelector('input[placeholder*="客户CTO"]') as HTMLInputElement).value).toBe(metadata.participants);
+    expect((host.querySelectorAll("select")[0] as HTMLSelectElement).value).toBe(customerGroupId === null ? "__new__" : "42");
+    expect((host.querySelectorAll("select")[1] as HTMLSelectElement).value).toBe("制造业");
+    expect((host.querySelectorAll("select")[2] as HTMLSelectElement).value).toBe("3");
+    await click(modeButton("上传录音文件"));
+    await refresh();
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ ...metadata, mode: "audio", textInput: "" });
+    await click(modeButton("上传转写文字"));
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ ...metadata, mode: "text", textInput: "" });
+  });
+
   it("restores edits after refresh and saves edited data with unknown fields and sources intact", async () => {
     await fill(labelled("客户摘要"), "人工核对摘要");
     await click(button("客户画像与联系人"));
