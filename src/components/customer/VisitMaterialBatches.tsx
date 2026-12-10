@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { trpc } from '@/providers/trpc';
 import SectionCard from '@/components/common/SectionCard';
+import { createBusinessId } from '@/lib/businessId';
 import type { VisitMaterialReference, VisitMaterialVisit } from '@contracts/visitMaterialOrganization';
 
 const labels = { pending: '已保存，待整理', organizing: '整理中', failed: '整理失败', done: '已整理，待核对' };
@@ -61,7 +62,7 @@ function RegisteredMaterialBatches(ref: VisitMaterialVisit) {
 }
 
 function MaterialVersion(ref: VisitMaterialReference) {
-  const [requestId] = useState(() => crypto.randomUUID());
+  const [requestId] = useState(createBusinessId);
   const utils = trpc.useUtils();
   const query = trpc.visitAnalysis.getMaterialBatch.useQuery(ref, {
     retry: false, staleTime: 0, gcTime: 0,

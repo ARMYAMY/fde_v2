@@ -3,6 +3,7 @@
 // shared production bootstrap and knowledge-pack host are integrated separately.
 import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
+import { organizeVisitMaterialInput } from "../../contracts/visitMaterialOrganization";
 
 for (const width of [1440, 390]) {
   test(`restores an exact material version, refreshes and explicitly retries at ${width}px`, async ({ page }, testInfo) => {
@@ -14,6 +15,11 @@ for (const width of [1440, 390]) {
     const api = projectApi(page);
     const name = `虚构材料恢复 ${width} ${Date.now()}`;
     const saved = await api.customer.saveVisitMaterials.mutate({ submissionId: crypto.randomUUID(), newCustomerName: name, content: "第一版原文，客户同意提供清单。", visitPurpose: "版本核对" });
+    if (width === 390) await page.addInitScript(() => {
+      // Non-secure/older clients can lack randomUUID; use the existing business
+      // ID compatibility helper, never a new credential/randomness mechanism.
+      Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true });
+    });
     const writes: Record<string, unknown>[] = [];
     let canOrganize = true;
     let state: "pending" | "failed" | "done" = "pending";
@@ -26,7 +32,7 @@ for (const width of [1440, 390]) {
       if (route.request().method() === "POST") {
         if (!procedures.every(procedure => procedure === "visitAnalysis.organizeMaterialBatch")) throw new Error("Unexpected mutation batch in material fixture");
         const response = procedures.map((_procedure, index) => {
-          writes.push(input[index].json); state = writes.length === 1 ? "failed" : "done";
+          writes.push(organizeVisitMaterialInput.parse(input[index].json)); state = writes.length === 1 ? "failed" : "done";
           return { result: { data: { json: { taskId: 540, taskVersion: state === "failed" ? 3 : 8, done: false } } } };
         });
         await route.fulfill({ status: 200, json: response });
