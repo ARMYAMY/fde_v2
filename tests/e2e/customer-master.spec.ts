@@ -100,6 +100,7 @@ test("renaming an existing client keeps its visit, project and knowledge-pack re
   await dialog.getByRole("button", { name: "保存客户" }).click();
   await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
   await expect(page.getByText("历史拜访原摘要", { exact: true }).first()).toBeVisible();
+  await page.getByRole("navigation", { name: "客户详情页签" }).getByRole("link", { name: "关联项目", exact: true }).click();
   await expect(page.getByRole("link", { name: projectName, exact: true })).toBeVisible();
   expect((await api.project.get.query({ projectId: project.id })).project.stageId).toBe(before.project.stageId);
 

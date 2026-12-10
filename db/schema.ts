@@ -699,6 +699,8 @@ export const projectRisks = sqliteTable(
     mitigation: text("mitigation"),
     ownerUserId: integer("owner_user_id").references(() => users.id),
     status: text("status").notNull().default("open"),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     sourceDocumentId: integer("source_document_id").references(
       () => sourceDocuments.id
     ),

@@ -220,6 +220,7 @@ function managedIdentity(db: Database.Database, marker: Marker, bundle: Bootstra
 
 function validateManagedStructure(db: Database.Database, bundle: BootstrapBundle, count: number, upgrading: boolean) {
   const required = referenceObjects(bundle, count);
+  const requiredNames = new Set(required.map(row => row.name));
   const permitted = new Map(referenceObjects(bundle, bundle.steps.length).map(row => [row.name, row]));
   const actual = new Map(schemaObjects(db).map(row => [row.name, row]));
   const same = (a: SchemaObject, b: SchemaObject) => a.type === b.type && a.tbl_name === b.tbl_name && canonicalSql(a.sql) === canonicalSql(b.sql);
@@ -229,6 +230,10 @@ function validateManagedStructure(db: Database.Database, bundle: BootstrapBundle
   }
   const extras: string[] = [];
   for (const row of actual.values()) {
+    // Existing tables were checked against their applied prefix above. A later
+    // append-only ALTER must not require the future shape before it runs. Only
+    // additional objects (e.g. legacy lazy tables) are admitted by final shape.
+    if (requiredNames.has(row.name)) continue;
     const expected = permitted.get(row.name);
     if (expected) { if (!same(expected, row)) refuse("BOOTSTRAP_STRUCTURE_MISMATCH"); }
     else {

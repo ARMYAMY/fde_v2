@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { projectEvents, projectRisks } from "../../schema";
 import type { RiskEditFields } from "../../../contracts/riskEditing";
 import type { AppTransaction } from "../../../api/queries/connection";
@@ -41,7 +41,8 @@ function createRiskEditingStore(tx: AppTransaction) {
         .where(
           and(
             eq(projectRisks.id, riskId),
-            eq(projectRisks.version, expectedVersion)
+            eq(projectRisks.version, expectedVersion),
+            isNull(projectRisks.deletedAt)
           )
         )
         .returning()

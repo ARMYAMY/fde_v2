@@ -51,7 +51,7 @@ export function resolveRiskOperation(
     ? store.access.getRisk(Number(prior.targetId))
     : undefined;
   const replay = candidate?.projectId === projectId ? candidate : undefined;
-  if (prior && !replay)
+  if (prior && (!replay || (replay.deletedAt && action !== "delete")))
     throw new TRPCError({
       code: "CONFLICT",
       message: "原操作已完成，风险已移除；不会重复创建",

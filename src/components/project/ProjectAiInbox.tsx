@@ -1891,7 +1891,7 @@ export function ProjectAiInbox({
                       {processed ? (
                         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
                           <span className="text-zinc-500">
-                            {candidate.acceptedTargetDeleted && "关联任务已删除 · "}
+                            {(candidate.acceptedTargetDeleted || candidate.targetDeleted) && `${candidate.candidateType === "risk" ? "关联风险" : "关联任务"}已删除 · `}
                             {candidate.reviewerName
                               ? `${candidate.reviewerName} · `
                               : ""}

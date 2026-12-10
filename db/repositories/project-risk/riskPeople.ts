@@ -8,14 +8,14 @@ import type { RiskPeople } from "../../../domain/project/riskPeople";
 import { createRiskAccessReader } from "./riskAccessRepository";
 
 export function readRiskCollaborators(db: AppDatabase | AppTransaction, projectId: number) {
-  // Scope through the parent too: future soft deletion must filter that parent here.
+  // Preserve assignment provenance; only the parent decides whether it is current work.
   return db.select({ riskId: projectRisks.id, userId: users.id,
     username: users.username, displayName: users.displayName })
     .from(projectRiskCollaborators)
     .innerJoin(projectRisks, and(eq(projectRisks.id, projectRiskCollaborators.riskId),
       eq(projectRisks.projectId, projectRiskCollaborators.projectId)))
     .innerJoin(users, eq(users.id, projectRiskCollaborators.userId))
-    .where(eq(projectRisks.projectId, projectId))
+    .where(and(eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt)))
     .orderBy(projectRisks.id, users.id).all();
 }
 
@@ -52,7 +52,7 @@ export const prepareRiskPeople = validateRiskPeople;
 export function prepareRiskOwnerChange(tx: AppTransaction, projectId: number, riskId: number,
   ownerUserId: number | null, actorId: number) {
   const risk = tx.select().from(projectRisks)
-    .where(and(eq(projectRisks.projectId, projectId), eq(projectRisks.id, riskId))).get();
+    .where(and(eq(projectRisks.projectId, projectId), eq(projectRisks.id, riskId), isNull(projectRisks.deletedAt))).get();
   if (!risk) throw new TRPCError({ code: "NOT_FOUND", message: "风险不存在" });
   const previous = { ownerUserId: risk.ownerUserId,
     collaboratorIds: readRiskCollaborators(tx, projectId).filter(p => p.riskId === riskId).map(p => p.userId) };
@@ -70,10 +70,10 @@ function createRiskPeopleOperations(tx: AppTransaction) {
     listRisks: (projectId: number) => tx.select({ riskId: projectRisks.id, version: projectRisks.version,
       ownerUserId: projectRisks.ownerUserId, username: users.username, displayName: users.displayName })
       .from(projectRisks).leftJoin(users, eq(users.id, projectRisks.ownerUserId))
-      .where(eq(projectRisks.projectId, projectId)).all(),
+      .where(and(eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt))).all(),
     updateOwner: (riskId: number, expectedVersion: number, ownerUserId: number | null) =>
       tx.update(projectRisks).set({ ownerUserId, version: sql`${projectRisks.version} + 1`, updatedAt: new Date() })
-        .where(and(eq(projectRisks.id, riskId), eq(projectRisks.version, expectedVersion))).run().changes === 1,
+        .where(and(eq(projectRisks.id, riskId), eq(projectRisks.version, expectedVersion), isNull(projectRisks.deletedAt))).run().changes === 1,
     replaceCollaborators: (projectId: number, riskId: number, ids: number[], actorId: number) =>
       replaceRiskCollaborators(tx, projectId, riskId, ids, actorId),
     recordChange: (project: Parameters<typeof writeMemoryChange>[1]["project"],

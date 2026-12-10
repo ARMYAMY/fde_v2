@@ -1,6 +1,7 @@
 import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { getDb, type AppTransaction } from "../../../api/queries/connection";
 import { projectRiskImages as images, projectRiskImageFiles as files } from "../../project-risk-images-schema";
+import { projectRisks } from "../../schema";
 import { createRiskAccessReader } from "../project-risk/riskAccessRepository";
 import { writeAudit } from "../../../api/repositories/projectWriteRepository";
 import type { RiskImageInput, RiskImageScope } from "../../../contracts/projectRiskImages";
@@ -16,13 +17,24 @@ function listRiskImageRows(tx: AppTransaction, scope: RiskImageScope) {
 }
 function riskImageUsage(tx: AppTransaction, projectId: number) {
   return tx.select({ bytes: sql<number>`coalesce(sum(${images.size}),0)` }).from(images)
-    .where(and(eq(images.projectId, projectId), isNull(images.clearedAt))).get()!.bytes;
+    .where(and(eq(images.projectId, projectId), sql`(${images.clearedAt} IS NULL OR EXISTS (
+      SELECT 1 FROM ${files} WHERE ${files.imageId} = ${images.id} AND ${files.clearedAt} IS NULL
+    ))`)).get()!.bytes;
+}
+function touchRisk(tx: AppTransaction, riskId: number) {
+  tx.update(projectRisks).set({ version: sql`${projectRisks.version} + 1`, updatedAt: new Date() })
+    .where(and(eq(projectRisks.id, riskId), isNull(projectRisks.deletedAt))).run();
 }
 function insertRiskImage(tx: AppTransaction, row: typeof images.$inferInsert) {
-  return tx.insert(images).values(row).returning().get();
+  const inserted = tx.insert(images).values(row).returning().get();
+  touchRisk(tx, inserted.riskId);
+  return inserted;
 }
 function updateRiskImage(tx: AppTransaction, id: number, changes: Partial<typeof images.$inferInsert>) {
-  return tx.update(images).set(changes).where(eq(images.id, id)).returning().get();
+  const before = tx.select().from(images).where(eq(images.id, id)).get()!;
+  const updated = tx.update(images).set(changes).where(eq(images.id, id)).returning().get();
+  if (updated.state !== before.state) touchRisk(tx, updated.riskId);
+  return updated;
 }
 function trackRiskImageFile(tx: AppTransaction, row: RiskImageRow) {
   tx.insert(files).values({ storageKey: row.storageKey, imageId: row.id }).run();
@@ -42,6 +54,8 @@ export function retireRiskImages(tx: AppTransaction, riskId: number) {
 function riskImageOperations(tx: AppTransaction) {
   return {
     access: createRiskAccessReader(tx),
+    deletedRisks: (projectId: number) => tx.select().from(projectRisks)
+      .where(and(eq(projectRisks.projectId, projectId), sql`${projectRisks.deletedAt} IS NOT NULL`)).all(),
     find: (input: RiskImageInput) => findRiskImage(tx, input),
     list: (scope: RiskImageScope) => listRiskImageRows(tx, scope),
     usage: (projectId: number) => riskImageUsage(tx, projectId),

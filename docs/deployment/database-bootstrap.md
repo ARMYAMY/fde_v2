@@ -7,8 +7,8 @@
 
 ### 数据库版本与身份
 
-- 当前清单保留原十步以及第十一项 `20261209-quote-contract-runtime-v1`（报价合同八表、七索引及五条业务记录），第十二、十三项保留 #260 的风险人员与图片步骤，第十四项追加 `20261203-customer-visit-materials-v1`；原有步骤的 SQL 和摘要不变。
-- 新库直接初始化十四项步骤。已有库支持明确登记的十步来源 `fde-core-20261208-ai-v4-task-people`（原清单 SHA-256 `268301fabe80b8a45a31d2edc2985afb275fece24593a697b56ce9ffe8bf06f9`），以及十一项来源 `fde-core-20261209-quote-contract-v1`（原清单 SHA-256 `bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575`）。十步出生后已升到十一项的库继续保留原身份。并登记 #260 的十三项来源 `fde-core-20261209-risk-people-images`（原清单 SHA-256 `cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118`）。其他历史来源未获支持，仍拒绝自动接管。
+- 当前清单保留原十步以及第十一项 `20261209-quote-contract-runtime-v1`（报价合同八表、七索引及五条业务记录），第十二、十三项保留 #260 的风险人员与图片步骤，第十四项保留 `20261203-customer-visit-materials-v1`，第十五项追加 `20261209-risk-deletion-v1`；原有步骤的 SQL 和摘要不变。
+- 新库直接初始化十五项步骤。已有库支持明确登记的十步来源 `fde-core-20261208-ai-v4-task-people`（原清单 SHA-256 `268301fabe80b8a45a31d2edc2985afb275fece24593a697b56ce9ffe8bf06f9`），以及十一项来源 `fde-core-20261209-quote-contract-v1`（原清单 SHA-256 `bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575`）。十步出生后已升到十一项的库继续保留原身份。并登记 #260 的十三项来源 `fde-core-20261209-risk-people-images`（原清单 SHA-256 `cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118`）。另登记十四项材料来源 `fde-core-20261209-risk-people-images-materials-v1`（原清单 SHA-256 `465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c`）。其他历史来源未获支持，仍拒绝自动接管。
 - `.fde-bootstrap.json` 与 `fde_bootstrap_state` 中的 token、原始清单摘要和 baseline ID 是初始化来源，升级时保持不变。当前版本由 `fde_bootstrap_steps` 的连续顺序、编号和 SQL 摘要确定，不新增第二套版本账本。
 - `verify` 只读检查身份、迁移历史、受支持版本、所有已声明对象定义、业务迁移记录及 quick/foreign-key check。整库原始指纹只作诊断，不再因为一个额外普通表/非唯一索引就拒绝启动；此类对象返回 `extraObjects`。未知触发器/视图、新增唯一约束及已声明对象缺失或定义改变仍拒绝。升级成功输出来源版本和经验证原已存在的对象名，不把接续登记误称为全部新建。
 - `upgrade` 的准入更严格：先只读检查来源，只接受已知目标结构的合法子集；同名错定义、未知对象、迁移回执声称完成但实际缺结构，均拒绝且不进入写迁移。
@@ -161,6 +161,10 @@ HTTP 请求使用适配器，不是 TCP、浏览器或真实服务器验收；�
 运行包显式登记 `tools/legacy/migrate-risk-collaborators.js` 与 `migrate-project-risk-images.js`；从同包 `tools/bootstrap` 读取专属 SQL。仅在另行获准的既有库备份副本上以明确 `DATABASE_PATH` 执行，重复执行保留原关系。两个迁移不读取浏览器本地偏好，不改变人员权限，也不自动启动。新增表与历史审计应在应用回退时保留。
 
 这些增量工具不更新旧初始化侧车标记和账本指纹；不能把新库 bootstrap 清单当作既有标记库的受控升级方案。真实升级、匹配标记/清单恢复以及发布授权仍须单独安排。本批仅声明代码和合成验收范围，是否通过见对应 CI，不代表已经部署。
+
+### #257 风险删除增量
+
+在已合入的材料登记14步之后尾追加第15步 `20261209-risk-deletion-v1`，只给project_risks增nullable deleted_at/deleted_by。新清单 `fde-core-20261209-risk-materials-deletion-v1` 保留前14步的编号、顺序、SQL字节和摘要，并保留10/11/13步来源；登记14步来源 `fde-core-20261209-risk-people-images-materials-v1`（manifest SHA-256 `465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c`）。本批唯一整合人为#257，#254/#256已交接。托管库经受控upgrade保留sidecar、材料、人员、图片与历史；未登记库仍拒绝。发布包按manifest纳入新SQL，无生产升级执行。CI核对新库、历史来源及14→15重复升级、既有材料API跨进程回读；实际结果见#257 PR。
 
 
 ## 拜访材料登记清单与已发布版本升级（#208 / #220）

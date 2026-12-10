@@ -36,7 +36,7 @@ export function requireRiskAccess(
   mode: "read" | "edit" | "manage" = "edit"
 ) {
   const risk = reader.getRisk(riskId);
-  if (!risk) throw new TRPCError({ code: "NOT_FOUND", message: "风险不存在" });
+  if (!risk || risk.deletedAt) throw new TRPCError({ code: "NOT_FOUND", message: "风险不存在或已删除" });
   const access = requireRiskProject(reader, actor, risk.projectId, mode);
   if (
     mode === "edit" &&

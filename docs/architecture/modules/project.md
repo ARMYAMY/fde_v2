@@ -182,6 +182,9 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 跨账号读取、损坏/限额、丢响应与清理恢复见 [HTTP测试](../../../tests/integration/projectRiskImages.test.ts)；界面与第二账号见 [浏览器测试](../../../tests/e2e/risk-images.spec.ts)。未执行或未通过的测试不能作为验收；完整基线及恢复边界见 [任务记录](../../tasks/256-risk-images.md)。旧浏览器图片保留，#257 完整风险删除另行接入停用关联/物理回收契约。
 
+## #257 风险删除
+
+删除采用独立应用用例与仓储操作接口，原始事务/SQL留db/repositories；字段deletedAt/deletedBy不改变业务status，closed仍可见。#255统一统计读取riskQueries过滤未删除父对象；人员历史保留但退出有效集合，图片沿用#256停用/持久清理意图与租约机制。编辑/人员/图片/AI旧入口拒绝，历史引用标记删除。详见[契约、分工、测试及升级说明](../../tasks/257-risk-deletion.md)，CI和联合验收以PR实际候选记录为准。
 
 ## 风险状态、应对与统计（#255）
 
