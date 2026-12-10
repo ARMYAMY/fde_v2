@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261209-risk-materials-deletion-v1",
+  "baselineId": "fde-core-20261210-material-organization-v1",
   "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
-  "schemaSha256": "bfde8849d85511010e09104d0c997213337352385e53e2af8b805a93f22f3f1d",
+  "schemaSha256": "6ca0ad5ec88177b0862b4d52eeade4168db3cde28334b68e9bfceb02d1d12270",
   "steps": [
     {
       "id": "20261201-core-schema-v1",
@@ -93,6 +93,24 @@
       "kind": "schema",
       "file": "risk-deletion.sql",
       "sha256": "e0f51cb5ca05ebab61162f70fc12e130792163c2d8ec6098a41e2519e3d42662"
+    },
+    {
+      "file": "library-repositories.sql",
+      "id": "20261210-library-repositories-v1",
+      "kind": "schema",
+      "sha256": "9ac42ece171c1f475683dec58a17bb94421039e5eb7db9ff522c2fcf5ecd9a92"
+    },
+    {
+      "id": "20261210-library-upload-stage-v1",
+      "file": "library-upload-stage.sql",
+      "kind": "schema",
+      "sha256": "2abe58eaee78a45a7456f4366118fc3c6ea9d012f3bfa36b100fe53e55fa9739"
+    },
+    {
+      "id": "20261210-customer-material-organization-v1",
+      "kind": "schema",
+      "file": "customer-material-organization.sql",
+      "sha256": "4bde06bfe688ecbe6c232f4245f97a9c9760dcb12b2d773cb809c538bc956633"
     }
   ],
   "upgradeOrigins": [
@@ -115,6 +133,21 @@
       "baselineId": "fde-core-20261209-risk-people-images-materials-v1",
       "manifestSha256": "465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c",
       "stepCount": 14
+    },
+    {
+      "baselineId": "fde-core-20261209-risk-materials-deletion-v1",
+      "manifestSha256": "4cc3521e813b5e6dafb432e0b8d66d6601def57959c1167f26ab07a5f5f97a2c",
+      "stepCount": 15
+    },
+    {
+      "baselineId": "fde-core-20261210-library-repositories-v1",
+      "manifestSha256": "e3c05a8b1ba3a0199976dc5cdd9e91821ce08a3a92da09cb225420e1511b314e",
+      "stepCount": 16
+    },
+    {
+      "baselineId": "fde-core-20261210-library-upload-stage-v1",
+      "manifestSha256": "467343a884244ec9578b3e0aa9a7809cc2ca922eb67350b20492205c9f4e982a",
+      "stepCount": 17
     }
   ]
 }

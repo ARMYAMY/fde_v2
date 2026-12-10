@@ -18,6 +18,7 @@ const techStackTables = new Set<unknown>([schema.projectTechStacks, schema.proje
 type BootstrapSnapshot = Awaited<ReturnType<typeof generateSQLiteDrizzleJson>>;
 function withoutRiskDeletion(snapshot: BootstrapSnapshot): BootstrapSnapshot {
   const previous = structuredClone(snapshot);
+  delete previous.tables.source_documents.columns.material_stage;
   const risk = previous.tables.project_risks;
   if (risk) {
     delete risk.columns.deleted_at;
@@ -31,7 +32,9 @@ function withoutRiskDeletion(snapshot: BootstrapSnapshot): BootstrapSnapshot {
 
 export async function generateBootstrapBaseline(workspace: string) {
   const empty = await generateSQLiteDrizzleJson({});
-  const currentRiskDeletion = await generateSQLiteDrizzleJson({ ...schema, ...riskImageSchema });
+  const withUploadStage = await generateSQLiteDrizzleJson({ ...schema, ...riskImageSchema });
+  const currentRiskDeletion = structuredClone(withUploadStage);
+  delete currentRiskDeletion.tables.source_documents.columns.material_stage;
   // Keep the shipped core, v3 images and v4 tech stack steps immutable. Each subsequent
   // Drizzle step is the delta against the schema at the preceding release.
   const taskSchema = Object.entries(schema).filter(([, table]) => table !== schema.projectRiskCollaborators);
@@ -89,6 +92,7 @@ export async function generateBootstrapBaseline(workspace: string) {
       .replace(/^CREATE UNIQUE INDEX /, "CREATE UNIQUE INDEX IF NOT EXISTS ")
       .replace(/^CREATE INDEX /, "CREATE INDEX IF NOT EXISTS ")).join("\n\n").trimEnd() + "\n";
   const riskDeletionStatements = await generateSQLiteMigration(withRiskImages, currentRiskDeletion);
+  const uploadStageStatements = await generateSQLiteMigration(currentRiskDeletion, withUploadStage);
   return {
     steps: [
       { file: "baseline.sql", sql: coreSql },
@@ -101,6 +105,7 @@ export async function generateBootstrapBaseline(workspace: string) {
       { file: "risk-collaborators.sql", sql: riskPeopleStatements.join("\n\n").trimEnd() + "\n" },
       { file: "project-risk-images.sql", sql: riskImageSql },
       { file: "risk-deletion.sql", sql: riskDeletionStatements.join("\n\n").trimEnd() + "\n" },
+      { file: "library-upload-stage.sql", sql: uploadStageStatements.join("\n\n").trimEnd() + "\n" },
     ],
     source: BASELINE_SOURCE,
     // The manifest attests both schema inputs in this fixed order.
