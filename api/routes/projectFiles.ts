@@ -1,16 +1,10 @@
 import { saveLibraryUpload } from "../application/project/libraryUpload";
-import { readFile } from "node:fs/promises";
+import { downloadLibraryOriginal } from "../application/project/libraryDownload";
 import path from "node:path";
-import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { sourceDocuments } from "@db/schema";
 import { getSessionUserFromRequest } from "../context";
 import { env } from "../lib/env";
-import {
-  database,
-  projectActor,
-  requireProjectAccess,
-} from "../services/projectMemoryAccess";
+import { projectActor } from "../services/projectMemoryAccess";
 
 export function projectFileRoot() {
   return path.resolve(
@@ -95,37 +89,44 @@ projectFiles.get("/:sourceDocumentId/download", async c => {
   if (!user) return c.json({ error: "请先登录" }, 401);
   try {
     const id = Number(c.req.param("sourceDocumentId"));
-    const rows = await database()
-      .select()
-      .from(sourceDocuments)
-      .where(eq(sourceDocuments.id, id))
-      .limit(1);
-    const item = rows[0];
-    if (!item || !item.storageKey || item.archivedAt)
-      return c.json({ error: "文件不存在" }, 404);
-    const access = await requireProjectAccess(
-      projectActor(user),
-      item.projectId,
-      "read"
+    const { bytes, name, mimeType, sha256 } = await downloadLibraryOriginal(
+      id,
+      projectFileRoot(),
+      async () => {
+        const current = await getSessionUserFromRequest(c.req.raw);
+        return current ? projectActor(current) : null;
+      }
     );
-    if (!access.canReadRaw)
-      return c.json({ error: "只有项目成员和管理员可以下载原文件" }, 403);
-    const root = projectFileRoot();
-    const fullPath = path.resolve(root, item.storageKey);
-    if (!fullPath.startsWith(root + path.sep))
-      return c.json({ error: "无效的文件路径" }, 400);
-    const bytes = await readFile(fullPath);
-    const name = encodeURIComponent(item.originalFileName || "download");
+    // Preserve the original name while preventing paths and header control bytes.
+    const filename = [...name]
+      .map(char =>
+        char === "/" || char === "\\" || char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+          ? "_"
+          : char
+      )
+      .join("");
+    const encodedName = encodeURIComponent(filename).replace(
+      /[!'()*]/g,
+      char => "%" + char.charCodeAt(0).toString(16).toUpperCase()
+    );
     return new Response(bytes, {
       headers: {
-        "content-type": item.mimeType || "application/octet-stream",
+        "content-type": mimeType || "application/octet-stream",
         "content-length": String(bytes.length),
-        "content-disposition": `attachment; filename*=UTF-8''${name}`,
+        "x-file-size": String(bytes.length),
+        "x-file-sha256": sha256,
+        "content-security-policy": "sandbox",
+        "content-disposition": `attachment; filename="download"; filename*=UTF-8''${encodedName}`,
         "x-content-type-options": "nosniff",
         "cache-control": "private, no-store",
       },
     });
   } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (
+      !["UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "BAD_REQUEST"].includes(code ?? "")
+    )
+      return c.json({ error: "原文件读取失败，请重试或联系项目负责人" }, 500);
     const safe = safeError(error);
     return c.json({ error: safe.message }, safe.status as 400);
   }
