@@ -111,6 +111,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
   const [createdId, setCreatedId] = useState<number>();
   const [view, setView] = useState<{ name: string; url: string } | null>(null);
   const lock = useRef(false);
+  const [operationBusy, setOperationBusy] = useState(false);
   const notify = useNotify();
   const confirm = useConfirm();
   const editable =
@@ -166,12 +167,14 @@ export function FusionRisks({ projectId, canEdit }: Props) {
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
+    setOperationBusy(true);
     try {
       await action();
     } catch (e) {
       notify.error("操作失败", e instanceof Error ? e.message : undefined);
     } finally {
       lock.current = false;
+      setOperationBusy(false);
     }
   }
   const visible = (query.data ?? [])
@@ -179,7 +182,7 @@ export function FusionRisks({ projectId, canEdit }: Props) {
     .sort((a, b) => a.id - b.id);
   const counts = riskCounts(visible);
   const busy =
-    create.isPending || update.isPending;
+    operationBusy || create.isPending || update.isPending;
   return (
     <section className="fr-panel" aria-labelledby="fusion-project-risk">
       <header>

@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
       : route.abort()
   );
 });
-test("member has no settings entry and generates/saves on the unchanged knowledge-pack page without a personal key", async ({
+test("member has no settings entry and generates/reviews/saves a knowledge pack without a personal key", async ({
   page,
 }) => {
   await login(page, "fixture-member");
@@ -28,11 +28,11 @@ test("member has no settings entry and generates/saves on the unchanged knowledg
   await expect(page).toHaveURL(/#\/dashboard$/);
   await page.goto("/#/process-recording");
   await expect(
-    page.getByRole("heading", { name: "录音处理", exact: true })
+    page.getByRole("heading", { name: "知识包生成", exact: true })
   ).toBeVisible();
   await expect(
     page.getByText(
-      "上传音频自动转写，或直接上传已转写文字，AI 生成客户知识包",
+      "将本次沟通资料整理成客户知识包，核对后保存；也可先保存资料，稍后处理。",
       { exact: true }
     )
   ).toBeVisible();
@@ -53,7 +53,7 @@ test("member has no settings entry and generates/saves on the unchanged knowledg
   });
   await expect(generate).toBeEnabled();
   await generate.click();
-  await expect(page.getByText("JSON 解析成功", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "核对本次知识包", exact: true })).toBeVisible();
   await page
     .getByRole("button", { name: "保存到客户知识库", exact: true })
     .click();
