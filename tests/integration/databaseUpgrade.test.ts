@@ -249,6 +249,7 @@ it("rejects a prematurely altered known-prefix table rather than accepting the f
 });
 
 it.each([
+  { fixtureName: "bootstrap-library-repositories-20261210.json", stepCount: 16, expectedHash: "e3c05a8b1ba3a0199976dc5cdd9e91821ce08a3a92da09cb225420e1511b314e" },
   { fixtureName: "bootstrap-risk-materials-deletion-20261209.json", stepCount: 15, expectedHash: "4cc3521e813b5e6dafb432e0b8d66d6601def57959c1167f26ab07a5f5f97a2c" },
   { fixtureName: "bootstrap-quote-contract-20261209.json", stepCount: 11, expectedHash: "bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575" },
   { fixtureName: "bootstrap-risk-people-images-20261209.json", stepCount: 13, expectedHash: "cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118" },
@@ -278,6 +279,14 @@ it.each([
       child.once("exit", code => code === 0 && passed ? resolve() : reject(Error(`Material upgrade actor failed (${phase}/${stage})`)));
     });
   };
+  if (stepCount === 16) {
+    open(filename, db => db.exec(`
+      INSERT INTO customer_groups(id,name,normalized_name) VALUES(770,'Stage fixture','stage fixture');
+      INSERT INTO projects(id,code,name,customer_group_id,owner_user_id) VALUES(770,'STAGE','Stage fixture',770,1);
+      INSERT INTO source_documents(project_id,customer_group_id,source_type,title,created_by,occurred_at)
+        VALUES(770,770,'manual','Historical document',1,1000);
+    `));
+  }
   if (stepCount === 14) await runMaterialPhase("materials-create");
   const users = open(filename, db => db.prepare("SELECT * FROM users").all());
   const db = new Database(filename);
@@ -285,9 +294,13 @@ it.each([
   fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
   expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
   expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
-  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261210-library-repositories-v1" });
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261210-library-upload-stage-v1" });
   expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+  if (stepCount === 16) {
+    expect(open(filename, db => db.prepare("SELECT title,material_stage FROM source_documents WHERE project_id=770").all()))
+      .toEqual([{ title:"Historical document", material_stage:null }]);
+  }
   const fingerprint = open(filename, structureFingerprint);
   for (const phase of stepCount === 14 ? ["materials-readback"] : ["materials-create", "materials-readback"]) {
     await runMaterialPhase(phase);
