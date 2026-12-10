@@ -7,7 +7,8 @@ export function libraryDisplayName(title: string, original?: string | null) {
 export const libraryNameKey = (title: string, original?: string | null) => libraryDisplayName(title.trim(), original).toLowerCase();
 export function normalizeLibraryName(value: string, original?: string | null) {
   const title = value.trim();
-  if (!title || /[<>:"/\\|?*\x00-\x1f\x7f]/.test(title) || title.endsWith(".")) throw Error("请填写有效的资料名称");
+  const containsControl = Array.from(title).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+  if (!title || containsControl || /[<>:"/\\|?*]/.test(title) || title.endsWith(".")) throw Error("请填写有效的资料名称");
   const actual = original?.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
   const supplied = title.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
   if (actual && supplied && libraryExtensions.some(ext => ext === supplied) && actual !== supplied)
