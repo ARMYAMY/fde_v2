@@ -36,28 +36,22 @@ export function failLibraryOperation(key: string, token: string) {
   });
 }
 export async function readLibraryOperation(actor: ProjectActor, projectId: number, operationId: string, root: string): Promise<LibraryOperation | null> {
-  let original: { storageKey: string; hash: string } | undefined;
-  const initial = read();
-  if (!original) return initial;
-  await verifyExistingOriginal(root, original.storageKey, original.hash);
-  return read();
-  function read(): LibraryOperation | null {
-  return uploadOperationTransaction(store => {
-    requireRiskProject(store.access, actor, projectId, "edit");
-    const event = store.get(uploadOperationKey(actor.id, operationId));
-    if (!event) return null;
-    if (event.projectId !== projectId) throw new TRPCError({ code: "CONFLICT", message: "上传编号不属于此项目" });
-    const receipt = event.metadataJson as UploadReceipt;
-    if (receipt.state === "saved") {
-      const item = store.source(receipt.sourceDocumentId!);
-      if (!item || item.projectId !== projectId || item.archivedAt || !item.storageKey)
+  function read() {
+    return uploadOperationTransaction(store => {
+      requireRiskProject(store.access, actor, projectId, "edit");
+      const event = store.get(uploadOperationKey(actor.id, operationId));
+      if (!event) return null;
+      if (event.projectId !== projectId) throw new TRPCError({ code: "CONFLICT", message: "上传编号不属于此项目" });
+      const receipt = event.metadataJson as UploadReceipt;
+      const original = receipt.state === "saved" ? store.source(receipt.sourceDocumentId!) : undefined;
+      if (receipt.state === "saved" && (!original || original.projectId !== projectId || original.archivedAt || !original.storageKey))
         throw new TRPCError({ code: "CONFLICT", message: "原上传已保存，但资料当前不可用" });
-    }
-    if (receipt.state === "saved") {
-      const item = store.source(receipt.sourceDocumentId!)!;
-      original = { storageKey: item.storageKey!, hash: item.fileSha256! };
-    }
-    return { operationId, state: receipt.state, sourceDocumentId: receipt.sourceDocumentId, duplicate: receipt.duplicate };
-  });
-}
+      return { original, operation: { operationId, state: receipt.state,
+        sourceDocumentId: receipt.sourceDocumentId, duplicate: receipt.duplicate } };
+    });
+  }
+  const initial = read();
+  if (!initial?.original) return initial?.operation ?? null;
+  await verifyExistingOriginal(root, initial.original.storageKey!, initial.original.fileSha256!);
+  return read()?.operation ?? null; // Authorization may change while reading the original.
 }

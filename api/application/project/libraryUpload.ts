@@ -1,3 +1,4 @@
+import { normalizeLibraryName } from "../../../domain/project/libraryMetadata";
 import { beginLibraryOperation, failLibraryOperation } from "./libraryUploadOperation";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -23,10 +24,10 @@ export async function saveLibraryUpload(
   const file = form.get("file");
   const projectId = Number(form.get("projectId"));
   const version = Number(form.get("expectedProjectVersion"));
-  const title = String(form.get("title") ?? "").trim();
+  let title = String(form.get("title") ?? "").trim();
   const occurredAt = new Date(String(form.get("occurredAt") ?? ""));
   const stage = form.get("materialStage");
-  const operationId = String(form.get("operationId") ?? randomUUID());
+  const operationId = String(form.get("operationId") ?? randomUUID()).toLowerCase();
   const replaces = form.has("replacesSourceDocumentId")
     ? Number(form.get("replacesSourceDocumentId"))
     : null;
@@ -60,6 +61,8 @@ export async function saveLibraryUpload(
     [...file.name].some(ch => ch.charCodeAt(0) < 32)
   )
     throw new TRPCError({ code: "BAD_REQUEST", message: "文件名无效" });
+  try { title = normalizeLibraryName(title, file.name); }
+  catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
   await requireProjectAccess(actor, projectId, "edit");
   const bytes = Buffer.from(await file.arrayBuffer());
   const extension = path.extname(file.name).slice(1).toLowerCase();
@@ -81,36 +84,36 @@ export async function saveLibraryUpload(
     return operation.replay;
   }
   try {
-  const result = await storeLibraryOriginal(
-    root,
-    projectId,
-    extension,
-    bytes,
-    operationId,
-    key =>
-      registerOriginal(
-        actor,
-        {
-          projectId,
-          title,
-          occurredAt,
-          materialStage: stage === null ? null : String(stage),
-          summary: String(form.get("summary") || "").trim() || null,
-          originalFileName: file.name,
-          mimeType,
-          fileSize: file.size,
-          fileSha256,
-          replacesSourceDocumentId: replaces,
-        },
-        version,
-        key,
-        operationId,
-        operation
-      )
-  );
-  if (result.duplicate)
-    await verifyExistingOriginal(root, result.item.storageKey!, fileSha256);
-  return result;
+    const result = await storeLibraryOriginal(
+      root,
+      projectId,
+      extension,
+      bytes,
+      operationId,
+      key =>
+        registerOriginal(
+          actor,
+          {
+            projectId,
+            title,
+            occurredAt,
+            materialStage: stage === null ? null : String(stage),
+            summary: String(form.get("summary") || "").trim() || null,
+            originalFileName: file.name,
+            mimeType,
+            fileSize: file.size,
+            fileSha256,
+            replacesSourceDocumentId: replaces,
+          },
+          version,
+          key,
+          operationId,
+          operation
+        )
+    );
+    if (result.duplicate)
+      await verifyExistingOriginal(root, result.item.storageKey!, fileSha256);
+    return result;
   } catch (error) {
     failLibraryOperation(operation.key, operation.token);
     throw error;

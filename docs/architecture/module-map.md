@@ -60,3 +60,5 @@ M08 风险状态/应对与统计（#255）：[状态用例](../../api/applicatio
 M08 单条风险删除（#257）：交互 `src/features/project/risk/DeleteRiskButton.tsx` / `RiskDeletionCleanup.tsx`，接口 `projectRiskDeletionProcedures`，应用 `deleteRisk`，数据 `db/repositories/project-risk/riskDeletion.ts`；有效过滤接 #255 riskQueries，同批迁移事实搜索SQL到 project仓储。人员/图片/AI历史和升级边界见[任务记录](../tasks/257-risk-deletion.md)。
 
 M08 资料库仓库信息（#270）：[项目模块卡](modules/project.md#资料库代码仓库270)、[应用用例](../../api/application/project/libraryRepositories.ts)、[事务仓储](../../db/repositories/project/libraryRepositories.ts)、[HTTP 验证](../../tests/integration/libraryRepositories.test.ts)。
+
+M06 批量上传（#275）：[批次组件](../../src/features/project/library/BatchUploadDocuments.tsx)、[操作结果](../../api/application/project/libraryUploadOperation.ts)、[回执仓储](../../db/repositories/project/libraryUploadOperation.ts)；范围与验证见[任务记录](../tasks/275-library-batch.md)。

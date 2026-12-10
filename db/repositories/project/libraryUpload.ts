@@ -1,3 +1,4 @@
+import { libraryNameKey } from "../../../domain/project/libraryMetadata";
 import { finishUploadOperation } from "./libraryUploadOperation";
 import { and, eq, sql } from "drizzle-orm";
 import { sourceDocuments, projects, users } from "../../schema";
@@ -102,7 +103,7 @@ export function registerOriginal(
           message: "项目已更新，请刷新后重试",
         });
       const active = tx
-        .select({ title: sourceDocuments.title })
+        .select({ title: sourceDocuments.title, originalFileName: sourceDocuments.originalFileName })
         .from(sourceDocuments)
         .where(
           and(
@@ -114,7 +115,7 @@ export function registerOriginal(
       if (
         active.some(
           item =>
-            item.title.trim().toLowerCase() === row.title.trim().toLowerCase()
+            libraryNameKey(item.title, item.originalFileName) === libraryNameKey(row.title, row.originalFileName)
         )
       )
         throw new TRPCError({

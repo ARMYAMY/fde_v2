@@ -23,7 +23,7 @@ for (const width of [1440,390]) test(`batch uploads show partial results and rec
     if(posts===1) await route.abort("failed"); else await route.fulfill({response});
   });
   const start=dialog.getByRole("button",{name:"开始上传"});
-  await start.click();
+  await start.dblclick();
   await expect(dialog.getByLabel("上传项 one.txt")).toContainText("已保存");
   await expect(dialog.getByLabel("上传项 broken.png")).toContainText("失败");
   await expect(dialog.getByLabel("上传项 two.txt")).toContainText("已保存");

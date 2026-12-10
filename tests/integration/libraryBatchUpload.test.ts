@@ -1,6 +1,7 @@
+import * as formats from "../../api/core/project/libraryFormat";
 import { beforeAll, beforeEach, afterEach, afterAll, it, expect, vi } from "vitest";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import * as schema from "@db/schema";
 // Bind only the connection to a dedicated real SQLite file; HTTP, SQL and transactions stay real.
@@ -20,7 +21,7 @@ vi.mock("../../api/queries/connection", async importOriginal => {
 import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAccessToken } from "../../api/services/authToken";
-import * as storage from "../../api/core/project/storeLibraryOriginal";
+import { beginLibraryOperation } from "../../api/application/project/libraryUploadOperation";
 const db = getDb(), sqlite = getSqliteClient(), app = createApp();
 beforeAll(async () => {
   if (sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length) throw Error("Owned empty fixture required");
@@ -47,7 +48,7 @@ async function fixture() {
     return app.request("/api/project-files/upload",{method:"POST",headers:{Authorization:"Bearer "+token},body:form});
   };
   const query = () => app.request("/api/project-files/uploads/"+id+"?projectId="+project.id,{headers:{Authorization:"Bearer "+token}});
-  return {user,member,project,projects,id,post,query,version};
+  return {user,member,project,projects,id,time,post,query,version};
 }
 it("commits one record for concurrent same operations and returns a durable result after a lost response", async () => {
   const f=await fixture();
@@ -78,17 +79,17 @@ it("retries the same bound operation after registration rollback without duplica
 });
 it("rechecks account permission on result lookup and rejects pending replays rather than guessing", async () => {
   const f=await fixture();
-  let resume!:()=>void, entered!:()=>void;
-  const ready=new Promise<void>(resolve=>{entered=resolve;});
-  const hold=new Promise<void>(resolve=>{resume=resolve;});
-  const original=storage.storeLibraryOriginal;
-  vi.spyOn(storage,"storeLibraryOriginal").mockImplementation(async (...args)=>{entered();await hold;return original(...args);});
-  const pending=f.post(); await ready;
+  const bytes = Buffer.from("synthetic bytes");
+  const fingerprint = createHash("sha256").update(JSON.stringify([
+    f.project.id, "batch.txt", f.time, "需求分析", null, "", "batch.txt", bytes.length,
+    createHash("sha256").update(bytes).digest("hex"),
+  ])).digest("hex");
+  beginLibraryOperation({id:f.user.id,role:f.user.role}, f.project.id, f.id, fingerprint);
   expect((await (await f.query()).json()).operation.state).toBe("pending");
   expect((await f.post()).status).toBe(409);
   db.update(schema.users).set({status:"disabled"}).where(eq(schema.users.id,f.user.id)).run();
   expect([401,403]).toContain((await f.query()).status);
-  resume(); expect([401,403]).toContain((await pending).status);
+  expect([401,403]).toContain((await f.post()).status);
   expect(db.select().from(schema.sourceDocuments).all()).toEqual([]);
 });
 it("records a version failure as retryable and refuses changed business parameters", async () => {
@@ -98,4 +99,16 @@ it("records a version failure as retryable and refuses changed business paramete
   expect((await (await f.query()).json()).operation.state).toBe("failed");
   expect((await f.post({materialStage:"其他"})).status).toBe(409);
   expect((await f.post()).status).toBe(201);
+});
+
+it("revalidates authorization after reading and validating the upload bytes", async () => {
+  const f = await fixture();
+  const original = formats.verifiedLibraryMime;
+  vi.spyOn(formats, "verifiedLibraryMime").mockImplementation((...args) => {
+    const type = original(...args);
+    db.update(schema.users).set({status:"disabled"}).where(eq(schema.users.id,f.user.id)).run();
+    return type;
+  });
+  expect((await f.post()).status).toBe(403);
+  expect(db.select().from(schema.sourceDocuments).all()).toEqual([]);
 });

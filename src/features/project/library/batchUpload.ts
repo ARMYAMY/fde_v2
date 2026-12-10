@@ -9,8 +9,14 @@ export type BatchItem = {
 export function selectBatchFile(file: File, stage: string): BatchItem {
   return { id: createBusinessId(), file, stage, occurredAt: new Date().toISOString(), state: "waiting" };
 }
+async function request(url: string, init?: RequestInit) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120_000);
+  try { return await fetch(url, { ...init, signal: controller.signal }); }
+  finally { clearTimeout(timer); }
+}
 async function lookup(projectId: number, id: string) {
-  const response = await fetch(`/api/project-files/uploads/${id}?projectId=${projectId}`);
+  const response = await request(`/api/project-files/uploads/${id}?projectId=${projectId}`);
   if (!response.ok) throw Error("无法核对上传结果，请确认权限或网络后重试查询");
   const body = await response.json();
   if (!Object.hasOwn(body, "operation")) throw Error("上传结果尚未确认");
@@ -39,7 +45,7 @@ export async function submitBatchItem(item: BatchItem, projectId: number, versio
     form.set("operationId", item.id); form.set("occurredAt", item.occurredAt);
     form.set("expectedProjectVersion", String(await version()));
     let response: Response;
-    try { response = await fetch("/api/project-files/upload", { method: "POST", body: form }); }
+    try { response = await request("/api/project-files/upload", { method: "POST", body: form }); }
     catch { return await reconcile(item, projectId); }
     const result = await response.json().catch(() => null);
     if (response.ok && result?.operationId === item.id && Number.isSafeInteger(result.item?.id))
