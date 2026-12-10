@@ -885,10 +885,10 @@ function CustomerRelatedProjects({ groupId }: { groupId: number }) {
     </SectionCard>;
 }
 
-function PendingVisitMaterials({ visitId, customerGroupId, isRegisteredVisit, purpose, visitAt }: {
+function PendingVisitMaterials({ visitId, customerGroupId, isRegisteredVisit = false, purpose, visitAt }: {
   visitId: number;
   customerGroupId?: number | null;
-  isRegisteredVisit: boolean;
+  isRegisteredVisit?: boolean;
   purpose: string | null;
   visitAt: Date | null;
 }) {
