@@ -126,7 +126,7 @@ if (["all", "browser"].includes(lane)) {
   check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
   // The full serial browser suite outgrew the generic four-minute budget.
   // Keep individual test deadlines and the outer container deadline unchanged.
-  // Preserve the reviewed-in-flight #280 suite budget as this shared file is coordinated.
+  // Preserve the merged #280 suite budget as this shared file is coordinated.
   check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,600_000);
   const materialEnv = testEnvironment({
     FEATURE_OPENJIUWEN_KB:"false", FEATURE_PROJECT_UI_V2:"true",
