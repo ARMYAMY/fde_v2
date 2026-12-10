@@ -123,8 +123,8 @@ F1 的来源仍是 `C1 → V2 → B2 → 版本1 → R2 → S2 → 候选 → �
 ## 证据与评审待确认点
 
 - 现状源码以上述基线为锚，正式开发仍从最新 `origin/dev-architecture` 出发。#273 的合入只证明四视图和原文读取，不证明本设计已存在。
-- [#233](https://github.com/ARMYAMY/fde_v2/pull/233) 草稿 `b28e77bec57f70d44557dcf6d48fd0dd41859ae0` 提供版本快照设计，但其执行依赖 #209 持久绑定；[#232](https://github.com/ARMYAMY/fde_v2/pull/232)、[#231](https://github.com/ARMYAMY/fde_v2/pull/231)、[#234](https://github.com/ARMYAMY/fde_v2/pull/234) 分别是定位、只读比对和变更预览，未组成正式入档链。
-- #233 提及的原 #209 提交 `fa08230e707a4372d733480036e62acc3b280c30` 于 2026-12-10 仍无法从 GitHub commit API 获取；不能假定已实现，也不丢弃丽霞可追回的原工作。
+- [#233](https://github.com/ARMYAMY/fde_v2/pull/233) 原草稿 `b28e77bec57f70d44557dcf6d48fd0dd41859ae0` 提供版本快照设计；2026-12-10 回读其最新 HEAD 为 `8083860e44386bfa89ba8214b2d67b7b8b41ef4c`，补入纯规则/应用层整理，仍为待整合 Draft，执行依赖 #209 持久绑定。[#232](https://github.com/ARMYAMY/fde_v2/pull/232)、[#231](https://github.com/ARMYAMY/fde_v2/pull/231)、[#234](https://github.com/ARMYAMY/fde_v2/pull/234) 分别是定位、只读比对和变更预览，未组成正式入档链。
+- 原 #209 资产现已恢复为 [Draft #283](https://github.com/ARMYAMY/fde_v2/pull/283)，HEAD `fa08230e707a4372d733480036e62acc3b280c30`，2026-12-10 已通过 GitHub PR 与 commit API 回读。它仍基于旧代码，不能直接合入；其[交接与作者自审记录](https://github.com/ARMYAMY/fde_v2/issues/209#issuecomment-7573652809)披露了与当前集成/生成页的冲突、执行代次防护和运行期 DDL 待整改项，以及独立批次/正式多批来源的缺口。后续整合须保留原历史、最新主档/四视图及共享初始化边界，不把资产恢复当作 #209 已完成。
 - 本稿采用“拜访内全局登记版本 + 独立批次映射”，优先兼容现有正文主键与 #233。评审须确认该版本展示、旧数据映射及任务绑定方式后再改数据库；不得把评审稿当作已批准的数据迁移。
 
 大白话：一个客户可以有多次拜访，一次拜访可以补多批资料；每次整理都要记牢用的是哪一批、哪一版，之后查看依据或重试都能找回同一份原文。
