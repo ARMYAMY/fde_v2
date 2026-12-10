@@ -31,7 +31,10 @@ vi.mock("../src/providers/trpc", () => ({
       customer: { list: { invalidate: api.invalidate }, listByName: { invalidate: api.invalidate } },
       customerGroup: { list: { invalidate: api.invalidate }, getMaster: { invalidate: api.invalidate }, directory: { invalidate: api.invalidate } },
     }),
-    customerGroup: { list: { useQuery: () => ({ data: [], isLoading: false, error: null }) } },
+    customerGroup: {
+      list: { useQuery: () => ({ data: [], isLoading: false, error: null }) },
+      directory: { useQuery: () => ({ data: [], isLoading: false, error: null }) },
+    },
     customer: { createFromPack: { useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }) } },
   },
 }));
