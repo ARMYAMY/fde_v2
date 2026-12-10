@@ -99,3 +99,29 @@ test("stalled upload and receipt bodies time out, release the queue and allow re
   await dialog.getByRole("button", { name: "关闭上传窗口" }).click();
   await expect(dialog).toBeHidden();
 });
+
+test("a gateway HTML 413 counts as failed and the next file is saved", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    name: "Synthetic gateway rejection", businessType: "project", ownerUserId: 2, customerGroupId: 1,
+  });
+  await page.goto(`/#/projects/${projectId}?tab=sources`);
+  await page.locator(".fl-toolbar").getByRole("button", { name: "上传资料" }).click();
+  const dialog = page.getByRole("dialog", { name: "上传项目资料" });
+  await dialog.getByLabel("选择资料文件").setInputFiles(["oversize.txt", "valid.txt"].map(name => ({
+    name, mimeType: "text/plain", buffer: Buffer.from("synthetic " + name),
+  })));
+  // The gateway answers the first POST before it reaches the application's receipt store.
+  await page.route("**/api/project-files/upload", route => route.fulfill({
+    status: 413, contentType: "text/html", body: "<html><h1>413 Request Entity Too Large</h1></html>",
+  }), { times: 1 });
+  await dialog.getByRole("button", { name: "保存到资料库" }).click();
+  const rejected = dialog.getByLabel("上传项 oversize.txt");
+  await expect(rejected.getByRole("status")).toContainText(/失败.*50\s*MiB/);
+  await expect(dialog.getByLabel("上传项 valid.txt")).toContainText("已保存");
+  await expect(rejected.getByRole("button", { name: "重试此项" })).toBeEnabled();
+  await expect(dialog.getByText(/已保存 1 · 失败 1 · 待确认 0/)).toBeVisible();
+  const { items } = await api.projectMemory.listSources.query({ projectId });
+  expect(items.map(source => source.title)).toEqual(["valid.txt"]);
+});

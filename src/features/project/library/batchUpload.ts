@@ -1,4 +1,5 @@
 import { createBusinessId } from "@/lib/businessId";
+import { libraryFileLimit } from "@contracts/libraryUpload";
 import type { LibraryOperation } from "@contracts/libraryBatchUpload";
 
 export type BatchItem = {
@@ -14,7 +15,8 @@ async function requestJson(url: string, init?: RequestInit) {
   const timer = setTimeout(() => controller.abort(), 120_000);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
-    const body = await response.json();
+    // A gateway may reject the upload before the application can return JSON.
+    const body = await response.json().catch(() => null);
     return { response, body };
   } finally {
     clearTimeout(timer);
@@ -60,10 +62,15 @@ export async function submitBatchItem(item: BatchItem, projectId: number, versio
     if (response.ok && result?.operationId === item.id && Number.isSafeInteger(result.item?.id))
       return { ...item, state: "saved", sourceDocumentId: result.item.id,
         message: result.duplicate ? "相同内容已存在，保留原资料" : "已保存" };
-    if ([400,401,403,404,412,413,415,507].includes(response.status))
-      return { ...item, state: "failed", message: result?.error || "文件未保存，请检查文件、权限与容量" };
+    const detail = typeof result?.error === "string" ? result.error : undefined;
+    if ([400,401,403,404,412,413,415,507].includes(response.status)) {
+      const fallback = response.status === 413
+        ? `上传请求超过大小限制，单文件最大 ${libraryFileLimit / 1024 ** 2} MiB`
+        : "文件未保存，请检查文件、权限与容量";
+      return { ...item, state: "failed", message: detail || fallback };
+    }
     const checked = await reconcile(item, projectId);
-    return { ...checked, message: checked.state === "saved" ? checked.message : result?.error || checked.message };
+    return { ...checked, message: checked.state === "saved" ? checked.message : detail || checked.message };
   } catch (error) {
     return { ...item, state: failureState,
       message: error instanceof Error ? error.message : "结果待确认" };

@@ -65,3 +65,23 @@ it("preserves a definite pre-upload failure across lookup and version outages", 
   expect(post).toHaveLength(1);
   expect(post[0][1].body.get("operationId")).toBe(selected.id);
 });
+
+it("reports a plain-text 413 without querying an operation that never reached the application", async () => {
+  const selected = item();
+  const fetcher = vi.fn().mockResolvedValue(new Response("Request Entity Too Large", { status: 413 }));
+  vi.stubGlobal("fetch", fetcher);
+  expect(await submitBatchItem(selected, 1, async () => 0)).toMatchObject({
+    id: selected.id, state: "failed", message: expect.stringContaining("50 MiB"),
+  });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it.each([201, 502])("reconciles an unreadable HTTP %i upload response before reporting a result", async status => {
+  const selected = item();
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response("not JSON", { status }))
+    .mockResolvedValueOnce(json({ operation: null }));
+  vi.stubGlobal("fetch", fetcher);
+  expect(await submitBatchItem(selected, 1, async () => 0)).toMatchObject({ id: selected.id, state: "unknown" });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][0]).toContain("/uploads/" + selected.id);
+});
