@@ -127,6 +127,13 @@ for (const width of [1440, 390]) {
         await expect(categories(second).getByRole("button", { name: pattern })).toBeVisible();
       }
       expect((await second.request.get(download)).status()).toBe(404);
+      // Fault injection above intentionally produces network failures. From this point the
+      // member exercises the normal read / restore path in the same browser session.
+      const errors: string[] = [];
+      second.on("pageerror", error => errors.push(error.message));
+      second.on("console", message => {
+        if (message.type() === "error") errors.push(message.text());
+      });
       const removedExport = await exportLibrary(second, 0);
       expect(removedExport).not.toContain(name);
       expect(removedExport).not.toContain(repoName);
@@ -143,9 +150,15 @@ for (const width of [1440, 390]) {
       const fileReceipt = recycled.find(record => record.kind === "file")!;
       expect(fileReceipt).toMatchObject({ id: String(item.id), name, deletedBy: 2 });
       await expect(fileRow).toContainText("操作人：" + fileReceipt.deletedByName);
-      await info.attach("回收记录-" + width, {
-        body: await fileRow.screenshot({ type: "jpeg", quality: 30 }), contentType: "image/jpeg",
-      });
+      for (const checkWidth of [width, width === 390 ? 375 : 1024]) {
+        await second.setViewportSize({width:checkWidth, height:viewport.height});
+        await expect(fileRow.getByRole("button", {name:"恢复"})).toBeVisible();
+        expect(await second.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await info.attach("回收记录-" + checkWidth, {
+          body: await fileRow.screenshot({type:"jpeg",quality:55}), contentType:"image/jpeg",
+        });
+      }
+      await second.setViewportSize(viewport);
       await search.fill("missing-match");
       await expect(second.getByText("没有匹配的回收记录", { exact: true })).toBeVisible();
       await search.fill("changed");
@@ -175,6 +188,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("dialog").getByText(bytes.toString("utf8").trim(), {exact: true})).toBeVisible();
       await expect(page.getByRole("dialog").getByRole("link", {name: "下载原文件"})).toBeVisible();
       await page.keyboard.press("Escape");
+      expect(errors).toEqual([]);
       const activeExport = await exportLibrary(page, 1);
       expect(activeExport).toContain(name + " · 需求分析");
       expect(activeExport).toContain(repoName + " · " + url);
@@ -183,3 +197,57 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+test("stale note content and source links cannot open after recycling", async ({page}) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const {id: projectId} = await api.project.create.mutate({
+    name: "合成预览记录", customerGroupId: 1, ownerUserId: 2, businessType: "project",
+  });
+  const fields = async (title: string) => ({
+    projectId, title, occurredAt: new Date(),
+    expectedProjectVersion: (await api.project.get.query({projectId})).project.version,
+  });
+  const original = "服务端登记的合成笔记";
+  const stale = "旧浏览器的合成副本";
+  const note = await api.projectMemory.createTextSource.mutate({
+    ...await fields("合成历史笔记"), contentText: original, sourceType: "note",
+  });
+  const link = await api.projectMemory.createLinkSource.mutate({
+    ...await fields("合成外链"), sourceType: "external_link",
+    externalUrl: "https://library.example.test/synthetic", summary: "合成外链摘要",
+  });
+  await page.goto(`/#/projects/${projectId}?tab=sources`);
+  await page.evaluate(({projectId, noteId, stale}) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("fde-project-library-files", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("files");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("files", "readwrite");
+      tx.objectStore("files").put(new Blob([stale], {type: "text/plain"}), [2, projectId, String(noteId)]);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }), {projectId, noteId: note.id, stale});
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", {name: note.title, exact: true}).click();
+  await expect(dialog.getByText(original, {exact: true})).toBeVisible();
+  await expect(dialog.getByText(stale, {exact: true})).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  for (const item of [note, link]) {
+    await api.libraryRecycle.change.mutate({
+      projectId, id: String(item.id), kind: "file", action: "recycle",
+      expectedVersion: item.version, operationId: randomUUID(),
+    });
+    // The page still holds the previously authorized list; opening the row must recheck it.
+    await page.getByRole("button", {name: item.title, exact: true}).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.getByText(original, {exact: true})).toHaveCount(0);
+    await expect(dialog.getByText(stale, {exact: true})).toHaveCount(0);
+    await expect(dialog.getByText("合成外链摘要", {exact: true})).toHaveCount(0);
+    await expect(dialog.getByRole("link", {name: "查看来源"})).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  }
+});

@@ -182,6 +182,7 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
       utils.project.getOverview.invalidate({ projectId }),
       utils.projectMemory.listSources.invalidate({ projectId }),
       utils.libraryRepositories.list.invalidate({ projectId }),
+      utils.githubIntegration.listRepositories.invalidate({ projectId }),
       utils.libraryRecycle.list.invalidate({ projectId }),
     ]);
   };
@@ -224,7 +225,7 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
   }
   async function recycle(kind: "文件" | "仓库", id: string, name: string, version?: number) {
     if (!(await confirm({
-      title: kind === "文件" ? "将这份资料移入回收站？" : "将这个仓库移入回收站？",
+      title: kind === "文件" ? "删除这份资料？" : "删除代码仓库？",
       description: name,
       details: kind === "文件" ? "资料将从当前列表移出，恢复后可再次访问原记录。"
         : id.startsWith("github:") ? "回收期间暂停此绑定的同步，远端仓库保持原样。" : "回收后可从回收站恢复这条仓库记录。",
