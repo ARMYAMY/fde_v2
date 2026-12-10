@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 
 vi.mock("../queries/connection", async importOriginal => {
@@ -28,6 +29,8 @@ beforeAll(async () => {
   const empty = await generateSQLiteDrizzleJson({});
   const current = await generateSQLiteDrizzleJson(schema);
   for (const statement of await generateSQLiteMigration(empty, current)) sqlite.exec(statement);
+  // Use the shipped migration instead of creating tables during an API request.
+  sqlite.exec(readFileSync(new URL("../../db/bootstrap/customer-visit-materials.sql", import.meta.url), "utf8"));
 }, 30_000);
 
 beforeEach(() => sqlite.exec("SAVEPOINT customer_access_test"));

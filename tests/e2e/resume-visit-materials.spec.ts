@@ -25,7 +25,7 @@ for (const width of [1440, 390]) {
     let state: "pending" | "failed" | "done" = "pending";
     const versionRow = (batchId: number, version: number) => ({ batchId, version, fileName: `合成版本${version}.txt`, participants: "虚构参与人", status: version === 1 ? state : "pending", taskId: version === 1 && state !== "pending" ? 540 : null, taskVersion: state === "failed" ? 3 : 8, progress: 0, resultId: version === 1 && state === "done" ? 7890 : null });
 
-    await page.route(/\/api\/trpc\/[^?]*visitAnalysis\.(materialOrganizationAvailability|listMaterialBatches|getMaterialBatch|organizeMaterialBatch|materialResult)/, async route => {
+    await page.route(/\/api\/trpc\/[^?]*visitAnalysis\.(materialOrganizationAvailability|listMaterialBatches|getMaterialBatch|organizeMaterialBatch)/, async route => {
       const url = new URL(route.request().url());
       const procedures = url.pathname.split("/").at(-1)!.split(",");
       const input = route.request().method() === "POST" ? route.request().postDataJSON() : JSON.parse(url.searchParams.get("input") ?? "{}");
@@ -52,12 +52,6 @@ for (const width of [1440, 390]) {
           ...ref, ...versionRow(ref.batchId, ref.version), canOrganize, canReview: canOrganize,
           content: ref.version === 1 ? "第一版原文，客户同意提供清单。" : ref.version === 2 ? "第二批独立资料。" : "第一批的修订稿。",
         };
-        if (procedure === "visitAnalysis.materialResult") data = {
-          summaryId: 7890, taskId: 540, visitId: saved.visitId, customerGroupId: saved.customerGroupId,
-          batchId: 10, materialVersion: 1, analysisVersion: 1, createdAt: null, canReview: canOrganize,
-          summary: { customerSnapshot: "只属于第一版的整理结果", newNeeds: [], attitudeChanges: [], riskSignals: [], stageSuggestion: "核对", commitments: { byUs: [], byCustomer: [{ content: "提供清单", evidence: { quote: "客户同意提供清单。" }, dueDate: null, suggestedRole: "sales", suggestedPriority: "normal", suggestionReason: "合成验证", existingItemId: null }] } }, delta: null,
-          candidates: [{ id: "commitment:customer:0", category: "commitment", owner: "customer", dueDate: null, content: "提供清单", evidence: { materialVersion: 1, quote: "客户同意提供清单。", start: 6, end: 15 } }],
-        };
         if (data !== undefined) response[index] = { result: { data: { json: data } } };
       }
       // Only the above new procedures are substituted. Existing customer and
@@ -78,7 +72,17 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "开始整理这版原文", exact: true }).click();
     await expect(page.getByRole("alert")).toContainText("整理失败");
     await page.getByRole("button", { name: "重新整理这版原文", exact: true }).click();
-    await expect(page.getByRole("region", { name: "本版整理结果" })).toContainText("只属于第一版的整理结果");
+    const reviewLink = page.getByRole("link", { name: "打开核对页", exact: true });
+    await expect(reviewLink).toBeVisible();
+    const reviewPath = new URL((await reviewLink.getAttribute("href"))!.replace(/^#/, ""), "http://fixture.invalid");
+    expect(reviewPath.pathname).toBe("/process-recording");
+    expect(Object.fromEntries(reviewPath.searchParams)).toMatchObject({ customerGroupId: String(saved.customerGroupId), visitId: String(saved.visitId), batchId: "10", materialVersion: "1", taskId: "540", resultId: "7890" });
+    expect(reviewPath.searchParams.get("returnTo")).toBe(new URL(page.url()).hash.slice(1));
+    const appendPath = new URL((await page.getByRole("link", { name: "补录这次拜访的资料", exact: true }).getAttribute("href"))!.replace(/^#/, ""), "http://fixture.invalid");
+    expect(appendPath.pathname).toBe("/process-recording");
+    expect(Object.fromEntries(appendPath.searchParams)).toEqual({ customerGroupId: String(saved.customerGroupId), visitId: String(saved.visitId), action: "append", returnTo: new URL(page.url()).hash.slice(1) });
+    // The destination and actual review/save are validated by the coordinator's
+    // combined ProcessRecording coverage; this scenario checks the customer entry.
     expect(writes).toHaveLength(2);
     expect(writes[0]).toMatchObject({ customerGroupId: saved.customerGroupId, visitId: saved.visitId, batchId: 10, version: 1 });
     expect(writes[1]).toMatchObject({ customerGroupId: saved.customerGroupId, visitId: saved.visitId, batchId: 10, version: 1, expectedTaskVersion: 3 });
@@ -94,6 +98,7 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: /查看材料与整理.*版本 2/ }).click();
     await expect(page.getByRole("region", { name: "登记版本 2 原文" })).toHaveText("第二批独立资料。");
     await expect(page.getByRole("button", { name: "开始整理这版原文", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "补录这次拜访的资料", exact: true })).toHaveCount(0);
     expect(writes).toHaveLength(2);
     expect(errors).toEqual([]);
   });

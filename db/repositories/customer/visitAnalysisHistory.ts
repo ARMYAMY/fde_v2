@@ -48,7 +48,15 @@ export function listVisitAnalysisSnapshots(visitId: number) {
 
 export function readVisitAnalysisSnapshot(visitId: number, summaryId: number) {
   if (!hasVisitAnalysisHistoryTable()) return null;
-  return getDb().select({
+  return readSnapshot(getDb(), visitId, summaryId);
+}
+
+export function readVisitAnalysisSnapshotIn(tx: AppTransaction, visitId: number, summaryId: number) {
+  return readSnapshot(tx, visitId, summaryId);
+}
+
+function readSnapshot(reader: Pick<AppTransaction, "select">, visitId: number, summaryId: number) {
+  return reader.select({
     ...historyFields,
     visitId: customers.id,
     customerGroupId: customers.customerGroupId,

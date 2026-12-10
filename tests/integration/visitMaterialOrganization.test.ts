@@ -69,17 +69,13 @@ async function fixture() {
   const saved = await owner.caller.customer.saveVisitMaterials({ submissionId: requestId, newCustomerName: "虚构版本客户", content: original });
   const visit = { customerGroupId: saved.customerGroupId, visitId: saved.visitId };
   const firstBatch = db.select().from(materialTables.visitMaterialBatches).where(eq(materialTables.visitMaterialBatches.visitId, saved.visitId)).get()!;
-  const secondBatch = db.insert(materialTables.visitMaterialBatches).values({ visitId: saved.visitId, submissionId: "synthetic-second", requestHash: "synthetic-second", createdBy: owner.user.id }).returning().get();
-  db.insert(materialTables.visitMaterials).values([
-    { visitId: saved.visitId, version: 2, content: "第二批独立资料", requestHash: "synthetic-v2" },
-    { visitId: saved.visitId, version: 3, content: revised, requestHash: "synthetic-v3" },
-  ]).run();
-  db.insert(materialTables.visitMaterialVersions).values([
-    { visitId: saved.visitId, version: 2, batchId: secondBatch.id },
-    { visitId: saved.visitId, version: 3, batchId: firstBatch.id },
-  ]).run();
+  const second = await owner.caller.visitAnalysis.appendVisitMaterials({ ...visit, submissionId: "22222222-2222-4222-8222-222222222222", content: "第二批独立资料" });
+  // A registered revision fixture exercises sparse versions within one batch.
+  // The append API creates a new batch; a same-batch revision writer is separate.
+  db.insert(materialTables.visitMaterials).values({ visitId: saved.visitId, version: 3, content: revised, requestHash: "synthetic-v3" }).run();
+  db.insert(materialTables.visitMaterialVersions).values({ visitId: saved.visitId, version: 3, batchId: firstBatch.id }).run();
   db.insert(schema.groupRoleAssignments).values({ customerGroupId: saved.customerGroupId, userId: viewer.user.id, role: "observer", updatedBy: owner.user.id }).run();
-  return { owner, viewer, outsider, visit, first: { ...visit, batchId: firstBatch.id, version: 1 }, newer: { ...visit, batchId: firstBatch.id, version: 3 }, second: { ...visit, batchId: secondBatch.id, version: 2 } };
+  return { owner, viewer, outsider, visit, first: { ...visit, batchId: firstBatch.id, version: 1 }, newer: { ...visit, batchId: firstBatch.id, version: 3 }, second };
 }
 function modelResult(text = "客户同意提供验收清单。") {
   return VisitSummarySchema.parse({ customerSnapshot: text, newNeeds: [], attitudeChanges: [], riskSignals: [], stageSuggestion: "核对", commitments: { byUs: [], byCustomer: [{ content: text, evidence: { quote: text }, dueDate: null, suggestedRole: "sales", suggestedPriority: "normal", suggestionReason: "合成验证", existingItemId: null }] } });
@@ -94,12 +90,157 @@ async function execute(taskId: number) {
   await runVisitAnalysis(taskId, { version: claim!.version });
 }
 
+async function completed() {
+  const f = await fixture();
+  const chat = model();
+  const task = await f.owner.caller.visitAnalysis.organizeMaterialBatch({ ...f.first, requestId });
+  await execute(task.taskId);
+  const material = await f.owner.caller.visitAnalysis.getMaterialBatch(f.first);
+  const ref = { ...f.first, taskId: task.taskId, summaryId: material.resultId! };
+  const result = await f.owner.caller.visitAnalysis.materialResult(ref);
+  return { ...f, ref, result, chat };
+}
+
+function protectedRecords() {
+  return {
+    visits: db.select().from(schema.customers).all(),
+    tasks: db.select().from(schema.analysisTasks).all(),
+    candidates: db.select().from(schema.extractionCandidates).all(),
+    actions: db.select().from(schema.actionItems).all(),
+    materials: db.select().from(materialTables.visitMaterials).all(),
+    history: sqlite.prepare("SELECT * FROM customer_visit_analysis_history ORDER BY summary_id").all(),
+  };
+}
+
+describe("#78 append materials to the existing visit", () => {
+  const submissionId = "33333333-3333-4333-8333-333333333333";
+
+  it("allocates visit-wide versions, preserves Unicode bytes and replays the same submission without organizing", async () => {
+    const f = await fixture(); const chat = model();
+    const visits = db.select().from(schema.customers).all();
+    const input = { ...f.visit, submissionId, content: `  补录Ａ🙂e\u0301\n${original}\n `, fileName: "第二次.txt", participants: "虚构参与人" };
+    const [first, replay] = await Promise.all([f.owner.caller.visitAnalysis.appendVisitMaterials(input), f.owner.caller.visitAnalysis.appendVisitMaterials(input)]);
+    expect(first).toEqual(replay);
+    expect(first.version).toBe(4);
+    expect(first.batchId).not.toBe(f.first.batchId);
+    expect((await f.owner.caller.visitAnalysis.getMaterialBatch(first)).content).toBe(input.content);
+    expect((await f.owner.caller.visitAnalysis.getMaterialBatch(f.first)).content).toBe(original);
+    await expect(f.owner.caller.visitAnalysis.appendVisitMaterials({ ...input, content: input.content + "不同" })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(f.owner.caller.visitAnalysis.appendVisitMaterials({ ...input, fileName: "不同.txt" })).rejects.toMatchObject({ code: "CONFLICT" });
+    const next = await f.owner.caller.visitAnalysis.appendVisitMaterials({ ...input, submissionId: "44444444-4444-4444-8444-444444444444" });
+    expect(next.version).toBe(5);
+    expect(db.select().from(schema.customers).all()).toEqual(visits);
+    expect(db.select().from(schema.analysisTasks).all()).toHaveLength(0);
+    expect(db.select().from(schema.visitSummaries).all()).toHaveLength(0);
+    expect(chat).not.toHaveBeenCalled();
+    expect(enqueueAnalysis).not.toHaveBeenCalled();
+  });
+
+  it("requires both raw-data access and maintenance permission and rejects a foreign visit", async () => {
+    const f = await fixture();
+    const input = { ...f.visit, submissionId, content: "补录资料" };
+    await expect(f.viewer.caller.visitAnalysis.appendVisitMaterials(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.outsider.caller.visitAnalysis.appendVisitMaterials(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.owner.caller.visitAnalysis.appendVisitMaterials({ ...input, customerGroupId: input.customerGroupId + 100 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(db.select().from(materialTables.visitMaterialBatches).all()).toHaveLength(2);
+  });
+
+  it("rolls back the new batch and body if version binding fails in SQLite", async () => {
+    const f = await fixture();
+    sqlite.exec("CREATE TRIGGER fixture_append_failure BEFORE INSERT ON customer_visit_material_versions BEGIN SELECT RAISE(ABORT, 'synthetic append failure'); END");
+    await expect(f.owner.caller.visitAnalysis.appendVisitMaterials({ ...f.visit, submissionId, content: "补录资料" })).rejects.toThrow();
+    expect(db.select().from(materialTables.visitMaterialBatches).all()).toHaveLength(2);
+    expect(db.select().from(materialTables.visitMaterials).all()).toHaveLength(3);
+    sqlite.exec("DROP TRIGGER fixture_append_failure");
+    expect((await f.owner.caller.visitAnalysis.appendVisitMaterials({ ...f.visit, submissionId, content: "补录资料" })).version).toBe(4);
+  });
+
+  it("never recreates the original materials table during a legacy save", async () => {
+    const owner = actor("missing-material-owner");
+    // Remove dependent empty relations first; no application code creates DDL.
+    sqlite.exec("DROP TABLE customer_visit_material_runs; DROP TABLE customer_visit_material_versions; DROP TABLE customer_visit_material_batches; DROP TABLE customer_visit_materials");
+    await expect(owner.caller.customer.saveVisitMaterials({ submissionId, newCustomerName: "虚构未升级客户", content: "原文" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_materials'").get()).toBeUndefined();
+    expect(db.select().from(schema.customers).all()).toHaveLength(0);
+  });
+});
+
+describe("#209 review the fixed result on the original visit", () => {
+  it("edits only the original summary and keeps immutable generation and formal records intact", async () => {
+    const f = await completed();
+    const before = protectedRecords();
+    const summary = { ...f.result.summary, customerSnapshot: "人工核对后的纪要" };
+    const intent = { ...f.ref, summary, expectedTaskVersion: f.result.taskVersion, expectedReviewToken: f.result.reviewToken };
+    const reviewed = await f.owner.caller.visitAnalysis.reviewMaterialResult(intent);
+    expect(reviewed).toMatchObject({ summary, confirmState: "human_edited", taskId: f.ref.taskId, summaryId: f.ref.summaryId });
+    expect(reviewed.reviewToken).not.toBe(f.result.reviewToken);
+    expect(reviewed.generatedSummary).toEqual(f.result.generatedSummary);
+    expect(reviewed.candidates).toEqual(f.result.candidates);
+    expect(protectedRecords()).toEqual(before);
+    const row = db.select().from(schema.visitSummaries).get()!;
+    expect(row).toMatchObject({ customerId: f.visit.visitId, isCurrent: 0, confirmState: "human_edited" });
+    expect(db.select().from(schema.visitSummaries).all()).toHaveLength(1);
+    expect(await f.owner.caller.visitAnalysis.reviewMaterialResult(intent)).toEqual(reviewed);
+    expect(f.chat).toHaveBeenCalledTimes(1);
+  });
+
+  it("confirms unchanged output, replays a lost response and rejects different stale edits", async () => {
+    const f = await completed();
+    const intent = { ...f.ref, summary: f.result.summary, expectedTaskVersion: f.result.taskVersion, expectedReviewToken: f.result.reviewToken };
+    const confirmed = await f.owner.caller.visitAnalysis.reviewMaterialResult(intent);
+    expect(confirmed.confirmState).toBe("human_confirmed");
+    expect(await f.owner.caller.visitAnalysis.reviewMaterialResult(intent)).toEqual(confirmed);
+    await expect(f.owner.caller.visitAnalysis.reviewMaterialResult({ ...intent, summary: { ...intent.summary, customerSnapshot: "过期编辑" } })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(f.owner.caller.visitAnalysis.reviewMaterialResult({ ...intent, expectedTaskVersion: f.result.taskVersion + 1, expectedReviewToken: confirmed.reviewToken })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("allows only one of two competing edits from the same token", async () => {
+    const f = await completed();
+    const intent = { ...f.ref, expectedTaskVersion: f.result.taskVersion, expectedReviewToken: f.result.reviewToken };
+    const results = await Promise.allSettled(["甲的核对", "乙的核对"].map(customerSnapshot => f.owner.caller.visitAnalysis.reviewMaterialResult({ ...intent, summary: { ...f.result.summary, customerSnapshot } })));
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find(result => result.status === "rejected");
+    expect(rejected?.status === "rejected" && rejected.reason.code).toBe("CONFLICT");
+  });
+
+  it("rechecks review access and rejects wrong result, task, material, and customer identities", async () => {
+    const f = await completed();
+    expect((await f.viewer.caller.visitAnalysis.materialResult(f.ref)).canReview).toBe(false);
+    const intent = { ...f.ref, summary: f.result.summary, expectedTaskVersion: f.result.taskVersion, expectedReviewToken: f.result.reviewToken };
+    await expect(f.viewer.caller.visitAnalysis.reviewMaterialResult(intent)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.outsider.caller.visitAnalysis.materialResult(f.ref)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const invalid of [{ ...f.ref, taskId: f.ref.taskId + 100 }, { ...f.ref, summaryId: f.ref.summaryId + 100 }, { ...f.ref, batchId: f.second.batchId }, { ...f.newer, taskId: f.ref.taskId, summaryId: f.ref.summaryId }, { ...f.ref, customerGroupId: f.visit.customerGroupId + 100 }]) {
+      await expect(f.owner.caller.visitAnalysis.materialResult(invalid)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    const confirmed = await f.owner.caller.visitAnalysis.reviewMaterialResult(intent);
+    // Assigning a project manager changes who can review, while the creator
+    // retains raw reading and maintenance access. Even an idempotent replay is denied.
+    db.insert(schema.groupRoleAssignments).values({ customerGroupId: f.visit.customerGroupId, userId: f.viewer.user.id, role: "project_manager", updatedBy: f.owner.user.id }).run();
+    expect((await f.owner.caller.visitAnalysis.listMaterialBatches(f.visit)).canOrganize).toBe(true);
+    await expect(f.owner.caller.visitAnalysis.reviewMaterialResult({ ...intent, expectedReviewToken: confirmed.reviewToken })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("rolls back review updates on a real SQLite failure and refuses a task that is no longer done", async () => {
+    const f = await completed();
+    const intent = { ...f.ref, summary: { ...f.result.summary, customerSnapshot: "人工编辑" }, expectedTaskVersion: f.result.taskVersion, expectedReviewToken: f.result.reviewToken };
+    const before = protectedRecords();
+    sqlite.exec("CREATE TRIGGER fixture_review_failure BEFORE UPDATE ON visit_summaries BEGIN SELECT RAISE(ABORT, 'synthetic review failure'); END");
+    await expect(f.owner.caller.visitAnalysis.reviewMaterialResult(intent)).rejects.toThrow();
+    expect(await f.owner.caller.visitAnalysis.materialResult(f.ref)).toEqual(f.result);
+    expect(protectedRecords()).toEqual(before);
+    db.update(schema.analysisTasks).set({ status: "pending" }).where(eq(schema.analysisTasks.id, f.ref.taskId)).run();
+    await expect(f.owner.caller.visitAnalysis.reviewMaterialResult(intent)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
 describe("#209 fixed material identity and explicit organization", () => {
   it("reads two batches and non-contiguous old/new versions without scheduling or calling a model", async () => {
     const f = await fixture();
     const chat = model();
     const list = await f.owner.caller.visitAnalysis.listMaterialBatches(f.visit);
     expect(list.batches).toHaveLength(2);
+    expect(list.visit).toMatchObject({ id: f.visit.visitId, customerGroupId: f.visit.customerGroupId, name: "虚构版本客户" });
+    expect(list.visit.slug).toBeTruthy();
     expect(list.batches.find(b => b.batchId === f.first.batchId)?.versions.map(v => v.version)).toEqual([3, 1]);
     expect((await f.owner.caller.visitAnalysis.getMaterialBatch(f.first)).content).toBe(original);
     expect((await f.owner.caller.visitAnalysis.getMaterialBatch(f.second)).content).toBe("第二批独立资料");
@@ -136,11 +277,11 @@ describe("#209 fixed material identity and explicit organization", () => {
     expect(JSON.stringify(chat.mock.calls[0])).toContain(original.replaceAll("\n", "\\n"));
     const restored = await f.owner.caller.visitAnalysis.getMaterialBatch(f.first);
     expect(restored).toMatchObject({ status: "done", taskId: run.taskId });
-    const result = await f.owner.caller.visitAnalysis.materialResult({ ...f.first, summaryId: restored.resultId! });
+    const result = await f.owner.caller.visitAnalysis.materialResult({ ...f.first, taskId: run.taskId, summaryId: restored.resultId! });
     expect(result.materialVersion).toBe(1);
     expect(result.candidates).toHaveLength(1);
     expect(result.candidates[0].evidence?.quote).toBe("客户同意提供验收清单。");
-    await expect(f.owner.caller.visitAnalysis.materialResult({ ...f.newer, summaryId: restored.resultId! })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(f.owner.caller.visitAnalysis.materialResult({ ...f.newer, taskId: run.taskId, summaryId: restored.resultId! })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect((await f.owner.caller.visitAnalysis.getMaterialBatch(f.newer)).content).toBe(revised);
     expect(db.select().from(schema.actionItems).all()).toHaveLength(0);
   });

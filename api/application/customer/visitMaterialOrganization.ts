@@ -1,17 +1,20 @@
 /** #209, adapted from Leoooolily's fa08230e material-organization use case. */
 import { TRPCError } from "@trpc/server";
-import type { OrganizeVisitMaterialInput, VisitMaterialReference, VisitMaterialStatus, VisitMaterialVisit } from "@contracts/visitMaterialOrganization";
+import type { AppendVisitMaterialsInput, OrganizeVisitMaterialInput, ReviewMaterialResultInput, VisitMaterialReference, VisitMaterialResultReference, VisitMaterialStatus, VisitMaterialVisit } from "@contracts/visitMaterialOrganization";
+import { VisitSummarySchema } from "@contracts/visitAnalysis";
 import {
   findMaterialRequest, getVisitMaterialRunForTask, hasVisitMaterialOrganizationSchema,
   insertVisitMaterialRun, latestVisitMaterialRun, listRegisteredVisitMaterials, listVisitMaterialRuns,
-  readRegisteredVisitMaterial, readVisitMaterialAccess, readVisitMaterialTaskAccess, retryVisitMaterialRun, withVisitMaterialTransaction,
+  readFixedVisitMaterialRun, readRegisteredVisitMaterial, readVisitMaterialAccess, readVisitMaterialReview,
+  readVisitMaterialTaskAccess, retryVisitMaterialRun, updateVisitMaterialReview, withVisitMaterialTransaction,
 } from "@db/repositories/customer/visitMaterialRuns";
 import type { AppTransaction } from "../../queries/connection";
 import { canWriteCustomerGroupIn, type CustomerActor } from "../../services/customerPolicy";
 import { assertVisitAiAnalysisEnabled } from "../../services/featureFlags";
 import { canReadRawDataFor, canReviewVisitFor } from "../../services/visitAccessPolicy";
-import { getVisitAnalysisHistory } from "./visitAnalysisHistory";
-import { hasVisitAnalysisHistoryTable } from "@db/repositories/customer/visitAnalysisHistory";
+import { hasVisitAnalysisHistoryTable, readVisitAnalysisSnapshotIn } from "@db/repositories/customer/visitAnalysisHistory";
+import { findVisitMaterialSubmission, insertAppendedVisitMaterials } from "@db/repositories/customer/visitMaterials";
+import { materialReviewToken, materialSubmissionHash } from "../../core/customer/materialIdentity";
 
 function requireSchema() {
   if (!hasVisitMaterialOrganizationSchema() || !hasVisitAnalysisHistoryTable()) {
@@ -35,6 +38,10 @@ function access(tx: AppTransaction, actor: CustomerActor, ref: VisitMaterialVisi
     throw new TRPCError({ code: "FORBIDDEN", message: "无权查看或处理该拜访的原始资料" });
   }
   return {
+    visit: {
+      id: visit.id, slug: visit.slug, name: visit.name, customerGroupId: ref.customerGroupId,
+      industry: visit.industry, visitNumber: visit.visitNumber, visitAt: visit.visitAt, visitPurpose: visit.visitPurpose,
+    },
     canOrganize: canWriteCustomerGroupIn(actor, ref.customerGroupId, tx),
     canReview: canReviewVisitFor(actor, {
       creatorUserId: visit.creatorUserId,
@@ -143,14 +150,85 @@ export function assertCanReadMaterialRun(actor: CustomerActor, taskId: number) {
   }
 }
 
-export async function getMaterialResult(actor: CustomerActor, ref: VisitMaterialReference & { summaryId: number }) {
-  const material = getMaterialBatch(actor, ref);
-  if (material.status !== "done" || material.resultId !== ref.summaryId) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "该材料版本下没有这份整理结果" });
+export function appendVisitMaterials(actor: CustomerActor, input: AppendVisitMaterialsInput) {
+  const requestHash = materialSubmissionHash(input);
+  return withVisitMaterialTransaction(tx => {
+    if (!access(tx, actor, input).canOrganize) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "只有该客户的维护成员可以补录拜访资料" });
+    }
+    requireSchema();
+    const prior = findVisitMaterialSubmission(tx, input.visitId, input.submissionId);
+    if (prior) {
+      if (prior.requestHash !== requestHash) {
+        throw new TRPCError({ code: "CONFLICT", message: "该次资料提交已使用，请核对原记录或重新发起补录" });
+      }
+      if (prior.version == null) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "已登记资料的版本引用不完整，请联系管理员" });
+      }
+      return { customerGroupId: input.customerGroupId, visitId: input.visitId, batchId: prior.batchId, version: prior.version };
+    }
+    return { customerGroupId: input.customerGroupId, visitId: input.visitId, ...insertAppendedVisitMaterials(tx, input, requestHash, actor.id) };
+  });
+}
+
+function readMaterialResultIn(tx: AppTransaction, actor: CustomerActor, ref: VisitMaterialResultReference) {
+  const permissions = access(tx, actor, ref);
+  requireSchema();
+  const run = readFixedVisitMaterialRun(tx, ref);
+  const history = readVisitAnalysisSnapshotIn(tx, ref.visitId, ref.summaryId);
+  const review = readVisitMaterialReview(tx, ref.visitId, ref.summaryId);
+  if (!run || run.status !== "done" || run.resultId !== ref.summaryId || !history || !review ||
+      history.customerGroupId !== ref.customerGroupId || history.materialVersion !== ref.version) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "该材料与任务下没有这份可核对结果" });
   }
-  const result = await getVisitAnalysisHistory(actor, ref.visitId, ref.summaryId);
-  if (result.customerGroupId !== ref.customerGroupId || result.materialVersion !== ref.version) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "整理结果与选定材料不匹配" });
+  const parsed = VisitSummarySchema.safeParse(review.summaryJson);
+  const original = VisitSummarySchema.safeParse(history.snapshot.summary);
+  if (!parsed.success || !original.success) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "这份历史整理结果暂不支持编辑，请联系管理员" });
   }
-  return { ...result, batchId: ref.batchId, taskId: material.taskId, canReview: material.canReview };
+  const { snapshot, ...metadata } = history;
+  return {
+    review,
+    originalSummary: original.data,
+    result: {
+      ...metadata, batchId: ref.batchId, taskId: run.taskId, taskVersion: run.taskVersion,
+      summary: parsed.data, generatedSummary: snapshot.summary, delta: snapshot.delta, candidates: snapshot.candidates,
+      confirmState: review.confirmState,
+      reviewToken: materialReviewToken(ref.summaryId, review.summaryRaw, review.confirmState),
+      canReview: permissions.canReview,
+      visit: permissions.visit,
+    },
+  };
+}
+
+export function getMaterialResult(actor: CustomerActor, ref: VisitMaterialResultReference) {
+  return withVisitMaterialTransaction(tx => readMaterialResultIn(tx, actor, ref).result);
+}
+
+export function reviewMaterialResult(actor: CustomerActor, input: ReviewMaterialResultInput) {
+  return withVisitMaterialTransaction(tx => {
+    if (!access(tx, actor, input).canReview) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "当前账号无权确认这次拜访的整理结果" });
+    }
+    const current = readMaterialResultIn(tx, actor, input);
+    if (current.result.taskVersion !== input.expectedTaskVersion) {
+      throw new TRPCError({ code: "CONFLICT", message: "整理任务已变化，请重新读取后核对" });
+    }
+    const desiredJson = JSON.stringify(input.summary);
+    const desiredState = desiredJson === JSON.stringify(current.originalSummary) ? "human_confirmed" : "human_edited";
+    if (current.result.confirmState === desiredState && JSON.stringify(current.result.summary) === desiredJson) {
+      return current.result; // Same final state after a lost response; no new write.
+    }
+    if (current.result.reviewToken !== input.expectedReviewToken) {
+      throw new TRPCError({ code: "CONFLICT", message: "核对结果已由其他操作修改，请重新读取后再提交" });
+    }
+    if (!updateVisitMaterialReview(tx, {
+      visitId: input.visitId, summaryId: input.summaryId,
+      previousRaw: current.review.summaryRaw, previousState: current.review.confirmState,
+      summary: input.summary, confirmState: desiredState,
+    })) {
+      throw new TRPCError({ code: "CONFLICT", message: "核对结果已变化，请重新读取后再提交" });
+    }
+    return readMaterialResultIn(tx, actor, input).result;
+  });
 }

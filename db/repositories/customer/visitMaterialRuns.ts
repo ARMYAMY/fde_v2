@@ -1,13 +1,15 @@
 /** Adapted from Leoooolily's #209 asset fa08230e; no request-time DDL. */
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { OrganizeVisitMaterialInput, VisitMaterialReference } from "@contracts/visitMaterialOrganization";
-import { analysisTasks, customers, groupRoleAssignments } from "../../schema";
+import type { OrganizeVisitMaterialInput, VisitMaterialReference, VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
+import type { VisitSummary } from "@contracts/visitAnalysis";
+import { analysisTasks, customers, groupRoleAssignments, visitSummaries } from "../../schema";
 import { getDb, getSqliteClient, type AppTransaction } from "../../../api/queries/connection";
 import { visitMaterialBatches, visitMaterialRuns, visitMaterials, visitMaterialVersions } from "./visitMaterialSchema";
 
 export function hasVisitMaterialOrganizationSchema() {
   const sqlite = getSqliteClient();
   const columns: Record<string, string[]> = {
+    customer_visit_materials: ["visit_id", "version", "content", "file_name", "participants", "request_hash"],
     customer_visit_material_batches: ["id", "visit_id", "submission_id", "request_hash", "created_by"],
     customer_visit_material_versions: ["visit_id", "material_version", "batch_id"],
     customer_visit_material_runs: ["task_id", "customer_group_id", "visit_id", "material_version", "batch_id", "request_id", "requested_by"],
@@ -26,6 +28,8 @@ export function readVisitMaterialAccess(tx: AppTransaction, visitId: number) {
   const visit = tx.select({
     id: customers.id, customerGroupId: customers.customerGroupId,
     creatorUserId: customers.userId, source: customers.source,
+    slug: customers.slug, name: customers.name, industry: customers.industry,
+    visitNumber: customers.visitNumber, visitAt: customers.visitAt, visitPurpose: customers.visitPurpose,
   }).from(customers).where(eq(customers.id, visitId)).get();
   const assignments = visit?.customerGroupId == null ? [] : tx.select({
     userId: groupRoleAssignments.userId, role: groupRoleAssignments.role,
@@ -96,6 +100,32 @@ export function latestVisitMaterialRun(tx: AppTransaction, ref: VisitMaterialRef
   return tx.select(runFields).from(visitMaterialRuns)
     .innerJoin(analysisTasks, eq(analysisTasks.id, visitMaterialRuns.taskId))
     .where(sameMaterial(ref)).orderBy(desc(analysisTasks.id)).get();
+}
+
+export function readFixedVisitMaterialRun(tx: AppTransaction, ref: VisitMaterialResultReference) {
+  return tx.select(runFields).from(visitMaterialRuns)
+    .innerJoin(analysisTasks, eq(analysisTasks.id, visitMaterialRuns.taskId))
+    .where(and(sameMaterial(ref), eq(analysisTasks.id, ref.taskId), eq(analysisTasks.type, "visit_analysis"),
+      eq(analysisTasks.customerId, ref.visitId), eq(analysisTasks.customerGroupId, ref.customerGroupId))).get();
+}
+
+export function readVisitMaterialReview(tx: AppTransaction, visitId: number, summaryId: number) {
+  return tx.select({
+    summaryJson: visitSummaries.summaryJson,
+    summaryRaw: sql<string>`${visitSummaries.summaryJson}`,
+    confirmState: visitSummaries.confirmState,
+  }).from(visitSummaries).where(and(eq(visitSummaries.id, summaryId), eq(visitSummaries.customerId, visitId), eq(visitSummaries.status, "done"))).get();
+}
+
+export function updateVisitMaterialReview(tx: AppTransaction, input: {
+  visitId: number; summaryId: number; previousRaw: string; previousState: string;
+  summary: VisitSummary; confirmState: "human_confirmed" | "human_edited";
+}) {
+  return tx.update(visitSummaries).set({ summaryJson: input.summary as Record<string, unknown>, confirmState: input.confirmState })
+    .where(and(eq(visitSummaries.id, input.summaryId), eq(visitSummaries.customerId, input.visitId),
+      eq(visitSummaries.status, "done"), eq(visitSummaries.confirmState, input.previousState),
+      sql`${visitSummaries.summaryJson} = ${input.previousRaw}`))
+    .returning({ id: visitSummaries.id }).get();
 }
 
 export function insertVisitMaterialRun(tx: AppTransaction, ref: OrganizeVisitMaterialInput, actorId: number) {
