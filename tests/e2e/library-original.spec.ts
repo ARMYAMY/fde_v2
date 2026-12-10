@@ -115,6 +115,13 @@ test("stores the original bytes of all sixteen formats and returns the same reco
               multipart: { ...form, replacesSourceDocumentId: "2" },
             })
           ).status()
+        ).toBe(409);
+        expect(
+          (
+            await page.request.post(url, {
+              multipart: { ...form, operationId: randomUUID(), replacesSourceDocumentId: "2" },
+            })
+          ).status()
         ).toBe(400);
       }
     }
