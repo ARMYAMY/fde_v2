@@ -180,7 +180,8 @@ it.each(["missing", "size", "hash", "directory", "outside", "symlink", "hardlink
   }
   if (fault === "hardlink") await link(target, path.join(root, "alias.md"));
   if (fault === "read-error") {
-    vi.spyOn(fs, "open").mockRejectedValueOnce(Object.assign(new Error("private filesystem location"), { code: "EACCES" }));
+    // An ordinary file cannot be traversed as a directory (ENOTDIR).
+    db.update(schema.sourceDocuments).set({ storageKey: `${row.storageKey}/child` }).where(eq(schema.sourceDocuments.id, row.id)).run();
     status = 500;
   }
   const response = await f.download(row.id);

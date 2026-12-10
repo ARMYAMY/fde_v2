@@ -18,7 +18,7 @@ export function DownloadOriginalButton({
     setError("");
     try {
       const { blob, name } = await fetchOriginalDownload(sourceDocumentId);
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(new File([blob], name, { type: blob.type }));
       const link = document.createElement("a");
       link.href = url;
       link.download = name;

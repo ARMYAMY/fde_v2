@@ -116,7 +116,7 @@ projectFiles.get("/:sourceDocumentId/download", async c => {
         "x-file-size": String(bytes.length),
         "x-file-sha256": sha256,
         "content-security-policy": "sandbox",
-        "content-disposition": `attachment; filename="download"; filename*=UTF-8''${encodedName}`,
+        "content-disposition": `attachment; filename*=UTF-8''${encodedName}`,
         "x-content-type-options": "nosniff",
         "cache-control": "private, no-store",
       },
