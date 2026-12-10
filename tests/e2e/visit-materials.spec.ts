@@ -149,7 +149,7 @@ test("adds first pending materials to a cached standalone master without losing 
   await expect(page.getByText("虚构保留行业", { exact: true }).first()).toBeVisible();
   const current = await projectApi(page).customerGroup.getMaster.query({ groupId: master.id });
   expect(current).toMatchObject({ id: master.id, name, industry: "虚构保留行业", visits: [expect.objectContaining({ visitAt: null })] });
-  await testInfo.attach("standalone-master-materials", { body: await page.screenshot(), contentType: "image/png" });
+  await testInfo.attach("standalone-master-materials", { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
   await page.goto("/#/customers");
   await expect(page.getByRole("link", { name: new RegExp(name) })).toContainText("1 次拜访");
 });
