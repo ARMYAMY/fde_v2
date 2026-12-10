@@ -1,0 +1,44 @@
+name: Diagnostic risk retry lock
+on:
+  push:
+    branches: [codex/armyamy-288-risk-retry-diagnosis]
+permissions:
+  contents: read
+concurrency:
+  group: risk-retry-diagnosis
+  cancel-in-progress: true
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      FDE_CI_LANE: quality
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Prepare existing dependency-only tools
+        uses: ./scripts/ci
+        with:
+          cache_write: true
+      - name: Checkout existing approved type baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 86c2fe3e5d4b14e5bc5130ef7bbb1afcac6eb653
+          path: .ci-type-baseline
+          persist-credentials: false
+          clean: false
+      - name: Diagnose unchanged component in existing offline quality lane
+        run: bash scripts/ci/run-isolated.sh
+      - name: Retain available result without hiding expected regression failure
+        if: always()
+        run: python3 scripts/ci/collect-reports.py
+      - name: Retain diagnostic type result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: risk-retry-diagnostic-results
+          path: ${{ runner.temp }}/fde-test-reports/*.json
+          if-no-files-found: warn
+          retention-days: 1
