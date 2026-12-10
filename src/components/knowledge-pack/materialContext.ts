@@ -24,9 +24,9 @@ export function parseMaterialContext(search: string): MaterialContext | null | "
 
 export function materialReturnPath(context: MaterialContext, visit?: { slug: string; name: string }) {
   const value = context.returnTo;
-  if (value?.startsWith("/customers/") && !/[\\\u0000-\u001f]/.test(value)) {
+  if (value?.startsWith("/customers/") && !value.includes("\\") && !Array.from(value).some(char => char.charCodeAt(0) < 32)) {
     const url = new URL(value, "https://fixture.invalid");
-    if (url.origin === "https://fixture.invalid" && url.searchParams.get("groupId") === String(context.ref.customerGroupId)
+    if (url.origin === "https://fixture.invalid" && url.pathname.startsWith("/customers/") && url.searchParams.get("groupId") === String(context.ref.customerGroupId)
         && (!visit || url.searchParams.get("visit") === visit.slug)) return url.pathname + url.search;
   }
   return visit ? `/customers/${encodeURIComponent(visit.name)}?${new URLSearchParams({

@@ -18,6 +18,6 @@ it("returns to the original visit or a server-derived fallback, never an externa
   const visit = { slug: "original-visit", name: "合成客户" };
   const own = "/customers/fixture?groupId=1&view=visits&visit=original-visit";
   expect(materialReturnPath({ ...base, returnTo: own }, visit)).toBe(own);
-  for (const returnTo of ["https://external.invalid", "//external.invalid/customers/fixture?groupId=1", "/customers/fixture?groupId=2", "/customers/fixture?groupId=1&visit=wrong", "/customers/\\external.invalid?groupId=1"])
+  for (const returnTo of ["https://external.invalid", "//external.invalid/customers/fixture?groupId=1", "/customers/fixture?groupId=2", "/customers/fixture?groupId=1&visit=wrong", "/customers/\\external.invalid?groupId=1", "/customers/../settings?groupId=1&visit=original-visit", "/customers/fixture?groupId=1&visit=original-visit\n"])
     expect(materialReturnPath({ ...base, returnTo }, visit)).toContain("visit=original-visit");
 });
