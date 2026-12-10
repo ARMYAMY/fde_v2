@@ -210,3 +210,9 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 [下载按钮](../../../src/features/project/library/DownloadOriginalButton.tsx) 每次重新请求服务端，不使用预览缓存或 contentText；网络、权限、资料和文件错误保持为可重试反馈，不将错误响应保存成附件。名称保持 originalFileName 及原始扩展名，title 只用于展示；中文名称通过 filename* 返回，缺原名的历史记录继续使用 download。没有服务端原件的本地资料明确禁用原件下载。所有格式均按 attachment/nosniff/private no-store 响应，HTML 增加 sandbox；ZIP 不解压。无摘要的历史记录兼容读取，但不能宣称已核对上传时摘要。已归档资料沿旧接口拒绝，后续回收/清除由对应任务接续。
 
 [HTTP/文件回归](../../../tests/integration/libraryDownload.test.ts)、[组件回归](../../../tests/libraryDownload.test.tsx) 和 [浏览器验收](../../../tests/e2e/library-download.spec.ts) 覆盖 16 格式上传后第二账号下载校验值、MD/TXT 原编码和空白、撤权/归档/替换发生于读取中、异常原件、中文名、失败重试和刷新。仅定义回归不代表运行通过，实际结果以本任务固定候选的隔离 CI 为准。#275 上传/重试、#268 名称/阶段/列表各自维护，预览与回收链路未迁；回退只撤销本单代码，保留所有原件与元数据。
+
+## 资料库预览（#269）
+
+资料名和预览按钮打开同一个[预览弹窗](../../../src/features/project/library/LibraryPreview.tsx)。每次打开和重试都按项目重新查询普通资料列表，取得原件时使用 [#276 授权读取](../../../api/application/project/libraryDownload.ts)。关闭或切换资料会取消读取、释放媒体 URL 和 PDF 渲染资源。独立下载按钮再次请求原件并重新鉴权。
+
+[格式规则](../../../src/features/project/library/previewFormat.ts)使用服务端原始文件名与 MIME。PDF 逐页绘制，图片和 MP3 使用浏览器控件，文本按 BOM 解码为纯文本，长文本可下载阅读；Office、HTML 和 ZIP 显示格式提示。旧资料只展示服务器实际留存的正文、摘要或来源。本地遗留条目提示缺少服务端原件。#277 负责回收状态与普通读取门禁，联验时使用同一地址重新请求，覆盖回收后拒绝、恢复后按当前权限读取。

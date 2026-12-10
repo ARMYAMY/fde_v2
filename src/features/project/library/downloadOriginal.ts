@@ -1,17 +1,26 @@
 /** Fetch anew for each click; a preview or locally cached body is not an original. */
-export async function fetchOriginalDownload(sourceDocumentId: number) {
+export class OriginalReadError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function fetchOriginalDownload(sourceDocumentId: number, signal?: AbortSignal) {
   let response: Response;
   try {
     response = await fetch(`/api/project-files/${sourceDocumentId}/download`, {
       credentials: "same-origin",
       cache: "no-store",
+      ...(signal ? { signal } : {}),
     });
   } catch {
     throw new Error("网络异常，原文件未下载，请重试");
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(
+    throw new OriginalReadError(response.status,
       typeof body?.error === "string" ? body.error : "原文件下载失败，请重试"
     );
   }

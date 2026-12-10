@@ -42,7 +42,8 @@ import {
   type RepoView,
 } from "./LibraryRepositories";
 import { presentationValues, type Presentation } from "./catalog";
-import { FileIcon, UploadDocuments, MaterialPreview } from "./LibraryDocuments";
+import { LibraryPreview } from "@/features/project/library/LibraryPreview";
+import { FileIcon, UploadDocuments } from "./LibraryDocuments";
 import "./Library.css";
 
 const all = "全部资料",
@@ -690,10 +691,11 @@ export function FusionLibrary({
         />
       )}
       {selectedFile && user && (
-        <MaterialPreview
+        <LibraryPreview
+          key={[projectId, user.id, selectedFile.id, selectedFile.source?.version, raw].join(":")}
           item={selectedFile}
-          userId={user.id}
           projectId={projectId}
+          sample={sample}
           allowRaw={raw}
           onClose={() => setPreview(null)}
         />
