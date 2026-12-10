@@ -36,12 +36,25 @@ export function DownloadOriginalButton({
   }
   return (
     <div className="min-w-0 space-y-1">
-      <Button disabled={!sourceDocumentId || busy} onClick={download}>
-        <Download size={16} />
-        {busy ? "正在下载…" : error ? "重试下载原文件" : "下载原文件"}
-      </Button>
-      {!sourceDocumentId && (
-        <p className="text-xs text-zinc-500">此资料没有服务端原文件</p>
+      {sourceDocumentId ? (
+        <Button asChild>
+          <a
+            href={`/api/project-files/${sourceDocumentId}/download`}
+            aria-disabled={busy}
+            onClick={event => {
+              event.preventDefault();
+              void download();
+            }}
+          >
+            <Download size={16} />
+            {busy ? "正在下载…" : error ? "重试下载原文件" : "下载原文件"}
+          </a>
+        </Button>
+      ) : (
+        <>
+          <Button disabled><Download size={16} />下载原文件</Button>
+          <p className="text-xs text-zinc-500">此资料没有服务端原文件</p>
+        </>
       )}
       {error && (
         <p role="alert" className="text-xs text-red-600">{error}</p>

@@ -63,11 +63,11 @@ it("keeps an actionable failure, retries the server, and disables local-only dow
   const root = createRoot(host);
   try {
     await act(async () => root.render(<DownloadOriginalButton sourceDocumentId={12} />));
-    await act(async () => host.querySelector("button")!.click());
+    await act(async () => { host.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("权限已撤销");
     expect(create).not.toHaveBeenCalled(); expect(click).not.toHaveBeenCalled();
-    expect(host.querySelector("button")!.textContent).toContain("重试");
-    await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelector("a")!.textContent).toContain("重试");
+    await act(async () => { host.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
     expect(fetcher).toHaveBeenCalledTimes(2); expect(click).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     await act(async () => root.render(<DownloadOriginalButton />));

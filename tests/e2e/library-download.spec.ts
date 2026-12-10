@@ -31,7 +31,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await page.route(url, route => route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "下载权限已撤销，请联系项目负责人" }) }));
     const downloads: string[] = [];
     page.on("download", download => downloads.push(download.suggestedFilename()));
-    await dialog.getByRole("button", { name: "下载原文件", exact: true }).click();
+    await dialog.getByRole("link", { name: "下载原文件", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("下载权限已撤销");
     expect(downloads).toEqual([]);
     await page.unroute(url);
@@ -40,7 +40,7 @@ for (const width of [1440, 1024, 390, 375]) {
       if (message.type() === "error") errors.push(message.text());
     });
     const downloaded = page.waitForEvent("download");
-    await dialog.getByRole("button", { name: "重试下载原文件" }).click();
+    await dialog.getByRole("link", { name: "重试下载原文件" }).click();
     const file = await downloaded;
     expect(file.suggestedFilename()).toBe(name);
     expect(await file.failure()).toBeNull();
@@ -55,7 +55,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await page.reload();
     await page.getByRole("button", { name: "展示名称与原件名不同.MD", exact: true }).click();
     const again = page.waitForEvent("download");
-    await page.getByRole("dialog").getByRole("button", { name: "下载原文件", exact: true }).click();
+    await page.getByRole("dialog").getByRole("link", { name: "下载原文件", exact: true }).click();
     const refreshed = await again;
     expect(refreshed.suggestedFilename()).toBe(name);
     expect(await refreshed.failure()).toBeNull();
