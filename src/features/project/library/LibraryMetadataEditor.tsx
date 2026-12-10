@@ -94,7 +94,6 @@ export function LibraryMetadataEditor({ projectId, draft, canEdit, onLocalSave, 
       <label className="fl-field">
         {draft.mode === "name" ? "文件名称" : "所属阶段"}
         {draft.mode === "name" ? <input maxLength={200} autoFocus value={value} disabled={busy}
-          onFocus={event => { const dot = value.lastIndexOf("."); event.currentTarget.setSelectionRange(0, dot > 0 ? dot : value.length); }}
           onChange={event => setValue(event.target.value)} /> :
           <select value={value} disabled={busy} onChange={event => setValue(event.target.value)}>
             {libraryStages.map(stage => <option key={stage}>{stage}</option>)}
