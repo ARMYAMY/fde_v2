@@ -61,7 +61,6 @@ for (const width of [1440, 1024, 390, 375]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await info.attach(`library-download-${width}`, { body: await page.screenshot(), contentType: "image/png" });
-    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
     await page.reload();
     await page.getByRole("button", { name: "展示名称与原件名不同.MD", exact: true }).click();
     const again = page.waitForEvent("download");
