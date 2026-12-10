@@ -63,7 +63,8 @@ it("commits one record for concurrent same operations and returns a durable resu
   // A new explicit selection has a new operation, but inherits #274 content deduplication.
   expect((await f.post({operationId:randomUUID()})).status).toBe(200);
   expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
-  for (const patch of [{title:"changed.txt"},{materialStage:"其他"},{projectId:String(f.projects[1].id)}])
+  const changedParameters: Record<string, string>[] = [{title:"changed.txt"},{materialStage:"其他"},{projectId:String(f.projects[1].id)}];
+  for (const patch of changedParameters)
     expect((await f.post(patch)).status).toBe(409);
   expect((await f.post({},"changed bytes")).status).toBe(409);
 });
