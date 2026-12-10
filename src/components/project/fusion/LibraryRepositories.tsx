@@ -14,7 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { repositoryAddress } from "../../../../domain/project/libraryRepositories";
+import { containsRepositorySecret, repositoryAddress } from "../../../../domain/project/libraryRepositories";
 import { materialTime, type RepositoryRecord } from "./LibraryData";
 
 export type RepoView =
@@ -91,6 +91,10 @@ function RepoEditor({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const url = repositoryAddress(value.url.trim());
+    if ([value.name, value.branch, value.description, value.url].some(containsRepositorySecret)) {
+      setError("请移除仓库信息中的凭据");
+      return;
+    }
     if (!value.name.trim() || !url) {
       setError("请填写仓库名称和有效的 HTTP 或 HTTPS 仓库地址");
       return;

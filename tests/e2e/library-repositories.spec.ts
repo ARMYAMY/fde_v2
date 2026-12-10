@@ -47,7 +47,7 @@ for (const width of [1440, 390]) {
     await save.click();
     await page.reload();
     await category.click();
-    await expect(page.getByRole("button",{name:"核对后的名称"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"核对后的名称",exact:true})).toBeVisible();
     await info.attach("仓库列表-"+width,{body:await page.screenshot(),contentType:"image/png"});
     const context = await browser.newContext({baseURL:new URL(page.url()).origin,viewport:{width,height:900}});
     try {
@@ -56,7 +56,7 @@ for (const width of [1440, 390]) {
       await second.goto(url);
       await second.getByRole("navigation",{name:"项目资料分类"}).getByRole("button",{name:/代码仓库/}).click();
       await second.getByLabel("搜索仓库名称或地址").fill("核对后");
-      await second.getByRole("button",{name:"核对后的名称"}).click();
+      await second.getByRole("button",{name:"核对后的名称",exact:true}).click();
       await expect(second.getByLabel("仓库地址")).toHaveValue(address);
     } finally { await context.close(); }
   });
