@@ -249,6 +249,7 @@ it("rejects a prematurely altered known-prefix table rather than accepting the f
 });
 
 it.each([
+  { fixtureName: "bootstrap-risk-materials-deletion-20261209.json", stepCount: 15, expectedHash: "4cc3521e813b5e6dafb432e0b8d66d6601def57959c1167f26ab07a5f5f97a2c" },
   { fixtureName: "bootstrap-quote-contract-20261209.json", stepCount: 11, expectedHash: "bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575" },
   { fixtureName: "bootstrap-risk-people-images-20261209.json", stepCount: 13, expectedHash: "cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118" },
   { fixtureName: "bootstrap-risk-people-images-materials-20261209.json", stepCount: 14, expectedHash: "465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c" },
@@ -284,7 +285,7 @@ it.each([
   fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
   expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
   expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
-  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261209-risk-deletion-v1" });
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261210-library-repositories-v1" });
   expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
   const fingerprint = open(filename, structureFingerprint);
