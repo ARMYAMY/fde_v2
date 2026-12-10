@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 import { materialReviewPath } from "../../src/components/knowledge-pack/materialContext";
 
-for (const width of [1440, 390]) test(`same-visit batches traverse real queue and review at ${width}px`, async ({ page, browser }, info) => {
+for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse real queue and review at ${width}px`, async ({ page, browser }, info) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
