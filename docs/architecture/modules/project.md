@@ -201,3 +201,11 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 ## 资料库代码仓库（#270）
 
 正式资料库通过 `libraryRepositories.list/save/verify` 读取项目仓库、保存登记与按操作者核对回执。普通链接取得稳定的 `link:<uuid>`，绑定使用 `github:<bindingId>`，地址及分支由有效绑定提供。人员引用用户 ID，事务内复查项目访问和新增人员资格。数据层持有 SQLite 事务，登记、版本、回执、项目事件与审计一起提交。第十六步专属 SQL 保留原十五步升级来源。回收、恢复和清除由 #277/#278 接入。整理器与导出仍有历史本机读取路径，须在相应任务中按稳定标识衔接。
+
+## 资料名称、阶段与统计（#268）
+
+[独立编辑组件](../../../src/features/project/library/LibraryMetadataEditor.tsx) 固定打开时的资料版本，保存失败保留草稿，丢响应回读当前值，显式核对后才使用新版本重试；现有 Library 页面只挂载与展示。`projectMemory.listSources/updateSourceMetadata` 保留入口、特性开关及可信操作者，将主体交给 [应用用例](../../../api/application/project/libraryMetadata.ts)；[仓储](../../../db/repositories/project/libraryMetadata.ts) 持有同步 IMMEDIATE 事务、范围查询、版本 CAS 和 writeMemoryChange。权限复用 projectScope/canEditProject，不增加第二套授权。
+
+[纯规则](../../../domain/project/libraryMetadata.ts) 统一名称规范、大小写不敏感的有效项目集合查重及阶段数量；[输入契约](../../../contracts/libraryMetadata.ts) 允许仅修改名称或阶段，兼容原 summary/occurredAt 调用。未归档集合一次查询，名称搜索与阶段筛选消费同一列表，分类总数不随搜索减少。旧 null/未知阶段只读映射“其他”，本机旧覆盖不参与共享列表，原本机资料保持且另列。原始文件名/存储/上传人不改；下载名称由 #276 沿 originalFileName，上传通过 #275 消费本单共享规则。
+
+无 schema/迁移改动；未迁的创建文本/链接、归档和 AI 处理入口仍在原模块，回收与永久删除交后续任务。本单不代表资料库整模块迁移。完整基线、分工、实际验证与待验范围见 [任务记录](../../tasks/268-library-metadata.md)。

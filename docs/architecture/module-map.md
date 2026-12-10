@@ -60,3 +60,5 @@ M08 风险状态/应对与统计（#255）：[状态用例](../../api/applicatio
 M08 单条风险删除（#257）：交互 `src/features/project/risk/DeleteRiskButton.tsx` / `RiskDeletionCleanup.tsx`，接口 `projectRiskDeletionProcedures`，应用 `deleteRisk`，数据 `db/repositories/project-risk/riskDeletion.ts`；有效过滤接 #255 riskQueries，同批迁移事实搜索SQL到 project仓储。人员/图片/AI历史和升级边界见[任务记录](../tasks/257-risk-deletion.md)。
 
 M08 资料库仓库信息（#270）：[项目模块卡](modules/project.md#资料库代码仓库270)、[应用用例](../../api/application/project/libraryRepositories.ts)、[事务仓储](../../db/repositories/project/libraryRepositories.ts)、[HTTP 验证](../../tests/integration/libraryRepositories.test.ts)。
+
+M08 资料名称、阶段和分类数量（#268）：[编辑组件](../../src/features/project/library/LibraryMetadataEditor.tsx)、[应用用例](../../api/application/project/libraryMetadata.ts)、[同步事务仓储](../../db/repositories/project/libraryMetadata.ts)、[共享纯规则](../../domain/project/libraryMetadata.ts)。旧 projectMemory 两个接口兼容转发；范围及相邻未迁链路见[项目模块卡](modules/project.md#资料名称阶段与统计268)。

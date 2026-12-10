@@ -1,0 +1,23 @@
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { sourceDocuments, projects, users } from "../../schema";
+import { getDb, type AppTransaction } from "../../../api/queries/connection";
+import { projectScope } from "../../../api/repositories/accessScope";
+import { getCatalogMember } from "./catalogRepository";
+import { writeMemoryChange } from "../../../api/services/projectMemoryAccess";
+import type { ProjectActor } from "../../../domain/project/access";
+export type MetadataPatch = Partial<Pick<typeof sourceDocuments.$inferInsert, "title" | "materialStage" | "summary" | "occurredAt">>;
+function operations(tx: AppTransaction) {
+  return {
+    account: (id: number) => tx.select().from(users).where(eq(users.id,id)).get(),
+    project: (actor: ProjectActor, id: number) => tx.select().from(projects).where(and(eq(projects.id,id),projectScope(actor))).get(),
+    member: (projectId: number, userId: number) => getCatalogMember(tx,projectId,userId),
+    source: (id: number) => tx.select().from(sourceDocuments).where(eq(sourceDocuments.id,id)).get(),
+    list: (projectId: number, archived = false) => tx.select().from(sourceDocuments).where(and(eq(sourceDocuments.projectId,projectId), ...(archived ? [] : [isNull(sourceDocuments.archivedAt)]))).orderBy(desc(sourceDocuments.occurredAt),desc(sourceDocuments.id)).all(),
+    update: (id: number, version: number, patch: MetadataPatch) => tx.update(sourceDocuments).set({...patch,version:sql`${sourceDocuments.version} + 1`,updatedAt:new Date()}).where(and(eq(sourceDocuments.id,id),eq(sourceDocuments.version,version),isNull(sourceDocuments.archivedAt))).returning().get(),
+    record: (input: Parameters<typeof writeMemoryChange>[1]) => writeMemoryChange(tx,input),
+  };
+}
+export function libraryMetadataTransaction<T>(work: (store: ReturnType<typeof operations>) => T) {
+  return getDb().transaction(tx => work(operations(tx)), {behavior:"immediate"});
+}
+export type LibraryMetadataStore = ReturnType<typeof operations>;
