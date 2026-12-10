@@ -28,6 +28,9 @@ const sqlite=getSqliteClient(),db=getDb();
 const riskImageSchema = await import("../../db/project-risk-images-schema");
 if(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length)throw Error("Browser fixture database must be new");
 for(const statement of await kit.generateSQLiteMigration(await kit.generateSQLiteDrizzleJson({}),await kit.generateSQLiteDrizzleJson({...schema,...riskImageSchema})))sqlite.exec(statement);
+// Synthetic fixture creation only; requests never create material tables.
+for (const file of ["customer-visit-materials.sql", "customer-material-organization.sql"])
+  sqlite.exec(fs.readFileSync(path.resolve("db/bootstrap", file), "utf8"));
 sqlite.exec(fs.readFileSync(path.resolve("db/bootstrap/library-repositories.sql"), "utf8"));
 const passwordHash=hashPasswordSync("fixture-browser-password-123");
 for(const [id,username,role,status] of [

@@ -1,6 +1,7 @@
 import { useState, useMemo, type ComponentProps } from 'react';
 import { useParams, Link, useNavigate, useSearchParams, useLocation, createPath } from 'react-router';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
+import VisitMaterialBatches from '@/components/customer/VisitMaterialBatches';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
 import {
@@ -102,7 +103,12 @@ export default function CustomerDetail() {
       if (options.meeting) next.set('scope', 'meeting');
       else next.delete('scope');
     }
-    if (options?.visit) next.set('visit', options.visit);
+    if (options?.visit) {
+      if (options.visit !== searchParams.get('visit')) {
+        next.delete('materialBatch'); next.delete('materialVersion');
+      }
+      next.set('visit', options.visit);
+    }
     setSearchParams(next);
   }
   const groupParam = searchParams.get('groupId');
@@ -399,7 +405,7 @@ export default function CustomerDetail() {
         </SectionCard>
         {customer && <>
           {!isPendingVisit && <Button variant="outline" size="sm" onClick={() => changeView('overview', { meeting: true, visit: customer.slug })}>查看本次会议分析</Button>}
-          <PendingVisitMaterials key={customer.id} visitId={customer.id} purpose={customer.visitPurpose} visitAt={customer.visitAt} />
+          <PendingVisitMaterials key={customer.id} visitId={customer.id} customerGroupId={customer.customerGroupId} isRegisteredVisit={isPendingVisit} purpose={customer.visitPurpose} visitAt={customer.visitAt} />
         </>}
       </div>}
 
@@ -879,13 +885,15 @@ function CustomerRelatedProjects({ groupId }: { groupId: number }) {
     </SectionCard>;
 }
 
-function PendingVisitMaterials({ visitId, purpose, visitAt }: {
+function PendingVisitMaterials({ visitId, customerGroupId, isRegisteredVisit = false, purpose, visitAt }: {
   visitId: number;
+  customerGroupId?: number | null;
+  isRegisteredVisit?: boolean;
   purpose: string | null;
   visitAt: Date | null;
 }) {
   const materials = trpc.customer.getVisitMaterials.useQuery({ visitId }, { retry: false });
-  return (
+  return (<>
     <SectionCard title="拜访资料">
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="text-zinc-500">拜访时间</dt><dd>{visitAt ? new Date(visitAt).toLocaleString('zh-CN') : '—'}</dd></div>
@@ -908,7 +916,8 @@ function PendingVisitMaterials({ visitId, purpose, visitAt }: {
         </details>
       )}
     </SectionCard>
-  );
+    {materials.isSuccess && customerGroupId != null && <VisitMaterialBatches customerGroupId={customerGroupId} visitId={visitId} isRegisteredVisit={isRegisteredVisit} />}
+  </>);
 }
 
 function LegacyVisitTranscript({ visitId }: { visitId: number }) {

@@ -1,15 +1,22 @@
 export type ReviewPath = readonly (string | number)[];
 
 const categories = [
-  { id: "summary", label: "本次摘要", keys: ["customer_summary", "one_minute_brief", "meeting_context"] },
+  { id: "summary", label: "本次摘要", keys: ["customer_summary", "one_minute_brief", "meeting_context", "customerSnapshot", "stageSuggestion"] },
   { id: "profile", label: "客户画像与联系人", keys: ["customer_profile", "stakeholders"] },
-  { id: "needs", label: "业务痛点与场景", keys: ["business_pain_points", "ai_opportunities", "priority_poc_scenarios"] },
-  { id: "communication", label: "沟通与行动", keys: ["communication_strategy", "visit_playbook", "talk_tracks", "faq"] },
-  { id: "risks", label: "风险与待确认", keys: ["risks", "open_questions"] },
+  { id: "needs", label: "业务痛点与场景", keys: ["business_pain_points", "ai_opportunities", "priority_poc_scenarios", "newNeeds", "opportunitySignals"] },
+  { id: "communication", label: "沟通与行动", keys: ["communication_strategy", "visit_playbook", "talk_tracks", "faq", "attitudeChanges", "commitments"] },
+  { id: "risks", label: "风险与待确认", keys: ["risks", "open_questions", "riskSignals"] },
   { id: "learning", label: "培训与术语", keys: ["training_path", "glossary"] },
 ];
 
 const labels: Record<string, string> = {
+  customerSnapshot: "客户现状摘要", stageSuggestion: "阶段建议", newNeeds: "新增需求", attitudeChanges: "态度变化",
+  commitments: "拜访承诺", byCustomer: "客户承诺", byUs: "我方承诺", riskSignals: "风险信号", opportunitySignals: "商机信号",
+  content: "内容", person: "人员", change: "变化", dueDate: "截止日期", suggestedRole: "建议角色",
+  suggestedPriority: "建议优先级", suggestionReason: "建议原因", existingItemId: "已有行动项引用",
+  budgetConfirmed: "预算已确认", budgetEvidence: "预算来源依据", decisionMakerInvolved: "决策人已参与",
+  decisionMakerName: "决策人", decisionMakerEvidence: "决策人来源依据", pilotActive: "正在试点", pilotEvidence: "试点来源依据",
+  purchaseTimeline: "采购时间", purchaseTimelineEvidence: "采购时间来源依据", nextAction: "下一步行动",
   customer_summary: "客户摘要", one_minute_brief: "一分钟速览", meeting_context: "会议背景",
   customer_profile: "客户画像", stakeholders: "关键联系人", business_pain_points: "业务痛点",
   ai_opportunities: "AI 机会", priority_poc_scenarios: "优先验证场景", communication_strategy: "沟通策略",
@@ -76,6 +83,8 @@ export function invalidReviewNumbers(drafts: Record<string, string>) {
 
 export function reviewOptions(path: ReviewPath): readonly string[] | null {
   const [section] = path, field = path.at(-1);
+  if (field === "suggestedRole") return ["sales", "technical", "project_manager", "customer_owner"];
+  if (field === "suggestedPriority") return ["high", "medium", "normal"];
   if ((section === "risks" && field === "level") || (section === "faq" && field === "risk") ||
       (section === "stakeholders" && field === "influence") ||
       (section === "business_pain_points" && field === "urgency") || field === "confidence") return ["high", "medium", "low"];
@@ -86,5 +95,5 @@ export function reviewOptions(path: ReviewPath): readonly string[] | null {
 }
 
 export function reviewSourcePath(path: ReviewPath) {
-  return path.some(key => typeof key === "string" && ["evidence", "source", "sources", "materialVersion", "material_version"].includes(key));
+  return path.some(key => typeof key === "string" && (["evidence", "source", "sources", "materialVersion", "material_version", "existingItemId"].includes(key) || key.endsWith("Evidence")));
 }
