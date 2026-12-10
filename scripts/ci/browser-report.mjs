@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 // Run after Playwright's standard JSON reporter. Existing testInfo.attach calls
 // stay unchanged; only screenshots move out of the machine-readable result.
-export function separateScreenshots(reportFile, evidenceDir, sourceRoot) {
+export function separateScreenshots(reportFile, evidenceDir, sourceRoot, firstIndex = 0) {
   const report = JSON.parse(fs.readFileSync(reportFile, "utf8"));
   const screenshots = [];
   function visit(value) {
@@ -24,7 +24,7 @@ export function separateScreenshots(reportFile, evidenceDir, sourceRoot) {
             throw Error("Screenshot outside isolated test output");
           data = fs.readFileSync(filename);
         }
-        const name = `shot-${String(screenshots.length + 1).padStart(4, "0")}.${extension}`;
+        const name = `shot-${String(firstIndex + screenshots.length + 1).padStart(4, "0")}.${extension}`;
         fs.mkdirSync(evidenceDir, { recursive: true });
         fs.writeFileSync(path.join(evidenceDir, name), data, { flag: "wx" });
         attachment.path = `screenshots/${name}`;

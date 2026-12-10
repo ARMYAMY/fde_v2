@@ -11,8 +11,28 @@ import {
   assertCanUseLegacyAnalysis,
 } from "../services/visitAccessPolicy";
 import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
+import { appendVisitMaterialsInput, organizeVisitMaterialInput, reviewMaterialResultInput, visitMaterialReferenceInput, visitMaterialResultInput, visitMaterialVisitInput } from "@contracts/visitMaterialOrganization";
+import { appendVisitMaterials, assertCanReadMaterialRun, getMaterialBatch, getMaterialResult, listMaterialBatches, materialOrganizationAvailability, organizeMaterialBatch, reviewMaterialResult } from "../application/customer/visitMaterialOrganization";
 
 export const visitAnalysisRouter = createRouter({
+  materialOrganizationAvailability: protectedQuery.input(visitMaterialVisitInput)
+    .query(({ input, ctx }) => materialOrganizationAvailability(ctx.user, input)),
+  listMaterialBatches: protectedQuery.input(visitMaterialVisitInput)
+    .query(({ input, ctx }) => listMaterialBatches(ctx.user, input)),
+  getMaterialBatch: protectedQuery.input(visitMaterialReferenceInput)
+    .query(({ input, ctx }) => getMaterialBatch(ctx.user, input)),
+  appendVisitMaterials: protectedQuery.input(appendVisitMaterialsInput)
+    .mutation(({ input, ctx }) => appendVisitMaterials(ctx.user, input)),
+  materialResult: protectedQuery.input(visitMaterialResultInput)
+    .query(({ input, ctx }) => getMaterialResult(ctx.user, input)),
+  reviewMaterialResult: protectedQuery.input(reviewMaterialResultInput)
+    .mutation(({ input, ctx }) => reviewMaterialResult(ctx.user, input)),
+  organizeMaterialBatch: protectedQuery.input(organizeVisitMaterialInput)
+    .mutation(({ input, ctx }) => {
+      const run = organizeMaterialBatch(ctx.user, input);
+      if (run.enqueue) enqueueAnalysis(run.taskId);
+      return { taskId: run.taskId, taskVersion: run.taskVersion, done: run.done };
+    }),
   // ── 手动触发分析（幂等：已有 current 版本需 force）──
   analyze: protectedQuery
     .input(z.object({ customerId: z.number().int(), force: z.boolean().optional() }))
@@ -45,6 +65,7 @@ export const visitAnalysisRouter = createRouter({
   status: protectedQuery
     .input(z.object({ taskId: z.number().int() }))
     .query(async ({ input, ctx }) => {
+      assertCanReadMaterialRun(ctx.user, input.taskId);
       const db = getDb();
       const rows = await db
         .select()
