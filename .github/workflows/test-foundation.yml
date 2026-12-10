@@ -76,6 +76,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Retain browser screenshots separately
+        if: always() && (matrix.lane == 'browser' || matrix.lane == 'all')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-browser-screenshots-${{ matrix.lane }}
+          path: ${{ runner.temp }}/fde-test-reports/screenshots/*
+          if-no-files-found: warn
+          retention-days: 1
+
   deployment:
     name: legacy-https-deployment
     # Independent runner and inputs; do not wait for unrelated validation.
