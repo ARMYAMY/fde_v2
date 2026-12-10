@@ -1,0 +1,63 @@
+import { expect, test } from "@playwright/test";
+import { loginProjectUser, projectApi } from "../support/projectBrowser";
+
+for (const width of [1440, 390]) {
+  test(`repository draft, recovery and second account at ${width}px`, async ({page,browser},info) => {
+    await page.setViewportSize({width,height:900});
+    await loginProjectUser(page);
+    const api = projectApi(page);
+    const {id:projectId} = await api.project.create.mutate({
+      name: "共享仓库 " + width, customerGroupId:1, ownerUserId:2, businessType:"project",
+    });
+    const detail = await api.project.get.query({projectId});
+    await api.project.addMember.mutate({projectId,userId:3,role:"developer",expectedProjectVersion:detail.project.version});
+    const url = `/#/projects/${projectId}?tab=sources`;
+    await page.goto(url);
+    const category = page.getByRole("navigation",{name:"项目资料分类"}).getByRole("button",{name:/代码仓库/});
+    await category.click();
+    await page.locator(".fl-toolbar").getByRole("button",{name:"添加仓库"}).click();
+    const name = page.getByLabel("仓库名称");
+    const address = "https://github.com/fixture/example";
+    await name.fill("示例仓库");
+    await page.getByLabel("仓库地址").fill(address);
+    await page.getByLabel("维护成员").selectOption("3");
+    const save = page.getByRole("button",{name:"保存仓库"});
+    const path = "**/api/trpc/libraryRepositories.save*";
+    await page.route(path, route => route.abort("failed"));
+    await save.click();
+    await expect(page.locator("form").getByRole("alert")).toBeVisible();
+    await expect(name).toHaveValue("示例仓库");
+    await page.unroute(path);
+    await page.route(path,async route => { await route.fetch(); await route.abort("failed"); });
+    await save.click();
+    await expect(name).toHaveCount(0);
+    await page.unroute(path);
+    const entries = await api.libraryRepositories.list.query({projectId});
+    expect(entries).toHaveLength(1);
+    const record = entries[0];
+    expect(record).toMatchObject({url:address,maintainerId:3});
+    await page.getByRole("button",{name:"更多操作 示例仓库"}).click();
+    await page.getByRole("menuitem",{name:"编辑仓库"}).click();
+    await name.fill("核对后的名称");
+    await api.libraryRepositories.save.mutate({...record, projectId,operationId:crypto.randomUUID(),
+      expectedVersion:record.version, description:"另一账号提交的说明"});
+    await save.click();
+    await expect(name).toHaveValue("核对后的名称");
+    await page.getByRole("button",{name:"已核对，保留我的填写"}).click();
+    await save.click();
+    await page.reload();
+    await category.click();
+    await expect(page.getByRole("button",{name:"核对后的名称"})).toBeVisible();
+    await info.attach("仓库列表-"+width,{body:await page.screenshot(),contentType:"image/png"});
+    const context = await browser.newContext({baseURL:new URL(page.url()).origin,viewport:{width,height:900}});
+    try {
+      const second = await context.newPage();
+      await loginProjectUser(second,"fixture-member");
+      await second.goto(url);
+      await second.getByRole("navigation",{name:"项目资料分类"}).getByRole("button",{name:/代码仓库/}).click();
+      await second.getByLabel("搜索仓库名称或地址").fill("核对后");
+      await second.getByRole("button",{name:"核对后的名称"}).click();
+      await expect(second.getByLabel("仓库地址")).toHaveValue(address);
+    } finally { await context.close(); }
+  });
+}

@@ -14,7 +14,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { materialTime, safeURL, type RepositoryRecord } from "./LibraryData";
+import { repositoryAddress } from "../../../../domain/project/libraryRepositories";
+import { materialTime, type RepositoryRecord } from "./LibraryData";
 
 export type RepoView =
   { mode: "list" } | { mode: "add" } | { mode: "edit" | "detail"; id: string };
@@ -23,11 +24,11 @@ type Props = {
   view: RepoView;
   setView: (view: RepoView) => void;
   canEdit: boolean;
-  people: string[];
-  defaultMaintainer: string;
+  people: {id: number; name: string}[];
+  defaultMaintainer: number | null;
   projectName: string;
   onSave: (record: RepositoryRecord, existing: boolean) => Promise<void>;
-  onRemove: (entry: RepositoryRecord) => Promise<void>;
+  onRemove?: (entry: RepositoryRecord) => Promise<void>;
 };
 export function RowActions({
   label,
@@ -66,6 +67,7 @@ export function RowActions({
 function RepoEditor({
   draft,
   isExisting,
+  local,
   entries,
   people,
   onSave,
@@ -73,8 +75,9 @@ function RepoEditor({
 }: {
   draft: RepositoryRecord;
   isExisting: boolean;
+  local: boolean;
   entries: RepositoryRecord[];
-  people: string[];
+  people: {id: number; name: string}[];
   onSave: (r: RepositoryRecord) => Promise<void>;
   onBack: () => void;
 }) {
@@ -87,18 +90,18 @@ function RepoEditor({
   };
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const url = safeURL(value.url);
+    const url = repositoryAddress(value.url.trim());
     if (!value.name.trim() || !url) {
       setError("请填写仓库名称和有效的 HTTP 或 HTTPS 仓库地址");
       return;
     }
     if (
-      entries.some(
+      local && entries.some(
         r =>
           r.id !== value.id &&
           (r.name.toLowerCase() === value.name.trim().toLowerCase() ||
-            r.url.replace(/\/$/, "").toLowerCase() ===
-              url.replace(/\/$/, "").toLowerCase())
+            r.url.replace(/\/$/, "") ===
+              url.replace(/\/$/, ""))
       )
     ) {
       setError("项目内已存在同名或相同地址的仓库");
@@ -152,20 +155,17 @@ function RepoEditor({
           <label className="fl-field">
             维护成员
             <select
-              value={value.maintainer}
-              onChange={e => field("maintainer", e.target.value)}
+              value={value.maintainerId ?? ""}
+              onChange={e => {
+                const id = Number(e.target.value) || null;
+                setValue(prev => ({ ...prev, maintainerId: id, maintainer: people.find(p => p.id === id)?.name ?? "" }));
+              }}
             >
-              <option value="">
-                {people.length ? "请选择维护成员" : "未指定"}
-              </option>
-              {Array.from(
-                new Set([
-                  ...people,
-                  ...(value.maintainer ? [value.maintainer] : []),
-                ])
-              ).map(s => (
-                <option key={s}>{s}</option>
-              ))}
+              <option value="">未指定</option>
+              {value.maintainerId && !people.some(p => p.id === value.maintainerId) && (
+                <option value={value.maintainerId}>{value.maintainer}</option>
+              )}
+              {people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
           <label className="fl-field">
@@ -189,6 +189,14 @@ function RepoEditor({
             onChange={e => field("description", e.target.value)}
           />
         </label>
+        {draft.version !== value.version && (
+          <div role="status">
+            <p>服务器记录已更新：{draft.name} · {draft.url} · {draft.branch} · {draft.maintainer || "未指定"} · {draft.description}</p>
+            <Button type="button" variant="outline" onClick={() => setValue(prev => ({...prev, version: draft.version}))}>
+              已核对，保留我的填写
+            </Button>
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-red-700">
             {error}
@@ -198,7 +206,7 @@ function RepoEditor({
           <Button variant="outline" type="button" onClick={onBack}>
             取消
           </Button>
-          <Button type="submit">{busy ? "保存中…" : "保存仓库"}</Button>
+          <Button type="submit" disabled={draft.version !== value.version}>{busy ? "保存中…" : "保存仓库"}</Button>
         </div>
       </fieldset>
     </form>
@@ -253,11 +261,13 @@ export function LibraryRepositories({
             name: "",
             url: "",
             branch: "main",
-            maintainer: defaultMaintainer,
+            maintainerId: defaultMaintainer,
+            maintainer: people.find(p => p.id === defaultMaintainer)?.name ?? "",
             description: "",
             createdAt: new Date().toISOString(),
           }
         }
+        local={!!onRemove}
         isExisting={!!existing}
         entries={entries}
         people={people}
@@ -388,11 +398,11 @@ export function LibraryRepositories({
                     label: "编辑仓库",
                     action: () => setView({ mode: "edit", id: r.id }),
                   },
-                  {
+                  ...(onRemove ? [{
                     label: "移除仓库",
                     danger: true,
                     action: () => void onRemove(r),
-                  },
+                  }] : []),
                 ]}
               />
             )}
