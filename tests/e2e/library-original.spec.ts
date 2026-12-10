@@ -185,7 +185,7 @@ test("keeps the selected original after a failed request and recovers a lost suc
     mimeType: "text/plain",
     buffer: Buffer.from(" keep original " + "\r\n"),
   });
-  const submit = dialog.getByRole("button", { name: "开始上传" });
+  const submit = dialog.getByRole("button", { name: "保存到资料库" });
   const route = "**/api/project-files/upload";
   await page.route(
     route,

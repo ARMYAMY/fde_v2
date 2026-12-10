@@ -32,7 +32,14 @@ export function BatchUploadDocuments({ projectId, stage, latestVersion, onChange
         setItems(old => old.map(row => row.id === item.id ? { ...row, state: "uploading" } : row));
         const result = await submitBatchItem(item, projectId, latestVersion);
         setItems(old => old.map(row => row.id === item.id ? result : row));
-        if (result.state === "saved") await onChanged().catch(() => setError("资料已保存，列表刷新失败，请重新读取"));
+        if (result.state === "saved") {
+          try {
+            await onChanged();
+            if (items.length === 1 && item.state === "waiting") onClose();
+          } catch {
+            setError("资料已保存，列表刷新失败，请重新读取");
+          }
+        }
       }
     } finally { lock.current = false; setBusy(false); }
   }
@@ -71,9 +78,9 @@ export function BatchUploadDocuments({ projectId, stage, latestVersion, onChange
         {error && <p role="alert">{error}</p>}
       </div>
       <DialogFooter>
-        <Button variant="outline" disabled={busy} onClick={() => void close()}>关闭</Button>
+        <Button variant="outline" disabled={busy} onClick={() => void close()}>关闭上传窗口</Button>
         <Button disabled={busy || !count("waiting")} onClick={() => void run(items.filter(row => row.state === "waiting"))}>
-          {busy ? "逐项上传中…" : "开始上传"}
+          {busy ? "逐项上传中…" : "保存到资料库"}
         </Button>
       </DialogFooter>
     </DialogContent>

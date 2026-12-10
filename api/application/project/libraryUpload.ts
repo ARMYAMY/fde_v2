@@ -61,8 +61,6 @@ export async function saveLibraryUpload(
     [...file.name].some(ch => ch.charCodeAt(0) < 32)
   )
     throw new TRPCError({ code: "BAD_REQUEST", message: "文件名无效" });
-  try { title = normalizeLibraryName(title, file.name); }
-  catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
   await requireProjectAccess(actor, projectId, "edit");
   const bytes = Buffer.from(await file.arrayBuffer());
   const extension = path.extname(file.name).slice(1).toLowerCase();
@@ -72,6 +70,8 @@ export async function saveLibraryUpload(
       code: "UNSUPPORTED_MEDIA_TYPE",
       message: "文件内容与格式不匹配",
     });
+  try { title = normalizeLibraryName(title, file.name); }
+  catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
   const fileSha256 = createHash("sha256").update(bytes).digest("hex");
   // Version is a concurrency precondition, not the identity of the selected material.
   const fingerprint = createHash("sha256").update(JSON.stringify([
