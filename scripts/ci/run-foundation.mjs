@@ -125,6 +125,6 @@ if (["all", "browser"].includes(lane)) {
   check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
   // The full serial browser suite outgrew the generic four-minute budget.
   // Keep individual test deadlines and the outer container deadline unchanged.
-  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,480_000);
+  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,600_000);
 }
 console.log(`FDE_LANE_PASSED ${lane}`);
