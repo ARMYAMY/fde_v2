@@ -434,6 +434,7 @@ export const sourceDocuments = sqliteTable(
     originalFileName: text("original_file_name"),
     mimeType: text("mime_type"),
     fileSize: integer("file_size"),
+    materialStage: text("material_stage"),
     fileSha256: text("file_sha256"),
     storageKey: text("storage_key"),
     visibility: text("visibility").notNull().default("members"),
