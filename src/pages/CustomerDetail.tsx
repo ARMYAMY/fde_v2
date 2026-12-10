@@ -1,6 +1,7 @@
 import { useState, useMemo, type ComponentProps } from 'react';
 import { useParams, Link, useNavigate, useSearchParams, useLocation, createPath } from 'react-router';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
+import VisitMaterialBatches from '@/components/customer/VisitMaterialBatches';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
 import {
@@ -102,7 +103,12 @@ export default function CustomerDetail() {
       if (options.meeting) next.set('scope', 'meeting');
       else next.delete('scope');
     }
-    if (options?.visit) next.set('visit', options.visit);
+    if (options?.visit) {
+      if (options.visit !== searchParams.get('visit')) {
+        next.delete('materialBatch'); next.delete('materialVersion');
+      }
+      next.set('visit', options.visit);
+    }
     setSearchParams(next);
   }
   const groupParam = searchParams.get('groupId');
@@ -400,6 +406,7 @@ export default function CustomerDetail() {
         {customer && <>
           {!isPendingVisit && <Button variant="outline" size="sm" onClick={() => changeView('overview', { meeting: true, visit: customer.slug })}>查看本次会议分析</Button>}
           <PendingVisitMaterials key={customer.id} visitId={customer.id} purpose={customer.visitPurpose} visitAt={customer.visitAt} />
+          {customer.customerGroupId != null && <VisitMaterialBatches key={`batches:${customer.id}`} customerGroupId={customer.customerGroupId} visitId={customer.id} isRegisteredVisit={isPendingVisit} />}
         </>}
       </div>}
 

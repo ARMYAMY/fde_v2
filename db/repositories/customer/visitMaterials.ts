@@ -1,16 +1,9 @@
 import { eq, and } from "drizzle-orm";
-import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { getDb, getSqliteClient, type AppTransaction } from "../../../api/queries/connection";
+import { visitMaterials } from "./visitMaterialSchema";
+import { visitMaterialBatches, visitMaterialVersions } from "./visitMaterialSchema";
+import { hasVisitMaterialOrganizationSchema } from "./visitMaterialRuns";
 import { customers } from "../../schema";
-
-const visitMaterials = sqliteTable("customer_visit_materials", {
-  visitId: integer("visit_id").notNull().references(() => customers.id, { onDelete: "cascade" }),
-  version: integer("version").notNull(),
-  content: text("content").notNull(),
-  fileName: text("file_name"),
-  participants: text("participants"),
-  requestHash: text("request_hash").notNull(),
-}, table => [primaryKey({ columns: [table.visitId, table.version] })]);
 
 function visitMaterialsTableExists() {
   return Boolean(getSqliteClient().prepare(
@@ -39,6 +32,13 @@ export function ensureVisitMaterialsTable() {
 
 export function insertInitialVisitMaterials(tx: AppTransaction, row: Omit<typeof visitMaterials.$inferInsert, "version">) {
   tx.insert(visitMaterials).values({ ...row, version: 1 }).run();
+  if (hasVisitMaterialOrganizationSchema()) {
+    const visit = tx.select({ slug: customers.slug, userId: customers.userId }).from(customers).where(eq(customers.id, row.visitId)).get()!;
+    const batch = tx.insert(visitMaterialBatches).values({
+      visitId: row.visitId, submissionId: visit.slug, requestHash: row.requestHash, createdBy: visit.userId,
+    }).returning({ id: visitMaterialBatches.id }).get();
+    tx.insert(visitMaterialVersions).values({ visitId: row.visitId, version: 1, batchId: batch.id }).run();
+  }
 }
 
 export function findInitialVisitMaterials(tx: AppTransaction, visitId: number) {
