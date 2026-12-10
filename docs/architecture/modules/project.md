@@ -197,3 +197,7 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 上传表单沿用资料库入口，通过 [上传契约](../../../contracts/libraryUpload.ts) 将一个原件提交至现有 project-files 路由。[应用层](../../../api/application/project/libraryUpload.ts) 核对权限和参数，[格式校验](../../../api/core/project/libraryFormat.ts) 辨识内容，[原件存储](../../../api/core/project/storeLibraryOriginal.ts) 独占写入和同步文件，[资料仓储](../../../db/repositories/project/libraryUpload.ts) 在同一事务复核权限、去重、配额并登记审计。服务端每个文件最多 50 MiB，所有项目资料合计 100 GiB，写入后需保留 1 GiB 可用磁盘。跨请求的操作查询及多文件队列由 #275 接续。
 
 每次尝试生成独立 storageKey。登记失败或重复内容会清理本次写入；清理失败时按日志 library_upload_cleanup_required 的项目、操作标识和 storageKey 排查。进程意外退出时，可在暂停写入后按项目目录与 source_documents.storage_key 核对未登记的文件。历史 SQL 和原文件保留。[存储与边界用例](../../../tests/integration/libraryOriginal.test.ts) 和 [跨成员原件验收](../../../tests/e2e/library-original.spec.ts) 由隔离 CI 运行。
+
+## 资料库代码仓库（#270）
+
+正式资料库通过 `libraryRepositories.list/save/verify` 读取项目仓库、保存登记与按操作者核对回执。普通链接取得稳定的 `link:<uuid>`，绑定使用 `github:<bindingId>`，地址及分支由有效绑定提供。人员引用用户 ID，事务内复查项目访问和新增人员资格。数据层持有 SQLite 事务，登记、版本、回执、项目事件与审计一起提交。第十六步专属 SQL 保留原十五步升级来源。回收、恢复和清除由 #277/#278 接入。整理器与导出仍有历史本机读取路径，须在相应任务中按稳定标识衔接。

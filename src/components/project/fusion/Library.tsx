@@ -1,3 +1,5 @@
+import { LegacyRepositoryRecords } from "./LegacyRepositoryRecords";
+import { useLibraryRepositories } from "./useLibraryRepositories";
 import { Fragment, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
@@ -67,16 +69,10 @@ export function FusionLibrary({
     projectId,
     includeArchived: false,
   });
-  const github = trpc.githubIntegration.listRepositories.useQuery(
-    { projectId },
-    {
-      enabled: flags.data?.projectGithubSync === true && !!detail.data,
-      retry: false,
-    }
-  );
+  const sample = isBrowserProject(projectId);
+  const { repositories, saveRecord } = useLibraryRepositories(projectId, !sample && !!detail.data);
   const rename = trpc.projectMemory.updateSourceMetadata.useMutation();
   const archive = trpc.projectMemory.archiveSource.useMutation();
-  const bind = trpc.githubIntegration.bindRepository.useMutation();
   const unbind = trpc.githubIntegration.unbindRepository.useMutation();
   const utils = trpc.useUtils();
   const [metadata, setMetadata] = useProjectLocal<FileExtras>(
@@ -159,28 +155,9 @@ export function FusionLibrary({
   const activeFiles = materials.filter(
     m => !m.deletedAt && !metadata[m.id]?.purged
   );
-  const liveRepos: RepositoryRecord[] = (github.data ?? [])
-    .filter(r => r.status === "active")
-    .map(r => {
-      const saved = repoRecords.find(x => x.id === "github:" + r.id);
-      return {
-        ...saved,
-        id: "github:" + r.id,
-        name: saved?.name || r.name,
-        url:
-          "https://github.com/" +
-          encodeURIComponent(r.owner) +
-          "/" +
-          encodeURIComponent(r.name),
-        branch: r.defaultBranch,
-        maintainer: saved?.maintainer || "",
-        description: saved?.description || "",
-        createdAt: new Date(r.createdAt ?? 0).toISOString(),
-      };
-    });
-  const repos = [
-    ...liveRepos,
-    ...repoRecords.filter(r => !r.id.startsWith("github:")),
+  const repos: RepositoryRecord[] = sample ? repoRecords : [
+    ...(repositories.data ?? []),
+    ...repoRecords.filter(r => r.deletedAt && !(repositories.data ?? []).some(entry => entry.id === r.id)),
   ];
   const activeRepos = repos
     .filter(r => !r.deletedAt && !r.purged)
@@ -231,7 +208,7 @@ export function FusionLibrary({
       utils.project.get.invalidate({ projectId }),
       utils.project.getOverview.invalidate({ projectId }),
       utils.projectMemory.listSources.invalidate({ projectId }),
-      utils.githubIntegration.listRepositories.invalidate({ projectId }),
+      utils.libraryRepositories.list.invalidate({ projectId }),
     ]);
   };
   async function perform(action: () => Promise<void>) {
@@ -375,28 +352,8 @@ export function FusionLibrary({
   }
   async function saveRepository(record: RepositoryRecord, existing: boolean) {
     if (!editable) throw new Error("当前无权编辑仓库");
-    const address = new URL(record.url);
-    // Only GitHub bindings have a server-side integration; other repository links are browser records.
-    const parts = address.pathname.split("/").filter(Boolean);
-    if (
-      !existing &&
-      !isBrowserProject(projectId) &&
-      flags.data?.projectGithubSync &&
-      manage &&
-      address.hostname === "github.com" &&
-      parts.length === 2
-    ) {
-      const result = await bind.mutateAsync({
-        projectId,
-        expectedProjectVersion: await latestVersion(),
-        owner: parts[0],
-        name: parts[1].replace(/\.git$/i, ""),
-        defaultBranch: record.branch,
-      });
-      record = { ...record, id: "github:" + result.id };
-    }
-    putRepo(record);
-    await refresh();
+    if (sample) putRepo(record);
+    else await saveRecord(record, existing);
     notify.success("仓库已保存");
   }
 
@@ -500,27 +457,24 @@ export function FusionLibrary({
         <div className="fl-content fl-panel">
           {category === repoCategory ? (
             <>
-              {github.isError && (
+              {!sample && repoView.mode === "list" && <LegacyRepositoryRecords records={repoRecords} />}
+              {repositories.isError && (
                 <p role="alert">
-                  GitHub 绑定读取失败{" "}
-                  <button onClick={() => void github.refetch()}>重试</button>
+                  仓库列表读取失败{" "}
+                  <button onClick={() => void repositories.refetch()}>重试</button>
                 </p>
               )}
               <LibraryRepositories
+                key={projectId}
                 entries={activeRepos}
                 view={repoView}
                 setView={setRepoView}
                 canEdit={editable}
-                people={members.map(m => m.displayName || m.username)}
-                defaultMaintainer={
-                  members.find(m => m.userId === user?.id)?.displayName ||
-                  members.find(m => m.userId === user?.id)?.username ||
-                  detail.data.ownerName ||
-                  ""
-                }
+                people={members.map(m => ({id: m.userId, name: m.displayName || m.username}))}
+                defaultMaintainer={members.find(m => m.userId === user?.id)?.userId ?? null}
                 projectName={detail.data.project.name}
                 onSave={saveRepository}
-                onRemove={r => perform(() => recycle("仓库", r.id, r.name))}
+                onRemove={sample ? r => perform(() => recycle("仓库", r.id, r.name)) : undefined}
               />
             </>
           ) : (
