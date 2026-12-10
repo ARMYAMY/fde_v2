@@ -15,7 +15,7 @@ export function useLibraryRepositories(projectId: number, enabled: boolean) {
     const payload = JSON.stringify([record.id, fields]);
     const previous = pendingSave.current;
     if (previous?.projectId === projectId && previous.draftId === record.id && previous.payload !== payload) {
-      const prior = await utils.libraryRepositories.verify.fetch({projectId, operationId: previous.operationId}, {staleTime: 0});
+      const prior = await utils.client.libraryRepositories.verify.query({projectId, operationId: previous.operationId});
       if (prior) {
         await repositories.refetch();
         throw new Error("原操作已保存。请返回仓库列表，打开已保存记录继续编辑。");
@@ -29,12 +29,13 @@ export function useLibraryRepositories(projectId: number, enabled: boolean) {
     try {
       saved = await save.mutateAsync(input);
     } catch (error) {
-      if (error && typeof error === "object" && "data" in error && error.data) {
+      const code = (error as { data?: { code?: string } } | null)?.data?.code;
+      if (code && ["BAD_REQUEST", "FORBIDDEN", "UNAUTHORIZED", "NOT_FOUND", "CONFLICT"].includes(code)) {
         pendingSave.current = null;
         await repositories.refetch();
         throw error;
       }
-      saved = await utils.libraryRepositories.verify.fetch({projectId, operationId: input.operationId}, { staleTime: 0 }).catch(() => null);
+      saved = await utils.client.libraryRepositories.verify.query({projectId, operationId: input.operationId}).catch(() => null);
       if (!saved) {
         await repositories.refetch();
         throw error;

@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+test.afterEach(async ({page}, info) => {
+  if (info.status !== info.expectedStatus) {
+    console.log("Repository check failed", info.errors[0]?.message?.slice(0, 450),
+      await page.locator("form [role=alert]").allTextContents());
+  }
+});
+
 for (const width of [1440, 390]) {
   test(`repository draft, recovery and second account at ${width}px`, async ({page,browser},info) => {
     await page.setViewportSize({width,height:900});
@@ -28,7 +35,13 @@ for (const width of [1440, 390]) {
     await expect(page.locator("form").getByRole("alert")).toBeVisible();
     await expect(name).toHaveValue("示例仓库");
     await page.unroute(path);
-    await page.route(path,async route => { await route.fetch(); await route.abort("failed"); });
+    await page.route(path,async route => {
+      const response = await route.fetch();
+      await route.abort("failed");
+      const batch = await response.json();
+      expect(batch[0]?.error, "server must commit before response loss").toBeUndefined();
+      expect(batch[0]?.result?.data?.json?.id).toMatch(/^link:/);
+    });
     await save.click();
     await expect(name).toHaveCount(0);
     await page.unroute(path);
@@ -45,6 +58,7 @@ for (const width of [1440, 390]) {
     await expect(name).toHaveValue("核对后的名称");
     await page.getByRole("button",{name:"已核对，保留我的填写"}).click();
     await save.click();
+    await expect(name).toHaveCount(0);
     await page.reload();
     await category.click();
     await expect(page.getByRole("button",{name:"核对后的名称",exact:true})).toBeVisible();
