@@ -1,3 +1,4 @@
+import { finishUploadOperation } from "./libraryUploadOperation";
 import { and, eq, sql } from "drizzle-orm";
 import { sourceDocuments, projects, users } from "../../schema";
 import {
@@ -32,7 +33,8 @@ export function registerOriginal(
   row: UploadRow,
   expectedVersion: number,
   storageKey: string,
-  operationId: string
+  operationId: string,
+  receipt?: { key: string; token: string }
 ) {
   return database().transaction(
     tx => {
@@ -86,6 +88,7 @@ export function registerOriginal(
             code: "CONFLICT",
             message: "相同内容的资料不可用",
           });
+        if (receipt) finishUploadOperation(tx, receipt.key, receipt.token, duplicate.id, true);
         return {
           item: duplicate,
           duplicate: true,
@@ -159,6 +162,7 @@ export function registerOriginal(
           sha256: item.fileSha256,
         },
       });
+      if (receipt) finishUploadOperation(tx, receipt.key, receipt.token, item.id, false);
       return {
         item,
         duplicate: false,

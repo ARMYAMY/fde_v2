@@ -1,3 +1,4 @@
+import { beginLibraryOperation, failLibraryOperation } from "./libraryUploadOperation";
 import { createHash, randomUUID } from "node:crypto";
 import {
   storeLibraryOriginal,
@@ -69,6 +70,17 @@ export async function saveLibraryUpload(
       message: "文件内容与格式不匹配",
     });
   const fileSha256 = createHash("sha256").update(bytes).digest("hex");
+  // Version is a concurrency precondition, not the identity of the selected material.
+  const fingerprint = createHash("sha256").update(JSON.stringify([
+    projectId, title, occurredAt.toISOString(), stage, replaces,
+    String(form.get("summary") || "").trim(), file.name, file.size, fileSha256,
+  ])).digest("hex");
+  const operation = beginLibraryOperation(actor, projectId, operationId, fingerprint);
+  if (operation.replay) {
+    await verifyExistingOriginal(root, operation.replay.item.storageKey!, fileSha256);
+    return operation.replay;
+  }
+  try {
   const result = await storeLibraryOriginal(
     root,
     projectId,
@@ -92,10 +104,15 @@ export async function saveLibraryUpload(
         },
         version,
         key,
-        operationId
+        operationId,
+        operation
       )
   );
   if (result.duplicate)
     await verifyExistingOriginal(root, result.item.storageKey!, fileSha256);
   return result;
+  } catch (error) {
+    failLibraryOperation(operation.key, operation.token);
+    throw error;
+  }
 }

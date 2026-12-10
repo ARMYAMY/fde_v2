@@ -343,7 +343,9 @@ test("uploads Markdown to the real library, restores its stage after recycling, 
       mimeType: "text/markdown",
       buffer: Buffer.from(body),
     });
-  await upload.getByRole("button", { name: "保存到资料库" }).click();
+  await upload.getByRole("button", { name: "开始上传" }).click();
+  await expect(upload.getByLabel("上传项 " + name)).toContainText("已保存");
+  await upload.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(upload).toBeHidden();
   const api = projectApi(page);
   expect(

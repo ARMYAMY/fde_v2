@@ -185,15 +185,15 @@ test("keeps the selected original after a failed request and recovers a lost suc
     mimeType: "text/plain",
     buffer: Buffer.from(" keep original " + "\r\n"),
   });
-  const submit = dialog.getByRole("button", { name: "保存到资料库" });
+  const submit = dialog.getByRole("button", { name: "开始上传" });
   const route = "**/api/project-files/upload";
   await page.route(
     route,
-    r => r.fulfill({ status: 500, json: { error: "合成登记失败" } }),
+    r => r.fulfill({ status: 400, json: { error: "合成登记失败" } }),
     { times: 1 }
   );
   await submit.click();
-  await expect(dialog.getByRole("alert")).toHaveText("合成登记失败");
+  await expect(dialog.getByLabel("上传项 " + name)).toContainText("合成登记失败");
   expect(
     (await api.projectMemory.listSources.query({ projectId })).items
   ).toHaveLength(0);
@@ -206,9 +206,9 @@ test("keeps the selected original after a failed request and recovers a lost suc
     },
     { times: 1 }
   );
-  await submit.click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await submit.click();
+  await dialog.getByRole("button", { name: "重试此项" }).click();
+  await expect(dialog.getByLabel("上传项 " + name)).toContainText("已保存");
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.reload();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();

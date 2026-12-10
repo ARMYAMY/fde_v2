@@ -1,3 +1,4 @@
+import { readLibraryOperation } from "../application/project/libraryUploadOperation";
 import { saveLibraryUpload } from "../application/project/libraryUpload";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -54,6 +55,17 @@ function safeError(error: unknown) {
 }
 
 export const projectFiles = new Hono();
+
+projectFiles.get("/uploads/:operationId", async c => {
+  const user = await getSessionUserFromRequest(c.req.raw);
+  if (!user) return c.json({ error: "请先登录" }, 401);
+  const id = c.req.param("operationId");
+  const projectId = Number(c.req.query("projectId"));
+  if (!Number.isSafeInteger(projectId) || projectId <= 0 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+    return c.json({ error: "查询参数无效" }, 400);
+  try { return c.json({ operation: await readLibraryOperation(projectActor(user), projectId, id, projectFileRoot()) }); }
+  catch (error) { const safe = safeError(error); return c.json({ error: safe.message }, safe.status as 400); }
+});
 
 projectFiles.post("/upload", async c => {
   const user = await getSessionUserFromRequest(c.req.raw);
