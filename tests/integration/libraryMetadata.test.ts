@@ -68,8 +68,8 @@ async function fixture() {
 const snapshot = () => ({sources:db.select().from(schema.sourceDocuments).all(),projects:db.select().from(schema.projects).all(),events:db.select().from(schema.projectEvents).all(),audit:db.select().from(schema.auditLogs).all(),outbox:db.select().from(schema.domainOutbox).all()});
 it("saves only requested fields and shares complete effective counts across accounts", async () => {
   const f=await fixture();
-  for(let i=0;i<205;i++) db.insert(schema.sourceDocuments).values({projectId:f.project.id,sourceType:"note",title:`note ${i}`,occurredAt:new Date(),createdBy:f.owner.id,materialStage:"需求分析"}).run();
-  db.insert(schema.sourceDocuments).values({projectId:f.project.id,sourceType:"note",title:"archived",occurredAt:new Date(),createdBy:f.owner.id,archivedAt:new Date()}).run();
+  for(let i=0;i<205;i++) db.insert(schema.sourceDocuments).values({projectId:f.project.id,customerGroupId:f.project.customerGroupId,sourceType:"note",title:`note ${i}`,occurredAt:new Date(),createdBy:f.owner.id,materialStage:"需求分析"}).run();
+  db.insert(schema.sourceDocuments).values({projectId:f.project.id,customerGroupId:f.project.customerGroupId,sourceType:"note",title:"archived",occurredAt:new Date(),createdBy:f.owner.id,archivedAt:new Date()}).run();
   const changed=await f.api.updateSourceMetadata.mutate({...f.input,materialStage:"需求分析"});
   expect(changed).toEqual({...f.source,materialStage:"需求分析",version:1,updatedAt:expect.any(Date)});
   const other=(await f.client(f.member.id)).projectMemory;
@@ -92,7 +92,7 @@ it("rejects invalid names, stages, stale versions and duplicates but excludes it
   expect(snapshot()).toEqual(before);
   await f.api.updateSourceMetadata.mutate({...f.input,title:" original.TXT "});
   await expect(f.api.updateSourceMetadata.mutate({...f.input,title:"stale.txt"})).rejects.toMatchObject({data:{code:"CONFLICT"}});
-  db.insert(schema.sourceDocuments).values({projectId:f.project.id,sourceType:"file",title:"Second",originalFileName:"Second.txt",occurredAt:new Date(),createdBy:f.owner.id}).run();
+  db.insert(schema.sourceDocuments).values({projectId:f.project.id,customerGroupId:f.project.customerGroupId,sourceType:"file",title:"Second",originalFileName:"Second.txt",occurredAt:new Date(),createdBy:f.owner.id}).run();
   await expect(f.api.updateSourceMetadata.mutate({...f.input,expectedVersion:1,expectedProjectVersion:1,title:" SECOND.txt "})).rejects.toMatchObject({data:{code:"CONFLICT"}});
 });
 it("denies cross-project and observer writes and rolls back audit failures", async () => {
@@ -121,8 +121,8 @@ it("normalizes legacy categories without migration, excludes archives and retain
   db.update(schema.sourceDocuments).set({materialStage:"legacy-stage"}).where(eq(schema.sourceDocuments.id,f.source.id)).run();
   expect((await f.api.listSources.query({projectId:f.project.id})).counts.stages["其他"]).toBe(1);
   expect(db.select().from(schema.sourceDocuments).get()?.materialStage).toBe("legacy-stage");
-  const foreign=db.insert(schema.projects).values({code:"OTHER",name:"Another synthetic project",ownerUserId:f.owner.id}).returning().get();
-  db.insert(schema.sourceDocuments).values({projectId:foreign.id,sourceType:"note",title:"Unique.txt",occurredAt:new Date(),createdBy:f.owner.id}).run();
+  const foreign=db.insert(schema.projects).values({code:"OTHER",customerGroupId:f.project.customerGroupId,name:"Another synthetic project",ownerUserId:f.owner.id}).returning().get();
+  db.insert(schema.sourceDocuments).values({projectId:foreign.id,customerGroupId:foreign.customerGroupId,sourceType:"note",title:"Unique.txt",occurredAt:new Date(),createdBy:f.owner.id}).run();
   const occurredAt=new Date("2025-01-01T00:00:00Z");
   const updated=await f.api.updateSourceMetadata.mutate({...f.input,title:"Unique.txt",summary:null,occurredAt});
   expect(updated).toMatchObject({title:"Unique.txt",summary:null,occurredAt,materialStage:"legacy-stage"});

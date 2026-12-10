@@ -45,21 +45,6 @@ const baseSource = z.object({
   activityId: z.string().uuid().optional(),
 });
 
-function publicSource<T extends typeof sourceDocuments.$inferSelect>(
-  item: T,
-  canReadRaw: boolean
-) {
-  return canReadRaw
-    ? item
-    : {
-        ...item,
-        contentText: null,
-        externalUrl: null,
-        storageKey: null,
-        originalFileName: null,
-      };
-}
-
 function publicEvent<
   T extends { actionType: string | null; summary: string | null },
 >(item: T, canReadRaw: boolean): T {
