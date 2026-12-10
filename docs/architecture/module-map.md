@@ -30,6 +30,8 @@
 
 ## 公共影响与维护规则
 
+#222 的拜访历史分析从 [history router](../../api/routers/visitAnalysisHistory.ts) 进入 [历史读取用例](../../api/application/customer/visitAnalysisHistory.ts)，复用原文权限后读取 [快照仓储](../../db/repositories/customer/visitAnalysisHistory.ts)。[候选与引文规则](../../domain/customer/visitAnalysisHistory.ts) 保留结果内候选 ID、四类候选及原版 UTF-16 引文定位；[旧 service](../../api/services/visitAnalysisHistory.ts) 兼容现有分析引擎与路由。生成快照与人工修订总结分开，缺少材料来源的旧分析不伪造版本；缺表列表为空、单条读取为 NOT_FOUND。回归见 [纯规则](../../tests/unit/visitAnalysisHistory.test.ts) 和 [历史分析集成](../../tests/integration/visitAnalysisHistory.test.ts)。材料/任务绑定、结果保存事务仍待 #209 串行接线，共享初始化由主控整合；这段迁移不表示正式页面已贯通或当前组合 CI 已通过。
+
 身份与账号、项目、客户、资料／AI、报价／合同、知识、外部平台及运行底座是常见任务归属。一个模块可以跨页面、接口、应用、规则、契约、数据和测试；不能只改页面而忽略权限或关联表。
 
 | 改动区域 | 需要一并核对 |

@@ -38,7 +38,7 @@ afterEach(() => {
 });
 afterAll(() => sqlite.close());
 
-function callerFor(user: SessionUser) {
+function callerFor(user: SessionUser | null) {
   return appRouter.createCaller({ user, req: new Request("http://fixture.invalid"), resHeaders: new Headers() });
 }
 
@@ -93,6 +93,42 @@ function expectedEvidence(material: typeof materialV1, quote: string) {
 }
 
 describe("saved visit analysis history", () => {
+  it("does not invent material history for a legacy summary or an unupgraded database", async () => {
+    const f = fixture();
+    const api = callerFor(f.owner).visitAnalysisHistory;
+    const legacy = db.insert(schema.visitSummaries).values({
+      customerId: f.visit.id, version: 1, summaryJson: modelSummary(needV1, riskV1),
+      promptVersion: "synthetic-legacy", model: "synthetic-model", inputHash: "synthetic-hash",
+    }).returning().get();
+    expect(await api.list({ visitId: f.visit.id })).toEqual([]);
+    await expect(api.get({ visitId: f.visit.id, summaryId: legacy.id }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    sqlite.exec("DROP TABLE customer_visit_analysis_history");
+    expect(await api.list({ visitId: f.visit.id })).toEqual([]);
+    await expect(api.get({ visitId: f.visit.id, summaryId: legacy.id }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("hides saved snapshots after the visit is deleted and rejects invalid references", async () => {
+    const f = fixture();
+    const task = taskFor(f);
+    vi.spyOn(llm, "chatJson").mockResolvedValue(modelSummary(needV1, riskV1));
+    await runVisitAnalysis(task.id, materialV1);
+    const api = callerFor(f.owner).visitAnalysisHistory;
+    const [saved] = await api.list({ visitId: f.visit.id });
+    expect(saved).toBeDefined();
+    await expect(callerFor(null).visitAnalysisHistory.list({ visitId: f.visit.id }))
+      .rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(callerFor(null).visitAnalysisHistory.get({ visitId: f.visit.id, summaryId: saved.summaryId }))
+      .rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(api.list({ visitId: 0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(api.get({ visitId: f.visit.id, summaryId: -1 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    db.update(schema.customers).set({ source: "deleted" }).where(eq(schema.customers.id, f.visit.id)).run();
+    expect(await api.list({ visitId: f.visit.id })).toEqual([]);
+    await expect(api.get({ visitId: f.visit.id, summaryId: saved.summaryId }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("reopens each selected material version and preserves the first result through archive changes", async () => {
     const f = fixture();
     const api = callerFor(f.owner);
