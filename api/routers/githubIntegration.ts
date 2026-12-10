@@ -1,20 +1,17 @@
+import {
+  confirmGithubEventLink,
+  unbindGithubBinding,
+  getManagedGithubBinding,
+  listGithubBindings,
+  listGithubUnmatched,
+  syncGithubBinding,
+} from "../application/project/libraryGithubSync";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import {
-  deliveryVersions,
-  externalEvents,
-  githubEventLinks,
-  integrationSyncState,
-  projectPlanItems,
-  projectRepositories,
-  requirements,
-} from "@db/schema";
+import { integrationSyncState, projectRepositories } from "@db/schema";
 import { createRouter, protectedQuery } from "../middleware";
-import {
-  collectGitHubEvents,
-  inspectGitHubRepository,
-} from "../integrations/github";
+import { inspectGitHubRepository } from "../integrations/github";
 import { assertProjectGithubSyncEnabled } from "../services/featureFlags";
 import {
   database,
@@ -31,72 +28,12 @@ const RepoPart = z
   .regex(/^[A-Za-z0-9_.-]+$/, "GitHub仓库名称格式不正确");
 const TargetType = z.enum(["requirement", "task", "delivery_version"]);
 
-async function loadRepository(
-  user: { id: number; role: string },
-  repositoryId: number,
-  mode: "read" | "manage"
-) {
-  const repository = await database()
-    .select()
-    .from(projectRepositories)
-    .where(eq(projectRepositories.id, repositoryId))
-    .limit(1)
-    .then(rows => rows[0]);
-  if (!repository)
-    throw new TRPCError({ code: "NOT_FOUND", message: "GitHub仓库绑定不存在" });
-  const access = await requireProjectAccess(
-    projectActor(user),
-    repository.projectId,
-    mode
-  );
-  return { repository, access };
-}
-
-async function validateLinkTarget(
-  projectId: number,
-  targetType: z.infer<typeof TargetType>,
-  targetId: number
-) {
-  const table =
-    targetType === "requirement"
-      ? requirements
-      : targetType === "task"
-        ? projectPlanItems
-        : deliveryVersions;
-  const found = await database()
-    .select({ id: table.id })
-    .from(table)
-    .where(and(eq(table.id, targetId), eq(table.projectId, projectId)))
-    .limit(1)
-    .then(rows => rows[0]);
-  if (!found)
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "关联目标不存在或不属于当前项目",
-    });
-}
-
 export const githubIntegrationRouter = createRouter({
   listRepositories: protectedQuery
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
       assertProjectGithubSyncEnabled();
-      await requireProjectAccess(
-        projectActor(ctx.user),
-        input.projectId,
-        "read"
-      );
-      const repositories = await database()
-        .select()
-        .from(projectRepositories)
-        .where(eq(projectRepositories.projectId, input.projectId))
-        .orderBy(desc(projectRepositories.id));
-      const states = await database().select().from(integrationSyncState);
-      return repositories.map(repository => ({
-        ...repository,
-        syncState:
-          states.find(state => state.repositoryId === repository.id) ?? null,
-      }));
+      return listGithubBindings(projectActor(ctx.user), input.projectId);
     }),
 
   bindRepository: protectedQuery
@@ -177,15 +114,23 @@ export const githubIntegrationRouter = createRouter({
     .input(z.object({ repositoryId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       assertProjectGithubSyncEnabled();
-      const loaded = await loadRepository(
-        ctx.user,
-        input.repositoryId,
-        "manage"
+      const loaded = getManagedGithubBinding(
+        projectActor(ctx.user),
+        input.repositoryId
       );
       const inspected = await inspectGitHubRepository(
         loaded.repository.owner,
         loaded.repository.name
       );
+      const current = getManagedGithubBinding(
+        projectActor(ctx.user),
+        input.repositoryId
+      );
+      if (current.repository.version !== loaded.repository.version)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "仓库状态已变化，请重新检查连接",
+        });
       return { ok: true, repository: inspected };
     }),
 
@@ -193,140 +138,7 @@ export const githubIntegrationRouter = createRouter({
     .input(z.object({ repositoryId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       assertProjectGithubSyncEnabled();
-      const loaded = await loadRepository(
-        ctx.user,
-        input.repositoryId,
-        "manage"
-      );
-      if (loaded.repository.status !== "active")
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "该仓库绑定已停用",
-        });
-      const syncState = await database()
-        .select()
-        .from(integrationSyncState)
-        .where(eq(integrationSyncState.repositoryId, input.repositoryId))
-        .limit(1)
-        .then(rows => rows[0]);
-      if (syncState?.status === "running")
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "当前仓库正在同步",
-        });
-      const startedAt = new Date();
-      const claimed = await database()
-        .update(integrationSyncState)
-        .set({
-          status: "running",
-          lastError: null,
-          lastStartedAt: startedAt,
-          version: sql`${integrationSyncState.version} + 1`,
-        })
-        .where(
-          and(
-            eq(integrationSyncState.repositoryId, input.repositoryId),
-            sql`${integrationSyncState.status} <> 'running'`
-          )
-        );
-      if (claimed.changes !== 1)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "当前仓库正在同步，请稍后刷新",
-        });
-      try {
-        const events = await collectGitHubEvents({
-          owner: loaded.repository.owner,
-          name: loaded.repository.name,
-          defaultBranch: loaded.repository.defaultBranch,
-          since: syncState?.lastCompletedAt ?? loaded.repository.lastSyncedAt,
-        });
-        const completedAt = new Date();
-        return database().transaction(tx => {
-          for (const event of events)
-            tx.insert(externalEvents)
-              .values({
-                projectId: loaded.repository.projectId,
-                repositoryId: loaded.repository.id,
-                externalId: event.externalId,
-                eventType: event.eventType,
-                title: event.title,
-                url: event.url,
-                author: event.author,
-                sha: event.sha,
-                occurredAt: event.occurredAt,
-                payloadJson: event.payload,
-              })
-              .onConflictDoUpdate({
-                target: [
-                  externalEvents.repositoryId,
-                  externalEvents.externalId,
-                ],
-                set: {
-                  title: event.title,
-                  url: event.url,
-                  author: event.author,
-                  sha: event.sha,
-                  ...(event.eventType === "tag"
-                    ? {}
-                    : { occurredAt: event.occurredAt }),
-                  payloadJson: event.payload,
-                },
-              })
-              .run();
-          tx.update(projectRepositories)
-            .set({
-              lastSyncedAt: completedAt,
-              lastError: null,
-              version: sql`${projectRepositories.version} + 1`,
-              updatedAt: completedAt,
-            })
-            .where(eq(projectRepositories.id, loaded.repository.id))
-            .run();
-          tx.update(integrationSyncState)
-            .set({
-              status: "idle",
-              lastError: null,
-              lastCompletedAt: completedAt,
-              cursor: completedAt.toISOString(),
-              version: sql`${integrationSyncState.version} + 1`,
-            })
-            .where(eq(integrationSyncState.repositoryId, loaded.repository.id))
-            .run();
-          writeMemoryChange(tx, {
-            project: loaded.access.project,
-            actorId: ctx.user.id,
-            entityType: "project_repository",
-            entityId: loaded.repository.id,
-            action: "github.repository_synced",
-            eventType: "delivery",
-            importance: "detail",
-            title: `同步GitHub仓库：${loaded.repository.owner}/${loaded.repository.name}`,
-            summary: `本次获取${events.length}条代码记录`,
-            uniqueKey: `github-repository:${loaded.repository.id}:sync:${completedAt.getTime()}`,
-            auditSource: "github_sync",
-          });
-          return { ok: true, eventCount: events.length, completedAt };
-        });
-      } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message.slice(0, 500)
-            : "GitHub同步失败";
-        await database()
-          .update(integrationSyncState)
-          .set({
-            status: "failed",
-            lastError: message,
-            version: sql`${integrationSyncState.version} + 1`,
-          })
-          .where(eq(integrationSyncState.repositoryId, loaded.repository.id));
-        await database()
-          .update(projectRepositories)
-          .set({ lastError: message, updatedAt: new Date() })
-          .where(eq(projectRepositories.id, loaded.repository.id));
-        throw new TRPCError({ code: "BAD_GATEWAY", message });
-      }
+      return syncGithubBinding(projectActor(ctx.user), input.repositoryId);
     }),
 
   listUnmatchedEvents: protectedQuery
@@ -339,25 +151,12 @@ export const githubIntegrationRouter = createRouter({
     )
     .query(async ({ input, ctx }) => {
       assertProjectGithubSyncEnabled();
-      await requireProjectAccess(
+      return listGithubUnmatched(
         projectActor(ctx.user),
         input.projectId,
-        "read"
+        input.limit,
+        input.repositoryId
       );
-      return database()
-        .select()
-        .from(externalEvents)
-        .where(
-          and(
-            eq(externalEvents.projectId, input.projectId),
-            eq(externalEvents.linkStatus, "unmatched"),
-            ...(input.repositoryId
-              ? [eq(externalEvents.repositoryId, input.repositoryId)]
-              : [])
-          )
-        )
-        .orderBy(desc(externalEvents.occurredAt), desc(externalEvents.id))
-        .limit(input.limit);
     }),
 
   confirmEventLink: protectedQuery
@@ -371,87 +170,13 @@ export const githubIntegrationRouter = createRouter({
     )
     .mutation(async ({ input, ctx }) => {
       assertProjectGithubSyncEnabled();
-      const event = await database()
-        .select()
-        .from(externalEvents)
-        .where(eq(externalEvents.id, input.externalEventId))
-        .limit(1)
-        .then(rows => rows[0]);
-      if (!event)
-        throw new TRPCError({ code: "NOT_FOUND", message: "代码记录不存在" });
-      const access = await requireProjectAccess(
-        projectActor(ctx.user),
-        event.projectId,
-        "manage"
-      );
-      await validateLinkTarget(
-        event.projectId,
-        input.targetType,
-        input.targetId
-      );
-      return database().transaction(tx => {
-        tx.insert(githubEventLinks)
-          .values({
-            projectId: event.projectId,
-            externalEventId: event.id,
-            targetType: input.targetType,
-            targetId: input.targetId,
-            relationType: input.relationType,
-            createdBy: ctx.user.id,
-          })
-          .onConflictDoNothing()
-          .run();
-        tx.update(externalEvents)
-          .set({ linkStatus: "matched" })
-          .where(eq(externalEvents.id, event.id))
-          .run();
-        writeMemoryChange(tx, {
-          project: access.project,
-          actorId: ctx.user.id,
-          entityType: "external_event",
-          entityId: event.id,
-          action: "github.event_linked",
-          eventType: "delivery",
-          importance: "detail",
-          title: `关联代码记录：${event.title}`,
-          uniqueKey: `github-event:${event.id}:${input.targetType}:${input.targetId}`,
-          auditSource: "github_sync",
-        });
-        return { ok: true };
-      });
+      return confirmGithubEventLink(projectActor(ctx.user), input);
     }),
 
   unbindRepository: protectedQuery
     .input(z.object({ repositoryId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       assertProjectGithubSyncEnabled();
-      const loaded = await loadRepository(
-        ctx.user,
-        input.repositoryId,
-        "manage"
-      );
-      if (loaded.repository.status === "archived") return { ok: true };
-      return database().transaction(tx => {
-        tx.update(projectRepositories)
-          .set({
-            status: "archived",
-            version: sql`${projectRepositories.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectRepositories.id, loaded.repository.id))
-          .run();
-        writeMemoryChange(tx, {
-          project: loaded.access.project,
-          actorId: ctx.user.id,
-          entityType: "project_repository",
-          entityId: loaded.repository.id,
-          action: "github.repository_unbound",
-          eventType: "delivery",
-          importance: "normal",
-          title: `停用GitHub仓库：${loaded.repository.owner}/${loaded.repository.name}`,
-          uniqueKey: `github-repository:${loaded.repository.id}:unbound`,
-        });
-        return { ok: true };
-      });
+      return unbindGithubBinding(projectActor(ctx.user), input.repositoryId);
     }),
 });

@@ -47,14 +47,14 @@ const icons = {
 function useExportInventory(detail: ProjectDetail) {
   const projectId = detail.project.id;
   const plan = usePlanModel({ projectId, canEdit: false });
-  const flags = trpc.project.featureFlags.useQuery();
+  const sample = isBrowserProject(projectId);
   const sources = trpc.projectMemory.listSources.useQuery(
     { projectId, includeArchived: false },
-    { retry: false }
+    { retry: false, staleTime: 0 }
   );
-  const repositories = trpc.githubIntegration.listRepositories.useQuery(
+  const repositories = trpc.libraryRepositories.list.useQuery(
     { projectId },
-    { enabled: flags.data?.projectGithubSync === true, retry: false }
+    { enabled: !sample, retry: false, staleTime: 0 }
   );
   const risks = trpc.projectRisk.list.useQuery({ projectId }, { retry: false });
   const [riskExtras] = useProjectLocal<RiskExtras>(projectId, "riskExtras", {});
@@ -90,25 +90,14 @@ function useExportInventory(detail: ProjectDetail) {
   const activeFile = (id: string) =>
     !fileExtras[id]?.deletedAt && !fileExtras[id]?.purged;
   const files = (sources.data?.items ?? []).filter(row =>
-    activeFile(String(row.id))
+    !sample || activeFile(String(row.id))
   );
-  const local = sources.data?.canReadRaw
+  const local = sample && sources.data?.canReadRaw
     ? localFiles.filter(row => activeFile(row.id))
     : [];
-  const remoteRepos =
-    repositories.data?.filter(
-      row =>
-        row.status === "active" &&
-        !repos.some(
-          saved =>
-            saved.id === "github:" + row.id && (saved.deletedAt || saved.purged)
-        )
-    ) ?? [];
-  const repoCount =
-    remoteRepos.length +
-    repos.filter(
-      row => !row.id.startsWith("github:") && !row.deletedAt && !row.purged
-    ).length;
+  const repoCount = sample
+    ? repos.filter(row => !row.deletedAt && !row.purged).length
+    : repositories.data?.length;
   return {
     details: {
       overview:
@@ -129,7 +118,7 @@ function useExportInventory(detail: ProjectDetail) {
         ? files.length + local.length + " 份当前关联资料"
         : "读取中…",
       repositories:
-        repositories.isLoading && flags.data?.projectGithubSync
+        repoCount === undefined
           ? "读取中…"
           : repoCount + " 个仓库",
     },

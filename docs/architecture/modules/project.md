@@ -209,3 +209,11 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 [纯规则](../../../domain/project/libraryMetadata.ts) 统一名称规范、大小写不敏感的有效项目集合查重及阶段数量；[输入契约](../../../contracts/libraryMetadata.ts) 允许仅修改名称或阶段，兼容原 summary/occurredAt 调用。未归档集合一次查询，名称搜索与阶段筛选消费同一列表，分类总数不随搜索减少。旧 null/未知阶段只读映射“其他”，本机旧覆盖不参与共享列表，原本机资料保持且另列。原始文件名/存储/上传人不改；下载名称由 #276 沿 originalFileName，上传通过 #275 消费本单共享规则。
 
 无 schema/迁移改动；未迁的创建文本/链接、归档和 AI 处理入口仍在原模块，回收与永久删除交后续任务。本单不代表资料库整模块迁移。完整基线、分工、实际验证与待验范围见 [任务记录](../../tasks/268-library-metadata.md)。
+
+## 资料库回收站（#277）
+
+[界面](../../../src/components/project/fusion/Library.tsx)在确认对象时固定记录版本，[提交与重试](../../../src/features/project/library/useLibraryRecycle.ts)沿用同一个 operationId。项目成员从 [libraryRecycle.list/change](../../../api/routers/projectLibraryRecycle.ts) 查询及操作，应用重用项目权限。文件和普通仓库要求项目编辑权限，GitHub 绑定同时要求集成开启和项目管理权限。
+
+[事务仓储](../../../db/repositories/project/libraryRecycle.ts)按项目和对象查询最近一次生命周期事件。文件回收改 archivedAt，仓库回收保留原记录和绑定。记录版本、项目版本、事件回执、操作人和审计一并提交。恢复沿用 #268 的文件名称规则和 #270 的仓库名称／地址规则。原件在写事务外核对字节，在事务内复核资格、版本和原件身份。
+
+[普通文件有效性](../../../domain/project/libraryAvailability.ts)约束日常访问。回收前已有的证据关系、抽取文本和旧归档保留原有权限。资料搜索、新 AI 选材、仓库同步和普通项目导出使用有效集合。同步开始时取得的绑定版本和同步状态版本只对应当次操作，晚到的网络结果无法回写到已回收或已恢复的绑定。后续 #278 可按同一个项目、kind、id 和最近的回收事件识别清理对象。依赖和验收见[任务记录](../../tasks/277-library-recycle.md)。

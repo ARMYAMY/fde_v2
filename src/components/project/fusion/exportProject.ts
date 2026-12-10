@@ -1,3 +1,4 @@
+import { libraryDisplayName, libraryStage } from "../../../../domain/project/libraryMetadata";
 import { isBrowserProject } from "./demo/enabled";
 import { candidateKinds, contentText, type ReviewType } from "./OrganizerData";
 import { trpcClient as api } from "@/providers/trpc";
@@ -68,6 +69,7 @@ export async function collectProjectExport({
   format,
   signal,
 }: Options) {
+  const sample = isBrowserProject(projectId);
   const call = { signal },
     input = { projectId };
   const [detail, flags, session] = await Promise.all([
@@ -256,13 +258,13 @@ export async function collectProjectExport({
       { projectId, includeArchived: false },
       call
     );
-    const meta = local<FileExtras>("libraryFiles", {});
+    const meta: FileExtras = sample ? local<FileExtras>("libraryFiles", {}) : {};
     const active = (id: string) => !meta[id]?.deletedAt && !meta[id]?.purged;
     const lines: string[] = [];
     for (const file of files.items.filter(f => active(String(f.id)))) {
       const id = String(file.id),
-        stage = meta[id]?.stage || "其他";
-      lines.push("- " + file.title + " · " + stage);
+        stage = sample ? meta[id]?.stage || "其他" : libraryStage(file.materialStage);
+      lines.push("- " + libraryDisplayName(file.title, file.originalFileName) + " · " + stage);
       if (format !== "zip" || !files.canReadRaw) continue;
       const path =
         "资料/" +
@@ -279,7 +281,7 @@ export async function collectProjectExport({
         if (!res.ok) throw Error("无法读取原文件：" + file.title);
         await attach(path, res.blob());
       } else if (file.sourceType === "note" || file.contentText) {
-        const original = await readLibraryBlob(userId, projectId, id);
+        const original = sample ? await readLibraryBlob(userId, projectId, id) : undefined;
         if (original || file.contentText)
           await attach(
             original || /\.(md|markdown|txt|csv)$/i.test(path)
@@ -289,7 +291,7 @@ export async function collectProjectExport({
           );
       }
     }
-    if (files.canReadRaw)
+    if (sample && files.canReadRaw)
       for (const file of local<LocalFile[]>("libraryLocalFiles", []).filter(f =>
         active(f.id)
       )) {
@@ -321,28 +323,12 @@ export async function collectProjectExport({
     sections.set("library", lines);
   }
   if (has("repositories")) {
-    const records = local<RepositoryRecord[]>("libraryRepos", []);
-    const remote = flags.projectGithubSync
-      ? await api.githubIntegration.listRepositories.query(input, call)
-      : [];
-    const repos = [
-      ...records.filter(r => !r.id.startsWith("github:")),
-      ...remote
-        .filter(r => r.status === "active")
-        .map(r => {
-          const saved = records.find(x => x.id === "github:" + r.id);
-          return {
-            ...saved,
-            name: saved?.name || r.name,
-            url: "https://github.com/" + r.owner + "/" + r.name,
-            branch: r.defaultBranch,
-          };
-        }),
-    ];
+    const repos = sample
+      ? local<RepositoryRecord[]>("libraryRepos", []).filter(r => !r.deletedAt && !r.purged)
+      : await api.libraryRepositories.list.query(input, call);
     sections.set(
       "repositories",
       repos
-        .filter(r => !r.deletedAt && !r.purged)
         .map(
           r =>
             "- " +
