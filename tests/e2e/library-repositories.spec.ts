@@ -16,7 +16,7 @@ for (const width of [1440, 390]) {
     const category = page.getByRole("navigation",{name:"项目资料分类"}).getByRole("button",{name:/代码仓库/});
     await category.click();
     await page.locator(".fl-toolbar").getByRole("button",{name:"添加仓库"}).click();
-    const name = page.getByLabel("仓库名称");
+    const name = page.locator("form").getByLabel("仓库名称", {exact:true});
     const address = "https://github.com/fixture/example";
     await name.fill("示例仓库");
     await page.getByLabel("仓库地址").fill(address);
@@ -48,7 +48,7 @@ for (const width of [1440, 390]) {
     await page.reload();
     await category.click();
     await expect(page.getByRole("button",{name:"核对后的名称",exact:true})).toBeVisible();
-    await info.attach("仓库列表-"+width,{body:await page.screenshot(),contentType:"image/png"});
+    await info.attach("仓库列表-"+width,{body:await page.screenshot({type:"jpeg",quality:35}),contentType:"image/jpeg"});
     const context = await browser.newContext({baseURL:new URL(page.url()).origin,viewport:{width,height:900}});
     try {
       const second = await context.newPage();
