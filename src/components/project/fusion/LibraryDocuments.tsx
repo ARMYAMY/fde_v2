@@ -1,3 +1,4 @@
+import { libraryFileLimit, libraryExtensions } from "@contracts/libraryUpload";
 import { useEffect, useState } from "react";
 import { Download, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -43,13 +44,11 @@ export function FileIcon({ name }: { name: string }) {
 
 export function UploadDocuments({
   stage,
-  existingNames,
   onSave,
   onDone,
   onClose,
 }: {
   stage: string;
-  existingNames: string[];
   onSave: (file: File, stage: string) => Promise<void>;
   onDone: () => void;
   onClose: () => void;
@@ -60,31 +59,27 @@ export function UploadDocuments({
   const [error, setError] = useState("");
   const confirm = useConfirm();
   const add = (files: File[]) => {
-    setSelected(prev => [...prev, ...files]);
+    if (files.length !== 1) {
+      setError("请每次选择一个文件");
+      return;
+    }
+    setSelected(files);
     setError("");
   };
   async function upload() {
     if (busy || !category || !selected.length) return;
-    const names = new Set(existingNames.map(n => n.toLocaleLowerCase()));
-    for (const file of selected) {
-      const name = file.name.toLocaleLowerCase();
-      if (names.has(name)) {
-        setError("存在同名资料：" + file.name);
-        return;
-      }
-      if (!file.size || file.name.length > 200) {
-        setError("文件为空或名称过长：" + file.name);
-        return;
-      }
-      names.add(name);
+    if (
+      selected.length !== 1 ||
+      !selected[0].size ||
+      selected[0].size > libraryFileLimit
+    ) {
+      setError("请选择一个非空文件，单文件最大50 MiB");
+      return;
     }
     setBusy(true);
     setError("");
     try {
-      for (const file of selected) {
-        await onSave(file, category);
-        setSelected(prev => prev.filter(item => item !== file));
-      }
+      await onSave(selected[0], category);
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败，请重试");
@@ -128,11 +123,11 @@ export function UploadDocuments({
           >
             <Upload size={24} />
             <strong>添加本次项目文件</strong>
-            <span>选择资料文件</span>
+            <span>选择资料文件（单文件最大50 MiB）</span>
             <input
               aria-label="选择资料文件"
               type="file"
-              multiple
+              accept={libraryExtensions.map(ext => "." + ext).join(",")}
               disabled={busy}
               onChange={e => {
                 add(Array.from(e.target.files ?? []));
