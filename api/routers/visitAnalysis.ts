@@ -11,8 +11,8 @@ import {
   assertCanUseLegacyAnalysis,
 } from "../services/visitAccessPolicy";
 import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
-import { organizeVisitMaterialInput, visitMaterialReferenceInput, visitMaterialVisitInput } from "@contracts/visitMaterialOrganization";
-import { assertCanReadMaterialRun, getMaterialBatch, getMaterialResult, listMaterialBatches, materialOrganizationAvailability, organizeMaterialBatch } from "../application/customer/visitMaterialOrganization";
+import { appendVisitMaterialsInput, organizeVisitMaterialInput, reviewMaterialResultInput, visitMaterialReferenceInput, visitMaterialResultInput, visitMaterialVisitInput } from "@contracts/visitMaterialOrganization";
+import { appendVisitMaterials, assertCanReadMaterialRun, getMaterialBatch, getMaterialResult, listMaterialBatches, materialOrganizationAvailability, organizeMaterialBatch, reviewMaterialResult } from "../application/customer/visitMaterialOrganization";
 
 export const visitAnalysisRouter = createRouter({
   materialOrganizationAvailability: protectedQuery.input(visitMaterialVisitInput)
@@ -21,8 +21,12 @@ export const visitAnalysisRouter = createRouter({
     .query(({ input, ctx }) => listMaterialBatches(ctx.user, input)),
   getMaterialBatch: protectedQuery.input(visitMaterialReferenceInput)
     .query(({ input, ctx }) => getMaterialBatch(ctx.user, input)),
-  materialResult: protectedQuery.input(visitMaterialReferenceInput.extend({ summaryId: z.number().int().positive() }))
+  appendVisitMaterials: protectedQuery.input(appendVisitMaterialsInput)
+    .mutation(({ input, ctx }) => appendVisitMaterials(ctx.user, input)),
+  materialResult: protectedQuery.input(visitMaterialResultInput)
     .query(({ input, ctx }) => getMaterialResult(ctx.user, input)),
+  reviewMaterialResult: protectedQuery.input(reviewMaterialResultInput)
+    .mutation(({ input, ctx }) => reviewMaterialResult(ctx.user, input)),
   organizeMaterialBatch: protectedQuery.input(organizeVisitMaterialInput)
     .mutation(({ input, ctx }) => {
       const run = organizeMaterialBatch(ctx.user, input);

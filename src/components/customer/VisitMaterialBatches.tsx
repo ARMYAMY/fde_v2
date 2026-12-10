@@ -1,12 +1,17 @@
 // Customer entry adapted from Leoooolily's #209 asset fa08230e.
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { trpc } from '@/providers/trpc';
 import SectionCard from '@/components/common/SectionCard';
 import { createBusinessId } from '@/lib/businessId';
 import type { VisitMaterialReference, VisitMaterialVisit } from '@contracts/visitMaterialOrganization';
 
-const labels = { pending: '已保存，待整理', organizing: '整理中', failed: '整理失败', done: '已整理，待核对' };
+const labels = { pending: '已保存，待整理', organizing: '整理中', failed: '整理失败', done: '已整理' };
+
+function processRecordingLink(ref: VisitMaterialVisit, returnTo: string, extra: Record<string, string>) {
+  const params = new URLSearchParams({ customerGroupId: String(ref.customerGroupId), visitId: String(ref.visitId), ...extra, returnTo });
+  return `/process-recording?${params}`;
+}
 
 export default function VisitMaterialBatches({ customerGroupId, visitId, isRegisteredVisit }: VisitMaterialVisit & { isRegisteredVisit: boolean }) {
   const ref = { customerGroupId, visitId };
@@ -19,6 +24,7 @@ export default function VisitMaterialBatches({ customerGroupId, visitId, isRegis
 }
 
 function RegisteredMaterialBatches(ref: VisitMaterialVisit) {
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const query = trpc.visitAnalysis.listMaterialBatches.useQuery(ref, {
     retry: false,
@@ -38,9 +44,12 @@ function RegisteredMaterialBatches(ref: VisitMaterialVisit) {
   }
   if (query.isLoading) return <p role="status" className="text-sm text-zinc-500">正在读取材料批次…</p>;
   if (query.error) return <p role="alert" className="text-sm text-red-700">{query.error.message}</p>;
-  if (!query.data?.batches.length) return null;
+  if (!query.data) return null;
   return <SectionCard title="材料批次">
     <p className="text-sm text-zinc-500">打开资料不会启动 AI。选定原文版本后，再手动开始整理。</p>
+    {query.data.canOrganize && <Link to={processRecordingLink(ref, location.pathname + location.search, { action: 'append' })}
+      className="mt-3 inline-block rounded-lg border border-zinc-200 px-3 py-1.5 text-sm focus-visible:ring-2 focus-visible:ring-red-600">补录这次拜访的资料</Link>}
+    {!query.data.batches.length && <p className="mt-2 text-sm text-zinc-500">这次拜访尚无可整理的登记材料。</p>}
     {!query.data.canOrganize && <p className="mt-2 text-sm text-zinc-500">当前账号可以查看原文，无权发起整理。</p>}
     <div className="mt-3 space-y-3">
       {query.data.batches.map((batch, index) => <div key={batch.batchId} className="rounded-lg border border-zinc-200 p-3">
@@ -62,6 +71,7 @@ function RegisteredMaterialBatches(ref: VisitMaterialVisit) {
 }
 
 function MaterialVersion(ref: VisitMaterialReference) {
+  const location = useLocation();
   const [requestId] = useState(createBusinessId);
   const utils = trpc.useUtils();
   const query = trpc.visitAnalysis.getMaterialBatch.useQuery(ref, {
@@ -91,23 +101,9 @@ function MaterialVersion(ref: VisitMaterialReference) {
       className="rounded-lg bg-[#ed1c24] px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-red-600">
       {material.status === 'failed' ? '重新整理这版原文' : '开始整理这版原文'}
     </button>}
-    {material.status === 'done' && material.resultId != null && <MaterialResult {...ref} summaryId={material.resultId} />}
-    {material.status === 'done' && material.resultId == null && <p className="text-sm text-zinc-600">这版资料已整理，暂未找到对应结果，请联系管理员。</p>}
+    {material.status === 'done' && material.taskId != null && material.resultId != null && <Link
+      to={processRecordingLink(ref, location.pathname + location.search, { batchId: String(ref.batchId), materialVersion: String(ref.version), taskId: String(material.taskId), resultId: String(material.resultId) })}
+      className="inline-block rounded-lg bg-[#ed1c24] px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 focus-visible:ring-2 focus-visible:ring-red-600">打开核对页</Link>}
+    {material.status === 'done' && (material.taskId == null || material.resultId == null) && <p className="text-sm text-zinc-600">这版资料已整理，暂未找到对应结果，请联系管理员。</p>}
   </div>;
-}
-
-function MaterialResult(ref: VisitMaterialReference & { summaryId: number }) {
-  const result = trpc.visitAnalysis.materialResult.useQuery(ref, { retry: false, staleTime: 0, gcTime: 0 });
-  if (result.isLoading) return <p role="status" className="text-sm text-zinc-500">正在读取本版整理结果…</p>;
-  if (result.error) return <p role="alert" className="text-sm text-red-700">{result.error.message}</p>;
-  if (!result.data) return null;
-  return <section aria-label="本版整理结果" className="space-y-3 rounded-lg border border-zinc-200 p-3">
-    <h4 className="text-sm font-medium">本版整理结果</h4>
-    <p className="text-xs text-zinc-500">以下为 AI 建议，未经确认不会写入客户档案。</p>
-    <p className="whitespace-pre-wrap break-words text-sm">{result.data.summary.customerSnapshot}</p>
-    {result.data.candidates.map(candidate => <div key={candidate.id} className="rounded-lg bg-zinc-50 p-3 text-sm">
-      <p className="whitespace-pre-wrap break-words">{candidate.content}</p>
-      {candidate.evidence ? <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-red-200 pl-3 text-xs text-zinc-500">原文：{candidate.evidence.quote}</blockquote> : <p className="mt-2 text-xs text-zinc-500">未找到可唯一定位的原文。</p>}
-    </div>)}
-  </section>;
 }
