@@ -101,8 +101,10 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("textbox", { name: "客户摘要", exact: true })).toHaveValue("已人工核对的摘要");
     expect(modelCalls).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // Retain both widths, focusing on this page's review region instead of duplicating navigation imagery.
-    await testInfo.attach(`knowledge-review-${width}`, { body: await page.getByRole("region", { name: "知识包分类核对" }).screenshot({ type: "jpeg", quality: 20 }), contentType: "image/jpeg" });
+    // Retain readable edited-field evidence at both widths without duplicating headers/navigation in the shared JSON report.
+    const screenshot = await page.getByRole("tabpanel", { name: "本次摘要", exact: true }).screenshot({ type: "jpeg", quality: 35 });
+    console.info(`KNOWLEDGE_REVIEW_SCREENSHOT width=${width} bytes=${screenshot.length}`);
+    await testInfo.attach(`knowledge-review-${width}`, { body: screenshot, contentType: "image/jpeg" });
     await page.getByRole("button", { name: "保存到客户知识库" }).click();
     await expect(page.getByText(/保存到数据库失败/)).toBeVisible();
     await expect(page.getByRole("textbox", { name: "客户摘要", exact: true })).toHaveValue("已人工核对的摘要");
