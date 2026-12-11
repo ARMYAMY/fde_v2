@@ -1,10 +1,7 @@
 import { normalizeLibraryName } from "../../../domain/project/libraryMetadata";
-import { beginLibraryOperation, failLibraryOperation } from "./libraryUploadOperation";
+import { beginLibraryOperation, failLibraryOperation, verifySavedUpload } from "./libraryUploadOperation";
 import { createHash, randomUUID } from "node:crypto";
-import {
-  storeLibraryOriginal,
-  verifyExistingOriginal,
-} from "../../core/project/storeLibraryOriginal";
+import { storeLibraryOriginal } from "../../core/project/storeLibraryOriginal";
 import path from "node:path";
 import { TRPCError } from "@trpc/server";
 import { registerOriginal } from "../../../db/repositories/project/libraryUpload";
@@ -79,10 +76,12 @@ export async function saveLibraryUpload(
     String(form.get("summary") || "").trim(), file.name, file.size, fileSha256,
   ])).digest("hex");
   const operation = beginLibraryOperation(actor, projectId, operationId, fingerprint);
-  if (operation.replay) {
-    await verifyExistingOriginal(root, operation.replay.item.storageKey!, fileSha256);
-    return operation.replay;
+  async function confirmDuplicate(original: NonNullable<typeof operation.replay>) {
+    const { item, projectVersion } = await verifySavedUpload(actor, projectId, operationId, root,
+      { token: operation.token, fingerprint }, original, fileSha256);
+    return { item, duplicate: true, operationId, projectVersion };
   }
+  if (operation.replay) return confirmDuplicate(operation.replay);
   try {
     const result = await storeLibraryOriginal(
       root,
@@ -111,9 +110,7 @@ export async function saveLibraryUpload(
           operation
         )
     );
-    if (result.duplicate)
-      await verifyExistingOriginal(root, result.item.storageKey!, fileSha256);
-    return result;
+    return result.duplicate ? await confirmDuplicate(result.item) : result;
   } catch (error) {
     failLibraryOperation(operation.key, operation.token);
     throw error;

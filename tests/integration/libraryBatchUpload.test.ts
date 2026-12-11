@@ -1,3 +1,9 @@
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { changeLibraryEntry } from "../../api/application/project/libraryRecycle";
+import { updateLibraryMetadata } from "../../api/application/project/libraryMetadata";
+import { projectFileRoot } from "../../api/core/project/projectFileRoot";
+import * as storage from "../../api/core/project/storeLibraryOriginal";
 import * as formats from "../../api/core/project/libraryFormat";
 import { beforeAll, beforeEach, afterEach, afterAll, it, expect, vi } from "vitest";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
@@ -47,7 +53,7 @@ async function fixture() {
     form.set("file",new File([content],"batch.txt",{type:"text/plain"}));
     return app.request("/api/project-files/upload",{method:"POST",headers:{Authorization:"Bearer "+token},body:form});
   };
-  const query = () => app.request("/api/project-files/uploads/"+id+"?projectId="+project.id,{headers:{Authorization:"Bearer "+token}});
+  const query = (operationId = id) => app.request("/api/project-files/uploads/"+operationId+"?projectId="+project.id,{headers:{Authorization:"Bearer "+token}});
   return {user,member,project,projects,id,time,post,query,version};
 }
 it("commits one record for concurrent same operations and returns a durable result after a lost response", async () => {
@@ -112,4 +118,74 @@ it("revalidates authorization after reading and validating the upload bytes", as
   });
   expect((await f.post()).status).toBe(403);
   expect(db.select().from(schema.sourceDocuments).all()).toEqual([]);
+});
+
+it.each(["replay", "same content", "receipt lookup"])(
+  "rejects %s when another editor recycles the original during disk verification", async route => {
+    const f = await fixture();
+    expect((await f.post()).status).toBe(201);
+    const original = db.select().from(schema.sourceDocuments).get()!;
+    const directory = path.join(projectFileRoot(), String(f.project.id));
+    const files = (await readdir(directory)).sort();
+    const operationId = route === "same content" ? randomUUID() : f.id;
+    const target = { projectId: f.project.id, id: String(original.id), kind: "file" as const };
+    const verify = storage.verifyExistingOriginal;
+    vi.spyOn(storage, "verifyExistingOriginal").mockImplementationOnce(async (...args) => {
+      await verify(...args);
+      await changeLibraryEntry(f.member, {
+        ...target, action: "recycle", expectedVersion: original.version, operationId: randomUUID(),
+      });
+    });
+
+    const interrupted = route === "receipt lookup" ? await f.query() : await f.post({operationId});
+    expect(interrupted.status).toBe(409);
+    expect(await interrupted.json()).toMatchObject({error: expect.stringContaining("当前不可用")});
+    expect((await f.query(operationId)).status).toBe(409);
+    expect((await f.post({operationId})).status).toBe(409);
+    const rows = db.select().from(schema.sourceDocuments).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({id: original.id, storageKey: original.storageKey, archivedAt: expect.any(Date)});
+    expect((await readdir(directory)).sort()).toEqual(files);
+
+    const restored = await changeLibraryEntry(f.member, {
+      ...target, action: "restore", expectedVersion: rows[0].version, operationId: randomUUID(),
+    });
+    // An unchanged original may be renamed while its bytes are checked. Return the latest row and revision.
+    vi.spyOn(storage, "verifyExistingOriginal").mockImplementationOnce(async (...args) => {
+      await verify(...args);
+      updateLibraryMetadata(f.member, {
+        sourceDocumentId: original.id, expectedVersion: restored.version, expectedProjectVersion: f.version(), title: "restored-batch.txt",
+      });
+    });
+    const result = await f.post({operationId, expectedProjectVersion: "0"});
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      operationId, duplicate: true, projectVersion: f.version(),
+      item: {id: original.id, title: "restored-batch.txt", storageKey: original.storageKey, archivedAt: null},
+    });
+    expect((await (await f.query(operationId)).json()).operation).toMatchObject({
+      state: "saved", sourceDocumentId: original.id, duplicate: route === "same content",
+    });
+    expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
+    expect((await readdir(directory)).sort()).toEqual(files);
+    expect(await readFile(path.join(projectFileRoot(), original.storageKey!))).toEqual(Buffer.from("synthetic bytes"));
+  }
+);
+
+it.each(["writer revoked", "original replaced"])("rechecks %s before acknowledging an upload replay", async change => {
+  const f = await fixture();
+  expect((await f.post()).status).toBe(201);
+  const row = db.select().from(schema.sourceDocuments).get()!;
+  const verify = storage.verifyExistingOriginal;
+  vi.spyOn(storage, "verifyExistingOriginal").mockImplementationOnce(async (...args) => {
+    await verify(...args);
+    if (change === "writer revoked") {
+      db.update(schema.users).set({status: "disabled"}).where(eq(schema.users.id, f.user.id)).run();
+    } else {
+      db.update(schema.sourceDocuments).set({fileSha256: "0".repeat(64)}).where(eq(schema.sourceDocuments.id, row.id)).run();
+    }
+  });
+  const response = await f.post();
+  expect(response.status).toBe(change === "writer revoked" ? 403 : 409);
+  expect(await response.json()).not.toHaveProperty("item");
 });
