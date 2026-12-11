@@ -1,3 +1,4 @@
+import { BatchUploadDocuments } from "@/features/project/library/BatchUploadDocuments";
 import { LibraryMetadataEditor, type LibraryMetadataDraft } from "@/features/project/library/LibraryMetadataEditor";
 import { libraryDisplayName, libraryStage } from "../../../../domain/project/libraryMetadata";
 import { LegacyRepositoryRecords } from "./LegacyRepositoryRecords";
@@ -20,7 +21,6 @@ import { useConfirm } from "@/components/common/AppConfirm";
 import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
 import { isBrowserProject } from "./demo/enabled";
-import { uploadLibraryOriginal } from "./uploadLibraryOriginal";
 import { useProjectLocal } from "./localState";
 import {
   materialTime,
@@ -38,7 +38,7 @@ import {
   type RepoView,
 } from "./LibraryRepositories";
 import { presentationValues, type Presentation } from "./catalog";
-import { FileIcon, UploadDocuments, MaterialPreview } from "./LibraryDocuments";
+import { FileIcon, MaterialPreview } from "./LibraryDocuments";
 import "./Library.css";
 
 const all = "全部资料",
@@ -214,19 +214,6 @@ export function FusionLibrary({
   const latestVersion = async () =>
     (await utils.project.get.fetch({ projectId }, { staleTime: 0 })).project
       .version;
-  async function uploadFile(file: File, stage: string) {
-    if (!user || !editable) throw new Error("当前无权上传资料");
-    if (isBrowserProject(projectId))
-      throw new Error("请选择服务端项目以上传原文件");
-    const result = await uploadLibraryOriginal(
-      file,
-      projectId,
-      await latestVersion(),
-      stage
-    );
-    await refresh();
-    notify.success(result.duplicate ? "该文件已存在" : "资料已保存");
-  }
   function selectCategory(next: string) {
     setCategory(next);
     setQuery("");
@@ -618,7 +605,7 @@ export function FusionLibrary({
         {localFiles.map(file => <button key={file.id} className="fl-link" onClick={() => setPreview(file.id)}>{file.name}</button>)}
       </aside>}
       {upload && editable && (
-        <UploadDocuments
+        <BatchUploadDocuments
           stage={
             materialStages.includes(category)
               ? category
@@ -628,10 +615,9 @@ export function FusionLibrary({
                 ? presentationValues(detail.data, presentation).stage
                 : "其他"
           }
-          onSave={uploadFile}
-          onDone={() => {
-            setUpload(false);
-          }}
+          projectId={projectId}
+          latestVersion={latestVersion}
+          onChanged={refresh}
           onClose={() => setUpload(false)}
         />
       )}
