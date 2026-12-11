@@ -1,8 +1,9 @@
+import { DownloadOriginalButton } from "@/features/project/library/DownloadOriginalButton";
 import { libraryFileLimit, libraryExtensions } from "@contracts/libraryUpload";
 import { useEffect, useState } from "react";
 import { trpcClient } from "@/providers/trpc";
 import { isBrowserProject } from "./demo/enabled";
-import { Download, Upload, X } from "lucide-react";
+import { Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -390,13 +391,10 @@ function PreviewDialog({item, userId, projectId, allowRaw, loadBlob, onClose}: P
                 </a>
               </Button>
             )}
-          {blob && url && readable && (!serverId || source?.storageKey) && (
-            <Button asChild>
-              <a href={serverId ? "/api/project-files/" + serverId + "/download" : url} download={source?.originalFileName || item.name}>
-                <Download size={16} />
-                下载原文件
-              </a>
-            </Button>
+          {readable && !loading && !problem && (
+            <DownloadOriginalButton
+              sourceDocumentId={current?.row.storageKey ? current.row.id : undefined}
+            />
           )}
           <Button variant="outline" onClick={onClose}>
             关闭

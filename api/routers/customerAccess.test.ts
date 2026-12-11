@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 
 vi.mock("../queries/connection", async importOriginal => {
@@ -28,6 +29,8 @@ beforeAll(async () => {
   const empty = await generateSQLiteDrizzleJson({});
   const current = await generateSQLiteDrizzleJson(schema);
   for (const statement of await generateSQLiteMigration(empty, current)) sqlite.exec(statement);
+  // Use the shipped migration instead of creating tables during an API request.
+  sqlite.exec(readFileSync(new URL("../../db/bootstrap/customer-visit-materials.sql", import.meta.url), "utf8"));
 }, 30_000);
 
 beforeEach(() => sqlite.exec("SAVEPOINT customer_access_test"));
@@ -319,12 +322,23 @@ describe("visit material registration", () => {
 
   it("does not add untracked schema to a database managed by an older bootstrap bundle", async () => {
     const actor = callerFor(createUser("user", "member-legacy-bootstrap"));
+    // The shared fixture now applies the materials migration. Restore this
+    // older-bundle case explicitly; afterEach rolls the DROP back to its savepoint.
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_materials'").get()).toBeDefined();
+    sqlite.exec("DROP TABLE customer_visit_materials");
     sqlite.exec("CREATE TABLE fde_bootstrap_state (id INTEGER PRIMARY KEY)");
-    await expect(actor.customer.saveVisitMaterials({
+    const fingerprint = () => sqlite.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name").all();
+    const before = fingerprint();
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_materials'").get()).toBeUndefined();
+    const input = {
       submissionId: randomUUID(), newCustomerName: "待升级数据库", content: "脱敏纪要",
-    })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    };
+    await expect(actor.customer.saveVisitMaterials(input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(actor.customer.saveVisitMaterials(input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(fingerprint()).toEqual(before);
     expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_materials'").get()).toBeUndefined();
     expect(await actor.customerGroup.list()).toEqual([]);
+    expect(db.select().from(schema.customers).all()).toEqual([]);
   });
 });
 

@@ -113,6 +113,29 @@ class SplitBrowserReport(unittest.TestCase):
 
 
 class CollectBrowserEvidence(unittest.TestCase):
+    def test_independent_material_run_retains_real_counts_errors_and_unique_images(self):
+        root = fixture()
+        main = report(dict(contentType="image/png", path="screenshots/shot-0001.png"))
+        main.update(fdeScreenshots=[image()], stats=dict(expected=2, unexpected=0, skipped=0, flaky=0, duration=12))
+        material = report(dict(contentType="image/png", body=base64.b64encode(PNG).decode()), failed=True)
+        material["stats"]["duration"] = 3
+        (root / "main.json").write_text(json.dumps(main))
+        (root / "material.json").write_text(json.dumps(material))
+        (root / "images").mkdir()
+        (root / "images/shot-0001.png").write_bytes(PNG)
+        script = ("const {appendMaterialBrowserReport}=await import(process.argv[1]);"
+                  "appendMaterialBrowserReport(...process.argv.slice(2));")
+        done = subprocess.run(["node", "--input-type=module", "-e", script, (HERE / "material-browser-report.mjs").as_uri(),
+                               str(root / "main.json"), str(root / "material.json"), str(root / "images"), str(root)],
+                              capture_output=True, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        combined = json.loads((root / "main.json").read_text())
+        self.assertEqual(combined["stats"], dict(expected=3, unexpected=1, skipped=0, flaky=0, duration=15))
+        self.assertEqual(combined["errors"], material["errors"])
+        self.assertEqual(len(combined["suites"]), 2)
+        self.assertEqual([value["path"] for value in combined["fdeScreenshots"]], ["screenshots/shot-0001.png", "screenshots/shot-0002.png"])
+        self.assertEqual((root / "images/shot-0002.png").read_bytes(), PNG)
+
     def test_regular_screenshot_preserved(self):
         root = fixture()
         self.assertEqual(evidence.retain_screenshots({"fdeScreenshots": [image()]}, root, archive()), 1)

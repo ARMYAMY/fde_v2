@@ -1,3 +1,5 @@
+import { libraryNameKey } from "../../../domain/project/libraryMetadata";
+import { finishUploadOperation } from "./libraryUploadOperation";
 import { and, eq, sql } from "drizzle-orm";
 import { sourceDocuments, projects, users } from "../../schema";
 import {
@@ -32,7 +34,8 @@ export function registerOriginal(
   row: UploadRow,
   expectedVersion: number,
   storageKey: string,
-  operationId: string
+  operationId: string,
+  receipt?: { key: string; token: string }
 ) {
   return database().transaction(
     tx => {
@@ -86,6 +89,7 @@ export function registerOriginal(
             code: "CONFLICT",
             message: "相同内容的资料不可用",
           });
+        if (receipt) finishUploadOperation(tx, receipt.key, receipt.token, duplicate.id, true);
         return {
           item: duplicate,
           duplicate: true,
@@ -99,7 +103,7 @@ export function registerOriginal(
           message: "项目已更新，请刷新后重试",
         });
       const active = tx
-        .select({ title: sourceDocuments.title })
+        .select({ title: sourceDocuments.title, originalFileName: sourceDocuments.originalFileName })
         .from(sourceDocuments)
         .where(
           and(
@@ -111,7 +115,7 @@ export function registerOriginal(
       if (
         active.some(
           item =>
-            item.title.trim().toLowerCase() === row.title.trim().toLowerCase()
+            libraryNameKey(item.title, item.originalFileName) === libraryNameKey(row.title, row.originalFileName)
         )
       )
         throw new TRPCError({
@@ -159,6 +163,7 @@ export function registerOriginal(
           sha256: item.fileSha256,
         },
       });
+      if (receipt) finishUploadOperation(tx, receipt.key, receipt.token, item.id, false);
       return {
         item,
         duplicate: false,

@@ -46,6 +46,9 @@ function target() {
   databases.push(sqlite);
   sqlite.pragma("foreign_keys = ON");
   for (const statement of statements) sqlite.exec(statement);
+  // Independent material tables belong to migrations, never to API requests.
+  for (const name of ["customer-visit-materials.sql", "customer-material-organization.sql"])
+    sqlite.exec(fs.readFileSync(path.resolve("db/bootstrap", name), "utf8"));
   sqlite.exec(`
     INSERT INTO users (id, username, password_hash, status, must_change_password) VALUES
       (1, 'fixture-282-owner', 'synthetic-no-login', 'approved', 0),
