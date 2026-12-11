@@ -1,3 +1,4 @@
+import { hasPendingLibraryCleanup, readLibraryStorageUsage } from "./libraryCapacity";
 import { libraryNameKey } from "../../../domain/project/libraryMetadata";
 import { finishUploadOperation } from "./libraryUploadOperation";
 import { and, eq, sql } from "drizzle-orm";
@@ -122,13 +123,9 @@ export function registerOriginal(
           code: "CONFLICT",
           message: "存在同名资料，请改名",
         });
-      const used = tx
-        .select({
-          bytes: sql<number>`coalesce(sum(${sourceDocuments.fileSize}),0)`,
-        })
-        .from(sourceDocuments)
-        .get()!.bytes;
-      if (!withinLibraryCapacity(used, row.fileSize!))
+      if (hasPendingLibraryCleanup(tx, storageKey))
+        throw new TRPCError({code:"CONFLICT",message:"原件正在清理，请重新上传"});
+      if (!withinLibraryCapacity(readLibraryStorageUsage(tx).usedBytes, row.fileSize!))
         throw new TRPCError({
           code: "PAYLOAD_TOO_LARGE",
           message: "资料总量超过100 GiB",

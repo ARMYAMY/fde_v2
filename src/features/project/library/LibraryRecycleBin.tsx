@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { GitBranch, Trash2 } from "lucide-react";
+import { pendingCleanupMessage, useLibraryPurge } from "./useLibraryPurge";
 import { trpc } from "@/providers/trpc";
 import { FileIcon } from "@/components/project/fusion/LibraryDocuments";
 import { materialTime } from "@/components/project/fusion/LibraryData";
@@ -22,12 +23,26 @@ type Props = {
   busy: boolean;
   canRestore: (row: BinRow) => boolean;
   onRestore: (row: BinRow) => void;
+  userId?: number;
+  canPurge: boolean;
+  refresh: () => Promise<void>;
 };
 
-export function LibraryRecycleBin({projectId, sample, sampleRows, search, busy, canRestore, onRestore}: Props) {
+export function LibraryRecycleBin(props: Props) {
+  const {projectId, userId, sample, canPurge} = props;
+  return <ScopedRecycleBin key={`${projectId}:${userId ?? "guest"}:${sample}:${canPurge}`} {...props} />;
+}
+
+// Remount when the visible project, actor or permission changes. An open dialog, an
+// outstanding operation and its session-storage lookup all belong to that single scope.
+function ScopedRecycleBin({projectId, sample, sampleRows, search, busy, canRestore, onRestore, userId, canPurge, refresh}: Props) {
   const [type, setType] = useState("");
   const kind = type === "文件" ? "file" : type === "仓库" ? "repository" : undefined;
   const query = search.trim();
+  const allowPurge = !sample && canPurge && userId !== undefined;
+  const purge = useLibraryPurge(projectId, userId, allowPurge, refresh);
+  const actionBusy = busy || purge.busy;
+  const pendingCleanup = allowPurge ? (purge.pending.data ?? []) : [];
   const result = trpc.libraryRecycle.list.useQuery(
     {projectId, ...(kind ? {kind} : {}), ...(query ? {search: query} : {})},
     {enabled: !sample, staleTime: 0}
@@ -53,6 +68,25 @@ export function LibraryRecycleBin({projectId, sample, sampleRows, search, busy, 
       </div>
       {!sample && result.isError && <p role="alert">无法读取回收站 <button onClick={() => void result.refetch()}>重试</button></p>}
       {!sample && result.isLoading && <p>正在读取回收站…</p>}
+      {allowPurge && purge.unconfirmed && !purge.busy && <div role="alert">
+        《{purge.unconfirmed.name}》的删除结果待核对。
+        <button className="fl-link" disabled={busy} onClick={() => void purge.verify()}>核对原操作结果</button>
+      </div>}
+      {allowPurge && purge.pending.isError && <p role="alert">待清理记录读取失败。
+        <button className="fl-link" onClick={() => void purge.pending.refetch()}>重新读取</button>
+      </p>}
+      {pendingCleanup.length > 0 && <section aria-label="待清理原文件">
+        <h3>待清理原文件</h3>
+        {pendingCleanup.map(row => <article className="fl-row fl-trash-row" key={row.operationId}>
+          <div className="fl-info">
+            <strong>{row.name}</strong>
+            <span className="fl-meta">{pendingCleanupMessage(row)}</span>
+          </div>
+          <div className="fl-trash-actions">
+            <button className="fl-link" disabled={actionBusy} onClick={() => void purge.retry(row)}>重试清理</button>
+          </div>
+        </article>)}
+      </section>}
       {rows.map(r => (
         <article
           className="fl-row fl-trash-row"
@@ -79,15 +113,18 @@ export function LibraryRecycleBin({projectId, sample, sampleRows, search, busy, 
               </span>
             </div>
           </div>
-          {canRestore(r) && (
+          {(canRestore(r) || allowPurge) && (
             <div className="fl-trash-actions">
-              <button
+              {canRestore(r) && <button
                 className="fl-link"
-                disabled={busy}
+                disabled={actionBusy || (allowPurge && !!purge.unconfirmed)}
                 onClick={() => onRestore(r)}
               >
                 恢复
-              </button>
+              </button>}
+              {allowPurge && <button className="fl-link fl-danger"
+                disabled={actionBusy || !!purge.unconfirmed || r.version === undefined}
+                onClick={() => void purge.open(r)}>彻底删除</button>}
             </div>
           )}
         </article>

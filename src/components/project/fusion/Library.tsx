@@ -413,7 +413,8 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
               </div>
               {category === bin ? (
                   <LibraryRecycleBin projectId={projectId} sample={sample} sampleRows={sampleTrash}
-                    search={query} busy={busy || !!serverRecycle.pending}
+                    search={query} busy={busy || !!serverRecycle.pending} userId={user?.id}
+                    canPurge={!!detail.data.abilities.canManage && flags.data?.projectMemoryWrite === true} refresh={refresh}
                     canRestore={row => editable && (sample || !row.id.startsWith("github:") || manage)}
                     onRestore={row => void perform(() => restore(row))} />
               ) : (

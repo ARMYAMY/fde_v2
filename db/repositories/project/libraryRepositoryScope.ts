@@ -9,7 +9,7 @@ export function activeLibraryRepository(
   return sql`coalesce((
     SELECT e.action_type FROM project_events e
     WHERE e.project_id=${project} AND e.batch_key='library-recycle:repository:' || ${id}
-      AND e.action_type IN ('library.recycled','library.restored')
+      AND e.action_type IN ('library.recycled','library.restored','library.purged')
     ORDER BY e.id DESC LIMIT 1
-  ), 'library.restored') <> 'library.recycled'`;
+  ), 'library.restored') = 'library.restored'`;
 }

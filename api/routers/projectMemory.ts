@@ -1,5 +1,5 @@
 import { libraryMetadataInput } from "../../contracts/libraryMetadata";
-import { listLibrarySources, updateLibraryMetadata } from "../application/project/libraryMetadata";
+import { getLibraryStorageUsage, listLibrarySources, updateLibraryMetadata } from "../application/project/libraryMetadata";
 import { markDeletedRiskHistory } from "../application/project/deleteRisk";
 import { TRPCError } from "@trpc/server";
 import { and, isNull, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
@@ -46,8 +46,18 @@ const baseSource = z.object({
 });
 
 function publicEvent<
-  T extends { actionType: string | null; summary: string | null },
+  T extends { actionType: string | null; summary: string | null; metadataJson?: Record<string, unknown> | null },
 >(item: T, canReadRaw: boolean): T {
+  // The purge receipt includes filesystem and lease details for internal recovery.
+  if (item.actionType === "library.purged") {
+    const data = item.metadataJson;
+    const summary = data?.cleanup === "cleaned" ? "记录已移除，原文件已清理"
+      : data?.cleanup === "retained" ? "记录已移除，共享原件已保留"
+      : data?.cleanup === "pending" ? (data.lastFailedAt && !data.lease
+        ? "记录已移除，上次原文件清理失败，可重试" : "记录已移除，原文件待清理")
+      : "记录已永久移除";
+    return { ...item, summary, metadataJson: null };
+  }
   // Older AI events copied evidence quotes into summaries. Filter on read, too,
   // so existing data remains safe without rewriting historical event records.
   return !canReadRaw &&
@@ -668,20 +678,9 @@ export const projectMemoryRouter = createRouter({
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      await requireProjectAccess(
-        projectActor(ctx.user),
-        input.projectId,
-        "read"
-      );
-      const result = await database()
-        .select({
-          bytes: sql<number>`coalesce(sum(${sourceDocuments.fileSize}),0)`,
-          count: sql<number>`count(${sourceDocuments.id})`,
-        })
-        .from(sourceDocuments);
+      const usage = await getLibraryStorageUsage(projectActor(ctx.user), input.projectId);
       return {
-        usedBytes: result[0]?.bytes ?? 0,
-        fileCount: result[0]?.count ?? 0,
+        ...usage,
         quotaBytes: 200 * 1024 * 1024,
       };
     }),
