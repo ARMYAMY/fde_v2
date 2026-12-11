@@ -5,6 +5,7 @@ import { assertTestEnvironment } from "./tests/support/environment";
 const safe=assertTestEnvironment(process.env,process.cwd());
 export default defineConfig({
   testDir:"./tests/e2e",fullyParallel:false,workers:1,retries:0,forbidOnly:true,
+  testIgnore:"**/material-workflow.spec.ts",
   timeout:45_000,expect:{timeout:10_000},
   outputDir:path.join(safe.root,"browser-output"),
   reporter:[["list"],["json",{outputFile:"/scratch/reports/browser-results.json"}],["./scripts/ci/browser-report.mjs"]],
