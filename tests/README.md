@@ -107,4 +107,4 @@ Actions摘要显示执行数量及失败原因；文字结果在`isolated-test-r
 
 ## 资料库回收与恢复（#277）
 
-[生命周期 HTTP 回归](integration/libraryRecycle.test.ts)、[文件与历史证据回归](integration/libraryMetadata.test.ts)、[绑定与同步竞态](integration/libraryRepositories.test.ts)和[双账号浏览器回归](e2e/library-recycle.spec.ts)通过既有隔离 CI 运行。联验 #269/#276 时固定两者提交与 #277 提交，使用同一原件地址核对回收、恢复与权限。
+[生命周期 HTTP 回归](integration/libraryRecycle.test.ts)、[文件与历史证据回归](integration/libraryMetadata.test.ts)、[绑定与同步竞态](integration/libraryRepositories.test.ts)和[双账号浏览器回归](e2e/library-recycle.spec.ts)通过既有隔离 CI 运行。[预览与原件下载联合回归](e2e/library-recycle-preview-joint.spec.ts)保留回收前的原件地址，验证已打开页面及旧链接的访问变化、恢复后的文件字节，以及项目外账号在三个阶段的权限。
