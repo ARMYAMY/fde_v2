@@ -1,0 +1,48 @@
+import { TRPCError } from "@trpc/server";
+import type { ProjectActor } from "../../../domain/project/access";
+import { findLibraryOriginal } from "../../../db/repositories/project/libraryDownload";
+import { readLibraryOriginal } from "../../core/project/readLibraryOriginal";
+import { requireProjectAccess } from "../../services/projectMemoryAccess";
+
+export async function downloadLibraryOriginal(
+  id: number,
+  root: string,
+  currentActor: () => Promise<ProjectActor | null>
+) {
+  if (!Number.isSafeInteger(id) || id <= 0)
+    throw new TRPCError({ code: "BAD_REQUEST", message: "资料编号无效" });
+  async function authorize() {
+    const actor = await currentActor();
+    if (!actor) throw new TRPCError({ code: "UNAUTHORIZED", message: "请重新登录" });
+    const item = findLibraryOriginal(id);
+    if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "文件不存在" });
+    const access = await requireProjectAccess(actor, item.projectId, "read");
+    if (!access.canReadRaw)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "只有项目成员和管理员可以下载原文件",
+      });
+    if (item.archivedAt || !item.storageKey)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "资料已归档或没有可下载的原文件",
+      });
+    return item;
+  }
+  const item = await authorize();
+  const result = await readLibraryOriginal(root, item.storageKey!, item);
+  // File I/O yields: permissions, account or document lifecycle may have changed.
+  const latest = await authorize();
+  if (
+    latest.projectId !== item.projectId ||
+    latest.storageKey !== item.storageKey ||
+    latest.fileSha256 !== item.fileSha256 ||
+    latest.fileSize !== item.fileSize
+  )
+    throw new TRPCError({ code: "CONFLICT", message: "原文件已变化，请重新下载" });
+  return {
+    ...result,
+    name: latest.originalFileName || "download",
+    mimeType: latest.mimeType,
+  };
+}

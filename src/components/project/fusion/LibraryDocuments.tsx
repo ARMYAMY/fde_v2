@@ -1,6 +1,7 @@
+import { DownloadOriginalButton } from "@/features/project/library/DownloadOriginalButton";
 import { libraryFileLimit, libraryExtensions } from "@contracts/libraryUpload";
 import { useEffect, useState } from "react";
-import { Download, Upload, X } from "lucide-react";
+import { Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -367,13 +368,10 @@ export function MaterialPreview({
                 </a>
               </Button>
             )}
-          {blob && url && allowRaw && (
-            <Button asChild>
-              <a href={url} download={item.name}>
-                <Download size={16} />
-                下载原文件
-              </a>
-            </Button>
+          {allowRaw && (
+            <DownloadOriginalButton
+              sourceDocumentId={item.source?.storageKey ? item.source.id : undefined}
+            />
           )}
           <Button variant="outline" onClick={onClose}>
             关闭
