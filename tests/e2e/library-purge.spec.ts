@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+// A UTF-8 filesystem locale lets isolated Chromium suggest the original Chinese filename.
+test.use({ launchOptions: { env: { ...process.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } } });
+
 async function expectUnavailable(page: Page, path: string) {
   const response = await page.request.get(path);
   expect([403, 404]).toContain(response.status());
