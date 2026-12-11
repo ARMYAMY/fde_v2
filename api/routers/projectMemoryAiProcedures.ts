@@ -1,3 +1,4 @@
+import { isLibrarySourceActive } from "../../domain/project/libraryAvailability";
 import { deletedHistoryRiskIds } from "../application/project/deleteRisk";
 import { deletedHistoryTaskIds } from "../application/project/deleteTask";
 import { rejectCandidate } from "../application/project-ai/reviewActions";
@@ -112,7 +113,7 @@ async function sourceAndAccess(
     .from(sourceDocuments)
     .where(eq(sourceDocuments.id, sourceDocumentId))
     .limit(1);
-  if (!rows[0] || rows[0].archivedAt)
+  if (!rows[0] || !isLibrarySourceActive(rows[0]))
     throw new TRPCError({ code: "NOT_FOUND", message: "项目资料不存在" });
   const access = await requireProjectAccess(
     projectActor(user),
@@ -374,7 +375,7 @@ export const projectMemoryAiProcedures = {
           sourceDocuments,
           eq(sourceDocuments.id, sourceDocumentExtractions.sourceDocumentId)
         )
-        .where(eq(sourceDocumentExtractions.id, input.extractionId))
+        .where(and(eq(sourceDocumentExtractions.id, input.extractionId), isNull(sourceDocuments.archivedAt)))
         .limit(1);
       if (!rows[0])
         throw new TRPCError({ code: "NOT_FOUND", message: "解析结果不存在" });

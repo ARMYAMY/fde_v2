@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { hasRepositoryConflict } from "../../../domain/project/libraryRepositories";
 import { TRPCError } from "@trpc/server";
 import type { RepositoryInput } from "../../../contracts/projectLibraryRepositories";
 import type { ProjectActor } from "../../../domain/project/access";
@@ -40,7 +41,7 @@ export function maintainRepository(actor: ProjectActor, input: RepositoryInput) 
       throw new TRPCError({code: "CONFLICT", message: "仓库已更新，请核对最新版本"});
     if (input.id?.startsWith("github:") && (prior?.url !== input.url || prior.branch !== input.branch))
       throw new TRPCError({code: "BAD_REQUEST", message: "请通过集成入口修改绑定信息"});
-    if (all.some(row => row.id !== input.id && (row.name.trim().toLowerCase() === input.name.toLowerCase() || row.url === input.url)))
+    if (hasRepositoryConflict(all, input))
       throw new TRPCError({code: "CONFLICT", message: "项目内已存在同名或相同地址的仓库"});
     if (input.maintainerId !== null && input.maintainerId !== prior?.maintainerId &&
       (store.access.getAccount(input.maintainerId)?.status !== "approved" || !store.access.getMembership(input.projectId,input.maintainerId)))

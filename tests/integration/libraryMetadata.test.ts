@@ -3,6 +3,13 @@ import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/
 import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import { eq } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { env } from "../../api/lib/env";
+import { listReadyProjectAnalysisExtractions } from "../../api/repositories/projectAiAnalysisRepository";
+import { listCandidateSourceExtractions, saveCandidateBatch } from "../../db/repositories/project-ai/candidateRepository";
+import { searchProjectMemory } from "../../db/repositories/project/projectMemorySearch";
 import * as schema from "@db/schema";
 
 // Bind only the connection to a dedicated real SQLite file; HTTP, SQL and transactions stay real.
@@ -136,4 +143,228 @@ it("normalizes legacy categories without migration, excludes archives and retain
   const before=snapshot();
   await expect(f.api.updateSourceMetadata.mutate({...f.input,expectedVersion:1,expectedProjectVersion:1,title:"No revival.txt"})).rejects.toMatchObject({data:{code:"NOT_FOUND"}});
   expect(snapshot()).toEqual(before);
+});
+
+async function recycleFileFixture() {
+  const f = await fixture();
+  const root = await mkdtemp(
+    path.join(process.env.FDE_TEST_ROOT!, "recycle-files-")
+  );
+  const key = "registered.txt";
+  const target = path.join(root, key);
+  const bytes = Buffer.from("Synthetic original bytes");
+  await writeFile(target, bytes);
+  const original = db
+    .update(schema.sourceDocuments)
+    .set({
+      storageKey: key,
+      fileSha256: createHash("sha256").update(bytes).digest("hex"),
+      fileSize: bytes.length,
+      materialStage: "需求分析",
+    })
+    .where(eq(schema.sourceDocuments.id, f.source.id))
+    .returning()
+    .get();
+  const owner = await f.client(f.owner.id);
+  const member = await f.client(f.member.id);
+  const token = await issueAccessToken(f.member.id, 0);
+  const download = () =>
+    app.request(`/api/project-files/${original.id}/download`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  const change = (action: "recycle" | "restore", expectedVersion: number) => ({
+    kind: "file" as const,
+    id: String(original.id),
+    projectId: f.project.id,
+    expectedVersion,
+    action,
+    operationId: randomUUID(),
+  });
+  return { f, root, target, bytes, original, owner, member, download, change };
+}
+
+it("blocks old file links and fresh AI selection while retaining historical evidence and the exact original", async () => {
+  const { f, root, target, bytes, original, owner, member, download, change } =
+    await recycleFileFixture();
+  const flags = {
+    projectFileRoot: env.projectFileRoot,
+    featureProjectMemoryAi: env.featureProjectMemoryAi,
+    projectMemoryAiAudience: env.projectMemoryAiAudience,
+  };
+  Object.assign(env, {
+    projectFileRoot: root,
+    featureProjectMemoryAi: true,
+    projectMemoryAiAudience: "owners",
+  });
+  try {
+    db.insert(schema.sourceDocumentExtractions)
+      .values({
+        sourceDocumentId: original.id,
+        status: "ready",
+        parserType: "text",
+        parserVersion: "test",
+        contentText: "historical quote",
+      })
+      .run();
+    const run = db
+      .insert(schema.projectAiRuns)
+      .values({
+        projectId: f.project.id,
+        sourceScopeJson: [original.id],
+        model: "synthetic",
+        promptVersion: "test",
+        inputHash: "synthetic-input",
+        createdBy: f.owner.id,
+      })
+      .returning()
+      .get();
+    const candidate = db
+      .insert(schema.projectAiCandidates)
+      .values({
+        aiRunId: run.id,
+        projectId: f.project.id,
+        candidateType: "requirement",
+        payloadJson: {},
+        sourceDocumentId: original.id,
+        evidenceQuote: "historical quote",
+        evidenceLocatorJson: {},
+        dedupeKey: "history",
+      })
+      .returning()
+      .get();
+    // Keep a pre-recycle search index to exercise both FTS and short-query fallback while the index is stale.
+    sqlite.exec(
+      "CREATE TABLE IF NOT EXISTS project_memory_search_chunks(id INTEGER PRIMARY KEY,project_id INTEGER,source_type TEXT,source_id INTEGER,title TEXT,content TEXT,raw_only INTEGER,updated_at INTEGER)"
+    );
+    sqlite.exec(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS project_memory_search_fts USING fts5(title,content,tokenize='trigram')"
+    );
+    sqlite
+      .prepare(
+        "INSERT INTO project_memory_search_chunks VALUES(1,?,'source_document',?,'indexed','historical quote',1,1)"
+      )
+      .run(f.project.id, original.id);
+    sqlite
+      .prepare(
+        "INSERT INTO project_memory_search_fts(rowid,title,content) VALUES(1,'indexed','historical quote')"
+      )
+      .run();
+    const search = (query: string) =>
+      searchProjectMemory(f.project.id, query, 5, true);
+    expect(search("historical")).toHaveLength(1);
+    expect((await download()).status).toBe(200);
+
+    await owner.libraryRecycle.change.mutate(change("recycle", 0));
+    expect((await download()).status).toBe(404);
+    expect(await readFile(target)).toEqual(bytes);
+    expect(
+      (
+        await member.projectMemory.listSources.query({
+          projectId: f.project.id,
+          includeArchived: true,
+        })
+      ).items
+    ).toEqual([]);
+    expect(search("historical")).toEqual([]);
+    expect(search("qu")).toEqual([]);
+    expect(
+      await listReadyProjectAnalysisExtractions(f.project.id, [original.id])
+    ).toEqual([]);
+    expect(
+      await listCandidateSourceExtractions(f.project.id, [original.id])
+    ).toEqual([]);
+    expect(() => saveCandidateBatch(run, [], () => "unused")).toThrow();
+    await expect(
+      member.projectMemory.parseStatus.query({ sourceDocumentId: original.id })
+    ).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    expect(
+      await member.projectMemory.aiCandidateEvidence.query({
+        candidateId: candidate.id,
+      })
+    ).toMatchObject({
+      sourceDocumentId: original.id,
+      evidenceQuote: "historical quote",
+    });
+    await expect(
+      (await f.client(f.outsider.id)).projectMemory.aiCandidateEvidence.query({
+        candidateId: candidate.id,
+      })
+    ).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+
+    await member.libraryRecycle.change.mutate(change("restore", 1));
+    const restored = (
+      await owner.projectMemory.listSources.query({ projectId: f.project.id })
+    ).items[0];
+    expect(restored).toMatchObject({
+      ...original,
+      version: 2,
+      updatedAt: expect.any(Date),
+    });
+    expect(search("historical")).toHaveLength(1);
+    expect(
+      await listReadyProjectAnalysisExtractions(f.project.id, [original.id])
+    ).toHaveLength(1);
+    const response = await download();
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  } finally {
+    Object.assign(env, flags);
+  }
+});
+
+it("retains the recycled file while the original is missing, changed, or a normalized name conflicts", async () => {
+  const { f, root, target, bytes, original, owner, member, change } =
+    await recycleFileFixture();
+  const previousRoot = env.projectFileRoot;
+  Object.assign(env, { projectFileRoot: root });
+  try {
+    await owner.libraryRecycle.change.mutate(change("recycle", 0));
+    const request = change("restore", 1);
+    const stored = () =>
+      db
+        .select()
+        .from(schema.sourceDocuments)
+        .where(eq(schema.sourceDocuments.id, original.id))
+        .get();
+    const archived = stored();
+    Object.assign(env, { projectFileRoot: path.join(root, "missing") });
+    await expect(
+      member.libraryRecycle.change.mutate(request)
+    ).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    Object.assign(env, { projectFileRoot: root });
+    await writeFile(target, Buffer.alloc(bytes.length, 65));
+    await expect(
+      member.libraryRecycle.change.mutate(request)
+    ).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(stored()).toEqual(archived);
+    await writeFile(target, bytes);
+    const conflict = db
+      .insert(schema.sourceDocuments)
+      .values({
+        projectId: f.project.id,
+        customerGroupId: f.project.customerGroupId,
+        sourceType: "note",
+        title: " original.TXT ",
+        occurredAt: new Date(),
+        createdBy: f.member.id,
+      })
+      .returning()
+      .get();
+    await expect(
+      member.libraryRecycle.change.mutate(request)
+    ).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(stored()).toEqual(archived);
+    await member.libraryRecycle.change.mutate({
+      ...change("recycle", 0),
+      id: String(conflict.id),
+    });
+    await member.libraryRecycle.change.mutate(request);
+    expect(stored()).toMatchObject({
+      ...original,
+      version: 2,
+      updatedAt: expect.any(Date),
+    });
+  } finally {
+    Object.assign(env, { projectFileRoot: previousRoot });
+  }
 });

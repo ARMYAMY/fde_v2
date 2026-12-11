@@ -104,3 +104,7 @@ Actions摘要显示执行数量及失败原因；文字结果在`isolated-test-r
 [HTTP/SQLite 回归](integration/libraryMetadata.test.ts) 覆盖跨账号/跨项目权限、空白/非法/超长名称与阶段、同项目大小写重复和排除自身、仅改请求字段、206 条完整有效统计、归档过滤、旧版本拒绝、事务末端故障回滚与成功丢响应后旧请求无重复副作用。[浏览器回归](e2e/library-metadata.spec.ts) 在 1440×900 / 390×844 下验证取消、失败保稿、显式核对版本、丢响应回读、刷新/第二账号、阶段/搜索/空态/数量、旧本地覆盖隔离与原文件字节保持，正常操作段检查 console/pageerror 和横向溢出并留图；故障注入段允许预期的 HTTP 冲突/网络失败日志。
 
 本机只检查源码差异、范围和链接；这些新增用例尚未执行，正式结果须绑定获准推送后的隔离 CI 的 head/base/候选/tree。#275 上传共同名称规则与 #276 授权下载仍须在整合候选联合验收，不能用 #274 的旧 CI 代替。
+
+## 资料库回收与恢复（#277）
+
+[生命周期 HTTP 回归](integration/libraryRecycle.test.ts)、[文件与历史证据回归](integration/libraryMetadata.test.ts)、[绑定与同步竞态](integration/libraryRepositories.test.ts)和[双账号浏览器回归](e2e/library-recycle.spec.ts)通过既有隔离 CI 运行。[预览与原件下载联合回归](e2e/library-recycle-preview-joint.spec.ts)保留回收前的原件地址，验证已打开页面及旧链接的访问变化、恢复后的文件字节，以及项目外账号在三个阶段的权限。

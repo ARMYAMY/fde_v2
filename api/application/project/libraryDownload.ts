@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import type { ProjectActor } from "../../../domain/project/access";
+import { isLibrarySourceActive } from "../../../domain/project/libraryAvailability";
 import { findLibraryOriginal } from "../../../db/repositories/project/libraryDownload";
 import { readLibraryOriginal } from "../../core/project/readLibraryOriginal";
 import { requireProjectAccess } from "../../services/projectMemoryAccess";
@@ -22,12 +23,13 @@ export async function downloadLibraryOriginal(
         code: "FORBIDDEN",
         message: "只有项目成员和管理员可以下载原文件",
       });
-    if (item.archivedAt || !item.storageKey)
+    const current = findLibraryOriginal(id);
+    if (!current || current.projectId !== item.projectId || !isLibrarySourceActive(current) || !current.storageKey)
       throw new TRPCError({
         code: "NOT_FOUND",
         message: "资料已归档或没有可下载的原文件",
       });
-    return item;
+    return current;
   }
   const item = await authorize();
   const result = await readLibraryOriginal(root, item.storageKey!, item);

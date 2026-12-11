@@ -28,6 +28,8 @@ type Props = {
   defaultMaintainer: number | null;
   projectName: string;
   onSave: (record: RepositoryRecord, existing: boolean) => Promise<void>;
+  local?: boolean;
+  canRemove?: (entry: RepositoryRecord) => boolean;
   onRemove?: (entry: RepositoryRecord) => Promise<void>;
 };
 export function RowActions({
@@ -227,6 +229,8 @@ export function LibraryRepositories({
   projectName,
   onSave,
   onRemove,
+  local = false,
+  canRemove,
 }: Props) {
   const [query, setQuery] = useState("");
   const notify = useNotify();
@@ -271,7 +275,7 @@ export function LibraryRepositories({
             createdAt: new Date().toISOString(),
           }
         }
-        local={!!onRemove}
+        local={local}
         isExisting={!!existing}
         entries={entries}
         people={people}
@@ -402,7 +406,7 @@ export function LibraryRepositories({
                     label: "编辑仓库",
                     action: () => setView({ mode: "edit", id: r.id }),
                   },
-                  ...(onRemove ? [{
+                  ...(onRemove && (!canRemove || canRemove(r)) ? [{
                     label: "移除仓库",
                     danger: true,
                     action: () => void onRemove(r),
