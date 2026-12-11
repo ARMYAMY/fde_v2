@@ -1,3 +1,5 @@
+import { libraryMetadataInput } from "../../contracts/libraryMetadata";
+import { listLibrarySources, updateLibraryMetadata } from "../application/project/libraryMetadata";
 import { markDeletedRiskHistory } from "../application/project/deleteRisk";
 import { TRPCError } from "@trpc/server";
 import { and, isNull, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
@@ -42,21 +44,6 @@ const baseSource = z.object({
   expectedProjectVersion: z.number().int().nonnegative(),
   activityId: z.string().uuid().optional(),
 });
-
-function publicSource<T extends typeof sourceDocuments.$inferSelect>(
-  item: T,
-  canReadRaw: boolean
-) {
-  return canReadRaw
-    ? item
-    : {
-        ...item,
-        contentText: null,
-        externalUrl: null,
-        storageKey: null,
-        originalFileName: null,
-      };
-}
 
 function publicEvent<
   T extends { actionType: string | null; summary: string | null },
@@ -310,27 +297,7 @@ export const projectMemoryRouter = createRouter({
     )
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      const access = await requireProjectAccess(
-        projectActor(ctx.user),
-        input.projectId,
-        "read"
-      );
-      const rows = await database()
-        .select()
-        .from(sourceDocuments)
-        .where(
-          and(
-            eq(sourceDocuments.projectId, input.projectId),
-            ...(input.includeArchived
-              ? []
-              : [sql`${sourceDocuments.archivedAt} IS NULL`])
-          )
-        )
-        .orderBy(desc(sourceDocuments.occurredAt), desc(sourceDocuments.id));
-      return {
-        items: rows.map(row => publicSource(row, access.canReadRaw)),
-        canReadRaw: access.canReadRaw,
-      };
+      return listLibrarySources(projectActor(ctx.user), input);
     }),
 
   createTextSource: protectedQuery
@@ -449,74 +416,10 @@ export const projectMemoryRouter = createRouter({
       });
     }),
 
-  updateSourceMetadata: protectedQuery
-    .input(
-      z.object({
-        sourceDocumentId: z.number().int().positive(),
-        expectedVersion: z.number().int().nonnegative(),
-        expectedProjectVersion: z.number().int().nonnegative(),
-        title: z.string().trim().min(1).max(200),
-        summary: z.string().trim().max(2000).nullable(),
-        occurredAt: z.coerce.date(),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      assertProjectMemoryWriteEnabled();
-      const current = await database()
-        .select()
-        .from(sourceDocuments)
-        .where(eq(sourceDocuments.id, input.sourceDocumentId))
-        .limit(1);
-      if (!current[0])
-        throw new TRPCError({ code: "NOT_FOUND", message: "资料不存在" });
-      const access = await requireProjectAccess(
-        projectActor(ctx.user),
-        current[0].projectId,
-        "edit"
-      );
-      if (access.project.version !== input.expectedProjectVersion)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "项目已更新，请刷新后重试",
-        });
-      return database().transaction(tx => {
-        const result = tx
-          .update(sourceDocuments)
-          .set({
-            title: input.title,
-            summary: input.summary,
-            occurredAt: input.occurredAt,
-            version: sql`${sourceDocuments.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(sourceDocuments.id, input.sourceDocumentId),
-              eq(sourceDocuments.version, input.expectedVersion)
-            )
-          )
-          .run();
-        if (result.changes !== 1)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "资料已被其他人更新",
-          });
-        writeMemoryChange(tx, {
-          project: access.project,
-          actorId: ctx.user.id,
-          entityType: "source_document",
-          entityId: current[0].id,
-          action: "source.updated",
-          eventType: "source",
-          title: `更新资料：${input.title}`,
-          occurredAt: input.occurredAt,
-          uniqueKey: `source:${current[0].id}:v${current[0].version + 1}`,
-          beforeJson: { title: current[0].title, summary: current[0].summary },
-          afterJson: { title: input.title, summary: input.summary },
-        });
-        return { ...current[0], ...input, version: current[0].version + 1 };
-      });
-    }),
+  updateSourceMetadata: protectedQuery.input(libraryMetadataInput).mutation(({input,ctx}) => {
+    assertProjectMemoryWriteEnabled();
+    return updateLibraryMetadata(projectActor(ctx.user),input);
+  }),
 
   archiveSource: protectedQuery
     .input(

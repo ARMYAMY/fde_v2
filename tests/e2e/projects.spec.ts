@@ -326,7 +326,7 @@ test("overview retains over-limit and failed drafts, then recovers a lost succes
   expect(after.version).toBe(before.version+1);
 });
 
-test("uploads Markdown to the real library, restores its stage after recycling, and reopens the text after reload", async ({
+test("uploads Markdown to the real library, keeps its server stage despite a legacy recycle marker, and reopens the text after reload", async ({
   page,
 }) => {
   await login(page);
@@ -359,21 +359,17 @@ test("uploads Markdown to the real library, restores its stage after recycling, 
   await expect(preview.getByText(body, { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(preview).toBeHidden();
-  await page.getByRole("button", { name: "更多操作 " + name }).click();
-  await page.getByText("删除资料", { exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "删除这份资料？" })
-    .getByRole("button", { name: "移入回收站" })
-    .click();
-  await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  // A browser-only recycle marker from an older session cannot hide a shared source.
+  const source=(await api.projectMemory.listSources.query({projectId:1})).items.find(row=>row.title===name)!;
+  await page.evaluate(({id,userId})=>{
+    const key="fde:project-ui:v1:"+userId+":1";
+    const local=JSON.parse(localStorage.getItem(key) || "{}");
+    local.libraryFiles={...local.libraryFiles,[id]:{stage:"其他",deletedAt:"2020-01-01T00:00:00Z"}};
+    localStorage.setItem(key,JSON.stringify(local));
+  },{id:source.id,userId:source.createdBy});
   await page.reload();
   await category.getByRole("button", { name: /^回收站/ }).click();
-  const deleted = page.getByRole("article").filter({ hasText: name });
-  await deleted.getByRole("button", { name: "恢复" }).click();
-  await page
-    .getByRole("dialog", { name: "恢复这条记录？" })
-    .getByRole("button", { name: "恢复" })
-    .click();
+  await expect(page.getByRole("article").filter({hasText:name})).toHaveCount(0);
   await category.getByRole("button", { name: /^需求分析/ }).click();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
 });
