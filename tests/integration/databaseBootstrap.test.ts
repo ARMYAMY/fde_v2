@@ -336,7 +336,7 @@ it.each([
 });
 it("initializes a fresh AI-ready database with customer profiles, deletion markers, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261210-material-organization-v1");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261211-runtime-auxiliary-v1");
   migrateRequirementStage(filename);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
   expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
