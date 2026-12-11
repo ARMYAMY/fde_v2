@@ -294,7 +294,7 @@ it.each([
   fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
   expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
   expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
-  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261210-library-upload-stage-v1" });
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261210-customer-material-organization-v1" });
   expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
   if (stepCount === 16) {

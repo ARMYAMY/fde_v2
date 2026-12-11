@@ -11,7 +11,7 @@ interface Props {
 }
 
 const controlClass = "w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm leading-6 text-zinc-800 shadow-xs focus:border-red-400 focus:outline-none focus:ring-2 focus:ring-red-100 disabled:bg-zinc-50 disabled:text-zinc-500";
-const optionLabels: Record<string, string> = { high: "高", medium: "中", low: "低", explicit: "明确需求", potential: "潜在机会", value_guidance: "价值引导", tech_explanation: "技术说明", risk_clarification: "风险澄清", objection_handling: "异议处理", next_step: "下一步行动" };
+const optionLabels: Record<string, string> = { high: "高", medium: "中", low: "低", normal: "普通", sales: "商务", technical: "技术", project_manager: "项目经理", customer_owner: "客户负责人", explicit: "明确需求", potential: "潜在机会", value_guidance: "价值引导", tech_explanation: "技术说明", risk_clarification: "风险澄清", objection_handling: "异议处理", next_step: "下一步行动" };
 
 /** Edits the existing pack only. Source evidence stays read-only and no field is discarded. */
 export function KnowledgePackReview({ value, disabled, numberDrafts, draftSaved, onChange }: Props) {
