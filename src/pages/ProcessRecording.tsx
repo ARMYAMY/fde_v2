@@ -37,6 +37,8 @@ import { createBusinessId } from '@/lib/businessId';
 import { MAX_VISIT_MATERIAL_LENGTH } from '@contracts/visitMaterials';
 import { KnowledgePackReview } from '@/components/knowledge-pack/KnowledgePackReview';
 import { invalidReviewNumbers, reviewRecord } from '@/components/knowledge-pack/reviewFields';
+import { parseMaterialContext } from '@/components/knowledge-pack/materialContext';
+import { ExistingVisitRecording } from '@/components/knowledge-pack/ExistingVisitRecording';
 
  type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
  type Mode = 'audio' | 'text';
@@ -197,6 +199,13 @@ function returnDestination(source: unknown) {
 }
 
 export default function ProcessRecording() {
+  const { search } = useLocation();
+  const context = parseMaterialContext(search);
+  if (context === 'invalid') return <main className="p-6"><p role="alert">原拜访材料引用不完整或无效，请从客户沟通记录重新进入。不会改为新建拜访。</p><Link to="/customers">返回客户总览</Link></main>;
+  return context ? <ExistingVisitRecording context={context} /> : <NewVisitRecording />;
+}
+
+function NewVisitRecording() {
   const { state: navigationState } = useLocation();
   const back = returnDestination(navigationState?.knowledgePackFrom);
   const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();

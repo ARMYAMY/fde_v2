@@ -1,3 +1,6 @@
+import { BatchUploadDocuments } from "@/features/project/library/BatchUploadDocuments";
+import { LibraryMetadataEditor, type LibraryMetadataDraft } from "@/features/project/library/LibraryMetadataEditor";
+import { libraryDisplayName, libraryStage } from "../../../../domain/project/libraryMetadata";
 import { LegacyRepositoryRecords } from "./LegacyRepositoryRecords";
 import { useLibraryRepositories } from "./useLibraryRepositories";
 import { Fragment, useRef, useState } from "react";
@@ -17,14 +20,7 @@ import { trpc } from "@/providers/trpc";
 import { useConfirm } from "@/components/common/AppConfirm";
 import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { isBrowserProject } from "./demo/enabled";
-import { uploadLibraryOriginal } from "./uploadLibraryOriginal";
 import { useProjectLocal } from "./localState";
 import {
   materialTime,
@@ -43,7 +39,7 @@ import {
 } from "./LibraryRepositories";
 import { presentationValues, type Presentation } from "./catalog";
 import { LibraryPreview } from "@/features/project/library/LibraryPreview";
-import { FileIcon, UploadDocuments } from "./LibraryDocuments";
+import { FileIcon } from "./LibraryDocuments";
 import "./Library.css";
 
 const all = "全部资料",
@@ -69,10 +65,9 @@ export function FusionLibrary({
   const files = trpc.projectMemory.listSources.useQuery({
     projectId,
     includeArchived: false,
-  });
+  }, { staleTime: 0 });
   const sample = isBrowserProject(projectId);
   const { repositories, saveRecord } = useLibraryRepositories(projectId, !sample && !!detail.data);
-  const rename = trpc.projectMemory.updateSourceMetadata.useMutation();
   const archive = trpc.projectMemory.archiveSource.useMutation();
   const unbind = trpc.githubIntegration.unbindRepository.useMutation();
   const utils = trpc.useUtils();
@@ -102,11 +97,7 @@ export function FusionLibrary({
   const [repoView, setRepoView] = useState<RepoView>({ mode: "list" });
   const [upload, setUpload] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
-  const [edit, setEdit] = useState<{
-    id: string;
-    mode: "name" | "stage";
-    value: string;
-  } | null>(null);
+  const [edit, setEdit] = useState<LibraryMetadataDraft | null>(null);
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const notify = useNotify();
@@ -122,22 +113,18 @@ export function FusionLibrary({
   const materials: Material[] = (files.data?.items ?? []).map(source => {
     const id = String(source.id),
       original = source.originalFileName;
-    const extension = original?.match(/\.[\w]+$/)?.[0];
-    const name =
-      extension && !source.title.includes(".")
-        ? source.title + extension
-        : source.title;
+    const name = libraryDisplayName(source.title, original);
     return {
       id,
       name,
-      stage: source.materialStage || metadata[id]?.stage || "其他",
+      stage: libraryStage(source.materialStage),
       createdAt: new Date(source.createdAt ?? source.occurredAt).toISOString(),
       uploader:
         members.find(m => m.userId === source.createdBy)?.displayName ||
         members.find(m => m.userId === source.createdBy)?.username ||
         "原项目成员",
       size: source.fileSize,
-      deletedAt: metadata[id]?.deletedAt,
+      deletedAt: sample ? metadata[id]?.deletedAt : undefined,
       source,
     };
   });
@@ -154,7 +141,7 @@ export function FusionLibrary({
         local,
       });
   const activeFiles = materials.filter(
-    m => !m.deletedAt && !metadata[m.id]?.purged
+    m => !m.deletedAt && (m.source && !sample ? true : sample && !metadata[m.id]?.purged)
   );
   const repos: RepositoryRecord[] = sample ? repoRecords : [
     ...(repositories.data ?? []),
@@ -189,14 +176,14 @@ export function FusionLibrary({
   const shown = activeFiles.filter(
     f =>
       (category === all || category === f.stage) &&
-      f.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+      f.name.toLowerCase().includes(query.trim().toLowerCase())
   );
   const shownTrash = trash.filter(
     r =>
       (!type || r.kind === type) &&
-      r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+      r.name.toLowerCase().includes(query.trim().toLowerCase())
   );
-  const selectedFile = activeFiles.find(f => f.id === preview);
+  const selectedFile = materials.find(f => f.id === preview);
   const patchFile = (id: string, fields: FileExtras[string]) =>
     setMetadata(current => ({
       ...current,
@@ -228,19 +215,6 @@ export function FusionLibrary({
   const latestVersion = async () =>
     (await utils.project.get.fetch({ projectId }, { staleTime: 0 })).project
       .version;
-  async function uploadFile(file: File, stage: string) {
-    if (!user || !editable) throw new Error("当前无权上传资料");
-    if (isBrowserProject(projectId))
-      throw new Error("请选择服务端项目以上传原文件");
-    const result = await uploadLibraryOriginal(
-      file,
-      projectId,
-      await latestVersion(),
-      stage
-    );
-    await refresh();
-    notify.success(result.duplicate ? "该文件已存在" : "资料已保存");
-  }
   function selectCategory(next: string) {
     setCategory(next);
     setQuery("");
@@ -319,38 +293,6 @@ export function FusionLibrary({
     await refresh();
     notify.success(purge ? "已彻底删除" : "已恢复");
   }
-  async function saveEdit() {
-    if (!edit) return;
-    const target = activeFiles.find(f => f.id === edit.id);
-    if (!target) return;
-    const value = edit.value.trim();
-    if (edit.mode === "name") {
-      if (!value || /[<>:"/\\|?*]/.test(value) || value.endsWith("."))
-        throw new Error("请填写有效的文件名称");
-      if (
-        activeFiles.some(
-          f => f.id !== edit.id && f.name.toLowerCase() === value.toLowerCase()
-        )
-      )
-        throw new Error("项目中已有同名资料");
-      if (target.local)
-        setLocalFiles(current =>
-          current.map(f => (f.id === target.id ? { ...f, name: value } : f))
-        );
-      else if (target.source)
-        await rename.mutateAsync({
-          sourceDocumentId: target.source.id,
-          expectedVersion: target.source.version,
-          expectedProjectVersion: await latestVersion(),
-          title: value,
-          summary: target.source.summary,
-          occurredAt: target.source.occurredAt,
-        });
-    } else patchFile(edit.id, { stage: value });
-    await refresh();
-    setEdit(null);
-    notify.success("已保存");
-  }
   async function saveRepository(record: RepositoryRecord, existing: boolean) {
     if (!editable) throw new Error("当前无权编辑仓库");
     if (sample) putRepo(record);
@@ -358,9 +300,9 @@ export function FusionLibrary({
     notify.success("仓库已保存");
   }
 
-  if (detail.isLoading || files.isLoading)
+  if ((!detail.data && detail.isLoading) || (!files.data && files.isLoading))
     return <p className="fl-empty">正在读取项目资料…</p>;
-  if (!detail.data || files.isError)
+  if (!detail.data || (!files.data && files.isError))
     return (
       <p role="alert">
         {detail.error?.message || files.error?.message || "无法读取项目资料"}{" "}
@@ -444,12 +386,12 @@ export function FusionLibrary({
                 <span>{name}</span>
                 <small>
                   {name === all
-                    ? activeFiles.length
+                    ? (files.data?.counts?.total ?? activeFiles.length)
                     : name === repoCategory
                       ? activeRepos.length
                       : name === bin
                         ? trash.length
-                        : activeFiles.filter(f => f.stage === name).length}
+                        : (files.data?.counts?.stages[name] ?? activeFiles.filter(f => f.stage === name).length)}
                 </small>
               </button>
             </Fragment>
@@ -613,34 +555,20 @@ export function FusionLibrary({
                             items={[
                               {
                                 label: "重命名",
-                                action: () =>
-                                  setEdit({
-                                    id: f.id,
-                                    mode: "name",
-                                    value: f.name,
-                                  }),
+                                action: () => { setEdit({source:f.source, localId:f.local?.id, name:f.name, mode:"name", value:f.name}); },
                               },
-                              ...(f.source?.materialStage
-                                ? []
-                                : [
-                                    {
-                                      label: "调整阶段",
-                                      action: () =>
-                                        setEdit({
-                                          id: f.id,
-                                          mode: "stage",
-                                          value: f.stage,
-                                        }),
-                                    },
-                                  ]),
                               {
+                                label: "调整阶段",
+                                action: () => { setEdit({source:f.source, localId:f.local?.id, name:f.name, mode:"stage", value:f.stage}); },
+                              },
+                              ...(sample ? [{
                                 label: "删除资料",
                                 danger: true,
                                 action: () =>
                                   void perform(() =>
                                     recycle("文件", f.id, f.name)
                                   ),
-                              },
+                              }] : []),
                             ]}
                           />
                         )}
@@ -672,8 +600,13 @@ export function FusionLibrary({
           )}
         </div>
       </div>
+      {!sample && raw && (localFiles.length > 0 || Object.keys(metadata).length > 0) && <aside className="fl-empty">
+        <p>本机旧分类仍保留，当前共享列表以服务端为准。</p>
+        {localFiles.length > 0 && <p>此浏览器另有 {localFiles.length} 份本地资料，未计入共享列表和数量，不会自动上传或迁移。</p>}
+        {localFiles.map(file => <button key={file.id} className="fl-link" onClick={() => setPreview(file.id)}>{file.name}</button>)}
+      </aside>}
       {upload && editable && (
-        <UploadDocuments
+        <BatchUploadDocuments
           stage={
             materialStages.includes(category)
               ? category
@@ -683,10 +616,9 @@ export function FusionLibrary({
                 ? presentationValues(detail.data, presentation).stage
                 : "其他"
           }
-          onSave={uploadFile}
-          onDone={() => {
-            setUpload(false);
-          }}
+          projectId={projectId}
+          latestVersion={latestVersion}
+          onChanged={refresh}
           onClose={() => setUpload(false)}
         />
       )}
@@ -700,72 +632,16 @@ export function FusionLibrary({
           onClose={() => setPreview(null)}
         />
       )}
-      <Dialog
-        open={!!edit && editable}
-        onOpenChange={v => {
-          if (!v && !busy) setEdit(null);
-        }}
-      >
-        <DialogContent
-          className="fl-dialog fl-edit-dialog"
-          showCloseButton={!busy}
-        >
-          <DialogTitle>
-            {edit?.mode === "name" ? "重命名资料" : "调整所属阶段"}
-          </DialogTitle>
-          {edit && (
-            <>
-              <div className="fl-edit-heading">
-                <FileIcon
-                  name={activeFiles.find(f => f.id === edit.id)?.name ?? ""}
-                />
-                <span>{activeFiles.find(f => f.id === edit.id)?.name}</span>
-              </div>
-              <label className="fl-field">
-                {edit.mode === "name" ? "文件名称" : "所属阶段"}
-                {edit.mode === "name" ? (
-                  <input
-                    maxLength={200}
-                    autoFocus
-                    onFocus={event => {
-                      const dot = edit.value.lastIndexOf(".");
-                      event.currentTarget.setSelectionRange(
-                        0,
-                        dot > 0 ? dot : edit.value.length
-                      );
-                    }}
-                    value={edit.value}
-                    disabled={busy}
-                    onChange={e => setEdit({ ...edit, value: e.target.value })}
-                  />
-                ) : (
-                  <select
-                    value={edit.value}
-                    disabled={busy}
-                    onChange={e => setEdit({ ...edit, value: e.target.value })}
-                  >
-                    {materialStages.map(s => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                )}
-              </label>
-            </>
-          )}
-          <DialogFooter>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => setEdit(null)}
-            >
-              取消
-            </Button>
-            <Button disabled={busy} onClick={() => void perform(saveEdit)}>
-              保存
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {edit && <LibraryMetadataEditor projectId={projectId} draft={edit} canEdit={editable}
+        onLocalSave={sample && edit.localId ? value => {
+          if (edit.mode === "stage") patchFile(edit.localId!, {stage:value});
+          else {
+            if (activeFiles.some(file => file.id !== edit.localId && file.name.toLowerCase() === value.toLowerCase()))
+              throw Error("存在同名资料");
+            setLocalFiles(rows => rows.map(row => row.id === edit.localId ? {...row,name:value} : row));
+          }
+        } : undefined}
+        onChanged={refresh} onClose={() => setEdit(null)} />}
     </section>
   );
 }

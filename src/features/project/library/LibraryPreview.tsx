@@ -6,6 +6,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { libraryDisplayName, libraryStage } from "../../../../domain/project/libraryMetadata";
 import { trpc } from "@/providers/trpc";
 import {
   fileKind,
@@ -143,12 +144,7 @@ export function LibraryPreview({
 
   const originalName =
     source?.originalFileName || item.source?.originalFileName || item.name;
-  const extension = originalName.match(/\.[\w]+$/)?.[0];
-  const title = source
-    ? extension && !source.title.includes(".")
-      ? source.title + extension
-      : source.title
-    : item.name;
+  const title = source ? libraryDisplayName(source.title, source.originalFileName) : item.name;
   return (
     <Dialog
       open
@@ -177,7 +173,7 @@ export function LibraryPreview({
               </span>
             </div>
             <span className="fl-stage">
-              {source ? source.materialStage || "其他" : item.stage}
+              {source ? libraryStage(source.materialStage) : item.stage}
             </span>
           </div>
           {content.kind === "loading" && <p role="status">正在读取资料…</p>}

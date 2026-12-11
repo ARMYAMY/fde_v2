@@ -1,3 +1,5 @@
+import { normalizeLibraryName } from "../../../domain/project/libraryMetadata";
+import { beginLibraryOperation, failLibraryOperation } from "./libraryUploadOperation";
 import { createHash, randomUUID } from "node:crypto";
 import {
   storeLibraryOriginal,
@@ -22,10 +24,10 @@ export async function saveLibraryUpload(
   const file = form.get("file");
   const projectId = Number(form.get("projectId"));
   const version = Number(form.get("expectedProjectVersion"));
-  const title = String(form.get("title") ?? "").trim();
+  let title = String(form.get("title") ?? "").trim();
   const occurredAt = new Date(String(form.get("occurredAt") ?? ""));
   const stage = form.get("materialStage");
-  const operationId = String(form.get("operationId") ?? randomUUID());
+  const operationId = String(form.get("operationId") ?? randomUUID()).toLowerCase();
   const replaces = form.has("replacesSourceDocumentId")
     ? Number(form.get("replacesSourceDocumentId"))
     : null;
@@ -68,34 +70,52 @@ export async function saveLibraryUpload(
       code: "UNSUPPORTED_MEDIA_TYPE",
       message: "文件内容与格式不匹配",
     });
+  try { title = normalizeLibraryName(title, file.name); }
+  catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
   const fileSha256 = createHash("sha256").update(bytes).digest("hex");
-  const result = await storeLibraryOriginal(
-    root,
-    projectId,
-    extension,
-    bytes,
-    operationId,
-    key =>
-      registerOriginal(
-        actor,
-        {
-          projectId,
-          title,
-          occurredAt,
-          materialStage: stage === null ? null : String(stage),
-          summary: String(form.get("summary") || "").trim() || null,
-          originalFileName: file.name,
-          mimeType,
-          fileSize: file.size,
-          fileSha256,
-          replacesSourceDocumentId: replaces,
-        },
-        version,
-        key,
-        operationId
-      )
-  );
-  if (result.duplicate)
-    await verifyExistingOriginal(root, result.item.storageKey!, fileSha256);
-  return result;
+  // Version is a concurrency precondition, not the identity of the selected material.
+  const fingerprint = createHash("sha256").update(JSON.stringify([
+    projectId, title, occurredAt.toISOString(), stage, replaces,
+    String(form.get("summary") || "").trim(), file.name, file.size, fileSha256,
+  ])).digest("hex");
+  const operation = beginLibraryOperation(actor, projectId, operationId, fingerprint);
+  if (operation.replay) {
+    await verifyExistingOriginal(root, operation.replay.item.storageKey!, fileSha256);
+    return operation.replay;
+  }
+  try {
+    const result = await storeLibraryOriginal(
+      root,
+      projectId,
+      extension,
+      bytes,
+      operationId,
+      key =>
+        registerOriginal(
+          actor,
+          {
+            projectId,
+            title,
+            occurredAt,
+            materialStage: stage === null ? null : String(stage),
+            summary: String(form.get("summary") || "").trim() || null,
+            originalFileName: file.name,
+            mimeType,
+            fileSize: file.size,
+            fileSha256,
+            replacesSourceDocumentId: replaces,
+          },
+          version,
+          key,
+          operationId,
+          operation
+        )
+    );
+    if (result.duplicate)
+      await verifyExistingOriginal(root, result.item.storageKey!, fileSha256);
+    return result;
+  } catch (error) {
+    failLibraryOperation(operation.key, operation.token);
+    throw error;
+  }
 }
