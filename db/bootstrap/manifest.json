@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261210-material-organization-v1",
-  "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
+  "baselineId": "fde-core-20261211-runtime-auxiliary-v1",
+  "initialSource": "197fa7765ab2b068baa5d3074c327a786e01e9c8",
   "schemaSha256": "6ca0ad5ec88177b0862b4d52eeade4168db3cde28334b68e9bfceb02d1d12270",
   "steps": [
     {
@@ -111,6 +111,12 @@
       "kind": "schema",
       "file": "customer-material-organization.sql",
       "sha256": "4bde06bfe688ecbe6c232f4245f97a9c9760dcb12b2d773cb809c538bc956633"
+    },
+    {
+      "id": "20261211-runtime-auxiliary-v1",
+      "kind": "schema",
+      "file": "runtime-auxiliary.sql",
+      "sha256": "95627cdca05db88e02babf5c6d6946215e10b2a95c1e5c6e14e0c8a356508866"
     }
   ],
   "upgradeOrigins": [
@@ -148,6 +154,11 @@
       "baselineId": "fde-core-20261210-library-upload-stage-v1",
       "manifestSha256": "467343a884244ec9578b3e0aa9a7809cc2ca922eb67350b20492205c9f4e982a",
       "stepCount": 17
+    },
+    {
+      "baselineId": "fde-core-20261210-material-organization-v1",
+      "manifestSha256": "48398170c4862efed833ebe09fd086c544e7c0f652522e68b41aca7788c44bef",
+      "stepCount": 18
     }
   ]
 }

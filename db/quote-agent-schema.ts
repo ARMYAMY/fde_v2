@@ -1,7 +1,9 @@
 import type Database from "better-sqlite3";
+import { managedRuntimeSchemaReady } from "./managed-schema";
 
 /** Agent 访问令牌：FDE 个人 PAT，供 Claude Code / Codex 等本地 Agent 调用报价接口。可重复执行。 */
 export function migrateQuoteAgent(db: Database.Database) {
+  if (managedRuntimeSchemaReady(db)) return;
   db.transaction(() => {
     db.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL DEFAULT (unixepoch()));
