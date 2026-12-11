@@ -3,6 +3,7 @@
  * 只落有界元数据（requestId/channel/status/耗时/规模），不落 query 原文与回答文本。
  */
 import type Database from "better-sqlite3";
+import { managedRuntimeSchemaReady } from "./managed-schema";
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const MIGRATION_ID = "20261117_openjiuwen_calls_v1";
@@ -56,6 +57,7 @@ export const MIGRATION_ID_V4 = "20261120_openjiuwen_calls_source_idx_v4";
 const AUDIT_PRIVACY_MIGRATION = "20261118_openjiuwen_audit_metadata_v1";
 
 export function migrateOpenJiuwenCalls(db: Database.Database): void {
+  if (managedRuntimeSchemaReady(db)) return;
   // v1 已记账的老库只跳过 v1 段；v2（补上下文列）必须继续执行
   if (!db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(MIGRATION_ID)) db.transaction(() => {
     db.exec(`

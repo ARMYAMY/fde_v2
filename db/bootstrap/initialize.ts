@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { hashPasswordSync } from "../../api/core/security/passwords";
 import { passwordProblem } from "../../contracts/passwordPolicy";
-import { QUOTE_CONTRACT_STEP, quoteContractMigrations } from "../managed-schema";
+import { QUOTE_CONTRACT_STEP, quoteContractMigrations, RUNTIME_AUXILIARY_STEP, runtimeAuditMigrations } from "../managed-schema";
 
 type Step = { id: string; file: string; sha256: string; kind: "schema" | "foundation" };
 export type BootstrapManifest = {
@@ -248,6 +248,14 @@ function validateManagedStructure(db: Database.Database, bundle: BootstrapBundle
 }
 
 function validateBusinessHistory(db: Database.Database, complete: boolean) {
+  const auditExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='openjiuwen_agent_calls'").get();
+  // Do not falsely stamp the historical privacy cleanup or change audit rows as
+  // part of a structural upgrade. Completed legacy startup already records it.
+  if (auditExists && !db.prepare("SELECT 1 FROM schema_migrations WHERE id=?").get("20261118_openjiuwen_audit_metadata_v1"))
+    refuse("BOOTSTRAP_RUNTIME_HISTORY_MISMATCH");
+  if (db.prepare("SELECT 1 FROM fde_bootstrap_steps WHERE id=?").get(RUNTIME_AUXILIARY_STEP) &&
+      runtimeAuditMigrations.some(id => !db.prepare("SELECT 1 FROM schema_migrations WHERE id=?").get(id)))
+    refuse("BOOTSTRAP_RUNTIME_HISTORY_MISMATCH");
   const names = new Set(schemaObjects(db).map(row => row.name));
   for (const [id, objects] of Object.entries(quoteContractMigrations)) {
     const recorded = db.prepare("SELECT 1 FROM schema_migrations WHERE id=?").get(id);
