@@ -7,7 +7,7 @@ import { createRecycleFileStore } from "./libraryRecycleFiles";
 import { createRecycleRepositoryStore } from "./libraryRecycleRepositories";
 import type { RecycledEntry, RecycleList } from "../../../contracts/projectLibraryRecycle";
 
-function recycleOperations(tx: AppTransaction, projectId: number) {
+export function recycleOperations(tx: AppTransaction, projectId: number) {
   return {
     access: createRiskAccessReader(tx),
     files: createRecycleFileStore(tx, projectId),

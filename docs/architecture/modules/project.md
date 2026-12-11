@@ -229,3 +229,9 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 [事务仓储](../../../db/repositories/project/libraryRecycle.ts)按项目和对象查询最近一次生命周期事件。文件回收改 archivedAt，仓库回收保留原记录和绑定。记录版本、项目版本、事件回执、操作人和审计一并提交。恢复沿用 #268 的文件名称规则和 #270 的仓库名称／地址规则。原件在写事务外核对字节，在事务内复核资格、版本和原件身份。
 
 [普通文件有效性](../../../domain/project/libraryAvailability.ts)约束日常访问。回收前已有的证据关系、抽取文本和旧归档保留原有权限。资料搜索、新 AI 选材、仓库同步和普通项目导出使用有效集合。同步开始时取得的绑定版本和同步状态版本只对应当次操作，晚到的网络结果无法回写到已回收或已恢复的绑定。后续 #278 可按同一个项目、kind、id 和最近的回收事件识别清理对象。依赖和验收见[任务记录](../../tasks/277-library-recycle.md)。
+
+## 资料库回收站彻底删除（#278）
+
+在[回收站](../../../src/features/project/library/LibraryRecycleBin.tsx)中，项目管理者可针对一条真实回收记录查看删除影响并二次确认。[libraryRecycle 路由](../../../api/routers/projectLibraryRecycle.ts)使用[共享契约](../../../contracts/projectLibraryPurge.ts)解析请求，[应用用例](../../../api/application/project/libraryPurge.ts)复核当前权限、版本、最近一次回收事件和引用。[引用仓储](../../../db/repositories/project/libraryPurgeReferences.ts)识别须完整保留的历史、跨项目共享原件和本地仓库绑定；[整理任务仓储](../../../db/repositories/project-ai/organizeRepository.ts)在写入选材范围前复核资料有效性。
+
+[事务仓储](../../../db/repositories/project/libraryPurge.ts)把业务删除及审计回执一起提交，再交[文件清理](../../../api/core/project/cleanLibraryOriginal.ts)处理确认的单个原件。失败时保留待清理回执及容量占用，可按原操作重试。删除链接或绑定不访问远端 Git。[任务记录](../../tasks/278-library-purge.md)给出引用规则、共享文件边界、旧数据处理和回退限制。

@@ -108,3 +108,10 @@ Actions摘要显示执行数量及失败原因；文字结果在`isolated-test-r
 ## 资料库回收与恢复（#277）
 
 [生命周期 HTTP 回归](integration/libraryRecycle.test.ts)、[文件与历史证据回归](integration/libraryMetadata.test.ts)、[绑定与同步竞态](integration/libraryRepositories.test.ts)和[双账号浏览器回归](e2e/library-recycle.spec.ts)通过既有隔离 CI 运行。[预览与原件下载联合回归](e2e/library-recycle-preview-joint.spec.ts)保留回收前的原件地址，验证已打开页面及旧链接的访问变化、恢复后的文件字节，以及项目外账号在三个阶段的权限。
+
+## 资料库回收站彻底删除（#278）
+
+- [HTTP/SQLite 回归](integration/libraryPurge.test.ts)经真实应用入口验证双账号可见性、撤权与负责人交接、确认期间恢复或新增历史引用、跨项目共享原件、远端 Git 保留、数据库写入失败整体回滚、磁盘错误、删除原件后回执未完成、响应丢失重试、清理前后容量，以及时间线不暴露存储标识和清理凭据。并覆盖已选资料被删除后，迟到的 AI 整理请求不能写入悬空来源。
+- [原件验证](unit/libraryPurgeOriginal.test.ts)覆盖重复清理、登记与字节不一致、异常链接和存储不可用；[组件回归](libraryPurge.test.tsx)覆盖引用阻断、共享文件提示、失效确认、待清理回读以及普通成员和示例项目的入口。
+- [浏览器回归](e2e/library-purge.spec.ts)使用两名合成用户，覆盖上传、授权查看或下载、回收、恢复、再次回收、取消确认和彻底删除。检查旧原件地址、另一账号的列表及计数，还有丢失响应后核对同一操作。现有 #269、#276、#277 回归继续运行。
+- 本机只做静态核对。上述回归在隔离 CI 对本次合并候选执行，#297 的分支检查不能代替 #278 的结果。验证记录及回退边界见[任务记录](../docs/tasks/278-library-purge.md)。

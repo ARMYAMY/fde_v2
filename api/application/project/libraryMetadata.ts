@@ -1,3 +1,5 @@
+import { readLibraryStorageUsage } from "../../../db/repositories/project/libraryCapacity";
+import { requireProjectAccess } from "../../services/projectMemoryAccess";
 import { TRPCError } from "@trpc/server";
 import { canEditProject, type ProjectActor } from "../../../domain/project/access";
 import { libraryCounts, libraryNameKey, normalizeLibraryName } from "../../../domain/project/libraryMetadata";
@@ -41,4 +43,9 @@ export function updateLibraryMetadata(actor: ProjectActor, input: LibraryMetadat
     store.record({project,actorId:actor.id,entityType:"source_document",entityId:current.id,action:"source.updated",eventType:"source",title:`更新资料：${updated.title}`,occurredAt:updated.occurredAt,uniqueKey:`source:${current.id}:v${updated.version}`,beforeJson:{title:current.title,materialStage:current.materialStage,summary:current.summary},afterJson:{title:updated.title,materialStage:updated.materialStage,summary:updated.summary}});
     return updated;
   });
+}
+
+export async function getLibraryStorageUsage(actor: ProjectActor, projectId: number) {
+  await requireProjectAccess(actor, projectId, "read");
+  return readLibraryStorageUsage();
 }
