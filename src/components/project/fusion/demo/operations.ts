@@ -1,11 +1,14 @@
+import { riskCounts } from "../../../../../domain/project/riskStatus";
 import { sampleTaskTitleCheck } from "./taskTitles";
 import seed from "./sample-project.json";
 import { readBrowserData, type BrowserData } from "./data";
 import { browserProjectId } from "./enabled";
 import { mutateRisk } from "./riskMutations";
+import { readSampleRiskPeople, assignSampleRiskPeople } from "./riskPeople";
 import { mutatePlan, sampleDeletionPreview, sampleTaskDeletionPreview } from "./planMutations";
 import { mutateProjectLocalBatch } from "../localState";
 import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
+import { defaultRiskOwner } from "../../../../../domain/project/riskEditing";
 
 function overview(state: BrowserData) {
   const tasks = [
@@ -27,11 +30,11 @@ function overview(state: BrowserData) {
       milestones: { total: 0, upcoming: 0 },
       weeklyProgress: 0,
       pendingAiCandidates: 0,
-      openRisks: state.risks.filter(r => r.status !== "closed").length,
+      openRisks: riskCounts(state.risks).unclosed,
     },
   };
 }
-function read(state: BrowserData, path: string, input: Record<string, unknown>) {
+function read(state: BrowserData, path: string, input: Record<string, unknown>, userId: number) {
   switch (path) {
     case "project.get":
       return state.detail;
@@ -61,6 +64,13 @@ function read(state: BrowserData, path: string, input: Record<string, unknown>) 
       );
     case "projectRisk.list":
       return state.risks;
+    case "projectRisk.people":
+      return readSampleRiskPeople(state);
+    case "projectRisk.createDefaults":
+      if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
+      // Sample members are synthetic active accounts; never query real users.
+      return { ownerUserId: defaultRiskOwner(userId, state.detail.project.ownerUserId, state.detail.members),
+        expectedProjectVersion: state.detail.project.version };
     case "projectMemory.listSources":
       return { items: [], canReadRaw: true, nextCursor: undefined };
     case "githubIntegration.listRepositories":
@@ -101,6 +111,7 @@ function write(
   const planning = mutatePlan(state, path, input);
   if (planning.handled) return planning.result;
   const risk = mutateRisk(state, path, input);
+  if (path === "projectRisk.assignPeople") return assignSampleRiskPeople(state, input);
   if (risk.handled) return risk.result;
   switch (path) {
     case "project.update":
@@ -135,7 +146,7 @@ export function runBrowserOperation(
   const state = readBrowserData(uid, seed);
   if ((["requirement.previewDelete", "requirement.deleteWithTasks", "projectPlan.previewDeleteTask", "projectPlan.deleteTask"].includes(path)) && !state.detail.abilities.canManage)
     throw Error("只有项目负责人或系统管理员可以删除需求");
-  if (!mutation) return read(state, path, input);
+  if (!mutation) return read(state, path, input, uid);
   if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
   const result = write(state, path, input);
   if (path === "requirement.deleteWithTasks" && (result as { status: string }).status !== "deleted") return result;

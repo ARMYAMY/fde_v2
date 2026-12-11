@@ -1,0 +1,172 @@
+import { and, eq, sql } from "drizzle-orm";
+import { sourceDocuments, projects, users } from "../../schema";
+import {
+  database,
+  writeMemoryChange,
+} from "../../../api/services/projectMemoryAccess";
+import { getCatalogMember } from "./catalogRepository";
+import { projectScope } from "../../../api/repositories/accessScope";
+import {
+  canEditProject,
+  type ProjectActor,
+} from "../../../domain/project/access";
+import { TRPCError } from "@trpc/server";
+import { withinLibraryCapacity } from "../../../contracts/libraryUpload";
+
+export type UploadRow = Pick<
+  typeof sourceDocuments.$inferInsert,
+  | "projectId"
+  | "title"
+  | "occurredAt"
+  | "summary"
+  | "materialStage"
+  | "originalFileName"
+  | "fileSize"
+  | "fileSha256"
+  | "mimeType"
+  | "replacesSourceDocumentId"
+>;
+
+export function registerOriginal(
+  actor: ProjectActor,
+  row: UploadRow,
+  expectedVersion: number,
+  storageKey: string,
+  operationId: string
+) {
+  return database().transaction(
+    tx => {
+      const user = tx.select().from(users).where(eq(users.id, actor.id)).get();
+      if (user?.status !== "approved")
+        throw new TRPCError({ code: "FORBIDDEN" });
+      const project = tx
+        .select()
+        .from(projects)
+        .where(and(eq(projects.id, row.projectId), projectScope(user)))
+        .get();
+      if (!project) throw new TRPCError({ code: "NOT_FOUND" });
+      if (
+        !canEditProject(
+          user,
+          project,
+          getCatalogMember(tx, project.id, user.id) ?? null
+        )
+      )
+        throw new TRPCError({ code: "FORBIDDEN" });
+      if (
+        row.replacesSourceDocumentId &&
+        !tx
+          .select({ id: sourceDocuments.id })
+          .from(sourceDocuments)
+          .where(
+            and(
+              eq(sourceDocuments.projectId, project.id),
+              eq(sourceDocuments.id, row.replacesSourceDocumentId)
+            )
+          )
+          .get()
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "原资料不属于此项目",
+        });
+      const duplicate = tx
+        .select()
+        .from(sourceDocuments)
+        .where(
+          and(
+            eq(sourceDocuments.projectId, project.id),
+            eq(sourceDocuments.fileSha256, row.fileSha256!)
+          )
+        )
+        .get();
+      if (duplicate) {
+        if (duplicate.archivedAt || !duplicate.storageKey)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "相同内容的资料不可用",
+          });
+        return {
+          item: duplicate,
+          duplicate: true,
+          projectVersion: project.version,
+          operationId,
+        };
+      }
+      if (project.version !== expectedVersion)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "项目已更新，请刷新后重试",
+        });
+      const active = tx
+        .select({ title: sourceDocuments.title })
+        .from(sourceDocuments)
+        .where(
+          and(
+            eq(sourceDocuments.projectId, project.id),
+            sql`${sourceDocuments.archivedAt} IS NULL`
+          )
+        )
+        .all();
+      if (
+        active.some(
+          item =>
+            item.title.trim().toLowerCase() === row.title.trim().toLowerCase()
+        )
+      )
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "存在同名资料，请改名",
+        });
+      const used = tx
+        .select({
+          bytes: sql<number>`coalesce(sum(${sourceDocuments.fileSize}),0)`,
+        })
+        .from(sourceDocuments)
+        .get()!.bytes;
+      if (!withinLibraryCapacity(used, row.fileSize!))
+        throw new TRPCError({
+          code: "PAYLOAD_TOO_LARGE",
+          message: "资料总量超过100 GiB",
+        });
+      const item = tx
+        .insert(sourceDocuments)
+        .values({
+          ...row,
+          customerGroupId: project.customerGroupId,
+          sourceType: "file",
+          storageKey,
+          createdBy: user.id,
+        })
+        .returning()
+        .get();
+      const memoryRevision = writeMemoryChange(tx, {
+        project,
+        actorId: user.id,
+        entityType: "source_document",
+        entityId: item.id,
+        action: "source.file_uploaded",
+        eventType: "source",
+        title: "上传文件：" + item.title,
+        summary: item.summary,
+        occurredAt: item.occurredAt,
+        uniqueKey: "source:" + item.id + ":v0",
+        metadata: { operationId },
+        afterJson: {
+          id: item.id,
+          fileName: item.originalFileName,
+          fileSize: item.fileSize,
+          sha256: item.fileSha256,
+        },
+      });
+      return {
+        item,
+        duplicate: false,
+        operationId,
+        projectVersion: project.version + 1,
+        memoryRevision,
+      };
+    },
+    { behavior: "immediate" }
+  );
+}

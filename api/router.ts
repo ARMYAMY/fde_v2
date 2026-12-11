@@ -35,6 +35,7 @@ import { projectPlanRouter } from "./routers/projectPlan";
 import { projectStakeholderRouter } from "./routers/projectStakeholder";
 import { projectRiskRouter } from "./routers/projectRisk";
 import { deliveryRouter } from "./routers/delivery";
+import { libraryRepositoriesRouter } from "./routers/projectLibraryRepositories";
 import { githubIntegrationRouter } from "./routers/githubIntegration";
 import { quoteRouter } from "./routers/quote";
 import { quoteMemoryRouter } from "./routers/quoteMemory";
@@ -81,6 +82,7 @@ export const appRouter = createRouter({
   projectStakeholder: projectStakeholderRouter,
   projectRisk: projectRiskRouter,
   delivery: deliveryRouter,
+  libraryRepositories: libraryRepositoriesRouter,
   githubIntegration: githubIntegrationRouter,
   quote: quoteRouter,
   quoteMemory: quoteMemoryRouter,

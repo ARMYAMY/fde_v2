@@ -5,14 +5,15 @@
  * 所有 AI 产物版本化、可追溯；AI 建议与事实状态物理分离。
  */
 import { createHash } from "crypto";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import { getDb } from "../queries/connection";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { getDb, type AppDatabase } from "../queries/connection";
 import {
   actionItems,
   analysisTasks,
   customers,
   extractionCandidates,
   transcripts,
+  users,
   visitSummaries,
 } from "@db/schema";
 import {
@@ -27,6 +28,16 @@ import { buildDeltaPrompt, buildSummaryPrompt } from "../prompts/visitAnalysis";
 import { getCompensationAction, handleTaskFailure } from "./analysisTaskLifecycle";
 import { updateAnalysisTask } from "./analysisTaskStore";
 import { makeActionItemFingerprint, makeCandidateDedupeKey } from "./candidateDedupe";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
+import { getVisitMaterialRunForTask, withVisitMaterialTransaction } from "@db/repositories/customer/visitMaterialRuns";
+import { assertCanOrganizeVisitMaterialIn } from "../application/customer/visitMaterialOrganization";
+import { assertVisitAiAnalysisEnabled } from "./featureFlags";
+import { withAiActor } from "./aiResources";
+import { buildVisitAnalysisSnapshot } from "./visitAnalysisHistory";
+import {
+  hasVisitAnalysisHistoryTable,
+  insertVisitAnalysisSnapshot,
+} from "@db/repositories/customer/visitAnalysisHistory";
 
 // ── 工具 ──────────────────────────────────────────────────
 
@@ -72,7 +83,12 @@ function computeInputHash(parts: {
 
 // ── Step A+B：拜访分析主流程 ──────────────────────────────
 
-export async function runVisitAnalysis(taskId: number): Promise<void> {
+export async function runVisitAnalysis(
+  taskId: number,
+  // Worker-provided claim generation. Selected text is always loaded from the
+  // persisted task binding, never accepted as a caller-supplied model input.
+  claim?: { version: number },
+): Promise<void> {
   const db = getDb();
 
   const taskRows = await db
@@ -84,9 +100,43 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
   if (!task || task.type !== "visit_analysis" || !task.customerId) return;
 
   const customerId = task.customerId;
+  const materialRef = getVisitMaterialRunForTask(taskId);
+  const versioned = materialRef !== undefined || task.customerGroupId !== null;
+  if (versioned && (task.status !== "running" || (claim && claim.version !== task.version))) return;
+  let material: ReturnType<typeof assertCanOrganizeVisitMaterialIn> | undefined;
+  function activeActor(reader: Pick<AppDatabase, "select">) {
+    const actor = task.createdBy == null ? undefined : reader.select({
+      id: users.id, role: users.role, status: users.status, mustChangePassword: users.mustChangePassword,
+    }).from(users).where(eq(users.id, task.createdBy)).get();
+    if (!actor || actor.status !== "approved" || actor.mustChangePassword) {
+      throw new Error("发起人已无权整理该拜访资料");
+    }
+    return actor;
+  }
+  let taskVersion = task.version;
+  const runningTask = () => and(
+    eq(analysisTasks.id, taskId),
+    eq(analysisTasks.status, "running"),
+    eq(analysisTasks.version, taskVersion),
+  );
+
+  async function reportProgress(step: string, progress: number) {
+    if (!versioned) {
+      await updateAnalysisTask(taskId, { step, progress });
+      return;
+    }
+    const updated = db.update(analysisTasks).set({
+      step,
+      progress,
+      version: sql`${analysisTasks.version} + 1`,
+      updatedAt: new Date(),
+    }).where(runningTask()).returning({ version: analysisTasks.version }).get();
+    if (!updated) throw new Error("整理任务已变化");
+    taskVersion = updated.version;
+  }
 
   try {
-    await updateAnalysisTask(taskId, { step: "loading", progress: 5 });
+    await reportProgress("loading", 5);
 
     // 1. 加载拜访与原稿
     const custRows = await db.select().from(customers).where(eq(customers.id, customerId)).limit(1);
@@ -94,12 +144,25 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
     if (!customer) throw new Error(`拜访记录不存在：customerId=${customerId}`);
     if (!customer.customerGroupId) throw new Error("该拜访未关联客户分组，请先运行迁移脚本");
 
-    const trRows = await db
-      .select()
+    if (versioned && (!materialRef || materialRef.visitId !== customerId ||
+      materialRef.customerGroupId !== task.customerGroupId || customer.source === "deleted" ||
+      task.customerGroupId !== customer.customerGroupId)) {
+      throw new Error("整理任务与已登记的原文版本不匹配");
+    }
+    if (versioned && !hasVisitAnalysisHistoryTable()) {
+      throw new Error("当前数据库需升级后才能保存材料版本的分析");
+    }
+    if (materialRef) {
+      assertVisitAiAnalysisEnabled();
+      material = withVisitMaterialTransaction(tx => assertCanOrganizeVisitMaterialIn(tx, activeActor(tx), materialRef));
+    } else if (customer.source === PENDING_VISIT_MATERIALS) {
+      throw new Error("整理任务缺少已登记的原文版本");
+    }
+    const transcript = material?.content ?? db
+      .select({ content: transcripts.content })
       .from(transcripts)
       .where(eq(transcripts.customerId, customerId))
-      .limit(1);
-    const transcript = trRows[0]?.content || "";
+      .get()?.content ?? "";
     if (!transcript.trim()) throw new Error("该拜访没有文字稿，无法分析");
 
     // 2. 读取该客户分组的未关闭承诺（用于判重 + 环比）
@@ -114,15 +177,23 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
         )
       );
 
-    await updateAnalysisTask(taskId, { step: "summary", progress: 20 });
+    await reportProgress("summary", 20);
+
+    const runAsInitiator = <T>(work: () => Promise<T>) => {
+      if (materialRef) {
+        assertVisitAiAnalysisEnabled();
+        withVisitMaterialTransaction(tx => assertCanOrganizeVisitMaterialIn(tx, activeActor(tx), materialRef));
+      }
+      return materialRef && task.createdBy != null ? withAiActor(task.createdBy, work) : work();
+    };
 
     // 3. Step A：生成总结
-    const summary = await chatJson(
+    const summary = await runAsInitiator(() => chatJson(
       buildSummaryPrompt({
         transcript,
         customerName: customer.name,
         industry: customer.industry,
-        visitContext: customer.meetingContext,
+        visitContext: material ? [customer.visitPurpose, material.participants].filter(Boolean).join(" · ") || customer.meetingContext : customer.meetingContext,
         existingOpenItems: openItems.map((i) => ({
           id: i.id,
           content: i.content,
@@ -131,9 +202,9 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       }),
       VisitSummarySchema,
       { maxAttempts: 2 }
-    );
+    ));
 
-    await updateAnalysisTask(taskId, { step: "action_items", progress: 55 });
+    await reportProgress("action_items", 55);
 
     // 4. 只生成候选，不写正式 action_items。AI 判重只决定候选操作语义。
     const commitments: { list: VisitSummary["commitments"]["byCustomer"]; owner: "customer" | "us" }[] = [
@@ -199,7 +270,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
     }
 
     // 5. Step B：环比（找上一次拜访的 current 总结，人工确认优先）
-    await updateAnalysisTask(taskId, { step: "delta", progress: 70 });
+    await reportProgress("delta", 70);
 
     const groupVisits = await db
       .select({ id: customers.id, visitAt: customers.visitAt, createdAt: customers.createdAt })
@@ -234,7 +305,7 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
         if (!prev || prev.status !== "done") continue;
 
         prevSummaryKey = `${prev.id}@v${prev.version}:${prev.confirmState}`;
-        const deltaResult = await chatJson(
+        const deltaResult = await runAsInitiator(() => chatJson(
           buildDeltaPrompt({
             customerName: customer.name,
             previousSummary: JSON.stringify(prev.summaryJson),
@@ -249,14 +320,14 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
           }),
           VisitDeltaSchema,
           { maxAttempts: 2 }
-        );
+        ));
         delta = deltaResult as Record<string, unknown>;
 
         break;
       }
     }
 
-    await updateAnalysisTask(taskId, { step: "saving", progress: 90 });
+    await reportProgress("saving", 90);
 
     // 6. 保存总结（版本化，只插不改）
     const inputHash = computeInputHash({
@@ -267,25 +338,45 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
       promptVersion: `${PROMPT_VERSIONS.visitSummary}+${PROMPT_VERSIONS.visitDelta}`,
     });
 
-    const versionRows = await db
-      .select({ version: visitSummaries.version })
-      .from(visitSummaries)
-      .where(eq(visitSummaries.customerId, customerId))
-      .orderBy(desc(visitSummaries.version))
-      .limit(1);
-    const nextVersion = (versionRows[0]?.version ?? 0) + 1;
+    const history = material ? {
+      materialVersion: material.version,
+      snapshot: buildVisitAnalysisSnapshot(material, summary, delta),
+    } : null;
+
+    // Preserve the existing legacy version read/transaction behavior. The new
+    // versioned path allocates its result version under its result transaction.
+    const legacyVersion = material ? undefined : (await db.select({ version: visitSummaries.version })
+      .from(visitSummaries).where(eq(visitSummaries.customerId, customerId))
+      .orderBy(desc(visitSummaries.version)).limit(1))[0]?.version;
 
     const inserted = db.transaction((tx) => {
-      tx.update(visitSummaries)
-        .set({ isCurrent: 0 })
-        .where(and(eq(visitSummaries.customerId, customerId), eq(visitSummaries.isCurrent, 1)))
-        .run();
+      const latest = material ? tx.select({ version: visitSummaries.version })
+        .from(visitSummaries)
+        .where(eq(visitSummaries.customerId, customerId))
+        .orderBy(desc(visitSummaries.version))
+        .get() : undefined;
+      if (history) {
+        if (!tx.select({ id: analysisTasks.id }).from(analysisTasks).where(runningTask()).get()) return null;
+        const visit = tx.select({ id: customers.id }).from(customers).where(and(
+          eq(customers.id, customerId),
+          eq(customers.customerGroupId, customer.customerGroupId!),
+          ne(customers.source, "deleted"),
+        )).get();
+        if (!visit) throw new Error("分析期间拜访归属已变更");
+        const currentMaterial = assertCanOrganizeVisitMaterialIn(tx, activeActor(tx), materialRef!);
+        if (currentMaterial.content !== material!.content) throw new Error("登记的材料版本已变化，请刷新后重试");
+      } else {
+        tx.update(visitSummaries)
+          .set({ isCurrent: 0 })
+          .where(and(eq(visitSummaries.customerId, customerId), eq(visitSummaries.isCurrent, 1)))
+          .run();
+      }
       const saved = tx
         .insert(visitSummaries)
         .values({
           customerId,
-          version: nextVersion,
-          isCurrent: 1,
+          version: ((material ? latest?.version : legacyVersion) ?? 0) + 1,
+          isCurrent: material ? 0 : 1,
           summaryJson: summary as Record<string, unknown>,
           deltaJson: delta,
           promptVersion: `${PROMPT_VERSIONS.visitSummary}+${PROMPT_VERSIONS.visitDelta}`,
@@ -310,7 +401,9 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
             evidenceQuote: candidate.evidenceQuote,
             evidenceStart: candidate.evidenceStart,
             evidenceEnd: candidate.evidenceEnd,
-            dedupeKey: candidate.dedupeKey,
+            dedupeKey: material
+              ? sha256(`material:${material.version}:${candidate.dedupeKey}`)
+              : candidate.dedupeKey,
             status: "pending",
             model: LLM_CONFIG.model,
             promptVersion: PROMPT_VERSIONS.visitSummary,
@@ -318,8 +411,24 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
           .onConflictDoNothing({ target: extractionCandidates.dedupeKey })
           .run();
       }
+      if (history) {
+        insertVisitAnalysisSnapshot(tx, { summaryId: saved.id, ...history });
+        const completed = tx.update(analysisTasks).set({
+          status: "done",
+          progress: 100,
+          step: "done",
+          resultId: saved.id,
+          errorMsg: null,
+          completedAt: new Date(),
+          version: sql`${analysisTasks.version} + 1`,
+          updatedAt: new Date(),
+        }).where(runningTask()).returning({ id: analysisTasks.id }).get();
+        if (!completed) throw new Error("整理任务已变化，未保存本次结果");
+      }
       return saved;
-    });
+    }, { behavior: material ? "immediate" : "deferred" });
+
+    if (material || !inserted) return;
 
     // 7. stale 标记：本组内后续拜访的 current 总结输入已过期
     await markLaterSummariesStale(customer.customerGroupId, currentVisit);
@@ -333,6 +442,20 @@ export async function runVisitAnalysis(taskId: number): Promise<void> {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (versioned) {
+      // #209 supplies the persistent task/material binding for worker retries. Without
+      // it, retrying via the legacy queue would lose the selected version.
+      db.update(analysisTasks).set({
+        status: "failed",
+        progress: 0,
+        step: "failed",
+        errorMsg: msg,
+        completedAt: new Date(),
+        version: sql`${analysisTasks.version} + 1`,
+        updatedAt: new Date(),
+      }).where(runningTask()).run();
+      return;
+    }
     const transition = await handleTaskFailure(taskId, err);
     // 只在最终失败时落失败记录；中间重试不制造重复失败版本。
     if (transition?.status === "failed") {
@@ -403,7 +526,7 @@ export async function compensateMissingAnalyses(): Promise<number> {
   const allCustomers = await db
     .select({ id: customers.id })
     .from(customers)
-    .where(ne(customers.source, "deleted"));
+    .where(and(ne(customers.source, "deleted"), ne(customers.source, PENDING_VISIT_MATERIALS)));
 
   let created = 0;
   for (const c of allCustomers) {

@@ -1,3 +1,4 @@
+import { riskClosureError } from "../../../../../domain/project/riskStatus";
 import type { BrowserData } from "./data";
 
 export function mutateRisk(
@@ -28,11 +29,11 @@ export function mutateRisk(
         ownerUserId: null,
         createdBy: project.ownerUserId,
         version: 0,
-        sourceDocumentId: null,
+        sourceDocumentId: null, deletedAt: null, deletedBy: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       } satisfies BrowserData["risks"][number])
-    : state.risks.find(r => r.id === input.riskId);
+    : structuredClone(state.risks.find(r => r.id === input.riskId));
   if (!issue) throw Error("找不到该风险");
   if (
     creating
@@ -77,10 +78,14 @@ export function mutateRisk(
       throw Error("风险状态无效");
     issue.status = input.status;
   }
+  if (input.note != null) issue.mitigation = String(input.note).trim();
+  const invalid = riskClosureError(issue.status, issue.mitigation);
+  if (invalid) throw Error(invalid);
   if (creating) state.risks.unshift(issue);
   else {
     issue.version++;
     issue.updatedAt = new Date();
+    state.risks = state.risks.map(row => row.id === issue.id ? issue : row);
   }
-  return { handled: true, result: creating ? issue : { ok: true } };
+  return { handled: true, result: creating ? issue : { ok: true, risk: issue } };
 }

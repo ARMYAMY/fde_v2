@@ -1,3 +1,4 @@
+import { libraryRequestLimit } from "../contracts/libraryUpload";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { HttpBindings } from "@hono/node-server";
@@ -6,6 +7,7 @@ import { appRouter } from "./router";
 import { createContext } from "./context";
 import { projectFiles } from "./routes/projectFiles";
 import { projectArchitecture } from "./routes/projectArchitecture";
+import { projectRiskImages } from "./routes/projectRiskImages";
 import { openjiuwenDataRoutes } from "./routes/openjiuwenData";
 import { aiRoutes } from "./routes/ai";
 import { mcpRoutes } from "./routes/mcp";
@@ -17,9 +19,14 @@ import { authRoutes } from "./routes/auth";
 /** Same production HTTP routes, without binding a port or starting workers. */
 export function createApp() {
   const app = new Hono<{ Bindings: HttpBindings }>();
+  const uploadBodyLimit = bodyLimit({ maxSize: libraryRequestLimit });
   const normalBodyLimit = bodyLimit({ maxSize: 50 * 1024 * 1024 });
   // Transcription authenticates first and bounds upload bytes/time itself.
-  app.use((c, next) => c.req.path === "/api/ai/transcribe" ? next() : normalBodyLimit(c, next));
+  app.use((c, next) => {
+    if (c.req.path === "/api/ai/transcribe") return next();
+    const limit = c.req.path === "/api/project-files/upload" ? uploadBodyLimit : normalBodyLimit;
+    return limit(c, next);
+  });
   const trpcHandler = (c: Context<{ Bindings: HttpBindings }>) =>
     fetchRequestHandler({
       endpoint: "/api/trpc",
@@ -41,6 +48,7 @@ export function createApp() {
   app.route("/api/auth", authRoutes);
   app.route("/api/project-files", projectFiles);
   app.route("/api/project-architecture", projectArchitecture);
+  app.route("/api/project-risk-images", projectRiskImages);
   app.route("/api/openjiuwen-data", openjiuwenDataRoutes);
   app.route("/api/ai", aiRoutes);
   app.route("/api/mcp", mcpRoutes);

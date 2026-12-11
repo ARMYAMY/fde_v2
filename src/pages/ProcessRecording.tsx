@@ -33,6 +33,12 @@ import { Input } from '@/components/ui/input';
 import { GameIcon } from "@/components/icons/GameIcon";
 import { presetIconSvg } from "@/components/icons/presetIcons";
 import { findProjectDetailTab } from '@/components/project/projectDetailTabs';
+import { createBusinessId } from '@/lib/businessId';
+import { MAX_VISIT_MATERIAL_LENGTH } from '@contracts/visitMaterials';
+import { KnowledgePackReview } from '@/components/knowledge-pack/KnowledgePackReview';
+import { invalidReviewNumbers, reviewRecord } from '@/components/knowledge-pack/reviewFields';
+import { parseMaterialContext } from '@/components/knowledge-pack/materialContext';
+import { ExistingVisitRecording } from '@/components/knowledge-pack/ExistingVisitRecording';
 
  type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
  type Mode = 'audio' | 'text';
@@ -53,6 +59,10 @@ interface ProcessState {
   participants: string;
   customerGroupId: number | null; // v2.1：选中的客户分组（null = 新建）
   visitAt: string;                // v2.1：真实拜访时间（datetime-local）
+  materialSubmissionId: string | null;
+  textFileName: string | null;
+  textFileStatus: 'reading' | 'invalid' | null;
+  reviewNumberDrafts: Record<string, string>;
 }
 
 const STORAGE_KEY = 'fde_generate_state';
@@ -76,11 +86,16 @@ function saveState(state: ProcessState) {
       transcript: state.transcript ? { text: state.transcript.text } : null,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storable));
-  } catch { /* ignore */ }
+    return true;
+  } catch { return false; }
 }
 
-function clearSavedState() {
-  localStorage.removeItem(STORAGE_KEY);
+function clearSavedState(materialSubmissionId?: string) {
+  try {
+    if (!materialSubmissionId || loadSavedState()?.materialSubmissionId === materialSubmissionId) {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch { /* ignore */ }
 }
 
 /** 与后端 visitAt 校验一致的 5 分钟时钟容差；datetime-local 的 max 取本地时间。 */
@@ -115,6 +130,10 @@ const initialState: ProcessState = {
   participants: '',
   customerGroupId: null,
   visitAt: '',
+  materialSubmissionId: null,
+  textFileName: null,
+  textFileStatus: null,
+  reviewNumberDrafts: {},
 };
 
 /** 生成客户知识包的主 CTA：纯色品牌红，禁用态保持高对比，音频/文字两种模式共用。 */
@@ -142,6 +161,10 @@ function restoreDraft(): RestoredDraft {
   if (!saved) return { state: initialState, interrupted: null };
 
   const merged = { ...initialState, ...saved } as ProcessState;
+  if (merged.textFileStatus === 'reading') {
+    merged.textFileStatus = 'invalid';
+    merged.error = '文件读取中断，请重新选择文件或修正正文。';
+  }
   if (merged.step === 'transcribing' || merged.step === 'processing') {
     const interrupted = merged.step;
     const normalized: ProcessState = {
@@ -176,6 +199,13 @@ function returnDestination(source: unknown) {
 }
 
 export default function ProcessRecording() {
+  const { search } = useLocation();
+  const context = parseMaterialContext(search);
+  if (context === 'invalid') return <main className="p-6"><p role="alert">原拜访材料引用不完整或无效，请从客户沟通记录重新进入。不会改为新建拜访。</p><Link to="/customers">返回客户总览</Link></main>;
+  return context ? <ExistingVisitRecording context={context} /> : <NewVisitRecording />;
+}
+
+function NewVisitRecording() {
   const { state: navigationState } = useLocation();
   const back = returnDestination(navigationState?.knowledgePackFrom);
   const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();
@@ -184,12 +214,17 @@ export default function ProcessRecording() {
   const [state, setState] = useState<ProcessState>(bootState.state);
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [registeredVisitSlug, setRegisteredVisitSlug] = useState<string | null>(null);
   const [streamText, setStreamText] = useState('');
   const [cancelNotice, setCancelNotice] = useState(() => bootState.interrupted ? interruptedNotice(bootState.interrupted) : '');
   const abortRef = useRef<AbortController | null>(null);
   const transcribeAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
+  const textFileRequest = useRef(0);
+  const materialSaveInFlight = useRef(false);
+  const packSaveInFlight = useRef(false);
+  const [reviewDraftSaveFailed, setReviewDraftSaveFailed] = useState(false);
   const utils = trpc.useUtils();
   const { user } = useAuth();
 
@@ -221,7 +256,17 @@ export default function ProcessRecording() {
   // ── Mode Switch ─────────────────────────────────────────
 
   const switchMode = (mode: Mode) => {
-    setState({ ...initialState, mode });
+    if (materialSaveInFlight.current || state.mode === mode) return;
+    textFileRequest.current++;
+    setStreamText('');
+    setCancelNotice('');
+    setReviewDraftSaveFailed(false);
+    // 仅清理上一种输入方式的材料及生成状态；客户归属与拜访信息由 update 保留并存入草稿。
+    update({
+      step: 'upload', mode, file: null, transcript: null, textInput: '',
+      rawResponse: '', parsedJson: null, error: '', materialSubmissionId: null,
+      textFileName: null, textFileStatus: null, reviewNumberDrafts: {},
+    });
   };
 
   // ── File Upload (Audio) ─────────────────────────────────
@@ -256,18 +301,24 @@ export default function ProcessRecording() {
   // ── File Upload (Text) ──────────────────────────────────
 
   const handleTextFileSelect = useCallback(async (file: File) => {
+    if (materialSaveInFlight.current) return;
+    const request = ++textFileRequest.current;
+    const rejectFile = (error: string) => update({
+      file: null, textFileName: null, textFileStatus: 'invalid', error,
+    });
     const validExts = ['.txt', '.md', '.doc', '.docx'];
     const isValidExt = validExts.some(ext => file.name.toLowerCase().endsWith(ext));
 
     if (!isValidExt) {
-      update({ error: '不支持的文件格式。请上传 txt, md, doc, docx 格式的文件。' });
+      rejectFile('不支持的文件格式。请上传 txt, md, doc, docx 格式的文件。');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      update({ error: '文件大小超过 5MB 限制。' });
+      rejectFile('文件大小超过 5MB 限制。');
       return;
     }
 
+    update({ file: null, textFileName: null, textFileStatus: 'reading', error: '' });
     try {
       let text = '';
       const name = file.name.toLowerCase();
@@ -278,13 +329,19 @@ export default function ProcessRecording() {
         text = result.value;
       } else {
         // txt, md
-        text = await file.text();
+        text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
       }
 
-      update({ file, textInput: text, error: '' });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : '文件读取失败';
-      update({ error: `文件解析失败: ${msg}` });
+      if (request !== textFileRequest.current) return;
+      if (!text.trim() || text.includes('\0') || text.length > MAX_VISIT_MATERIAL_LENGTH) {
+        rejectFile('文件没有可保存的正文，或正文超过长度限制。');
+        return;
+      }
+      update({ file, textFileName: file.name, textInput: text, textFileStatus: null, error: '' });
+    } catch {
+      if (request === textFileRequest.current) {
+        rejectFile('文件无法读取，请重新选择文件或粘贴正文。');
+      }
     }
   }, [update]);
 
@@ -383,6 +440,7 @@ export default function ProcessRecording() {
         step: 'review',
         rawResponse: response,
         parsedJson: json,
+        reviewNumberDrafts: {},
         error: json ? '' : 'AI 返回的内容无法解析为有效 JSON，建议点击“重新处理”重试，或查看原始响应手动处理。',
       });
     } catch (err: unknown) {
@@ -410,8 +468,15 @@ export default function ProcessRecording() {
 
   // ── Step 3: Save ────────────────────────────────────────
 
+  const handleReviewEdit = (parsedJson: object, reviewNumberDrafts: Record<string, string>) => {
+    const edited = { ...state, parsedJson, reviewNumberDrafts };
+    setReviewDraftSaveFailed(!saveState(edited));
+    setState(edited);
+  };
+
   const handleSave = async () => {
-    if (!state.parsedJson || !state.customerName) return;
+    if (packSaveInFlight.current || !reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || !state.customerName) return;
+    if (invalidReviewNumbers(state.reviewNumberDrafts)) return;
     if (!state.customerIndustry) {
       update({ error: '请选择客户行业' });
       return;
@@ -420,6 +485,7 @@ export default function ProcessRecording() {
       update({ error: '请填写第几次拜访' });
       return;
     }
+    packSaveInFlight.current = true;
     setSaving(true);
 
     // slug = name-normalized + visitNumber，确保同一客户不同次拜访有不同记录
@@ -455,7 +521,7 @@ export default function ProcessRecording() {
         newCustomerGroupName: state.customerGroupId == null ? state.customerName.trim() : undefined,
         visitAt: visitAtSec,
       });
-      update({ step: 'saved' });
+      update({ step: 'saved', error: '' });
       clearSavedState();
       if (result.analysisTaskId) {
         setCancelNotice('材料包已保存，AI 正在后台生成本次拜访总结与环比分析，稍后可在客户详情页查看');
@@ -464,19 +530,87 @@ export default function ProcessRecording() {
       const msg = err instanceof Error ? err.message : '保存失败';
       update({ error: `保存到数据库失败: ${msg}` });
     } finally {
+      packSaveInFlight.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleSaveMaterials = async () => {
+    if (materialSaveInFlight.current || state.textFileStatus === 'reading') return;
+    if (state.textFileStatus === 'invalid') {
+      update({ error: '当前文件无法读取，请重新选择文件或修正正文。' });
+      return;
+    }
+    if (!state.customerName.trim() || !state.textInput.trim()) {
+      update({ error: '请选择客户或填写新客户名称，并粘贴正文或上传可读文件。' });
+      return;
+    }
+    if (state.textInput.length > MAX_VISIT_MATERIAL_LENGTH) {
+      update({ error: '正文超过长度限制，请缩短后再保存。' });
+      return;
+    }
+    const visitAt = state.visitAt ? Math.floor(new Date(state.visitAt).getTime() / 1000) : undefined;
+    if (visitAt !== undefined && (!Number.isFinite(visitAt) || state.visitAt > visitAtMaxValue())) {
+      update({ error: '请填写有效且不晚于当前时间的拜访时间。' });
+      return;
+    }
+    const materialSubmissionId = state.materialSubmissionId ?? createBusinessId();
+    const draft = { ...state, materialSubmissionId, error: '' };
+    const fullDraftSaved = saveState(draft);
+    // 大文件可能放不进草稿；保留同一提交标识，重新提供原文即可安全重试。
+    if (!fullDraftSaved && !saveState({
+      ...draft, textInput: '', transcript: null, rawResponse: '', parsedJson: null,
+      error: draft.textFileName
+        ? '浏览器仅保留了拜访信息。请重新选择同名原文件，再重试本次登记。'
+        : '浏览器仅保留了拜访信息。请重新粘贴原文，再重试本次登记。',
+    })) {
+      update({ error: '浏览器无法保存本次登记的重试信息。请保留本页输入，释放浏览器存储空间或允许网站存储后重试。' });
+      return;
+    }
+    update({ materialSubmissionId, error: '' });
+    materialSaveInFlight.current = true;
+    setSaving(true);
+    try {
+      const result = await utils.client.customer.saveVisitMaterials.mutate({
+        submissionId: materialSubmissionId,
+        customerGroupId: state.customerGroupId ?? undefined,
+        newCustomerName: state.customerGroupId == null ? state.customerName.trim() : undefined,
+        visitAt,
+        visitNumber: state.visitNumber,
+        visitPurpose: state.visitPurpose.trim() || undefined,
+        participants: state.participants.trim() || undefined,
+        content: state.textInput,
+        fileName: state.textFileName ?? undefined,
+      });
+      setRegisteredVisitSlug(result.slug);
+      update({ step: 'saved', customerName: result.customerName });
+      clearSavedState(materialSubmissionId);
+      void utils.customer.list.invalidate();
+      void utils.customer.listByName.invalidate();
+      void utils.customerGroup.list.invalidate();
+      void utils.customerGroup.getMaster.invalidate();
+      void utils.customerGroup.directory.invalidate();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '保存资料失败，请重试。';
+      update({ error: fullDraftSaved ? message : `${message} 如需刷新，请保留原文件或复制正文以便重试。` });
+    } finally {
+      materialSaveInFlight.current = false;
       setSaving(false);
     }
   };
 
   const handleReset = () => {
+    setRegisteredVisitSlug(null);
     setState(initialState);
     clearSavedState();
   };
 
   // 解析失败/需要调整时回到输入页重试：保留客户信息与材料，只清空上一次模型结果。
   const handleRetry = () => {
+    if (packSaveInFlight.current) return;
     setStreamText('');
-    update({ step: 'upload', error: '', rawResponse: '', parsedJson: null });
+    setReviewDraftSaveFailed(false);
+    update({ step: 'upload', error: '', rawResponse: '', parsedJson: null, reviewNumberDrafts: {} });
     setCancelNotice('已保留客户信息与材料，可直接重新生成客户知识包。');
   };
 
@@ -502,7 +636,7 @@ export default function ProcessRecording() {
   // ── Render ──────────────────────────────────────────────
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="mx-auto min-w-0 max-w-6xl space-y-6">
       {/* Header */}
       <div className="space-y-2">
         <Link to={back.path} replace className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-600 hover:bg-black/5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed1c24]">
@@ -510,8 +644,8 @@ export default function ProcessRecording() {
           {back.label}
         </Link>
         <div>
-          <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#18181b]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>录音处理</h1>
-          <p className="text-sm text-[#71717a]">上传音频自动转写，或直接上传已转写文字，AI 生成客户知识包</p>
+          <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#18181b]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>知识包生成</h1>
+          <p className="text-sm text-[#71717a]">将本次沟通资料整理成客户知识包，核对后保存；也可先保存资料，稍后处理。</p>
         </div>
       </div>
 
@@ -536,12 +670,12 @@ export default function ProcessRecording() {
 
       {/* Progress Steps */}
       {state.step !== 'saved' && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2" aria-label="知识包生成步骤">
           {[
-            { key: 'upload', label: '输入' },
+            { key: 'upload', label: '添加资料' },
             ...(state.mode === 'audio' ? [{ key: 'transcribing', label: '转写' }] : []),
-            { key: 'processing', label: 'AI处理' },
-            { key: 'review', label: '审核' },
+            { key: 'processing', label: '整理并预览' },
+            { key: 'review', label: '核对与保存' },
           ].map((s, i, arr) => {
             const stepOrder: Step[] = ['upload', 'transcribing', 'processing', 'review', 'saved'];
             const currentIdx = stepOrder.indexOf(state.step);
@@ -573,7 +707,7 @@ export default function ProcessRecording() {
         <Card className="border-red-200 bg-red-50/50">
           <CardContent className="p-4 flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-red-700">{state.error}</p>
+            <p role="alert" className="text-sm text-red-700">{state.error}</p>
           </CardContent>
         </Card>
       )}
@@ -601,12 +735,148 @@ export default function ProcessRecording() {
       /*  MODE: UPLOAD                              */}
       {/* ═══════════════════════════════════════════ */}
       {state.step === 'upload' && (
-        <div className="space-y-5">
+        <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+          {/* Metadata Form */}
+          <Card className="h-fit min-w-0">
+            <CardContent className="p-5 space-y-4">
+              <h2 className="text-sm font-semibold text-zinc-900">客户与本次拜访</h2>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
+                    客户名称 <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    disabled={saving}
+                    value={state.customerGroupId == null ? '__new__' : String(state.customerGroupId)}
+                    onChange={e => {
+                      if (e.target.value === '__new__') {
+                        update({ customerGroupId: null });
+                      } else {
+                        const gid = parseInt(e.target.value);
+                        const g = customerGroups?.find(x => x.id === gid);
+                        update({ customerGroupId: gid, customerName: g?.name || '' });
+                      }
+                    }}
+                    className={formSelectClass}
+                  >
+                    <option value="__new__">＋ 新建客户…</option>
+                    {customerGroups?.map(g => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}{g.visitCount > 0 ? `（已有 ${g.visitCount} 次拜访）` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {state.customerGroupId == null && (
+                    <Input
+                      className="mt-2"
+                      disabled={saving}
+                      value={state.customerName}
+                      onChange={e => update({ customerName: e.target.value })}
+                      placeholder="输入新客户名称，例如：演示制造企业"
+                    />
+                  )}
+                  {state.customerGroupId == null && state.customerName.trim() && customerGroups?.some(
+                    g => g.name.trim().toLowerCase().replace(/[\s\u3000]+/g, '') === state.customerName.trim().toLowerCase().replace(/[\s\u3000]+/g, '')
+                  ) && (
+                    <p className="text-xs text-orange-600 mt-1">
+                      提示：已有同名客户分组，建议直接从下拉框选择，避免重复建组
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
+                    客户行业 <span className="text-[#a1a1aa]">(生成知识包时必填)</span>
+                  </label>
+                  <select
+                    disabled={saving}
+                    value={state.customerIndustry}
+                    onChange={e => update({ customerIndustry: e.target.value })}
+                    className={formSelectClass}
+                  >
+                    <option value="">请选择客户行业</option>
+                    <option value="农林牧渔业">农林牧渔业</option>
+                    <option value="采矿业">采矿业</option>
+                    <option value="制造业">制造业</option>
+                    <option value="电力、热力、燃气及水生产和供应业">电力、热力、燃气及水生产和供应业</option>
+                    <option value="建筑业">建筑业</option>
+                    <option value="批发和零售业">批发和零售业</option>
+                    <option value="交通运输、仓储和邮政业">交通运输、仓储和邮政业</option>
+                    <option value="住宿和餐饮业">住宿和餐饮业</option>
+                    <option value="信息传输、软件和信息技术服务业">信息传输、软件和信息技术服务业</option>
+                    <option value="金融业">金融业</option>
+                    <option value="房地产业">房地产业</option>
+                    <option value="租赁和商务服务业">租赁和商务服务业</option>
+                    <option value="科学研究和技术服务业">科学研究和技术服务业</option>
+                    <option value="水利、环境和公共设施管理业">水利、环境和公共设施管理业</option>
+                    <option value="居民服务、修理和其他服务业">居民服务、修理和其他服务业</option>
+                    <option value="教育">教育</option>
+                    <option value="卫生和社会工作">卫生和社会工作</option>
+                    <option value="文化、体育和娱乐业">文化、体育和娱乐业</option>
+                    <option value="公共管理、社会保障和社会组织">公共管理、社会保障和社会组织</option>
+                    <option value="国际组织">国际组织</option>
+                  </select>
+                  {!state.customerIndustry && (
+                    <p className="text-xs text-red-500 mt-1">请选择客户行业</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
+                    第几次拜访 <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    disabled={saving}
+                    value={state.visitNumber}
+                    onChange={e => update({ visitNumber: parseInt(e.target.value) || 1 })}
+                    className={formSelectClass}
+                  >
+                    {[1,2,3,4,5,6,7,8,9,10].map(n => (
+                      <option key={n} value={n}>第 {n} 次拜访</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
+                    补充说明 <span className="text-[#a1a1aa]">(可选)</span>
+                  </label>
+                  <Input
+                    disabled={saving}
+                    value={state.visitPurpose}
+                    onChange={e => update({ visitPurpose: e.target.value })}
+                    placeholder="例如：技术交流、首次破冰、Demo演示..."
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
+                    拜访时间 <span className="text-[#a1a1aa]">(先保存资料时可留空)</span>
+                  </label>
+                  <Input
+                    disabled={saving}
+                    type="datetime-local"
+                    value={state.visitAt}
+                    max={visitAtMaxValue()}
+                    onChange={e => update({ visitAt: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">参会角色</label>
+                <Input
+                  disabled={saving}
+                  value={state.participants}
+                  onChange={e => update({ participants: e.target.value })}
+                  placeholder="例如：客户CTO、我方FDE"
+                />
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="min-w-0 space-y-5">
+            <div><h2 className="text-sm font-semibold text-zinc-900">添加拜访资料</h2><p className="mt-1 text-xs leading-5 text-zinc-500">当前一次处理一份正文；切换输入方式会保留客户与拜访信息，当前材料需重新选择或填写。同次补录与多批材料仍由后续入口接入。</p></div>
           {/* Mode Switcher */}
           <Card>
             <CardContent className="p-5">
               <p className="text-xs text-[#71717a] mb-3 font-medium">选择输入方式</p>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <button
                   onClick={() => switchMode('audio')}
                   className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left ${
@@ -643,133 +913,6 @@ export default function ProcessRecording() {
                     <p className="text-xs text-[#71717a]">直接 AI 处理，跳过转写</p>
                   </div>
                 </button>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Metadata Form */}
-          <Card>
-            <CardContent className="p-5 space-y-4">
-              <p className="text-xs text-[#71717a] font-medium">客户信息（帮助 AI 更精准分析）</p>
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    客户名称 <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    value={state.customerGroupId == null ? '__new__' : String(state.customerGroupId)}
-                    onChange={e => {
-                      if (e.target.value === '__new__') {
-                        update({ customerGroupId: null });
-                      } else {
-                        const gid = parseInt(e.target.value);
-                        const g = customerGroups?.find(x => x.id === gid);
-                        update({ customerGroupId: gid, customerName: g?.name || '' });
-                      }
-                    }}
-                    className={formSelectClass}
-                  >
-                    <option value="__new__">＋ 新建客户…</option>
-                    {customerGroups?.map(g => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}{g.visitCount > 0 ? `（已有 ${g.visitCount} 次拜访）` : ''}
-                      </option>
-                    ))}
-                  </select>
-                  {state.customerGroupId == null && (
-                    <Input
-                      className="mt-2"
-                      value={state.customerName}
-                      onChange={e => update({ customerName: e.target.value })}
-                      placeholder="输入新客户名称，例如：演示制造企业"
-                    />
-                  )}
-                  {state.customerGroupId == null && state.customerName.trim() && customerGroups?.some(
-                    g => g.name.trim().toLowerCase().replace(/[\s\u3000]+/g, '') === state.customerName.trim().toLowerCase().replace(/[\s\u3000]+/g, '')
-                  ) && (
-                    <p className="text-xs text-orange-600 mt-1">
-                      提示：已有同名客户分组，建议直接从下拉框选择，避免重复建组
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    客户行业 <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    value={state.customerIndustry}
-                    onChange={e => update({ customerIndustry: e.target.value })}
-                    className={formSelectClass}
-                  >
-                    <option value="">请选择客户行业</option>
-                    <option value="农林牧渔业">农林牧渔业</option>
-                    <option value="采矿业">采矿业</option>
-                    <option value="制造业">制造业</option>
-                    <option value="电力、热力、燃气及水生产和供应业">电力、热力、燃气及水生产和供应业</option>
-                    <option value="建筑业">建筑业</option>
-                    <option value="批发和零售业">批发和零售业</option>
-                    <option value="交通运输、仓储和邮政业">交通运输、仓储和邮政业</option>
-                    <option value="住宿和餐饮业">住宿和餐饮业</option>
-                    <option value="信息传输、软件和信息技术服务业">信息传输、软件和信息技术服务业</option>
-                    <option value="金融业">金融业</option>
-                    <option value="房地产业">房地产业</option>
-                    <option value="租赁和商务服务业">租赁和商务服务业</option>
-                    <option value="科学研究和技术服务业">科学研究和技术服务业</option>
-                    <option value="水利、环境和公共设施管理业">水利、环境和公共设施管理业</option>
-                    <option value="居民服务、修理和其他服务业">居民服务、修理和其他服务业</option>
-                    <option value="教育">教育</option>
-                    <option value="卫生和社会工作">卫生和社会工作</option>
-                    <option value="文化、体育和娱乐业">文化、体育和娱乐业</option>
-                    <option value="公共管理、社会保障和社会组织">公共管理、社会保障和社会组织</option>
-                    <option value="国际组织">国际组织</option>
-                  </select>
-                  {!state.customerIndustry && (
-                    <p className="text-xs text-red-500 mt-1">请选择客户行业</p>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    第几次拜访 <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    value={state.visitNumber}
-                    onChange={e => update({ visitNumber: parseInt(e.target.value) || 1 })}
-                    className={formSelectClass}
-                  >
-                    {[1,2,3,4,5,6,7,8,9,10].map(n => (
-                      <option key={n} value={n}>第 {n} 次拜访</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    补充说明 <span className="text-[#a1a1aa]">(可选)</span>
-                  </label>
-                  <Input
-                    value={state.visitPurpose}
-                    onChange={e => update({ visitPurpose: e.target.value })}
-                    placeholder="例如：技术交流、首次破冰、Demo演示..."
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
-                    拜访时间 <span className="text-[#a1a1aa]">(默认现在，补录时可改)</span>
-                  </label>
-                  <Input
-                    type="datetime-local"
-                    value={state.visitAt}
-                    max={visitAtMaxValue()}
-                    onChange={e => update({ visitAt: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">参会角色</label>
-                <Input
-                  value={state.participants}
-                  onChange={e => update({ participants: e.target.value })}
-                  placeholder="例如：客户CTO、我方FDE"
-                />
               </div>
             </CardContent>
           </Card>
@@ -906,6 +1049,7 @@ export default function ProcessRecording() {
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => textFileInputRef.current?.click()}
+                    disabled={saving}
                     className="inline-flex items-center gap-2 px-4 py-2 border border-[#e4e4e7] text-[#3f3f46] text-sm rounded-lg hover:bg-[#fafafa] transition-colors"
                   >
                     <Upload className="w-4 h-4" />
@@ -917,6 +1061,7 @@ export default function ProcessRecording() {
                     accept=".txt,.md,.doc,.docx"
                     onChange={e => {
                       const f = e.target.files?.[0];
+                      e.target.value = '';
                       if (f) handleTextFileSelect(f);
                     }}
                     className="hidden"
@@ -925,15 +1070,18 @@ export default function ProcessRecording() {
                 </div>
 
                 {/* File info if uploaded */}
-                {state.file && state.mode === 'text' && (
+                {state.textFileName && (
                   <div className="flex items-center gap-3 p-3 bg-[#fafafa] rounded-lg border border-[#f4f4f5]">
                     <FileText className="w-5 h-5 text-[#ed1c24]" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-[#18181b] truncate">{state.file.name}</p>
-                      <p className="text-xs text-[#71717a]">{(state.file.size / 1024).toFixed(1)} KB</p>
+                      <p className="text-sm font-medium text-[#18181b] truncate">{state.textFileName}</p>
+                      {state.file && <p className="text-xs text-[#71717a]">{(state.file.size / 1024).toFixed(1)} KB</p>}
                     </div>
                     <button
-                      onClick={() => update({ file: null })}
+                      type="button"
+                      aria-label="移除文字文件"
+                      disabled={saving}
+                      onClick={() => update({ file: null, textFileName: null })}
                       className="p-1 rounded hover:bg-black/5 text-[#a1a1aa]"
                     >
                       <X className="w-4 h-4" />
@@ -952,7 +1100,12 @@ export default function ProcessRecording() {
                 >
                   <textarea
                     value={state.textInput}
-                    onChange={e => update({ textInput: e.target.value })}
+                    aria-label="拜访原文"
+                    disabled={saving}
+                    onChange={e => {
+                      textFileRequest.current++;
+                      update({ textInput: e.target.value, file: null, textFileName: null, textFileStatus: null, error: '' });
+                    }}
                     placeholder="请粘贴或拖拽上传录音转写文字内容...&#10;&#10;建议保留：&#10;- 说话人标识（如：发言人1、发言人2）&#10;- 时间戳&#10;- 原始对话内容&#10;&#10;AI 会基于此内容生成完整的客户知识包。"
                     className="w-full h-72 p-5 text-sm text-[#3f3f46] leading-relaxed bg-transparent resize-none focus:outline-none rounded-2xl"
                     style={{ minHeight: 280 }}
@@ -964,10 +1117,19 @@ export default function ProcessRecording() {
                   )}
                 </div>
 
-                {/* Process button */}
+                <button
+                  type="button"
+                  onClick={handleSaveMaterials}
+                  disabled={saving || state.textFileStatus === 'reading'}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg border border-zinc-300 text-zinc-700 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50"
+                >
+                  <Save className="w-4 h-4" />
+                  {saving ? '保存中…' : '先保存资料'}
+                </button>
+                {state.textFileStatus === 'reading' && <p role="status" className="text-xs text-zinc-500">正在读取文件…</p>}
                 <button
                   onClick={handleProcess}
-                  disabled={!canProcess || !hasTeamAi}
+                  disabled={saving || !canProcess || !hasTeamAi || state.textFileStatus !== null}
                   className={processCtaClass}
                 >
                   <Sparkles className="w-4 h-4" />
@@ -981,6 +1143,7 @@ export default function ProcessRecording() {
               </CardContent>
             </Card>
           )}
+          </div>
         </div>
       )}
 
@@ -1023,7 +1186,7 @@ export default function ProcessRecording() {
             </div>
             <p className="text-lg font-medium text-[#18181b]">AI 正在处理内容...</p>
             <p className="text-sm text-[#71717a] max-w-md mx-auto">
-              使用 qwen3.8-27b 模型分析{state.mode === 'audio' ? '对话' : '文字'}内容，提取客户画像、痛点、AI机会点、话术、FAQ 等信息
+              正在分析{state.mode === 'audio' ? '转写' : '文字'}内容，提取客户画像、痛点、场景及待核对事项。
             </p>
             <div className="flex flex-wrap justify-center gap-2 mt-4">
               {['客户画像', '业务痛点', 'AI场景', '拜访策略', '话术库', 'FAQ', '风险红线'].map(tag => (
@@ -1063,45 +1226,18 @@ export default function ProcessRecording() {
       {/* ═══════════════════════════════════════════ */}
       {state.step === 'review' && (
         <div className="space-y-4">
-          <Card>
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-sm font-semibold text-[#18181b] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#7c3aed]" />
-                  AI 处理结果
-                </h3>
-                {state.parsedJson && (
-                  <span className="px-2 py-0.5 bg-green-50 text-green-600 text-xs rounded-full">
-                    JSON 解析成功
-                  </span>
-                )}
-              </div>
+          {reviewRecord(state.parsedJson) ? <KnowledgePackReview
+            value={state.parsedJson} disabled={saving} numberDrafts={state.reviewNumberDrafts}
+            draftSaved={!reviewDraftSaveFailed} onChange={handleReviewEdit}
+          /> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法自动解析为 JSON 知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
+          {reviewDraftSaveFailed && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">浏览器无法保存当前修改草稿，内容仍在本页。关闭页面前请先保存知识包。</p>}
+          {invalidReviewNumbers(state.reviewNumberDrafts) && <p role="alert" className="text-sm text-red-600">有数字字段尚未填写正确，请修正标红字段后保存。</p>}
+          <details className="min-w-0 rounded-lg border border-zinc-200 bg-white p-4"><summary className="cursor-pointer text-xs font-medium text-zinc-500">查看原始 AI 响应（只读）</summary><pre className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap break-all text-xs leading-6 text-zinc-600">{state.rawResponse || JSON.stringify(state.parsedJson, null, 2)}</pre></details>
 
-              {state.parsedJson ? (
-                <div className="p-4 bg-[#fafafa] rounded-lg border border-[#f4f4f5] max-h-96 overflow-y-auto">
-                  <pre className="text-xs text-[#3f3f46] whitespace-pre-wrap">
-                    {JSON.stringify(state.parsedJson, null, 2)}
-                  </pre>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div className="p-3 bg-orange-50 rounded-lg border border-orange-100">
-                    <p className="text-xs text-orange-700">
-                      AI 返回的内容无法自动解析为 JSON。您可以查看原始响应并手动提取 JSON。
-                    </p>
-                  </div>
-                  <div className="p-4 bg-[#fafafa] rounded-lg border border-[#f4f4f5] max-h-96 overflow-y-auto">
-                    <pre className="text-xs text-[#3f3f46] whitespace-pre-wrap">{state.rawResponse}</pre>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
               onClick={handleSave}
-              disabled={!state.parsedJson || saving}
+              disabled={!reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || invalidReviewNumbers(state.reviewNumberDrafts) || saving}
               className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#ed1c24] text-white text-sm font-medium rounded-lg hover:bg-[#d00018] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
@@ -1109,6 +1245,7 @@ export default function ProcessRecording() {
             </button>
             <button
               onClick={handleRetry}
+              disabled={saving}
               className="inline-flex items-center gap-2 px-5 py-3 border border-[#e4e4e7] text-[#71717a] text-sm font-medium rounded-lg hover:bg-[#fafafa] transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
@@ -1128,17 +1265,19 @@ export default function ProcessRecording() {
               <CheckCircle className="w-10 h-10 text-green-500" />
             </div>
             <div>
-              <p className="text-lg font-medium text-[#18181b]">客户知识包已保存</p>
+              <p role="status" className="text-lg font-medium text-[#18181b]">
+                {registeredVisitSlug ? '已保存，待整理' : '客户知识包已保存'}
+              </p>
               <p className="text-sm text-[#71717a] mt-1">
-                {state.customerName} 的知识包已添加到客户知识库
+                {registeredVisitSlug ? `${state.customerName} 的拜访资料已保存到沟通记录` : `${state.customerName} 的知识包已添加到客户知识库`}
               </p>
             </div>
             <div className="flex justify-center gap-3">
               <Link
-                to="/customers"
+                to={registeredVisitSlug ? `/customers/${encodeURIComponent(registeredVisitSlug)}` : '/customers'}
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors"
               >
-                查看客户知识库
+                {registeredVisitSlug ? '查看沟通记录' : '查看客户知识库'}
               </Link>
               <button
                 onClick={handleReset}

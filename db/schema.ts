@@ -434,6 +434,7 @@ export const sourceDocuments = sqliteTable(
     originalFileName: text("original_file_name"),
     mimeType: text("mime_type"),
     fileSize: integer("file_size"),
+    materialStage: text("material_stage"),
     fileSha256: text("file_sha256"),
     storageKey: text("storage_key"),
     visibility: text("visibility").notNull().default("members"),
@@ -699,6 +700,8 @@ export const projectRisks = sqliteTable(
     mitigation: text("mitigation"),
     ownerUserId: integer("owner_user_id").references(() => users.id),
     status: text("status").notNull().default("open"),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     sourceDocumentId: integer("source_document_id").references(
       () => sourceDocuments.id
     ),
@@ -2356,5 +2359,21 @@ export const projectTaskCollaborators = sqliteTable(
   table => [
     uniqueIndex("idx_project_task_collaborator_unique").on(table.taskId, table.userId),
     index("idx_project_task_collaborator_project").on(table.projectId, table.taskId),
+  ]
+);
+
+export const projectRiskCollaborators = sqliteTable(
+  "project_risk_collaborators",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    riskId: integer("risk_id").notNull().references(() => projectRisks.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  table => [
+    uniqueIndex("idx_project_risk_collaborator_unique").on(table.riskId, table.userId),
+    index("idx_project_risk_collaborator_project").on(table.projectId, table.riskId),
   ]
 );

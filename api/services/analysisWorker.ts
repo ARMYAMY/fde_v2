@@ -120,7 +120,7 @@ async function pumpBody() {
         if (!task) continue;
 
         if (task.type === "visit_analysis") {
-          await runVisitAnalysis(taskId);
+          await runVisitAnalysis(taskId, { version: task.version });
         } else if (task.type === "visit_brief") {
           await runVisitBrief(taskId);
         }

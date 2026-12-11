@@ -1,3 +1,4 @@
+import { createCanvas } from "@napi-rs/canvas";
 import { test, expect, type Page } from "@playwright/test";
 import {
   loginProjectUser as login,
@@ -627,10 +628,8 @@ test("risk photos persist across reload and cancellation keeps the selected imag
   await risk.getByLabel(/^添加风险图片/).setInputFiles({
     name: filename,
     mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPioAAAAASUVORK5CYII=",
-      "base64"
-    ),
+    // The historical base64 fixture has an invalid PNG chunk CRC.
+    buffer: createCanvas(2, 2).toBuffer("image/png"),
   });
   const enlarge = risk.getByRole("button", { name: "放大 " + filename });
   await expect(enlarge).toBeEnabled();

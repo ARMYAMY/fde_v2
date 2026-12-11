@@ -255,6 +255,7 @@ function createReviewTx(
           .from(projectRisks)
           .where(
             and(
+              isNull(projectRisks.deletedAt),
               eq(projectRisks.id, input.entityId),
               eq(projectRisks.projectId, project.id)
             )

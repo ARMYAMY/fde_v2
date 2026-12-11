@@ -1,15 +1,17 @@
 import { useState, useMemo, type ComponentProps } from 'react';
-import { useParams, Link, useNavigate, useSearchParams } from 'react-router';
+import { useParams, Link, useNavigate, useSearchParams, useLocation, createPath } from 'react-router';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
+import VisitMaterialBatches from '@/components/customer/VisitMaterialBatches';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
 import {
   Target, AlertTriangle, MessageSquareQuote, HelpCircle,
   Zap, FileText, Pencil, Check, X,
   Shield, Sparkles, Users, Tag, Loader2, Trash2,
-  BarChart3, Calendar, CheckCircle2, Circle, Plus, Flag, Milestone,
+  BarChart3, Calendar, CheckCircle2, Circle, Plus, Flag, Milestone, FolderKanban,
 } from 'lucide-react';
 import { trpc, type RouterOutputs } from '@/providers/trpc';
+import { PENDING_VISIT_MATERIALS } from '@contracts/visitMaterials';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { useAuth } from '@/hooks/useAuth';
 import { useNotify } from '@/components/common/AppNotifications';
@@ -62,6 +64,14 @@ const TAB_CONFIG = [
   { value: 'quotes', label: '报价', icon: FileText },
 ];
 
+const CUSTOMER_VIEWS = [
+  { value: 'overview', label: '客户概览', icon: FileText },
+  { value: 'visits', label: '沟通记录', icon: Calendar },
+  { value: 'projects', label: '关联项目', icon: FolderKanban },
+  { value: 'talktracks', label: '沟通话术', icon: MessageSquareQuote },
+] as const;
+type CustomerView = typeof CUSTOMER_VIEWS[number]['value'];
+
 const RISK_CATEGORY_LABELS: Record<string, string> = {
   general: '通用',
 };
@@ -80,9 +90,27 @@ const asArr = <T,>(v: unknown, fallback: T[] = []): T[] => {
 };
 
 export default function CustomerDetail() {
+  const location = useLocation();
   const { customerId: customerNameParam } = useParams<{ customerId: string }>();
   const routeName = customerNameParam || '';
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedView = CUSTOMER_VIEWS.find(view => view.value === searchParams.get('view'))?.value;
+  const meetingMode = searchParams.get('scope') === 'meeting';
+  function changeView(view: CustomerView, options?: { meeting?: boolean; visit?: string }) {
+    const next = new URLSearchParams(searchParams);
+    next.set('view', view);
+    if (options?.meeting !== undefined) {
+      if (options.meeting) next.set('scope', 'meeting');
+      else next.delete('scope');
+    }
+    if (options?.visit) {
+      if (options.visit !== searchParams.get('visit')) {
+        next.delete('materialBatch'); next.delete('materialVersion');
+      }
+      next.set('visit', options.visit);
+    }
+    setSearchParams(next);
+  }
   const groupParam = searchParams.get('groupId');
   const requestedGroupId = groupParam && /^\d+$/.test(groupParam) ? Number(groupParam) : 0;
   const validGroupId = Number.isSafeInteger(requestedGroupId) && requestedGroupId > 0;
@@ -147,11 +175,13 @@ export default function CustomerDetail() {
     });
   }, [allVisits]);
 
-  // Selected visit index (default 0 = newest)
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  // 拜访列表变化后把选中项钳制到有效范围（派生值，不再在 useMemo 中 setState）
-  const safeIndex = sortedVisits.length > 0 ? Math.min(selectedIndex, sortedVisits.length - 1) : 0;
-  const customer = sortedVisits[safeIndex];
+  const confirmedVisit = sortedVisits.find(visit => visit.source !== PENDING_VISIT_MATERIALS);
+  const linkedVisit = slugLookupQuery.data?.source === PENDING_VISIT_MATERIALS
+    ? slugLookupQuery.data.slug : null;
+  const mainView = requestedView ?? (linkedVisit || (sortedVisits.length > 0 && !confirmedVisit) ? 'visits' : 'overview');
+  const customer = sortedVisits.find(visit => visit.slug === (searchParams.get('visit') ?? linkedVisit))
+    ?? confirmedVisit ?? sortedVisits[0];
+  const isPendingVisit = customer?.source === PENDING_VISIT_MATERIALS;
 
   // ── 写权限：本人拜访可写、他人拜访只读、管理员全量 ──
   const groupId = customer?.customerGroupId ?? 0;
@@ -171,7 +201,7 @@ export default function CustomerDetail() {
   const numericId = customer?.id;
   const slug = customer?.slug || '';
   const name = master?.name ?? customer?.name ?? customerName;
-  const industry = master?.industry ?? customer?.industry ?? '未知行业';
+  const industry = master?.industry ?? (isPendingVisit ? confirmedVisit?.industry ?? customer?.industry : customer?.industry) ?? '未知行业';
   const summary = customer?.summary || '';
   const data = (customer?.data || {}) as Record<string, unknown>;
   const oneMinuteBrief = String(data.one_minute_brief || summary || '');
@@ -273,7 +303,6 @@ export default function CustomerDetail() {
       if (!master && sortedVisits.length <= 1) {
         navigate('/customers');
       }
-      // selectedIndex 由 safeIndex 钳制，无需额外重置
     }
   };
 
@@ -314,15 +343,87 @@ export default function CustomerDetail() {
         <span className="break-all text-[#3f3f46] font-medium">{name}</span>
       </div>
 
-      {master && <CustomerMasterSummary key={master.id} master={master} canWrite={Boolean(user && master.canWrite)} />}
-      {customer && <>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="break-all text-2xl font-bold text-zinc-900">{name}</h1>
+          <p className="mt-1 text-sm text-zinc-500">{!(mainView === 'overview' && !meetingMode && master) && <><span>{industry}</span> · </>}查看客户资料、沟通记录与关联项目</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {master && confirmedVisit && <VisitBriefDrawer customerGroupId={master.id} customerName={name} canWrite={canWriteGroup} />}
+          {master && user && master.canWrite && <CustomerMasterDialog master={master} trigger={
+            <Button variant="outline" size="sm"><Pencil className="size-4" />编辑客户资料</Button>
+          } />}
+          <Button asChild size="sm"><Link to="/process-recording" state={{ knowledgePackFrom: createPath(location) }}><Plus className="size-4" />记录拜访</Link></Button>
+        </div>
+      </header>
+
+      <nav aria-label="客户详情页签" className="flex flex-wrap gap-1 border-b border-zinc-200">
+        {CUSTOMER_VIEWS.map(view => {
+          const Icon = view.icon;
+          const next = new URLSearchParams(searchParams);
+          next.set('view', view.value);
+          return <Link key={view.value} to={`?${next}`} aria-current={mainView === view.value ? 'page' : undefined}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-3 text-sm font-medium ${mainView === view.value ? 'border-red-600 text-red-600' : 'border-transparent text-zinc-500 hover:text-zinc-900'}`}>
+            <Icon className="size-4" />{view.label}
+          </Link>;
+        })}
+      </nav>
+
+      {mainView === 'overview' && <nav aria-label="客户概览视图" className="flex gap-2">
+        <Button variant={!meetingMode ? 'default' : 'outline'} size="sm" aria-pressed={!meetingMode}
+          onClick={() => changeView('overview', { meeting: false })}>累积判断</Button>
+        <Button variant={meetingMode ? 'default' : 'outline'} size="sm" aria-pressed={meetingMode}
+          onClick={() => changeView('overview', { meeting: true })}>单次会议</Button>
+      </nav>}
+
+      {mainView === 'overview' && !meetingMode && <div className="space-y-4">
+        {master && <CustomerMasterSummary master={master} />}
+        <SectionCard title="累积判断">
+          <p className="text-sm text-zinc-500">客户累积档案尚未接通，当前可查看客户主档和各次沟通资料。</p>
+        </SectionCard>
+        {confirmedVisit && <SectionCard title="最近一次已整理沟通">
+          <p className="whitespace-pre-wrap break-words text-sm text-zinc-700">{confirmedVisit.summary || '本次暂无摘要'}</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => changeView('overview', { meeting: true, visit: confirmedVisit.slug })}>查看单次会议</Button>
+        </SectionCard>}
+      </div>}
+
+      {mainView === 'projects' && (master ? <CustomerRelatedProjects groupId={master.id} /> :
+        <SectionCard title="关联项目"><p className="text-sm text-zinc-500">该历史客户尚未关联客户主档，暂无可汇总的项目。</p></SectionCard>)}
+
+      {mainView === 'visits' && <div className="space-y-4">
+        <SectionCard title="沟通记录">
+          {sortedVisits.length === 0 && <p className="text-sm text-zinc-500">暂无拜访记录</p>}
+          <div className="grid gap-3 md:grid-cols-2">
+            {sortedVisits.map((visit, index) => <button key={visit.slug} type="button" aria-pressed={customer?.slug === visit.slug}
+              onClick={() => changeView('visits', { visit: visit.slug })}
+              className={`min-w-0 rounded-lg border p-4 text-left ${customer?.slug === visit.slug ? 'border-red-600 bg-red-50/40' : 'border-zinc-200 hover:border-zinc-400'}`}>
+              <span className="block break-words text-sm font-medium">{visit.visitNumber ? `第${visit.visitNumber}次拜访` : visit.meetingContext || `拜访 #${sortedVisits.length - index}`}{visit.visitPurpose ? ` · ${visit.visitPurpose}` : ''}</span>
+              <span className="mt-2 block text-xs text-zinc-500">{visit.visitAt ? `拜访时间 ${new Date(visit.visitAt).toLocaleString('zh-CN')}` : visit.createdAt ? `登记时间 ${new Date(visit.createdAt).toLocaleString('zh-CN')}` : '时间未记录'}</span>
+              <span className="mt-2 block text-xs text-zinc-600">{visit.source === PENDING_VISIT_MATERIALS ? '已保存，待整理' : '已有沟通资料'}</span>
+            </button>)}
+          </div>
+        </SectionCard>
+        {customer && <>
+          {!isPendingVisit && <Button variant="outline" size="sm" onClick={() => changeView('overview', { meeting: true, visit: customer.slug })}>查看本次会议分析</Button>}
+          <PendingVisitMaterials key={customer.id} visitId={customer.id} customerGroupId={customer.customerGroupId} isRegisteredVisit={isPendingVisit} purpose={customer.visitPurpose} visitAt={customer.visitAt} />
+        </>}
+      </div>}
+
+      {((mainView === 'overview' && meetingMode) || mainView === 'talktracks') && !customer &&
+        <SectionCard title={mainView === 'talktracks' ? '沟通话术' : '单次会议'}><p className="text-sm text-zinc-500">暂无拜访记录</p></SectionCard>}
+
+      {customer && ((mainView === 'overview' && meetingMode) || mainView === 'talktracks') && <>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" onClick={() => changeView('visits', { visit: customer.slug })}>返回沟通记录</Button>
+        <Button variant="outline" size="sm" onClick={() => changeView('visits', { visit: customer.slug })}>查看原始资料</Button>
+      </div>
       {/* ── Battle Card ── */}
       <Card className="bg-[#18181b] text-white border-0">
         <CardContent className="p-6">
           <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-4">
             <div className="flex-1">
               <div className="flex items-center gap-3 mb-2 flex-wrap">
-                <h1 className="break-all text-2xl font-bold">{name}</h1>
+                <h2 className="break-all text-xl font-bold">{mainView === 'talktracks' ? '沟通话术' : '单次会议'}</h2>
                 <span className="px-2 py-0.5 bg-white/10 text-white/80 text-xs rounded-full">{industry}</span>
                 {customer?.visitNumber && (
                   <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 text-xs rounded-full">
@@ -339,8 +440,8 @@ export default function CustomerDetail() {
               </div>
               <p className="text-white/70 text-sm max-w-2xl">{oneMinuteBrief || summary || ''}</p>
             </div>
-            <div className="flex gap-2">
-              {customer?.customerGroupId != null && (
+            <div className="flex flex-wrap gap-2">
+              {!master && customer?.customerGroupId != null && confirmedVisit && (
                 <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canWriteGroup} />
               )}
               {customer?.customerGroupId != null && (
@@ -371,46 +472,56 @@ export default function CustomerDetail() {
           </div>
 
           {/* Meeting Context Switcher */}
-          {sortedVisits.length > 1 && (
+          {sortedVisits.length > 0 && (
             <div className="mb-4 pb-4 border-b border-white/10">
-              <p className="text-white/40 text-xs mb-2">选择拜访记录</p>
+              <p className="text-white/70 text-xs mb-2">沟通记录</p>
               <div className="flex flex-wrap gap-2">
                 {sortedVisits.map((v, i) => (
                   <button
                     key={v.slug}
-                    onClick={() => setSelectedIndex(i)}
+                    onClick={() => changeView(mainView, { visit: v.slug })}
+                    aria-pressed={v.slug === customer?.slug}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                      i === safeIndex
+                      v.slug === customer?.slug
                         ? 'bg-[#ed1c24] text-white'
                         : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white'
                     }`}
                   >
                     {v.visitNumber ? `第${v.visitNumber}次拜访${v.visitPurpose ? ` - ${v.visitPurpose}` : ''}` : (v.meetingContext || `拜访 #${sortedVisits.length - i}`)}
-                    <span className="ml-1 opacity-60">
-                      {v.createdAt ? new Date(v.createdAt).toLocaleDateString('zh-CN') : ''}
-                    </span>
+                    {v.source === PENDING_VISIT_MATERIALS ? (
+                      <span className="ml-2">已保存，待整理</span>
+                    ) : v.createdAt && (
+                      <span className="ml-1 opacity-60">{new Date(v.createdAt).toLocaleDateString('zh-CN')}</span>
+                    )}
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {mainView === 'overview' && !isPendingVisit && <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div><p className="text-white/40 text-xs mb-1">AI 成熟度</p><p className="text-sm font-medium text-white/90">{(data.customer_profile as Record<string, unknown>)?.ai_maturity ? String((data.customer_profile as Record<string, unknown>).ai_maturity) : '未评估'}</p></div>
             <div><p className="text-white/40 text-xs mb-1">首推 POC</p><p className="text-sm font-medium text-white/90">{pocList[0]?.name || '无'}</p></div>
             <div><p className="text-white/40 text-xs mb-1">拜访红线</p><p className="text-sm font-medium text-red-300">{riskList.filter(r => r.level === 'high').length > 0 ? `${riskList.filter(r => r.level === 'high').length} 条` : '无'}</p></div>
             <div><p className="text-white/40 text-xs mb-1">话术数</p><p className="text-sm font-medium text-green-300">{talkList.length} 条</p></div>
-          </div>
+          </div>}
         </CardContent>
       </Card>
 
       {/* ── AI 拜访总结 + 环比（v2.1）── */}
-      {numericId != null && (
+      {isPendingVisit && customer && (
+        <>
+          <p className="text-sm text-zinc-500">{mainView === 'talktracks' ? '本次资料待整理，暂无沟通话术。' : '本次资料已保存，尚无会议分析。'}</p>
+          <PendingVisitMaterials visitId={customer.id} purpose={customer.visitPurpose} visitAt={customer.visitAt} />
+        </>
+      )}
+      {mainView === 'overview' && !isPendingVisit && numericId != null && (
         <VisitAiSummaryCard visitId={numericId} customerGroupId={customer?.customerGroupId} />
       )}
 
+      {!isPendingVisit && <>
       {/* ── Quick Stats ── */}
-      <div className="grid grid-cols-4 gap-3">
+      {mainView === 'overview' && <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {stats.map(stat => {
           const Icon = stat.icon;
           return (
@@ -429,11 +540,11 @@ export default function CustomerDetail() {
             </button>
           );
         })}
-      </div>
+      </div>}
 
       {/* ── Tabs ── */}
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="bg-white border border-[#f4f4f5] p-1 flex flex-wrap h-auto gap-1">
+      <Tabs value={mainView === 'talktracks' ? 'talktracks' : activeTab} onValueChange={setActiveTab}>
+        {mainView === 'overview' && <TabsList className="bg-white border border-[#f4f4f5] p-1 flex flex-wrap h-auto gap-1">
           {TAB_CONFIG.map(t => {
             const Icon = t.icon;
             return (
@@ -443,7 +554,7 @@ export default function CustomerDetail() {
               </TabsTrigger>
             );
           })}
-        </TabsList>
+        </TabsList>}
 
         {/* Overview */}
         <TabsContent value="overview" className="space-y-4">
@@ -721,31 +832,19 @@ export default function CustomerDetail() {
         </TabsContent>
       </Tabs>
       </>}
+      </>}
     </div>
   );
 }
 
-function CustomerMasterSummary({ master, canWrite }: {
+function CustomerMasterSummary({ master }: {
   master: NonNullable<RouterOutputs['customerGroup']['getMaster']>;
-  canWrite: boolean;
 }) {
-  const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
-  const projects = trpc.project.list.useInfiniteQuery(
-    { customerGroupId: master.id, limit: 30 },
-    { enabled: flags.data?.projectSpace === true, getNextPageParam: page => page.nextCursor, retry: false },
-  );
-  const related = projects.data?.pages.flatMap(page => page.items) ?? [];
-
   return (
     <Card>
       <CardContent className="space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {master.visits.length === 0
-            ? <h1 className="min-w-0 break-all text-xl font-semibold">{master.name}</h1>
-            : <h2 className="text-base font-semibold">客户主档</h2>}
-          {canWrite && <CustomerMasterDialog master={master} trigger={
-            <Button variant="outline" size="sm"><Pencil className="size-4" />编辑客户资料</Button>
-          } />}
+          <h2 className="text-base font-semibold">客户主档</h2>
         </div>
         <dl className="grid grid-cols-2 gap-3 text-sm md:flex md:flex-wrap md:gap-6">
           <div><dt className="text-zinc-500">所属行业</dt><dd className="break-all">{master.industry ?? '—'}</dd></div>
@@ -755,11 +854,25 @@ function CustomerMasterSummary({ master, canWrite }: {
           {master.initialFollowerName && <div><dt className="text-zinc-500">跟进人</dt><dd>{master.initialFollowerName}</dd></div>}
         </dl>
         {master.visits.length === 0 && <p className="text-sm text-zinc-500">暂无拜访记录</p>}
-        {flags.data?.projectSpace === true && (
-          <div className="space-y-2 border-t pt-3 text-sm">
-            <h3 className="font-medium">关联项目</h3>
+      </CardContent>
+    </Card>
+  );
+}
+
+function CustomerRelatedProjects({ groupId }: { groupId: number }) {
+  const flags = trpc.project.featureFlags.useQuery(undefined, { retry: false });
+  const projects = trpc.project.list.useInfiniteQuery(
+    { customerGroupId: groupId, limit: 30 },
+    { enabled: flags.data?.projectSpace === true, getNextPageParam: page => page.nextCursor, retry: false },
+  );
+  const related = projects.data?.pages.flatMap(page => page.items) ?? [];
+  return <SectionCard title="关联项目">
+          <div className="space-y-3 text-sm">
+            {flags.isLoading && <p role="status" className="text-zinc-500">正在读取项目入口…</p>}
+            {flags.isError && <div role="alert">暂时无法读取项目入口。<Button variant="outline" size="sm" onClick={() => void flags.refetch()}>重试</Button></div>}
+            {flags.isSuccess && !flags.data.projectSpace && <p className="text-zinc-500">项目空间尚未启用</p>}
             {projects.isLoading && <p role="status" className="text-zinc-500">正在加载项目…</p>}
-            {projects.isError && <p role="alert" className="text-red-600">暂时无法加载关联项目。</p>}
+            {projects.isError && <div role="alert" className="text-red-600">暂时无法加载关联项目。<Button variant="outline" size="sm" onClick={() => void projects.refetch()}>重试</Button></div>}
             {projects.isSuccess && related.length === 0 && <p className="text-zinc-500">暂无可查看的关联项目</p>}
             {related.length > 0 && <ul className="flex flex-wrap gap-3">
               {related.map(project => <li key={project.id}>
@@ -769,10 +882,61 @@ function CustomerMasterSummary({ master, canWrite }: {
             {projects.hasNextPage && <Button variant="outline" size="sm" disabled={projects.isFetchingNextPage}
               onClick={() => void projects.fetchNextPage()}>加载更多项目</Button>}
           </div>
-        )}
-      </CardContent>
-    </Card>
-  );
+    </SectionCard>;
+}
+
+function PendingVisitMaterials({ visitId, customerGroupId, isRegisteredVisit = false, purpose, visitAt }: {
+  visitId: number;
+  customerGroupId?: number | null;
+  isRegisteredVisit?: boolean;
+  purpose: string | null;
+  visitAt: Date | null;
+}) {
+  const materials = trpc.customer.getVisitMaterials.useQuery({ visitId }, { retry: false });
+  return (<>
+    <SectionCard title="拜访资料">
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt className="text-zinc-500">拜访时间</dt><dd>{visitAt ? new Date(visitAt).toLocaleString('zh-CN') : '—'}</dd></div>
+        <div><dt className="text-zinc-500">拜访目的</dt><dd>{purpose || '—'}</dd></div>
+        {materials.data && <>
+          <div><dt className="text-zinc-500">参与人</dt><dd>{materials.data.participants || '—'}</dd></div>
+          <div>
+            <dt className="text-zinc-500">材料版本</dt>
+            <dd>第 {materials.data.version} 版{materials.data.fileName ? ` · ${materials.data.fileName}` : ''}</dd>
+          </div>
+        </>}
+      </dl>
+      {materials.isLoading && <p role="status" className="mt-4 text-sm text-zinc-500">正在读取材料…</p>}
+      {materials.error && <div role="alert" className="mt-4 text-sm text-red-700">{materials.error.message}<Button variant="outline" size="sm" className="ml-2" onClick={() => void materials.refetch()} disabled={materials.isFetching}>重新读取</Button></div>}
+      {materials.isSuccess && !materials.data && <LegacyVisitTranscript key={visitId} visitId={visitId} />}
+      {materials.data && (
+        <details className="mt-4">
+          <summary className="cursor-pointer text-sm font-medium">查看原文</summary>
+          <p className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-zinc-50 p-4 text-sm">{materials.data.content}</p>
+        </details>
+      )}
+    </SectionCard>
+    {materials.isSuccess && customerGroupId != null && <VisitMaterialBatches customerGroupId={customerGroupId} visitId={visitId} isRegisteredVisit={isRegisteredVisit} />}
+  </>);
+}
+
+function LegacyVisitTranscript({ visitId }: { visitId: number }) {
+  const transcript = trpc.visitAnalysis.transcript.useQuery({ customerId: visitId }, { retry: false });
+  return <>
+    {transcript.isLoading && <p role="status" className="mt-4 text-sm text-zinc-500">正在读取原稿…</p>}
+    {transcript.error && <div role="alert" className="mt-4 text-sm text-red-700">
+      {transcript.error.message}
+      <Button variant="outline" size="sm" className="ml-2" onClick={() => void transcript.refetch()} disabled={transcript.isFetching}>重新读取</Button>
+    </div>}
+    {transcript.isSuccess && !transcript.data.found && <p className="mt-4 text-sm text-zinc-500">未找到本次拜访的原文。</p>}
+    {transcript.data?.found && <>
+      <p className="mt-4 text-xs text-zinc-500">历史原稿（未登记材料版本）</p>
+      <details className="mt-3">
+        <summary className="cursor-pointer text-sm font-medium">查看原文</summary>
+        <p className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-zinc-50 p-4 text-sm">{transcript.data.content}</p>
+      </details>
+    </>}
+  </>;
 }
 
 // ── Stage Badge Component ───────────────────────────

@@ -1,4 +1,6 @@
+import { TRPCError } from "@trpc/server";
 import { readTaskCollaborators, validateTaskPeople } from "../project-plan/taskPeople";
+import { readRiskCollaborators, validateRiskPeople } from "../project-risk/riskPeople";
 import { and, isNull, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   decisionOptions,
@@ -283,11 +285,12 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .select()
         .from(projectRisks)
         .where(
-          and(eq(projectRisks.id, id), eq(projectRisks.projectId, projectId))
+          and(eq(projectRisks.id, id), eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt))
         )
         .get();
     },
     createRisk(fields: RiskFields & { createdBy: number }) {
+      validateRiskPeople(tx, projectId, fields.ownerUserId, []);
       return tx
         .insert(projectRisks)
         .values({
@@ -299,6 +302,15 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .get();
     },
     updateRisk(id: number, fields: RiskFields) {
+      const previous = tx.select().from(projectRisks)
+        .where(and(eq(projectRisks.id, id), eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt))).get();
+      if (!previous) throw new TRPCError({ code: "NOT_FOUND", message: "风险不存在或已删除" });
+      const collaboratorIds = readRiskCollaborators(tx, projectId)
+        .filter(person => person.riskId === id).map(person => person.userId);
+      // AI review does not edit the collaborator roster: a conflicting role must be resolved
+      // through the atomic personnel editor instead of silently dropping another assignment.
+      validateRiskPeople(tx, projectId, fields.ownerUserId, collaboratorIds,
+        previous ? { ownerUserId: previous.ownerUserId, collaboratorIds } : undefined);
       return tx
         .update(projectRisks)
         .set({
@@ -306,7 +318,7 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
           version: sql`${projectRisks.version} + 1`,
           updatedAt: new Date(),
         })
-        .where(eq(projectRisks.id, id))
+        .where(and(eq(projectRisks.id, id), eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt)))
         .returning()
         .get();
     },

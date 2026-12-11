@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { appendMaterialBrowserReport } from "./material-browser-report.mjs";
 
 // tmpfs disappears when the container exits. Export only bounded reports
 // through stdout; the host validates the frames after docker run has finished.
@@ -125,6 +126,16 @@ if (["all", "browser"].includes(lane)) {
   check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
   // The full serial browser suite outgrew the generic four-minute budget.
   // Keep individual test deadlines and the outer container deadline unchanged.
-  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,480_000);
+  // Preserve the merged #280 suite budget as this shared file is coordinated.
+  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,600_000);
+  const materialEnv = testEnvironment({
+    FEATURE_OPENJIUWEN_KB:"false", FEATURE_PROJECT_UI_V2:"true",
+  });
+  try {
+    check("registered material real queue workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.material.config.ts"],materialEnv,120_000);
+  } finally {
+    appendMaterialBrowserReport("/scratch/reports/browser-results.json", "/scratch/reports/material-results.json",
+      "/vm-fixture/browser-evidence", path.join(materialEnv.FDE_TEST_ROOT, "browser-output"));
+  }
 }
 console.log(`FDE_LANE_PASSED ${lane}`);

@@ -36,6 +36,24 @@ http {
     ssl_protocols TLSv1.2 TLSv1.3;
     if ($host != "HOSTNAME") { return 421; }
     add_header X-Content-Type-Options nosniff always;
+    location = /api/project-files/upload {
+      client_max_body_size 51456k;
+      proxy_pass http://127.0.0.1:18080;
+      proxy_http_version 1.1;
+      proxy_set_header Host HOSTNAME;
+      proxy_set_header X-Forwarded-Host HOSTNAME;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header Forwarded "";
+      proxy_set_header Connection "";
+      proxy_connect_timeout 5s;
+      proxy_send_timeout 60s;
+      proxy_read_timeout 120s;
+      proxy_request_buffering on;
+      proxy_buffering off;
+      proxy_redirect off;
+    }
     location / {
       proxy_pass http://127.0.0.1:18080;
       proxy_http_version 1.1;

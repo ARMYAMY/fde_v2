@@ -4,6 +4,10 @@
 
 ## 当前实现入口
 
+风险人员（#254）使用 [riskPeople 应用用例](../../../api/application/project/riskPeople.ts) 编排读取、管理权限、版本检查、人员与审计写入；[riskPeople 纯规则](../../../domain/project/riskPeople.ts) 接收普通人员 ID 和资格事实，保留原有历史角色；[人员仓储](../../../db/repositories/project-risk/riskPeople.ts) 以最小操作接口封装真实同步事务，复用共享权限 reader 与 writeMemoryChange。旧 create/update 的 owner 适配以及 AI 审核仓储复用同一规则，不暴露原始事务给人员应用层。当前行为、回退、专属测试及与 #253/#256/#257 的待验范围见 [#254 记录](../../team/feature-254-risk-people.md)，不代表整个风险模块已完成迁移或联合验收。
+
+风险基础编辑 #253：原 projectRisk create/update 委托 [riskOperations](../../../api/application/project/riskOperations.ts)，[riskAccess](../../../api/application/project/riskAccess.ts)接收模块 reader 并复用 domain 权限。SQL 和同步事务由 [riskEditingRepository](../../../db/repositories/project-risk/riskEditingRepository.ts) 与 [riskAccessRepository](../../../db/repositories/project-risk/riskAccessRepository.ts) 持有，原始 Drizzle 事务不再流入这两个应用文件。[riskEditing 纯计算](../../../domain/project/riskEditing.ts)负责默认负责人/编号；[技术回执键](../../../api/core/project/riskOperationKey.ts)保留原指纹协议。输入/错误/版本/审计/Outbox 保持原链路兼容；相邻状态与 AI 操作不在本单迁移范围。权限 reader 由人员/图片仓储在自身事务中复用，顺序集成和联合验证见 [#253 记录](../../tasks/253-risk-editing.md)。
+
 首次盘点基于 `5b0f2d79d7e28c6605d8a66caab4f557154c21d8`；项目读取样板见 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114)，项目基础信息更新样板见 [Issue #118](https://github.com/ARMYAMY/fde_v2/issues/118)。A 的密码登录与项目读取已进入 `dev-architecture`，工程基础见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)。各项远程 CI、评审、审批例外及合入证据统一查关联 PR／Issue，不在模块卡缓存临时状态。源码已实现不等于完成业务验收，也不授予 main 发布或服务器操作权限。
 
 | 职责 | 实际路径 | 边界与验证证据 |
@@ -167,3 +171,33 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 专属验证见 [规则用例](../../../tests/unit/planDates.test.ts)、[事务用例](../../../tests/integration/taskDates.test.ts)、[浏览器用例](../../../tests/e2e/task-dates.spec.ts)，AI 确认回滚补入既有 projectAiWorkflow.test.ts。覆盖闰年、部分更新、批量与确认回滚、旧值保留、历史兼容、双账号跨时区、多视图、冲突和网络故障；桌面及手机宽度均执行。正式结果以 #217 关联 PR 的隔离 CI 为准，未运行不得记为通过。
 
 并行边界：#213 负责归属／创建事务，#215 负责人员，#217 仅在共享写入口挂接日期校验，不整段替换保存逻辑；整合时须保留各项校验在同一事务内。基线为 acc59a3ca559ccacb4c792a0921dea181509bf2e。无表结构、初始化、依赖或部署变更；回退采用任务反向提交，保留已经保存的合法日期。合入前仍需非作者评审及联合验收，未部署。
+
+## 风险图片（#256）
+
+交互实现现位于 [project/risk功能组件](../../../src/features/project/risk/RiskImages.tsx)，原fusion路径仅兼容转发。[上传协调](../../../src/features/project/risk/riskImageUploads.ts) 区分新文件选择与显式重试：新选择使用新UUID，原操作重试带文件时必须经服务端校验，丢响应仅在授权回执内容摘要一致时认定成功。成功/删除后清理持久回执；样例项目不挂载服务器请求，原本地图片保留只读。回归同时检查真实POST与同名文件的不同字节，不能只断言缩略图存在。
+
+应用层只使用 `RiskImageStore` 的访问读取、关联写入、文件意向及审计操作，不接触Drizzle事务；仓储创建共用 `RiskAccessReader` 并保持IMMEDIATE事务内授权和写入。共享权限策略由#253维护，文件路径/解码/哈希仍为core技术能力，限额为共享契约。未新增空domain包装或存储表；风险创建和人员的迁层由#253/#254负责。三项联合权限与字段保留需在实际整合候选验收，本单绿色不能替代联合验证。
+
+风险图片使用 [RiskImages](../../../src/components/project/fusion/RiskImages.tsx)、[独立HTTP路由](../../../api/routes/projectRiskImages.ts)、[应用编排](../../../api/application/project/riskImages.ts) 与 [仓储](../../../db/repositories/project/riskImagesRepository.ts)。权限调用 #253 共用的 [riskAccess](../../../api/application/project/riskAccess.ts)，文件路径/哈希沿用附件底座，图片实际解码位于 [riskImageValidation](../../../api/core/riskImageValidation.ts)。独立 [schema](../../../db/project-risk-images-schema.ts) 记录关联、上传回执及每次文件写入意向；初始化/打包由 #254 协调登记。
+
+跨账号读取、损坏/限额、丢响应与清理恢复见 [HTTP测试](../../../tests/integration/projectRiskImages.test.ts)；界面与第二账号见 [浏览器测试](../../../tests/e2e/risk-images.spec.ts)。未执行或未通过的测试不能作为验收；完整基线及恢复边界见 [任务记录](../../tasks/256-risk-images.md)。旧浏览器图片保留，#257 完整风险删除另行接入停用关联/物理回收契约。
+
+## #257 风险删除
+
+删除采用独立应用用例与仓储操作接口，原始事务/SQL留db/repositories；字段deletedAt/deletedBy不改变业务status，closed仍可见。#255统一统计读取riskQueries过滤未删除父对象；人员历史保留但退出有效集合，图片沿用#256停用/持久清理意图与租约机制。编辑/人员/图片/AI旧入口拒绝，历史引用标记删除。详见[契约、分工、测试及升级说明](../../tasks/257-risk-deletion.md)，CI和联合验收以PR实际候选记录为准。
+
+## 风险状态、应对与统计（#255）
+
+`projectRisk.changeStatus/list` 兼容入口分别委托 [状态/读取用例](../../../api/application/project/riskStatus.ts)；[状态契约](../../../contracts/riskStatus.ts) 保留枚举与 note 上限。应用通过 riskEditingStore 使用原版本 CAS/回执/writeMemoryChange，SQL 和原始事务留在 [编辑仓储](../../../db/repositories/project-risk/riskEditingRepository.ts)。[纯规则](../../../domain/project/riskStatus.ts) 校验关闭所需有效措施，并统一 open+mitigating 的未关闭统计（兼容旧记录：未知非 closed 状态仍计入，禁止新写入未知枚举）；[riskQueries](../../../db/repositories/project-risk/riskQueries.ts) 统一列表和概览有效集合，删除过滤由 #257 顺序接入。
+
+[行内编辑组件](../../../src/features/project/risk/RiskStatusMitigation.tsx) 固定编辑起始版本，独立措施仅提交 mitigation；状态与措施同次保存走原状态接口。失败/超限保留完整草稿，未知结果核对原回执，出现后续写入时不覆盖。Risks、导航及概览消费同一规则。范围、依赖、验证与回退见 [任务记录](../../tasks/255-risk-status.md)，实际 CI 以最新候选为准；未迁整模块。
+
+## 资料库单文件上传（#274）
+
+上传表单沿用资料库入口，通过 [上传契约](../../../contracts/libraryUpload.ts) 将一个原件提交至现有 project-files 路由。[应用层](../../../api/application/project/libraryUpload.ts) 核对权限和参数，[格式校验](../../../api/core/project/libraryFormat.ts) 辨识内容，[原件存储](../../../api/core/project/storeLibraryOriginal.ts) 独占写入和同步文件，[资料仓储](../../../db/repositories/project/libraryUpload.ts) 在同一事务复核权限、去重、配额并登记审计。服务端每个文件最多 50 MiB，所有项目资料合计 100 GiB，写入后需保留 1 GiB 可用磁盘。跨请求的操作查询及多文件队列由 #275 接续。
+
+每次尝试生成独立 storageKey。登记失败或重复内容会清理本次写入；清理失败时按日志 library_upload_cleanup_required 的项目、操作标识和 storageKey 排查。进程意外退出时，可在暂停写入后按项目目录与 source_documents.storage_key 核对未登记的文件。历史 SQL 和原文件保留。[存储与边界用例](../../../tests/integration/libraryOriginal.test.ts) 和 [跨成员原件验收](../../../tests/e2e/library-original.spec.ts) 由隔离 CI 运行。
+
+## 资料库代码仓库（#270）
+
+正式资料库通过 `libraryRepositories.list/save/verify` 读取项目仓库、保存登记与按操作者核对回执。普通链接取得稳定的 `link:<uuid>`，绑定使用 `github:<bindingId>`，地址及分支由有效绑定提供。人员引用用户 ID，事务内复查项目访问和新增人员资格。数据层持有 SQLite 事务，登记、版本、回执、项目事件与审计一起提交。第十六步专属 SQL 保留原十五步升级来源。回收、恢复和清除由 #277/#278 接入。整理器与导出仍有历史本机读取路径，须在相应任务中按稳定标识衔接。

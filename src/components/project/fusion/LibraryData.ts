@@ -18,6 +18,8 @@ export type LocalFile = {
   uploader: string;
 };
 export type RepositoryRecord = {
+  maintainerId?: number | null;
+  version?: number;
   id: string;
   name: string;
   url: string;
