@@ -202,6 +202,15 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 正式资料库通过 `libraryRepositories.list/save/verify` 读取项目仓库、保存登记与按操作者核对回执。普通链接取得稳定的 `link:<uuid>`，绑定使用 `github:<bindingId>`，地址及分支由有效绑定提供。人员引用用户 ID，事务内复查项目访问和新增人员资格。数据层持有 SQLite 事务，登记、版本、回执、项目事件与审计一起提交。第十六步专属 SQL 保留原十五步升级来源。回收、恢复和清除由 #277/#278 接入。整理器与导出仍有历史本机读取路径，须在相应任务中按稳定标识衔接。
 
+
+## 资料库原文件授权下载（#276）
+
+既有 `GET /api/project-files/:sourceDocumentId/download` 保持兼容。路由解析编号与登录态并构造附件响应；[下载应用用例](../../../api/application/project/libraryDownload.ts) 复用项目及原件权限，读取前后核对当前账号、成员及资料归档状态；[资料仓储](../../../db/repositories/project/libraryDownload.ts) 持有原件元数据查询；[文件读取](../../../api/core/project/readLibraryOriginal.ts) 从 #274 登记的唯一 storageKey 读取原字节，拒绝越界路径、链接及非普通文件，并核对登记大小、SHA-256 和读取期间变化。路由不再直接访问 schema/ORM，对应两条架构例外同时移除。此查询不写资料、版本、事件或审计，不改变上传事务。
+
+[下载按钮](../../../src/features/project/library/DownloadOriginalButton.tsx) 每次重新请求服务端，不使用预览缓存或 contentText；网络、权限、资料和文件错误保持为可重试反馈，不将错误响应保存成附件。名称保持 originalFileName 及原始扩展名，title 只用于展示；中文名称通过 filename* 返回，缺原名的历史记录继续使用 download。没有服务端原件的本地资料明确禁用原件下载。所有格式均按 attachment/nosniff/private no-store 响应，HTML 增加 sandbox；ZIP 不解压。无摘要的历史记录兼容读取，但不能宣称已核对上传时摘要。已归档资料沿旧接口拒绝，后续回收/清除由对应任务接续。
+
+[HTTP/文件回归](../../../tests/integration/libraryDownload.test.ts)、[组件回归](../../../tests/libraryDownload.test.tsx) 和 [浏览器验收](../../../tests/e2e/library-download.spec.ts) 覆盖 16 格式上传后第二账号下载校验值、MD/TXT 原编码和空白、撤权/归档/替换发生于读取中、异常原件、中文名、失败重试和刷新。仅定义回归不代表运行通过，实际结果以本任务固定候选的隔离 CI 为准。#275 上传/重试、#268 名称/阶段/列表各自维护，预览与回收链路未迁；回退只撤销本单代码，保留所有原件与元数据。
+
 ## 资料名称、阶段与统计（#268）
 
 [独立编辑组件](../../../src/features/project/library/LibraryMetadataEditor.tsx) 固定打开时的资料版本，保存失败保留草稿，丢响应回读当前值，显式核对后才使用新版本重试；现有 Library 页面只挂载与展示。`projectMemory.listSources/updateSourceMetadata` 保留入口、特性开关及可信操作者，将主体交给 [应用用例](../../../api/application/project/libraryMetadata.ts)；[仓储](../../../db/repositories/project/libraryMetadata.ts) 持有同步 IMMEDIATE 事务、范围查询、版本 CAS 和 writeMemoryChange。权限复用 projectScope/canEditProject，不增加第二套授权。
