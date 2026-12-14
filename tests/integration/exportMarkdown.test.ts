@@ -21,6 +21,7 @@ import {
   exportModules,
   type ProjectExportExecution,
 } from "../../contracts/projectExport";
+import { seedExportHistory } from "../support/exportHistoryBatches";
 import { REQUIREMENT_STAGES } from "../../contracts/requirementStage";
 
 vi.mock("../../api/lib/env", async importOriginal => {
@@ -533,6 +534,93 @@ it("denies foreign projects and malformed requests and rechecks membership after
   const denied = await send(input, 1);
   expect([403, 404]).toContain(denied.status);
   expect(denied.headers.has("content-disposition")).toBe(false);
+});
+
+it("exports the same two reviewed batches alone or with overview for each member, and omits them when deselected", async () => {
+  const { owner, member, projectId, execution, send } = await fixture();
+  const { recent, earlier, accepted, rejected } = seedExportHistory(
+    db,
+    projectId,
+    owner.id,
+    member.id
+  );
+  const forAccount = async (index: number) => {
+    const withHistory = await execution(index, true);
+    const withoutHistory = await execution(index, false);
+    const read = async (input: ProjectExportExecution) => {
+      const response = await send(input, index);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/markdown");
+      return response.text();
+    };
+    const only = await read({ ...withHistory, selected: [] });
+    const joint = await read({ ...withHistory, selected: ["overview"] });
+    const off = await read({ ...withoutHistory, selected: ["overview"] });
+    expect(only.match(/^## .+$/gm)).toEqual([
+      "## 项目基本信息",
+      "## AI整理历史",
+    ]);
+    expect(only).not.toContain("项目背景正文");
+    expect(only.match(/^### 整理批次 #\d+$/gm)).toEqual([
+      "### 整理批次 #" + recent.id,
+      "### 整理批次 #" + earlier.id,
+    ]);
+    expect(
+      [...only.matchAll(/^#### 建议 #(\d+)/gm)].map(m => Number(m[1]))
+    ).toEqual([accepted, rejected]);
+    const [, latest, previous] = only.split("### 整理批次");
+    expect(latest).toContain("交付确认新版");
+    expect(latest).toContain("确认状态：已采用");
+    expect(previous).toContain("保留旧版建议");
+    expect(previous).toContain("确认状态：未采用");
+    expect(previous).toContain("前期会议（来源已归档）");
+    expect(only).toContain("整理发起人：成员乙");
+    expect(only).toContain("确认人员：负责人甲");
+    expect(only).not.toMatch(
+      /内部引文|仅供夹具核对的来源原文|待审核不可导出|fixture-no-model/
+    );
+    expect(off).toContain("项目背景正文");
+    expect(off).not.toMatch(
+      /AI整理历史|整理批次|交付确认新版|保留旧版建议|前期会议|本期会议/
+    );
+    const history = only.slice(only.indexOf("## AI整理历史"));
+    expect(joint).toBe(off + "\n" + history);
+    return { only, joint, off };
+  };
+  expect(await forAccount(1)).toEqual(await forAccount(0));
+});
+
+it("invalidates a selected history snapshot on a later review without changing an overview-only download", async () => {
+  const { owner, member, projectId, other, execution, send } = await fixture();
+  const { accepted } = seedExportHistory(db, projectId, owner.id, member.id);
+  const previous = await execution(1, true);
+  const plain = await execution(1, false);
+  const input = { ...previous, selected: [] };
+  const initial = await send(input, 1);
+  expect(initial.status).toBe(200);
+  const body = await initial.text();
+  // Another project's review cannot invalidate the preview or add even one chapter.
+  seedExportHistory(db, other.id, owner.id, member.id);
+  expect(await (await send(input, 1)).text()).toBe(body);
+  const swapped = await send(input, 0);
+  expect(swapped.status).toBe(409);
+  expect(swapped.headers.has("content-disposition")).toBe(false);
+  db.update(schema.projectAiCandidates)
+    .set({ reviewReason: "补充确认说明", version: 1 })
+    .where(eq(schema.projectAiCandidates.id, accepted))
+    .run();
+  const stale = await send(input, 1);
+  expect(stale.status).toBe(409);
+  expect(stale.headers.has("content-disposition")).toBe(false);
+  const updated = await send(
+    { ...(await execution(1, true)), selected: [] },
+    1
+  );
+  expect(updated.status).toBe(200);
+  expect(await updated.text()).toContain("补充确认说明");
+  const unchanged = await send({ ...plain, selected: ["overview"] }, 1);
+  expect(unchanged.status).toBe(200);
+  expect(await unchanged.text()).not.toMatch(/补充确认说明|整理批次/);
 });
 
 it("runs the #306 reader only for selected history and rejects a missing chapter", async () => {
