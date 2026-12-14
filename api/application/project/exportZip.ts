@@ -11,6 +11,7 @@ import { isLibraryOriginalKey } from "../../core/project/cleanLibraryOriginal";
 import { projectFileRoot } from "../../core/project/projectFileRoot";
 import { requireExportInventory } from "./exportInventory";
 import { buildProjectSections, renderProjectMarkdown } from "./exportMarkdown";
+import { assertAiAudience, assertProjectMemoryAiEnabled } from "../../services/featureFlags";
 import { getExportHistoryBody } from "./exportAiHistory";
 import { architectureImage } from "./architecture";
 import { readRiskImage } from "./riskImages";
@@ -107,7 +108,12 @@ export async function exportProjectZip(
     return current;
   }
   async function verify() {
-    requireExportInventory(await refreshActor(), input);
+    const current = await refreshActor();
+    requireExportInventory(current, input);
+    if (input.history) {
+      assertProjectMemoryAiEnabled();
+      assertAiAudience(current);
+    }
   }
   function finish(outcome: "sent" | "cancelled" | "failed") {
     release();

@@ -14,7 +14,7 @@ const statuses = {
   NOT_FOUND: 404,
   CONFLICT: 409,
   PAYLOAD_TOO_LARGE: 413,
-  PRECONDITION_FAILED: 507,
+  PRECONDITION_FAILED: 412,
 } as const;
 
 projectZipRoutes.post("/zip", bodyLimit({ maxSize: 16 * 1024 }), async c => {
@@ -36,7 +36,7 @@ projectZipRoutes.post("/zip", bodyLimit({ maxSize: 16 * 1024 }), async c => {
     return c.json({ error: "请选择有效的 ZIP 导出内容" }, 400);
   try {
     const result = await exportProjectZip(parsed.data, actor, session, request.signal);
-    const encoded = encodeURIComponent(result.name.replace(/[\ud800-\udfff]/gu, "_")).replace(/['()*!]/g, ch => "%" + ch.charCodeAt(0).toString(16));
+    const encoded = encodeURIComponent(result.name).replace(/['()*!]/g, ch => "%" + ch.charCodeAt(0).toString(16));
     return new Response(result.stream, {
       headers: {
         "Content-Type": "application/zip",

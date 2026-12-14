@@ -75,7 +75,7 @@ async function fixture() {
     url: "http://fixture.invalid/api/trpc", transformer: superjson, headers: headers(),
     fetch: async (url, init) => app.fetch(new Request(String(url), init)),
   })] });
-  const inventory = () => client.projectExport.inventory.query({ projectId });
+  const inventory = (history = false) => client.projectExport.inventory.query({ projectId, history });
   async function zip(selected: Section[], images = true, index = 0, snapshot?: string) {
     return app.request("/api/project-export/zip", {
       method: "POST", headers: { ...headers(index), "content-type": "application/json" },
@@ -97,7 +97,7 @@ async function fixture() {
     }).returning().get();
     return { row, target, bytes };
   }
-  return { projectId, owner, member, inventory, zip, original };
+  return { projectId, owner, member, inventory, zip, original, headers };
 }
 
 async function unpack(response: Response) {
@@ -167,6 +167,26 @@ it("denies unauthorized, stale and cross-project originals and omits recycled an
   expect((await unpack(await zip(["library"]))).size).toBe(2);
   db.delete(schema.sourceDocuments).where(eq(schema.sourceDocuments.id, row.id)).run();
   expect((await unpack(await zip(["library"]))).size).toBe(2);
+});
+
+it("allows history-only ZIP with the shared permission and no unrelated modules", async () => {
+  const { projectId, inventory, headers } = await fixture();
+  const previous = { featureProjectMemoryAi: env.featureProjectMemoryAi, projectMemoryAiAudience: env.projectMemoryAiAudience };
+  try {
+    Object.assign(env, { featureProjectMemoryAi: true, projectMemoryAiAudience: "owners" });
+    const { snapshot } = await inventory(true);
+    const download = () => app.request("/api/project-export/zip", {
+      method: "POST", headers: { ...headers(), "content-type": "application/json" },
+      body: JSON.stringify({ projectId, snapshot, format: "zip", selected: [], images: true, history: true }),
+    });
+    const entries = await unpack(await download());
+    expect([...entries.keys()]).toEqual(["项目汇总.md", "07_AI整理历史.md"]);
+    expect(entries.get("07_AI整理历史.md")?.toString()).toBe("暂无记录");
+    Object.assign(env, { projectMemoryAiAudience: "admin" });
+    expect((await download()).status).toBe(403);
+  } finally {
+    Object.assign(env, previous);
+  }
 });
 
 it("describes text and legacy records without fabricating original files", async () => {

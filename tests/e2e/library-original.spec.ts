@@ -128,6 +128,7 @@ test("stores the original bytes of all sixteen formats and returns the same reco
     }
     // Reuse the sixteen actual uploads above, including HTML and an opaque ZIP.
     const inventory = await api.projectExport.inventory.query({ projectId });
+    expect(inventory.materials).toBe(16);
     const archive = await page.request.post("/api/project-export/zip", {
       data: { projectId, selected: ["library"], snapshot: inventory.snapshot, images: false, history: false, format: "zip" },
     });
