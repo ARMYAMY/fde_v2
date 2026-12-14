@@ -12,11 +12,13 @@ import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import type { AppRouter } from "../../api/router";
 import { buildProjectSections, renderProjectMarkdown } from "../../api/application/project/exportMarkdown";
-import { requireExportInventory } from "../../api/application/project/exportInventory";
-import { exportModules, type Section } from "../../contracts/projectExport";
+import { type getExportInventory, requireExportInventory } from "../../api/application/project/exportInventory";
+import { exportModules, type ProjectExportSelection, type Section } from "../../contracts/projectExport";
+import { exportPreviewRows } from "../../domain/project/exportInventory";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { eq } from "drizzle-orm";
 import * as schema from "@db/schema";
+import { seedExportHistory } from "../support/exportHistoryBatches";
 
 // Only the connection is bound to a dedicated synthetic database. Auth/SQL stay real.
 vi.mock("../../api/queries/connection", async importOriginal => {
@@ -39,7 +41,12 @@ import { env } from "../../api/lib/env";
 import * as reader from "../../api/core/project/readLibraryOriginal";
 
 const db = getDb(), sqlite = getSqliteClient(), app = createApp();
-const originalRoot = env.projectFileRoot, originalWrite = env.featureProjectMemoryWrite;
+const originalSettings = {
+  projectFileRoot: env.projectFileRoot,
+  featureProjectMemoryWrite: env.featureProjectMemoryWrite,
+  featureProjectMemoryAi: env.featureProjectMemoryAi,
+  projectMemoryAiAudience: env.projectMemoryAiAudience,
+};
 let root: string;
 beforeAll(async () => {
   if (sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length)
@@ -53,11 +60,14 @@ beforeAll(async () => {
 beforeEach(async () => {
   sqlite.exec("SAVEPOINT zip_export");
   root = await mkdtemp(path.join(process.env.FDE_TEST_ROOT!, "export-"));
-  Object.assign(env, { projectFileRoot: root, featureProjectMemoryWrite: true });
+  Object.assign(env, {
+    projectFileRoot: root, featureProjectMemoryWrite: true,
+    featureProjectMemoryAi: true, projectMemoryAiAudience: "owners",
+  });
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  Object.assign(env, { projectFileRoot: originalRoot, featureProjectMemoryWrite: originalWrite });
+  Object.assign(env, originalSettings);
   sqlite.exec("ROLLBACK TO zip_export; RELEASE zip_export");
 });
 afterAll(() => sqlite.close());
@@ -73,11 +83,11 @@ async function fixture() {
   const tokens = await Promise.all(people.map(user => issueAccessToken(user.id, 0)));
   const headers = (index = 0) => ({ Authorization: `Bearer ${tokens[index]}` });
   const projectId = project.id;
-  const client = createTRPCProxyClient<AppRouter>({ links: [httpBatchLink({
-    url: "http://fixture.invalid/api/trpc", transformer: superjson, headers: headers(),
+  const client = (index: number) => createTRPCProxyClient<AppRouter>({ links: [httpBatchLink({
+    url: "http://fixture.invalid/api/trpc", transformer: superjson, headers: headers(index),
     fetch: async (url, init) => app.fetch(new Request(String(url), init)),
   })] });
-  const inventory = (history = false) => client.projectExport.inventory.query({ projectId, history });
+  const inventory = (history = false, index = 0) => client(index).projectExport.inventory.query({ projectId, history });
   async function zip(selected: Section[], images = true, index = 0, snapshot?: string) {
     return app.request("/api/project-export/zip", {
       method: "POST", headers: { ...headers(index), "content-type": "application/json" },
@@ -108,7 +118,30 @@ async function unpack(response: Response) {
   expect(response.headers.get("cache-control")).toContain("no-store");
   const bytes = Buffer.from(await response.arrayBuffer());
   expect(bytes.length).toBe(Number(response.headers.get("content-length")));
-  return new Map(readZipEntries(bytes).map(entry => [entry.name, entry.data]));
+  const entries = readZipEntries(bytes);
+  const files = new Map(entries.map(entry => [entry.name, entry.data]));
+  expect(files.size).toBe(entries.length);
+  return files;
+}
+
+function expectPreviewMatches(
+  entries: Map<string, Buffer>,
+  input: ProjectExportSelection,
+  preview: ReturnType<typeof getExportInventory>
+) {
+  const rows = exportPreviewRows(input, preview);
+  const names = [...entries.keys()];
+  expect(names.filter(name => !name.includes("/"))).toEqual(
+    rows.filter(row => row.count === undefined).map(row => row.label)
+  );
+  for (const row of rows) {
+    if (row.count !== undefined)
+      expect(names.filter(name => name.startsWith(row.label))).toHaveLength(row.count);
+  }
+  expect(names).toHaveLength(rows.reduce((total, row) => total + (row.count ?? 1), 0));
+  const raw = names.filter(name => name.startsWith("资料/"));
+  expect(raw.reduce((total, name) => total + entries.get(name)!.length, 0))
+    .toBe(input.selected.includes("library") ? preview.bytes : 0);
 }
 
 it("exports selected chapters and only their current images under the exact referenced paths", async () => {
@@ -127,7 +160,13 @@ it("exports selected chapters and only their current images under the exact refe
   }).returning().get();
   await uploadRiskImage(actor, { projectId, riskId: risk.id, key: randomUUID() }, file());
   const { bytes } = await original();
-  const all = await unpack(await zip(exportModules.map(([key]) => key)));
+  const preview = await inventory();
+  expect(preview).toMatchObject({ architecture: 2, riskImages: 1, materials: 1, bytes: bytes.length });
+  const selection: ProjectExportSelection = {
+    projectId, selected: exportModules.map(([key]) => key), format: "zip", images: true, history: false,
+  };
+  const all = await unpack(await zip(selection.selected, true, 0, preview.snapshot));
+  expectPreviewMatches(all, selection, preview);
   expect(all.size).toBe(11);
   for (const [, , name] of exportModules) expect(all.has(name)).toBe(true);
   expect(all.get("资料/其他/项目交付.txt")).toEqual(bytes);
@@ -139,7 +178,11 @@ it("exports selected chapters and only their current images under the exact refe
       expect(all.get(doc)?.toString()).toContain(name);
     }
   }
-  const subset = await unpack(await zip(["risks"]));
+  const withoutImages = await unpack(await zip(selection.selected, false, 0, preview.snapshot));
+  expectPreviewMatches(withoutImages, { ...selection, images: false }, preview);
+  expect(withoutImages.get("资料/其他/项目交付.txt")).toEqual(bytes);
+  const subset = await unpack(await zip(["risks"], true, 0, preview.snapshot));
+  expectPreviewMatches(subset, { ...selection, selected: ["risks"] }, preview);
   expect([...subset.keys()]).toEqual(["项目汇总.md", "04_项目风险.md", "风险图片/交付.png"]);
   const off = await unpack(await zip(["overview", "risks"], false));
   expect([...off.keys()]).toEqual(["项目汇总.md", "01_项目概览.md", "04_项目风险.md"]);
@@ -183,22 +226,99 @@ it("denies unauthorized, stale and cross-project originals and omits recycled an
 
 it("allows history-only ZIP with the shared permission and no unrelated modules", async () => {
   const { projectId, inventory, headers } = await fixture();
-  const previous = { featureProjectMemoryAi: env.featureProjectMemoryAi, projectMemoryAiAudience: env.projectMemoryAiAudience };
-  try {
-    Object.assign(env, { featureProjectMemoryAi: true, projectMemoryAiAudience: "owners" });
-    const { snapshot } = await inventory(true);
-    const download = () => app.request("/api/project-export/zip", {
-      method: "POST", headers: { ...headers(), "content-type": "application/json" },
-      body: JSON.stringify({ projectId, snapshot, format: "zip", selected: [], images: true, history: true }),
-    });
-    const entries = await unpack(await download());
-    expect([...entries.keys()]).toEqual(["项目汇总.md", "07_AI整理历史.md"]);
-    expect(entries.get("07_AI整理历史.md")?.toString()).toBe("暂无记录");
-    Object.assign(env, { projectMemoryAiAudience: "admin" });
-    expect((await download()).status).toBe(403);
-  } finally {
-    Object.assign(env, previous);
+  const { snapshot } = await inventory(true);
+  const download = () => app.request("/api/project-export/zip", {
+    method: "POST", headers: { ...headers(), "content-type": "application/json" },
+    body: JSON.stringify({ projectId, snapshot, format: "zip", selected: [], images: true, history: true }),
+  });
+  const entries = await unpack(await download());
+  expect([...entries.keys()]).toEqual(["项目汇总.md", "07_AI整理历史.md"]);
+  expect(entries.get("07_AI整理历史.md")?.toString()).toBe("暂无记录");
+  Object.assign(env, { projectMemoryAiAudience: "admin" });
+  expect((await download()).status).toBe(403);
+});
+
+it("matches both HTTP formats for two accounts, history alone, all modules and deselection", async () => {
+  const { projectId, owner, member, inventory, original, headers } = await fixture();
+  const { recent, earlier } = seedExportHistory(db, projectId, owner.id, member.id);
+  const { bytes } = await original();
+  const modules = exportModules.map(([key]) => key);
+  let reference: Buffer | undefined;
+  for (const index of [0, 1]) {
+    for (const [selected, history] of [[[], true], [modules, true], [modules, false]] as const) {
+      const preview = await inventory(history, index);
+      const input: ProjectExportSelection = {
+        projectId, selected: [...selected], images: false, history, format: "zip",
+      };
+      const send = (format: "md" | "zip") => app.request(
+        format === "md" ? "/api/project-export/markdown" : "/api/project-export/zip",
+        {
+          method: "POST",
+          headers: { ...headers(index), "Content-Type": "application/json" },
+          body: JSON.stringify({ ...input, format, snapshot: preview.snapshot }),
+        }
+      );
+      const files = await unpack(await send("zip"));
+      expectPreviewMatches(files, input, preview);
+      const md = await send("md");
+      expect(md.status).toBe(200);
+      const summary = files.get("项目汇总.md")!;
+      expect(summary).toEqual(Buffer.from(await md.arrayBuffer()));
+      const text = summary.toString();
+      expect(text).not.toMatch(/待审核不可导出|仅供夹具核对的来源原文|内部引文|fixture-no-model/);
+      if (selected.length) {
+        expect(files.get("资料/其他/项目交付.txt")).toEqual(bytes);
+        for (const [, title, path] of exportModules)
+          expect(text).toContain("## " + title + "\n\n" + files.get(path)!.toString());
+      } else {
+        expect([...files.keys()]).toEqual(["项目汇总.md", "07_AI整理历史.md"]);
+      }
+      const chapter = files.get("07_AI整理历史.md");
+      if (!history) {
+        expect(chapter).toBeUndefined();
+        expect(text).not.toMatch(/AI整理历史|整理批次|交付确认新版|保留旧版建议/);
+        continue;
+      }
+      expect(chapter).toBeDefined();
+      reference ??= chapter!;
+      expect(chapter).toEqual(reference);
+      expect(text.split("## AI整理历史\n\n").slice(1)).toEqual([chapter!.toString() + "\n"]);
+      expect(chapter!.toString().match(/^### 整理批次 #\d+$/gm)).toEqual([
+        "### 整理批次 #" + recent.id, "### 整理批次 #" + earlier.id,
+      ]);
+      expect(chapter!.toString()).toContain("前期会议（来源已归档）");
+      for (const marker of ["交付确认新版", "保留旧版建议", "确认状态：已采用", "确认状态：未采用"])
+        expect(chapter!.toString().split(marker)).toHaveLength(2);
+    }
   }
+});
+
+it("blocks changed history during original I/O and skips history reads after deselection", async () => {
+  const { projectId, owner, member, inventory, original, headers } = await fixture();
+  const { accepted } = seedExportHistory(db, projectId, owner.id, member.id);
+  await original();
+  const send = (history: boolean, snapshot: string) => app.request("/api/project-export/zip", {
+    method: "POST", headers: { ...headers(), "Content-Type": "application/json" },
+    body: JSON.stringify({ projectId, selected: ["library"], images: false, format: "zip", history, snapshot }),
+  });
+  const before = await inventory(true);
+  const read = reader.readLibraryOriginal;
+  vi.spyOn(reader, "readLibraryOriginal").mockImplementationOnce(async (...args) => {
+    const result = await read(...args);
+    db.update(schema.projectAiCandidates).set({ reviewReason: "再次核对", version: 2 })
+      .where(eq(schema.projectAiCandidates.id, accepted)).run();
+    return result;
+  });
+  const stale = await send(true, before.snapshot);
+  expect(stale.status).toBe(409);
+  expect(stale.headers.has("content-disposition")).toBe(false);
+  const fresh = await unpack(await send(true, (await inventory(true)).snapshot));
+  expect(fresh.get("07_AI整理历史.md")?.toString()).toContain("再次核对");
+
+  sqlite.exec("ALTER TABLE project_ai_candidates RENAME TO unavailable_candidates");
+  const off = await unpack(await send(false, (await inventory(false)).snapshot));
+  expect(off.has("07_AI整理历史.md")).toBe(false);
+  expect(off.get("项目汇总.md")?.toString()).not.toContain("再次核对");
 });
 
 it("describes text and legacy records without fabricating original files", async () => {

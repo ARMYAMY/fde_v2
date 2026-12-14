@@ -23,3 +23,11 @@
 ## 验证
 
 [路径和资源](../../tests/unit/projectZip.test.ts)、[真实接口及隔离数据库](../../tests/integration/projectZip.test.ts)、[16 种上传与一次解包校验](../../tests/e2e/library-original.spec.ts)、[架构图页面下载](../../tests/e2e/project-architecture.spec.ts)覆盖选择、正文、原件、无权限、回收与中途变化、读失败及资源清理。既有浏览器示例兼容链路和其他格式的交互按对应任务维护。
+
+### 联合验收补充
+
+按[首次评审](https://github.com/ARMYAMY/fde_v2/pull/309#pullrequestreview-6324721998)补充以下场景，实际结果以 PR 最新合并候选的隔离 CI 为准。
+
+- 使用 #304 [双批次合成数据](../../tests/support/exportHistoryBatches.ts)，通过 #303 的清单和 #306 的已审核记录，在同一账号、同一选择和同一快照下比较 ZIP 汇总与 Markdown 接口的原始字节。无附图时逐章核对，附图时单独核对相对路径与原始图片。
+- [浏览器下载](../../tests/e2e/export-zip.spec.ts)由负责人仅选历史，另一个全新浏览器上下文由普通成员联合导出并取消勾选。核对批次顺序、归档标记、历史正文、待审核内容排除以及下载与预览的一致性。
+- 在原件读取期间更新历史的审核版本，旧请求应被拒绝，重新取清单后允许导出。未勾选时不依赖历史查询。回退测试变更不影响正式数据和既有审计。

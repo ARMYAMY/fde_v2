@@ -1,6 +1,7 @@
 import { syntheticWordAndSlides, syntheticWorkbooks } from "../support/projectZipDocuments";
 import { readZipEntries } from "../../api/lib/minizip";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createCanvas } from "@napi-rs/canvas";
 import { expect, test } from "@playwright/test";
 import * as XLSX from "xlsx";
@@ -157,6 +158,27 @@ test("stores the original bytes of all sixteen formats and returns the same reco
         expect(workbook.Sheets.Export.B1.v).toBe(305);
       }
     }
+    // Cross-check the six-module preview and the partial API export against the same originals.
+    await page.goto("/#/projects/" + projectId + "?tab=sources");
+    await page.getByRole("button", { name: "导出项目资料", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "导出项目资料" });
+    await dialog.getByRole("checkbox", { name: "附带风险与架构图片" }).uncheck();
+    const preview = dialog.locator(".p57-export-tree");
+    const documents = [
+      "项目汇总.md", "01_项目概览.md", "02_项目计划.md", "03_需求与任务.md",
+      "04_项目风险.md", "05_资料库.md", "06_代码仓库.md",
+    ];
+    await expect(preview.locator("li span")).toHaveText([...documents, "资料/"]);
+    await expect(preview.locator("li small")).toHaveText("16 项");
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      dialog.getByRole("button", { name: "导出所选内容" }).click(),
+    ]);
+    const full = readZipEntries(await readFile((await file.path())!));
+    expect(full.slice(0, documents.length).map(entry => entry.name)).toEqual(documents);
+    expect(full.slice(documents.length)).toEqual(entries.slice(2));
+    await dialog.getByRole("button", { name: "完成", exact: true }).click();
+
     const outsider = await browser.newContext({
       baseURL: new URL(page.url()).origin,
     });
