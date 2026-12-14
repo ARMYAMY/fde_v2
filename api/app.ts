@@ -15,6 +15,7 @@ import { mcpRoutes } from "./routes/mcp";
 import { quoteConfirmationRoutes } from "./routes/quoteConfirmation";
 import { quoteContractRoutes } from "./routes/quoteContract";
 import { quoteDocumentRoutes } from "./routes/quoteDocument";
+import { projectExportMarkdown } from "./routes/projectExportMarkdown";
 import { authRoutes } from "./routes/auth";
 
 /** Same production HTTP routes, without binding a port or starting workers. */
@@ -47,6 +48,7 @@ export function createApp() {
   app.all("/api/trpc", trpcHandler);
   app.all("/api/trpc/*", trpcHandler);
   app.route("/api/auth", authRoutes);
+  app.route("/api/project-export/markdown", projectExportMarkdown);
   app.route("/api/project-export", projectZipRoutes);
   app.route("/api/project-files", projectFiles);
   app.route("/api/project-architecture", projectArchitecture);

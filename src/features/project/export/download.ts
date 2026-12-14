@@ -1,6 +1,5 @@
 import type { ProjectExportExecution } from "@contracts/projectExport";
-import { trpcClient } from "@/providers/trpc";
-import { collectProjectExport } from "@/components/project/fusion/exportProject";
+import { downloadMarkdown } from "./downloadMarkdown";
 import { downloadZip } from "./downloadZip";
 
 export async function downloadProjectExport(
@@ -8,11 +7,10 @@ export async function downloadProjectExport(
   signal: AbortSignal,
   userId: number
 ) {
-  if (input.format === "zip") return downloadZip(input, signal);
-  await trpcClient.projectExport.verify.mutate(input, { signal });
   signal.throwIfAborted();
-  const result = await collectProjectExport({ ...input, signal, userId });
-  signal.throwIfAborted();
-  await trpcClient.projectExport.verify.mutate(input, { signal });
-  return result;
+  if (JSON.parse(localStorage.getItem("ai_fde_user") || "null")?.id !== userId)
+    throw Error("登录账号已切换，请重新打开项目");
+  return input.format === "zip"
+    ? downloadZip(input, signal)
+    : downloadMarkdown(input, signal);
 }

@@ -245,3 +245,13 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 在[回收站](../../../src/features/project/library/LibraryRecycleBin.tsx)中，项目管理者可针对一条真实回收记录查看删除影响并二次确认。[libraryRecycle 路由](../../../api/routers/projectLibraryRecycle.ts)使用[共享契约](../../../contracts/projectLibraryPurge.ts)解析请求，[应用用例](../../../api/application/project/libraryPurge.ts)复核当前权限、版本、最近一次回收事件和引用。[引用仓储](../../../db/repositories/project/libraryPurgeReferences.ts)识别须完整保留的历史、跨项目共享原件和本地仓库绑定；[整理任务仓储](../../../db/repositories/project-ai/organizeRepository.ts)在写入选材范围前复核资料有效性。
 
 [事务仓储](../../../db/repositories/project/libraryPurge.ts)把业务删除及审计回执一起提交，再交[文件清理](../../../api/core/project/cleanLibraryOriginal.ts)处理确认的单个原件。失败时保留待清理回执及容量占用，可按原操作重试。删除链接或绑定不访问远端 Git。[任务记录](../../tasks/278-library-purge.md)给出引用规则、共享文件边界、旧数据处理和回退限制。
+
+### 项目导出清单（#303）
+
+[导出弹窗](../../../src/components/project/fusion/ProjectExport.tsx) 通过 [清单路由](../../../api/routers/projectExport.ts) 请求六模块数量。正式项目只使用服务端数据，浏览器样例单独进入 useSampleInventory。依据[选择契约](../../../contracts/projectExport.ts)和[清单规则](../../../domain/project/exportInventory.ts)投影 Markdown 章节或 ZIP 目录。历史可单选，图片只随 ZIP 对应模块导出。
+
+[应用入口](../../../api/application/project/exportInventory.ts) 在[同一读事务](../../../db/repositories/project/exportInventory.ts)中校验当前账号、可读项目和编辑权限。管理员或有项目读取权的非观察员有效成员可以导出。原件另按管理员或有效成员校验。沿用需求的七阶段分类、当前发布架构版本、未删除的业务行、有效图片、未归档资料和 #270 仓库范围。只有登记了存储标识的可读原件计入字节，文件内容完整性由实际读取方核验。读取失败阻止下载，保留选择供重试。
+
+#304、#305 使用 requireExportInventory(actor,input) 的内部结果及[展示信息](../../../db/repositories/project/exportDisplay.ts)，文件读取后重新验证，变化时丢弃结果并刷新。快照绑定账号和全部展示范围，未选模块变化也可能要求重新确认。#306 仅在选择历史时纳入审核版本、批次和来源。待两个格式的服务端下载接入后移除 [下载调度](../../../src/features/project/export/download.ts) 的过渡调用。
+
+复用合成约定见 [HTTP 用例](../../../tests/integration/exportInventory.test.ts) 和[浏览器用例](../../../tests/e2e/export-inventory.spec.ts)。项目 A 设 owner、member、outsider，项目 B 无关。合成原件与纯文本分开计数，覆盖回收恢复、同数量变更、无效选择、权限撤销、双浏览器及失败重试。静态检查不替代隔离 CI。

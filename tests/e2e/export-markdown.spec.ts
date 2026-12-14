@@ -1,0 +1,52 @@
+import { readFile } from "node:fs/promises";
+import { expect, test } from "@playwright/test";
+import { loginProjectUser, projectApi } from "../support/projectBrowser";
+
+for (const width of [1440, 390]) {
+  test(
+    "server Markdown selection and download at " + width + "px",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await loginProjectUser(page);
+      const api = projectApi(page);
+      const name = "合成导出 " + width;
+      const { id } = await api.project.create.mutate({
+        name,
+        customerGroupId: 1,
+        ownerUserId: 2,
+        businessType: "project",
+      });
+      await page.goto("/#/projects/" + id + "?tab=sources");
+      await page
+        .getByRole("button", { name: "导出项目资料", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: "导出项目资料" });
+      await dialog.getByRole("radio", { name: "Markdown 汇总" }).check();
+      await dialog.getByRole("button", { name: "清空", exact: true }).click();
+      for (const module of [/^项目概览/, /^项目风险/])
+        await dialog.getByRole("checkbox", { name: module }).check();
+      const [file, response] = await Promise.all([
+        page.waitForEvent("download"),
+        page.waitForResponse(
+          r =>
+            r.url().endsWith("/api/project-export/markdown") &&
+            r.request().method() === "POST"
+        ),
+        dialog.getByRole("button", { name: "导出所选内容" }).click(),
+      ]);
+      expect(response.status()).toBe(200);
+      expect(file.suggestedFilename()).toContain(name + "-项目资料.md");
+      const bytes = await readFile((await file.path())!);
+      expect(bytes.equals(await response.body())).toBe(true);
+      const body = bytes.toString("utf8");
+      expect(body).toContain("# " + name);
+      expect(body.match(/^## .+$/gm)).toEqual([
+        "## 项目基本信息",
+        "## 项目概览",
+        "## 项目风险",
+      ]);
+      expect(body).toContain("## 项目风险\n\n暂无记录");
+      await dialog.getByRole("button", { name: "完成", exact: true }).click();
+    }
+  );
+}
