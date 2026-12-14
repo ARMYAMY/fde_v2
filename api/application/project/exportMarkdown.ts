@@ -129,9 +129,13 @@ export function buildProjectSections(data: Inventory, input: ProjectExportExecut
       return list(data.sources.map(s => {
         const name = libraryDisplayName(s.title, s.originalFileName);
         const ext = s.originalFileName?.match(/\.([a-z0-9]+)$/i)?.[1];
+        const original = s.storageKey
+          ? (data.canReadRaw ? "已登记原件" : "原件受限")
+          : s.originalFileName || s.fileSize != null || s.fileSha256 ||
+            s.sourceType === "file" || s.sourceType === "upload" ? "缺少原件" : "纯文本记录";
         return [field(name), field(libraryStage(s.materialStage)), "格式：" + field(ext?.toUpperCase() || s.mimeType),
           "上传人：" + person(s.createdBy), "上传时间：" + (s.createdAt?.toISOString() ?? "—"),
-          "大小：" + (s.fileSize == null ? "—" : s.fileSize + " B")].join(" · ");
+          "大小：" + (s.fileSize == null ? "—" : s.fileSize + " B"), original].join(" · ");
       }));
     },
     repositories() {
