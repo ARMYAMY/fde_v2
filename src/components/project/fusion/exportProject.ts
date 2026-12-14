@@ -1,6 +1,5 @@
 import { libraryDisplayName, libraryStage } from "../../../../domain/project/libraryMetadata";
 import { isBrowserProject } from "./demo/enabled";
-import { candidateKinds, contentText, type ReviewType } from "./OrganizerData";
 import { trpcClient as api } from "@/providers/trpc";
 import { createStoredZip, type ZipEntry } from "@/lib/xlsx/zipStore";
 import { readProjectLocal } from "./localState";
@@ -338,7 +337,10 @@ export async function collectProjectExport({
         )
     );
   }
-  if (history) {
+  if (history && !sample) {
+    const body = await api.projectMemory.exportAiHistory.query(input, call);
+    sections.set("history", [body]);
+  } else if (history) {
     const historyLines = (overview.reviews || []).flatMap(batch => [
       "### " + new Date(batch.time).toLocaleString("zh-CN"),
       "来源：" + batch.sources.join("、"),
@@ -353,35 +355,6 @@ export async function collectProjectExport({
           (item.note ? "\n  说明：" + item.note : "")
       ),
     ]);
-    if (
-      flags.projectAiOrganizerAvailable &&
-      flags.projectMemoryWrite &&
-      flags.projectDocumentParseAvailable
-    ) {
-      const captured = new Set((overview.reviews || []).map(r => r.id));
-      let cursor: number | undefined;
-      do {
-        const page = await api.projectMemory.aiReviewQueue.query(
-          { projectId, view: "processed", scope: "all", limit: 100, cursor },
-          call
-        );
-        for (const item of page.items) {
-          if (captured.has("server-" + item.aiRunId)) continue;
-          const type = item.candidateType as ReviewType;
-          historyLines.push(
-            "- " +
-              (item.status === "accepted" ? "已采用" : "未采用") +
-              " · " +
-              (candidateKinds[type]?.[1] || item.candidateType) +
-              " · " +
-              (candidateKinds[type]
-                ? contentText(type, item.payloadJson)
-                : item.sourceTitle)
-          );
-        }
-        cursor = page.nextCursor ?? undefined;
-      } while (cursor !== undefined);
-    }
     sections.set("history", historyLines);
   }
   signal.throwIfAborted();

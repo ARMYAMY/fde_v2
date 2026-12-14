@@ -26,7 +26,8 @@ import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, displayPa
 import { protectedQuery } from "../middleware";
 import { requestProjectAnalysis } from "../application/project-ai/requestAnalysis";
 import { requestProjectOrganize } from "../application/project-ai/requestOrganize";
-import { env } from "../lib/env";
+import { getExportHistoryBody } from "../application/project/exportAiHistory";
+import { processedReviewStatuses } from "../../domain/project-ai/candidateRules";
 import { LLM_CONFIG } from "../lib/llm";
 import { resolveAiConfig } from "../services/aiServiceConfig";
 import {
@@ -37,6 +38,7 @@ import {
   assertProjectDocumentParseEnabled,
   assertProjectAiOrganizerEnabled,
   assertProjectMemoryAiEnabled,
+  assertAiAudience,
   assertProjectMemorySearchEnabled,
 } from "../services/featureFlags";
 import {
@@ -64,15 +66,6 @@ function assertModelConfigured() {
   if (LLM_CONFIG.mock) return;
   try { resolveAiConfig(); }
   catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "AI服务暂不可用，请联系管理员" }); }
-}
-
-function assertAiAudience(user: { role: string }) {
-  if (env.projectMemoryAiAudience === "admin" && user.role !== "admin") {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "AI项目记忆当前仅向管理员试点开放",
-    });
-  }
 }
 
 const candidateTypes = [
@@ -570,6 +563,12 @@ export const projectMemoryAiProcedures = {
         .orderBy(desc(projectAiCandidates.id));
     }),
 
+  exportAiHistory: protectedQuery
+    .input(z.object({ projectId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      getExportHistoryBody(projectActor(ctx.user), { projectId: input.projectId, history: true })
+    ),
+
   aiReviewQueue: protectedQuery
     .input(
       z.object({
@@ -658,7 +657,7 @@ export const projectMemoryAiProcedures = {
         .filter(count => count.status !== "pending")
         .reduce((sum, count) => sum + Number(count.count), 0);
       const statuses =
-        input.view === "pending" ? ["pending"] : ["accepted", "rejected"];
+        input.view === "pending" ? ["pending"] : processedReviewStatuses;
       const baseFilters = [
         eq(projectAiCandidates.projectId, input.projectId),
         inArray(projectAiCandidates.status, statuses),
