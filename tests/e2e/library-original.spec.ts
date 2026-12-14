@@ -1,3 +1,4 @@
+import { syntheticWordAndSlides, syntheticWorkbooks } from "../support/projectZipDocuments";
 import { readZipEntries } from "../../api/lib/minizip";
 import { createHash, randomUUID } from "node:crypto";
 import { createCanvas } from "@napi-rs/canvas";
@@ -38,14 +39,23 @@ test("stores the original bytes of all sixteen formats and returns the same reco
   const jpg = canvas.toBuffer("image/jpeg");
   canvas.getContext("2d").fillStyle = "white";
   canvas.getContext("2d").fillRect(0, 0, 2, 2);
+  const blank = await page.context().newPage();
+  const pdf = await (async () => {
+    try {
+      await blank.setContent("<p>Synthetic ZIP fixture</p>");
+      return await blank.pdf();
+    } finally {
+      await blank.close();
+    }
+  })();
+  const frame = Buffer.alloc(417);
+  frame.set([0xff, 0xfb, 0x90, 0x00]);
   const fixtures: Record<string, Buffer> = {
-    pdf: Buffer.from("%PDF-1.4\n% synthetic library fixture\n%%EOF"),
+    pdf,
     doc: container(["WordDocument"], false),
     ppt: container(["PowerPoint Document"], false),
-    xls: container(["Workbook"], false),
-    docx: container(["[Content_Types].xml", "word/document.xml"], true),
-    pptx: container(["[Content_Types].xml", "ppt/presentation.xml"], true),
-    xlsx: container(["[Content_Types].xml", "xl/workbook.xml"], true),
+    ...syntheticWordAndSlides(),
+    ...syntheticWorkbooks(),
     md: Buffer.from("\uFEFF  # synthetic markdown  \r\n"),
     txt: Buffer.from("\uFEFF  synthetic text\r\n", "utf16le"),
     html: Buffer.from("<!doctype html><html><body>fixture</body></html>"),
@@ -53,7 +63,7 @@ test("stores the original bytes of all sixteen formats and returns the same reco
     jpg,
     jpeg: canvas.toBuffer("image/jpeg"),
     webp: canvas.toBuffer("image/webp"),
-    mp3: Buffer.concat([Buffer.from([255, 251, 144, 0]), Buffer.alloc(413)]),
+    mp3: Buffer.concat(Array.from({ length: 80 }, () => frame)),
     zip: container(["fixture.txt"], true),
   };
   const other = await browser.newContext({
@@ -142,6 +152,10 @@ test("stores the original bytes of all sixteen formats and returns the same reco
       expect(extracted, path).toBeDefined();
       expect(createHash("sha256").update(extracted!.data).digest("hex"), path)
         .toBe(createHash("sha256").update(original).digest("hex"));
+      if (extension === "xlsx" || extension === "xls") {
+        const workbook = XLSX.read(extracted!.data, { type: "buffer" });
+        expect(workbook.Sheets.Export.B1.v).toBe(305);
+      }
     }
     const outsider = await browser.newContext({
       baseURL: new URL(page.url()).origin,

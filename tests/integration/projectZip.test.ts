@@ -47,6 +47,8 @@ beforeAll(async () => {
   const empty = await generateSQLiteDrizzleJson({});
   const current = await generateSQLiteDrizzleJson({ ...schema, ...imageSchema });
   for (const sql of await generateSQLiteMigration(empty, current)) sqlite.exec(sql);
+  // The repositories module is a handwritten bootstrap step outside the Drizzle snapshot.
+  sqlite.exec(await fs.readFile("db/bootstrap/library-repositories.sql", "utf8"));
 }, 30_000);
 beforeEach(async () => {
   sqlite.exec("SAVEPOINT zip_export");
@@ -110,7 +112,7 @@ async function unpack(response: Response) {
 }
 
 it("exports selected chapters and only their current images under the exact referenced paths", async () => {
-  const { projectId, owner, zip, original, inventory } = await fixture();
+  const { projectId, owner, zip, original, inventory, headers } = await fixture();
   const actor = { id: owner.id, role: owner.role };
   const draftId = randomUUID(), system = randomUUID(), business = randomUUID();
   const png = createCanvas(2, 2).toBuffer("image/png");
@@ -146,6 +148,13 @@ it("exports selected chapters and only their current images under the exact refe
     projectId, selected: ["overview", "risks"] as Section[], history: false, images: false,
     format: "md" as const, snapshot: (await inventory()).snapshot,
   };
+  const md = await app.request("/api/project-export/markdown", {
+    method: "POST",
+    headers: { ...headers(), "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  expect(md.status).toBe(200);
+  expect(off.get("项目汇总.md")?.toString()).toBe(await md.text());
   const sections = buildProjectSections(requireExportInventory(actor, input), input);
   expect(off.get("项目汇总.md")?.toString()).toBe(renderProjectMarkdown(sections));
   expect(off.get("01_项目概览.md")?.toString()).toBe(sections.find(section => section.key === "overview")?.body);
@@ -162,6 +171,9 @@ it("denies unauthorized, stale and cross-project originals and omits recycled an
   change((projectId + 1) + "/foreign.txt");
   expect((await zip(["library"])).status).toBe(409);
   change(row.storageKey!);
+  db.update(schema.sourceDocuments).set({ fileSha256: null }).where(eq(schema.sourceDocuments.id, row.id)).run();
+  expect((await zip(["library"])).status).toBe(409);
+  db.update(schema.sourceDocuments).set({ fileSha256: row.fileSha256 }).where(eq(schema.sourceDocuments.id, row.id)).run();
   db.update(schema.sourceDocuments).set({ archivedAt: new Date() }).where(eq(schema.sourceDocuments.id, row.id)).run();
   expect((await zip(["library"], false, 0, stale)).status).toBe(409);
   expect((await unpack(await zip(["library"]))).size).toBe(2);

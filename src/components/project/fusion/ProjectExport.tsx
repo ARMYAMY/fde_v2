@@ -150,6 +150,12 @@ function ExportDialog({
   const count = selected.length + Number(history);
   const allowed = detail.abilities.canEdit;
   const controlsDisabled = busy || !allowed;
+  const canCancelZip = busy && format === "zip" && !sample;
+  function cancelZip() {
+    controller.current?.abort();
+    controller.current = null;
+    setBusy(false);
+  }
   const rows = inventory ? exportPreviewRows(selection, inventory) : [];
   function change(action: () => void) {
     setError("");
@@ -367,9 +373,9 @@ function ExportDialog({
           </span>
           <Button
             variant="outline"
-            disabled={busy}
+            disabled={busy && !canCancelZip}
             onClick={
-              download
+              canCancelZip ? cancelZip : download
                 ? () => {
                     setDownload("");
                     if (!sample) void query.refetch();
@@ -378,7 +384,7 @@ function ExportDialog({
                 : onClose
             }
           >
-            {download ? "重新选择" : "取消"}
+            {canCancelZip ? "取消导出" : download ? "重新选择" : "取消"}
           </Button>
           <Button
             className="p57-export-primary"

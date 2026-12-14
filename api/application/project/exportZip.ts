@@ -11,7 +11,6 @@ import { isLibraryOriginalKey } from "../../core/project/cleanLibraryOriginal";
 import { projectFileRoot } from "../../core/project/projectFileRoot";
 import { requireExportInventory } from "./exportInventory";
 import { buildProjectSections, renderProjectMarkdown } from "./exportMarkdown";
-import { assertAiAudience, assertProjectMemoryAiEnabled } from "../../services/featureFlags";
 import { getExportHistoryBody } from "./exportAiHistory";
 import { architectureImage } from "./architecture";
 import { readRiskImage } from "./riskImages";
@@ -38,7 +37,8 @@ function buildEntries(
       if (!inventory.canReadRaw)
         throw new TRPCError({ code: "FORBIDDEN", message: "没有资料原件下载权限" });
       if (source.projectId !== projectId || !isLibraryOriginalKey(storageKey) ||
-          !storageKey.startsWith(projectId + "/") || !fileSize || fileSize > libraryFileLimit) invalidFile();
+          !storageKey.startsWith(projectId + "/") || !fileSize || fileSize > libraryFileLimit ||
+          !fileSha256 || !/^[a-f0-9]{64}$/i.test(fileSha256)) invalidFile();
       const original = source.originalFileName || storageKey;
       if (!/\.[a-z0-9]+$/i.test(original)) invalidFile();
       assets.push({
@@ -110,10 +110,6 @@ export async function exportProjectZip(
   async function verify() {
     const current = await refreshActor();
     requireExportInventory(current, input);
-    if (input.history) {
-      assertProjectMemoryAiEnabled();
-      assertAiAudience(current);
-    }
   }
   function finish(outcome: "sent" | "cancelled" | "failed") {
     release();
