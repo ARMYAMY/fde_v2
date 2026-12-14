@@ -154,7 +154,8 @@ test("stores the original bytes of all sixteen formats and returns the same reco
       expect(createHash("sha256").update(extracted!.data).digest("hex"), path)
         .toBe(createHash("sha256").update(original).digest("hex"));
       if (extension === "xlsx" || extension === "xls") {
-        const workbook = XLSX.read(extracted!.data, { type: "buffer" });
+        // Keep parser cursor and helper properties off the original export bytes.
+        const workbook = XLSX.read(Buffer.from(extracted!.data), { type: "buffer" });
         expect(workbook.Sheets.Export.B1.v).toBe(305);
       }
     }
@@ -176,7 +177,16 @@ test("stores the original bytes of all sixteen formats and returns the same reco
     ]);
     const full = readZipEntries(await readFile((await file.path())!));
     expect(full.slice(0, documents.length).map(entry => entry.name)).toEqual(documents);
-    expect(full.slice(documents.length)).toEqual(entries.slice(2));
+    const fullOriginals = full.slice(documents.length);
+    const partialOriginals = entries.slice(2);
+    expect(fullOriginals.map(item => item.name)).toEqual(partialOriginals.map(item => item.name));
+    for (const [index, item] of fullOriginals.entries()) {
+      const partial = partialOriginals[index];
+      expect(item.data.length, item.name).toBe(partial.data.length);
+      expect(createHash("sha256").update(item.data).digest("hex"), item.name)
+        .toBe(createHash("sha256").update(partial.data).digest("hex"));
+      expect(item.data.equals(partial.data), item.name).toBe(true);
+    }
     await dialog.getByRole("button", { name: "完成", exact: true }).click();
 
     const outsider = await browser.newContext({
