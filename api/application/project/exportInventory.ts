@@ -16,6 +16,8 @@ import { withExportReader } from "../../../db/repositories/project/exportInvento
 import { env } from "../../lib/env";
 import {
   assertProjectSpaceEnabled,
+  assertAiAudience,
+  assertProjectMemoryAiEnabled,
   assertProjectPlanEnabled,
 } from "../../services/featureFlags";
 
@@ -39,6 +41,10 @@ function authorizedSnapshot(
           code: "FORBIDDEN",
           message: "当前身份没有此项目的导出权限。",
         });
+      if (history) {
+        assertProjectMemoryAiEnabled();
+        assertAiAudience(current);
+      }
       const canReadRaw = current.role === "admin" || membership !== null;
       const rows = reader.load(current, project, env.featureProjectGithubSync);
       const phases = exportPhases(rows.requirements);
