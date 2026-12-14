@@ -46,6 +46,15 @@ export function assertProjectDocumentParseEnabled() {
   }
 }
 
+export function assertAiAudience(user: { role: string }) {
+  if (env.projectMemoryAiAudience === "admin" && user.role !== "admin") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "AI项目记忆当前仅向管理员试点开放",
+    });
+  }
+}
+
 export function assertProjectMemoryAiEnabled() {
   if (!env.featureProjectMemoryAi) {
     throw new TRPCError({
