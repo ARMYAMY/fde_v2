@@ -13,6 +13,9 @@ describe("server Markdown export formatting", () => {
     expect(markdownText("# A\r\n![x](file)\n<b> & | *_")).toBe(
       "\\# A<br>\\!\\[x\\](file)<br>&lt;b&gt; &amp; \\| \\*\\_"
     );
+    expect(markdownText("---")).toBe("\\---");
+    expect(markdownText("1. 项目")).toBe("1\\. 项目");
+    expect(markdownText("  + 内容")).toBe("&#32;&#32;+ 内容");
     expect(markdownText("🧭中".repeat(15000))).toHaveLength(45000);
     expect(exportProjectFilename({ code: "PR-1", name: "测试/组" }, "md")).toBe(
       "PR-1-测试_组-项目资料.md"

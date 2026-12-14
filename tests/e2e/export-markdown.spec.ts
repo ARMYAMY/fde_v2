@@ -2,6 +2,13 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
+// Like library-download.spec.ts, restore the UTF-8 filesystem locale stripped by the CI launcher.
+test.use({
+  launchOptions: {
+    env: { ...process.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" },
+  },
+});
+
 for (const width of [1440, 390]) {
   test(
     "server Markdown selection and download at " + width + "px",
@@ -35,7 +42,10 @@ for (const width of [1440, 390]) {
         dialog.getByRole("button", { name: "导出所选内容" }).click(),
       ]);
       expect(response.status()).toBe(200);
-      expect(file.suggestedFilename()).toContain(name + "-项目资料.md");
+      const disposition = response.headers()["content-disposition"];
+      const suggested = decodeURIComponent(disposition.split("UTF-8''")[1]);
+      expect(suggested).toContain(name + "-项目资料.md");
+      expect(file.suggestedFilename()).toBe(suggested);
       const bytes = await readFile((await file.path())!);
       expect(bytes.equals(await response.body())).toBe(true);
       const body = bytes.toString("utf8");
