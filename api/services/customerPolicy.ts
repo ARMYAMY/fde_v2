@@ -1,12 +1,12 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { AnySQLiteTable, SQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   customerGroups,
   customers,
   groupRoleAssignments,
 } from "@db/schema";
-import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
+import { ownerVisitOrder } from "../../db/repositories/customer/masterRead";
 import { getDb, type AppDatabase } from "../queries/connection";
 
 /**
@@ -94,7 +94,7 @@ export function latestVisitForGroup(groupId: number, db: Pick<AppDatabase, "sele
     .select({ id: customers.id, userId: customers.userId, stageId: customers.stageId })
     .from(customers)
     .where(eq(customers.customerGroupId, groupId))
-    .orderBy(sql`${customers.source} = ${PENDING_VISIT_MATERIALS}`, desc(customers.visitAt), desc(customers.id))
+    .orderBy(...ownerVisitOrder())
     .limit(1)
     .get() ?? null;
 }

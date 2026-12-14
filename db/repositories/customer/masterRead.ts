@@ -79,6 +79,11 @@ export function masterVisits(groupId: number) {
     .orderBy(...byVisitDate).all();
 }
 
+// 已整理拜访优先；批量目录和单客户判权必须选中同一位历史跟进人。
+export function ownerVisitOrder() {
+  return [sql`${customers.source} = ${PENDING_VISIT_MATERIALS}`, desc(customers.visitAt), desc(customers.id)] as const;
+}
+
 export function masterOwners(userId: number, roles: string[]) {
   const db = getDb();
   const assignments = db.select({ groupId: groupRoleAssignments.customerGroupId })
@@ -87,7 +92,7 @@ export function masterOwners(userId: number, roles: string[]) {
   const profiles = db.select({ groupId: customerMasterProfiles.customerGroupId,
     follower: customerMasterProfiles.initialFollowerUserId }).from(customerMasterProfiles).all();
   const recent = db.select({ groupId: customers.customerGroupId, userId: customers.userId })
-    .from(customers).orderBy(sql`${customers.source} = ${PENDING_VISIT_MATERIALS}`, desc(customers.visitAt), desc(customers.id)).all();
+    .from(customers).orderBy(...ownerVisitOrder()).all();
   return { assignments, profiles, recent };
 }
 

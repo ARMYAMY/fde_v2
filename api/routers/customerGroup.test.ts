@@ -309,8 +309,10 @@ describe("customerGroup.list orphan backfill", () => {
     expect(second.map(item => item.id).sort()).toEqual(
       first.map(item => item.id).sort()
     );
-    expect(second.map(item => item.visitCount).sort((a, b) => a - b)).toEqual([
-      1, 2,
-    ]);
+    const counts = second.map(item => {
+      if (item.visitCount === undefined) throw new Error("管理员应能查看拜访次数");
+      return item.visitCount;
+    });
+    expect(counts.sort((a, b) => a - b)).toEqual([1, 2]);
   });
 });
