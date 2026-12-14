@@ -236,6 +236,10 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 [格式规则](../../../src/features/project/library/previewFormat.ts)使用服务端原始文件名与 MIME。PDF 逐页绘制，图片和 MP3 使用浏览器控件，文本按 BOM 解码为纯文本，长文本可下载阅读；Office、HTML 和 ZIP 显示格式提示。旧资料只展示服务器实际留存的正文、摘要或来源。本地遗留条目提示缺少服务端原件。#277 负责回收状态与普通读取门禁，联验时使用同一地址重新请求，覆盖回收后拒绝、恢复后按当前权限读取。
 
+## 服务端项目资料包（#305）
+
+[导出接口](../../../api/interfaces/project/exportZip.ts)向[应用层](../../../api/application/project/exportZip.ts)传入会话和选择。应用层校验清单，组合 Markdown 和授权附件，调用[安全路径规则](../../../domain/project/exportZipPaths.ts)、[打包与交付](../../../api/core/project/projectZip.ts)和[导出审计](../../../db/repositories/project/exportZipAudit.ts)。文件写入前解除临时路径，取消时关闭文件并归还并发槽。见[任务记录和专项测试](../../tasks/305-project-zip.md)。
+
 ## 资料库回收站彻底删除（#278）
 
 在[回收站](../../../src/features/project/library/LibraryRecycleBin.tsx)中，项目管理者可针对一条真实回收记录查看删除影响并二次确认。[libraryRecycle 路由](../../../api/routers/projectLibraryRecycle.ts)使用[共享契约](../../../contracts/projectLibraryPurge.ts)解析请求，[应用用例](../../../api/application/project/libraryPurge.ts)复核当前权限、版本、最近一次回收事件和引用。[引用仓储](../../../db/repositories/project/libraryPurgeReferences.ts)识别须完整保留的历史、跨项目共享原件和本地仓库绑定；[整理任务仓储](../../../db/repositories/project-ai/organizeRepository.ts)在写入选材范围前复核资料有效性。

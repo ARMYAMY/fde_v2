@@ -70,4 +70,6 @@ M06/M08 资料库回收站（#277）沿用资料归档字段与仓库稳定 ID�
 
 M16 GitHub 同步在[应用层](../../api/application/project/libraryGithubSync.ts)领取同步、核对绑定版本并处理结果；[同步仓储](../../db/repositories/project/githubSyncRepository.ts)与资料库读取共用项目内仓库的有效范围。
 
+M06 项目导出 ZIP（#305）从[下载入口](../../src/features/project/export/downloadZip.ts)到[资料包用例](../../api/application/project/exportZip.ts)，按授权清单复用原件与图片读取。见[模块卡](modules/project.md#服务端项目资料包305)和[验收记录](../tasks/305-project-zip.md)。
+
 M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../../api/routers/projectLibraryRecycle.ts)进入[项目清理用例](../../api/application/project/libraryPurge.ts)。[引用查询](../../db/repositories/project/libraryPurgeReferences.ts)和[事务仓储](../../db/repositories/project/libraryPurge.ts)判定历史保留与当前持有人；[文件清理](../../api/core/project/cleanLibraryOriginal.ts)处理单个已登记原件。[模块卡](modules/project.md#资料库回收站彻底删除278)说明适用权限及恢复入口。
