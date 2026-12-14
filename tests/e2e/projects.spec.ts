@@ -1,3 +1,4 @@
+import { checkOwnerHistory, checkSecondHistory } from "../support/exportAiHistory";
 import { createCanvas } from "@napi-rs/canvas";
 import { test, expect, type Page } from "@playwright/test";
 import {
@@ -459,6 +460,8 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
       .getByRole("button", { name, exact: true })
   ).toBeVisible();
   await expect(page.getByText(note, { exact: false })).toHaveCount(0);
+  const exported = await checkOwnerHistory(page, name, note);
+  await page.evaluate(() => localStorage.removeItem("fde:project-ui:v1:2:2"));
   await logOut(page);
   await login(page, "fixture-admin");
   await project(page, "ai", 2);
@@ -469,6 +472,9 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
   await page.getByRole("button", {name:"历史记录",exact:true}).click();
   const remoteHistory = page.getByRole("dialog", { name: "整理历史" });
   await expect(remoteHistory.locator("article").filter({hasText:"暂不采用的测试需求"})).toContainText("未采用");
+  await remoteHistory.getByRole("button", { name: "关闭" }).click();
+  await project(page, "overview", 2);
+  await checkSecondHistory(page, exported);
 });
 
 test("a failed evidence check writes no part of the selected batch", async ({
