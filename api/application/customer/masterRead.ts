@@ -95,7 +95,7 @@ function visitFilter(actor: CustomerReader) {
 }
 
 export function listReadableVisits(actor: CustomerReader) {
-  return visitListRows().filter(visitFilter(actor)).map(({ customerGroupId, ...visit }) => visit);
+  return visitListRows().filter(visitFilter(actor)).map(({ customerGroupId: _groupId, ...visit }) => visit);
 }
 
 export function readVisitsByName(actor: CustomerReader, name: string) {

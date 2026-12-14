@@ -349,7 +349,7 @@ describe("customer read/write matrix (A, B, admin)", () => {
     sqlite.prepare("UPDATE projects SET owner_user_id=? WHERE id=?").run(f.alice.id, f.projectB.id);
     expect((await f.aliceApi.project.get({ projectId: f.projectB.id })).project.ownerUserId).toBe(f.alice.id);
     const entry = (await f.aliceApi.customerGroup.directory()).find(row => row.id === groupId);
-    expect(entry).toEqual({ id: groupId, name: f.groupB.name, industry: null });
+    expect(entry).toEqual({ id: groupId, name: f.groupB.name, industry: f.customerB.industry });
     expect((await f.aliceApi.customerGroup.list()).find(row => row.id === groupId)).toEqual({ id: groupId, name: f.groupB.name });
     expect((await f.aliceApi.customer.list()).some(row => row.id === f.customerB.id)).toBe(false);
     const denied = { code: "FORBIDDEN" };
