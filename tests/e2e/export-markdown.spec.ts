@@ -46,8 +46,17 @@ for (const width of [1440, 390]) {
       const suggested = decodeURIComponent(disposition.split("UTF-8''")[1]);
       expect(suggested).toContain(name + "-项目资料.md");
       expect(file.suggestedFilename()).toBe(suggested);
+      expect(await file.failure()).toBeNull();
       const bytes = await readFile((await file.path())!);
-      expect(bytes.equals(await response.body())).toBe(true);
+      expect(Number(response.headers()["content-length"])).toBe(bytes.length);
+      // Compare the actual file with raw HTTP bytes, independent of Chromium's
+      // DevTools representation of a fetch consumed as a Blob. Same cookie and snapshot.
+      const direct = await page.request.post(response.url(), {
+        data: response.request().postDataJSON(),
+      });
+      expect(direct.status()).toBe(200);
+      expect(direct.headers()["content-disposition"]).toBe(disposition);
+      expect(bytes).toEqual(await direct.body());
       const body = bytes.toString("utf8");
       expect(body).toContain("# " + name);
       expect(body.match(/^## .+$/gm)).toEqual([
