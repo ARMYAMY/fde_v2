@@ -21,15 +21,8 @@ import {
 } from "./LibraryData";
 import { presentationValues, type Presentation } from "./catalog";
 
-export const exportModules = [
-  ["overview", "项目概览", "01_项目概览.md"],
-  ["plan", "项目计划", "02_项目计划.md"],
-  ["requirements", "需求与任务", "03_需求与任务.md"],
-  ["risks", "项目风险", "04_项目风险.md"],
-  ["library", "资料库", "05_资料库.md"],
-  ["repositories", "代码仓库", "06_代码仓库.md"],
-] as const;
-export type Section = (typeof exportModules)[number][0];
+import {exportModules, exportProjectFilename, exportFilenamePart as filename,type Section} from "@contracts/projectExport";
+export {exportModules,exportProjectFilename,type Section};
 type Options = {
   projectId: number;
   userId: number;
@@ -39,26 +32,6 @@ type Options = {
   format: "md" | "zip";
   signal: AbortSignal;
 };
-function filename(text: string) {
-  return (
-    Array.from(text.normalize("NFC"), char =>
-      char.charCodeAt(0) < 32 ? "_" : char
-    )
-      .join("")
-      .replace(/[<>:"/\\|?*]/g, "_")
-      .replace(/^\.+|[. ]+$/g, "")
-      .trim()
-      .slice(0, 120) || "资料"
-  );
-}
-export function exportProjectFilename(
-  project: { name: string; code: string },
-  format: Options["format"]
-) {
-  return (
-    filename([project.code, project.name, "项目资料"].join("-")) + "." + format
-  );
-}
 export async function collectProjectExport({
   projectId,
   userId,
@@ -81,7 +54,7 @@ export async function collectProjectExport({
   if (!detail.abilities.canEdit) throw Error("当前账号没有项目导出权限");
   const has = (section: Section) => selected.includes(section);
   const local = <T>(key: string, initial: T) =>
-    readProjectLocal(userId, projectId, key, initial);
+    sample ? readProjectLocal(userId, projectId, key, initial) : initial;
   const project = detail.project;
   const overview = local("overview", emptyOverview);
   const planLocal = local("planning", emptyPlanning);
@@ -279,7 +252,7 @@ export async function collectProjectExport({
         });
         if (!res.ok) throw Error("无法读取原文件：" + file.title);
         await attach(path, res.blob());
-      } else if (file.sourceType === "note" || file.contentText) {
+      } else if (sample && (file.sourceType === "note" || file.contentText)) {
         const original = sample ? await readLibraryBlob(userId, projectId, id) : undefined;
         if (original || file.contentText)
           await attach(

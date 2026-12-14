@@ -11,12 +11,11 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
-import { useProjectLocal } from "./localState";
-import { usePlanModel } from "./PlanModel";
-import { emptyOverview, diagramSections } from "./OverviewData";
 import { isBrowserProject } from "./demo/enabled";
-import type { FileExtras, LocalFile, RepositoryRecord } from "./LibraryData";
-import type { RiskExtras } from "./RisksMedia";
+import { useSampleInventory } from "./useSampleInventory";
+import { downloadProjectExport } from "@/features/project/export/download";
+import { inventoryLabels } from "@/features/project/export/inventoryLabels";
+import { exportPreviewRows } from "../../../../domain/project/exportInventory";
 import "./PlanViews.css";
 import "./ProjectExport.css";
 import { Button } from "@/components/ui/button";
@@ -44,108 +43,31 @@ const icons = {
   library: Folder,
   repositories: GitBranch,
 };
-function useExportInventory(detail: ProjectDetail) {
-  const projectId = detail.project.id;
-  const plan = usePlanModel({ projectId, canEdit: false });
-  const sample = isBrowserProject(projectId);
-  const sources = trpc.projectMemory.listSources.useQuery(
-    { projectId, includeArchived: false },
-    { retry: false, staleTime: 0 }
-  );
-  const repositories = trpc.libraryRepositories.list.useQuery(
-    { projectId },
-    { enabled: !sample, retry: false, staleTime: 0 }
-  );
-  const risks = trpc.projectRisk.list.useQuery({ projectId }, { retry: false });
-  const [riskExtras] = useProjectLocal<RiskExtras>(projectId, "riskExtras", {});
-  const [fileExtras] = useProjectLocal<FileExtras>(
-    projectId,
-    "libraryFiles",
-    {}
-  );
-  const [localFiles] = useProjectLocal<LocalFile[]>(
-    projectId,
-    "libraryLocalFiles",
-    []
-  );
-  const [repos] = useProjectLocal<RepositoryRecord[]>(
-    projectId,
-    "libraryRepos",
-    []
-  );
-  const [overview] = useProjectLocal(projectId, "overview", emptyOverview);
-  const sharedArchitecture = trpc.project.getArchitecture.useQuery({ projectId }, { enabled: !isBrowserProject(projectId), retry: false });
-  const diagrams = isBrowserProject(projectId) ? overview.architecture : sharedArchitecture.data;
-  const fields = [
-    detail.project.background,
-    detail.project.objective,
-    detail.project.scope,
-    overview.acceptance,
-  ].filter(value => value?.trim()).length;
-  const architecture = diagramSections.reduce(
-    (count, [key]) => count + (diagrams?.[key].length ?? 0),
-    0
-  );
-  const activeRisks = risks.data?.filter(row => !riskExtras[row.id]?.hidden);
-  const activeFile = (id: string) =>
-    !fileExtras[id]?.deletedAt && !fileExtras[id]?.purged;
-  const files = (sources.data?.items ?? []).filter(row =>
-    !sample || activeFile(String(row.id))
-  );
-  const local = sample && sources.data?.canReadRaw
-    ? localFiles.filter(row => activeFile(row.id))
-    : [];
-  const repoCount = sample
-    ? repos.filter(row => !row.deletedAt && !row.purged).length
-    : repositories.data?.length;
-  return {
-    details: {
-      overview:
-        fields +
-        " 项概览 · " +
-        overview.keyItems.length +
-        " 条关键事项 · " +
-        architecture +
-        " 张架构图",
-      plan: plan.loading
-        ? "读取中…"
-        : plan.groups.length + " 个阶段 · " + plan.reqs.length + " 条需求",
-      requirements: plan.loading
-        ? "读取中…"
-        : plan.reqs.length + " 条需求 · " + plan.tasks.length + " 项任务",
-      risks: activeRisks ? activeRisks.length + " 条风险" : "读取中…",
-      library: sources.data
-        ? files.length + local.length + " 份当前关联资料"
-        : "读取中…",
-      repositories:
-        repoCount === undefined
-          ? "读取中…"
-          : repoCount + " 个仓库",
-    },
-    architecture,
-    riskImages: (activeRisks ?? []).reduce(
-      (total, row) => total + (riskExtras[row.id]?.images?.length || 0),
-      0
-    ),
-    materials: sources.data?.canReadRaw
-      ? local.length +
-        files.filter(
-          f => f.storageKey || f.contentText || f.sourceType === "note"
-        ).length
-      : 0,
-  };
-}
-
-export function ProjectExport({
-  detail,
-  userId,
-  onClose,
-}: {
+type ExportProps = {
   detail: ProjectDetail;
   userId: number;
   onClose: () => void;
-}) {
-  const inventory = useExportInventory(detail);
+};
+
+export function ProjectExport(props: ExportProps) {
+  return isBrowserProject(props.detail.project.id) ? (
+    <SampleExport {...props} />
+  ) : (
+    <ExportDialog {...props} />
+  );
+}
+
+function SampleExport(props: ExportProps) {
+  const sample = useSampleInventory(props.detail);
+  return <ExportDialog {...props} sample={sample} />;
+}
+
+function ExportDialog({
+  detail,
+  userId,
+  onClose,
+  sample,
+}: ExportProps & { sample?: ReturnType<typeof useSampleInventory> }) {
   const [selected, setSelected] = useState<Section[]>(() =>
     exportModules.map(row => row[0])
   );
@@ -155,6 +77,23 @@ export function ProjectExport({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [download, setDownload] = useState("");
+  const projectId = detail.project.id;
+  const query = trpc.projectExport.inventory.useQuery(
+    { projectId, history },
+    {
+      enabled: !sample && detail.abilities.canEdit,
+      retry: false,
+      staleTime: 0,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    }
+  );
+  const server =
+    !sample && query.isSuccess && !query.isFetching ? query.data : undefined;
+  const inventory = sample ?? (server ? inventoryLabels(server) : null);
+  const failed = !sample && query.isError && !query.isFetching;
+  const selection = { projectId, selected, history, images, format };
   const controller = useRef<AbortController | null>(null);
   useEffect(
     () => () => controller.current?.abort(),
@@ -163,6 +102,7 @@ export function ProjectExport({
   async function submit() {
     if (
       controller.current ||
+      !inventory ||
       !detail.abilities.canEdit ||
       (!selected.length && !history)
     )
@@ -172,15 +112,17 @@ export function ProjectExport({
     setBusy(true);
     setError("");
     try {
-      const result = await collectProjectExport({
-        projectId: detail.project.id,
-        userId,
-        selected,
-        history,
-        images,
-        format,
-        signal: current.signal,
-      });
+      const result = server
+        ? await downloadProjectExport(
+            { ...selection, snapshot: server.snapshot },
+            current.signal,
+            userId
+          )
+        : await collectProjectExport({
+            ...selection,
+            userId,
+            signal: current.signal,
+          });
       current.signal.throwIfAborted();
       if (
         JSON.parse(localStorage.getItem("ai_fde_user") || "null")?.id !== userId
@@ -196,8 +138,10 @@ export function ProjectExport({
       window.setTimeout(() => URL.revokeObjectURL(url), 30000);
       setDownload(result.name);
     } catch (e) {
-      if (!current.signal.aborted)
+      if (!current.signal.aborted) {
         setError(e instanceof Error ? e.message : "导出失败，请重试");
+        if (!sample) await query.refetch();
+      }
     } finally {
       if (controller.current === current) controller.current = null;
       if (!current.signal.aborted) setBusy(false);
@@ -206,22 +150,7 @@ export function ProjectExport({
   const count = selected.length + Number(history);
   const allowed = detail.abilities.canEdit;
   const controlsDisabled = busy || !allowed;
-  const rows: { label: string; count?: number }[] = [];
-  if (count && format === "zip") rows.push({ label: "项目汇总.md" });
-  for (const [key, title, path] of exportModules) {
-    if (selected.includes(key))
-      rows.push({ label: format === "zip" ? path : title });
-  }
-  if (history)
-    rows.push({ label: format === "zip" ? "07_AI整理历史.md" : "AI整理历史" });
-  if (format === "zip") {
-    if (selected.includes("library") && inventory.materials)
-      rows.push({ label: "资料/", count: inventory.materials });
-    if (images && selected.includes("overview") && inventory.architecture)
-      rows.push({ label: "架构图片/", count: inventory.architecture });
-    if (images && selected.includes("risks") && inventory.riskImages)
-      rows.push({ label: "风险图片/", count: inventory.riskImages });
-  }
+  const rows = inventory ? exportPreviewRows(selection, inventory) : [];
   function change(action: () => void) {
     setError("");
     action();
@@ -247,7 +176,7 @@ export function ProjectExport({
         <DialogHeader>
           <DialogTitle>导出项目资料</DialogTitle>
           <DialogDescription className="p57-export-project">
-            {detail.project.name}
+            {server?.project.name ?? detail.project.name}
           </DialogDescription>
         </DialogHeader>
         <div className="p1-dialog-body p57-export-body" aria-busy={busy}>
@@ -325,7 +254,20 @@ export function ProjectExport({
                           />
                           <span className="p57-export-module-copy">
                             <span>{title}</span>
-                            <small>{inventory.details[key]}</small>
+                            <small>
+                              {inventory?.details[key] ??
+                                (failed ? "读取失败" : "读取中…")}
+                            </small>
+                            {key === "library" && server && (
+                              <small>
+                                {server.canReadRaw
+                                  ? server.materials +
+                                    " 份可读原文件 · " +
+                                    server.bytes.toLocaleString("zh-CN") +
+                                    " 字节"
+                                  : "无原文件读取权限"}
+                              </small>
+                            )}
                           </span>
                           <Icon size={16} aria-hidden />
                         </label>
@@ -364,7 +306,10 @@ export function ProjectExport({
                   <div className="p57-export-root-file">
                     <FileText size={18} aria-hidden />
                     <strong>
-                      {exportProjectFilename(detail.project, format)}
+                      {exportProjectFilename(
+                        server?.project ?? detail.project,
+                        format
+                      )}
                     </strong>
                   </div>
                   <ul className="p57-export-tree">
@@ -383,14 +328,34 @@ export function ProjectExport({
                         </li>
                       ))
                     ) : (
-                      <li className="p57-export-empty">尚未选择内容</li>
+                      <li className="p57-export-empty">
+                        {!inventory
+                          ? failed
+                            ? "清单读取失败"
+                            : "清单读取中…"
+                          : "尚未选择内容"}
+                      </li>
                     )}
                   </ul>
                 </aside>
               </div>
-              {(error || !allowed) && (
+              {(error || !allowed || failed) && (
                 <p className="p57-export-error" role="alert">
-                  {error || "当前身份没有此项目的导出权限。"}
+                  {failed
+                    ? "导出清单读取失败：" + query.error?.message
+                    : error || "当前身份没有此项目的导出权限。"}
+                  {failed && (
+                    <button
+                      type="button"
+                      className="p57-export-select-all"
+                      onClick={() => {
+                        setError("");
+                        void query.refetch();
+                      }}
+                    >
+                      重新加载
+                    </button>
+                  )}
                 </p>
               )}
             </>
@@ -407,6 +372,7 @@ export function ProjectExport({
               download
                 ? () => {
                     setDownload("");
+                    if (!sample) void query.refetch();
                     setError("");
                   }
                 : onClose
@@ -416,7 +382,7 @@ export function ProjectExport({
           </Button>
           <Button
             className="p57-export-primary"
-            disabled={busy || (!download && (!count || !allowed))}
+            disabled={busy || (!download && (!count || !allowed || !inventory))}
             onClick={download ? onClose : () => void submit()}
           >
             {download ? (
