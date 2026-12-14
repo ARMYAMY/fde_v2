@@ -1,5 +1,7 @@
 import type { ProjectAiCandidate } from "@contracts/projectMemoryAi";
 
+export const processedReviewStatuses = ["accepted", "rejected"];
+
 type ExtractionEvidence = {
   parserType: string;
   contentText: string | null;

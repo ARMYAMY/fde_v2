@@ -45,6 +45,7 @@ export async function listCandidateSourceExtractions(projectId: number, sourceId
     .where(
       and(
         eq(sourceDocuments.projectId, projectId),
+        isNull(sourceDocuments.archivedAt),
         inArray(sourceDocuments.id, sourceIds)
       )
     )
@@ -97,6 +98,8 @@ export async function listPendingRequirementCandidates(projectId: number) {
       payloadJson: projectAiCandidates.payloadJson,
     })
     .from(projectAiCandidates)
+    .innerJoin(sourceDocuments, and(eq(sourceDocuments.id, projectAiCandidates.sourceDocumentId),
+      eq(sourceDocuments.projectId, projectId), isNull(sourceDocuments.archivedAt)))
     .where(
       and(
         eq(projectAiCandidates.projectId, projectId),
@@ -250,6 +253,11 @@ function findCandidateDuplicate(
  */
 export function saveCandidateBatch(run: CandidateRun, accepted: ProjectAiCandidate[], makeDedupeKey: CandidateKey) {
   getDb().transaction(tx => {
+    const activeSources = tx.select({id: sourceDocuments.id}).from(sourceDocuments)
+      .where(and(eq(sourceDocuments.projectId, run.projectId), inArray(sourceDocuments.id, run.sourceScopeJson),
+        isNull(sourceDocuments.archivedAt))).all();
+    if (activeSources.length !== new Set(run.sourceScopeJson).size)
+      throw Error("本次分析的资料已变更，请重新选择有效资料");
     for (const candidate of accepted) {
       const duplicate =
         (candidate.operation ?? "create") === "create"

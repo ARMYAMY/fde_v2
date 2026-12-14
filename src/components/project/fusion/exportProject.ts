@@ -1,5 +1,5 @@
+import { libraryDisplayName, libraryStage } from "../../../../domain/project/libraryMetadata";
 import { isBrowserProject } from "./demo/enabled";
-import { candidateKinds, contentText, type ReviewType } from "./OrganizerData";
 import { trpcClient as api } from "@/providers/trpc";
 import { createStoredZip, type ZipEntry } from "@/lib/xlsx/zipStore";
 import { readProjectLocal } from "./localState";
@@ -21,15 +21,8 @@ import {
 } from "./LibraryData";
 import { presentationValues, type Presentation } from "./catalog";
 
-export const exportModules = [
-  ["overview", "项目概览", "01_项目概览.md"],
-  ["plan", "项目计划", "02_项目计划.md"],
-  ["requirements", "需求与任务", "03_需求与任务.md"],
-  ["risks", "项目风险", "04_项目风险.md"],
-  ["library", "资料库", "05_资料库.md"],
-  ["repositories", "代码仓库", "06_代码仓库.md"],
-] as const;
-export type Section = (typeof exportModules)[number][0];
+import {exportModules, exportProjectFilename, exportFilenamePart as filename,type Section} from "@contracts/projectExport";
+export {exportModules,exportProjectFilename,type Section};
 type Options = {
   projectId: number;
   userId: number;
@@ -39,26 +32,6 @@ type Options = {
   format: "md" | "zip";
   signal: AbortSignal;
 };
-function filename(text: string) {
-  return (
-    Array.from(text.normalize("NFC"), char =>
-      char.charCodeAt(0) < 32 ? "_" : char
-    )
-      .join("")
-      .replace(/[<>:"/\\|?*]/g, "_")
-      .replace(/^\.+|[. ]+$/g, "")
-      .trim()
-      .slice(0, 120) || "资料"
-  );
-}
-export function exportProjectFilename(
-  project: { name: string; code: string },
-  format: Options["format"]
-) {
-  return (
-    filename([project.code, project.name, "项目资料"].join("-")) + "." + format
-  );
-}
 export async function collectProjectExport({
   projectId,
   userId,
@@ -68,6 +41,7 @@ export async function collectProjectExport({
   format,
   signal,
 }: Options) {
+  const sample = isBrowserProject(projectId);
   const call = { signal },
     input = { projectId };
   const [detail, flags, session] = await Promise.all([
@@ -80,7 +54,7 @@ export async function collectProjectExport({
   if (!detail.abilities.canEdit) throw Error("当前账号没有项目导出权限");
   const has = (section: Section) => selected.includes(section);
   const local = <T>(key: string, initial: T) =>
-    readProjectLocal(userId, projectId, key, initial);
+    sample ? readProjectLocal(userId, projectId, key, initial) : initial;
   const project = detail.project;
   const overview = local("overview", emptyOverview);
   const planLocal = local("planning", emptyPlanning);
@@ -256,13 +230,13 @@ export async function collectProjectExport({
       { projectId, includeArchived: false },
       call
     );
-    const meta = local<FileExtras>("libraryFiles", {});
+    const meta: FileExtras = sample ? local<FileExtras>("libraryFiles", {}) : {};
     const active = (id: string) => !meta[id]?.deletedAt && !meta[id]?.purged;
     const lines: string[] = [];
     for (const file of files.items.filter(f => active(String(f.id)))) {
       const id = String(file.id),
-        stage = meta[id]?.stage || "其他";
-      lines.push("- " + file.title + " · " + stage);
+        stage = sample ? meta[id]?.stage || "其他" : libraryStage(file.materialStage);
+      lines.push("- " + libraryDisplayName(file.title, file.originalFileName) + " · " + stage);
       if (format !== "zip" || !files.canReadRaw) continue;
       const path =
         "资料/" +
@@ -278,8 +252,8 @@ export async function collectProjectExport({
         });
         if (!res.ok) throw Error("无法读取原文件：" + file.title);
         await attach(path, res.blob());
-      } else if (file.sourceType === "note" || file.contentText) {
-        const original = await readLibraryBlob(userId, projectId, id);
+      } else if (sample && (file.sourceType === "note" || file.contentText)) {
+        const original = sample ? await readLibraryBlob(userId, projectId, id) : undefined;
         if (original || file.contentText)
           await attach(
             original || /\.(md|markdown|txt|csv)$/i.test(path)
@@ -289,7 +263,7 @@ export async function collectProjectExport({
           );
       }
     }
-    if (files.canReadRaw)
+    if (sample && files.canReadRaw)
       for (const file of local<LocalFile[]>("libraryLocalFiles", []).filter(f =>
         active(f.id)
       )) {
@@ -321,28 +295,12 @@ export async function collectProjectExport({
     sections.set("library", lines);
   }
   if (has("repositories")) {
-    const records = local<RepositoryRecord[]>("libraryRepos", []);
-    const remote = flags.projectGithubSync
-      ? await api.githubIntegration.listRepositories.query(input, call)
-      : [];
-    const repos = [
-      ...records.filter(r => !r.id.startsWith("github:")),
-      ...remote
-        .filter(r => r.status === "active")
-        .map(r => {
-          const saved = records.find(x => x.id === "github:" + r.id);
-          return {
-            ...saved,
-            name: saved?.name || r.name,
-            url: "https://github.com/" + r.owner + "/" + r.name,
-            branch: r.defaultBranch,
-          };
-        }),
-    ];
+    const repos = sample
+      ? local<RepositoryRecord[]>("libraryRepos", []).filter(r => !r.deletedAt && !r.purged)
+      : await api.libraryRepositories.list.query(input, call);
     sections.set(
       "repositories",
       repos
-        .filter(r => !r.deletedAt && !r.purged)
         .map(
           r =>
             "- " +
@@ -352,7 +310,10 @@ export async function collectProjectExport({
         )
     );
   }
-  if (history) {
+  if (history && !sample) {
+    const body = await api.projectMemory.exportAiHistory.query(input, call);
+    sections.set("history", [body]);
+  } else if (history) {
     const historyLines = (overview.reviews || []).flatMap(batch => [
       "### " + new Date(batch.time).toLocaleString("zh-CN"),
       "来源：" + batch.sources.join("、"),
@@ -367,35 +328,6 @@ export async function collectProjectExport({
           (item.note ? "\n  说明：" + item.note : "")
       ),
     ]);
-    if (
-      flags.projectAiOrganizerAvailable &&
-      flags.projectMemoryWrite &&
-      flags.projectDocumentParseAvailable
-    ) {
-      const captured = new Set((overview.reviews || []).map(r => r.id));
-      let cursor: number | undefined;
-      do {
-        const page = await api.projectMemory.aiReviewQueue.query(
-          { projectId, view: "processed", scope: "all", limit: 100, cursor },
-          call
-        );
-        for (const item of page.items) {
-          if (captured.has("server-" + item.aiRunId)) continue;
-          const type = item.candidateType as ReviewType;
-          historyLines.push(
-            "- " +
-              (item.status === "accepted" ? "已采用" : "未采用") +
-              " · " +
-              (candidateKinds[type]?.[1] || item.candidateType) +
-              " · " +
-              (candidateKinds[type]
-                ? contentText(type, item.payloadJson)
-                : item.sourceTitle)
-          );
-        }
-        cursor = page.nextCursor ?? undefined;
-      } while (cursor !== undefined);
-    }
     sections.set("history", historyLines);
   }
   signal.throwIfAborted();
