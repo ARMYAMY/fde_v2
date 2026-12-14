@@ -20,7 +20,7 @@ import { getDb, type AppDatabase } from "../queries/connection";
  *   拜访”的创建人。
  * - 管理员始终拥有全量读写权限。
  *
- * 读取不在此处限制：团队成员对所有客户保持现有只读可见能力。
+ * 主档与目录读取由 application/customer/masterRead 统一判断。
  */
 export type CustomerActor = { id: number; role: string };
 export type CustomerResource = { userId: number | null };

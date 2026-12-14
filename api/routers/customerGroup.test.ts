@@ -129,17 +129,17 @@ describe("customer master directory", () => {
     expect(results.filter(result => !result.existed)).toHaveLength(1);
     expect(results[0].id).toBe(results[1].id);
     const groupId = results[0].id;
-    expect(await callerFor(viewer).customerGroup.directory()).toEqual([
-      expect.objectContaining({ id: groupId, name: "客户甲", industry: null, visits: [], lastVisitAt: null }),
-    ]);
-    expect(await callerFor(viewer).customerGroup.getMaster({ groupId })).toMatchObject({
+    const outsider = callerFor(results[0].existed ? owner : viewer);
+    expect(await outsider.customerGroup.directory()).toEqual([{ id: groupId, name: "客户甲", industry: null }]);
+    await expect(outsider.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await callerFor(results[0].existed ? viewer : owner).customerGroup.getMaster({ groupId })).toMatchObject({
       id: groupId, initialFollowerName: results[0].existed ? viewer.username : owner.username, visits: [],
     });
     expect(db.select().from(schema.customers).all()).toEqual([]);
   });
 
   it("reuses a same-name legacy group even when the directory has not been opened", async () => {
-    const caller = callerFor(createUser("user", "legacy-master-creator"));
+    const caller = callerFor(createUser("admin", "legacy-master-creator"));
     const visit = createVisit({ name: "  历史客户  " });
     const result = await caller.customerGroup.createMaster({ name: "历史客户" });
     expect(result).toMatchObject({ existed: true, name: "历史客户" });
@@ -150,7 +150,7 @@ describe("customer master directory", () => {
   });
 
   it("resolves the first direct link to a group with an unlinked normalized-name visit", async () => {
-    const caller = callerFor(createUser("user", "legacy-master-reader"));
+    const caller = callerFor(createUser("admin", "legacy-master-reader"));
     const group = createGroup("直接访问");
     const visit = createVisit({ name: "  直接访问  " });
     expect(await caller.customerGroup.getMaster({ name: group.name })).toMatchObject({
@@ -171,7 +171,7 @@ describe("customer master directory", () => {
     const project = db.insert(schema.projects).values({
       code: "MASTER-PROFILE", name: "关联项目", customerGroupId: group.id, ownerUserId: owner.id, stageId: projectStage.id,
     }).returning().get();
-    expect(await readonly.customerGroup.getMaster({ groupId: group.id })).toMatchObject({ canWrite: false });
+    await expect(readonly.customerGroup.getMaster({ groupId: group.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(readonly.customerGroup.updateMaster({ groupId: group.id, name: "越权改名" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(readonly.customerGroup.rename({ id: group.id, name: "旧接口越权改名" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await caller.customerGroup.getMaster({ groupId: group.id })).toMatchObject({ canWrite: true });

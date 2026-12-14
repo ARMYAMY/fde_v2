@@ -59,7 +59,7 @@ for (const width of [1440, 1024, 390, 375]) {
   });
 }
 
-test("a separate customer session can view a standalone master but cannot save it", async ({ browser, page }) => {
+test("a separate session sees only the directory card and cannot read or save a master", async ({ browser, page }) => {
   await loginProjectUser(page);
   const name = `只读测试客户 ${Date.now()}`;
   const master = await projectApi(page).customerGroup.createMaster.mutate({ name });
@@ -68,8 +68,10 @@ test("a separate customer session can view a standalone master but cannot save i
     const separate = await context.newPage();
     await loginProjectUser(separate, "fixture-viewer");
     await separate.goto("/#/customers");
-    await separate.getByRole("link", { name: new RegExp(name) }).click();
     await expect(separate.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(separate.getByRole("link", { name: new RegExp(name) })).toHaveCount(0);
+    await separate.goto(`/#/customers/profile?groupId=${master.id}`);
+    await expect(separate.getByRole("alert")).toContainText("暂无该客户主档的查看权限");
     await expect(separate.getByRole("button", { name: "编辑客户资料" })).toHaveCount(0);
     await expect(projectApi(separate).customerGroup.updateMaster.mutate({ groupId: master.id, name: "未获授权" }))
       .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
