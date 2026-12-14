@@ -5,6 +5,7 @@ import type { HttpBindings } from "@hono/node-server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
+import { projectZipRoutes } from "./interfaces/project/exportZip";
 import { projectFiles } from "./routes/projectFiles";
 import { projectArchitecture } from "./routes/projectArchitecture";
 import { projectRiskImages } from "./routes/projectRiskImages";
@@ -46,6 +47,7 @@ export function createApp() {
   app.all("/api/trpc", trpcHandler);
   app.all("/api/trpc/*", trpcHandler);
   app.route("/api/auth", authRoutes);
+  app.route("/api/project-export", projectZipRoutes);
   app.route("/api/project-files", projectFiles);
   app.route("/api/project-architecture", projectArchitecture);
   app.route("/api/project-risk-images", projectRiskImages);

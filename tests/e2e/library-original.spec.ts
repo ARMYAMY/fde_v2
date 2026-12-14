@@ -1,3 +1,4 @@
+import { readZipEntries } from "../../api/lib/minizip";
 import { createHash, randomUUID } from "node:crypto";
 import { createCanvas } from "@napi-rs/canvas";
 import { expect, test } from "@playwright/test";
@@ -124,6 +125,22 @@ test("stores the original bytes of all sixteen formats and returns the same reco
           ).status()
         ).toBe(400);
       }
+    }
+    // Reuse the sixteen actual uploads above, including HTML and an opaque ZIP.
+    const inventory = await api.projectExport.inventory.query({ projectId });
+    const archive = await page.request.post("/api/project-export/zip", {
+      data: { projectId, selected: ["library"], snapshot: inventory.snapshot, images: false, history: false, format: "zip" },
+    });
+    expect(archive.status()).toBe(200);
+    const entries = readZipEntries(await archive.body());
+    expect(entries.map(entry => entry.name).slice(0, 2)).toEqual(["项目汇总.md", "05_资料库.md"]);
+    expect(entries).toHaveLength(18);
+    for (const [extension, original] of Object.entries(fixtures)) {
+      const path = "资料/需求分析/library-original-274." + extension.toUpperCase();
+      const extracted = entries.find(entry => entry.name === path);
+      expect(extracted, path).toBeDefined();
+      expect(createHash("sha256").update(extracted!.data).digest("hex"), path)
+        .toBe(createHash("sha256").update(original).digest("hex"));
     }
     const outsider = await browser.newContext({
       baseURL: new URL(page.url()).origin,

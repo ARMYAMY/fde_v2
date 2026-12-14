@@ -8,7 +8,8 @@ import { requireProjectAccess } from "../../services/projectMemoryAccess";
 export async function downloadLibraryOriginal(
   id: number,
   root: string,
-  currentActor: () => Promise<ProjectActor | null>
+  currentActor: () => Promise<ProjectActor | null>,
+  expected?: { projectId: number; storageKey: string; fileSize: number | null; fileSha256: string | null }
 ) {
   if (!Number.isSafeInteger(id) || id <= 0)
     throw new TRPCError({ code: "BAD_REQUEST", message: "资料编号无效" });
@@ -29,6 +30,9 @@ export async function downloadLibraryOriginal(
         code: "NOT_FOUND",
         message: "资料已归档或没有可下载的原文件",
       });
+    if (expected && (current.projectId !== expected.projectId || current.storageKey !== expected.storageKey ||
+      current.fileSize !== expected.fileSize || current.fileSha256 !== expected.fileSha256))
+      throw new TRPCError({ code: "CONFLICT", message: "资料已变化，请刷新清单后重新导出" });
     return current;
   }
   const item = await authorize();
