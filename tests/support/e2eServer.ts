@@ -92,6 +92,8 @@ for (const [title,evidenceQuote] of [["旧日期的进展",quote],["缺少来源
 }
 for (let i=1;i<=4;i++) db.insert(schema.projectProgressUpdates).values({projectId:4,title:`最近进展${i}`,occurredAt:new Date(),createdBy:2}).run();
 
+const {seedBrowserExportHistory}=await import("./exportHistoryBatches");
+seedBrowserExportHistory(db);
 const publicRoot=path.resolve("/scratch/browser-active");
 if(!fs.existsSync(path.join(publicRoot,"index.html")) || fs.existsSync(path.join(publicRoot,"prototype.html")))throw Error("Browser tests require a real frontend build without the prototype entry");
 const app=createApp();
