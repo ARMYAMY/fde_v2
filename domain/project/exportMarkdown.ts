@@ -13,9 +13,18 @@ export function markdownText(value: string): string {
 export function imageReference(name: string, path?: string): string {
   const label = markdownText(name);
   if (!path) return label;
-  if (path.split("/").some(part => !part || part === "." || part === "..") ||
-      /[:\\]/.test(path)) throw Error("图片路径无效");
-  return "![" + label + "](<" + path.replace(/[<>%#?&\p{Cc}]/gu, encodeURIComponent) + ">)";
+  if (
+    path.split("/").some(part => !part || part === "." || part === "..") ||
+    /[:\\]/.test(path)
+  )
+    throw Error("图片路径无效");
+  return (
+    "![" +
+    label +
+    "](<" +
+    path.replace(/[<>%#?&\p{Cc}]/gu, encodeURIComponent) +
+    ">)"
+  );
 }
 
 export function requirementState(tasks: readonly { status: string }[]): string {
@@ -25,5 +34,6 @@ export function requirementState(tasks: readonly { status: string }[]): string {
   if (active.every(t => t.status === "done")) return "已完成";
   if (active.some(t => t.status === "blocked")) return "受阻";
   return active.some(t => t.status === "done" || t.status === "in_progress")
-    ? "进行中" : "未开始";
+    ? "进行中"
+    : "未开始";
 }

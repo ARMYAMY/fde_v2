@@ -1,4 +1,5 @@
 import type { ProjectExportExecution } from "@contracts/projectExport";
+import { downloadMarkdown } from "./downloadMarkdown";
 import { trpcClient } from "@/providers/trpc";
 import { collectProjectExport } from "@/components/project/fusion/exportProject";
 
@@ -8,6 +9,7 @@ export async function downloadProjectExport(
   signal: AbortSignal,
   userId: number
 ) {
+  if (input.format === "md") return downloadMarkdown(input, signal);
   await trpcClient.projectExport.verify.mutate(input, { signal });
   signal.throwIfAborted();
   const result = await collectProjectExport({ ...input, signal, userId });
