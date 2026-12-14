@@ -1,3 +1,4 @@
+import { processedReviewStatuses } from "../../../domain/project-ai/candidateRules";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, type AppTransaction } from "../../../api/queries/connection";
 import type { ProjectActor } from "../../../domain/project/access";
@@ -163,7 +164,7 @@ function documents(tx: AppTransaction, id: number) {
 
 // Only the optional history fingerprint needs these revisions. Never serialize them into preview.
 function historyVersions(tx: AppTransaction, id: number) {
-  return tx
+  const candidates = tx
     .select({
       id: ai.id,
       status: ai.status,
@@ -187,10 +188,55 @@ function historyVersions(tx: AppTransaction, id: number) {
     )
     .leftJoin(users, eq(users.id, ai.reviewedBy))
     .where(
-      and(eq(ai.projectId, id), inArray(ai.status, ["accepted", "rejected"]))
+      and(eq(ai.projectId, id), inArray(ai.status, processedReviewStatuses))
     )
     .orderBy(ai.id)
     .all();
+  if (!candidates.length) return null;
+  const batches = tx
+    .select({
+      id: runs.id,
+      sourceIds: runs.sourceScopeJson,
+      started: runs.startedAt,
+      completed: runs.completedAt,
+      created: runs.createdAt,
+      author: users.displayName,
+      username: users.username,
+    })
+    .from(runs)
+    .leftJoin(users, eq(users.id, runs.createdBy))
+    .where(
+      and(
+        eq(runs.projectId, id),
+        inArray(
+          runs.id,
+          tx
+            .select({ id: ai.aiRunId })
+            .from(ai)
+            .where(
+              and(
+                eq(ai.projectId, id),
+                inArray(ai.status, processedReviewStatuses)
+              )
+            )
+        )
+      )
+    )
+    .orderBy(runs.id)
+    .all();
+  const selectedSources = new Set(batches.flatMap(batch => batch.sourceIds));
+  const labels = tx
+    .select({
+      id: source.id,
+      title: source.title,
+      archivedAt: source.archivedAt,
+    })
+    .from(source)
+    .where(eq(source.projectId, id))
+    .orderBy(source.id)
+    .all()
+    .filter(row => selectedSources.has(row.id));
+  return { candidates, batches, labels };
 }
 
 function load(
