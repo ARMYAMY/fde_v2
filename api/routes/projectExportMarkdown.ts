@@ -46,13 +46,21 @@ projectExportMarkdown.post("/", async c => {
   } catch (error) {
     if (error instanceof TRPCError) {
       if (error.code === "CONFLICT")
-        return c.json({ error: "导出清单已变化，请刷新后重试" }, 409);
+        return c.json(
+          { error: "项目内容已变化，请核对刷新后的清单再导出" },
+          409
+        );
       if (error.code === "NOT_FOUND")
         return c.json({ error: "项目不可用" }, 404);
       if (error.code === "FORBIDDEN")
         return c.json({ error: "没有此项目的导出权限" }, 403);
       if (error.code === "UNAUTHORIZED")
         return c.json({ error: "请重新登录后导出" }, 401);
+      if (error.code === "PRECONDITION_FAILED")
+        return c.json(
+          { error: "所选项目功能当前不可用，请重新确认导出内容" },
+          412
+        );
       if (error.code === "BAD_REQUEST")
         return c.json({ error: "请重新确认导出内容" }, 400);
     }

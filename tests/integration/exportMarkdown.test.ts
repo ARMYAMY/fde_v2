@@ -23,6 +23,18 @@ import {
 } from "../../contracts/projectExport";
 import { REQUIREMENT_STAGES } from "../../contracts/requirementStage";
 
+vi.mock("../../api/lib/env", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../api/lib/env")>();
+  return {
+    ...actual,
+    env: {
+      ...actual.env,
+      featureProjectMemoryAi: true,
+      projectMemoryAiAudience: "owners",
+    },
+  };
+});
+
 vi.mock("../../api/queries/connection", async importOriginal => {
   const actual =
     await importOriginal<typeof import("../../api/queries/connection")>();
@@ -149,7 +161,10 @@ async function fixture() {
   const auth = (index: number) => ({
     Authorization: "Bearer " + tokens[index],
   });
-  const execution = async (index = 0): Promise<ProjectExportExecution> => {
+  const execution = async (
+    index = 0,
+    history = false
+  ): Promise<ProjectExportExecution> => {
     const api = createTRPCProxyClient<AppRouter>({
       links: [
         httpBatchLink({
@@ -160,13 +175,16 @@ async function fixture() {
         }),
       ],
     });
-    const { snapshot } = await api.projectExport.inventory.query({ projectId });
+    const { snapshot } = await api.projectExport.inventory.query({
+      projectId,
+      history,
+    });
     return {
       projectId,
       snapshot,
       format: "md",
       selected: exportModules.map(([key]) => key).reverse(),
-      history: false,
+      history,
       images: false,
     };
   };
@@ -242,6 +260,39 @@ function records(projectId: number, createdBy: number, userId: number) {
       createdAt: 1,
     })
     .run();
+  db.insert(schema.projectArchitectureCollections)
+    .values({ projectId, version: 1 })
+    .run();
+  db.insert(schema.projectArchitectureRevisions)
+    .values({
+      ...shared,
+      version: 1,
+      operationId: "synthetic",
+      requestHash: "hash",
+      snapshot: { system: ["sys"], business: ["flow"] },
+      createdAt: new Date(),
+    })
+    .run();
+  for (const [key, name] of [
+    ["sys", "架构示例.png"],
+    ["flow", "流程示例.png"],
+  ]) {
+    db.insert(schema.projectArchitectureFiles)
+      .values({
+        projectId,
+        key,
+        name,
+        draftId: "design",
+        mimeType: "image/png",
+        size: 42,
+        uploadedBy: createdBy,
+        state: "published",
+        storageKey: "内部图片路径/" + key,
+        createdAt: new Date(),
+        expiresAt: new Date(),
+      })
+      .run();
+  }
   db.insert(schema.projectKeyItems)
     .values({
       ...shared,
@@ -328,6 +379,8 @@ it("downloads six ordered UTF-8 sections for both editors with the same text as 
     "范围正文",
     "完成标准正文",
     "关键事项正文",
+    "架构示例.png",
+    "流程示例.png",
     "数据 · SQLite · 3.46 · 测试",
     ...REQUIREMENT_STAGES,
     "REQ-1 接口说明",
@@ -479,6 +532,24 @@ it("denies foreign projects and malformed requests and rechecks membership after
   const denied = await send(input, 1);
   expect([403, 404]).toContain(denied.status);
   expect(denied.headers.has("content-disposition")).toBe(false);
+});
+
+it("runs the #306 reader only for selected history and rejects a missing chapter", async () => {
+  const { owner, execution, send } = await fixture();
+  const input = { ...(await execution(0, true)), selected: [] };
+  const response = await send(input);
+  expect(response.status).toBe(200);
+  const text = await response.text();
+  expect(text.match(/^## .+$/gm)).toEqual(["## 项目基本信息", "## AI整理历史"]);
+  expect(text).toContain("## AI整理历史\n\n暂无记录");
+  expect(() =>
+    buildProjectSections(requireExportInventory(owner, input), input)
+  ).toThrow("未能读取整理历史");
+  sqlite.exec(
+    "ALTER TABLE project_ai_candidates RENAME TO unavailable_candidates"
+  );
+  expect((await send(input)).status).toBe(500);
+  expect((await send(await execution())).status).toBe(200);
 });
 
 it("propagates database read errors without partial attachments or SQL details", async () => {
