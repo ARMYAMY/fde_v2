@@ -285,6 +285,7 @@ function records(projectId: number, createdBy: number, userId: number) {
         draftId: "design",
         mimeType: "image/png",
         size: 42,
+        sha256: "0".repeat(64),
         uploadedBy: createdBy,
         state: "published",
         storageKey: "内部图片路径/" + key,
