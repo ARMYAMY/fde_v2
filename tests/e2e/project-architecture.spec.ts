@@ -220,10 +220,14 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
   await exporter
     .getByRole("radio", { name: "ZIP 资料包", exact: true })
     .check();
+  const zipResponse = page.waitForResponse(response =>
+    response.url().endsWith("/api/project-export/zip") && response.request().method() === "POST"
+  );
   const download = page.waitForEvent("download");
   await exporter
     .getByRole("button", { name: "导出所选内容", exact: true })
     .click();
+  expect((await zipResponse).status()).toBe(200);
   const file = await download;
   const binary = await fs.readFile((await file.path())!);
   let overviewMarkdown = "";
