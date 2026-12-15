@@ -310,6 +310,14 @@ export default function CustomerDetail() {
     return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#ed1c24] animate-spin" /></div>;
   }
 
+  if ([masterQuery, legacyMasterQuery, primaryVisitsQuery, slugLookupQuery, fallbackVisitsQuery]
+    .some(query => query.error?.data?.code === 'FORBIDDEN')) {
+    return <div className="py-12 text-center">
+      <p role="alert">暂无该客户主档的查看权限</p>
+      <Link className="text-sm underline" to="/customers">返回客户目录</Link>
+    </div>;
+  }
+
   if (masterQuery.isError || legacyMasterQuery.isError || (needsLegacyLookup && (
     primaryVisitsQuery.isError || (needsSlugFallback && slugLookupQuery.isError) || (!!fallbackName && fallbackVisitsQuery.isError)
   ))) {
