@@ -1,5 +1,15 @@
 # SQLite 新库初始化（Issue #142）
 
+## 2026-12-15 客户与项目访问申请（Issue #164）
+
+清单 `fde-core-20261215-access-requests-v1` 保留前 19 步及全部已登记升级来源，在第 20 步追加
+`access-requests.sql`。新库直接创建空的 `access_requests` 表及三个索引。每人对同一类型、同一编号的对象只能有一条待审申请。
+客户与项目可使用相同编号，结案后允许再次申请。表中保留申请理由、决定、实际处理人和被代表负责人。建表不会授予访问权。
+
+- 受管库先备份，按下文的 `upgrade` 和 `verify` 流程执行。已登记 19 步清单的原始摘要，升级保留初始标记、旧账本和业务记录。不要先运行独立迁移脚本。
+- 未接入受管清单的历史库在备份副本验证后，才可用 `tools/legacy/migrate-access-requests.js`，`DATABASE_PATH` 必须指向已有库的绝对路径。重复执行要核对表、索引和历史申请。
+- 回退前保全新增申请。按下文使用匹配的应用、数据库、标记、配置与附件恢复，不能删表或只换旧程序。
+
 ## 2026-12-11 发布修复：受管辅助结构（Issue #262 r2）
 
 第十九步 `runtime-auxiliary.sql` 登记旧版正常运行会创建的 `openjiuwen_agent_calls`、
@@ -25,8 +35,8 @@
 
 ### 数据库版本与身份
 
-- 当前清单保留原十步以及第十一项 `20261209-quote-contract-runtime-v1`（报价合同八表、七索引及五条业务记录），第十二、十三项保留 #260 的风险人员与图片步骤，第十四项保留 `20261203-customer-visit-materials-v1`，第十五项追加 `20261209-risk-deletion-v1`；原有步骤的 SQL 和摘要不变。
-- 新库直接初始化十五项步骤。已有库支持明确登记的十步来源 `fde-core-20261208-ai-v4-task-people`（原清单 SHA-256 `268301fabe80b8a45a31d2edc2985afb275fece24593a697b56ce9ffe8bf06f9`），以及十一项来源 `fde-core-20261209-quote-contract-v1`（原清单 SHA-256 `bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575`）。十步出生后已升到十一项的库继续保留原身份。并登记 #260 的十三项来源 `fde-core-20261209-risk-people-images`（原清单 SHA-256 `cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118`）。另登记十四项材料来源 `fde-core-20261209-risk-people-images-materials-v1`（原清单 SHA-256 `465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c`）。其他历史来源未获支持，仍拒绝自动接管。
+- 第 15 步发布时，清单保留原十步以及第十一项 `20261209-quote-contract-runtime-v1`（报价合同八表、七索引及五条业务记录），第十二、十三项保留 #260 的风险人员与图片步骤，第十四项保留 `20261203-customer-visit-materials-v1`，第十五项追加 `20261209-risk-deletion-v1`；原有步骤的 SQL 和摘要不变。
+- 当时新库直接初始化十五项步骤。已有库支持明确登记的十步来源 `fde-core-20261208-ai-v4-task-people`（原清单 SHA-256 `268301fabe80b8a45a31d2edc2985afb275fece24593a697b56ce9ffe8bf06f9`），以及十一项来源 `fde-core-20261209-quote-contract-v1`（原清单 SHA-256 `bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575`）。十步出生后已升到十一项的库继续保留原身份。并登记 #260 的十三项来源 `fde-core-20261209-risk-people-images`（原清单 SHA-256 `cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118`）。另登记十四项材料来源 `fde-core-20261209-risk-people-images-materials-v1`（原清单 SHA-256 `465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c`）。后续版本继续追加来源。实际支持范围以当前清单的 `upgradeOrigins` 为准，未登记的历史来源拒绝自动接管。
 - `.fde-bootstrap.json` 与 `fde_bootstrap_state` 中的 token、原始清单摘要和 baseline ID 是初始化来源，升级时保持不变。当前版本由 `fde_bootstrap_steps` 的连续顺序、编号和 SQL 摘要确定，不新增第二套版本账本。
 - `verify` 只读检查身份、迁移历史、受支持版本、所有已声明对象定义、业务迁移记录及 quick/foreign-key check。整库原始指纹只作诊断，不再因为一个额外普通表/非唯一索引就拒绝启动；此类对象返回 `extraObjects`。未知触发器/视图、新增唯一约束及已声明对象缺失或定义改变仍拒绝。升级成功输出来源版本和经验证原已存在的对象名，不把接续登记误称为全部新建。
 - `upgrade` 的准入更严格：先只读检查来源，只接受已知目标结构的合法子集；同名错定义、未知对象、迁移回执声称完成但实际缺结构，均拒绝且不进入写迁移。

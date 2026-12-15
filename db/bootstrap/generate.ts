@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "../schema";
+import { accessRequestSchema } from "../access-request-schema";
 import * as riskImageSchema from "../project-risk-images-schema";
 
 export const BASELINE_SOURCE = "1db79ccfcf65e487e0d6346c5a5617ac3e042b21";
@@ -106,6 +107,7 @@ export async function generateBootstrapBaseline(workspace: string) {
       { file: "project-risk-images.sql", sql: riskImageSql },
       { file: "risk-deletion.sql", sql: riskDeletionStatements.join("\n\n").trimEnd() + "\n" },
       { file: "library-upload-stage.sql", sql: uploadStageStatements.join("\n\n").trimEnd() + "\n" },
+      { file: "access-requests.sql", sql: accessRequestSchema },
     ],
     source: BASELINE_SOURCE,
     // The manifest attests both schema inputs in this fixed order.
