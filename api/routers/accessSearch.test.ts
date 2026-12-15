@@ -196,6 +196,30 @@ describe("accessRequest.searchTargets", () => {
 });
 
 describe("accessRequest.submit", () => {
+  it("rechecks a first visit added after search before creating a pending request", async () => {
+    const visitor = callerFor(createUser("user", "visitor"));
+    const other = createUser("user", "other");
+    const outsider = callerFor(other);
+    const group = await outsider.customerGroup.create({ name: "合成拜访客户" });
+    const result = await visitor.accessRequest.searchTargets({ objectType: "customer", keyword: group.name });
+    expect(result.items).toMatchObject([{ id: group.id, canApply: true }]);
+    const input = { objectType: "customer" as const, objectId: group.id, reason: "交接" };
+
+    await visitor.customer.create({
+      name: group.name, slug: "visit-after-search", industry: "制造业", summary: "首次拜访", data: {},
+    });
+    expect(await visitor.accessRequest.submit(input)).toEqual({ status: "already_readable" });
+    expect(sqlite.prepare("SELECT count(*) FROM access_requests").pluck().get()).toBe(0);
+    expect(await visitor.customerGroup.getMaster({ groupId: group.id })).toMatchObject({ id: group.id });
+
+    await expect(outsider.customerGroup.getMaster({ groupId: group.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const first = await outsider.accessRequest.submit(input);
+    expect(first).toMatchObject({ status: "pending", created: true });
+    expect(await outsider.accessRequest.submit(input)).toEqual({ ...first, created: false });
+    expect(sqlite.prepare("SELECT applicant_id, object_id, status FROM access_requests").all())
+      .toEqual([{ applicant_id: other.id, object_id: group.id, status: "pending" }]);
+  });
+
   it("uses the session, preserves the first reason on retries and permits reapplication after rejection", async () => {
     const actor = createUser("user", "submitter");
     const api = callerFor(actor);
@@ -229,6 +253,7 @@ describe("accessRequest.submit", () => {
     await expect(api.accessRequest.submit({ ...input, objectId: 99 })).rejects.toMatchObject(missing);
     await expect(api.accessRequest.submit({ ...customer, objectId: 99 })).rejects.toMatchObject(missing);
     expect(await api.accessRequest.submit(input)).toMatchObject({ created: true });
+    await expect(api.project.get({ projectId: project.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(await api.accessRequest.submit(customer)).toMatchObject({ created: true });
     db.insert(schema.projectMembers).values({
       projectId: project.id, userId: actor.id, createdBy: owner.id, role: "member",

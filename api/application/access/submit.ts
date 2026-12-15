@@ -6,7 +6,7 @@ import {
 } from "../../../db/repositories/access/submission";
 import { projectDiscovery } from "../../../domain/access/projectDiscovery";
 import { canReadProject } from "../../../domain/project/access";
-import { directoryAccess } from "../customer/masterRead";
+import { canReadCustomerMaster } from "../customer/masterRead";
 
 function unavailable(): never {
   throw new TRPCError({ code: "NOT_FOUND", message: "该对象不存在或暂不可申请" });
@@ -21,7 +21,8 @@ export function submitAccessRequest(userId: number, input: AccessSubmission) {
     const existing = { status: "already_readable" as const };
     if (input.objectType === "customer") {
       if (!customerExists(input.objectId)) unavailable();
-      if (directoryAccess(actor)(input.objectId)) return existing;
+      // A visit added after search may change the current reader when linked by masterHeader.
+      if (canReadCustomerMaster(actor, input.objectId)) return existing;
     } else {
       const project = projectByExactCode(input.code, actor.id);
       if (!project || project.id !== input.objectId) unavailable();
