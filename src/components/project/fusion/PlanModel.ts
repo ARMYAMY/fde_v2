@@ -1,5 +1,6 @@
+import { isBusinessDate, planDatesError } from "../../../../domain/project/planDates";
 import { fusionStages as stages } from "./stages";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
 import { useProjectLocal } from "./localState";
@@ -53,7 +54,7 @@ export function civilDay(date: Date) {
   );
 }
 export function dayValue(value: string | null | undefined) {
-  if (!value) return null;
+  if (!value || !isBusinessDate(value)) return null;
   const day = Date.parse(value + "T00:00:00Z") / 86400000;
   return Number.isFinite(day) ? day : null;
 }
@@ -79,6 +80,7 @@ export function dayLabel(day: number, mode: "short" | "long" = "short") {
     : d.getUTCMonth() + 1 + "/" + d.getUTCDate();
 }
 export function taskRange(task: Task) {
+  if (planDatesError(task.plannedStartDate, task.plannedEndDate)) return null;
   const start = dayValue(task.plannedStartDate),
     end = dayValue(task.plannedEndDate);
   return start === null && end === null
@@ -94,8 +96,9 @@ export function projectSchedule(
   plan: RouterOutputs["projectPlan"]["list"] | null | undefined,
   local: PlanningLocal
 ) {
-  const hiddenReqs = new Set(local.hiddenRequirements);
-  const hiddenTasks = new Set(local.hiddenTasks);
+  const sample = requirements.some(row => isBrowserProject(row.projectId));
+  const hiddenReqs = new Set(sample ? local.hiddenRequirements : []);
+  const hiddenTasks = new Set(sample ? local.hiddenTasks : []);
   const reqs = requirements
     .filter(row => !hiddenReqs.has(row.id))
     .sort((a, b) => a.id - b.id);
@@ -138,7 +141,7 @@ export function projectSchedule(
       color: stageColors[index],
       rows,
       percent: rows.length ? Math.round((100 * done) / rows.length) : 0,
-      start: dayValue(firstTask?.plannedStartDate),
+      start: firstTask ? taskRange(firstTask)?.start ?? null : null,
     };
   });
   return { reqs, tasks, byRequirement, groups };
@@ -152,13 +155,30 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
   );
   const plan = trpc.projectPlan.list.useQuery(
     { projectId },
-    { enabled: flags.data?.projectPlan === true, retry: false }
+    { enabled: flags.data?.projectPlan === true, retry: false, staleTime: 0 }
   );
   const [local, setLocal] = useProjectLocal(
     projectId,
     "planning",
     emptyPlanning
   );
+  // Older cards hid a requirement and its exclusively owned tasks in this browser.
+  // Reveal server records again; a stored local preference never authorizes a deletion.
+  useEffect(() => {
+    if (!plan.data || !local.hiddenRequirements.length) return;
+    const allTasks = [...plan.data.phases.flatMap(phase => phase.tasks), ...plan.data.unassignedTasks];
+    try {
+      setLocal(previous => {
+        const hidden = new Set(previous.hiddenRequirements);
+        const formerlyHidden = new Set(allTasks.filter(task =>
+          task.requirements.length && task.requirements.every(req => hidden.has(req.id))
+        ).map(task => task.id));
+        return { ...previous, hiddenRequirements: [], hiddenTasks: previous.hiddenTasks.filter(id => !formerlyHidden.has(id)) };
+      });
+    } catch {
+      // useProjectLocal reports a failed preference write.
+    }
+  }, [plan.data, local.hiddenRequirements, setLocal]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const notify = useNotify();
@@ -218,6 +238,7 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     setLocal,
     busy,
     run,
+    refresh,
     projectVersion: detail.data?.project.version ?? 0,
     canManage: canEdit && detail.data?.abilities.canManage === true,
     canWrite: canEdit && detail.data?.abilities.canEdit === true,
@@ -230,7 +251,11 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
       detail.isLoading ||
       flags.isLoading ||
       (flags.data?.projectPlan === true && plan.isLoading),
-    error: reqQuery.error ?? detail.error ?? flags.error ?? plan.error,
+    // Keep the mounted editors and drafts when a background read fails.
+    error: (!reqQuery.data ? reqQuery.error : null) ??
+      (!detail.data ? detail.error : null) ??
+      (!flags.data ? flags.error : null) ??
+      (!plan.data ? plan.error : null),
   };
 }
 export type Model = ReturnType<typeof usePlanModel>;
@@ -249,8 +274,7 @@ export function requirementStatus(tasks: Task[]): Status {
 export function memberName(member: Member) {
   return member.displayName || member.username;
 }
-export function taskPeople(task: Task, model: Model) {
-  const collab = model.local.collaborators[task.id] ?? [];
+export function taskPeople(task: Task, _model: Model) {
   return [
     ...(task.ownerUserId
       ? [
@@ -261,8 +285,8 @@ export function taskPeople(task: Task, model: Model) {
           },
         ]
       : []),
-    ...model.members
-      .filter(m => m.userId !== task.ownerUserId && collab.includes(m.userId))
-      .map(m => ({ id: m.userId, name: memberName(m), role: "协作" })),
+    ...(task.collaborators ?? [])
+      .filter(m => m.userId !== task.ownerUserId)
+      .map(m => ({ id: m.userId, name: m.displayName || m.username, role: "协作" })),
   ];
 }

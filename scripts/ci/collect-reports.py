@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import pathlib
+from browser_evidence import retain_screenshots
 
 lane = os.environ["FDE_CI_LANE"]
 required = {"all": {b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"}, "backend": {b"coverage-summary.json"}, "browser": {b"browser-results.json"},
@@ -15,10 +16,11 @@ if log.exists():
     all_passed = False
     with log.open("rb") as source:
         while True:
-            line = source.readline(3 * 1024 * 1024)
+            line = source.readline(6 * 1024 * 1024)
             if not line:
                 break
-            if len(line) >= 3 * 1024 * 1024:
+            limit = (6 if line.startswith(b"FDE_REPORT ") else 3) * 1024 * 1024
+            if len(line) >= limit:
                 raise ValueError("Oversized report/log line")
             if not line.startswith(b"FDE_REPORT "):
                 if line.strip() == f"FDE_LANE_PASSED {lane}".encode():
@@ -28,14 +30,13 @@ if log.exists():
             if name not in (b"coverage-summary.json", b"browser-results.json", b"frontend-type-report.json"):
                 raise ValueError("Unexpected report name")
             data = base64.b64decode(encoded, validate=True)
-            if len(data) > 2 * 1024 * 1024 or not isinstance(json.loads(data), dict):
+            report_limit = 4 * 1024 * 1024 if name == b"browser-results.json" else 2 * 1024 * 1024
+            if len(data) > report_limit or not isinstance(json.loads(data), dict):
                 raise ValueError("Invalid report")
             with (output / name.decode("ascii")).open("xb") as target:
                 target.write(data)
             retained.add(name)
             print(f"Retained synthetic test report: {name.decode('ascii')}")
-    if not all_passed or retained != required:
-        raise ValueError("Missing lane completion marker or required reports")
     summary = ["## 远程质量检查", "", "测试、编译和浏览器均在GitHub临时环境执行。", ""]
     coverage_file = output / "coverage-summary.json"
     if coverage_file.exists():
@@ -48,11 +49,14 @@ if log.exists():
             if values:
                 summary.append(f"| {name} | {values['lines']['pct']}% | {values['branches']['pct']}% |")
     browser_file = output / "browser-results.json"
+    browser_failed = False
     if browser_file.exists():
-        stats = json.loads(browser_file.read_text())["stats"]
-        if stats["expected"] <= 0 or any(stats[key] != 0 for key in ("unexpected", "skipped", "flaky")):
-            raise ValueError("Browser run has zero tests, failures, skips or flaky results")
+        browser = json.loads(browser_file.read_text())
+        stats = browser["stats"]
+        count = retain_screenshots(browser, output)
+        browser_failed = stats["expected"] <= 0 or any(stats[key] != 0 for key in ("unexpected", "skipped", "flaky"))
         summary += ["", f"浏览器：通过 **{stats['expected']}**，失败 **{stats['unexpected']}**，跳过 **{stats['skipped']}**，重试后通过 **{stats['flaky']}**。"]
+        summary += ["", f"截图：**{count}** 张，独立附件保存；JSON仅含结果和图片路径。"]
     type_file = output / "frontend-type-report.json"
     if type_file.exists():
         types = json.loads(type_file.read_text())
@@ -60,5 +64,9 @@ if log.exists():
     summary += ["", "附件为覆盖率、浏览器及前端类型JSON报告，保留1天。生产服务未访问或改动。"]
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
         target.write("\n".join(summary) + "\n")
+    if not all_passed or retained != required:
+        raise ValueError("Missing lane completion marker or required reports")
+    if browser_failed:
+        raise ValueError("Browser run has zero tests, failures, skips or flaky results")
 else:
     raise ValueError("Required container log is missing")

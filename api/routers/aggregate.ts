@@ -18,6 +18,7 @@ import {
   openQuestions,
 } from "@db/schema";
 import { eq, sql } from "drizzle-orm";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import {
   requireCustomerChildWrite,
   requireCustomerWrite,
@@ -318,8 +319,11 @@ export const aggregateRouter = createRouter({
       for (const customer of customerRows) {
         const key = customer.customerGroupId != null ? `group:${customer.customerGroupId}` : `visit:${customer.id}`;
         const previous = latestByGroup.get(key);
-        if (!previous || activityTime(customer) > activityTime(previous) ||
-          (activityTime(customer) === activityTime(previous) && customer.id > previous.id)) {
+        const pending = customer.source === PENDING_VISIT_MATERIALS;
+        const previousPending = previous?.source === PENDING_VISIT_MATERIALS;
+        if (!previous || (previousPending && !pending) || (pending === previousPending &&
+          (activityTime(customer) > activityTime(previous) ||
+            (activityTime(customer) === activityTime(previous) && customer.id > previous.id)))) {
           latestByGroup.set(key, customer);
         }
       }

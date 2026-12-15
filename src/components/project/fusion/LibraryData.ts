@@ -1,7 +1,7 @@
-import { fusionStages } from "./stages";
+import { libraryStages } from "@contracts/libraryUpload";
 import type { RouterOutputs } from "@/providers/trpc";
 
-export const materialStages = [...fusionStages, "其他"];
+export const materialStages = [...libraryStages];
 export type Source =
   RouterOutputs["projectMemory"]["listSources"]["items"][number];
 export type FileExtras = Record<
@@ -18,6 +18,8 @@ export type LocalFile = {
   uploader: string;
 };
 export type RepositoryRecord = {
+  maintainerId?: number | null;
+  version?: number;
   id: string;
   name: string;
   url: string;

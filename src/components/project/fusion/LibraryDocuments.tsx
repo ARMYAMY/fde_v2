@@ -1,5 +1,9 @@
+import { DownloadOriginalButton } from "@/features/project/library/DownloadOriginalButton";
+import { libraryFileLimit, libraryExtensions } from "@contracts/libraryUpload";
 import { useEffect, useState } from "react";
-import { Download, Upload, X } from "lucide-react";
+import { trpcClient } from "@/providers/trpc";
+import { isBrowserProject } from "./demo/enabled";
+import { Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,6 +20,7 @@ import {
   readLibraryBlob,
   safeURL,
   type Material,
+  type Source,
 } from "./LibraryData";
 
 export function FileIcon({ name }: { name: string }) {
@@ -43,13 +48,11 @@ export function FileIcon({ name }: { name: string }) {
 
 export function UploadDocuments({
   stage,
-  existingNames,
   onSave,
   onDone,
   onClose,
 }: {
   stage: string;
-  existingNames: string[];
   onSave: (file: File, stage: string) => Promise<void>;
   onDone: () => void;
   onClose: () => void;
@@ -60,31 +63,27 @@ export function UploadDocuments({
   const [error, setError] = useState("");
   const confirm = useConfirm();
   const add = (files: File[]) => {
-    setSelected(prev => [...prev, ...files]);
+    if (files.length !== 1) {
+      setError("请每次选择一个文件");
+      return;
+    }
+    setSelected(files);
     setError("");
   };
   async function upload() {
     if (busy || !category || !selected.length) return;
-    const names = new Set(existingNames.map(n => n.toLocaleLowerCase()));
-    for (const file of selected) {
-      const name = file.name.toLocaleLowerCase();
-      if (names.has(name)) {
-        setError("存在同名资料：" + file.name);
-        return;
-      }
-      if (!file.size || file.name.length > 200) {
-        setError("文件为空或名称过长：" + file.name);
-        return;
-      }
-      names.add(name);
+    if (
+      selected.length !== 1 ||
+      !selected[0].size ||
+      selected[0].size > libraryFileLimit
+    ) {
+      setError("请选择一个非空文件，单文件最大50 MiB");
+      return;
     }
     setBusy(true);
     setError("");
     try {
-      for (const file of selected) {
-        await onSave(file, category);
-        setSelected(prev => prev.filter(item => item !== file));
-      }
+      await onSave(selected[0], category);
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败，请重试");
@@ -128,11 +127,11 @@ export function UploadDocuments({
           >
             <Upload size={24} />
             <strong>添加本次项目文件</strong>
-            <span>选择资料文件</span>
+            <span>选择资料文件（单文件最大50 MiB）</span>
             <input
               aria-label="选择资料文件"
               type="file"
-              multiple
+              accept={libraryExtensions.map(ext => "." + ext).join(",")}
               disabled={busy}
               onChange={e => {
                 add(Array.from(e.target.files ?? []));
@@ -185,21 +184,27 @@ export function UploadDocuments({
   );
 }
 
-export function MaterialPreview({
-  item,
-  userId,
-  projectId,
-  allowRaw,
-  loadBlob,
-  onClose,
-}: {
+type PreviewProps = {
   item: Material;
   userId: number;
   projectId: number;
   allowRaw: boolean;
   loadBlob?: () => Promise<Blob | undefined>;
   onClose: () => void;
-}) {
+};
+
+export function MaterialPreview(props: PreviewProps) {
+  const key = [props.projectId, props.userId, props.item.id, props.item.source?.version, props.allowRaw].join(":");
+  return <PreviewDialog key={key} {...props} />;
+}
+
+function PreviewDialog({item, userId, projectId, allowRaw, loadBlob, onClose}: PreviewProps) {
+  const sample = isBrowserProject(projectId);
+  const sampleSource = sample ? item.source : undefined;
+  const serverId = sample ? undefined : item.source?.id;
+  const [current, setCurrent] = useState<{row: Source; canReadRaw: boolean}>();
+  const source = current?.row ?? sampleSource;
+  const readable = allowRaw && (!serverId || current?.canReadRaw === true);
   const [blob, setBlob] = useState<Blob>();
   const [text, setText] = useState("");
   const [url, setUrl] = useState("");
@@ -215,29 +220,42 @@ export function MaterialPreview({
       setBlob(undefined);
       setUrl("");
       setText("");
-      if (!allowRaw) return;
+      setCurrent(undefined);
       setLoading(true);
       try {
-        let content = await loadBlob?.();
-        if (!content && (item.local || item.source?.sourceType === "note"))
-          content = await readLibraryBlob(userId, projectId, item.id);
-        if (!content && item.source?.contentText)
-          content = new Blob([item.source.contentText], {
-            type: "text/plain;charset=utf-8",
-          });
-        if (!content && item.source?.storageKey) {
-          const res = await fetch(
-            "/api/project-files/" + item.source.id + "/download",
-            { signal: controller.signal }
+        let content: Blob | undefined;
+        if (serverId) {
+          const list = await trpcClient.projectMemory.listSources.query(
+            {projectId, includeArchived: false}, {signal: controller.signal}
           );
-          if (!res.ok) throw new Error("原文件读取失败，请重试");
-          content = await res.blob();
+          if (!active) return;
+          const row = list.items.find(entry => entry.projectId === projectId && entry.id === serverId);
+          if (!row) throw new Error("资料已不可用或当前账号无权访问。");
+          setCurrent({row, canReadRaw: list.canReadRaw});
+          if (!allowRaw || !list.canReadRaw) return;
+          if (row.storageKey) {
+            const response = await fetch("/api/project-files/" + row.id + "/download", {
+              signal: controller.signal, credentials: "same-origin", cache: "no-store",
+            });
+            if (!response.ok) throw new Error("原文件读取失败，请重试");
+            content = await response.blob();
+          } else if (row.originalFileName || row.fileSha256 || row.sourceType === "file") {
+            throw new Error("原文件关联缺失，无法预览");
+          } else if (row.contentText) {
+            content = new Blob([row.contentText], {type: "text/plain;charset=utf-8"});
+          }
+        } else if (allowRaw) {
+          content = await loadBlob?.();
+          if (!content && (item.local || sampleSource?.sourceType === "note"))
+            content = await readLibraryBlob(userId, projectId, item.id);
+          if (!content && sampleSource?.contentText)
+            content = new Blob([sampleSource.contentText], {type: "text/plain;charset=utf-8"});
+          if (!content && item.local?.previewContent) {
+            if (active) setText(item.local.previewContent);
+            return;
+          }
+          if (!content && item.local) throw new Error("此浏览器中找不到原文件");
         }
-        if (!content && item.local?.previewContent) {
-          if (active) setText(item.local.previewContent);
-          return;
-        }
-        if (!content && item.local) throw new Error("此浏览器中找不到原文件");
         if (!active || !content) return;
         if (
           /\.(md|txt|csv)$/i.test(item.name) ||
@@ -251,7 +269,10 @@ export function MaterialPreview({
         setUrl(objectURL);
         setBlob(content);
       } catch (e) {
-        if (active) setProblem(e instanceof Error ? e.message : "预览失败");
+        if (active) {
+          setCurrent(undefined);
+          setProblem(e instanceof Error ? e.message : "预览失败");
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -267,10 +288,8 @@ export function MaterialPreview({
     projectId,
     item.id,
     item.name,
-    item.source?.id,
-    item.source?.sourceType,
-    item.source?.contentText,
-    item.source?.storageKey,
+    serverId,
+    sampleSource,
     item.local,
     allowRaw,
     loadBlob,
@@ -307,20 +326,20 @@ export function MaterialPreview({
               <button onClick={() => setRetry(n => n + 1)}>重试</button>
             </p>
           )}
-          {allowRaw && url && image ? (
+          {readable && url && image ? (
             <img
               src={url}
               alt={item.name}
               className="mx-auto max-h-[58vh] object-contain"
             />
-          ) : allowRaw && url && pdf ? (
+          ) : readable && url && pdf ? (
             <iframe
               title={item.name}
               src={url}
               sandbox=""
               className="h-[55vh] w-full rounded border"
             />
-          ) : text ? (
+          ) : readable && text ? (
             <div className="fl-preview-content">
               {text
                 .trim()
@@ -346,10 +365,10 @@ export function MaterialPreview({
                 })}
             </div>
           ) : (
-            !loading && (
+            !loading && !problem && (
               <p className="py-4 text-slate-600">
-                {item.source?.summary ||
-                  (!allowRaw
+                {source?.summary ||
+                  (!readable
                     ? "当前账号可查看资料信息。"
                     : blob
                       ? "请下载原文件查看。"
@@ -359,12 +378,12 @@ export function MaterialPreview({
           )}
         </div>
         <DialogFooter>
-          {allowRaw &&
-            item.source?.externalUrl &&
-            safeURL(item.source.externalUrl) && (
+          {readable &&
+            source?.externalUrl &&
+            safeURL(source.externalUrl) && (
               <Button asChild variant="outline">
                 <a
-                  href={safeURL(item.source.externalUrl)}
+                  href={safeURL(source.externalUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -372,13 +391,10 @@ export function MaterialPreview({
                 </a>
               </Button>
             )}
-          {blob && url && allowRaw && (
-            <Button asChild>
-              <a href={url} download={item.name}>
-                <Download size={16} />
-                下载原文件
-              </a>
-            </Button>
+          {readable && !loading && !problem && (
+            <DownloadOriginalButton
+              sourceDocumentId={current?.row.storageKey ? current.row.id : undefined}
+            />
           )}
           <Button variant="outline" onClick={onClose}>
             关闭

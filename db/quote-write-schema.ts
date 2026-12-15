@@ -1,7 +1,9 @@
 import type Database from "better-sqlite3";
+import { managedQuoteSchemaReady } from "./managed-schema";
 
 /** Durable request deduplication and approvals bound to an immutable quote revision. */
 export function migrateQuoteWrites(db: Database.Database) {
+  if (managedQuoteSchemaReady(db)) return;
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'quote_approval_policy'").get()) {
     db.transaction(() => {
       db.exec(`

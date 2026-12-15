@@ -19,6 +19,7 @@ type SingleInput = ReviewItem &
     project: ProjectRevision;
     actorId: number;
     deliveryRequirementIds?: number[];
+    taskRequirementIds?: number[];
     batchKey?: string | null;
   };
 
@@ -32,6 +33,11 @@ function acceptInReview(
     input,
     deliveryEnabled
   );
+  if (input.payload.type === "action_item") {
+    if (!input.taskRequirementIds && input.payload.requirementCandidateKeys?.length)
+      throw new Error("请同时采纳所属需求建议，或选择同项目的一条现有需求");
+    tx.assignTaskRequirement(entityId, input.taskRequirementIds ?? input.payload.requirementIds ?? [], input.actorId);
+  }
   // The shipped evidence table accepts only these two entity types. All nine
   // preserve the reviewed evidence and accepted object on the candidate row.
   if (entityType === "requirement" || entityType === "decision") {
@@ -201,6 +207,7 @@ export function commitReviewBatch(
           targetMode: item.targetMode,
           ownerUserId: item.ownerUserId,
           phaseId,
+          taskRequirementIds: payload.type === "action_item" ? resolveRequirementIds(payload, acceptedByKey) : undefined,
           deliveryRequirementIds:
             payload.type === "delivery_draft"
               ? resolveRequirementIds(payload, acceptedByKey)
@@ -211,10 +218,6 @@ export function commitReviewBatch(
       );
       if (payload.candidateKey)
         acceptedByKey.set(payload.candidateKey, accepted);
-      if (payload.type === "action_item") {
-        for (const id of resolveRequirementIds(payload, acceptedByKey))
-          tx.linkTaskRequirement(accepted.entityId, id, input.actorId);
-      }
       return {
         candidateId: item.candidate.id,
         candidateType: payload.type,

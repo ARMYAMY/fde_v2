@@ -1,5 +1,8 @@
+import { libraryMetadataInput } from "../../contracts/libraryMetadata";
+import { getLibraryStorageUsage, listLibrarySources, updateLibraryMetadata } from "../application/project/libraryMetadata";
+import { markDeletedRiskHistory } from "../application/project/deleteRisk";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   decisions,
@@ -42,24 +45,19 @@ const baseSource = z.object({
   activityId: z.string().uuid().optional(),
 });
 
-function publicSource<T extends typeof sourceDocuments.$inferSelect>(
-  item: T,
-  canReadRaw: boolean
-) {
-  return canReadRaw
-    ? item
-    : {
-        ...item,
-        contentText: null,
-        externalUrl: null,
-        storageKey: null,
-        originalFileName: null,
-      };
-}
-
 function publicEvent<
-  T extends { actionType: string | null; summary: string | null },
+  T extends { actionType: string | null; summary: string | null; metadataJson?: Record<string, unknown> | null },
 >(item: T, canReadRaw: boolean): T {
+  // The purge receipt includes filesystem and lease details for internal recovery.
+  if (item.actionType === "library.purged") {
+    const data = item.metadataJson;
+    const summary = data?.cleanup === "cleaned" ? "记录已移除，原文件已清理"
+      : data?.cleanup === "retained" ? "记录已移除，共享原件已保留"
+      : data?.cleanup === "pending" ? (data.lastFailedAt && !data.lease
+        ? "记录已移除，上次原文件清理失败，可重试" : "记录已移除，原文件待清理")
+      : "记录已永久移除";
+    return { ...item, summary, metadataJson: null };
+  }
   // Older AI events copied evidence quotes into summaries. Filter on read, too,
   // so existing data remains safe without rewriting historical event records.
   return !canReadRaw &&
@@ -133,7 +131,7 @@ export const projectMemoryRouter = createRouter({
         .orderBy(desc(projectEvents.occurredAt), desc(projectEvents.id))
         .limit(Math.min(input.limit * 50 + 1, 1001));
 
-      const rows = raw.slice(0, 1000).map(item => ({
+      const rows = markDeletedRiskHistory(input.projectId, raw.slice(0, 1000)).map(item => ({
         ...publicEvent(item, access.canReadRaw),
         actorName: item.actorName ?? item.actorUsername,
       }));
@@ -172,7 +170,7 @@ export const projectMemoryRouter = createRouter({
                 status: requirements.status,
               })
               .from(requirements)
-              .where(inArray(requirements.id, requirementIds))
+              .where(and(isNull(requirements.deletedAt), inArray(requirements.id, requirementIds)))
           : [],
         decisionIds.length
           ? database()
@@ -198,6 +196,7 @@ export const projectMemoryRouter = createRouter({
             .from(requirements)
             .where(
               and(
+                isNull(requirements.deletedAt),
                 eq(requirements.projectId, input.projectId),
                 eq(requirements.status, "proposed")
               )
@@ -287,8 +286,7 @@ export const projectMemoryRouter = createRouter({
         .where(and(...filters))
         .orderBy(desc(projectEvents.occurredAt), desc(projectEvents.id))
         .limit(input.limit + 1);
-      const items = rows
-        .slice(0, input.limit)
+      const items = markDeletedRiskHistory(input.projectId, rows.slice(0, input.limit))
         .map(item => publicEvent(item, access.canReadRaw));
       const last = items.at(-1);
       return {
@@ -309,27 +307,7 @@ export const projectMemoryRouter = createRouter({
     )
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      const access = await requireProjectAccess(
-        projectActor(ctx.user),
-        input.projectId,
-        "read"
-      );
-      const rows = await database()
-        .select()
-        .from(sourceDocuments)
-        .where(
-          and(
-            eq(sourceDocuments.projectId, input.projectId),
-            ...(input.includeArchived
-              ? []
-              : [sql`${sourceDocuments.archivedAt} IS NULL`])
-          )
-        )
-        .orderBy(desc(sourceDocuments.occurredAt), desc(sourceDocuments.id));
-      return {
-        items: rows.map(row => publicSource(row, access.canReadRaw)),
-        canReadRaw: access.canReadRaw,
-      };
+      return listLibrarySources(projectActor(ctx.user), input);
     }),
 
   createTextSource: protectedQuery
@@ -448,74 +426,10 @@ export const projectMemoryRouter = createRouter({
       });
     }),
 
-  updateSourceMetadata: protectedQuery
-    .input(
-      z.object({
-        sourceDocumentId: z.number().int().positive(),
-        expectedVersion: z.number().int().nonnegative(),
-        expectedProjectVersion: z.number().int().nonnegative(),
-        title: z.string().trim().min(1).max(200),
-        summary: z.string().trim().max(2000).nullable(),
-        occurredAt: z.coerce.date(),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      assertProjectMemoryWriteEnabled();
-      const current = await database()
-        .select()
-        .from(sourceDocuments)
-        .where(eq(sourceDocuments.id, input.sourceDocumentId))
-        .limit(1);
-      if (!current[0])
-        throw new TRPCError({ code: "NOT_FOUND", message: "资料不存在" });
-      const access = await requireProjectAccess(
-        projectActor(ctx.user),
-        current[0].projectId,
-        "edit"
-      );
-      if (access.project.version !== input.expectedProjectVersion)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "项目已更新，请刷新后重试",
-        });
-      return database().transaction(tx => {
-        const result = tx
-          .update(sourceDocuments)
-          .set({
-            title: input.title,
-            summary: input.summary,
-            occurredAt: input.occurredAt,
-            version: sql`${sourceDocuments.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(sourceDocuments.id, input.sourceDocumentId),
-              eq(sourceDocuments.version, input.expectedVersion)
-            )
-          )
-          .run();
-        if (result.changes !== 1)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "资料已被其他人更新",
-          });
-        writeMemoryChange(tx, {
-          project: access.project,
-          actorId: ctx.user.id,
-          entityType: "source_document",
-          entityId: current[0].id,
-          action: "source.updated",
-          eventType: "source",
-          title: `更新资料：${input.title}`,
-          occurredAt: input.occurredAt,
-          uniqueKey: `source:${current[0].id}:v${current[0].version + 1}`,
-          beforeJson: { title: current[0].title, summary: current[0].summary },
-          afterJson: { title: input.title, summary: input.summary },
-        });
-        return { ...current[0], ...input, version: current[0].version + 1 };
-      });
-    }),
+  updateSourceMetadata: protectedQuery.input(libraryMetadataInput).mutation(({input,ctx}) => {
+    assertProjectMemoryWriteEnabled();
+    return updateLibraryMetadata(projectActor(ctx.user),input);
+  }),
 
   archiveSource: protectedQuery
     .input(
@@ -764,20 +678,9 @@ export const projectMemoryRouter = createRouter({
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      await requireProjectAccess(
-        projectActor(ctx.user),
-        input.projectId,
-        "read"
-      );
-      const result = await database()
-        .select({
-          bytes: sql<number>`coalesce(sum(${sourceDocuments.fileSize}),0)`,
-          count: sql<number>`count(${sourceDocuments.id})`,
-        })
-        .from(sourceDocuments);
+      const usage = await getLibraryStorageUsage(projectActor(ctx.user), input.projectId);
       return {
-        usedBytes: result[0]?.bytes ?? 0,
-        fileCount: result[0]?.count ?? 0,
+        ...usage,
         quotaBytes: 200 * 1024 * 1024,
       };
     }),

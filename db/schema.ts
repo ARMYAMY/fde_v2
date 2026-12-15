@@ -149,6 +149,13 @@ export const customerGroups = sqliteTable("customer_groups", {
   ),
 });
 
+export const customerMasterProfiles = sqliteTable("customer_master_profiles", {
+  customerGroupId: integer("customer_group_id").primaryKey().references(() => customerGroups.id),
+  industry: text("industry"),
+  focusStageId: integer("focus_stage_id").references(() => stages.id),
+  initialFollowerUserId: integer("initial_follower_user_id").references(() => users.id, { onDelete: "set null" }),
+});
+
 // ── Workspace Projects（客户与项目分离的项目空间）───────
 
 export const projects = sqliteTable(
@@ -427,6 +434,7 @@ export const sourceDocuments = sqliteTable(
     originalFileName: text("original_file_name"),
     mimeType: text("mime_type"),
     fileSize: integer("file_size"),
+    materialStage: text("material_stage"),
     fileSha256: text("file_sha256"),
     storageKey: text("storage_key"),
     visibility: text("visibility").notNull().default("members"),
@@ -692,6 +700,8 @@ export const projectRisks = sqliteTable(
     mitigation: text("mitigation"),
     ownerUserId: integer("owner_user_id").references(() => users.id),
     status: text("status").notNull().default("open"),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     sourceDocumentId: integer("source_document_id").references(
       () => sourceDocuments.id
     ),
@@ -815,6 +825,8 @@ export const requirements = sqliteTable(
     confirmedBy: integer("confirmed_by").references(() => users.id),
     confirmedAt: integer("confirmed_at", { mode: "timestamp" }),
     rejectionReason: text("rejection_reason"),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     version: integer("version").notNull().default(0),
     createdBy: integer("created_by")
       .notNull()
@@ -904,6 +916,8 @@ export const projectPlanItems = sqliteTable(
     blockerNote: text("blocker_note"),
     notes: text("notes"),
     sortOrder: integer("sort_order").notNull().default(0),
+    deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    deletedBy: integer("deleted_by").references(() => users.id),
     version: integer("version").notNull().default(0),
     createdBy: integer("created_by")
       .notNull()
@@ -2330,4 +2344,36 @@ export const projectTechStackOperations = sqliteTable(
     payloadHash: text("payload_hash").notNull(),
   },
   table => [primaryKey({ columns: [table.projectId, table.actorId, table.operationId] })]
+);
+
+export const projectTaskCollaborators = sqliteTable(
+  "project_task_collaborators",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    taskId: integer("task_id").notNull().references(() => projectPlanItems.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  table => [
+    uniqueIndex("idx_project_task_collaborator_unique").on(table.taskId, table.userId),
+    index("idx_project_task_collaborator_project").on(table.projectId, table.taskId),
+  ]
+);
+
+export const projectRiskCollaborators = sqliteTable(
+  "project_risk_collaborators",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    riskId: integer("risk_id").notNull().references(() => projectRisks.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    createdBy: integer("created_by").notNull().references(() => users.id),
+    createdAt: integer("created_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  },
+  table => [
+    uniqueIndex("idx_project_risk_collaborator_unique").on(table.riskId, table.userId),
+    index("idx_project_risk_collaborator_project").on(table.projectId, table.riskId),
+  ]
 );

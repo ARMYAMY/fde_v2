@@ -1,3 +1,5 @@
+import { checkOwnerHistory, checkSecondHistory } from "../support/exportAiHistory";
+import { createCanvas } from "@napi-rs/canvas";
 import { test, expect, type Page } from "@playwright/test";
 import {
   loginProjectUser as login,
@@ -325,7 +327,7 @@ test("overview retains over-limit and failed drafts, then recovers a lost succes
   expect(after.version).toBe(before.version+1);
 });
 
-test("uploads Markdown to the real library, restores its stage after recycling, and reopens the text after reload", async ({
+test("uploads Markdown to the real library, keeps its server stage despite a legacy recycle marker, and reopens the text after reload", async ({
   page,
 }) => {
   await login(page);
@@ -358,21 +360,17 @@ test("uploads Markdown to the real library, restores its stage after recycling, 
   await expect(preview.getByText(body, { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(preview).toBeHidden();
-  await page.getByRole("button", { name: "更多操作 " + name }).click();
-  await page.getByText("删除资料", { exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "删除这份资料？" })
-    .getByRole("button", { name: "移入回收站" })
-    .click();
-  await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  // A browser-only recycle marker from an older session cannot hide a shared source.
+  const source=(await api.projectMemory.listSources.query({projectId:1})).items.find(row=>row.title===name)!;
+  await page.evaluate(({id,userId})=>{
+    const key="fde:project-ui:v1:"+userId+":1";
+    const local=JSON.parse(localStorage.getItem(key) || "{}");
+    local.libraryFiles={...local.libraryFiles,[id]:{stage:"其他",deletedAt:"2020-01-01T00:00:00Z"}};
+    localStorage.setItem(key,JSON.stringify(local));
+  },{id:source.id,userId:source.createdBy});
   await page.reload();
   await category.getByRole("button", { name: /^回收站/ }).click();
-  const deleted = page.getByRole("article").filter({ hasText: name });
-  await deleted.getByRole("button", { name: "恢复" }).click();
-  await page
-    .getByRole("dialog", { name: "恢复这条记录？" })
-    .getByRole("button", { name: "恢复" })
-    .click();
+  await expect(page.getByRole("article").filter({hasText:name})).toHaveCount(0);
   await category.getByRole("button", { name: /^需求分析/ }).click();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
 });
@@ -462,6 +460,8 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
       .getByRole("button", { name, exact: true })
   ).toBeVisible();
   await expect(page.getByText(note, { exact: false })).toHaveCount(0);
+  const exported = await checkOwnerHistory(page, name, note);
+  await page.evaluate(() => localStorage.removeItem("fde:project-ui:v1:2:2"));
   await logOut(page);
   await login(page, "fixture-admin");
   await project(page, "ai", 2);
@@ -472,6 +472,9 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
   await page.getByRole("button", {name:"历史记录",exact:true}).click();
   const remoteHistory = page.getByRole("dialog", { name: "整理历史" });
   await expect(remoteHistory.locator("article").filter({hasText:"暂不采用的测试需求"})).toContainText("未采用");
+  await remoteHistory.getByRole("button", { name: "关闭" }).click();
+  await project(page, "overview", 2);
+  await checkSecondHistory(page, exported);
 });
 
 test("a failed evidence check writes no part of the selected batch", async ({
@@ -627,10 +630,8 @@ test("risk photos persist across reload and cancellation keeps the selected imag
   await risk.getByLabel(/^添加风险图片/).setInputFiles({
     name: filename,
     mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPioAAAAASUVORK5CYII=",
-      "base64"
-    ),
+    // The historical base64 fixture has an invalid PNG chunk CRC.
+    buffer: createCanvas(2, 2).toBuffer("image/png"),
   });
   const enlarge = risk.getByRole("button", { name: "放大 " + filename });
   await expect(enlarge).toBeEnabled();

@@ -1,3 +1,4 @@
+import { TaskCards } from "./TaskCards";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Plus } from "lucide-react";
@@ -156,6 +157,10 @@ function RequirementList({
             />
           ))}
         </div>
+        {model.tasks.some(task => !task.requirements.length) && <section className="mt-4">
+          <h3 className="text-sm font-semibold">待核对归属的历史任务</h3>
+          <TaskCards tasks={model.tasks.filter(task => !task.requirements.length)} model={model} editable />
+        </section>}
       </section>
     </PlanEntrance>
   );
