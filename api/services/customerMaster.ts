@@ -72,7 +72,7 @@ export function listCustomerDirectory() {
   });
 }
 
-export function canWriteMaster(actor: CustomerActor, groupId: number, followerId: number | null | undefined, db: Reader) {
+function canWriteMaster(actor: CustomerActor, groupId: number, followerId: number | null | undefined, db: Reader) {
   if (actor.role === "admin") return true;
   // 独立建档的跟进人只获得主档编辑资格，历史客户仍沿用客户组权限。
   return followerId == null
@@ -185,3 +185,5 @@ export function updateCustomerMaster(actor: CustomerActor, groupId: number, fiel
     return { id: groupId, name: fields.name };
   }, { behavior: "immediate" });
 }
+
+export { canWriteMaster };
