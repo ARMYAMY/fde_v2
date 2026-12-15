@@ -2,9 +2,15 @@ import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { AccessSearchInput } from "@contracts/accessSearch";
 import { normalizeCustomerGroupName } from "../../customerGroupIdentity";
 import { customerGroups, customerMasterProfiles, customers, projectMembers, projects } from "../../schema";
+import { linkLegacyCustomerVisits } from "../customer/masterRead";
 import { getDb } from "../../../api/queries/connection";
 
 export function customerMatches({ keyword, cursor, limit }: AccessSearchInput) {
+  const db = getDb();
+  // A visit may have been created before anyone opened the directory.
+  if (db.select({ id: customers.id }).from(customers).where(isNull(customers.customerGroupId)).get()) {
+    db.transaction(linkLegacyCustomerVisits, { behavior: "immediate" });
+  }
   const normalized = normalizeCustomerGroupName(keyword);
   const id = /^[1-9]\d*$/.test(keyword) ? Number(keyword) : NaN;
   // Use literal substring matching: '%' and '_' are ordinary customer name characters.
@@ -19,9 +25,8 @@ export function customerMatches({ keyword, cursor, limit }: AccessSearchInput) {
       and trim(${customers.industry}) not in ('', '未知行业')
     order by ${customers.visitAt} desc, ${customers.createdAt} desc, ${customers.id} desc limit 1
   ))`;
-  return getDb().select({
+  return db.select({
     id: customerGroups.id, name: customerGroups.name, industry,
-    followerId: customerMasterProfiles.initialFollowerUserId,
   }).from(customerGroups)
     .leftJoin(customerMasterProfiles, eq(customerGroups.id, customerMasterProfiles.customerGroupId))
     .where(and(match, gt(customerGroups.id, cursor ?? 0)))

@@ -2,8 +2,7 @@ import type { AccessSearchInput, AccessTarget } from "@contracts/accessSearch";
 import { customerMatches, projectByExactCode } from "../../../db/repositories/access/search";
 import { projectDiscovery } from "../../../domain/access/projectDiscovery";
 import type { ProjectActor } from "../../../domain/project/access";
-import { canWriteMaster } from "../../services/customerMaster";
-import { getDb } from "../../queries/connection";
+import { directoryAccess } from "../customer/masterRead";
 
 export function searchAccessTargets(actor: ProjectActor, input: AccessSearchInput): {
   items: AccessTarget[];
@@ -19,10 +18,11 @@ export function searchAccessTargets(actor: ProjectActor, input: AccessSearchInpu
   }
 
   const rows = customerMatches(input);
-  const items = rows.slice(0, input.limit).map(({ id, name, industry, followerId }) => ({
+  const readable = directoryAccess(actor);
+  const items = rows.slice(0, input.limit).map(({ id, name, industry }) => ({
     objectType: "customer" as const, id, name, industry,
     // #168 will also account for independent read-only grants.
-    canApply: !canWriteMaster(actor, id, followerId, getDb()),
+    canApply: !readable(id),
   }));
   return { items, nextCursor: rows.length > input.limit ? items[items.length - 1].id : null };
 }

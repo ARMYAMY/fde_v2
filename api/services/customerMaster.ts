@@ -82,5 +82,3 @@ export function updateCustomerMaster(actor: CustomerActor, groupId: number, fiel
     return { id: groupId, name: fields.name };
   }, { behavior: "immediate" });
 }
-
-export { canWriteMaster };

@@ -115,6 +115,36 @@ describe("accessRequest.searchTargets", () => {
     expect((await callerFor(owner).accessRequest.searchTargets(input)).items[0].canApply).toBe(false);
   });
 
+  it("links new and historical visits on the first search, without a directory warmup", async () => {
+    const creator = callerFor(createUser("user", "creator"));
+    const reader = callerFor(createUser("user", "other"));
+    await creator.customer.create({
+      name: "合成厂甲", slug: "first-search", industry: "制造业", summary: "不可返回", data: {},
+    });
+    db.insert(schema.customers).values([
+      { name: "合成厂乙", slug: "older", data: {}, industry: "农业" },
+      { name: "合成厂 乙", slug: "older-duplicate", data: {}, industry: "农业" },
+    ]).run();
+    const input = { objectType: "customer" as const, keyword: "合成厂", limit: 1 };
+    const first = await reader.accessRequest.searchTargets(input);
+    expect(first.nextCursor).toBe(first.items[0].id);
+    const second = await reader.accessRequest.searchTargets({ ...input, cursor: first.items[0].id });
+    expect(second.nextCursor).toBeNull();
+    const all = [...first.items, ...second.items];
+    expect(all).toHaveLength(2);
+    const target = all.find(item => item.name === "合成厂甲")!;
+    expect(target).toEqual({ objectType: "customer", id: expect.any(Number), name: "合成厂甲",
+      industry: "制造业", canApply: true });
+    expect(await reader.accessRequest.searchTargets(input)).toEqual(first);
+    expect(db.select().from(schema.customerGroups).all()).toHaveLength(2);
+    const visits = db.select().from(schema.customers).all();
+    expect(visits.every(row => row.customerGroupId !== null)).toBe(true);
+    expect(new Set(visits.map(row => row.customerGroupId)).size).toBe(2);
+    await expect(reader.customerGroup.getMaster({ groupId: target.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await creator.accessRequest.searchTargets({ ...input, keyword: "合成厂甲" })).items[0].canApply).toBe(false);
+    expect(await creator.customerGroup.getMaster({ groupId: target.id })).toMatchObject({ id: target.id });
+  });
+
   it("only discovers exact project codes and checks live clearance on each request", async () => {
     const owner = createUser("user", "project-owner");
     const actor = createUser("user", "candidate");
