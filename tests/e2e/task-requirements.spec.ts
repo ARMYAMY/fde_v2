@@ -1,5 +1,37 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
+
+async function expectOrdinaryCards(card: Locator) {
+  await expect(card.locator("[data-task-id]")).toHaveCount(1);
+  await expect(card.getByRole("button", { name: /^调整所属需求/ })).toHaveCount(0);
+  await expect(card.locator("[data-task-requirement]")).toHaveCount(0);
+}
+
+// A stale list can still contain two links after an administrator has fixed
+// them. Only vary that first list read. The editor must inspect the real
+// snapshot and all saves, conflicts, receipts and retries use the real API.
+async function openHistoricalEditor(
+  page: Page,
+  from: { id: number; title: string },
+  to: { id: number; title: string }
+) {
+  const card = page.locator("#fusion-req-" + from.id);
+  await expectOrdinaryCards(card);
+  await page.route("**/api/trpc/*projectPlan.list*", async route => {
+    const response = await route.fetch();
+    const results = await response.json();
+    const paths = new URL(route.request().url()).pathname.split("/").pop()!.split(",");
+    const plan = results[paths.indexOf("projectPlan.list")].result.data.json;
+    const task = plan.unassignedTasks[0] ?? plan.phases.find(
+      (phase: { tasks: unknown[] }) => phase.tasks.length
+    ).tasks[0];
+    task.requirements.push({ ...task.requirements[0], id: to.id, title: to.title });
+    await route.fulfill({ response, json: results });
+  }, { times: 1 });
+  await page.reload();
+  await page.getByRole("button", { name: "展开需求 " + from.title, exact: true }).click();
+  await card.getByRole("button", { name: "调整所属需求：新任务", exact: true }).click();
+}
 
 async function withoutRandomUuid(page: Page) {
   await page.addInitScript(() => {
@@ -70,9 +102,7 @@ test("without randomUUID, lost create and move responses reuse requests and stal
   expect(requests[0]).toBe(requests[1]);
   await expect(card).toContainText("1项任务");
   await page.unroute("**/api/trpc/projectPlan.createTasks*");
-  await card
-    .getByRole("button", { name: "调整所属需求：新任务", exact: true })
-    .click();
+  await openHistoricalEditor(page, a, b);
   const select = card.getByRole("combobox", {
     name: "所属需求：新任务",
     exact: true,
@@ -190,9 +220,7 @@ test("without randomUUID, draft confirmation replays once and an ID failure rele
   const tasks = [...plan.unassignedTasks, ...plan.phases.flatMap(p => p.tasks)];
   expect(tasks).toHaveLength(1);
   expect(tasks[0].requirements.map(r => r.id)).toEqual([draft.id]);
-  await card
-    .getByRole("button", { name: "调整所属需求：新任务", exact: true })
-    .click();
+  await openHistoricalEditor(page, draft, target);
   const select = card.getByRole("combobox", {
     name: "所属需求：新任务",
     exact: true,
@@ -301,6 +329,7 @@ for (const viewport of [
         .getByRole("button", { name: "新增任务", exact: true })
         .click();
       await expect(cardA).toContainText("1项任务");
+      await expectOrdinaryCards(cardA);
       await member.goto(url);
       await member
         .getByRole("button", { name: "展开需求 " + a.title, exact: true })
@@ -313,6 +342,8 @@ for (const viewport of [
         ...initialPlan.unassignedTasks,
         ...initialPlan.phases.flatMap(phase => phase.tasks),
       ][0];
+      expect(task.requirements.map(r => r.id)).toEqual([a.id]);
+      await expectOrdinaryCards(member.locator("#fusion-req-" + a.id));
       const today = new Date().toISOString().slice(0, 10);
       await api.projectPlan.assignTask.mutate({
         taskId: task.id,
@@ -338,27 +369,28 @@ for (const viewport of [
       await page
         .getByRole("button", { name: "展开需求 " + a.title, exact: true })
         .click();
-      await cardA
-        .getByRole("button", { name: "调整所属需求：新任务", exact: true })
-        .click();
-      const selector = cardA.getByRole("combobox", {
-        name: "所属需求：新任务",
-        exact: true,
-      });
-      await expect(selector).toBeEnabled();
-      await selector.selectOption(String(b.id));
-      await info.attach("归属单选-" + viewport.width, {
+      await expectOrdinaryCards(cardA);
+      await info.attach("需求下的普通任务-" + viewport.width, {
         body: await cardA.screenshot({ type: "jpeg", quality: 70 }),
         contentType: "image/jpeg",
       });
-      await cardA
-        .getByRole("button", { name: "保存归属", exact: true })
-        .click();
+      const state = await api.projectPlan.taskRequirementState.query({ taskId: task.id });
+      expect(state.requirementId).toBe(a.id);
+      await api.projectPlan.linkRequirement.mutate({
+        taskId: task.id,
+        previousRequirementId: a.id,
+        requirementId: b.id,
+        expectedVersion: state.taskVersion,
+        expectedProjectVersion: await version(),
+      });
+      await page.reload();
+      await page.getByRole("button", { name: "展开需求 " + a.title, exact: true }).click();
       await expect(cardA).toContainText("0项任务");
       await page
         .getByRole("button", { name: "展开需求 " + b.title, exact: true })
         .click();
       await expect(cardB).toContainText("1项任务");
+      await expectOrdinaryCards(cardB);
       await expect(cardB).toContainText("应保留的备注");
       await member.reload();
       await member
