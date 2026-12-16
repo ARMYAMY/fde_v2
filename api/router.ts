@@ -1,3 +1,4 @@
+import { accessRequestRouter } from "./interfaces/access/search";
 import { createRouter, publicQuery } from "./middleware";
 import { authRouter } from "./routers/auth";
 import { aiSettingsRouter } from "./routers/aiSettings";
@@ -50,6 +51,7 @@ import { openjiuwenDataRouter } from "./routers/openjiuwenData";
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
   auth: authRouter,
+  accessRequest: accessRequestRouter,
   aiSettings: aiSettingsRouter,
   userAdmin: userAdminRouter,
   customer: customerRouter,
