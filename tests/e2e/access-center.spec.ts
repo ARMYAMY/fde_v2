@@ -4,7 +4,9 @@ import { loginProjectUser, projectApi } from "../support/projectBrowser";
 async function selectTarget(page: Page, keyword: string) {
   await page.getByLabel("申请对象").fill(keyword);
   await page.getByRole("button", { name: "查询", exact: true }).click();
-  await page.getByRole("button", { name: "选择", exact: true }).click();
+  const choose = page.getByRole("button", { name: "选择", exact: true });
+  await expect(choose).toBeEnabled();
+  await choose.click();
 }
 
 async function apply(page: Page, reason: string) {
@@ -18,11 +20,13 @@ test("project link and information center share one request and approval survive
   const owner = projectApi(page);
   const project = await owner.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
     name: "合成受限交接 " + Date.now(), businessType: "project", accessLevel: "restricted" });
-  const ctx = await browser.newContext();
+  const ctx = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  ctx.setDefaultTimeout(8_000);
   try {
     const reader = await ctx.newPage();
     await loginProjectUser(reader, "fixture-viewer");
     await reader.goto("/#/projects/" + project.id);
+    await expect(reader.getByRole("heading", { name: "项目不存在或无权访问" })).toBeVisible();
     await expect(reader.getByText(project.name, { exact: true })).toHaveCount(0);
     await reader.getByRole("link", { name: "申请访问" }).click();
     await reader.getByLabel("申请对象").fill("不存在的编号");
@@ -32,7 +36,11 @@ test("project link and information center share one request and approval survive
     await apply(reader, "初次申请查阅");
     await expect(reader.getByText("初次申请查阅")).toBeVisible();
     await reader.getByRole("link", { name: "申请访问" }).click();
-    await reader.getByRole("button", { name: "项目", exact: true }).click();
+    // The sidebar also offers 项目 and may already be mounted before the application form.
+    const form = reader.getByRole("main");
+    await expect(form.getByRole("heading", { name: "申请只读访问" })).toBeVisible();
+    await form.getByRole("button", { name: "项目", exact: true, pressed: false }).click();
+    await expect(form.getByLabel("申请对象")).toHaveAttribute("placeholder", "请输入完整项目编号");
     await selectTarget(reader, project.code);
     await apply(reader, "不覆盖原始理由");
     await reader.reload();
@@ -43,6 +51,7 @@ test("project link and information center share one request and approval survive
     await page.reload();
     await page.getByTitle("信息中心", { exact: true }).click();
     const card = page.locator("article").filter({ hasText: project.name });
+    await expect(card).toContainText("初次申请查阅");
     await card.getByLabel("处理意见").fill("同意查阅");
     await card.getByRole("button", { name: "同意", exact: true }).click();
     await page.getByRole("button", { name: "确认同意" }).click();
