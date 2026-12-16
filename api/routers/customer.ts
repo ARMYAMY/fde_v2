@@ -23,7 +23,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { normalizeCustomerDataStakeholders } from "@contracts/stakeholders";
 import { enqueueAnalysis } from "../services/analysisWorker";
-import { assertCanWriteCustomer, assertVisitAtNotFuture } from "../services/customerPolicy";
+import { requireAssignedOwner, requireCustomerWrite, assertVisitAtNotFuture } from "../services/customerPolicy";
 import { env } from "../lib/env";
 import { PENDING_VISIT_MATERIALS, saveVisitMaterialsInput } from "@contracts/visitMaterials";
 import { getVisitMaterials, saveVisitMaterials } from "../services/visitMaterials";
@@ -72,6 +72,7 @@ export const customerRouter = createRouter({
       if (existing.length > 0) {
         throw new Error("客户标识已存在");
       }
+      requireAssignedOwner(ctx.user, null, input.name);
       await db.insert(customers).values({
         slug: input.slug,
         name: input.name,
@@ -108,7 +109,7 @@ export const customerRouter = createRouter({
       if (customer.length === 0) {
         throw new Error("客户不存在");
       }
-      assertCanWriteCustomer(ctx.user, customer[0], "只能修改自己创建的客户的阶段");
+      await requireCustomerWrite(ctx.user, input.customerId);
 
       const currentStageId = customer[0].stageId;
 
@@ -162,14 +163,17 @@ export const customerRouter = createRouter({
       const db = getDb();
       const { slug, ...updates } = input;
       const found = await db
-        .select({ id: customers.id, userId: customers.userId })
+        .select({ id: customers.id, groupId: customers.customerGroupId })
         .from(customers)
         .where(eq(customers.slug, slug))
         .limit(1);
       if (found.length === 0) {
         throw new Error("客户不存在");
       }
-      assertCanWriteCustomer(ctx.user, found[0], "只能编辑自己创建的客户");
+      await requireCustomerWrite(ctx.user, found[0].id);
+      if (updates.name !== undefined && found[0].groupId == null) {
+        requireAssignedOwner(ctx.user, null, updates.name);
+      }
       const updateData: Record<string, unknown> = {};
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.industry !== undefined) updateData.industry = updates.industry;
@@ -347,6 +351,7 @@ export const customerRouter = createRouter({
       }
       const meetingContext = meetingContextParts.join(' - ') || input.meetingContext || null;
 
+      requireAssignedOwner(ctx.user, customerGroupId, input.name);
       // 1. Insert customer
       const result = await db.insert(customers).values({
         slug: input.slug,
