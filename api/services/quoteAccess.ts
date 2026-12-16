@@ -1,3 +1,4 @@
+import { hasProjectGrant } from "../../db/repositories/access/grants";
 import { eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { quotes, users } from "@db/schema";
@@ -36,7 +37,8 @@ export async function loadQuoteProjectContext(
   if (!project) return null;
   const membership = await getActiveMembership(quote.projectId, actor.id);
   return {
-    project: { ownerUserId: project.ownerUserId, accessLevel: project.accessLevel },
+    project: { ownerUserId: project.ownerUserId, accessLevel: project.accessLevel,
+      approvedReaderId: hasProjectGrant(actor.id, project.id) ? actor.id : undefined },
     membership: membership
       ? { role: membership.role, canViewConfidential: membership.canViewConfidential }
       : null,
