@@ -128,7 +128,7 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 #213 的任务归属增量入口为 [taskRequirements](../../../api/application/project/taskRequirements.ts) 与 [taskOperations](../../../api/application/project/taskOperations.ts)，界面复用 [TaskRequirementEditor](../../../src/components/project/fusion/TaskRequirementEditor.tsx)。复用既有项目事件保存事务回执，历史异常由管理者核对快照后显式修复，不自动选择归属。兼容、恢复和专属测试见 [#213 说明](../../tasks/213-task-requirements.md)，实际验证状态以对应 PR 为准。
 
-#312 需求页 [TaskCards](../../../src/components/project/fusion/TaskCards.tsx) 只为历史异常挂载既有归属编辑器。[异常识别](../../../src/features/project/requirements/useTaskRequirementRepair.ts) 保留无可见归属、多关联、已拒绝的入口。对管理者视口内只有一条可见关联的任务，用 #213 只读快照识别列表过滤掉的其他关联，修复前仍须核对最新快照。当前 FusionPlan 只读，旧 ProjectPlanPanel 保留共享调用。
+#312 需求页 [TaskCards](../../../src/components/project/fusion/TaskCards.tsx) 仅当项目负责人或管理员查看历史异常任务时挂载既有归属编辑器。普通成员可查看任务，不显示修复入口，也不额外查询归属快照。[异常识别](../../../src/features/project/requirements/useTaskRequirementRepair.ts) 保留无可见归属、多关联、已拒绝的入口。对管理者视口内只有一条可见关联的任务，用 #213 只读快照识别列表过滤掉的其他关联，修复前仍须核对最新快照。当前 FusionPlan 只读，旧 ProjectPlanPanel 保留共享调用。
 
 项目负责人或系统管理员通过需求卡片预览服务端任务集合，确认后在同一写事务中撤回需求和任务。重新校验项目版本、需求版本和任务 ID 及版本。集合变化需重新确认，涉及历史多重归属时提示任务并保留整组数据。任务新增要求一条同项目的有效需求，改挂需要明确原归属。AI 行动项在人工采纳时执行同一约束。
 

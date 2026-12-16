@@ -1,14 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
-test("ordinary task rows fit their content and historical repairs remain reachable", async ({
-  page,
-}, info) => {
+async function setup(page: Page, name: string) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await loginProjectUser(page);
   const api = projectApi(page);
   const { id: projectId } = await api.project.create.mutate({
-    name: "任务卡片排版验收",
+    name,
     customerGroupId: 1,
     ownerUserId: 2,
     businessType: "project",
@@ -27,6 +25,13 @@ test("ordinary task rows fit their content and historical repairs remain reachab
     requirementId: req.id, confirmationNote: "合成验收",
     expectedVersion: req.version, expectedProjectVersion: await version(),
   });
+  return { api, projectId, version, req };
+}
+
+test("ordinary task rows fit their content and historical repairs remain reachable", async ({
+  page,
+}, info) => {
+  const { api, projectId, version, req } = await setup(page, "任务卡片排版验收");
   const title = "长名称换行与多人协作".repeat(6);
   const notes = "第一行备注\n第二行备注\n" + "long-note".repeat(8);
   const [short, long] = await api.projectPlan.createTasks.mutate({
@@ -85,7 +90,7 @@ test("ordinary task rows fit their content and historical repairs remain reachab
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await info.attach("任务卡片-" + width, {
-      body: await card.screenshot({ type: "jpeg", quality: 70 }),
+      body: await card.screenshot({ type: "jpeg", quality: 70, animations: "disabled" }),
       contentType: "image/jpeg",
     });
   }
@@ -120,5 +125,87 @@ test("ordinary task rows fit their content and historical repairs remain reachab
   await mixed.getByRole("button", { name: /^调整所属需求/ }).click();
   await expect(mixed.getByLabel("归属处理原因")).toBeVisible();
   await mixed.getByRole("button", { name: "收起", exact: true }).click();
+  expect(await version()).toBe(before);
+});
+
+test("only managers see historical repairs and lookups stay viewport bounded", async ({
+  page, browser,
+}) => {
+  const { api, projectId, version, req } = await setup(page, "归属修复权限验收");
+  const other = await api.requirement.create.mutate({
+    projectId, title: "另一条需求", priority: "medium", expectedProjectVersion: await version(),
+  });
+  const tasks = await api.projectPlan.createTasks.mutate({
+    projectId, expectedProjectVersion: await version(),
+    tasks: Array.from({ length: 20 }, (_, i) => ({
+      title: "权限验收任务 " + (i + 1), requirementIds: [req.id], ownerUserId: 2,
+    })),
+  });
+  const before = await version();
+  const url = `/#/projects/${projectId}?tab=requirements&requirement=${req.id}`;
+
+  async function checkCards(view: Page, username: string) {
+    const canManage = username !== "fixture-member";
+    await view.setViewportSize({ width: 1440, height: 600 });
+    await view.emulateMedia({ reducedMotion: "reduce" });
+    const { abilities } = await projectApi(view).project.get.query({ projectId });
+    expect(abilities).toMatchObject({ canEdit: true, canManage });
+
+    // Vary only the historical list projection, never the role or permissions.
+    await view.route("**/api/trpc/*projectPlan.list*", async route => {
+      const response = await route.fetch();
+      const results = await response.json();
+      const paths = new URL(route.request().url()).pathname.split("/").pop()!.split(",");
+      const plan = results[paths.indexOf("projectPlan.list")].result.data.json;
+      const [missing, multiple, rejected] = plan.unassignedTasks;
+      missing.requirements = [];
+      multiple.requirements.push({ ...multiple.requirements[0], id: other.id, title: other.title });
+      rejected.requirements[0].status = "rejected";
+      await route.fulfill({ response, json: results });
+    });
+
+    // Count individual procedures, including those sharing a batched request.
+    let lookups = 0;
+    view.on("request", request => {
+      const procedures = new URL(request.url()).pathname.split("/").pop()!.split(",");
+      lookups += procedures.filter(name => name === "projectPlan.taskRequirementState").length;
+    });
+    await view.goto(url);
+    const rows = view.locator("[data-task-id]");
+    await expect(rows).toHaveCount(tasks.length);
+    await expect(view.getByRole("heading", { name: "待核对归属的历史任务" })).toBeVisible();
+    const row = (index: number) => view.locator(`[data-task-id="${tasks[index].id}"]`);
+    await row(3).scrollIntoViewIfNeeded();
+    if (canManage) await expect.poll(() => lookups).toBeGreaterThan(0);
+    for (const index of [0, 1, 2, 3]) {
+      const expected = canManage && index < 3 ? 1 : 0;
+      await expect(row(index).locator("[data-task-requirement]")).toHaveCount(expected);
+      await expect(row(index).getByRole("button", { name: /^调整所属需求/ })).toHaveCount(expected);
+    }
+    if (!canManage) {
+      await row(0).scrollIntoViewIfNeeded();
+      await expect(rows.locator("[data-task-requirement]")).toHaveCount(0);
+      expect(await rows.evaluateAll(cards =>
+        cards.every(card => getComputedStyle(card).gridTemplateRows.split(" ").length === 1)
+      )).toBe(true);
+    }
+    await view.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    ));
+    console.log("TASK_REPAIR_LOOKUPS", username, tasks.length, lookups);
+    if (canManage) expect(lookups).toBeLessThan(tasks.length - 3);
+    else expect(lookups).toBe(0);
+  }
+
+  await checkCards(page, "fixture-owner");
+  for (const username of ["fixture-member", "fixture-admin"]) {
+    const view = await browser.newPage({ baseURL: new URL(page.url()).origin });
+    try {
+      await loginProjectUser(view, username);
+      await checkCards(view, username);
+    } finally {
+      await view.close();
+    }
+  }
   expect(await version()).toBe(before);
 });

@@ -34,7 +34,7 @@ export function useTaskRequirementRepair(task: Task, canRepair: boolean) {
   }, [checkHidden, visible, outdated, refetch]);
 
   const needsRepair =
-    obvious ||
-    (checkHidden && data?.valid === false && data.taskVersion === task.version);
+    canRepair &&
+    (obvious || (data?.valid === false && data.taskVersion === task.version));
   return { cardRef, needsRepair };
 }
