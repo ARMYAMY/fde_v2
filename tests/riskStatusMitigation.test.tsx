@@ -11,6 +11,7 @@ vi.mock("../src/providers/trpc", () => ({ trpc: {
     changeStatus: { useMutation: () => ({ mutateAsync: api.status }) },
   },
 } }));
+import { RiskTabEditors, useRiskTabLeave } from "../src/features/project/risk/useRiskTabLeave";
 import { RiskStatusMitigation } from "../src/features/project/risk/RiskStatusMitigation";
 
 it("shows a legacy status as unresolved, preserves it on measure saves, and explicitly selects open", async () => {
@@ -161,4 +162,54 @@ it("keeps the draft on conflict and never submits the stale status when saving a
     expect(api.status).not.toHaveBeenCalled();
     expect(api.update.mock.calls[1][0]).toMatchObject({ expectedVersion: 7, mitigation: "自己的措施" });
   });
+});
+
+it("shares an in-flight save between tab requests and invalidates navigation if another editor opens", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const navigate = vi.fn();
+  const risk = { id: 8, code: "RISK-008", status: "open", mitigation: "原措施", version: 4 };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  api.update.mockImplementationOnce(async () => {
+    await gate;
+    return { risk: { ...risk, version: 5, mitigation: "新措施" } };
+  });
+  function Project() {
+    const { editors, leave } = useRiskTabLeave(true);
+    return <RiskTabEditors.Provider value={editors}>
+      {["overview", "requirements"].map(tab => <button key={tab} data-tab={tab}
+        onMouseDown={() => void leave(() => navigate(tab))}>{tab}</button>)}
+      {[risk, { ...risk, id: 9, code: "RISK-009" }].map(item =>
+        <RiskStatusMitigation key={item.id} projectId={1} risk={item} canManage canEdit refresh={async () => undefined} />)}
+    </RiskTabEditors.Provider>;
+  }
+  const down = async (tab: string) => {
+    await act(async () => {
+      host.querySelector('[data-tab="' + tab + '"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+  };
+  try {
+    await act(async () => root.render(<Project />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="风险应对 RISK-008"]')!.click());
+    await typeMeasure(host.querySelector("textarea")!, "新措施");
+    await down("overview");
+    await down("requirements");
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="风险应对 RISK-009"]')!.click());
+    await act(async () => release());
+    expect(navigate).not.toHaveBeenCalled();
+    expect(host.querySelector("textarea")?.getAttribute("aria-label")).toBe("风险应对 RISK-009");
+    await down("requirements");
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith("requirements");
+    expect(api.update).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+    await act(async () => root.unmount());
+    host.remove(); vi.clearAllMocks();
+  }
 });
