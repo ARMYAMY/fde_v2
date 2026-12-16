@@ -295,6 +295,71 @@ describe("accessRequest.decide", () => {
     return result.requestId;
   }
 
+  it("restricts global access and records only the live represented customer owner", async () => {
+    const manager = createUser("admin", "manager");
+    const first = createUser("user", "first");
+    const second = createUser("user", "second");
+    const admin = callerFor(manager).accessRequest;
+    const owner = callerFor(first);
+    const next = callerFor(second).accessRequest;
+    const reader = callerFor(createUser("user", "reader")).accessRequest;
+    const customer = await owner.customerGroup.createMaster({ name: "代办测试" });
+    const requestId = pending(await reader.submit({ objectType: "customer", objectId: customer.id, reason: "查阅" }));
+    const action = { requestId, decision: "approved" as const, expectedOwnerId: first.id };
+    const all = { view: "all" as const };
+    await expect(reader.inbox(all)).rejects.toMatchObject(forbidden);
+    await expect(owner.accessRequest.decideForOwner(action)).rejects.toMatchObject(forbidden);
+    await expect(admin.decide(action)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await admin.inbox(all)).toMatchObject({
+      total: 1, pendingCount: 0, items: [{ canDecide: true, delegation: { ownerId: first.id, name: "first" } }],
+    });
+    expect((await reader.inbox({ view: "mine" })).items[0]).toMatchObject({ canDecide: false, delegation: null });
+    sqlite.prepare("UPDATE users SET role='user' WHERE id=?").run(manager.id);
+    await expect(admin.inbox(all)).rejects.toMatchObject(forbidden);
+    await expect(admin.decideForOwner(action)).rejects.toMatchObject(hidden);
+    sqlite.prepare("UPDATE users SET role='admin' WHERE id=?").run(manager.id);
+    await owner.customerGroup.transferOwner({ groupId: customer.id, expectedOwnerUserId: first.id, ownerUserId: second.id });
+    await expect(admin.decideForOwner(action)).rejects.toMatchObject(conflict);
+    expect(await next.pendingCount()).toEqual({ pendingCount: 1 });
+    await admin.decideForOwner({ ...action, expectedOwnerId: second.id, note: "代办查阅" });
+    await expect(next.decide({ requestId, decision: "rejected" })).rejects.toMatchObject(conflict);
+    expect(await next.pendingCount()).toEqual({ pendingCount: 0 });
+    const processed = { view: "processed" as const };
+    expect((await owner.accessRequest.inbox(processed)).total).toBe(0);
+    const history = { id: requestId, status: "approved", canDecide: false, delegation: null,
+      processor: "manager", representedOwner: "second", note: "代办查阅" };
+    for (const inbox of [await admin.inbox(processed), await next.inbox(processed),
+      await reader.inbox({ view: "mine" }), await admin.inbox(all)]) {
+      expect(inbox).toMatchObject({ total: 1, items: [history] });
+    }
+  });
+
+  it("handles project delegation and excludes self, ownerless fallback and unavailable targets", async () => {
+    const manager = createUser("admin", "manager");
+    const admin = callerFor(manager).accessRequest;
+    const owner = createUser("user", "owner");
+    const applicant = createUser("user", "reader");
+    const reader = callerFor(applicant).accessRequest;
+    const customer = createGroup("未指定");
+    const project = db.insert(schema.projects).values({ code: "PX01", customerGroupId: customer.id,
+      ownerUserId: owner.id, name: "受限项目", accessLevel: "restricted" }).returning().get();
+    const customerId = pending(await reader.submit({ objectType: "customer", objectId: customer.id, reason: "背景" }));
+    const input = { objectType: "project" as const, objectId: project.id, code: project.code, reason: "查阅" };
+    const action = { requestId: pending(await reader.submit(input)), decision: "rejected" as const, expectedOwnerId: owner.id };
+    await expect(admin.decideForOwner({ ...action, requestId: customerId })).rejects.toMatchObject(conflict);
+    await expect(admin.decide({ requestId: customerId, decision: "approved" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    sqlite.prepare("UPDATE users SET role='admin' WHERE id=?").run(applicant.id);
+    await expect(callerFor({ ...applicant, role: "admin" }).accessRequest.decideForOwner(action)).rejects.toMatchObject(forbidden);
+    sqlite.prepare("UPDATE users SET role='user' WHERE id=?").run(applicant.id);
+    await admin.decideForOwner(action);
+    expect((await callerFor(owner).accessRequest.inbox({ view: "processed" })).items[0])
+      .toMatchObject({ processor: "manager", representedOwner: "owner", status: "rejected" });
+    const requestId = pending(await reader.submit(input));
+    sqlite.prepare("UPDATE projects SET status='deleted' WHERE id=?").run(project.id);
+    await expect(admin.decideForOwner({ ...action, requestId })).rejects.toMatchObject(hidden);
+    expect((await admin.inbox({ view: "all" })).items[0]).toMatchObject({ id: requestId, canDecide: false, name: null });
+  });
+
   it("routes to the current owner, grants only customer reads and records the decision", async () => {
     const old = createUser("user", "old");
     const next = createUser("user", "next");

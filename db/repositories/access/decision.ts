@@ -16,7 +16,7 @@ type Review = {
 
 // Both routing and decision are resolved after taking the SQLite write lock.
 export function withPendingDecision<T>(actorId: number, input: AccessDecision,
-  decide: (row: Review | undefined, save: () => boolean) => T) {
+  decide: (row: Review | undefined, save: (representedOwnerId: number | null) => boolean) => T) {
   const db = getSqliteClient();
   return db.transaction(() => {
     const row = db.prepare(`
@@ -28,12 +28,12 @@ export function withPendingDecision<T>(actorId: number, input: AccessDecision,
       LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.user_id=r.applicant_id AND pm.left_at IS NULL
       WHERE r.id=? AND (g.id IS NOT NULL OR p.id IS NOT NULL)
     `).get(actorId, input.requestId) as Review | undefined;
-    return decide(row, () => {
+    return decide(row, representedOwnerId => {
       const result = db.prepare(`
         UPDATE access_requests SET status=?, processed_by=?, processed_at=unixepoch(),
-          decision_note=?, represented_owner_id=NULL
+          decision_note=?, represented_owner_id=?
         WHERE id=? AND status='pending'
-      `).run(input.decision, actorId, input.note || null, input.requestId);
+      `).run(input.decision, actorId, input.note || null, representedOwnerId, input.requestId);
       return result.changes === 1;
     });
   }).immediate();

@@ -97,3 +97,44 @@ test("customer rejection, retry and inbox reopening use real records on narrow a
     await ctx.close();
   }
 });
+
+test("administrator acts for the current owner and all three accounts see the same result", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const customer = await projectApi(page).customerGroup.createMaster.mutate({ name: "代办验收" + Date.now() });
+  const readerContext = await browser.newContext();
+  const adminContext = await browser.newContext();
+  try {
+    const reader = await readerContext.newPage();
+    await loginProjectUser(reader, "fixture-viewer");
+    await projectApi(reader).accessRequest.submit.mutate({
+      objectType: "customer", objectId: customer.id, reason: "查阅客户背景",
+    });
+    await page.goto("/#/access?view=all");
+    const card = (actor: Page) => actor.locator("article").filter({ hasText: customer.name });
+    await expect(card(page)).toContainText("待审批");
+    await expect(page.getByRole("link", { name: "全部申请" })).toHaveCount(0);
+    const admin = await adminContext.newPage();
+    await loginProjectUser(admin, "fixture-admin");
+    await admin.goto("/#/access");
+    await admin.getByRole("link", { name: "全部申请" }).click();
+    await expect(card(admin)).toContainText("将代 fixture-owner 审批");
+    await card(admin).getByRole("button", { name: "同意", exact: true }).click();
+    await expect(admin.getByText("代 fixture-owner 同意访问申请？", { exact: true })).toBeVisible();
+    await admin.getByRole("button", { name: "确认同意" }).click();
+    const history = "处理人 fixture-admin（代 fixture-owner 审批）";
+    await expect(card(admin)).toContainText(history);
+    await admin.reload();
+    await expect(card(admin)).toContainText(history);
+    await page.reload();
+    await expect(page.getByRole("region", { name: "待我审批" })).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+    await page.getByRole("link", { name: "已处理" }).click();
+    await expect(card(page)).toContainText(history);
+    await reader.goto("/#/access?view=mine");
+    await expect(card(reader)).toContainText(history);
+    await expect(card(reader)).toContainText("已同意");
+  } finally {
+    await adminContext.close();
+    await readerContext.close();
+  }
+});
