@@ -174,3 +174,31 @@ test("renaming an existing client keeps its visit, project and knowledge-pack re
   await page.goto(legacyPath);
   await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
 });
+
+test("refresh recovers an owner change after a lost response and a replay cannot transfer twice", async ({ page }) => {
+  await loginProjectUser(page, "fixture-admin");
+  const api = projectApi(page);
+  const group = await api.customerGroup.createMaster.mutate({ name: "回执丢失客户 " + Date.now() });
+  const groupId = group.id;
+  const before = await api.customerGroup.getMaster.query({ groupId });
+  await page.goto("/#/customers/profile?groupId=" + groupId);
+  await page.getByRole("button", { name: "移交负责人" }).click();
+  const dialog = page.getByRole("dialog", { name: "移交负责人" });
+  await dialog.getByRole("combobox").selectOption({ label: "fixture-member" });
+  let committed = false;
+  await page.route("**/api/trpc/customerGroup.transferOwner**", async route => {
+    const response = await route.fetch();
+    committed = response.ok();
+    await route.abort("failed");
+  }, { times: 1 });
+  await dialog.getByRole("button", { name: "确认移交" }).click();
+  const owner = page.locator("dt").filter({ hasText: "客户负责人" }).locator("..").locator("dd");
+  await expect(owner).toHaveText("fixture-member");
+  expect(committed).toBe(true);
+  await page.reload();
+  await expect(owner).toHaveText("fixture-member");
+  await expect(api.customerGroup.transferOwner.mutate({
+    groupId, expectedOwnerUserId: before!.ownerUserId, ownerUserId: 3,
+  })).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+  expect((await api.customerGroup.getMaster.query({ groupId }))?.ownerUserId).toBe(3);
+});
