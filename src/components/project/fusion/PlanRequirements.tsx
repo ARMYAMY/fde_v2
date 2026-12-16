@@ -1,3 +1,8 @@
+import {
+  requirementOrder,
+  orderRequirementCards,
+} from "../../../../domain/project/requirementOrder";
+import { isBrowserProject } from "./demo/enabled";
 import { TaskCards } from "./TaskCards";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -85,8 +90,16 @@ function RequirementList({
     )
       reveal(id);
   }
-  const rows =
-    model.local.order === "asc" ? model.reqs : [...model.reqs].reverse();
+  const order = requirementOrder(model.local);
+  // Only the isolated sample derives its stages from the local planning view.
+  const sampleStages = isBrowserProject(props.projectId)
+    ? new Map(
+        model.groups.flatMap(group =>
+          group.rows.map(row => [row.id, group.stage] as const)
+        )
+      )
+    : undefined;
+  const rows = orderRequirementCards(model.reqs, order, sampleStages);
   if (model.error)
     return (
       <div role="alert" className="fp-empty">
@@ -111,16 +124,23 @@ function RequirementList({
               <select
                 className="merge-sort-select"
                 aria-label="需求排序"
-                value={model.local.order}
+                value={order}
                 onChange={e => {
-                  const order = e.target.value === "asc" ? "asc" : "desc";
+                  const next = e.target.value;
+                  if (next !== "stage" && next !== "asc" && next !== "desc")
+                    return;
                   try {
-                    model.setLocal(s => ({ ...s, order }));
+                    model.setLocal(s => ({
+                      ...s,
+                      order: next,
+                      orderExplicit: true,
+                    }));
                   } catch {
                     return;
                   }
                 }}
               >
+                <option value="stage">默认（按阶段排序）</option>
                 <option value="desc">最新在前（倒序）</option>
                 <option value="asc">最早在前（正序）</option>
               </select>
