@@ -1,0 +1,99 @@
+import { expect, test, type Page } from "@playwright/test";
+import { loginProjectUser, projectApi } from "../support/projectBrowser";
+
+async function selectTarget(page: Page, keyword: string) {
+  await page.getByLabel("申请对象").fill(keyword);
+  await page.getByRole("button", { name: "查询", exact: true }).click();
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+}
+
+async function apply(page: Page, reason: string) {
+  await page.getByLabel("申请理由").fill(reason);
+  await page.getByRole("button", { name: "提交申请" }).click();
+  await expect(page).toHaveURL(/#\/access\?view=mine$/);
+}
+
+test("project link and information center share one request and approval survives refresh", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const owner = projectApi(page);
+  const project = await owner.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name: "合成受限交接 " + Date.now(), businessType: "project", accessLevel: "restricted" });
+  const ctx = await browser.newContext();
+  try {
+    const reader = await ctx.newPage();
+    await loginProjectUser(reader, "fixture-viewer");
+    await reader.goto("/#/projects/" + project.id);
+    await expect(reader.getByText(project.name, { exact: true })).toHaveCount(0);
+    await reader.getByRole("link", { name: "申请访问" }).click();
+    await reader.getByLabel("申请对象").fill("不存在的编号");
+    await reader.getByRole("button", { name: "查询", exact: true }).click();
+    await expect(reader.getByText("未找到可申请的对象")).toBeVisible();
+    await selectTarget(reader, project.code);
+    await apply(reader, "初次申请查阅");
+    await expect(reader.getByText("初次申请查阅")).toBeVisible();
+    await reader.getByRole("link", { name: "申请访问" }).click();
+    await reader.getByRole("button", { name: "项目", exact: true }).click();
+    await selectTarget(reader, project.code);
+    await apply(reader, "不覆盖原始理由");
+    await reader.reload();
+    const mine = reader.locator("article").filter({ hasText: project.name });
+    await expect(mine).toHaveCount(1);
+    await expect(mine).toContainText("初次申请查阅");
+    await expect(mine).toContainText("待审批");
+    await page.reload();
+    await page.getByTitle("信息中心", { exact: true }).click();
+    const card = page.locator("article").filter({ hasText: project.name });
+    await card.getByLabel("处理意见").fill("同意查阅");
+    await card.getByRole("button", { name: "同意", exact: true }).click();
+    await page.getByRole("button", { name: "确认同意" }).click();
+    await expect(card).toHaveCount(0);
+    await page.getByRole("link", { name: "已处理", exact: true }).click();
+    await expect(card).toContainText("同意查阅");
+    await reader.reload();
+    await expect(mine).toContainText("已同意");
+    await expect(mine).toContainText("同意查阅");
+    const detail = await projectApi(reader).project.get.query({ projectId: project.id });
+    expect(detail.abilities).toMatchObject({ canEdit: false, canManage: false });
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("customer rejection, retry and inbox reopening use real records on narrow and wide screens", async ({ page, browser }, info) => {
+  await loginProjectUser(page);
+  const group = await projectApi(page).customerGroup.createMaster.mutate({ name: "合成客户申请" + Date.now() });
+  const ctx = await browser.newContext({ viewport: { width: 375, height: 844 } });
+  try {
+    const reader = await ctx.newPage();
+    await loginProjectUser(reader, "fixture-member");
+    await reader.getByRole("button", { name: "打开侧边栏" }).click();
+    await reader.getByTitle("信息中心", { exact: true }).click();
+    await reader.getByRole("link", { name: "申请访问" }).click();
+    await selectTarget(reader, group.name);
+    await apply(reader, "查阅背景");
+    const mine = reader.locator("article").filter({ hasText: group.name });
+    await expect(mine).toContainText("待审批");
+    await page.getByTitle("信息中心", { exact: true }).click();
+    const card = page.locator("article").filter({ hasText: group.name });
+    await expect(card).toBeVisible();
+    for (const width of [1440, 1024, 390, 375]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+      await expect(card.getByRole("button", { name: "拒绝" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await info.attach("inbox-" + width, { body: await page.screenshot(), contentType: "image/png" });
+    }
+    await card.getByRole("button", { name: "拒绝" }).click();
+    await page.getByRole("button", { name: "确认拒绝" }).click();
+    await expect(card).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "信息中心" })).toBeVisible();
+    await reader.route("**/api/trpc/*accessRequest.inbox*", route => route.abort(), { times: 1 });
+    await reader.reload();
+    await reader.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(mine).toContainText("已拒绝");
+    await reader.reload();
+    await expect(mine).toContainText("已拒绝");
+  } finally {
+    await ctx.close();
+  }
+});

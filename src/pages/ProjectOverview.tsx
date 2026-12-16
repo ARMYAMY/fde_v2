@@ -76,6 +76,11 @@ export default function ProjectOverview() {
         <Button asChild variant="outline">
           <Link to="/projects">返回列表</Link>
         </Button>
+        {denied && Number.isSafeInteger(id) && id > 0 && (
+          <Button asChild className="ml-2">
+            <Link to={"/access?view=new&project=" + id}>申请访问</Link>
+          </Button>
+        )}
         {!denied && (flags.isError || detail.isError) && (
           <Button
             variant="link"
