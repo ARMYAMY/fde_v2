@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
-import { canMaintainMaster, canReadMaster, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
+import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
 import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
 import { canWriteCustomerGroupIn, CUSTOMER_GROUP_WRITABLE_ROLES } from "../../services/customerPolicy";
 import { getDb } from "../../queries/connection";
@@ -34,6 +34,8 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
     industry: profile?.industry ?? historicIndustry(visits.find(visit => historicIndustry(visit.industry))?.industry),
     focusStageId: profile?.focusStageId ?? null,
     focusStageName: profile?.focusStageName ?? null,
+    ownerUserId: profile?.initialFollowerUserId ?? null,
+    canTransferOwner: canTransferCustomerOwner(actor, profile?.initialFollowerUserId ?? null),
     initialFollowerName: profile?.initialFollowerName ?? profile?.initialFollowerUsername ?? null,
     lastVisitAt: visits[0]?.visitAt ?? null,
     canWrite,
