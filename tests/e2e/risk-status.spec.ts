@@ -28,8 +28,15 @@ for (const width of [1440, 390]) test(`risk closure and reopening synchronize co
   expect((await api.project.getOverview.query({ projectId })).counts.openRisks).toBe(0);
   const closed = (await api.projectRisk.list.query({ projectId }))[0];
   expect(closed).toMatchObject({ description: risk.description, likelihood: "high", ownerUserId: 3, status: "closed", mitigation: "已安排应对负责人和检查" });
+  await card.getByRole("button", { name: `风险应对 ${risk.code}`, exact: true }).click();
+  const measure = card.getByRole("textbox", { name: `风险应对 ${risk.code}` });
+  await expect(measure).toBeFocused();
+  await measure.fill("已安排应对负责人和检查，周五复核");
+  await page.getByRole("heading", { name: /项目风险 未关闭 0/ }).click();
+  await expect(card.getByRole("button", { name: `风险应对 ${risk.code}` })).toHaveText("已安排应对负责人和检查，周五复核");
   await page.reload();
   await expect(card).toContainText("已安排应对负责人和检查");
+  await expect(card).toContainText("周五复核");
   const second = await browser.newContext({ baseURL: new URL(page.url()).origin });
   try {
     const member = await second.newPage();
@@ -39,6 +46,7 @@ for (const width of [1440, 390]) test(`risk closure and reopening synchronize co
     const memberApi = projectApi(member);
     await member.goto(`/#/projects/${projectId}?tab=risks`);
     const memberCard = member.getByRole("article", { name: "风险卡片 合成风险" });
+    await expect(memberCard).toContainText("已安排应对负责人和检查，周五复核");
     await expect(memberCard.getByRole("button", { name: `编辑风险状态 ${risk.code}` })).toHaveCount(0);
     await memberCard.getByRole("button", { name: `风险应对 ${risk.code}`, exact: true }).click();
     await memberCard.getByRole("textbox", { name: `风险应对 ${risk.code}` }).fill("成员独立完善应对");
@@ -127,4 +135,95 @@ test("filling measures before selecting closure does not partially save on statu
   await expect(field).toHaveValue("尚未落库的完整应对草稿");
   expect(independentUpdates).toBe(0);
   expect((await api.projectRisk.list.query({ projectId }))[0]).toMatchObject({ status: "open", mitigation: null, version: risk.version });
+});
+
+test("outside clicks finish only the active mitigation and reach the next risk control", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    customerGroupId: 1, ownerUserId: 2, name: "应对点击切换", businessType: "project",
+  });
+  const create = async (description: string) => api.projectRisk.create.mutate({
+    projectId, description, ownerUserId: 2, mitigation: "原措施",
+    expectedProjectVersion: (await api.project.get.query({ projectId })).project.version,
+  });
+  const first = await create("前一条风险");
+  const second = await create("后一条风险");
+  await page.goto(`/#/projects/${projectId}?tab=risks`);
+  const heading = page.getByRole("heading", { name: /项目风险 未关闭 2/ });
+  const row = page.getByRole("article", { name: "风险卡片 前一条风险" });
+  const open = row.getByRole("button", { name: "风险应对 " + first.code });
+  const field = row.getByRole("textbox", { name: "风险应对 " + first.code });
+  const next = page.getByRole("button", { name: "风险应对 " + second.code });
+  const nextField = page.getByRole("textbox", { name: "风险应对 " + second.code });
+  let updates = 0, statuses = 0, assignments = 0;
+  page.on("request", request => {
+    const url = request.url();
+    if (url.includes("projectRisk.update")) updates++;
+    if (url.includes("projectRisk.changeStatus")) statuses++;
+    if (url.includes("projectRisk.assignPeople")) assignments++;
+  });
+
+  await open.click();
+  await expect(field).toBeFocused();
+  await heading.click();
+  await expect(open).toHaveText("原措施");
+  await open.click();
+  await field.fill("取消本次修改");
+  await row.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(open).toHaveText("原措施");
+  expect(updates).toBe(0);
+
+  await open.click();
+  await field.fill("第一行");
+  await field.press("Shift+Enter");
+  await field.pressSequentially("second");
+  await expect(field).toHaveValue("第一行\nsecond");
+  await row.getByText(/字 · 未保存草稿/).click();
+  await expect(field).toBeVisible();
+  expect(updates).toBe(0);
+  // The text counter took focus away without moving it to a focusable control.
+  await heading.click();
+  await expect(open).toHaveText("第一行 second");
+  expect(updates).toBe(1);
+
+  await open.click();
+  await next.click();
+  await expect(nextField).toBeFocused();
+  await expect(open).toBeVisible();
+  await nextField.fill("新措施");
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/trpc\/projectRisk\.update(?:\?|$)/, async route => {
+    await hold;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await open.click();
+    await expect(field).toBeFocused();
+    await expect(nextField).not.toBeEditable();
+    await heading.dblclick();
+    await expect(open).toBeVisible();
+    expect(updates).toBe(2);
+  } finally { release(); }
+  await expect(next).toHaveText("新措施");
+
+  await open.click();
+  await field.fill("切换成员时保存");
+  await row.getByRole("button", { name: "编辑风险成员 " + first.code }).click();
+  const people = row.getByRole("group", { name: "选择风险成员" });
+  await expect(people).toBeVisible();
+  await expect(open).toHaveText("切换成员时保存");
+  await people.getByRole("combobox").selectOption("");
+  await heading.click();
+  expect(assignments).toBe(0);
+  expect(updates).toBe(3);
+  expect(statuses).toBe(0);
+  const rows = await api.projectRisk.list.query({ projectId });
+  expect(rows.find(r => r.id === first.id)).toMatchObject({
+    ownerUserId: 2, status: "open", mitigation: "切换成员时保存", version: first.version + 2,
+  });
+  expect(rows.find(r => r.id === second.id)).toMatchObject({
+    status: "open", mitigation: "新措施", version: second.version + 1,
+  });
 });

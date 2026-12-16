@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { FocusEvent } from "react";
 import { trpc } from "@/providers/trpc";
 import type { RouterOutputs } from "@/providers/trpc";
@@ -22,7 +22,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
   const options = { trpc: { context: { fusionProjectId: projectId } } };
   const statusMutation = trpc.projectRisk.changeStatus.useMutation(options);
   const update = trpc.projectRisk.update.useMutation(options);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<"measure" | "status" | false>(false);
   const [snapshot, setSnapshot] = useState(risk);
   const [status, setStatus] = useState(risk.status);
   const [measure, setMeasure] = useState(risk.mitigation ?? "");
@@ -39,32 +39,61 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
   const limit = changingStatus && measure.trim() !== (snapshot.mitigation ?? "")
     ? RISK_STATUS_NOTE_LIMIT : RISK_TEXT_LIMIT;
 
-  function begin() {
+  const mouseDown = useRef(false);
+  const composing = useRef(false);
+
+  function begin(field: "measure" | "status") {
+    composing.current = false;
     setSnapshot(risk); setStatus(risk.status); setMeasure(risk.mitigation ?? "");
-    setEditing(true); setError(""); setNotice(""); setConflict(false);
+    setEditing(field); setError(""); setNotice(""); setConflict(false);
   }
-  function leaveEditor(event: FocusEvent<HTMLDivElement>) {
-    const next = event.relatedTarget;
-    if (next && (statusCell.current?.contains(next) || measureCell.current?.contains(next))) return;
-    if (editing && !error && !conflict && !notice) void commit();
+  function leaveEditor(target: EventTarget | null) {
+    if (!editing || composing.current || pending || error || conflict || notice) return;
+    if (!(target instanceof Node) || statusCell.current?.contains(target) || measureCell.current?.contains(target)) return;
+    void commit();
   }
+  function handleBlur(event: FocusEvent<HTMLDivElement>) {
+    // Let the click land before collapsing a row above the next button.
+    if (!mouseDown.current) leaveEditor(event.relatedTarget);
+  }
+  const outsideClick = useEffectEvent((event: MouseEvent) => leaveEditor(event.target));
+  useEffect(() => {
+    if (!editing) return;
+    // A click can happen without any focus change, including after clicking the counter.
+    const down = () => { mouseDown.current = true; };
+    const up = () => { mouseDown.current = false; };
+    const click = (event: MouseEvent) => outsideClick(event);
+    document.addEventListener("mousedown", down, true);
+    document.addEventListener("mouseup", up, true);
+    document.addEventListener("click", click, true);
+    return () => {
+      up();
+      document.removeEventListener("mousedown", down, true);
+      document.removeEventListener("mouseup", up, true);
+      document.removeEventListener("click", click, true);
+    };
+  }, [editing]);
+
   async function commit(nextStatus = status) {
     if (lock.current || conflict) return;
     const changing = nextStatus !== snapshot.status;
+    const normalized = measure.trim();
+    const saved = snapshot.mitigation ?? "";
+    const includeNote = normalized !== saved;
+    if (!request.current && !changing && (measure === saved || !includeNote)) {
+      setEditing(false); return;
+    }
     if (!canEdit || (changing && !canManage)) {
       setError("当前权限不足，草稿已保留"); return;
     }
     const validStatus = isRiskStatus(nextStatus) ? nextStatus : null;
     if (changing && !validStatus) { setError("风险状态无效，请核对；草稿已保留"); return; }
-    const normalized = measure.trim();
-    const includeNote = normalized !== (snapshot.mitigation ?? "");
     const max = changing && includeNote ? RISK_STATUS_NOTE_LIMIT : RISK_TEXT_LIMIT;
     if (!request.current && normalized.length > max) {
       setError(`本次最多 ${max} 字，完整草稿已保留`); return;
     }
     const invalid = riskClosureError(nextStatus, normalized);
     if (!request.current && invalid) { setError(invalid + "，草稿已保留"); return; }
-    if (!request.current && !changing && !includeNote) { setEditing(false); return; }
     lock.current = true; setBusy(true); setError("");
     try {
       if (!request.current) {
@@ -84,6 +113,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
       // Replaying the exact operation confirms its receipt, never a matching field guess.
       const current = result.risk;
       request.current = null; setPending(false); setSnapshot(current);
+      if (input.kind === "measure") setStatus(current.status);
       utils.projectRisk.list.setData({ projectId }, rows => rows?.map(row => row.id === current.id ? current : row));
       if (current.status !== input.status || (current.mitigation ?? "") !== input.mitigation) {
         setConflict(true);
@@ -107,28 +137,34 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
       const rows = await utils.projectRisk.list.fetch({ projectId }, { staleTime: 0 });
       const current = rows.find(row => row.id === risk.id);
       if (!current) throw new Error("风险已不存在，草稿已保留");
+      if (!changingStatus) setStatus(current.status);
       setSnapshot(current); setConflict(false); setError("");
       setNotice("已读取最新保存值，请比较草稿后显式保存");
     } catch (e) { setError(e instanceof Error ? e.message : "核对失败，草稿已保留"); }
     finally { lock.current = false; setBusy(false); }
   }
   return <>
-    <div data-field="状态" ref={statusCell} onBlur={leaveEditor}>
-      {editing && canManage ? <select className="fr-select" aria-label={"风险状态 " + risk.code}
+    <div data-field="状态" ref={statusCell} onBlur={handleBlur}>
+      {editing && canManage ? <select autoFocus={editing === "status"} className="fr-select" aria-label={"风险状态 " + risk.code}
         value={status} disabled={busy || pending}
         onChange={e => { const next = e.target.value as RiskStatus; setStatus(next); void commit(next); }}>
         {!isRiskStatus(status) && <option value={status} disabled>状态待核对</option>}
         {Object.entries(labels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-      </select> : canManage ? <button className="fr-choice" aria-label={"编辑风险状态 " + risk.code} onClick={begin}>
+      </select> : canManage ? <button className="fr-choice" aria-label={"编辑风险状态 " + risk.code} onClick={() => begin("status")}>
         <span className={"fr-pill fr-" + risk.status}>{labels[risk.status] ?? "状态待核对"}</span>
       </button> : <span className={"fr-pill fr-" + risk.status}>{labels[risk.status] ?? "状态待核对"}</span>}
     </div>
-    <div data-field="应对" className="min-w-0 space-y-1" ref={measureCell} onBlur={leaveEditor}>
+    <div data-field="应对" className="min-w-0 space-y-1" ref={measureCell} onBlur={handleBlur}>
       {editing ? <>
-        <textarea aria-label={"风险应对 " + risk.code} rows={2} className="w-full min-w-0"
+        <textarea autoFocus={editing === "measure"} aria-label={"风险应对 " + risk.code} rows={2} className="w-full min-w-0"
           value={measure} readOnly={busy || pending || !canEdit}
-          onChange={e => { setMeasure(e.target.value); }}
-          onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { composing.current = false; }}
+          onChange={e => {
+            setMeasure(e.target.value);
+            if (!pending && !conflict) setError("");
+          }}
+          onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !composing.current && !e.nativeEvent.isComposing && !pending) {
             e.preventDefault(); void commit();
           } }} />
         <small>{measure.trim().length}/{limit} 字 · {busy ? "保存中" : pending ? "结果待确认" : "未保存草稿"}</small>
@@ -141,7 +177,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
           <button disabled={busy || pending} onClick={() => { setEditing(false); setError(""); setConflict(false); }}>取消</button>
         </div>
       </> : canEdit ? <button className={"fr-text" + (risk.mitigation ? "" : " is-empty")}
-        aria-label={"风险应对 " + risk.code} onClick={begin}>{risk.mitigation || "点击填写应对"}</button>
+        aria-label={"风险应对 " + risk.code} onClick={() => begin("measure")}>{risk.mitigation || "点击填写应对"}</button>
         : <span className="fr-text">{risk.mitigation || "—"}</span>}
       {notice && <small role="status">{notice}</small>}
     </div>

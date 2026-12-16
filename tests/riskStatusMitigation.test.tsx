@@ -55,3 +55,110 @@ it("shows a legacy status as unresolved, preserves it on measure saves, and expl
     expect(risk).toMatchObject({ status: "open", mitigation: "完整新措施", version: 3 });
   } finally { await act(async () => root.unmount()); host.remove(); vi.clearAllMocks(); }
 });
+
+async function withEditor(check: (host: HTMLDivElement, field: HTMLTextAreaElement, outside: HTMLButtonElement) => Promise<void>) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  const outside = document.createElement("button");
+  document.body.append(host, outside);
+  const root = createRoot(host);
+  const risk = { id: 8, code: "RISK-008", status: "open", mitigation: "原措施", version: 4 };
+  api.update.mockImplementation(async ({ mitigation }: { mitigation: string }) => ({ risk: { ...risk, mitigation, version: 5 } }));
+  try {
+    await act(async () => root.render(<RiskStatusMitigation projectId={1} risk={risk}
+      canManage canEdit refresh={async () => undefined} />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="风险应对 RISK-008"]')!.click());
+    await check(host, host.querySelector("textarea")!, outside);
+  } finally {
+    await act(async () => root.unmount());
+    outside.click();
+    host.remove(); outside.remove(); vi.clearAllMocks();
+  }
+}
+
+async function typeMeasure(field: HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("leaves on an outside click without a focus transition, but keeps both cells inside", async () => {
+  await withEditor(async (host, field, outside) => {
+    expect(document.activeElement).toBe(field);
+    await act(async () => host.querySelector("select")!.focus());
+    await act(async () => host.querySelector("small")!.click());
+    expect(host.querySelector("textarea")).toBe(field);
+    await act(async () => outside.click());
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.status).not.toHaveBeenCalled();
+  });
+});
+
+it("keeps IME confirmation and Shift+Enter separate from keyboard focus leaving the editor", async () => {
+  await withEditor(async (host, field, outside) => {
+    await typeMeasure(field, "合成草稿");
+    await act(async () => {
+      field.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", isComposing: true }));
+      field.dispatchEvent(new Event("compositionend", { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", shiftKey: true }));
+    });
+    expect(api.update).not.toHaveBeenCalled();
+    await typeMeasure(field, "合成草稿\n下一行");
+    await act(async () => outside.focus());
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(api.update.mock.calls[0][0]).toEqual({ riskId: 8, expectedVersion: 4,
+      operationId: expect.any(String), mitigation: "合成草稿\n下一行" });
+    expect(host.querySelector("textarea")).toBeNull();
+  });
+});
+
+it("preserves rejected input and only retries after correction; a lost response requires explicit replay", async () => {
+  await withEditor(async (host, field, outside) => {
+    await typeMeasure(field, "字".repeat(5001));
+    await act(async () => outside.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("5000");
+    expect(field.value).toHaveLength(5001);
+    expect(api.update).not.toHaveBeenCalled();
+    api.update.mockRejectedValueOnce(Object.assign(new Error("保存被拒绝"), { data: { code: "BAD_REQUEST" } }));
+    await typeMeasure(field, "需要修正");
+    await act(async () => outside.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("保存被拒绝");
+    expect(field.value).toBe("需要修正");
+    await act(async () => outside.click());
+    expect(api.update).toHaveBeenCalledTimes(1);
+    api.update.mockRejectedValueOnce(new Error("response lost"));
+    await typeMeasure(field, "修正后");
+    await act(async () => outside.click());
+    await act(async () => outside.click());
+    expect(api.update).toHaveBeenCalledTimes(2);
+    expect(field.value).toBe("修正后");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("待确认");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-field="应对"] button')!.click());
+    expect(api.update).toHaveBeenCalledTimes(3);
+    expect(api.update.mock.calls[2][0]).toEqual(api.update.mock.calls[1][0]);
+    expect(host.querySelector("textarea")).toBeNull();
+  });
+});
+
+it("keeps the draft on conflict and never submits the stale status when saving a reconciled measure", async () => {
+  await withEditor(async (host, field, outside) => {
+    await typeMeasure(field, "自己的措施");
+    api.update.mockRejectedValueOnce(Object.assign(new Error("版本冲突"), { data: { code: "CONFLICT" } }));
+    await act(async () => outside.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("版本冲突");
+    expect(field.value).toBe("自己的措施");
+    api.fetch.mockResolvedValueOnce([{ id: 8, status: "mitigating", version: 7, mitigation: "新的措施" }]);
+    const button = (label: string) => [...host.querySelectorAll("button")].find(b => b.textContent === label)!;
+    await act(async () => button("重新核对").click());
+    await act(async () => outside.click());
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("select")!.value).toBe("mitigating");
+    api.update.mockResolvedValueOnce({ risk: { id: 8, status: "mitigating", version: 8, mitigation: "自己的措施" } });
+    await act(async () => button("保存应对及状态").click());
+    expect(api.status).not.toHaveBeenCalled();
+    expect(api.update.mock.calls[1][0]).toMatchObject({ expectedVersion: 7, mitigation: "自己的措施" });
+  });
+});
