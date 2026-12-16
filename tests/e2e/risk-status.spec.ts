@@ -227,3 +227,107 @@ test("outside clicks finish only the active mitigation and reach the next risk c
     status: "open", mitigation: "新措施", version: second.version + 1,
   });
 });
+
+test("risk tab waits for one mitigation save before unmount, even with the mouse held down", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const project = await api.project.create.mutate({
+    customerGroupId: 1, ownerUserId: 2, name: "切页应对保存", businessType: "project",
+  });
+  const projectId = project.id;
+  const risk = await api.projectRisk.create.mutate({
+    projectId, description: "切页保护", mitigation: "原值", ownerUserId: 2,
+    expectedProjectVersion: (await api.project.get.query({ projectId })).project.version,
+  });
+  await page.goto("/#/projects/" + projectId + "?tab=risks");
+  const overview = page.getByRole("tab", { name: "项目概览", exact: true });
+  const requirements = page.getByRole("tab", { name: "需求", exact: true });
+  const risks = page.getByRole("tab", { name: /^风险/ });
+  const row = page.getByRole("article", { name: "风险卡片 切页保护" });
+  const open = row.getByRole("button", { name: "风险应对 " + risk.code });
+  const field = row.getByRole("textbox", { name: "风险应对 " + risk.code });
+  const updates: (string | null)[] = [];
+  let statuses = 0;
+  page.on("request", request => {
+    if (request.url().includes("projectRisk.update")) updates.push(request.postData());
+    if (request.url().includes("projectRisk.changeStatus")) statuses++;
+  });
+
+  await open.click();
+  await field.fill("取消草稿");
+  await row.getByRole("combobox").focus();
+  await row.getByText(/字 · 未保存草稿/).click();
+  await row.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(open).toHaveText("原值");
+  expect(updates).toHaveLength(0);
+
+  const updateRoute = /\/api\/trpc\/projectRisk\.update(?:\?|$)/;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(updateRoute, async route => {
+    await gate;
+    await route.continue();
+  }, { times: 1 });
+  await open.click();
+  await field.fill("按住页签保存");
+  await overview.hover();
+  await page.mouse.down();
+  try {
+    await expect.poll(() => updates.length).toBe(1);
+    await expect(risks).toHaveAttribute("aria-selected", "true");
+    await expect(field).toHaveValue("按住页签保存");
+    release();
+    // The destination becomes active before mouseup/click, only after the mutation resolves.
+    await expect(overview).toHaveAttribute("aria-selected", "true");
+  } finally { release(); await page.mouse.up(); }
+  await risks.click();
+  await expect(open).toHaveText("按住页签保存");
+  await page.reload();
+  await expect(open).toHaveText("按住页签保存");
+  const saved = (await api.projectRisk.list.query({ projectId }))[0];
+  expect(saved).toMatchObject({ status: "open", mitigation: "按住页签保存", version: risk.version + 1 });
+  expect(updates).toHaveLength(1);
+
+  // The failed transport leaves the request available for explicit receipt verification.
+  await page.route(updateRoute, route => route.abort("failed"), { times: 1 });
+  await open.click();
+  await field.fill("切换失败仍可恢复");
+  await requirements.hover();
+  await page.mouse.down();
+  try {
+    await expect(row.getByRole("alert")).toContainText("结果待确认");
+    await expect(risks).toHaveAttribute("aria-selected", "true");
+  } finally { await page.mouse.up(); }
+  await overview.click();
+  await expect(field).toHaveValue("切换失败仍可恢复");
+  expect(updates).toHaveLength(2);
+  await row.getByRole("button", { name: "核对原提交" }).click();
+  await expect(open).toHaveText("切换失败仍可恢复");
+  expect(updates).toHaveLength(3);
+  expect(updates[2]).toBe(updates[1]);
+
+  await open.click();
+  await field.fill("冲突草稿");
+  const current = (await api.projectRisk.list.query({ projectId }))[0];
+  await api.projectRisk.update.mutate({ riskId: risk.id, expectedVersion: current.version,
+    mitigation: "他人先保存", operationId: randomUUID() });
+  await overview.hover();
+  await page.mouse.down();
+  try {
+    await expect(row.getByRole("button", { name: "重新核对" })).toBeVisible();
+  } finally { await page.mouse.up(); }
+  await expect(field).toHaveValue("冲突草稿");
+  await row.getByRole("button", { name: "重新核对" }).click();
+  await expect(row).toContainText("他人先保存");
+  await requirements.click();
+  await expect(risks).toHaveAttribute("aria-selected", "true");
+  await expect(field).toHaveValue("冲突草稿");
+  await row.getByRole("button", { name: "取消", exact: true }).click();
+  await requirements.click();
+  await expect(requirements).toHaveAttribute("aria-selected", "true");
+  expect(updates).toHaveLength(4);
+  expect(statuses).toBe(0);
+  expect((await api.projectRisk.list.query({ projectId }))[0]).toMatchObject({
+    status: "open", mitigation: "他人先保存",
+  });
+});
