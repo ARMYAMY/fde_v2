@@ -202,3 +202,32 @@ test("refresh recovers an owner change after a lost response and a replay cannot
   })).rejects.toMatchObject({ data: { code: "CONFLICT" } });
   expect((await api.customerGroup.getMaster.query({ groupId }))?.ownerUserId).toBe(3);
 });
+
+test("business children follow the customer owner even when the old owner created the visit", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const name = "合成子项交接 " + Date.now();
+  const group = await api.customerGroup.createMaster.mutate({ name });
+  await api.customer.create.mutate({ name, slug: "owner-write-" + group.id, data: {} });
+  const master = await api.customerGroup.getMaster.query({ groupId: group.id });
+  const customerId = master!.visits[0].id;
+  await api.stakeholder.create.mutate({ customerId, role: "商务" });
+  const [contact] = await api.stakeholder.listByCustomer.query({ customerId });
+  await api.customerGroup.transferOwner.mutate({ groupId: group.id, expectedOwnerUserId: master!.ownerUserId, ownerUserId: 3 });
+  await expect(api.stakeholder.delete.mutate({ id: contact.id })).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+  const context = await browser.newContext();
+  try {
+    const next = await context.newPage();
+    await loginProjectUser(next, "fixture-member");
+    const recipient = projectApi(next);
+    await next.goto("/#/customers/profile?groupId=" + group.id);
+    await expect(next.getByRole("button", { name: "编辑客户资料" })).toBeVisible();
+    await recipient.stakeholder.update.mutate({ id: contact.id, role: "销售" });
+    await next.reload();
+    expect(await recipient.stakeholder.listByCustomer.query({ customerId })).toMatchObject([{ role: "销售" }]);
+    await recipient.stakeholder.delete.mutate({ id: contact.id });
+    expect(await recipient.stakeholder.listByCustomer.query({ customerId })).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

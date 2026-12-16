@@ -362,6 +362,63 @@ describe("customer read/write matrix (A, B, admin)", () => {
     expect(await f.adminApi.customerGroup.getMaster({ groupId })).toMatchObject({ id: groupId });
   });
 
+  it("moves child editing to the assigned owner without granting visit deletion or cross-customer edits", async () => {
+    const f = seed();
+    const { aliceApi, bobApi, adminApi } = f;
+    const groupId = f.groupB.id;
+    const customerId = f.customerB.id;
+    const denied = { code: "FORBIDDEN" };
+    await bobApi.stakeholder.create({ customerId, role: "产品" });
+    const [contact] = await bobApi.stakeholder.listByCustomer({ customerId });
+    await adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
+    await bobApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.bob.id, ownerUserId: f.alice.id });
+    const forged = { id: contact.id, customerId: f.customerA.id, role: "未授权修改" };
+    await expect(bobApi.stakeholder.update(forged)).rejects.toMatchObject(denied);
+    await expect(bobApi.stakeholder.delete({ id: contact.id })).rejects.toMatchObject(denied);
+    await expect(bobApi.painPoint.update({ id: f.painB.id, pain: "旧负责人" })).rejects.toMatchObject(denied);
+    await expect(bobApi.customer.update({ slug: "customer-b", summary: "旧负责人" })).rejects.toMatchObject(denied);
+    await expect(bobApi.customerGroup.updateMaster({ groupId, name: "旧负责人" })).rejects.toMatchObject(denied);
+    await expect(bobApi.weeklyProgress.upsert({ customerId, weekStart: "2026-11-16" })).rejects.toMatchObject(denied);
+    await expect(aliceApi.customer.delete({ slug: "customer-b" })).rejects.toMatchObject(denied);
+    await expect(bobApi.visitBrief.saveNotes({ briefId: f.briefB.id, notes: "原负责人" })).rejects.toMatchObject(denied);
+    await aliceApi.visitBrief.saveNotes({ briefId: f.briefB.id, notes: "现负责人" });
+    await aliceApi.stakeholder.update({ id: contact.id, role: "商务" });
+    expect(await aliceApi.stakeholder.listByCustomer({ customerId })).toMatchObject([{ role: "商务" }]);
+    await aliceApi.stakeholder.delete({ id: contact.id });
+    expect(await aliceApi.stakeholder.listByCustomer({ customerId })).toEqual([]);
+    await aliceApi.customer.update({ slug: "customer-b", summary: "现负责人" });
+    await aliceApi.painPoint.update({ id: f.painB.id, pain: "现负责人" });
+    await adminApi.pocScenario.delete({ id: f.pocB.id });
+    await aliceApi.stakeholder.create({ customerId: f.customerA.id, role: "其他客户" });
+    const [other] = await aliceApi.stakeholder.listByCustomer({ customerId: f.customerA.id });
+    await adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.alice.id, ownerUserId: f.bob.id });
+    const substitution = { id: other.id, customerId, role: "替换编号" };
+    await expect(bobApi.stakeholder.update(substitution)).rejects.toMatchObject(denied);
+    await expect(bobApi.stakeholder.delete({ id: other.id })).rejects.toMatchObject(denied);
+    expect(await aliceApi.stakeholder.listByCustomer({ customerId: f.customerA.id })).toMatchObject([{ role: "其他客户" }]);
+  });
+
+  it("checks normalized names before legacy linking and keeps aggregate write flags consistent", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    const customerId = f.customerB.id;
+    await f.bobApi.aggregate.createTalkTrack({ customerId, script: "合成话术" });
+    const visit = db.insert(schema.customers).values({
+      slug: "orphan", name: "客户 Ｂ", userId: f.bob.id, data: {},
+    }).returning().get();
+    await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.alice.id });
+    await expect(f.bobApi.customer.create({ name: visit.name, slug: "extra", data: {} })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.bobApi.customer.createFromPack({ name: "不同名", customerGroupId: groupId, slug: "pack", data: {} }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.bobApi.stakeholder.create({ customerId: visit.id, role: "旧归属" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await f.aliceApi.stakeholder.create({ customerId: visit.id, role: "新归属" });
+    const [row] = await f.bobApi.aggregate.listAllTalkTracks();
+    expect(row.canWrite).toBe(false);
+    expect((await f.aliceApi.aggregate.listAllTalkTracks())[0].canWrite).toBe(true);
+    await expect(f.bobApi.aggregate.deleteTalkTrack({ id: row.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await f.aliceApi.aggregate.deleteTalkTrack({ id: row.id });
+  });
+
   it("keeps visit writes owner/admin only", async () => {
     const f = seed();
     expect((await f.aliceApi.painPoint.listByCustomer({ customerId: f.customerB.id })).length).toBeGreaterThan(0);
