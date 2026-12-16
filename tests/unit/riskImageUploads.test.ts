@@ -43,3 +43,49 @@ it("an old active receipt with different content cannot turn a network failure i
     .mockResolvedValueOnce(Response.json(receipt("old-content")));
   await expect(attempt()).rejects.toThrow("lost response");
 });
+
+it("reconciles an HTML 500 after commit with one exact lookup and no new upload", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(new Response("<html>error</html>", { status: 500 }))
+    .mockResolvedValueOnce(Response.json(receipt()));
+  await expect(attempt()).resolves.toEqual(receipt());
+  expect(fetch.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([
+    ["/images/operations/original", "GET"], ["/images/uploads", "POST"], ["/images/operations/original", "GET"],
+  ]);
+});
+
+it.each([
+  null, receipt("wrong"), { ...receipt(), state: "failed" },
+  { ...receipt(), image: { ...receipt().image, key: "another" } },
+  { ...receipt(), image: { ...receipt().image, size: 4 } },
+  { ...receipt(), image: { ...receipt().image, mimeType: "image/jpeg" } },
+])("preserves HTTP 500 when the persisted operation does not prove success (%#)", async result => {
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(new Response("error", { status: 500 }))
+    .mockResolvedValueOnce(Response.json(result));
+  await expect(attempt()).rejects.toThrow("图片上传失败（HTTP 500）");
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("does not claim success on an invalid 2xx or server rejection", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(Response.json({ ...receipt(), state: "uploading" }))
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(Response.json({ error: "上传被拒绝" }, { status: 503 }));
+  await expect(attempt()).rejects.toThrow("未收到匹配的图片上传回执");
+  await expect(attempt()).rejects.toThrow("上传被拒绝");
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+
+it("does not repost an upload still covered by its server lease", async () => {
+  const current = { ...receipt(), state: "uploading" };
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(current))
+    .mockResolvedValueOnce(Response.json(current));
+  await expect(attempt()).rejects.toThrow("服务端仍在处理图片");
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/images/operations/original", "/images/operations/original/recover"]);
+});

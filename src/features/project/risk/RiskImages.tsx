@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { RiskImageResult, ServerRiskImage } from "@contracts/projectRiskImages";
 
 import { riskImageRequest, readImageUploadReceipts, rememberImageUploads, forgetImageUploads,
-  submitRiskImageUpload } from "./riskImageUploads";
+  RiskImageHttpError, markImageRetry, submitRiskImageUpload } from "./riskImageUploads";
 import { isBrowserProject } from "@/components/project/fusion/demo/enabled";
 
 type Item = { key: string; name: string; file?: File; state: "uploading" | "success" | "failed" | "unconfirmed" | "deleted"; error?: string };
@@ -39,7 +39,9 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
       return snapshot;
     }, enabled: !!user, refetchOnWindowFocus: true });
   const [items, setItems] = useState<Item[]>(() => readImageUploadReceipts(receiptKey)
-    .map(item => ({ ...item, state: "unconfirmed", error: "上次上传结果待核对" })));
+    .map(item => ({ key: item.key, name: item.name, state: item.retry === "rejected" ? "failed" : "unconfirmed",
+      error: item.retry === "rejected" ? "上次上传被拒绝，请检查后重选原文件" :
+        item.retry === "uncertain" ? "上次上传未确认成功，可核对或重选原文件" : "上次上传结果待核对" })));
   const [message, setMessage] = useState("");
   const [view, setView] = useState<ServerRiskImage | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,21 +52,31 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
     if (lock.current) return;
     lock.current = true; setBusy(true); setMessage("");
     let succeeded = 0;
+    let resolved = 0;
     for (const item of batch) {
       if (transport.current.signal.aborted) break;
       update(item.key, { state: "uploading", error: undefined });
+      if (item.file) markImageRetry(receiptKey, item.key, undefined);
       try {
         const result = await submitRiskImageUpload(root, item, transport.current.signal);
         forgetImageUploads(receiptKey, [item.key]);
+        resolved++;
         update(item.key, { state: result.state === "deleted" ? "deleted" : "success", file: undefined });
         if (result.state === "active") succeeded++;
       } catch (error) {
+        if (item.file && !transport.current.signal.aborted) {
+          markImageRetry(receiptKey, item.key, error instanceof RiskImageHttpError && error.rejectedUpload ? "rejected" : "uncertain");
+        }
         update(item.key, { state: "failed", error: error instanceof Error ? error.message : "上传失败" });
       }
     }
     await query.refetch();
     // Only unresolved operation IDs survive reloads; new selections are always independent.
-    setMessage(batch.every(item => !item.file) ? "已核对上传结果" : succeeded === batch.length ? `已上传${succeeded}张图片` : `已上传${succeeded}张，${batch.length - succeeded}张未完成，可重试`);
+    if (batch.every(item => !item.file)) {
+      setMessage(resolved === batch.length ? "已核对上传结果" : "上传结果尚未确认，请按原记录提示处理");
+    } else {
+      setMessage(succeeded === batch.length ? `已上传${succeeded}张图片` : `已上传${succeeded}张，${batch.length - succeeded}张未完成，可重试`);
+    }
     setBusy(false); lock.current = false;
     // Failed reservations/compensation can also advance the parent version.
     onChanged?.();
