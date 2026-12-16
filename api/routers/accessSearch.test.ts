@@ -446,3 +446,81 @@ describe("accessRequest.decide", () => {
     expect(contracts()).toEqual([]);
   });
 });
+
+describe("accessRequest.inbox", () => {
+  it("isolates applicants and reviewers, paginates stably and moves only live pending tasks on transfer", async () => {
+    const alice = createUser("user", "alice");
+    const bob = createUser("user", "bob");
+    const a = callerFor(alice);
+    const b = callerFor(bob);
+    const one = callerFor(createUser("user", "one")).accessRequest;
+    const two = callerFor(createUser("user", "two")).accessRequest;
+    const admin = callerFor(createUser("admin", "admin")).accessRequest;
+    const c1 = await a.customerGroup.createMaster({ name: "甲" });
+    const c2 = await b.customerGroup.createMaster({ name: "乙" });
+    const make = (objectId: number) => ({ objectType: "customer" as const, objectId, reason: "查看" });
+    await one.submit(make(c1.id));
+    await two.submit(make(c1.id));
+    await two.submit(make(c2.id));
+    const pending = { view: "pending" as const };
+    const first = await a.accessRequest.inbox({ ...pending, limit: 1 });
+    expect(first).toMatchObject({ total: 2, pendingCount: 2, items: [{ name: "甲", applicant: "two" }] });
+    expect(first.nextCursor).toBe(first.items[0].id);
+    const last = await a.accessRequest.inbox({ ...pending, limit: 1, cursor: first.nextCursor! });
+    expect(last).toMatchObject({ total: 2, pendingCount: 2, nextCursor: null, items: [{ name: "甲", applicant: "one" }] });
+    expect(await b.accessRequest.inbox(pending)).toMatchObject({ total: 1, items: [{ name: "乙" }] });
+    expect(await admin.pendingCount()).toEqual({ pendingCount: 0 });
+    expect(await one.inbox({ view: "mine" })).toMatchObject({ total: 1, items: [{ id: last.items[0].id }] });
+    expect(await two.inbox({ view: "mine" })).toMatchObject({ total: 2, pendingCount: 0 });
+    await a.accessRequest.decide({ requestId: first.items[0].id, decision: "rejected", note: "范围不符" });
+    await a.customerGroup.transferOwner({ groupId: c1.id, expectedOwnerUserId: alice.id, ownerUserId: bob.id });
+    expect(await a.accessRequest.pendingCount()).toEqual({ pendingCount: 0 });
+    expect(await a.accessRequest.inbox({ view: "processed" })).toMatchObject({
+      total: 1, items: [{ status: "rejected", note: "范围不符", processor: "alice" }],
+    });
+    expect(await b.accessRequest.inbox({ view: "processed" })).toMatchObject({ total: 0, items: [] });
+    expect(await b.accessRequest.inbox(pending)).toMatchObject({ total: 2, pendingCount: 2 });
+    await b.accessRequest.decide({ requestId: last.items[0].id, decision: "approved" });
+    expect(await b.accessRequest.pendingCount()).toEqual({ pendingCount: 1 });
+    expect(await one.inbox({ view: "mine" })).toMatchObject({ items: [{ status: "approved", processor: "bob" }] });
+    expect((await two.inbox({ view: "mine" })).items.map(item => item.status)).toEqual(["pending", "rejected"]);
+    expect(await b.accessRequest.inbox({ ...pending, cursor: 1 })).toEqual({ total: 1, pendingCount: 1, items: [], nextCursor: null });
+  });
+
+  it("stops admin fallback at assignment and excludes self-decisions and unavailable targets", async () => {
+    const admin = callerFor(createUser("admin", "fallback"));
+    const applicant = createUser("user", "applicant");
+    const reader = callerFor(applicant).accessRequest;
+    const owner = createUser("user", "owner");
+    const reviewer = callerFor(owner).accessRequest;
+    const group = createGroup("空归属");
+    const project = db.insert(schema.projects).values({ id: group.id, customerGroupId: group.id, ownerUserId: owner.id,
+      code: "P001", name: "可申请项目", accessLevel: "restricted" }).returning().get();
+    await reader.submit({ objectType: "customer", objectId: group.id, reason: "协作" });
+    await reader.submit({ objectType: "project", objectId: project.id, code: project.code, reason: "交接" });
+    expect(await admin.accessRequest.inbox({ view: "pending" })).toMatchObject({
+      total: 1, items: [{ objectType: "customer", requiresReason: true }],
+    });
+    expect(await reviewer.inbox({ view: "pending" })).toMatchObject({
+      total: 1, items: [{ objectType: "project", requiresReason: false }],
+    });
+    await admin.customerGroup.transferOwner({ groupId: group.id, expectedOwnerUserId: null, ownerUserId: applicant.id });
+    expect(await admin.accessRequest.pendingCount()).toEqual({ pendingCount: 0 });
+    expect(await reader.pendingCount()).toEqual({ pendingCount: 0 });
+    sqlite.exec("UPDATE projects SET access_level='confidential'");
+    expect((await reader.inbox({ view: "mine" })).items[0].name).toBeNull();
+    sqlite.exec("UPDATE projects SET status='deleted'");
+    expect(await reviewer.inbox({ view: "pending" })).toMatchObject({ total: 0, pendingCount: 0, items: [] });
+    sqlite.prepare("UPDATE users SET status='disabled' WHERE id=?").run(applicant.id);
+    expect((await reader.inbox({ view: "mine" })).items).toEqual([]);
+  });
+
+  it("rejects forged scope, invalid cursors and unbounded pages", async () => {
+    const api = callerFor(createUser("user", "reader")).accessRequest;
+    for (const extra of [{ userId: 2 }, { cursor: 0 }, { limit: 51 }, { limit: -1 }]) {
+      await expect(api.inbox({ view: "mine", ...extra })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    const anonymous = appRouter.createCaller({ user: null, req: new Request("http://fixture.invalid"), resHeaders: new Headers() });
+    await expect(anonymous.accessRequest.pendingCount()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+});
