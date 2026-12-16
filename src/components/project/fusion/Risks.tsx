@@ -237,7 +237,8 @@ export function FusionRisks({ projectId, canEdit }: Props) {
                     save={(value, version, id) => saveField(risk, "description", value, version, id)}
                     reload={() => reloadField(risk.id, "description")} />
                 </div>
-                <RiskPeople projectId={projectId} riskId={risk.id} code={risk.code}
+                <RiskPeople key={`${user?.id}:${projectId}:${risk.id}:${!!manage}`}
+                  projectId={projectId} riskId={risk.id} code={risk.code}
                   roster={people.data?.risks.find(row => row.riskId === risk.id)}
                   eligible={people.data?.eligible ?? []} canManage={!!manage}
                   hasLegacySelection={!!extra.collaborators?.length} refresh={refresh} />
