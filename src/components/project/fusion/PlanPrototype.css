@@ -150,6 +150,7 @@
 :where(.fp-view) .p15-task-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(145px, 1fr) minmax(90px, .6fr) minmax(175px, 1fr); align-items: start; gap: 18px; padding-left: 16px; padding-right: 26px; }
 :where(.fp-view) .p15-task-head { padding-top: 5px; padding-bottom: 5px; color: #7b8ca3; font-size: 12px; }
 :where(.fp-view) .p15-task-card { position: relative; min-width: 0; min-height: 92px; padding-top: 18px; padding-bottom: 18px; border: 1px solid #e2e8ef; border-radius: 8px; background: white; }
+:where(.fp-view) .p15-requirements .p15-task-card { min-height: 0; padding-block: 12px; }
 :where(.fp-view) .p15-task-card:hover { border-color: #cad5e3; }
 :where(.fp-view) .p15-task-title-cell,
 :where(.fp-view) .p15-task-cell { min-width: 0; }
@@ -453,6 +454,7 @@
 }
 @media (max-width:760px) {
 :where(.fp-view) .p15-task-grid { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 14px 16px; padding-left: 12px; padding-right: 22px; }
+:where(.fp-view) .p15-requirements .p15-task-cell:has(.p15-dates-value),
 :where(.fp-view) .p32-task-note { grid-column: 1/-1; }
 }
 :where(.fp-view) .p15-requirement-header { cursor: pointer; }
