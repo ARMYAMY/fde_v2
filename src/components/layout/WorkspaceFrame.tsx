@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { useState, type ComponentType, type ReactNode } from 'react';
 import { ChevronRight, ExternalLink, Menu, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -34,7 +34,6 @@ export function WorkspaceFrame({
   brandSubtitle = '客户培训作战台',
 }: WorkspaceFrameProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  useEffect(() => { setSidebarOpen(false); }, [activePath]);
   const isActive = (path: string) => activePath === path || (path !== '/' && activePath.startsWith(`${path}/`));
 
   return (
@@ -71,7 +70,9 @@ export function WorkspaceFrame({
           })}
           {sidebarExtra}
         </nav>
-        {sidebarFooter && <div className="border-t border-zinc-100 px-4 py-3">{sidebarFooter}</div>}
+        {sidebarFooter && <div className="border-t border-zinc-100 px-4 py-3" onClick={event => {
+          if (event.target instanceof Element && event.target.closest("button, a")) setSidebarOpen(false);
+        }}>{sidebarFooter}</div>}
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         {/* 顶部吸顶栏必须完全不透明：曾用 bg-white/90 + backdrop-blur-sm，内容滚动到栏下时会出现一条半透明白雾，
