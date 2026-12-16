@@ -215,13 +215,22 @@ test("outside clicks finish only the active mitigation and reach the next risk c
   await expect(people).toBeVisible();
   await expect(open).toHaveText("切换成员时保存");
   await people.getByRole("combobox").selectOption("");
+  // Only for the joint #327 / #328 CI candidate: switch back without saving the member selection.
+  await open.click();
+  await expect(field).toBeFocused();
+  await expect(people).toHaveCount(0);
+  await field.fill("人员草稿仍在时保存应对");
+  await row.getByRole("button", { name: "编辑风险成员 " + first.code }).click();
+  await expect(open).toHaveText("人员草稿仍在时保存应对");
+  await expect(people.getByRole("combobox")).toHaveValue("");
   await heading.click();
+  await expect(people).toHaveCount(0);
   expect(assignments).toBe(0);
-  expect(updates).toBe(3);
+  expect(updates).toBe(4);
   expect(statuses).toBe(0);
   const rows = await api.projectRisk.list.query({ projectId });
   expect(rows.find(r => r.id === first.id)).toMatchObject({
-    ownerUserId: 2, status: "open", mitigation: "切换成员时保存", version: first.version + 2,
+    ownerUserId: 2, status: "open", mitigation: "人员草稿仍在时保存应对", version: first.version + 3,
   });
   expect(rows.find(r => r.id === second.id)).toMatchObject({
     status: "open", mitigation: "新措施", version: second.version + 1,
