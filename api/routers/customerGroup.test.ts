@@ -115,6 +115,137 @@ function createVisit(opts: {
     .get();
 }
 
+describe("customerGroup.transferOwner", () => {
+  it("transfers master rights immediately, retaining profile, visits and the project owner", async () => {
+    const from = createUser("user", "current");
+    const to = createUser("user", "next");
+    const old = callerFor(from).customerGroup;
+    const next = callerFor(to).customerGroup;
+    const group = await old.createMaster({ name: "移交客户", industry: "制造" });
+    const key = { groupId: group.id };
+    const visit = createVisit({ ...key, name: group.name });
+    db.update(schema.customers).set({ userId: from.id }).where(eq(schema.customers.id, visit.id)).run();
+    const project = db.insert(schema.projects).values({
+      customerGroupId: group.id, ownerUserId: from.id, code: "TRANSFER-1", name: "关联项目",
+    }).returning().get();
+    const input = { ...key, expectedOwnerUserId: from.id, ownerUserId: to.id };
+    await expect(next.transferOwner(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await old.transferOwner(input)).toEqual({ ...key, ownerUserId: to.id, canStillManage: false });
+    await expect(old.getMaster(key)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(old.rename({ id: group.id, name: "失效改名" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(old.transferOwner(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await old.directory()).toEqual([{ id: group.id, name: group.name, industry: "制造" }]);
+    expect(await next.getMaster(key)).toMatchObject({
+      ownerUserId: to.id, initialFollowerName: to.username, canTransferOwner: true,
+      canWrite: true, industry: "制造", visits: [{ id: visit.id, userId: from.id }],
+    });
+    await next.updateMaster({ ...key, name: "新负责人已修改" });
+    expect(db.select().from(schema.projects).all()).toEqual([project]);
+    expect(db.select().from(schema.auditLogs).all()).toMatchObject([{
+      actorUserId: from.id, entityId: group.id, action: "customer.owner.transfer",
+      beforeJson: { ownerUserId: from.id }, afterJson: { ownerUserId: to.id },
+    }]);
+  });
+
+  it("keeps legacy editing separate from the first assignment, with or without an existing profile", async () => {
+    const admin = createUser("admin", "manager");
+    const visitor = createUser("user", "visitor");
+    const sales = createUser("user", "sales");
+    const to = createUser("user", "recipient");
+    for (const name of ["无主档资料", "有主档资料"]) {
+      const group = createGroup(name);
+      const key = { groupId: group.id };
+      const visit = createVisit({ ...key, name });
+      db.update(schema.customers).set({ userId: visitor.id }).where(eq(schema.customers.id, visit.id)).run();
+      db.insert(schema.groupRoleAssignments).values({
+        customerGroupId: group.id, role: "sales", userId: sales.id, updatedBy: admin.id,
+      }).run();
+      if (name === "有主档资料") {
+        db.insert(schema.customerMasterProfiles).values({ customerGroupId: group.id, industry: "物流" }).run();
+      }
+      const input = { ...key, expectedOwnerUserId: null, ownerUserId: to.id };
+      for (const actor of [sales, visitor]) {
+        const api = callerFor(actor).customerGroup;
+        expect(await api.getMaster(key)).toMatchObject({ ownerUserId: null, canWrite: true, canTransferOwner: false });
+        await expect(api.transferOwner(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
+      expect(await callerFor(admin).customerGroup.transferOwner(input)).toMatchObject({ canStillManage: true });
+      expect(await callerFor(to).customerGroup.getMaster(key)).toMatchObject({
+        ownerUserId: to.id, industry: name === "有主档资料" ? "物流" : "测试行业",
+      });
+      await expect(callerFor(sales).customerGroup.getMaster(key)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+  });
+
+  it("allows just one stale-snapshot competitor, including the first assignment", async () => {
+    const first = callerFor(createUser("admin", "admin-one")).customerGroup;
+    const second = callerFor(createUser("admin", "admin-two")).customerGroup;
+    const groupId = createGroup("并发交接").id;
+    const a = createUser("user", "a").id;
+    const b = createUser("user", "b").id;
+    const c = createUser("user", "c").id;
+    let expectedOwnerUserId: number | null = null;
+    for (const ids of [[a, b], [a, b, c]]) {
+      const before = db.select().from(schema.auditLogs).all().length;
+      const key = { groupId, expectedOwnerUserId };
+      const candidates = ids.filter(id => id !== expectedOwnerUserId);
+      const result = await Promise.allSettled([
+        first.transferOwner({ ...key, ownerUserId: candidates[0] }),
+        second.transferOwner({ ...key, ownerUserId: candidates[1] }),
+      ]);
+      expect(result.filter(item => item.status === "rejected")).toMatchObject([{ reason: { code: "CONFLICT" } }]);
+      const winner = result.find(item => item.status === "fulfilled");
+      expect(winner?.status).toBe("fulfilled");
+      const current = await first.getMaster({ groupId });
+      expect(current?.ownerUserId).toBe(winner?.status === "fulfilled" ? winner.value.ownerUserId : null);
+      expect(db.select().from(schema.auditLogs).all()).toHaveLength(before + 1);
+      expectedOwnerUserId = current!.ownerUserId;
+    }
+  });
+
+  it("refuses invalid recipients, stale admin sessions and forged or missing inputs", async () => {
+    const admin = createUser("admin", "manager");
+    const api = callerFor(admin).customerGroup;
+    const owner = createUser("user", "owner");
+    const to = createUser("user", "recipient");
+    const group = await callerFor(owner).customerGroup.createMaster({ name: "校验客户" });
+    const input = { groupId: group.id, expectedOwnerUserId: owner.id, ownerUserId: to.id };
+    const invalid: Record<string, unknown>[] = [
+      { actorId: 999 }, { expectedOwnerUserId: undefined }, { ownerUserId: owner.id }, { ownerUserId: 0 }, { ownerUserId: 9999 },
+    ];
+    for (const extra of invalid) {
+      await expect(api.transferOwner({ ...input, ...extra })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    await expect(api.transferOwner({ ...input, groupId: 9999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    for (const status of ["pending", "disabled", "rejected"]) {
+      db.update(schema.users).set({ status }).where(eq(schema.users.id, to.id)).run();
+      await expect(api.transferOwner(input)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    db.update(schema.users).set({ status: "approved" }).where(eq(schema.users.id, to.id)).run();
+    db.update(schema.users).set({ role: "user" }).where(eq(schema.users.id, admin.id)).run();
+    await expect(api.transferOwner(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    db.update(schema.users).set({ status: "disabled" }).where(eq(schema.users.id, owner.id)).run();
+    await expect(callerFor(owner).customerGroup.transferOwner(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+    const replacement = callerFor(createUser("admin", "replacement")).customerGroup;
+    await replacement.transferOwner(input);
+    expect(await replacement.getMaster({ groupId: group.id })).toMatchObject({ ownerUserId: to.id });
+  });
+
+  it("rolls back the binding if audit persistence fails and allows a clean retry", async () => {
+    const owner = createUser("user", "owner");
+    const api = callerFor(owner).customerGroup;
+    const group = await api.createMaster({ name: "回滚客户" });
+    const input = { groupId: group.id, expectedOwnerUserId: owner.id, ownerUserId: createUser("user", "to").id };
+    sqlite.exec("CREATE TEMP TRIGGER reject_owner_log BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END");
+    await expect(api.transferOwner(input)).rejects.toThrow("audit unavailable");
+    expect(await api.getMaster({ groupId: group.id })).toMatchObject({ ownerUserId: owner.id });
+    sqlite.exec("DROP TRIGGER reject_owner_log");
+    await api.transferOwner(input);
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(1);
+  });
+});
+
 describe("customer master directory", () => {
   it("creates a standalone master once and keeps it visible to a different session", async () => {
     const owner = createUser("user", "master-creator");
