@@ -265,3 +265,5 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 列表与写入均按同项目、同对象、同创建人的 human 来源 requirement.created 事件及 v0 唯一键识别手动记录。服务端重新读取来源，[修改规则](../../../domain/project/manualRequirements.ts) 仅允许对手动正式需求的名称、阶段免填原因。修订仍记录操作者、时间和前后值，无原因用空串。其他正式字段、AI 接纳记录及来源不明的正式记录保留原管理权限及原因要求。保留原草稿确认和 AI 审核链路，不迁移历史数据。
 
 [新增任务交互](../../../src/features/project/requirements/useTaskCreation.ts) 复用 projectPlan.createTasks 和 #213 的单一归属、版本及操作回执。首次和后续均直接关联当前手动需求，按回执 ID 选中新任务名称。结果不明时重放同一操作。验证入口为 [HTTP 权限与回滚](../../../tests/integration/authHttp.test.ts)、[AI 接纳](../../../api/services/projectAiWorkflow.test.ts) 和 [任务归属浏览器回归](../../../tests/e2e/task-requirements.spec.ts)。回退代码时保留已确认需求、任务、事件、修订和审计记录。
+
+[任务卡片](../../../src/components/project/fusion/TaskCards.tsx) 自动或手动开始改名时固定初始名称、任务版本及项目版本。后台回读不更新编辑基线。名称去除首尾空白后未变则直接退出，不查重、不写入。实际改名按打开时的版本提交，冲突时显示当前名称并保留草稿。用户核对后可按当前版本继续编辑，再次提交时重新查重。[双账号回归](../../../tests/e2e/task-titles.spec.ts) 覆盖断线重连回读后两种入口的失焦行为和冲突恢复。

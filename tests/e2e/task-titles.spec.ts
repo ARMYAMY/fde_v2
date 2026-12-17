@@ -194,6 +194,8 @@ test("a second account adds a duplicate after confirmation lookup; failed saves 
     ).toBeVisible();
     await expect(input).toHaveValue("复核材料");
     await expect(input).toBeEditable();
+    await row.getByRole("button", { name: "核对后继续编辑" }).click();
+    await expect(input).toHaveValue("复核材料");
     await input.press("Enter");
     await expect(consent).toContainText(concurrent.code);
     await consent
@@ -224,3 +226,96 @@ test("a second account adds a duplicate after confirmation lookup; failed saves 
     await memberPage.close();
   }
 });
+
+for (const entry of ["automatic", "manual"] as const) {
+  test(`a background rename never overwrites another member's title during ${entry} editing`, async ({
+    page, browser,
+  }) => {
+    await page.clock.install();
+    const f = await fixture(page);
+    const { projectId } = f;
+    await f.api.project.addMember.mutate({
+      projectId, userId: 3, role: "developer", expectedProjectVersion: await f.version(),
+    });
+    const otherPage = await browser.newPage({ baseURL: new URL(page.url()).origin });
+    try {
+      await loginProjectUser(otherPage, "fixture-member");
+      const other = projectApi(otherPage);
+      await page.goto(`/#/projects/${projectId}?tab=requirements`);
+      const card = page.locator("#fusion-req-" + f.b.id);
+      await card.getByRole("button", { name: "展开需求 " + f.b.title, exact: true }).click();
+      const writes: unknown[] = [];
+      let checks = 0;
+      page.on("request", request => {
+        if (request.url().includes("projectPlan.checkTaskTitle")) checks++;
+        if (request.url().includes("projectPlan.updateItem"))
+          writes.push(request.postDataJSON()["0"].json);
+      });
+
+      for (const changed of [false, true]) {
+        if (entry === "automatic")
+          await card.getByRole("button", { name: "新增任务", exact: true }).click();
+        const row = card.locator("article[data-task-id]").last();
+        if (entry === "manual")
+          await row.getByRole("button", { name: /^编辑任务：/ }).click();
+        const input = row.getByRole("textbox", { name: "任务名称", exact: true });
+        await expect(input).toBeFocused();
+        const itemId = Number(await row.getAttribute("data-task-id"));
+        const readTask = async () => {
+          const plan = await other.projectPlan.list.query({ projectId });
+          return [...plan.unassignedTasks, ...plan.phases.flatMap(p => p.tasks)]
+            .find(task => task.id === itemId)!;
+        };
+        const initial = await readTask();
+        const version = await f.version();
+        const mine = "我正在编辑的名称";
+        const theirs = changed ? "同事再次改名" : "同事第一次改名";
+        if (changed) await input.fill(mine);
+        await other.projectPlan.updateItem.mutate({
+          itemId, title: theirs, expectedVersion: initial.version, expectedProjectVersion: version,
+        });
+
+        // Expire the project cache and reconnect without remounting the editor.
+        // Both queries use the real API. A sibling button exposes the refreshed title.
+        await page.clock.fastForward(31_000);
+        const detail = page.waitForResponse(response =>
+          new URL(response.url()).pathname.split("/").pop()?.split(",").includes("project.get") === true
+        );
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event("offline"));
+          window.dispatchEvent(new Event("online"));
+        });
+        expect((await detail).ok()).toBe(true);
+        await expect(row.getByRole("button", { name: "编辑计划时间：" + theirs })).toBeVisible();
+        await expect(input).toBeFocused();
+        await expect(input).toHaveValue(changed ? mine : initial.title);
+        await input.blur();
+
+        if (!changed) {
+          await expect(row.getByRole("button", { name: "编辑任务：" + theirs })).toBeVisible();
+          expect(checks).toBe(0);
+          expect(writes).toHaveLength(0);
+        } else {
+          await expect(row.getByRole("alert")).toContainText(theirs);
+          await expect(input).toHaveValue(mine);
+          await expect(input).toBeEditable();
+          expect(writes).toEqual([expect.objectContaining({
+            itemId, title: mine, expectedVersion: initial.version, expectedProjectVersion: version,
+          })]);
+        }
+        expect(await readTask()).toMatchObject({ title: theirs, version: initial.version + 1 });
+        expect(await f.version()).toBe(version + 1);
+        if (changed) {
+          await row.getByRole("button", { name: "核对后继续编辑" }).click();
+          await expect(input).toHaveValue(mine);
+          expect(writes).toHaveLength(1);
+          await input.press("Enter");
+          await expect(row.getByRole("button", { name: "编辑任务：" + mine })).toBeVisible();
+          expect(await readTask()).toMatchObject({ title: mine, version: initial.version + 2 });
+        }
+      }
+    } finally {
+      await otherPage.close();
+    }
+  });
+}

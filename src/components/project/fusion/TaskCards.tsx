@@ -4,7 +4,7 @@ import { planDatesError } from "../../../../domain/project/planDates";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { isBrowserProject } from "./demo/enabled";
 import { useTaskRequirementRepair } from "@/features/project/requirements/useTaskRequirementRepair";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { TaskStatusNotesCell } from "./TaskStatusNotesCell";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
@@ -56,6 +56,11 @@ export function TaskCards({
   );
 }
 type Field = "title" | "people" | "date";
+
+function titleEditor(title: string, version: number, projectVersion: number, draft = title) {
+  return { initialTitle: title, expectedVersion: version, expectedProjectVersion: projectVersion, draft, conflict: false };
+}
+
 function TaskCard({
   task,
   model,
@@ -70,7 +75,10 @@ function TaskCard({
   onAutoEdit?: () => void;
 }) {
   const [field, setField] = useState<Field | null>(null);
-  const [draft, setDraft] = useState("");
+  const [titleEdit, setTitleEdit] = useState(() =>
+    titleEditor(task.title, task.version, model.projectVersion)
+  );
+  const { draft } = titleEdit;
   const [savingName, setSavingName] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -88,7 +96,6 @@ function TaskCard({
   const dateVersion = useRef({ expectedVersion: task.version, expectedProjectVersion: model.projectVersion });
   const cancel = useRef(false);
   const inFlight = useRef(false);
-  const titleApproval = useRef<string | undefined>(undefined);
   const canEdit = editable && model.canWrite && model.planEnabled;
   const { cardRef, needsRepair } = useTaskRequirementRepair(
     task,
@@ -99,6 +106,14 @@ function TaskCard({
   const canField = (next: Field) =>
     canEdit && (next === "people" ? model.canManage : true);
   const titleInput = useRef<HTMLTextAreaElement>(null);
+  // A background refresh can replace the props while this same row is open.
+  // Only entering edit mode (or explicitly reviewing a conflict) sets the base.
+  const beginTitle = useCallback((value = task.title) => {
+    cancel.current = false;
+    setTitleEdit(titleEditor(task.title, task.version, model.projectVersion, value));
+    setField("title");
+  }, [task.title, task.version, model.projectVersion]);
+
   // Consume the receipt once. A navigation highlight or a later refresh
   // must not reopen an editor or steal focus from another task.
   useLayoutEffect(() => {
@@ -112,9 +127,7 @@ function TaskCard({
           onAutoEdit();
           return;
         }
-        cancel.current = false;
-        setDraft(task.title);
-        setField("title");
+        beginTitle();
       });
       return () => cancelAnimationFrame(frame);
     }
@@ -123,13 +136,14 @@ function TaskCard({
       titleInput.current?.select();
     }
     onAutoEdit();
-  }, [onAutoEdit, model.busy, canEdit, field, task.title, draft]);
+  }, [onAutoEdit, model.busy, canEdit, field, task.title, draft, beginTitle]);
 
   function open(next: Field) {
     if (!canField(next) || model.busy || inFlight.current) return;
+    if (field === "title" && titleEdit.conflict) return;
+    if (next === "title") return beginTitle();
     cancel.current = false;
     if (next === "date") dateVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
-    setDraft(task.title);
     peopleVersion.current = { expectedVersion: task.version, expectedProjectVersion: model.projectVersion };
     setOwner(task.ownerUserId);
     setCollabs((task.collaborators ?? []).map(person => person.userId));
@@ -137,14 +151,11 @@ function TaskCard({
     setEnd(task.plannedEndDate ?? "");
     setField(next);
   }
-  const ids = {
-    expectedVersion: task.version,
-    expectedProjectVersion: model.projectVersion,
-  };
   async function save() {
     if (cancel.current || inFlight.current || !field || !canField(field))
       return;
     let apply: (() => Promise<unknown>) | null = null;
+    let duplicateTitleConfirmation: string | undefined;
     if (field === "date") {
       const dateError = planDatesError(start || null, end || null);
       if (dateError) {
@@ -170,14 +181,26 @@ function TaskCard({
           taskId: task.id, ...peopleVersion.current, ownerUserId: owner, collaboratorIds: next,
         });
     } else if (field === "title") {
-      if (!draft.trim()) {
+      const title = draft.trim();
+      if (title === titleEdit.initialTitle.trim()) {
+        setField(null);
+        return;
+      }
+      if (titleEdit.conflict) return;
+      if (!title) {
         notify.error("任务名称不能为空");
         return;
       }
-      if (draft.trim() !== task.title)
-        apply = async () => {
-          return update.mutateAsync({ itemId: task.id, ...ids, title: draft.trim(), duplicateTitleConfirmation: titleApproval.current });
-        };
+      const { expectedVersion, expectedProjectVersion } = titleEdit;
+      apply = () => update.mutateAsync(
+        { itemId: task.id, title, expectedVersion, expectedProjectVersion, duplicateTitleConfirmation },
+        {
+          onError(error) {
+            if (error.data?.code === "CONFLICT")
+              setTitleEdit(previous => ({ ...previous, conflict: true }));
+          },
+        }
+      );
     }
     if (!apply) {
       setField(null);
@@ -186,7 +209,7 @@ function TaskCard({
     inFlight.current = true;
     if (field === "title") setSavingName(true);
     try {
-      if (field === "title") titleApproval.current = await titles.approve(draft, task.id);
+      if (field === "title") duplicateTitleConfirmation = await titles.approve(draft, task.id);
       const saved = await model.run(apply, "已保存", field === "date" ? "排期保存未确认，请核对最新日期" : "操作未完成");
       // Close stale date drafts after recovery; reopening captures the fetched versions.
       if (saved || field === "date") setField(null);
@@ -230,7 +253,7 @@ function TaskCard({
             cancel.current = true;
             setField(null);
           }
-          if (key === "title" && event.key === "Enter" && !event.shiftKey) {
+          if (key === "title" && event.target === titleInput.current && event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             void save();
           }
@@ -251,6 +274,22 @@ function TaskCard({
             <div className={valueClass + " is-readonly"}>{display}</div>
           ))}
         {showing && editor}
+        {showing && key === "title" && titleEdit.conflict && (
+          <div className="break-words text-xs text-amber-800">
+            <p role="alert">任务或项目已更新，草稿已保留。当前名称：{task.title}</p>
+            <button
+              type="button"
+              className="underline"
+              disabled={savingName || model.busy || !canEdit}
+              onClick={() => {
+                beginTitle(draft);
+                titleInput.current?.focus();
+              }}
+            >
+              核对后继续编辑
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -277,12 +316,12 @@ function TaskCard({
           aria-label="任务名称"
           // A two-row placeholder would shrink on blur and move the next
           // card's date button between pointer down and click.
-          rows={task.title === "新任务" && draft === task.title ? 1 : undefined}
+          rows={titleEdit.initialTitle === "新任务" && draft === titleEdit.initialTitle ? 1 : undefined}
           readOnly={savingName || model.busy}
           aria-busy={savingName || model.busy}
           value={draft}
           maxLength={200}
-          onChange={e => setDraft(e.target.value)}
+          onChange={e => setTitleEdit({ ...titleEdit, draft: e.target.value })}
         />,
         "p15-inline-title"
       )}
