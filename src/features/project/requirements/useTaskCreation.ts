@@ -24,6 +24,7 @@ export function useTaskCreation(model: Model, req: Requirement, stage: string) {
   // Keep the exact request on an ambiguous failure. A replay may find the
   // task already mounted after refresh, or renamed/deleted by another member.
   async function addTask() {
+    const focusAtSubmit = document.activeElement;
     let createdId: number | undefined;
     const phaseId = model.phases.find(p => p.title === stage)?.id;
     const task = { title: "新任务", priority: "medium" as const };
@@ -89,7 +90,9 @@ export function useTaskCreation(model: Model, req: Requirement, stage: string) {
         }
       }, "已新增任务")
     ) {
-      setNewTaskId(createdId);
+      // A user who has already moved to another editor keeps their focus.
+      if (document.activeElement === focusAtSubmit || document.activeElement === document.body)
+        setNewTaskId(createdId);
       setConfirming(false);
       setConfirmationNote("");
     }

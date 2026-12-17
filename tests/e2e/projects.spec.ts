@@ -180,7 +180,11 @@ test("active requirements accept and aggregate task schedules; closed requiremen
     }
     for (let count = 1; count <= (name.startsWith("实现中") ? 2 : 1); count++) {
       await add.click();
-      await expect(req.locator("article[data-task-id]")).toHaveCount(count);
+      const rows = req.locator("article[data-task-id]");
+      await expect(rows).toHaveCount(count);
+      const title = rows.nth(count - 1).getByRole("textbox", { name: "任务名称" });
+      await expect(title).toBeFocused();
+      await expect(title).toHaveValue("新任务");
       await expect(req.getByPlaceholder("需求确认说明")).toHaveCount(0);
     }
   }
@@ -193,7 +197,9 @@ test("active requirements accept and aggregate task schedules; closed requiremen
   async function schedule(index: number, start: string, end: string) {
     const task = tasks.nth(index);
     const dates = task.getByRole("button", { name: "编辑计划时间：新任务" });
+    // A single click from a focused default title must reach the date control.
     await dates.click();
+    await expect(dates).toHaveAttribute("aria-expanded", "true");
     await task.getByLabel("计划开始日期").fill(start);
     await task.getByLabel("计划结束日期").fill(end);
     await dates.click();

@@ -104,12 +104,21 @@ function TaskCard({
   useLayoutEffect(() => {
     if (!onAutoEdit || model.busy) return;
     if (canEdit && task.title === "新任务" && !field) {
-      cancel.current = false;
-      setDraft(task.title);
-      setField("title");
-      return;
+      // Wait until the newly refreshed row has mounted. Cancel on a stale
+      // receipt, loss of edit access, or a switch to another field.
+      const active = document.activeElement;
+      const frame = requestAnimationFrame(() => {
+        if (document.activeElement !== active && document.activeElement !== document.body) {
+          onAutoEdit();
+          return;
+        }
+        cancel.current = false;
+        setDraft(task.title);
+        setField("title");
+      });
+      return () => cancelAnimationFrame(frame);
     }
-    if (field === "title" && draft === "新任务") {
+    if (canEdit && field === "title" && draft === "新任务") {
       titleInput.current?.focus();
       titleInput.current?.select();
     }
@@ -266,6 +275,9 @@ function TaskCard({
           autoFocus
           ref={titleInput}
           aria-label="任务名称"
+          // A two-row placeholder would shrink on blur and move the next
+          // card's date button between pointer down and click.
+          rows={task.title === "新任务" && draft === task.title ? 1 : undefined}
           readOnly={savingName || model.busy}
           aria-busy={savingName || model.busy}
           value={draft}
