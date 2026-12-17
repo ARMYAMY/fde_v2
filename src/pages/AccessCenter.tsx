@@ -14,8 +14,9 @@ const tabs = { pending: "待我审批", mine: "我的申请", processed: "已处
 const statuses = { pending: "待审批", approved: "已同意", rejected: "已拒绝", cancelled: "已取消" };
 type View = InboxQuery["view"];
 
-function Decision({ item, refresh }: { item: InboxItem; refresh: () => void }) {
-  const [note, setNote] = useState("");
+function Decision({ item, refresh, note, setNote }: {
+  item: InboxItem; refresh: () => void; note: string; setNote: (text: string) => void;
+}) {
   const confirm = useConfirm();
   const notify = useNotify();
   const decide = trpc.accessRequest.decide.useMutation();
@@ -41,6 +42,7 @@ function Decision({ item, refresh }: { item: InboxItem; refresh: () => void }) {
       } else {
         await decide.mutateAsync(payload);
       }
+      setNote("");
       notify.success("已" + label + "访问申请");
     } catch (error) {
       notify.error("请核对当前处理状态", error instanceof Error ? error.message : "请刷新后重试");
@@ -60,6 +62,17 @@ function Decision({ item, refresh }: { item: InboxItem; refresh: () => void }) {
 }
 
 function InboxList({ view }: { view: View }) {
+  // Keep drafts only for this mounted account/view. Errors can unmount a card.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const noteProps = (key: string) => ({
+    note: drafts[key] ?? "",
+    setNote: (text: string) => setDrafts(previous => {
+      const next = { ...previous };
+      if (text) next[key] = text;
+      else delete next[key];
+      return next;
+    }),
+  });
   const [pages, setPages] = useState<number[]>([]);
   const utils = trpc.useUtils();
   const query = trpc.accessRequest.inbox.useQuery({ view, cursor: pages.at(-1), limit: 12 },
@@ -76,7 +89,7 @@ function InboxList({ view }: { view: View }) {
     void utils.accessRequest.pendingCount.invalidate();
   };
   if (query.isLoading) return <p role="status">正在读取申请…</p>;
-  if (query.isError || !query.data) return <div role="alert">暂时无法读取申请。<Button variant="link" onClick={refresh}>重试</Button></div>;
+  if (query.isError || !query.data) return <div role="alert">暂时无法读取申请。<Button variant="link" onClick={() => void query.refetch()} disabled={query.isFetching}>重试</Button></div>;
   const { items, total, pendingCount, nextCursor } = query.data;
   return <section aria-label={tabs[view]} className="space-y-3">
     <div className="flex items-center justify-between text-sm text-zinc-500">
@@ -95,7 +108,8 @@ function InboxList({ view }: { view: View }) {
       <p className="whitespace-pre-wrap break-all text-sm">{item.reason}</p>
       {item.processedAt && <p className="break-all text-sm text-zinc-600">处理人 {item.processor}{item.representedOwner && "（代 " + item.representedOwner + " 审批）"} · {new Date(item.processedAt * 1000).toLocaleString("zh-CN")}{item.note && " · " + item.note}</p>}
       {item.delegation && <p className="text-sm text-amber-800">将代 {item.delegation.name} 审批，记录会保留你的姓名。</p>}
-      {item.canDecide && <Decision key={item.delegation?.ownerId ?? "direct"} item={item} refresh={refresh} />}
+      {item.canDecide && <Decision key={item.delegation?.ownerId ?? "direct"} item={item} refresh={refresh}
+        {...noteProps(item.id + "-" + (item.delegation?.ownerId ?? (item.requiresReason ? "fallback" : "direct")))} />}
     </article>)}
     {(pages.length > 0 || nextCursor !== null) && <div className="flex justify-end gap-2">
       <Button variant="outline" disabled={!pages.length} onClick={() => setPages(pages.slice(0,-1))}>上一页</Button>
@@ -106,7 +120,7 @@ function InboxList({ view }: { view: View }) {
 
 export default function AccessCenter() {
   const [params] = useSearchParams();
-  const { isAdmin } = useAuth();
+  const { user, isAdmin } = useAuth();
   const raw = params.get("view");
   const view = raw === "new" || raw === "processed" || raw === "mine" || (isAdmin && raw === "all") ? raw : "pending";
   const project = params.get("project");
@@ -123,6 +137,6 @@ export default function AccessCenter() {
       </Link>)}
     </nav>
     {view === "new" ? <AccessApplication key={project} projectId={project === null ? undefined : Number(project)} />
-      : <InboxList key={view} view={view} />}
+      : <InboxList key={user?.id + "-" + view} view={view} />}
   </div>;
 }

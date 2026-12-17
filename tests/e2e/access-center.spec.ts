@@ -53,6 +53,12 @@ test("project link and information center share one request and approval survive
     const card = page.locator("article").filter({ hasText: project.name });
     await expect(card).toContainText("初次申请查阅");
     await card.getByLabel("处理意见").fill("同意查阅");
+    await page.route("**/api/trpc/*accessRequest.inbox*", route => route.abort(), { times: 1 });
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "暂时无法读取申请" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "同意", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(card.getByLabel("处理意见")).toHaveValue("同意查阅");
     await card.getByRole("button", { name: "同意", exact: true }).click();
     await page.getByRole("button", { name: "确认同意" }).click();
     await expect(card).toHaveCount(0);
@@ -102,6 +108,32 @@ test("customer rejection, retry and inbox reopening use real records on narrow a
     await expect(mine).toContainText("已拒绝");
     await reader.reload();
     await expect(mine).toContainText("已拒绝");
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("a draft does not restore actions after the request was transferred during a failed refresh", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const owner = projectApi(page);
+  const group = await owner.customerGroup.createMaster.mutate({ name: "交接中" + Date.now() });
+  const ctx = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const reader = await ctx.newPage();
+    await loginProjectUser(reader, "fixture-viewer");
+    await projectApi(reader).accessRequest.submit.mutate({ objectType: "customer", objectId: group.id, reason: "查阅" });
+    await page.goto("/#/access");
+    const card = page.locator("article").filter({ hasText: group.name });
+    await card.getByLabel("处理意见").fill("交接前草稿");
+    await page.route("**/api/trpc/*accessRequest.inbox*", route => route.abort(), { times: 1 });
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    const retry = page.getByRole("button", { name: "重试", exact: true });
+    await expect(retry).toBeVisible();
+    await owner.customerGroup.transferOwner.mutate({ groupId: group.id, expectedOwnerUserId: 2, ownerUserId: 3 });
+    await retry.click();
+    await expect(page.getByRole("region", { name: "待我审批" })).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await expect(page.locator("textarea").filter({ hasText: "交接前草稿" })).toHaveCount(0);
   } finally {
     await ctx.close();
   }
