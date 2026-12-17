@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
 async function setup(page: Page, name: string) {
@@ -25,9 +25,38 @@ async function setup(page: Page, name: string) {
   return { api, projectId, version, req };
 }
 
+async function taskMetrics(row: Locator) {
+  return row.evaluate(element => {
+    const fields = [
+      ".p15-inline-title, .p15-inline-title-input",
+      ".p15-members-value > span",
+      ".p2-status, .p15-status-select",
+      ".p15-dates-value > span",
+      ".p24-text-value, .p24-text-input",
+    ].map(selector => element.querySelector<HTMLElement>(selector)!);
+    const fonts = fields.map(field => {
+      const style = getComputedStyle(field);
+      return [style.fontFamily, style.fontSize, style.lineHeight, style.fontWeight];
+    });
+    const [title, members] = fields.map(field => field.getBoundingClientRect());
+    return {
+      fonts,
+      gap: (members.left - title.right) / parseFloat(fonts[0][1]),
+      stacked: members.top >= title.bottom,
+      titleLines: title.height / parseFloat(fonts[0][2]),
+      left: fields.map(field => Math.round(field.getBoundingClientRect().left)),
+      roleSize: parseFloat(getComputedStyle(element.querySelector("small")!).fontSize),
+      fits: fields.every(field => field.scrollWidth <= field.clientWidth + 1),
+    };
+  });
+}
+
 test("ordinary task rows fit their content and historical repairs remain reachable", async ({
   page,
 }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
   const { api, projectId, version, req } = await setup(page, "任务卡片排版验收");
   const title = "长名称换行与多人协作".repeat(6);
   const notes = "第一行备注\n第二行备注\n" + "long-note".repeat(8);
@@ -53,9 +82,15 @@ test("ordinary task rows fit their content and historical repairs remain reachab
   await expect(rows.last()).toContainText(notes);
   await expect(rows.last()).toContainText("fixture-member");
   await expect(rows.last()).toContainText("fixture-viewer");
-  for (const width of [1440, 1024, 390, 375]) {
+  for (const width of [1440, 1024, 820, 390, 375]) {
     await page.setViewportSize({ width, height: width > 760 ? 900 : 844 });
     await expect(card.locator("[data-task-requirement]")).toHaveCount(0);
+    const row = rows.last();
+    const metrics = await taskMetrics(row);
+    for (const font of metrics.fonts) expect(font).toEqual(metrics.fonts[0]);
+    expect(metrics.roleSize).toBeLessThan(parseFloat(metrics.fonts[0][1]));
+    expect(metrics.titleLines).toBeGreaterThan(2);
+    expect(metrics.fits).toBe(true);
     const layout = await rows.evaluateAll(elements => elements.map(row => {
       const bounds = row.getBoundingClientRect();
       const cells = [...row.querySelectorAll<HTMLElement>(":scope > [data-label]")];
@@ -75,7 +110,11 @@ test("ordinary task rows fit their content and historical repairs remain reachab
       expect(row.bottomGap).toBeGreaterThanOrEqual(0);
       expect(row.bottomGap).toBeLessThan(20);
     }
-    if (width > 760) {
+    const hasHeader = await card.locator(".p15-task-head").isVisible();
+    if (width >= 1024) expect(hasHeader).toBe(true);
+    if (width <= 760) expect(hasHeader).toBe(false);
+    if (hasHeader) {
+      expect(metrics.gap).toBeCloseTo(3, 1);
       expect(new Set(layout[0].columns).size).toBe(5);
       const headings = await card.locator(".p15-task-head > span").evaluateAll(
         labels => labels.map(label => label.getBoundingClientRect().left)
@@ -84,13 +123,60 @@ test("ordinary task rows fit their content and historical repairs remain reachab
       headings.forEach((left, i) =>
         expect(Math.abs(left - layout[0].columns[i])).toBeLessThan(3)
       );
+    } else {
+      expect(metrics.stacked).toBe(true);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await info.attach("任务卡片-" + width, {
       body: await card.screenshot({ type: "jpeg", quality: 70, animations: "disabled" }),
       contentType: "image/jpeg",
     });
+    await row.locator(".p15-inline-title").click();
+    const input = row.getByRole("textbox", { name: "任务名称" });
+    await expect(input).toHaveValue(title);
+    const editing = await taskMetrics(row);
+    expect(editing.fonts).toEqual(metrics.fonts);
+    expect(editing.left).toEqual(metrics.left);
+    expect(editing.fits).toBe(true);
+    expect(await input.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    expect(Math.abs(editing.titleLines - metrics.titleLines)).toBeLessThan(0.1);
+    if (hasHeader) expect(editing.gap).toBeCloseTo(3, 1);
+    else expect(editing.stacked).toBe(true);
+    await info.attach("任务名称编辑-" + width, {
+      body: await row.screenshot({ type: "jpeg", quality: 85, animations: "disabled" }),
+      contentType: "image/jpeg",
+    });
+    await input.press("Escape");
+    await expect(input).toHaveCount(0);
+    if (width === 820) {
+      // Exercise a constrained list independently of the shell's sidebar breakpoint.
+      const list = card.locator(".p15-task-list");
+      await list.evaluate(el => { el.style.maxWidth = "520px"; });
+      try {
+        await expect(card.locator(".p15-task-head")).toBeHidden();
+        const constrained = await taskMetrics(row);
+        expect(constrained.stacked).toBe(true);
+        expect(constrained.fits).toBe(true);
+      } finally {
+        await list.evaluate(el => { el.style.removeProperty("max-width"); });
+      }
+    }
+    if (width === 1440 || width === 390) {
+      await row.locator(".p32-task-note .p24-text-value").click();
+      const noteInput = row.getByRole("textbox", { name: "任务备注" });
+      await expect(noteInput).toHaveValue(notes);
+      const noteEditing = await taskMetrics(row);
+      expect(noteEditing.fonts).toEqual(metrics.fonts);
+      expect(noteEditing.left).toEqual(metrics.left);
+      await noteInput.press("Escape");
+      await row.getByRole("button", { name: /^编辑状态：/ }).click();
+      const status = row.getByRole("combobox", { name: "任务状态" });
+      await expect(status).toHaveCSS("font-size", metrics.fonts[2][1]);
+      await status.press("Escape");
+      await expect(status).toHaveCount(0);
+    }
   }
+  expect(errors).toEqual([]);
 
   // The write API prohibits creating malformed links. Model the historical
   // reads only, leaving the synthetic database unchanged.
