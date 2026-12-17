@@ -150,7 +150,6 @@
 :where(.fp-view) .p15-task-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(145px, 1fr) minmax(90px, .6fr) minmax(175px, 1fr); align-items: start; gap: 18px; padding-left: 16px; padding-right: 26px; }
 :where(.fp-view) .p15-task-head { padding-top: 5px; padding-bottom: 5px; color: #7b8ca3; font-size: 12px; }
 :where(.fp-view) .p15-task-card { position: relative; min-width: 0; min-height: 92px; padding-top: 18px; padding-bottom: 18px; border: 1px solid #e2e8ef; border-radius: 8px; background: white; }
-:where(.fp-view) .p15-requirements .p15-task-card { min-height: 0; padding-block: 12px; }
 :where(.fp-view) .p15-task-card:hover { border-color: #cad5e3; }
 :where(.fp-view) .p15-task-title-cell,
 :where(.fp-view) .p15-task-cell { min-width: 0; }
@@ -456,6 +455,65 @@
 :where(.fp-view) .p15-task-grid { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 14px 16px; padding-left: 12px; padding-right: 22px; }
 :where(.fp-view) .p15-requirements .p15-task-cell:has(.p15-dates-value),
 :where(.fp-view) .p32-task-note { grid-column: 1/-1; }
+}
+/* Requirement cards share TaskCards with the calendar. Keep these metrics local. */
+:where(.fp-view) .p15-requirements .p15-task-list { container: requirement-tasks / inline-size; }
+:where(.fp-view) .p15-requirements .p15-task-card {
+  min-height: 0;
+  padding-block: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  font-weight: 400;
+}
+:where(.fp-view) .p15-requirements .p15-task-card :is(
+  .p15-inline-title, .p15-inline-title-input, .p15-edit-value, .p2-status,
+  .p15-status-select, .p24-text-value, .p24-text-input
+) {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+:where(.fp-view) .p15-requirements :is(.p15-members-value, .p15-dates-value) { padding-block: 3px; }
+:where(.fp-view) .p15-requirements .p15-edit-value:has(.p2-status) { padding-block: 0; }
+:where(.fp-view) .p15-requirements .p15-task-head > :is(:first-child, :last-child) { padding-inline: 4px; }
+:where(.fp-view) .p15-requirements .p15-task-card :is(.p15-inline-title, .p24-text-value) {
+  padding: 3px 4px;
+  overflow-wrap: anywhere;
+}
+:where(.fp-view) .p15-requirements .p15-task-card :is(.p15-inline-title-input, .p24-text-input) {
+  field-sizing: content;
+  min-height: calc(1lh + 6px);
+  padding: 2px 3px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 761px) {
+  @container requirement-tasks (min-width: 560px) {
+    :where(.fp-view) .p15-requirements .p15-task-grid {
+      --task-column-gap: 10px;
+      grid-template-columns: minmax(0, 1.5fr) minmax(106px, .9fr) minmax(78px, .58fr) minmax(110px, .75fr) minmax(0, 1.15fr);
+      column-gap: var(--task-column-gap);
+    }
+    :where(.fp-view) .p15-requirements .p15-task-title-cell {
+      padding-inline-end: calc(3em - var(--task-column-gap));
+    }
+  }
+  /* The sidebar can leave less space than the viewport breakpoint suggests. */
+  @container requirement-tasks (width < 560px) {
+    :where(.fp-view) .p15-requirements .p15-task-head { display: none; }
+    :where(.fp-view) .p15-requirements .p15-task-card {
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      gap: 14px 16px;
+    }
+    :where(.fp-view) .p15-requirements :is(.p15-task-title-cell, .p15-task-cell:has(.p15-dates-value), .p32-task-note) { grid-column: 1/-1; }
+    :where(.fp-view) .p15-requirements .p15-task-cell::before {
+      content: attr(data-label);
+      display: block;
+      margin-bottom: 5px;
+      font-size: 11px;
+      color: #8b97a7;
+    }
+  }
 }
 :where(.fp-view) .p15-requirement-header { cursor: pointer; }
 :where(.fp-view) .p15-requirement-header > .p15-inline-title { width: fit-content; max-width: 100%; justify-self: start; }
