@@ -58,8 +58,10 @@ async function lookup(item: BatchItem, projectId: number, context: Context, time
   if (operation.operationId !== item.id) throw Error("上传回执不匹配");
   if (operation.state === "saved" && validId(operation.sourceDocumentId))
     return saved(item, operation.sourceDocumentId, operation.duplicate);
-  if (operation.state === "failed")
-    return { ...item, state: "failed" as const, pending: false, message: "服务端保存失败，请重试此项" };
+  if (operation.state === "failed") {
+    const action = item.file ? "请重试此项" : item.digest ? "请重新选择原文件" : "请重新添加文件";
+    return { ...item, state: "failed" as const, pending: false, message: "服务端保存失败，" + action };
+  }
   if (operation.state === "pending") return "pending" as const;
   throw Error("上传回执无效");
 }
@@ -110,14 +112,18 @@ export async function submitBatchItem(
         context.remember?.(pending);
         return reconcile(pending, projectId, context, started);
       }
-      if (result && result.state !== "failed") return result;
+      // A read-only retry can reveal failure, but must not silently become an upload.
+      if (result && (result.state !== "failed" || item.pending || !item.file)) return result;
       if (result) item = result;
     } catch {
       return { ...item, message: "无法读取原操作，请检查网络后重试" };
     }
   }
   const file = item.file;
-  if (!file) return { ...item, message: "请重新选择原文件后重试" };
+  if (!file) {
+    if (item.digest) return { ...item, message: "请重新选择原文件后重试" };
+    return uncertain(item, "未收到保存回执");
+  }
   if (!file.size || file.size > libraryFileLimit)
     return { ...item, state: "failed", message: "文件须非空且不超过 50 MiB" };
 

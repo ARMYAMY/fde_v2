@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { createHash } from "node:crypto";
+import { fileDigest } from "../src/features/project/library/libraryFileDigest";
 import { readUploads, recoveryKey, trackUpload } from "../src/features/project/library/uploadRecovery";
 import { afterEach, expect, it, vi } from "vitest";
 import { selectBatchFile, submitBatchItem } from "../src/features/project/library/batchUpload";
@@ -161,4 +163,46 @@ it("restores only the matching project and account, without a cached file or cac
   expect(sessionStorage.getItem(key)).not.toContain('"file"');
   expect(trackUpload(key, restored, false)).toBe(true);
   expect(sessionStorage.getItem(key)).toBeNull();
+});
+
+it("retains unfinished operations from multiple batches when later uploads are updated and removed", () => {
+  const key = recoveryKey(5, 2);
+  const uploads = Array.from({ length: 41 }, item);
+  for (const row of uploads) expect(trackUpload(key, row, true)).toBe(true);
+  expect(trackUpload(key, { ...uploads[2], pending: true }, true)).toBe(true);
+  expect(trackUpload(key, uploads[20], false)).toBe(true);
+  const restored = readUploads(key);
+  expect(restored).toHaveLength(40);
+  expect(restored.map(row => row.id).sort()).toEqual(uploads.filter((_, i) => i !== 20).map(row => row.id).sort());
+  expect(restored.find(row => row.id === uploads[2].id)?.pending).toBe(true);
+  sessionStorage.removeItem(key);
+});
+
+it("keeps retries read-only when a pending operation fails during the lookup", async () => {
+  const selected = item();
+  const pending = { ...selected, state: "unknown" as const, pending: true };
+  const fetcher = vi.fn().mockResolvedValueOnce(json({ operation: { operationId: selected.id, state: "failed" } }));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await submitBatchItem(pending, 1, async () => 3, { retry: true });
+  expect(result).toMatchObject({ state: "failed", pending: false });
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(["GET"]);
+});
+
+it.each(["absent", "rejected"])("matches server SHA-256 with %s native digest support", async mode => {
+  const digest = vi.fn().mockRejectedValue(Error("unsupported"));
+  vi.stubGlobal("crypto", mode === "absent" ? {} : { subtle: { digest } });
+  // Both sides of the padding boundary, full blocks, and a file spanning a UI yield.
+  for (const length of [0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 1024 * 1024 + 73]) {
+    const bytes = new Uint8Array(length);
+    for (let i = 0; i < length; i++) bytes[i] = (i * 97 + 133) & 255;
+    const expected = createHash("sha256").update(bytes).digest("hex");
+    expect(await fileDigest(new File([bytes], "原件.docx"))).toBe(expected);
+  }
+  if (mode === "rejected") expect(digest).toHaveBeenCalled();
+});
+
+it("rejects incomplete file reads before a digest can be bound to the upload", async () => {
+  const file = new File(["synthetic"], "incomplete.txt");
+  vi.spyOn(file, "arrayBuffer").mockResolvedValueOnce(new ArrayBuffer(1));
+  await expect(fileDigest(file)).rejects.toThrow("文件读取不完整");
 });

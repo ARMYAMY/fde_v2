@@ -1,5 +1,4 @@
-import { libraryFileLimit, libraryStages } from "@contracts/libraryUpload";
-import { libraryBatchLimit } from "@contracts/libraryBatchUpload";
+import { libraryStages } from "@contracts/libraryUpload";
 import type { BatchItem } from "./batchUpload";
 
 // The tab only remembers how to look up unresolved writes. Never trust cached outcomes.
@@ -12,12 +11,13 @@ export function readUploads(key: string): BatchItem[] {
     const rows: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
     if (!Array.isArray(rows)) return [];
     const items = new Map<string, BatchItem>();
-    for (const row of rows.slice(0, libraryBatchLimit)) {
+    for (const row of rows) {
       if (!row || typeof row.id !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(row.id)
           || typeof row.name !== "string" || !libraryStages.includes(row.stage)
           || typeof row.occurredAt !== "string" || !Number.isFinite(Date.parse(row.occurredAt))) continue;
       items.set(row.id, { id: row.id, name: row.name, stage: row.stage, occurredAt: row.occurredAt,
-        digest: row.digest, pending: row.pending === true, state: "unknown" });
+        digest: typeof row.digest === "string" && /^[0-9a-f]{64}$/.test(row.digest) ? row.digest : undefined,
+        pending: row.pending === true, state: "unknown" });
     }
     return [...items.values()];
   } catch {
@@ -37,10 +37,4 @@ export function trackUpload(key: string, item: BatchItem, keep: boolean) {
   } catch {
     return false;
   }
-}
-
-export async function fileDigest(file: File) {
-  if (!globalThis.crypto?.subtle || file.size > libraryFileLimit) return;
-  const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
