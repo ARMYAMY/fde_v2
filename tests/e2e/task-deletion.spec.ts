@@ -150,11 +150,16 @@ test("assigned and dated task moves before deletion, then its requirement can be
     await page.reload();
     await page.getByRole("button", { name: "展开需求 " + f.a.title, exact: true }).click();
     const a = page.locator("#fusion-req-" + f.a.id);
-    await a.getByRole("button", { name: "调整所属需求：待删除任务", exact: true }).click();
-    const selection = a.getByRole("combobox", { name: "所属需求：待删除任务", exact: true });
-    await expect(selection).toBeEnabled();
-    await selection.selectOption(String(f.b.id));
-    await a.getByRole("button", { name: "保存归属", exact: true }).click();
+    await expect(a).toContainText("待删除任务");
+    await expect(a.locator("[data-task-requirement]")).toHaveCount(0);
+    const state = await f.api.projectPlan.taskRequirementState.query({ taskId: f.tasks[0].id });
+    expect(state.requirementId).toBe(f.a.id);
+    await f.api.projectPlan.linkRequirement.mutate({
+      taskId: f.tasks[0].id, previousRequirementId: f.a.id, requirementId: f.b.id,
+      expectedVersion: state.taskVersion, expectedProjectVersion: await f.version(),
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "展开需求 " + f.a.title, exact: true }).click();
     await expect(a).toContainText("0项任务");
     const moved = (await f.api.projectPlan.list.query({ projectId: f.projectId })).unassignedTasks.find(t => t.id === f.tasks[0].id)!;
     expect(moved).toMatchObject({ ownerUserId: 2, plannedStartDate: today, plannedEndDate: tomorrow });

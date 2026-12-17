@@ -207,6 +207,25 @@ it("reconciles a dropped successful response, concurrent repeats and mismatched 
   expect(rows().filter(row => row.key === next)).toHaveLength(1);
 });
 
+it("cleans a partial disk write and retries the failed image under its original key", async () => {
+  const write = storage.storePrivateProjectImage;
+  vi.spyOn(storage, "storePrivateProjectImage").mockImplementationOnce(async (storageKey, bytes) => {
+    await write(storageKey, bytes.slice(0, 8));
+    throw Error("synthetic ENOSPC");
+  });
+  const { key, response } = await upload();
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: "synthetic ENOSPC" });
+  const partial = rows()[0];
+  expect(partial.state).toBe("failed");
+  expect(fs.existsSync(path.join(process.env.PROJECT_FILE_ROOT!, partial.storageKey))).toBe(false);
+  expect(await (await request(root + "/operations/" + key)).json()).toMatchObject({ state: "failed", image: { key } });
+  expect((await image(key)).status).toBe(404);
+  expect((await upload(key)).response.status).toBe(200);
+  expect(rows()).toMatchObject([{ id: partial.id, key, state: "active" }]);
+  expect(Buffer.from(await (await image(key)).arrayBuffer())).toEqual(png);
+});
+
 it("rolls back failed association commits, compensates files, and retains retry intent if unlink fails", async () => {
   sqlite.exec("CREATE TRIGGER image_audit_failure BEFORE INSERT ON audit_logs WHEN NEW.action='image_upload' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END;");
   const unlink = vi.spyOn(storage, "removeStagedArchitectureImage").mockRejectedValue(Error("synthetic unlink failure"));
