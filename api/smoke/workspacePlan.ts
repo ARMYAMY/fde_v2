@@ -32,8 +32,8 @@ project = { ...project, version: membership.projectVersion };
 
 const requirement = await memberCaller.requirement.create({ projectId: project.id, expectedProjectVersion: project.version, title: "附件内容提取", customerStatement: "支持PDF附件", businessValue: "减少人工录入", priority: "high", ownerUserId: member.id });
 project = (await ownerCaller.project.getOverview({ projectId: project.id })).project;
-await ownerCaller.requirement.confirm({ requirementId: requirement.id, expectedVersion: requirement.version, expectedProjectVersion: project.version, confirmationNote: "隔离副本验证" });
-project = (await ownerCaller.project.getOverview({ projectId: project.id })).project;
+if (requirement.status !== "confirmed" || requirement.confirmedBy !== member.id)
+  throw new Error("Manual requirement was not confirmed by its creator");
 
 const phase = await memberCaller.projectPlan.createPhase({ projectId: project.id, expectedProjectVersion: project.version, title: "POC开发", plannedStartDate: "2026-10-12", plannedEndDate: "2026-10-20", expectedOutcome: "完成首轮可运行版本" });
 project = (await ownerCaller.project.getOverview({ projectId: project.id })).project;
