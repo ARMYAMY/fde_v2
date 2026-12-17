@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { FocusEvent } from "react";
 import { useRiskEditorLeave } from "./useRiskTabLeave";
+import { RiskDraftMark, RiskTextLimit } from "./RiskEditorFeedback";
 import { trpc } from "@/providers/trpc";
 import type { RouterOutputs } from "@/providers/trpc";
 import { createBusinessId } from "@/lib/businessId";
@@ -67,7 +68,7 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
   const outsideClick = useEffectEvent((event: MouseEvent) => leaveEditor(event.target));
   useEffect(() => {
     if (!editing) return;
-    // A click can happen without any focus change, including after clicking the counter.
+    // Clicking a non-focusable part of the editor can leave focus on the document.
     const down = () => { mouseDown.current = true; };
     const up = () => { mouseDown.current = false; };
     const click = (event: MouseEvent) => outsideClick(event);
@@ -183,19 +184,22 @@ export function RiskStatusMitigation({ projectId, risk, canManage, canEdit, refr
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !composing.current && !e.nativeEvent.isComposing && !pending) {
             e.preventDefault(); void commit();
           } }} />
-        <small>{measure.trim().length}/{limit} 字 · {busy ? "保存中" : pending ? "结果待确认" : "未保存草稿"}</small>
-        <p className="break-all text-xs text-slate-500">已保存（上次核对）：{labels[snapshot.status] ?? "状态待核对"} · {snapshot.mitigation || "未填写"}</p>
+        <RiskTextLimit value={measure} limit={limit} />
+        {(error || notice) && <p className="break-all text-xs text-slate-500">
+          上次核对：{labels[snapshot.status] ?? "状态待核对"} · {snapshot.mitigation || "未填写"}
+        </p>}
         {error && <p role="alert" className="break-all text-xs text-red-600">{error}</p>}
-        <div className="flex flex-wrap gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <button disabled={busy || conflict || !canEdit} onClick={() => void commit()}>
-            {pending ? "核对原提交" : "保存应对及状态"}</button>
+            {busy ? "处理中…" : pending ? "核对原提交" : "保存应对及状态"}</button>
           {conflict && <button disabled={busy} onClick={() => void reconcile()}>重新核对</button>}
           <button disabled={busy || pending} onClick={() => { setEditing(false); setError(""); setConflict(false); }}>取消</button>
+          {!busy && !pending && (changingStatus || measure.trim() !== (snapshot.mitigation ?? "")) && <RiskDraftMark />}
         </div>
       </> : canEdit ? <button className={"fr-text" + (risk.mitigation ? "" : " is-empty")}
         aria-label={"风险应对 " + risk.code} onClick={() => begin("measure")}>{risk.mitigation || "点击填写应对"}</button>
         : <span className="fr-text">{risk.mitigation || "—"}</span>}
-      {notice && <small role="status">{notice}</small>}
+      {notice && <small role="status" className={notice === "已保存" ? "sr-only" : undefined}>{notice}</small>}
     </div>
   </>;
 }
