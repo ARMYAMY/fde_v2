@@ -613,7 +613,8 @@ describe("customer group explicit role assignments", () => {
   it("applies the same group and stage rules after transfer through both stage routes", async () => {
     const f = seed();
     const groupId = f.groupB.id;
-    const customerId = f.customerB.id;
+    // The November 3 row, not the November 2 visit, supplies the group stage.
+    const customerId = f.deletableCustomer.id;
     const api = f.aliceApi;
     await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
     await f.bobApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.bob.id, ownerUserId: f.alice.id });
@@ -639,6 +640,8 @@ describe("customer group explicit role assignments", () => {
     expect(await group(f.opportunityStage.id)).toMatchObject({ changed: false });
     expect(history()).toHaveLength(original.length + 1);
     expect(history().at(-1)).toMatchObject({ customerId, changedBy: f.alice.id });
+    await api.customer.updateStage({ customerId: f.customerB.id, stageId: wrong.id });
+    expect((await state()).currentStageId).toBe(f.opportunityStage.id);
     const isolated = db.insert(schema.customers).values({ slug: "alone", userId: f.alice.id, name: "独立", data: {} }).returning().get();
     await expect(api.customer.updateStage({ customerId: isolated.id, stageId: wrong.id })).resolves.toMatchObject({ success: true });
   });
