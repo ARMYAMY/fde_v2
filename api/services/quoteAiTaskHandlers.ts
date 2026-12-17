@@ -14,7 +14,7 @@ import { ensureDefaultPriceBook } from "./quoteService";
 import { gatherDraftMemory } from "./quoteMemoryService";
 import { getSqliteClient } from "../queries/connection";
 import { getQuoteContract } from "./quoteContractService";
-import { assertContractReadable } from "./quoteAccess";
+import { assertContractReadable, assertContractContribution } from "./quoteAccess";
 import { contractReviewAuthor, withReviewAuthor } from "@contracts/quoteContractReview";
 import { saveContractAiReview, updateContractAiReviewSuggestion } from "./quoteContractReviewStore";
 
@@ -39,6 +39,7 @@ export async function assertQuoteAiTaskReadable(kind: QuoteAiTaskKind, input: un
 
 async function reviewedDocument(input: unknown, user: ReturnType<typeof quoteAiTaskActor>) {
   const parsed = schemas.contractReview.parse(input);
+  await assertContractContribution(user, parsed.contractId);
   const doc = await getQuoteContract(user, parsed.contractId);
   if (doc.editToken !== parsed.editToken || doc.revisionNo !== parsed.revisionNo) throw new TRPCError({ code: "CONFLICT", message: "合同版本已变化，请基于最新版本重新审查" });
   if (parsed.focus && !doc.editable) throw new TRPCError({ code: "FORBIDDEN", message: "当前合同正文不可编辑" });
@@ -73,6 +74,7 @@ export async function executeQuoteAiTask(kind: QuoteAiTaskKind, input: unknown, 
     case "contractReview": {
       const { parsed, doc } = await reviewedDocument(input, user);
       const result = await reviewContractClauses(user, parsed, { ...opts, document: doc, operationTimeoutMs: parsed.focus ? CONTRACT_ANNOTATION_TIMEOUT_MS : opts.operationTimeoutMs });
+      await assertContractContribution(quoteAiTaskActor(userId), parsed.contractId);
       try {
         if (parsed.focus) {
           const suggestion = result.source !== "rule" ? result.sections.annotations[0]?.suggestion : "";

@@ -3,6 +3,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { AnySQLiteTable, SQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   customerGroups,
+  customerStageHistory,
+  stages,
   customerMasterProfiles,
   customers,
   groupRoleAssignments,
@@ -203,4 +205,43 @@ export async function requireCustomerGroupWrite(
     throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
   }
   throw new TRPCError({ code: "FORBIDDEN", message });
+}
+
+// The newest visit carries the group's current stage. Check both entry points
+// under the same lock as the history insert so a concurrent handover cannot slip in.
+export function changeCustomerStage(actor: CustomerActor, target: { groupId: number } | { customerId: number },
+  input: { stageId: number; note?: string }) {
+  return getDb().transaction(tx => {
+    const visit = "customerId" in target
+      ? tx.select({ id: customers.id, groupId: customers.customerGroupId, stageId: customers.stageId })
+        .from(customers).where(eq(customers.id, target.customerId)).get()
+      : undefined;
+    if ("customerId" in target && !visit) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+    const groupId = "groupId" in target ? target.groupId : visit?.groupId;
+    const latest = groupId == null ? null : latestVisitForGroup(groupId, tx);
+    if (groupId != null && (!visit || latest?.id === visit.id)) {
+      const group = tx.select().from(customerGroups).where(eq(customerGroups.id, groupId)).get();
+      if (!group) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
+      if (!canWriteCustomerGroupIn(actor, groupId, tx)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "只能修改自己负责的客户组阶段" });
+      }
+      const stage = tx.select().from(stages).where(eq(stages.id, input.stageId)).get();
+      if (!stage) throw new TRPCError({ code: "NOT_FOUND", message: "阶段不存在" });
+      if (stage.stageType !== group.primaryBusinessState) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "阶段类型与客户当前主要业务状态不匹配" });
+      }
+    } else if (visit) {
+      const resource = visitWriteTarget(visit.id);
+      if (!resource) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+      assertCanWriteCustomer(actor, resource);
+    }
+    const row = visit ?? latest;
+    if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "客户组暂无拜访记录" });
+    if (row.stageId === input.stageId) return { success: true, changed: false };
+    tx.update(customers).set({ stageId: input.stageId, updatedAt: new Date() }).where(eq(customers.id, row.id)).run();
+    tx.insert(customerStageHistory).values({
+      customerId: row.id, fromStageId: row.stageId, toStageId: input.stageId, changedBy: actor.id, note: input.note ?? null,
+    }).run();
+    return { success: true, changed: true };
+  }, { behavior: "immediate" });
 }

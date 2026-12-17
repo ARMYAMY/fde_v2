@@ -610,6 +610,39 @@ function assignGroupRole(
 }
 
 describe("customer group explicit role assignments", () => {
+  it("applies the same group and stage rules after transfer through both stage routes", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    const customerId = f.customerB.id;
+    const api = f.aliceApi;
+    await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
+    await f.bobApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.bob.id, ownerUserId: f.alice.id });
+    const wrong = db.insert(schema.stages).values({ name: "项目", order: 2, stageType: "project" }).returning().get();
+    const change = (stageId: number) => api.customer.updateStage({ customerId, stageId, changedBy: f.bob.id });
+    const group = (stageId: number) => api.customerGroup.setStage({ groupId, stageId });
+    const state = () => api.customerGroup.getBusinessState({ groupId });
+    const history = () => db.select().from(schema.customerStageHistory).all();
+    const before = await state();
+    const original = history();
+    for (const send of [change, group]) {
+      await expect(send(f.opportunityStage.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(await state()).toEqual(before);
+    assignGroupRole(groupId, "sales", f.alice.id, f.admin.id);
+    for (const send of [change, group]) {
+      await expect(send(wrong.id)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect((await state()).currentStageId).toEqual(before.currentStageId);
+    expect(history()).toEqual(original);
+    await change(f.opportunityStage.id);
+    expect((await state()).currentStageId).toBe(f.opportunityStage.id);
+    expect(await group(f.opportunityStage.id)).toMatchObject({ changed: false });
+    expect(history()).toHaveLength(original.length + 1);
+    expect(history().at(-1)).toMatchObject({ customerId, changedBy: f.alice.id });
+    const isolated = db.insert(schema.customers).values({ slug: "alone", userId: f.alice.id, name: "独立", data: {} }).returning().get();
+    await expect(api.customer.updateStage({ customerId: isolated.id, stageId: wrong.id })).resolves.toMatchObject({ success: true });
+  });
+
   it("joins admin / explicit group owner / latest visit creator and nothing else", async () => {
     const f: Seed = seed();
     const carol = createUser("user", "member-c");

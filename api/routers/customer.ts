@@ -23,7 +23,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { normalizeCustomerDataStakeholders } from "@contracts/stakeholders";
 import { enqueueAnalysis } from "../services/analysisWorker";
-import { requireAssignedOwner, requireCustomerWrite, assertVisitAtNotFuture } from "../services/customerPolicy";
+import { changeCustomerStage, requireAssignedOwner, requireCustomerWrite, assertVisitAtNotFuture } from "../services/customerPolicy";
 import { env } from "../lib/env";
 import { PENDING_VISIT_MATERIALS, saveVisitMaterialsInput } from "@contracts/visitMaterials";
 import { getVisitMaterials, saveVisitMaterials } from "../services/visitMaterials";
@@ -97,40 +97,7 @@ export const customerRouter = createRouter({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-
-      // Get current stage
-      const customer = await db
-        .select()
-        .from(customers)
-        .where(eq(customers.id, input.customerId))
-        .limit(1);
-
-      if (customer.length === 0) {
-        throw new Error("客户不存在");
-      }
-      await requireCustomerWrite(ctx.user, input.customerId);
-
-      const currentStageId = customer[0].stageId;
-
-      // Only record history if stage actually changes
-      if (currentStageId !== input.stageId) {
-        // Insert stage history
-        await db.insert(customerStageHistory).values({
-          customerId: input.customerId,
-          fromStageId: currentStageId,
-          toStageId: input.stageId,
-          changedBy: input.changedBy || null,
-          note: input.note || null,
-        });
-
-        // Update customer's current stage
-        await db
-          .update(customers)
-          .set({ stageId: input.stageId, updatedAt: new Date() })
-          .where(eq(customers.id, input.customerId));
-      }
-
+      changeCustomerStage(ctx.user, { customerId: input.customerId }, input);
       return { success: true };
     }),
 
