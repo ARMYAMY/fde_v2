@@ -98,7 +98,7 @@ async function reconcile(item: BatchItem, projectId: number, context: Context, s
 }
 
 export async function submitBatchItem(
-  item: BatchItem, projectId: number, version: () => Promise<number>, context: Context = {},
+  item: BatchItem, projectId: number, version: () => Promise<number | null>, context: Context = {},
 ): Promise<BatchItem> {
   if (item.state === "saved") return item;
   if (item.state === "unknown" && !context.retry) return reconcile(item, projectId, context);
@@ -132,8 +132,13 @@ export async function submitBatchItem(
   form.set("title", file.name); form.set("materialStage", item.stage);
   form.set("operationId", item.id); form.set("occurredAt", item.occurredAt);
   try {
-    form.set("expectedProjectVersion", String(await version()));
+    const currentVersion = await version();
     context.signal?.throwIfAborted();
+    if (currentVersion === null) {
+      const message = "当前账号无权上传项目资料";
+      return item.state === "unknown" ? uncertain(item, message) : { ...item, state: "failed", message };
+    }
+    form.set("expectedProjectVersion", String(currentVersion));
   } catch {
     return { ...item, state: item.state === "unknown" ? "unknown" : "failed",
       message: context.signal?.aborted ? "已停止" : "无法读取项目版本，请检查网络与权限" };

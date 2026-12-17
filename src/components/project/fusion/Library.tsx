@@ -201,9 +201,11 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
       setBusy(false);
     }
   }
-  const latestVersion = async () =>
-    (await utils.project.get.fetch({ projectId }, { staleTime: 0 })).project
-      .version;
+  const latestVersion = async () => {
+    // A second recovered upload can cancel an in-flight cache refresh. Keep this read independent.
+    const { project, abilities } = await utils.client.project.get.query({ projectId });
+    return abilities.canEdit ? project.version : null;
+  };
   function selectCategory(next: string) {
     setCategory(next);
     setQuery("");

@@ -51,7 +51,7 @@ function UploadBatch({ batch, title, showTitle, busy, onRetry }: {
 }
 
 export function BatchUploadDocuments({ projectId, actorId, stage, latestVersion, onChanged, onClose }: {
-  projectId: number; actorId: number; stage: string; latestVersion: () => Promise<number>;
+  projectId: number; actorId: number; stage: string; latestVersion: () => Promise<number | null>;
   onChanged: () => Promise<unknown>; onClose: (saved?: string) => void;
 }) {
   const key = recoveryKey(projectId, actorId);

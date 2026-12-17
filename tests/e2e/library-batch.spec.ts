@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { syntheticWordAndSlides } from "../support/projectZipDocuments";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
@@ -320,3 +321,126 @@ test("without Web Crypto a reopened upload accepts only the original bytes and r
   const response = await page.request.get("/api/project-files/" + items[0].id + "/download");
   expect((await response.body()).equals(original.buffer)).toBe(true);
 });
+
+test("two saved receipts refreshing the cache cannot cancel the foreground upload version read", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    name: "Synthetic interleaved receipts", businessType: "project", ownerUserId: 2, customerGroupId: 1,
+  });
+  await page.goto("/#/projects/" + projectId + "?tab=sources");
+  const nav = page.getByRole("navigation", { name: "项目资料分类" });
+  const total = nav.getByRole("button", { name: /^全部资料/ }).locator("small");
+  await expect(total).toHaveText("0");
+
+  // Save A and B on the server while the open page still has its original list.
+  const past = ["old-A.txt", "old-B.txt"].map(name => ({
+    id: randomUUID(), name, stage: "需求分析", occurredAt: new Date().toISOString(),
+  }));
+  for (const row of past) {
+    const { project } = await api.project.get.query({ projectId });
+    const response = await page.request.post("/api/project-files/upload", {
+      multipart: {
+        projectId: String(projectId), expectedProjectVersion: String(project.version), operationId: row.id,
+        title: row.name, materialStage: row.stage, occurredAt: row.occurredAt,
+        file: { name: row.name, mimeType: "text/plain", buffer: Buffer.from(row.name) },
+      },
+    });
+    expect(response.status()).toBe(201);
+  }
+  await page.evaluate(({ projectId, past }) => {
+    sessionStorage.setItem("library-uploads:" + projectId + ":2", JSON.stringify(past));
+  }, { projectId, past });
+
+  let releaseB!: () => void, releaseReads!: () => void;
+  const holdB = new Promise<void>(resolve => { releaseB = resolve; });
+  const holdReads = new Promise<void>(resolve => { releaseReads = resolve; });
+  const receipts: string[] = [];
+  let reads = 0, posts = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/api/project-files/upload")) posts++;
+  });
+  await page.route("**/api/project-files/uploads/**", async route => {
+    const id = new URL(route.request().url()).pathname.split("/").pop()!;
+    receipts.push(id);
+    const response = await route.fetch();
+    if (id === past[1].id) await holdB;
+    await route.fulfill({ response });
+  });
+  await page.route(url => decodeURIComponent(url.pathname).split("/").pop()?.split(",").includes("project.get") === true,
+    async route => {
+      // Hold A's refresh and the independent foreground read until B has refreshed the cache.
+      const index = ++reads;
+      const response = await route.fetch();
+      if (index <= 2) await holdReads;
+      await route.fulfill({ response });
+    });
+
+  const dialog = page.getByRole("dialog", { name: "上传项目资料" });
+  try {
+    await page.locator(".fl-toolbar").getByRole("button", { name: "上传资料" }).click();
+    await expect(dialog.getByLabel("上传项 old-A.txt")).toContainText("已保存");
+    await expect.poll(() => reads).toBe(1);
+    await dialog.getByLabel("所属阶段").selectOption("程序开发");
+    await dialog.getByLabel("选择资料文件").setInputFiles({
+      name: "new.txt", mimeType: "text/plain", buffer: Buffer.from("new foreground document"),
+    });
+    await dialog.getByRole("button", { name: "保存到资料库" }).click();
+    await expect.poll(() => reads).toBe(2);
+    releaseB();
+    await expect(dialog.getByLabel("上传项 old-B.txt")).toContainText("已保存");
+    await expect.poll(() => reads).toBe(3);
+    expect(posts).toBe(0);
+  } finally {
+    releaseB();
+    releaseReads();
+  }
+
+  await expect(dialog.getByLabel("上传项 new.txt")).toContainText("已保存");
+  await expect(dialog).not.toContainText("无法读取项目版本");
+  await dialog.getByRole("button", { name: "关闭上传窗口" }).click();
+  expect(receipts.sort()).toEqual(past.map(row => row.id).sort());
+  expect(posts).toBe(1);
+  await expect(total).toHaveText("3");
+  await expect(nav.getByRole("button", { name: /^需求分析/ }).locator("small")).toHaveText("2");
+  await expect(nav.getByRole("button", { name: /^程序开发/ }).locator("small")).toHaveText("1");
+  const { items } = await api.projectMemory.listSources.query({ projectId });
+  expect(items.map(row => row.title).sort()).toEqual(["new.txt", "old-A.txt", "old-B.txt"]);
+});
+
+for (const accessLevel of ["restricted", "internal"] as const) {
+  test("upload stops before sending bytes when membership is revoked in a " + accessLevel + " project", async ({ page, browser }) => {
+    await loginProjectUser(page);
+    const api = projectApi(page);
+    const { id: projectId } = await api.project.create.mutate({
+      name: "Synthetic upload revocation " + accessLevel, businessType: "project", ownerUserId: 2, customerGroupId: 1, accessLevel,
+    });
+    await api.project.addMember.mutate({
+      projectId, userId: 3, role: "developer", expectedProjectVersion: (await api.project.get.query({ projectId })).project.version,
+    });
+    const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      const member = await context.newPage();
+      await loginProjectUser(member, "fixture-member");
+      await member.goto("/#/projects/" + projectId + "?tab=sources");
+      await member.locator(".fl-toolbar").getByRole("button", { name: "上传资料" }).click();
+      const dialog = member.getByRole("dialog", { name: "上传项目资料" });
+      await dialog.getByLabel("选择资料文件").setInputFiles({
+        name: "denied.txt", mimeType: "text/plain", buffer: Buffer.from("never upload"),
+      });
+      const detail = await api.project.get.query({ projectId });
+      await api.project.removeMember.mutate({
+        projectId, memberId: detail.members.find(row => row.userId === 3)!.id, expectedProjectVersion: detail.project.version,
+      });
+      let posts = 0;
+      member.on("request", request => {
+        if (request.method() === "POST" && request.url().endsWith("/api/project-files/upload")) posts++;
+      });
+      await dialog.getByRole("button", { name: "保存到资料库" }).click();
+      const message = accessLevel === "internal" ? "当前账号无权上传项目资料" : "无法读取项目版本";
+      await expect(dialog.getByLabel("上传项 denied.txt")).toContainText("失败：" + message);
+      expect(posts).toBe(0);
+      expect((await api.projectMemory.listSources.query({ projectId })).items).toHaveLength(0);
+    } finally { await context.close(); }
+  });
+}
