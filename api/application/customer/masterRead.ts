@@ -15,12 +15,24 @@ export function requireMasterRead(actor: CustomerReader, groupId: number) {
   return authorize(actor, header);
 }
 
-function authorize(actor: CustomerReader, header: NonNullable<ReturnType<typeof masterHeader>>) {
+type MasterHeader = NonNullable<ReturnType<typeof masterHeader>>;
+
+function masterAccess(actor: CustomerReader, header: MasterHeader) {
   const { group, profile } = header;
   const follower = profile?.initialFollowerUserId;
   const canWrite = canMaintainMaster(actor, follower, follower == null && canWriteCustomerGroupIn(actor, group.id, getDb()));
-  if (!canReadMaster(group.id, canWrite)) denyMaster();
+  return { canWrite, canRead: canReadMaster(group.id, canWrite) };
+}
+
+function authorize(actor: CustomerReader, header: MasterHeader) {
+  const { canWrite, canRead } = masterAccess(actor, header);
+  if (!canRead) denyMaster();
   return canWrite;
+}
+
+export function canReadCustomerMaster(actor: CustomerReader, groupId: number) {
+  const header = masterHeader({ groupId });
+  return header !== null && masterAccess(actor, header).canRead;
 }
 
 export function readCustomerMaster(actor: CustomerReader, key: { groupId: number } | { name: string }) {

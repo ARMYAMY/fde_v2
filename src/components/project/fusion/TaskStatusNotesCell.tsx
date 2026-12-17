@@ -138,8 +138,10 @@ export function TaskStatusNotesCell({ task, model, field, editable }: {
         : <span className={"p2-status " + (task.status === "blocked" ? "blocked" : task.status === "done" ? "done" : task.status === "in_progress" ? "active" : "neutral")}>
           <span className="p2-status-point" />{statusText(task.status)}</span>}
     </button> : <div className="p24-text-value is-readonly">{field === "notes" ? saved : statusText(task.status)}</div> : <div className="min-w-0 space-y-1">
-      <p className="break-words text-xs text-zinc-500" style={{ overflowWrap: "anywhere" }}>已保存：{saved}</p>
-      {field === "status" && <select className="p1-select p15-status-select" autoFocus
+      {(error || oversized) && <p className="break-words text-xs text-zinc-500" style={{ overflowWrap: "anywhere" }}>
+        已保存：{saved}
+      </p>}
+      {field === "status" && <select className="p1-select p15-status-select block" autoFocus
         aria-label="任务状态" disabled={pending || !editable} value={status}
         onChange={event => {
           const next = event.target.value as Status; setStatus(next); setError("");
@@ -156,13 +158,13 @@ export function TaskStatusNotesCell({ task, model, field, editable }: {
               event.preventDefault(); void save();
             }
           }} />
-        <p className={"text-xs " + (oversized ? "text-red-600" : "text-zinc-500")}>
-          {text.length}/5000 字（不计首尾空白）{oversized ? "，超限，完整草稿已保留" : ""}
-        </p>
+        {oversized && <p className="text-xs text-red-600">
+          {text.length}/5000 字（不计首尾空白），超限，完整草稿已保留
+        </p>}
       </>}
-      <p role={error ? "alert" : "status"} className="break-words text-xs text-zinc-500">
-        {pending ? "正在保存并核对…" : error || "未保存草稿，离开输入框自动保存"}
-      </p>
+      {(pending || error) && <p role={error ? "alert" : "status"} className="break-words text-xs text-zinc-500">
+        {pending ? "正在保存并核对…" : error}
+      </p>}
       {error && <button type="button" className="text-xs underline" disabled={pending || !editable || oversized}
         onClick={() => void save(status, true)}>核对后按最新版本重试</button>}
     </div>}
