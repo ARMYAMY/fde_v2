@@ -235,6 +235,7 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     reqs,
     tasks,
     byRequirement,
+    taskOrders: plan.data?.taskOrders,
     groups,
     local,
     setLocal,

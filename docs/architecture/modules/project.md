@@ -1,5 +1,13 @@
 # 项目管理模块
 
+### #325 同一需求内的任务顺序
+
+需求卡片用 [拖动交互](../../../src/features/project/requirements/taskDrag.ts) 和 [保存队列](../../../src/features/project/requirements/useTaskOrder.ts) 调整展示顺序。约束见 [排序契约](../../../contracts/taskOrder.ts) 与 [纯规则](../../../domain/project/taskOrder.ts)。仅需求卡片读取 projectPlan.list 的 taskOrders，日历与甘特仍使用原计划顺序。
+
+projectPlan.reorderTasks 委托 [排序用例](../../../api/application/project/taskOrder.ts) 和 [仓储](../../../db/repositories/project-plan/taskOrder.ts)。在 IMMEDIATE 事务内核对账号、编辑权限、项目及需求范围、唯一归属、版本和完整排列，再由 writeMemoryChange 同步写入项目修订、审计、事件及 Outbox。每条需求最后一条 project_plan.tasks_reordered 事件记录有序关联 ID。关联删除后自动退出，新关联按任务 ID 追加。版本绑定事件及有效关联，重放校验操作者、操作 ID 和原请求内容。保留这些事件是恢复手动顺序的必要条件。
+
+无数据库结构改动。无历史顺序的任务按 ID 展示，回退旧客户端仍可按 ID 查看。验证见 [集成测试](../../../tests/integration/taskOrder.test.ts) 与 [浏览器测试](../../../tests/e2e/task-order.spec.ts)。
+
 负责商机／项目列表与详情、成员、阶段、状态和基础信息；资料／AI、需求计划和交付属于关联子模块，修改时分别核对。主要维护人、替补检查人：待团队指定。
 
 ## 当前实现入口
