@@ -137,6 +137,13 @@ export async function submitBatchItem(
     const { response, body } = await requestJson("/api/project-files/upload", context, 120_000, form);
     if (response.ok && body?.operationId === item.id && validId(body.item?.id))
       return saved(item, body.item.id, body.duplicate);
+    if (response.status === 409) {
+      // A concurrent POST can also return 409 while the original writer is still running.
+      const checked = await reconcile(item, projectId, context);
+      if (checked.state === "failed" && typeof body?.error === "string" && body.error && !body.error.includes("待确认"))
+        return { ...checked, message: body.error };
+      return checked;
+    }
     if ([400,401,403,404,412,413,415,507].includes(response.status)) {
       const fallback = response.status === 413 ? "上传请求超过大小限制，单文件最大 50 MiB"
         : [401,403].includes(response.status) ? "请检查登录状态和项目权限" : "请检查文件、权限与容量";

@@ -3,7 +3,7 @@ import { syntheticWordAndSlides } from "../support/projectZipDocuments";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
 for (const width of [1440,390]) test(`batch uploads show partial results and reconcile lost responses at ${width}px`, async ({page,browser},info) => {
-  await page.setViewportSize({width,height:900});
+  await page.setViewportSize({width,height:width === 390 ? 844 : 900});
   const errors:string[]=[]; page.on("pageerror",error=>errors.push(error.message));
   await loginProjectUser(page);
   const api=projectApi(page);
@@ -42,6 +42,20 @@ for (const width of [1440,390]) test(`batch uploads show partial results and rec
     await member.goto(`/#/projects/${projectId}?tab=sources`); await member.reload();
     expect((await projectApi(member).projectMemory.listSources.query({projectId})).items).toHaveLength(2);
   } finally {await context.close();}
+  // Count console errors on successful requests separately from the deliberate abort and invalid image.
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await dialog.getByLabel("所属阶段").selectOption("需求分析");
+  await dialog.getByLabel("选择资料文件").setInputFiles([
+    { name: "合成方案.docx", mimeType: "application/octet-stream", buffer: syntheticWordAndSlides().docx },
+    { name: "合成说明.md", mimeType: "text/markdown", buffer: Buffer.from("# Synthetic") },
+  ]);
+  await start.click();
+  await expect(dialog.getByText("已保存 4 · 失败 1 · 上传中 0")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "关闭上传窗口" })).toBeEnabled();
+  expect(posts).toBe(6);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+  await info.attach("saved-" + width, { body: await page.screenshot(), contentType: "image/png" });
 });
 
 test("stalled upload and receipt bodies time out, release the queue and allow reconciliation", async ({ page }) => {

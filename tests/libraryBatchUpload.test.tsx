@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readUploads, recoveryKey, trackUpload } from "../src/features/project/library/uploadRecovery";
 import { afterEach, expect, it, vi } from "vitest";
 import { selectBatchFile, submitBatchItem } from "../src/features/project/library/batchUpload";
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -133,4 +134,31 @@ it("only resends after explicit retry and fresh lookup, reusing the same file pa
     expect(retry.get(field)).toBe(original.get(field));
   expect(retry.get("expectedProjectVersion")).toBe("9");
   expect(await retry.get("file").text()).toBe("synthetic");
+});
+
+it("shows a specific conflict only after the original write is known to have failed", async () => {
+  const selected = item();
+  const fetcher = vi.fn().mockResolvedValueOnce(json({ error: "存在同名资料，请改名" }, 409))
+    .mockResolvedValueOnce(json({ operation: { operationId: selected.id, state: "failed" } }));
+  vi.stubGlobal("fetch", fetcher);
+  expect(await submitBatchItem(selected, 1, async () => 0)).toMatchObject({
+    id: selected.id, state: "failed", message: "存在同名资料，请改名",
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("restores only the matching project and account, without a cached file or cached success", () => {
+  const selected = item();
+  const key = recoveryKey(1, 3);
+  expect(trackUpload(key, { ...selected, pending: true, state: "saved", sourceDocumentId: 45 }, true)).toBe(true);
+  expect(readUploads(recoveryKey(2, 3))).toEqual([]);
+  expect(readUploads(recoveryKey(1, 4))).toEqual([]);
+  const [restored] = readUploads(key);
+  expect(restored).toMatchObject({ id: selected.id, occurredAt: selected.occurredAt, stage: selected.stage,
+    pending: true, state: "unknown" });
+  expect(restored.file).toBeUndefined();
+  expect(restored.sourceDocumentId).toBeUndefined();
+  expect(sessionStorage.getItem(key)).not.toContain('"file"');
+  expect(trackUpload(key, restored, false)).toBe(true);
+  expect(sessionStorage.getItem(key)).toBeNull();
 });
