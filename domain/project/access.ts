@@ -4,6 +4,8 @@ export type ProjectActor = { id: number; role: string };
 export type ProjectResource = {
   ownerUserId: number;
   accessLevel: string;
+  // Only hydrated by the server, for this object and reader. Never a membership.
+  approvedReaderId?: number;
 };
 export type ProjectMembership = {
   role: string;
@@ -29,7 +31,7 @@ export function buildProjectAbility(
   const isOwner = project.ownerUserId === actor.id || membership?.role === "owner";
   const canRead =
     project.accessLevel === "internal" ||
-    (project.accessLevel === "restricted" && membership !== null) ||
+    (project.accessLevel === "restricted" && (membership !== null || project.approvedReaderId === actor.id)) ||
     (project.accessLevel === "confidential" &&
       (isOwner || membership?.canViewConfidential === 1));
   if (canRead) can("read", "Project");
