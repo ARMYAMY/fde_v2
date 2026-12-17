@@ -26,6 +26,10 @@ vi.mock("../queries/connection", async importOriginal => {
   return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
 });
 
+import { addQuoteMemory } from "../services/quoteAgentTools";
+import { executeQuoteAiTask, prepareQuoteAiTaskSnapshot } from "../services/quoteAiTaskHandlers";
+import { assertContractContribution, assertQuoteContribution } from "../services/quoteAccess";
+import { migrateQuoteContractAiReviews } from "../services/quoteContractReviewSchema";
 import { appRouter } from "../router";
 import { quoteScope, contractScope, quoteProjectLinkScope } from "../repositories/accessScope";
 import { loadQuoteAccess, assertQuoteReadable, assertContractReadable } from "../services/quoteAccess";
@@ -201,6 +205,28 @@ describe("accessRequest.searchTargets", () => {
 });
 
 describe("accessRequest.submit", () => {
+  it("switches master access and application eligibility without transferring the project", async () => {
+    const from = createUser("user", "previous");
+    const to = createUser("user", "next");
+    const before = callerFor(from);
+    const after = callerFor(to);
+    const group = await before.customerGroup.createMaster({ name: "交接客户" });
+    const groupId = group.id;
+    const project = db.insert(schema.projects).values({ code: "HANDOVER", name: "独立项目",
+      customerGroupId: groupId, ownerUserId: from.id, accessLevel: "restricted" }).returning().get();
+    const input = { objectType: "customer" as const, objectId: groupId, reason: "查看" };
+    expect(await before.accessRequest.submit(input)).toEqual({ status: "already_readable" });
+    await expect(after.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await before.customerGroup.transferOwner({ groupId, expectedOwnerUserId: from.id, ownerUserId: to.id });
+    await expect(before.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(before.customerGroup.updateMaster({ groupId, name: "旧负责人修改" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await before.accessRequest.submit(input)).toMatchObject({ status: "pending", created: true });
+    expect(await after.accessRequest.submit(input)).toEqual({ status: "already_readable" });
+    expect(await after.customerGroup.getMaster({ groupId })).toMatchObject({ canWrite: true, ownerUserId: to.id });
+    await after.customerGroup.updateMaster({ groupId, name: group.name, industry: "制造" });
+    expect(sqlite.prepare("SELECT owner_user_id FROM projects WHERE id=?").pluck().get(project.id)).toBe(from.id);
+  });
+
   it("rechecks a first visit added after search before creating a pending request", async () => {
     const visitor = callerFor(createUser("user", "visitor"));
     const other = createUser("user", "other");
@@ -432,6 +458,24 @@ describe("accessRequest.decide", () => {
     const quoteId = db.select().from(schema.quotes).where(eq(schema.quotes.projectId, target.id)).get()!.id;
     await assertQuoteReadable(reader, quoteId);
     await assertContractReadable(reader, target.id);
+    migrateQuoteContractAiReviews(sqlite);
+    const memory = { quoteId, kind: "feedback" as const, content: "仅供独立参与者填写" };
+    await expect(api.quoteMemory.add(memory)).rejects.toMatchObject(forbidden);
+    await expect(addQuoteMemory(reader, { ...memory, kind: "outcome" })).rejects.toMatchObject(forbidden);
+    const review = { contractId: target.id, revisionNo: 0, editToken: "fixture" };
+    await expect(api.quoteContract.aiReview({ contractId: target.id })).rejects.toMatchObject(forbidden);
+    await expect(prepareQuoteAiTaskSnapshot("contractReview", review, reader.id)).rejects.toMatchObject(forbidden);
+    await expect(executeQuoteAiTask("contractReview", review, reader.id, new AbortController().signal))
+      .rejects.toMatchObject(forbidden);
+    expect(sqlite.prepare("SELECT count(*) FROM quote_memory_notes").pluck().get()).toBe(0);
+    expect(sqlite.prepare("SELECT count(*) FROM quote_contract_ai_reviews").pluck().get()).toBe(0);
+    await assertQuoteContribution(owner, quoteId);
+    await assertContractContribution(owner, target.id);
+    sqlite.prepare("INSERT INTO user_permissions (user_id,permission,granted_by) VALUES (?, 'quote:approve',?)")
+      .run(reader.id, owner.id);
+    await assertQuoteContribution(reader, quoteId);
+    await assertContractContribution(reader, target.id);
+    sqlite.prepare("DELETE FROM user_permissions WHERE user_id=?").run(reader.id);
     await expect(assertContractReadable(reader, other.id)).rejects.toMatchObject(hidden);
     const access = await loadQuoteAccess(reader, quoteId);
     const q = buildQuoteAbility(reader, access.quote, access.projectContext, access.grants);

@@ -2,6 +2,8 @@ import { useTaskTitles, TaskTitleCancelled } from "./useTaskTitles";
 import { DeleteTaskButton } from "./DeleteTaskButton";
 import { planDatesError } from "../../../../domain/project/planDates";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
+import { isBrowserProject } from "./demo/enabled";
+import { useTaskRequirementRepair } from "@/features/project/requirements/useTaskRequirementRepair";
 import { useRef, useState } from "react";
 import { TaskStatusNotesCell } from "./TaskStatusNotesCell";
 import { trpc } from "@/providers/trpc";
@@ -81,6 +83,10 @@ function TaskCard({
   const inFlight = useRef(false);
   const titleApproval = useRef<string | undefined>(undefined);
   const canEdit = editable && model.canWrite && model.planEnabled;
+  const { cardRef, needsRepair } = useTaskRequirementRepair(
+    task,
+    canEdit && model.canManage && !isBrowserProject(model.projectId)
+  );
   const canStatus =
     canEdit && (model.canManage || user?.id === task.ownerUserId);
   const canField = (next: Field) =>
@@ -216,6 +222,7 @@ function TaskCard({
   }
   return (
     <article
+      ref={cardRef}
       data-task-id={editable ? task.id : undefined}
       data-task-navigation-target={focused || undefined}
       tabIndex={focused ? -1 : undefined}
@@ -373,8 +380,16 @@ function TaskCard({
       )}
       <TaskStatusNotesCell task={task} model={model} field="notes" editable={canEdit} />
       {titles.confirmation}
-      {canEdit && <TaskRequirementEditor task={task} projectId={model.projectId} requirements={model.reqs}
-        canManage={model.canManage} disabled={model.busy} onSaved={model.refresh} />}
+      {canEdit && needsRepair && (
+        <TaskRequirementEditor
+          task={task}
+          projectId={model.projectId}
+          requirements={model.reqs}
+          canManage={model.canManage}
+          disabled={model.busy}
+          onSaved={model.refresh}
+        />
+      )}
     </article>
   );
 }
