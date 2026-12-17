@@ -502,8 +502,9 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
         {localFiles.length > 0 && <p>此浏览器另有 {localFiles.length} 份本地资料，未计入共享列表和数量，不会自动上传或迁移。</p>}
         {localFiles.map(file => <button key={file.id} className="fl-link" onClick={() => setPreview(file.id)}>{file.name}</button>)}
       </aside>}
-      {upload && editable && (
+      {upload && editable && user && (
         <BatchUploadDocuments
+          actorId={user.id}
           stage={
             materialStages.includes(category)
               ? category
@@ -516,7 +517,7 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
           projectId={projectId}
           latestVersion={latestVersion}
           onChanged={refresh}
-          onClose={() => setUpload(false)}
+          onClose={saved => { setUpload(false); if (saved) notify.success(saved); }}
         />
       )}
       {selectedFile && user && (

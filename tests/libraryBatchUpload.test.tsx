@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { selectBatchFile, submitBatchItem } from "../src/features/project/library/batchUpload";
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const item = () => selectBatchFile(new File(["synthetic"], "fixture.txt"), "需求分析");
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 it("distinguishes deliberate selections from stable retries and never reuploads confirmed success", async () => {
@@ -24,15 +24,33 @@ it("recovers a lost successful response by query without a second POST", async (
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(fetcher.mock.calls[1][0]).toContain("/uploads/" + selected.id);
 });
-it("keeps unknown null or inaccessible receipts unknown and does not POST", async () => {
-  for (const response of [json({ operation: null }), json({ error: "denied" }, 403)]) {
-    const fetcher = vi.fn().mockResolvedValue(response);
+it.each(["null", "pending", "denied", "mismatch", "invalid", "offline"])(
+  "bounds %s receipt checks without claiming success or starting a POST", async kind => {
+    vi.useFakeTimers();
+    const selected = item();
+    const fetcher = vi.fn(async () => {
+      if (kind === "offline") throw Error("offline");
+      if (kind === "denied") return json({ error: "denied" }, 403);
+      return json({ operation: kind === "null" ? null : {
+        operationId: kind === "mismatch" ? "another" : selected.id,
+        state: kind === "pending" ? "pending" : "saved", sourceDocumentId: kind === "invalid" ? 0 : 8,
+      } });
+    });
     vi.stubGlobal("fetch", fetcher);
-    const result = await submitBatchItem({ ...item(), state: "unknown" }, 1, async () => 0);
-    expect(result.state).toBe("unknown");
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    const work = submitBatchItem({ ...selected, state: "unknown" }, 1, async () => 0);
+    await vi.runAllTimersAsync();
+    const result = await work;
+    expect(result).toMatchObject({ state: "unknown", message: expect.stringContaining("无法确认") });
+    expect(fetcher).toHaveBeenCalledTimes(kind === "denied" ? 1 : 4);
+    if (kind === "pending") {
+      const retry = submitBatchItem(result, 1, async () => 0, { retry: true });
+      await vi.runAllTimersAsync();
+      expect((await retry).pending).toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(8);
+    }
+    for (const call of vi.mocked(fetch).mock.calls) expect(call[1]?.method).toBe("GET");
   }
-});
+);
 it("retries a definite failure with the exact ID, date, stage and a fresh version", async () => {
   const selected = { ...item(), state: "failed" as const };
   const fetcher = vi.fn().mockResolvedValueOnce(json({ operation: { operationId: selected.id, state: "failed" } }))
@@ -76,12 +94,43 @@ it("reports a plain-text 413 without querying an operation that never reached th
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it.each([201, 502])("reconciles an unreadable HTTP %i upload response before reporting a result", async status => {
+it.each([201, 500, 502])("recovers from unreadable HTTP %i, null and pending before success", async status => {
+  vi.useFakeTimers();
   const selected = item();
   const fetcher = vi.fn().mockResolvedValueOnce(new Response("not JSON", { status }))
-    .mockResolvedValueOnce(json({ operation: null }));
+    .mockResolvedValueOnce(json({ operation: null }))
+    .mockResolvedValueOnce(json({ operation: { operationId: selected.id, state: "pending" } }))
+    .mockResolvedValueOnce(json({ operation: { operationId: selected.id, state: "saved", sourceDocumentId: 7 } }));
   vi.stubGlobal("fetch", fetcher);
-  expect(await submitBatchItem(selected, 1, async () => 0)).toMatchObject({ id: selected.id, state: "unknown" });
-  expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(fetcher.mock.calls[1][0]).toContain("/uploads/" + selected.id);
+  const work = submitBatchItem(selected, 1, async () => 0, { actorId: 3 });
+  await vi.runAllTimersAsync();
+  expect(await work).toMatchObject({ id: selected.id, state: "saved", sourceDocumentId: 7 });
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(["POST", "GET", "GET", "GET"]);
+  for (const [url, init] of fetcher.mock.calls.slice(1)) {
+    expect(url).toContain("/uploads/" + selected.id);
+    expect(init.headers["X-Upload-Actor"]).toBe("3");
+  }
+});
+
+it("only resends after explicit retry and fresh lookup, reusing the same file parameters", async () => {
+  vi.useFakeTimers();
+  const selected = item();
+  const fetcher = vi.fn().mockRejectedValueOnce(Error("connection reset"))
+    .mockImplementation(async () => json({ operation: null }));
+  vi.stubGlobal("fetch", fetcher);
+  const work = submitBatchItem(selected, 1, async () => 7);
+  await vi.runAllTimersAsync();
+  const unresolved = await work;
+  expect(unresolved.state).toBe("unknown");
+  expect(fetcher).toHaveBeenCalledTimes(5);
+  fetcher.mockResolvedValueOnce(json({ operation: null }))
+    .mockResolvedValueOnce(json({ operationId: selected.id, item: { id: 17 } }, 201));
+  expect((await submitBatchItem(unresolved, 1, async () => 9, { retry: true })).state).toBe("saved");
+  expect(fetcher.mock.calls[5][1].method).toBe("GET");
+  const original = fetcher.mock.calls[0][1].body;
+  const retry = fetcher.mock.calls[6][1].body;
+  for (const field of ["operationId", "title", "materialStage", "occurredAt", "projectId"])
+    expect(retry.get(field)).toBe(original.get(field));
+  expect(retry.get("expectedProjectVersion")).toBe("9");
+  expect(await retry.get("file").text()).toBe("synthetic");
 });

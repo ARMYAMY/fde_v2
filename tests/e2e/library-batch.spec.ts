@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { syntheticWordAndSlides } from "../support/projectZipDocuments";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
 for (const width of [1440,390]) test(`batch uploads show partial results and reconcile lost responses at ${width}px`, async ({page,browser},info) => {
@@ -84,15 +85,14 @@ test("stalled upload and receipt bodies time out, release the queue and allow re
   await dialog.getByRole("button", { name: "保存到资料库" }).click();
   for (const method of ["POST", "GET"]) {
     await expect(page.locator("html")).toHaveAttribute("data-stalled", method);
-    await page.clock.fastForward(120_000);
+    await expect(dialog.getByText("已保存 0 · 失败 0 · 上传中 2")).toBeVisible();
+    await page.clock.fastForward(method === "POST" ? 120_000 : 4_000);
   }
   const first = dialog.getByLabel("上传项 first.txt");
-  await expect(first).toContainText("结果待确认");
-  await expect(dialog.getByLabel("上传项 next.txt")).toContainText("已保存");
-  const retry = first.getByRole("button", { name: "核对结果" });
-  await expect(retry).toBeEnabled();
-  await retry.click();
   await expect(first).toContainText("已保存");
+  await expect(dialog.getByLabel("上传项 next.txt")).toContainText("已保存");
+  await expect(dialog).not.toContainText(/待确认|核对结果|等待上传/);
+  await expect(dialog.getByText("已保存 2 · 失败 0 · 上传中 0")).toBeVisible();
   expect(posts).toHaveLength(2);
   expect(lookups).toHaveLength(2);
   expect(lookups[1]).toBe(lookups[0]);
@@ -121,7 +121,55 @@ test("a gateway HTML 413 counts as failed and the next file is saved", async ({ 
   await expect(rejected.getByRole("status")).toContainText(/失败.*50\s*MiB/);
   await expect(dialog.getByLabel("上传项 valid.txt")).toContainText("已保存");
   await expect(rejected.getByRole("button", { name: "重试此项" })).toBeEnabled();
-  await expect(dialog.getByText(/已保存 1 · 失败 1 · 待确认 0/)).toBeVisible();
+  await expect(dialog.getByText(/已保存 1 · 失败 1 · 上传中 0/)).toBeVisible();
   const { items } = await api.projectMemory.listSources.query({ projectId });
   expect(items.map(source => source.title)).toEqual(["valid.txt"]);
+});
+
+test("DOCX survives a stopped response and reload without a new POST, preserving stage counts and bytes", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({
+    name: "Synthetic DOCX recovery", businessType: "project", ownerUserId: 2, customerGroupId: 1,
+  });
+  await page.goto("/#/projects/" + projectId + "?tab=sources");
+  const open = page.locator(".fl-toolbar").getByRole("button", { name: "上传资料" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "上传项目资料" });
+  const name = "合成技术方案.docx";
+  const buffer = syntheticWordAndSlides().docx;
+  await dialog.getByLabel("所属阶段").selectOption("程序开发");
+  await dialog.getByLabel("选择资料文件").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+  let posts = 0;
+  await page.route("**/api/project-files/upload", async route => {
+    posts++;
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    await route.abort();
+  });
+  const lookup = "**/api/project-files/uploads/**";
+  await page.route(lookup, route => route.fulfill({ json: { operation: null } }));
+  const first = page.waitForResponse(lookup);
+  await dialog.getByRole("button", { name: "保存到资料库" }).click();
+  const url = (await first).url();
+  await dialog.getByRole("button", { name: "停止上传" }).click();
+  await expect(dialog.getByLabel("上传项 " + name)).toContainText("无法确认是否保存");
+  await page.unroute(lookup);
+  await page.reload();
+  const read = page.waitForResponse(url);
+  await open.click();
+  expect((await read).status()).toBe(200);
+  await expect(dialog.getByLabel("上传项 " + name)).toContainText("已保存");
+  await dialog.getByRole("button", { name: "关闭上传窗口" }).click();
+  await expect(dialog).toBeHidden();
+  expect(posts).toBe(1);
+  const nav = page.getByRole("navigation", { name: "项目资料分类" });
+  for (const label of ["全部资料", "程序开发"])
+    await expect(nav.getByRole("button", { name: new RegExp(label) }).locator("small")).toHaveText("1");
+  await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  const { items } = await api.projectMemory.listSources.query({ projectId });
+  expect(items).toHaveLength(1);
+  const download = await page.request.get("/api/project-files/" + items[0].id + "/download");
+  expect(download.status()).toBe(200);
+  expect((await download.body()).equals(buffer)).toBe(true);
 });

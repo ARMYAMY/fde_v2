@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -7,46 +7,98 @@ import { libraryExtensions, libraryStages } from "@contracts/libraryUpload";
 import { libraryBatchLimit } from "@contracts/libraryBatchUpload";
 import { selectBatchFile, submitBatchItem } from "./batchUpload";
 import type { BatchItem } from "./batchUpload";
+import { fileDigest, readUploads, recoveryKey, trackUpload } from "./uploadRecovery";
 
-const labels = { waiting: "等待上传", uploading: "上传中", saved: "已保存", failed: "失败", unknown: "结果待确认" };
-export function BatchUploadDocuments({ projectId, stage, latestVersion, onChanged, onClose }: {
-  projectId: number; stage: string; latestVersion: () => Promise<number>;
-  onChanged: () => Promise<unknown>; onClose: () => void;
+const labels = { waiting: "", uploading: "上传中", saved: "已保存", failed: "失败", unknown: "失败" };
+
+async function bounded<T>(work: () => Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work(), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Error("读取超时")), 15_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function BatchUploadDocuments({ projectId, actorId, stage, latestVersion, onChanged, onClose }: {
+  projectId: number; actorId: number; stage: string; latestVersion: () => Promise<number>;
+  onChanged: () => Promise<unknown>; onClose: (saved?: string) => void;
 }) {
-  const [items, setItems] = useState<BatchItem[]>([]);
+  const key = recoveryKey(projectId, actorId);
+  const [restored] = useState(() => readUploads(key));
+  const [items, setItems] = useState<BatchItem[]>(() => restored.map(row => ({ ...row, state: "uploading" })));
   const [category, setCategory] = useState(stage);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(restored.length > 0);
   const [error, setError] = useState("");
-  const lock = useRef(false);
+  const lock = useRef<AbortController | null>(null);
   const confirm = useConfirm();
   function add(files: File[]) {
-    if (lock.current) return;
+    if (lock.current || busy) return;
     if (items.length + files.length > libraryBatchLimit) { setError("每批最多20个文件，请分批选择"); return; }
+    if (files.some(file => items.some(row => row.state === "unknown" && row.name === file.name))) {
+      setError("同名文件有未完成的上传，请在原条目继续"); return;
+    }
     setItems(old => [...old, ...files.map(file => selectBatchFile(file, category))]); setError("");
   }
-  async function run(batch: BatchItem[]) {
+  function replace(item: BatchItem) {
+    setItems(old => old.map(row => row.id === item.id ? item : row));
+  }
+  async function run(batch: BatchItem[], retry = false, replacement?: File) {
     if (lock.current) return;
-    lock.current = true; setBusy(true); setError("");
+    const controller = new AbortController();
+    const { signal } = controller;
+    lock.current = controller; setBusy(true); setError("");
+    const track = (item: BatchItem, keep: boolean) => {
+      if (!trackUpload(key, item, keep)) setError("浏览器无法记录进度，请勿刷新页面");
+    };
+    setItems(old => old.map(row => batch.some(item => item.id === row.id)
+      ? { ...row, state: "uploading", message: undefined } : row));
     try {
-      for (const item of batch) {
-        setItems(old => old.map(row => row.id === item.id ? { ...row, state: "uploading" } : row));
-        const result = await submitBatchItem(item, projectId, latestVersion);
-        setItems(old => old.map(row => row.id === item.id ? result : row));
+      for (const original of batch) {
+        if (signal.aborted) { replace(original); continue; }
+        let item = original;
+        if (replacement) {
+          try {
+            if (!original.digest || replacement.name !== original.name ||
+                await bounded(() => fileDigest(replacement)) !== original.digest) {
+              replace(original); setError("文件与原操作不一致，无法重试"); continue;
+            }
+            item = { ...original, file: replacement };
+          } catch { replace(original); setError("无法读取文件，请重新选择"); continue; }
+        } else if (original.file && !item.digest) {
+          const file = original.file;
+          try { item = { ...item, digest: await bounded(() => fileDigest(file)) }; }
+          catch { replace({ ...original, state: "failed", message: "无法读取文件，请重新选择" }); continue; }
+        }
+        if (signal.aborted) { replace(original); continue; }
+        const result = await submitBatchItem(item, projectId, () => bounded(latestVersion), {
+          actorId, signal, retry, remember: row => track(row, true),
+        });
+        track(result, result.state === "unknown");
+        replace(result);
         if (result.state === "saved") {
           try {
-            await onChanged();
-            if (items.length === 1 && item.state === "waiting") onClose();
+            await bounded(onChanged);
+            if (!signal.aborted && items.length === 1 && item.state === "waiting") onClose(result.message ?? "资料已保存");
           } catch {
             setError("资料已保存，列表刷新失败，请重新读取");
           }
         }
       }
-    } finally { lock.current = false; setBusy(false); }
+    } finally { lock.current = null; setBusy(false); }
   }
+  useEffect(() => {
+    // A restored row never starts a POST. Schedule after mount to avoid a StrictMode replay.
+    const timer = setTimeout(() => { if (restored.length) void run(restored); }, 0);
+    return () => { clearTimeout(timer); lock.current?.abort(); };
+  }, [restored]);
+
   async function close() {
     if (lock.current) return;
     if (items.some(row => row.state !== "saved") && !(await confirm({
-      title: "关闭上传结果？", description: "已保存资料保留；未完成队列仅在当前窗口，关闭后将无法继续核对。", confirmLabel: "关闭",
+      title: "关闭上传结果？", description: "已保存资料保留。关闭后需重新选择未上传文件，重新打开时会自动查询未返回结果的操作。", confirmLabel: "关闭",
     }))) return;
     onClose();
   }
@@ -68,17 +120,26 @@ export function BatchUploadDocuments({ projectId, stage, latestVersion, onChange
               add(Array.from(event.target.files ?? [])); event.target.value = "";
             }} />
         </label>
-        {items.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b py-2 text-xs" aria-label={"上传项 " + item.file.name}>
-          <span className="min-w-0 flex-1 break-all">{item.file.name} · {item.stage}</span>
-          <span role="status">{labels[item.state]}{item.message ? "：" + item.message : ""}</span>
-          {(item.state === "failed" || item.state === "unknown") && <Button size="sm" variant="outline" disabled={busy}
-            onClick={() => void run([item])}>{item.state === "unknown" ? "核对结果" : "重试此项"}</Button>}
+        {items.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b py-2 text-xs" aria-label={"上传项 " + item.name}>
+          <span className="min-w-0 flex-1 break-all">{item.name} · {item.stage}</span>
+          {labels[item.state] && <span role="status">{labels[item.state]}{item.message ? "：" + item.message : ""}</span>}
+          {(item.state === "failed" || item.state === "unknown") && <>
+            {(item.file || item.state === "unknown") && <Button size="sm" variant="outline" disabled={busy}
+              onClick={() => void run([item], true)}>重试此项</Button>}
+            {!item.file && item.digest && !item.pending && <label className="cursor-pointer underline">重新选择原文件
+              <input type="file" className="sr-only" disabled={busy} onChange={event => {
+                const file = event.target.files?.[0]; event.target.value = "";
+                if (file) void run([item], true, file);
+              }} />
+            </label>}
+          </>}
         </div>)}
-        <p role="status">已保存 {count("saved")} · 失败 {count("failed")} · 待确认 {count("unknown")} · 等待 {count("waiting")} · 上传中 {count("uploading")}</p>
+        <p role="status">已保存 {count("saved")} · 失败 {count("failed") + count("unknown")} · 上传中 {count("uploading")}</p>
         {error && <p role="alert">{error}</p>}
       </div>
       <DialogFooter>
-        <Button variant="outline" disabled={busy} onClick={() => void close()}>关闭上传窗口</Button>
+        {busy ? <Button variant="outline" onClick={() => lock.current?.abort()}>停止上传</Button>
+          : <Button variant="outline" onClick={() => void close()}>关闭上传窗口</Button>}
         <Button disabled={busy || !count("waiting")} onClick={() => void run(items.filter(row => row.state === "waiting"))}>
           {busy ? "逐项上传中…" : "保存到资料库"}
         </Button>
