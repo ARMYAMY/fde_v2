@@ -1,3 +1,4 @@
+import { hasProjectGrant } from "../../../db/repositories/access/grants";
 import { TRPCError } from "@trpc/server";
 import type { ProjectActor } from "../../../domain/project/access";
 import { isLibrarySourceActive } from "../../../domain/project/libraryAvailability";
@@ -19,10 +20,11 @@ export async function downloadLibraryOriginal(
     const item = findLibraryOriginal(id);
     if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "文件不存在" });
     const access = await requireProjectAccess(actor, item.projectId, "read");
-    if (!access.canReadRaw)
+    // The expected snapshot belongs to bulk ZIP export, not a single-file download.
+    if (!access.canReadRaw && (expected || !hasProjectGrant(actor.id, item.projectId)))
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: "只有项目成员和管理员可以下载原文件",
+        message: "当前账号无权下载该项目原文件",
       });
     const current = findLibraryOriginal(id);
     if (!current || current.projectId !== item.projectId || !isLibrarySourceActive(current) || !current.storageKey)

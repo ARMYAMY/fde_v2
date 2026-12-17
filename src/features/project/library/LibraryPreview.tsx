@@ -85,7 +85,8 @@ export function LibraryPreview({
         );
         if (!row) throw new Error("该资料已不可用或当前账号无权访问。");
         setSource(row);
-        if (!allowRaw || !list.canReadRaw) {
+        const grant = list.grantedFileIds;
+        if (!allowRaw || (!list.canReadRaw && grant === undefined)) {
           setContent({
             kind: "info",
             message: "当前账号仅可查看资料信息。",
@@ -93,7 +94,8 @@ export function LibraryPreview({
           });
           return;
         }
-        if (!row.storageKey) {
+        const downloadable = list.canReadRaw ? !!row.storageKey : grant?.includes(row.id) === true;
+        if (!downloadable) {
           const history =
             !row.originalFileName &&
             !row.fileSha256 &&

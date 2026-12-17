@@ -171,3 +171,49 @@ test("a missing original and a network interruption never fall back to the old b
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(dialog.getByText(stale, { exact: true })).toHaveCount(0);
 });
+
+test("approved project readers can preview and download only that project without gaining upload rights", async ({ page, browser }) => {
+  await loginProjectUser(page);
+  const owner = projectApi(page);
+  const { projectId, id } = await uploadFixture(page);
+  const other = await uploadFixture(page);
+  const project = (await owner.project.get.query({ projectId })).project;
+  const ctx = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const viewer = await ctx.newPage();
+    await loginProjectUser(viewer, "fixture-viewer");
+    const api = projectApi(viewer);
+    const url = "/api/project-files/" + id + "/download";
+    expect((await viewer.request.get(url)).status()).toBe(404);
+    const request = await api.accessRequest.submit.mutate({
+      objectId: projectId, objectType: "project", code: project.code, reason: "查阅资料",
+    });
+    if (request.status !== "pending") throw new Error("expected a new pending application");
+    expect((await viewer.request.get(url)).status()).toBe(404);
+    await owner.accessRequest.decide.mutate({ requestId: request.requestId, decision: "approved" });
+    const list = await api.projectMemory.listSources.query({ projectId, includeArchived: true });
+    expect(list.canReadRaw).toBe(false);
+    expect(list.grantedFileIds).toContain(id);
+    expect(list.items.find(row => row.id === id)).toMatchObject({ storageKey: null, originalFileName: name });
+    const download = await viewer.request.get(url);
+    expect(download.status()).toBe(200);
+    expect(await download.text()).toBe(original);
+    expect((await viewer.request.get("/api/project-files/" + other.id + "/download")).status()).toBe(404);
+    await viewer.goto("/#/projects/" + projectId + "?tab=sources");
+    await viewer.getByRole("button", { name, exact: true }).click();
+    const dialog = viewer.getByRole("dialog", { name, exact: true });
+    await expect(dialog.locator("pre")).toHaveText(original);
+    await expect(dialog.getByRole("link", { name: "下载原文件" })).toHaveAttribute("href", url);
+    await dialog.getByRole("button", { name: "关闭", exact: true }).last().click();
+    await expect(viewer.getByRole("button", { name: "上传资料" })).toHaveCount(0);
+    const forbidden = await viewer.request.post("/api/project-files/upload", { multipart: {
+      projectId: String(projectId), operationId: randomUUID(), expectedProjectVersion: String(project.version),
+      title: "只读验证.txt", occurredAt: new Date().toISOString(),
+      file: { name: "只读验证.txt", mimeType: "text/plain", buffer: Buffer.from("不应保存") },
+    } });
+    expect(forbidden.status()).toBe(403);
+    expect((await owner.projectMemory.listSources.query({projectId})).items).toHaveLength(1);
+  } finally {
+    await ctx.close();
+  }
+});

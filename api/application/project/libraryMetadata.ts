@@ -1,3 +1,4 @@
+import { hasProjectGrant } from "../../../db/repositories/access/grants";
 import { readLibraryStorageUsage } from "../../../db/repositories/project/libraryCapacity";
 import { requireProjectAccess } from "../../services/projectMemoryAccess";
 import { TRPCError } from "@trpc/server";
@@ -7,7 +8,7 @@ import { libraryMetadataTransaction, type LibraryMetadataStore, type MetadataPat
 import type { LibraryMetadataInput } from "../../../contracts/libraryMetadata";
 function access(store: LibraryMetadataStore, actor: ProjectActor, projectId: number, edit = false) {
   const user = store.account(actor.id);
-  if (user?.status !== "approved") throw new TRPCError({code:"FORBIDDEN"});
+  if (user?.status !== "approved" || user.mustChangePassword) throw new TRPCError({code:"FORBIDDEN"});
   const project = store.project(user,projectId);
   if (!project) throw new TRPCError({code:"NOT_FOUND"});
   const member = store.member(projectId,user.id) ?? null;
@@ -17,8 +18,21 @@ function access(store: LibraryMetadataStore, actor: ProjectActor, projectId: num
 export function listLibrarySources(actor: ProjectActor, input: {projectId:number;includeArchived:boolean}) {
   return libraryMetadataTransaction(store => {
     const {canReadRaw} = access(store,actor,input.projectId);
-    const rows = store.list(input.projectId,input.includeArchived);
-    return {canReadRaw, counts:libraryCounts(rows.filter(row => !row.archivedAt)), items:rows.map(row => canReadRaw ? row : {...row,contentText:null,externalUrl:null,storageKey:null,originalFileName:null})};
+    // An approved project reader gets active library files only. Do not extend
+    // the broader raw-data flag used by the organizer and project export.
+    const granted = !canReadRaw && hasProjectGrant(actor.id, input.projectId);
+    const rows = store.list(input.projectId, !granted && input.includeArchived);
+    const active = rows.filter(row => !row.archivedAt);
+    return {
+      canReadRaw,
+      ...(granted ? { grantedFileIds: active.filter(row => row.storageKey).map(row => row.id) } : {}),
+      counts: libraryCounts(active),
+      items: rows.map(row => canReadRaw ? row : {
+        ...row, storageKey: null, externalUrl: null,
+        contentText: granted && !row.archivedAt ? row.contentText : null,
+        originalFileName: granted && !row.archivedAt ? row.originalFileName : null,
+      }),
+    };
   });
 }
 export function updateLibraryMetadata(actor: ProjectActor, input: LibraryMetadataInput) {

@@ -43,6 +43,7 @@ import {
 import MethodologyEditForm from '@/components/customer/MethodologyEditForm';
 import ProfileEditForm from '@/components/customer/ProfileEditForm';
 import StakeholderCard from '@/components/customer/StakeholderCard';
+import CustomerOwnerDialog from '@/components/customer/CustomerOwnerDialog';
 import CustomerMasterDialog from '@/components/customer/CustomerMasterDialog';
 import type {
   PainPoint, AiOpportunity, TalkTrack,
@@ -183,18 +184,19 @@ export default function CustomerDetail() {
     ?? confirmedVisit ?? sortedVisits[0];
   const isPendingVisit = customer?.source === PENDING_VISIT_MATERIALS;
 
-  // ── 写权限：本人拜访可写、他人拜访只读、管理员全量 ──
+  // 业务子项优先使用主档负责人；组职责与拜访整条删除另行判定。
   const groupId = customer?.customerGroupId ?? 0;
   const groupAccess = trpc.customerGroup.getBusinessState.useQuery(
     { groupId },
     { enabled: groupId > 0, retry: false }
   );
   const canWriteVisit = Boolean(
-    user && (isAdmin || (customer?.userId != null && customer.userId === user.id))
+    user && (isAdmin || (master?.ownerUserId != null ? master.ownerUserId === user.id : customer?.userId === user.id))
   );
   const canWriteGroup = Boolean(
     user && (isAdmin || groupAccess.data?.canWrite === true)
   );
+  const canEditGroupChild = master?.ownerUserId != null ? canWriteVisit : canWriteGroup;
   const canDeleteVisit = Boolean(isAdmin);
 
   // ── Data from selected visit ──
@@ -357,7 +359,7 @@ export default function CustomerDetail() {
           <p className="mt-1 text-sm text-zinc-500">{!(mainView === 'overview' && !meetingMode && master) && <><span>{industry}</span> · </>}查看客户资料、沟通记录与关联项目</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {master && confirmedVisit && <VisitBriefDrawer customerGroupId={master.id} customerName={name} canWrite={canWriteGroup} />}
+          {master && confirmedVisit && <VisitBriefDrawer customerGroupId={master.id} customerName={name} canWrite={canEditGroupChild} />}
           {master && user && master.canWrite && <CustomerMasterDialog master={master} trigger={
             <Button variant="outline" size="sm"><Pencil className="size-4" />编辑客户资料</Button>
           } />}
@@ -450,7 +452,7 @@ export default function CustomerDetail() {
             </div>
             <div className="flex flex-wrap gap-2">
               {!master && customer?.customerGroupId != null && confirmedVisit && (
-                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canWriteGroup} />
+                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canEditGroupChild} />
               )}
               {customer?.customerGroupId != null && (
                 <LegacyRecordsDrawer customerGroupId={customer.customerGroupId} />
@@ -836,7 +838,7 @@ export default function CustomerDetail() {
 
         {/* Milestones */}
         <TabsContent value="milestones" className="space-y-4">
-          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
+          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canEditGroupChild : canWriteVisit} />
         </TabsContent>
       </Tabs>
       </>}
@@ -853,13 +855,14 @@ function CustomerMasterSummary({ master }: {
       <CardContent className="space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-semibold">客户主档</h2>
+          {master.canTransferOwner && <CustomerOwnerDialog key={master.id + ':' + master.ownerUserId} master={master} />}
         </div>
         <dl className="grid grid-cols-2 gap-3 text-sm md:flex md:flex-wrap md:gap-6">
           <div><dt className="text-zinc-500">所属行业</dt><dd className="break-all">{master.industry ?? '—'}</dd></div>
           <div><dt className="text-zinc-500">当前重点方向阶段</dt><dd>{master.focusStageName ?? '—'}</dd></div>
           <div><dt className="text-zinc-500">拜访数</dt><dd>{master.visits.length} 次拜访</dd></div>
           <div><dt className="text-zinc-500">最近拜访</dt><dd>{master.lastVisitAt?.toLocaleDateString('zh-CN') ?? '—'}</dd></div>
-          {master.initialFollowerName && <div><dt className="text-zinc-500">跟进人</dt><dd>{master.initialFollowerName}</dd></div>}
+          <div><dt className="text-zinc-500">客户负责人</dt><dd className="break-all">{master.initialFollowerName || '未指定'}</dd></div>
         </dl>
         {master.visits.length === 0 && <p className="text-sm text-zinc-500">暂无拜访记录</p>}
       </CardContent>
