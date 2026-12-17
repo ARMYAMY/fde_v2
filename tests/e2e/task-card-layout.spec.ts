@@ -21,10 +21,7 @@ async function setup(page: Page, name: string) {
   const req = await api.requirement.create.mutate({
     projectId, title: "排版检查", priority: "medium", expectedProjectVersion: await version(),
   });
-  await api.requirement.confirm.mutate({
-    requirementId: req.id, confirmationNote: "合成验收",
-    expectedVersion: req.version, expectedProjectVersion: await version(),
-  });
+  expect(req.status).toBe("confirmed");
   return { api, projectId, version, req };
 }
 

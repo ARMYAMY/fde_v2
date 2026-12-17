@@ -107,11 +107,11 @@ test("owner creates and assigns a task, follows its requirement from the plan, a
       has: page.getByRole("button", { name: "浏览器新增需求", exact: true }),
     });
   await renamed.getByRole("button", { name: "新增任务" }).click();
-  await renamed.getByPlaceholder("需求确认说明").fill("人工已核对合成资料");
-  await renamed.getByRole("button", { name: "确认并新增任务" }).click();
-  await renamed.getByRole("button", { name: "编辑任务：新任务" }).click();
   const taskTitle = renamed.getByRole("textbox", { name: "任务名称" });
-  await taskTitle.fill("浏览器执行任务");
+  await expect(taskTitle).toBeFocused();
+  await expect(taskTitle).toHaveValue("新任务");
+  await expect(renamed.getByPlaceholder("需求确认说明")).toHaveCount(0);
+  await page.keyboard.insertText("浏览器执行任务");
   await taskTitle.press("Enter");
   await expect(
     renamed.getByRole("button", { name: "编辑任务：浏览器执行任务" })

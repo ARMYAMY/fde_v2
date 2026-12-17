@@ -35,12 +35,7 @@ for (const viewport of [
         priority: "medium",
         expectedProjectVersion: await version(),
       });
-      await owner.requirement.confirm.mutate({
-        requirementId: req.id,
-        expectedVersion: req.version,
-        expectedProjectVersion: await version(),
-        confirmationNote: "合成验收需求",
-      });
+      expect(req.status).toBe("confirmed");
       return req;
     };
     const req = await createRequirement("整理上线交接材料"),

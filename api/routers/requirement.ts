@@ -2,7 +2,7 @@ import { assertTaskTitleApproved } from "../application/project/taskTitles";
 import { validatedPlanDates } from "../application/project/planDates";
 import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   evidenceLinks,
@@ -11,7 +11,6 @@ import {
   requirementRevisions,
   requirements,
   sourceDocuments,
-  users,
 } from "@db/schema";
 import { createRouter, protectedQuery } from "../middleware";
 import {
@@ -31,7 +30,13 @@ import { beginTaskOperation, replayTasks, assertTaskAssignee } from "../applicat
 import { recordCreatedTask } from "../application/project/taskRequirements";
 import { prepareTaskPeople } from "../application/project/taskPeople";
 import { requirementDeletionProcedures } from "./requirementDeletion";
-import { duplicateRequirementCodes } from "../../domain/project/requirementTitles";
+import {
+  createManualRequirement,
+  listProjectRequirements,
+  matchingRequirementCodes,
+  snapshot,
+  updateRequirement,
+} from "../application/project/requirements";
 
 const fields = z.object({
   title: z.string().trim().min(1).max(200),
@@ -40,41 +45,6 @@ const fields = z.object({
   priority: z.enum(["high", "medium", "low"]),
   ownerUserId: z.number().int().positive().nullable().optional(),
 });
-
-function projectDuplicateTitleCodes(
-  reader: Pick<ReturnType<typeof database>, "select">,
-  projectId: number,
-  title: string,
-  excludeRequirementId?: number
-) {
-  const rows = reader
-    .select({
-      id: requirements.id,
-      code: requirements.code,
-      title: requirements.title,
-    })
-    .from(requirements)
-    .where(and(eq(requirements.projectId, projectId), isNull(requirements.deletedAt)))
-    .all();
-  return duplicateRequirementCodes(rows, title, excludeRequirementId);
-}
-
-function snapshot(
-  row: typeof requirements.$inferSelect
-): Record<string, unknown> {
-  return {
-    code: row.code,
-    title: row.title,
-    customerStatement: row.customerStatement,
-    businessValue: row.businessValue,
-    priority: row.priority,
-    status: row.status,
-    stage: row.stage,
-    ownerUserId: row.ownerUserId,
-    confirmationNote: row.confirmationNote,
-    rejectionReason: row.rejectionReason,
-  };
-}
 
 async function requirementWithAccess(
   user: { id: number; role: string },
@@ -95,26 +65,6 @@ async function requirementWithAccess(
     mode
   );
   return { current: rows[0], access };
-}
-
-function nextCode(
-  tx: Parameters<Parameters<ReturnType<typeof database>["transaction"]>[0]>[0],
-  projectId: number
-) {
-  const latest = tx
-    .select({ code: requirements.code })
-    .from(requirements)
-    .where(
-      and(
-        eq(requirements.projectId, projectId),
-        like(requirements.code, "REQ-%")
-      )
-    )
-    .orderBy(desc(requirements.code))
-    .limit(1)
-    .get();
-  const n = latest ? Number.parseInt(latest.code.slice(4), 10) + 1 : 1;
-  return `REQ-${String(Number.isFinite(n) ? n : 1).padStart(3, "0")}`;
 }
 
 function nextTaskCode(
@@ -143,35 +93,7 @@ export const requirementRouter = createRouter({
     .input(z.object({ projectId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
       assertProjectSpaceEnabled();
-      await requireProjectAccess(
-        projectActor(ctx.user),
-        input.projectId,
-        "read"
-      );
-      const rows = await database()
-        .select({
-          requirement: requirements,
-          ownerName: sql<
-            string | null
-          >`coalesce(${users.displayName}, ${users.username})`,
-          taskCount: sql<number>`(select count(*) from ${projectTaskRequirementLinks} ptrl inner join ${projectPlanItems} task on task.id = ptrl.task_id where ptrl.requirement_id = ${requirements.id} and task.deleted_at is null)`,
-          sourceCount: sql<number>`(select count(*) from ${evidenceLinks} el where el.entity_type = 'requirement' and el.entity_id = ${requirements.id})`,
-        })
-        .from(requirements)
-        .leftJoin(users, eq(users.id, requirements.ownerUserId))
-        .where(
-          and(
-            eq(requirements.projectId, input.projectId),
-            isNull(requirements.deletedAt)
-          )
-        )
-        .orderBy(desc(requirements.id));
-      return rows.map(row => ({
-        ...row.requirement,
-        ownerName: row.ownerName,
-        taskCount: row.taskCount,
-        sourceCount: row.sourceCount,
-      }));
+      return listProjectRequirements(projectActor(ctx.user), input.projectId);
     }),
   get: protectedQuery
     .input(z.object({ requirementId: z.number().int().positive() }))
@@ -211,17 +133,7 @@ export const requirementRouter = createRouter({
     )
     .query(async ({ input, ctx }) => {
       assertProjectMemoryWriteEnabled();
-      await requireProjectAccess(
-        projectActor(ctx.user),
-        input.projectId,
-        "edit"
-      );
-      return projectDuplicateTitleCodes(
-        database(),
-        input.projectId,
-        input.title,
-        input.excludeRequirementId
-      );
+      return matchingRequirementCodes(projectActor(ctx.user), input);
     }),
   create: protectedQuery
     .input(
@@ -234,57 +146,7 @@ export const requirementRouter = createRouter({
     )
     .mutation(async ({ input, ctx }) => {
       assertProjectMemoryWriteEnabled();
-      const access = await requireProjectAccess(
-        projectActor(ctx.user),
-        input.projectId,
-        "edit"
-      );
-      if (access.project.version !== input.expectedProjectVersion)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "项目已更新，请刷新后重试",
-        });
-      return database().transaction(tx => {
-        const created = tx
-          .insert(requirements)
-          .values({
-            projectId: input.projectId,
-            code: nextCode(tx, input.projectId),
-            title: input.title,
-            customerStatement: input.customerStatement ?? null,
-            businessValue: input.businessValue ?? null,
-            priority: input.priority,
-            ownerUserId: input.ownerUserId ?? null,
-            createdBy: ctx.user.id,
-          })
-          .returning()
-          .get();
-        writeMemoryChange(tx, {
-          project: access.project,
-          actorId: ctx.user.id,
-          entityType: "requirement",
-          entityId: created.id,
-          action: "requirement.created",
-          eventType: "requirement",
-          title: `创建需求草稿：${created.code} ${created.title}`,
-          uniqueKey: `requirement:${created.id}:v0`,
-          batchKey: activityBatchKey(
-            input.projectId,
-            ctx.user.id,
-            input.activityId
-          ),
-          afterJson: snapshot(created),
-        });
-        return {
-          ...created,
-          duplicateCodes: projectDuplicateTitleCodes(
-            tx,
-            created.projectId,
-            created.title,
-            created.id
-          ),
-        };
-      });
+      return createManualRequirement(ctx.user.id, input);
     }),
   update: protectedQuery
     .input(
@@ -298,103 +160,7 @@ export const requirementRouter = createRouter({
     )
     .mutation(async ({ input, ctx }) => {
       assertProjectMemoryWriteEnabled();
-      const loaded = await requirementWithAccess(
-        ctx.user,
-        input.requirementId,
-        "edit"
-      );
-      if (loaded.current.status !== "proposed")
-        await requireProjectAccess(
-          projectActor(ctx.user),
-          loaded.current.projectId,
-          "manage"
-        );
-      if (loaded.current.status !== "proposed" && !input.changeReason?.trim())
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "修改已确认需求必须填写变更原因",
-        });
-      if (loaded.access.project.version !== input.expectedProjectVersion)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "项目已更新，请刷新后重试",
-        });
-      const changes = {
-        ...(input.stage !== undefined ? { stage: input.stage } : {}),
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        ...(input.customerStatement !== undefined
-          ? { customerStatement: input.customerStatement }
-          : {}),
-        ...(input.businessValue !== undefined
-          ? { businessValue: input.businessValue }
-          : {}),
-        ...(input.priority !== undefined ? { priority: input.priority } : {}),
-        ...(input.ownerUserId !== undefined
-          ? { ownerUserId: input.ownerUserId }
-          : {}),
-      };
-      return database().transaction(tx => {
-        const result = tx
-          .update(requirements)
-          .set({
-            ...changes,
-            version: sql`${requirements.version} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(requirements.id, input.requirementId),
-              eq(requirements.version, input.expectedVersion)
-            )
-          )
-          .run();
-        if (result.changes !== 1)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "需求已被其他人更新",
-          });
-        const after = {
-          ...loaded.current,
-          ...changes,
-          version: loaded.current.version + 1,
-        };
-        if (loaded.current.status !== "proposed")
-          tx.insert(requirementRevisions)
-            .values({
-              requirementId: loaded.current.id,
-              revision: loaded.current.version + 1,
-              beforeJson: snapshot(loaded.current),
-              afterJson: snapshot(after),
-              changeReason: input.changeReason!,
-              changedBy: ctx.user.id,
-            })
-            .run();
-        writeMemoryChange(tx, {
-          project: loaded.access.project,
-          actorId: ctx.user.id,
-          entityType: "requirement",
-          entityId: loaded.current.id,
-          action: "requirement.updated",
-          eventType: "requirement",
-          title: `更新需求：${loaded.current.code} ${after.title}`,
-          summary: input.changeReason,
-          uniqueKey: `requirement:${loaded.current.id}:v${after.version}`,
-          beforeJson: snapshot(loaded.current),
-          afterJson: snapshot(after),
-        });
-        return {
-          ...after,
-          duplicateCodes:
-            input.title === undefined
-              ? []
-              : projectDuplicateTitleCodes(
-                  tx,
-                  after.projectId,
-                  after.title,
-                  after.id
-                ),
-        };
-      });
+      return updateRequirement(ctx.user.id, input);
     }),
   confirm: protectedQuery
     .input(

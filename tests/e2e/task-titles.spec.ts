@@ -27,12 +27,7 @@ async function fixture(page: Page) {
       title,
       expectedProjectVersion: await version(),
     });
-    await api.requirement.confirm.mutate({
-      requirementId: req.id,
-      expectedVersion: req.version,
-      expectedProjectVersion: await version(),
-      confirmationNote: "合成验收",
-    });
+    expect(req.status).toBe("confirmed");
     return req;
   }
   const a = await requirement("需求 A"),

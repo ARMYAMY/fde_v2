@@ -257,3 +257,11 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 #304、#305 使用 requireExportInventory(actor,input) 的内部结果及[展示信息](../../../db/repositories/project/exportDisplay.ts)，文件读取后重新验证，变化时丢弃结果并刷新。快照绑定账号和全部展示范围，未选模块变化也可能要求重新确认。#306 仅在选择历史时纳入审核版本、批次和来源。待两个格式的服务端下载接入后移除 [下载调度](../../../src/features/project/export/download.ts) 的过渡调用。
 
 复用合成约定见 [HTTP 用例](../../../tests/integration/exportInventory.test.ts) 和[浏览器用例](../../../tests/e2e/export-inventory.spec.ts)。项目 A 设 owner、member、outsider，项目 B 无关。合成原件与纯文本分开计数，覆盖回收恢复、同数量变更、无效选择、权限撤销、双浏览器及失败重试。静态检查不替代隔离 CI。
+
+## 手动需求与直接新增任务（#321）
+
+[需求路由](../../../api/routers/requirement.ts) 保留参数、登录及功能开关检查。[需求用例](../../../api/application/project/requirements.ts) 编排列表、查重、手动创建与修改。[仓储](../../../db/repositories/project/requirements.ts) 在同步写事务中读取最新账号、项目和成员关系，复用项目编辑权限、版本校验与 writeMemoryChange。手动创建一次写入 confirmed，创建与确认使用同一真实操作者和时间，确认说明留空，创建事件记录 manual 来源与状态，无额外审批事件。
+
+列表与写入均按同项目、同对象、同创建人的 human 来源 requirement.created 事件及 v0 唯一键识别手动记录。服务端重新读取来源，[修改规则](../../../domain/project/manualRequirements.ts) 仅允许对手动正式需求的名称、阶段免填原因。修订仍记录操作者、时间和前后值，无原因用空串。其他正式字段、AI 接纳记录及来源不明的正式记录保留原管理权限及原因要求。保留原草稿确认和 AI 审核链路，不迁移历史数据。
+
+[新增任务交互](../../../src/features/project/requirements/useTaskCreation.ts) 复用 projectPlan.createTasks 和 #213 的单一归属、版本及操作回执。首次和后续均直接关联当前手动需求，按回执 ID 选中新任务名称。结果不明时重放同一操作。验证入口为 [HTTP 权限与回滚](../../../tests/integration/authHttp.test.ts)、[AI 接纳](../../../api/services/projectAiWorkflow.test.ts) 和 [任务归属浏览器回归](../../../tests/e2e/task-requirements.spec.ts)。回退代码时保留已确认需求、任务、事件、修订和审计记录。

@@ -4,7 +4,7 @@ import { planDatesError } from "../../../../domain/project/planDates";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { isBrowserProject } from "./demo/enabled";
 import { useTaskRequirementRepair } from "@/features/project/requirements/useTaskRequirementRepair";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { TaskStatusNotesCell } from "./TaskStatusNotesCell";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
@@ -21,11 +21,15 @@ export function TaskCards({
   model,
   editable = false,
   focusTask,
+  newTaskId,
+  onNewTaskHandled,
 }: {
   tasks: Task[];
   model: Model;
   editable?: boolean;
   focusTask?: number;
+  newTaskId?: number;
+  onNewTaskHandled?: () => void;
 }) {
   if (!tasks.length) return <p className="fp-empty p15-no-tasks">暂无任务</p>;
   return (
@@ -45,6 +49,7 @@ export function TaskCards({
           model={model}
           editable={editable}
           focused={focusTask === task.id}
+          onAutoEdit={task.id === newTaskId ? onNewTaskHandled : undefined}
         />
       ))}
     </div>
@@ -56,11 +61,13 @@ function TaskCard({
   model,
   editable,
   focused,
+  onAutoEdit,
 }: {
   task: Task;
   model: Model;
   editable: boolean;
   focused: boolean;
+  onAutoEdit?: () => void;
 }) {
   const [field, setField] = useState<Field | null>(null);
   const [draft, setDraft] = useState("");
@@ -91,6 +98,24 @@ function TaskCard({
     canEdit && (model.canManage || user?.id === task.ownerUserId);
   const canField = (next: Field) =>
     canEdit && (next === "people" ? model.canManage : true);
+  const titleInput = useRef<HTMLTextAreaElement>(null);
+  // Consume the receipt once. A navigation highlight or a later refresh
+  // must not reopen an editor or steal focus from another task.
+  useLayoutEffect(() => {
+    if (!onAutoEdit || model.busy) return;
+    if (canEdit && task.title === "新任务" && !field) {
+      cancel.current = false;
+      setDraft(task.title);
+      setField("title");
+      return;
+    }
+    if (field === "title" && draft === "新任务") {
+      titleInput.current?.focus();
+      titleInput.current?.select();
+    }
+    onAutoEdit();
+  }, [onAutoEdit, model.busy, canEdit, field, task.title, draft]);
+
   function open(next: Field) {
     if (!canField(next) || model.busy || inFlight.current) return;
     cancel.current = false;
@@ -239,6 +264,7 @@ function TaskCard({
         <textarea
           className="p15-inline-title-input"
           autoFocus
+          ref={titleInput}
           aria-label="任务名称"
           readOnly={savingName || model.busy}
           aria-busy={savingName || model.busy}
