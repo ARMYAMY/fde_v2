@@ -42,12 +42,7 @@ test("requirement list follows saved stages without reordering the Gantt or movi
       });
   }
   const confirmed = await api.requirement.get.query({ requirementId: ids[1] });
-  await api.requirement.confirm.mutate({
-    requirementId: confirmed.id,
-    confirmationNote: "合成验收",
-    expectedVersion: confirmed.version,
-    expectedProjectVersion: await version(),
-  });
+  expect(confirmed.status).toBe("confirmed");
   await page.evaluate(
     ({ projectId, id }) => {
       localStorage.setItem(
@@ -135,10 +130,8 @@ test("requirement list follows saved stages without reordering the Gantt or movi
   const card = page.locator("#fusion-req-" + ids[1]);
   await card.getByRole("button", { name: "展开需求 排序样例2" }).click();
   await card.getByRole("button", { name: "新增任务", exact: true }).click();
-  await card
-    .getByRole("button", { name: "编辑任务：新任务", exact: true })
-    .click();
   const title = card.getByRole("textbox", { name: "任务名称", exact: true });
+  await expect(title).toBeFocused();
   await title.fill("排序验收任务");
   await title.press("Enter");
   const edit = card.getByRole("button", {
