@@ -353,3 +353,131 @@ test("S5 drag from the bottom to first place below the sticky header, never onto
   await page.reload();
   await expect(titles(f.rows)).toHaveText(names("PABCDEFGHIJKLMNO"));
 });
+
+test("S1-R retry the project version in place before editing dates or adding a task", async ({ page }) => {
+  const f = await setup(page);
+  const [a, b, c, d] = f.ids;
+  const edit = f.card.getByRole("button", { name: "编辑计划时间：任务D" });
+  const add = f.card.getByRole("button", { name: "新增任务", exact: true });
+  const retry = page.getByRole("button", { name: "重试读取项目版本" });
+  const projectRead = (url: URL) =>
+    decodeURIComponent(url.pathname).split("/").pop()?.split(",").includes("project.get") === true;
+  async function recover() {
+    await expect(retry).toBeEnabled();
+    await expect(edit).toBeDisabled();
+    await expect(add).toBeDisabled();
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(edit).toBeEnabled();
+    await expect(add).toBeEnabled();
+  }
+
+  const release = await delayReceipt(page);
+  await drag(page, f.rows, 3, 0);
+  await f.saved([d, a, b, c]);
+  await page.route(projectRead, route => route.abort("failed"), { times: 1 });
+  release();
+  await recover();
+  await edit.click();
+  await f.card.getByLabel("计划开始日期").fill("2028-04-11");
+  await f.card.getByLabel("计划结束日期").fill("2028-04-13");
+  await edit.click();
+  await expect(edit).toContainText("2028-04-13");
+  await expect(add).toBeEnabled();
+
+  // Only the project version fails this time. A successful list read cannot unlock editing.
+  await page.route(projectRead, async route => {
+    const response = await route.fetch();
+    const results = await response.json();
+    const paths = decodeURIComponent(new URL(route.request().url()).pathname).split("/").pop()!.split(",");
+    results[paths.indexOf("project.get")] = { error: { json: { message: "合成版本读取失败", code: -32603,
+      data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503, path: "project.get" } } } };
+    await route.fulfill({ response, json: results });
+  }, { times: 1 });
+  await drag(page, f.rows, 1, 3);
+  await f.saved([d, b, c, a]);
+  await recover();
+  await add.click();
+  await expect(f.rows).toHaveCount(5);
+  const title = f.card.getByLabel("任务名称", { exact: true });
+  await expect(title).toBeFocused();
+  await title.fill("任务E");
+  await title.press("Enter");
+  await expect(titles(f.rows)).toHaveText(names("DBCAE"));
+  await page.reload();
+  await expect(titles(f.rows)).toHaveText(names("DBCAE"));
+  await expect(edit).toContainText("2028-04-11");
+  await expect(edit).toContainText("2028-04-13");
+});
+
+test("S2-R a late list from the first queue cannot undo the next acknowledged drop", async ({ page }) => {
+  const f = await setup(page);
+  const [a, b, c, d] = f.ids;
+  const list = "**/api/trpc/*projectPlan.list*";
+  let releaseList!: () => void, failWrites!: () => void;
+  const holdList = new Promise<void>(resolve => { releaseList = resolve; });
+  const holdWrites = new Promise<void>(resolve => { failWrites = resolve; });
+  let captured: number[] = [], reads = 0, failures = 0;
+  await page.route(list, async route => {
+    if (++reads > 1) return route.abort("failed");
+    const response = await route.fetch();
+    const paths = decodeURIComponent(new URL(route.request().url()).pathname).split("/").pop()!.split(",");
+    const plan = (await response.json())[paths.indexOf("projectPlan.list")].result.data.json;
+    captured = plan.taskOrders[f.id].taskIds;
+    await holdList;
+    await route.fulfill({ response });
+  }, { times: 2 });
+  try {
+    await drag(page, f.rows, 3, 0);
+    await expect.poll(() => captured).toEqual([d, a, b, c]);
+    const confirmSecond = await delayReceipt(page);
+    await drag(page, f.rows, 1, 3);
+    await f.saved([d, b, c, a]);
+    await drag(page, f.rows, 3, 2);
+    await expect(titles(f.rows)).toHaveText(names("DBAC"));
+    await page.route(endpoint, async route => {
+      failures++;
+      await holdWrites;
+      await route.abort("timedout");
+    }, { times: 2 });
+    confirmSecond();
+    // The third mutation is dispatched only after the second acknowledgement reaches the cache.
+    await expect.poll(() => failures).toBe(1);
+    const late = page.waitForResponse(list);
+    releaseList();
+    await (await late).finished();
+    await expect(titles(f.rows)).toHaveText(names("DBAC"));
+    failWrites();
+    await expect.poll(() => failures).toBe(2);
+    await expect.poll(() => reads).toBe(2);
+    await expect(page.getByText("无法读取最新任务顺序，请刷新核对").first()).toBeVisible();
+    await expect(titles(f.rows)).toHaveText(names("DBCA"));
+    await f.saved([d, b, c, a]);
+    await page.reload();
+    await expect(titles(f.rows)).toHaveText(names("DBCA"));
+  } finally {
+    releaseList();
+    failWrites();
+  }
+});
+
+test("S2-R a delayed acknowledgement preserves a newer server list already read on focus", async ({ page }) => {
+  const f = await setup(page);
+  const [a, b, c, d] = f.ids;
+  const release = await delayReceipt(page);
+  await drag(page, f.rows, 3, 0);
+  await f.saved([d, a, b, c]);
+  const [e] = await f.add(["E"]);
+  await f.api.projectPlan.reorderTasks.mutate({
+    projectId: f.projectId, requirementId: f.id, taskIds: [c, b, a, d, e],
+    expectedActorId: 2, expectedVersion: (await f.order()).version, operationId: crypto.randomUUID(),
+  });
+  // Trigger the normal foreground read. The fifth row proves the old preview is no longer used.
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(titles(f.rows)).toHaveText(names("CBADE"));
+  await page.route("**/api/trpc/*projectPlan.list*", route => route.abort("failed"), { times: 1 });
+  release();
+  await expect(page.getByText("无法读取最新任务顺序，请刷新核对").first()).toBeVisible();
+  await expect(titles(f.rows)).toHaveText(names("CBADE"));
+  await f.saved([c, b, a, d, e]);
+});

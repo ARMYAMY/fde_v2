@@ -93,8 +93,10 @@ export function useTaskOrder(model: Model, tasks: Task[], requirementId?: number
         try {
           if (!sameOrder(session.desired, desired)) await verifyActor();
         } finally {
-          // A failed network check stops the queue but cannot undo an acknowledged write.
-          // Never replace a newer read or populate a different account's cache.
+          // A previous read can finish after setData. Cancel it before advancing our own
+          // snapshot, then check both the account and the cached version again.
+          if (active() && utils.projectPlan.list.getData({ projectId })?.taskOrders[id]?.version === expectedVersion)
+            await utils.projectPlan.list.cancel({ projectId });
           if (active()) {
             utils.projectPlan.list.setData({ projectId }, plan =>
               plan?.taskOrders[id]?.version === expectedVersion

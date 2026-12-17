@@ -1,3 +1,4 @@
+import { isCancelledError } from "@tanstack/react-query";
 import type { RequirementOrder } from "../../../../domain/project/requirementOrder";
 import { isBusinessDate, planDatesError } from "../../../../domain/project/planDates";
 import { fusionStages as stages } from "./stages";
@@ -185,6 +186,8 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
   const lock = useRef(false);
   const orders = useRef(0);
   const [sorting, setSorting] = useState(false);
+  const [versionMissing, setVersionMissing] = useState(false);
+  const versionRead = useRef(0);
   // Drags can overlap their own readbacks, but versioned editors must wait for all of them.
   function beginOrder() {
     if (!canEdit || lock.current) return;
@@ -200,32 +203,45 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     () => projectSchedule(reqQuery.data ?? [], plan.data, local),
     [reqQuery.data, plan.data, local]
   );
-  const refreshQueries = (strict: boolean) => {
-    const options = strict ? { throwOnError: true } : undefined;
-    return [
-      utils.requirement.list.invalidate({ projectId }),
-      utils.requirement.get.invalidate(),
-      utils.requirement.history.invalidate(),
-      utils.projectPlan.list.invalidate({ projectId }, undefined, options),
-      utils.projectPlan.myTasks.invalidate(),
-      utils.project.get.invalidate({ projectId }, undefined, options),
-      utils.project.getOverview.invalidate({ projectId }),
-      utils.project.list.invalidate(),
-      utils.projectMemory.timeline.invalidate(),
-      utils.projectMemory.progressTimeline.invalidate(),
-    ];
-  };
-  const refresh = () => Promise.all(refreshQueries(false));
+  const refreshRelated = () => [
+    utils.requirement.list.invalidate({ projectId }),
+    utils.requirement.get.invalidate(),
+    utils.requirement.history.invalidate(),
+    utils.projectPlan.myTasks.invalidate(),
+    utils.project.getOverview.invalidate({ projectId }),
+    utils.project.list.invalidate(),
+    utils.projectMemory.timeline.invalidate(),
+    utils.projectMemory.progressTimeline.invalidate(),
+  ];
+  const refresh = () => Promise.all([
+    utils.projectPlan.list.invalidate({ projectId }),
+    utils.project.get.invalidate({ projectId }),
+    ...refreshRelated(),
+  ]);
+  // An order receipt confirms the task order, not the project version used by editors.
+  async function readOrderVersion() {
+    const attempt = ++versionRead.current;
+    const confirmed = await detail.refetch({ throwOnError: true }).then(
+      result => result.isSuccess,
+      () => false
+    );
+    if (attempt === versionRead.current) setVersionMissing(!confirmed);
+  }
   async function refreshAfterOrder() {
-    const results = await Promise.allSettled(refreshQueries(true));
-    return results.every(result => result.status === "fulfilled");
+    const [list] = await Promise.allSettled([
+      utils.projectPlan.list.invalidate({ projectId }, undefined, { throwOnError: true }),
+      readOrderVersion(),
+      ...refreshRelated(),
+    ]);
+    // A later acknowledgement deliberately cancels a read of an earlier order.
+    return list.status === "fulfilled" || isCancelledError(list.reason);
   }
   async function run(
     work: () => Promise<unknown>,
     success: string | null = "已保存",
     failure = "操作未完成"
   ) {
-    if (!canEdit || lock.current || orders.current) return false;
+    if (!canEdit || lock.current || orders.current || versionMissing) return false;
     lock.current = true;
     setBusy(true);
     try {
@@ -257,9 +273,12 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     groups,
     local,
     setLocal,
-    busy: busy || sorting,
+    busy: busy || sorting || versionMissing,
     editing: busy,
     sorting,
+    versionMissing,
+    readingVersion: detail.isFetching,
+    readOrderVersion,
     beginOrder,
     refreshAfterOrder,
     run,

@@ -269,7 +269,7 @@ function TaskCard({
               type="button"
               className={"fp-cell-button " + valueClass}
               aria-label={"编辑" + label + "：" + task.title}
-              disabled={model.sorting}
+              disabled={model.sorting || model.versionMissing}
               aria-expanded={popover ? showing : undefined}
               onClick={() => (showing ? void save() : open(key))}
             >
