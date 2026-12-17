@@ -201,9 +201,11 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
       setBusy(false);
     }
   }
-  const latestVersion = async () =>
-    (await utils.project.get.fetch({ projectId }, { staleTime: 0 })).project
-      .version;
+  const latestVersion = async () => {
+    // A second recovered upload can cancel an in-flight cache refresh. Keep this read independent.
+    const { project, abilities } = await utils.client.project.get.query({ projectId });
+    return abilities.canEdit ? project.version : null;
+  };
   function selectCategory(next: string) {
     setCategory(next);
     setQuery("");
@@ -502,8 +504,9 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
         {localFiles.length > 0 && <p>此浏览器另有 {localFiles.length} 份本地资料，未计入共享列表和数量，不会自动上传或迁移。</p>}
         {localFiles.map(file => <button key={file.id} className="fl-link" onClick={() => setPreview(file.id)}>{file.name}</button>)}
       </aside>}
-      {upload && editable && (
+      {upload && editable && user && (
         <BatchUploadDocuments
+          actorId={user.id}
           stage={
             materialStages.includes(category)
               ? category
@@ -516,7 +519,7 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
           projectId={projectId}
           latestVersion={latestVersion}
           onChanged={refresh}
-          onClose={() => setUpload(false)}
+          onClose={saved => { setUpload(false); if (saved) notify.success(saved); }}
         />
       )}
       {selectedFile && user && (
