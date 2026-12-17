@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -21,6 +21,33 @@ async function bounded<T>(work: () => Promise<T>) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function UploadBatch({ batch, title, showTitle, busy, onRetry }: {
+  batch: BatchItem[]; title: string; showTitle: boolean; busy: boolean;
+  onRetry: (row: BatchItem, file?: File) => void;
+}) {
+  const count = (state: BatchItem["state"]) => batch.filter(row => row.state === state).length;
+  return <section aria-label={title}>
+    {showTitle && <h3 className="text-sm font-medium">{title}</h3>}
+    {batch.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b py-2 text-xs" aria-label={"上传项 " + item.name}>
+      <span className="min-w-0 flex-1 break-all">{item.name} · {item.stage}</span>
+      {labels[item.state] && <span role="status">{labels[item.state]}{item.message ? "：" + item.message : ""}</span>}
+      {(item.state === "failed" || item.state === "unknown") && <>
+        {!item.file && !item.digest && item.state === "unknown" &&
+          <span className="w-full break-all">旧记录缺少文件校验值，只能重试读取。如仍无法确认，请向管理员提供操作编号 {item.id}</span>}
+        {(item.file || item.state === "unknown") && <Button size="sm" variant="outline" disabled={busy}
+          onClick={() => onRetry(item)}>{item.file && !item.pending ? "重试此项" : "重试读取"}</Button>}
+        {!item.file && item.digest && !item.pending && <label className="cursor-pointer underline">重新选择原文件
+          <input type="file" className="sr-only" disabled={busy} onChange={event => {
+            const file = event.target.files?.[0]; event.target.value = "";
+            if (file) onRetry(item, file);
+          }} />
+        </label>}
+      </>}
+    </div>)}
+    <p className="mt-3" role="status">已保存 {count("saved")} · 失败 {count("failed") + count("unknown")} · 上传中 {count("uploading")}</p>
+  </section>;
 }
 
 export function BatchUploadDocuments({ projectId, actorId, stage, latestVersion, onChanged, onClose }: {
@@ -98,6 +125,7 @@ export function BatchUploadDocuments({ projectId, actorId, stage, latestVersion,
       }
     } finally { lock.current = null; setBusy(false); }
   }
+  const recoverItem = useEffectEvent((row: BatchItem, signal: AbortSignal) => submit(row, signal, false));
   useEffect(() => {
     // Read-only recovery has its own cancellation and never locks the new batch.
     const controller = new AbortController();
@@ -106,7 +134,7 @@ export function BatchUploadDocuments({ projectId, actorId, stage, latestVersion,
       while (!controller.signal.aborted) {
         const row = queue.next();
         if (row.done) return;
-        await submit(row.value, controller.signal, false);
+        await recoverItem(row.value, controller.signal);
       }
     }
     const timer = setTimeout(() => {
@@ -122,28 +150,8 @@ export function BatchUploadDocuments({ projectId, actorId, stage, latestVersion,
     }))) return;
     onClose();
   }
-  function renderBatch(batch: BatchItem[], title: string) {
-    const count = (state: BatchItem["state"]) => batch.filter(row => row.state === state).length;
-    return <section aria-label={title}>
-      {history.length > 0 && <h3 className="text-sm font-medium">{title}</h3>}
-      {batch.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b py-2 text-xs" aria-label={"上传项 " + item.name}>
-        <span className="min-w-0 flex-1 break-all">{item.name} · {item.stage}</span>
-        {labels[item.state] && <span role="status">{labels[item.state]}{item.message ? "：" + item.message : ""}</span>}
-        {(item.state === "failed" || item.state === "unknown") && <>
-          {!item.file && !item.digest && item.state === "unknown" &&
-            <span className="w-full break-all">旧记录缺少文件校验值，只能重试读取。如仍无法确认，请向管理员提供操作编号 {item.id}</span>}
-          {(item.file || item.state === "unknown") && <Button size="sm" variant="outline" disabled={busy}
-            onClick={() => void run([item], true)}>{item.file && !item.pending ? "重试此项" : "重试读取"}</Button>}
-          {!item.file && item.digest && !item.pending && <label className="cursor-pointer underline">重新选择原文件
-            <input type="file" className="sr-only" disabled={busy} onChange={event => {
-              const file = event.target.files?.[0]; event.target.value = "";
-              if (file) void run([item], true, file);
-            }} />
-          </label>}
-        </>}
-      </div>)}
-      <p className="mt-3" role="status">已保存 {count("saved")} · 失败 {count("failed") + count("unknown")} · 上传中 {count("uploading")}</p>
-    </section>;
+  function retry(item: BatchItem, file?: File) {
+    void run([item], true, file);
   }
   const waiting = items.filter(row => row.state === "waiting");
   return <Dialog open onOpenChange={open => { if (!open) void close(); }}>
@@ -164,8 +172,10 @@ export function BatchUploadDocuments({ projectId, actorId, stage, latestVersion,
             }} />
         </label>
         {error && <p role="alert">{error}</p>}
-        {(items.length > 0 || !history.length) && renderBatch(items, "本次上传")}
-        {history.length > 0 && renderBatch(history, "此前上传")}
+        {(items.length > 0 || !history.length) &&
+          <UploadBatch batch={items} title="本次上传" showTitle={history.length > 0} busy={busy} onRetry={retry} />}
+        {history.length > 0 &&
+          <UploadBatch batch={history} title="此前上传" showTitle busy={busy} onRetry={retry} />}
       </div>
       <DialogFooter>
         {busy ? <Button variant="outline" onClick={() => lock.current?.abort()}>停止上传</Button>

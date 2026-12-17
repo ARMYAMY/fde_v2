@@ -196,7 +196,7 @@ test("twenty pending uploads do not block a new batch or evict later unresolved 
   });
   await page.goto("/#/projects/" + projectId + "?tab=sources");
   const key = "library-uploads:" + projectId + ":2";
-  const oldIds = await page.evaluate(storageKey => {
+  const oldIds: string[] = await page.evaluate(storageKey => {
     const rows = Array.from({ length: 20 }, (_, i) => ({
       id: crypto.randomUUID(), name: "old-" + i + ".txt", stage: "需求分析",
       occurredAt: new Date().toISOString(), pending: true, digest: "a".repeat(64),
