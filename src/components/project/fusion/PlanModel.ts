@@ -1,3 +1,4 @@
+import type { RequirementOrder } from "../../../../domain/project/requirementOrder";
 import { isBusinessDate, planDatesError } from "../../../../domain/project/planDates";
 import { fusionStages as stages } from "./stages";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -38,14 +39,15 @@ export interface PlanningLocal {
   memberColors?: Record<number, string>;
   hiddenRequirements: number[];
   hiddenTasks: number[];
-  order: "asc" | "desc";
+  order: RequirementOrder;
+  orderExplicit?: boolean;
 }
 export const emptyPlanning: PlanningLocal = {
   stages: {},
   collaborators: {},
   hiddenRequirements: [],
   hiddenTasks: [],
-  order: "desc",
+  order: "stage",
 };
 
 export function civilDay(date: Date) {
