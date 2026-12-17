@@ -183,31 +183,49 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
   }, [plan.data, local.hiddenRequirements, setLocal]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const orders = useRef(0);
+  const [sorting, setSorting] = useState(false);
+  // Drags can overlap their own readbacks, but versioned editors must wait for all of them.
+  function beginOrder() {
+    if (!canEdit || lock.current) return;
+    orders.current++;
+    setSorting(true);
+    return () => {
+      if (--orders.current === 0) setSorting(false);
+    };
+  }
   const notify = useNotify();
   const utils = trpc.useUtils();
   const { reqs, tasks, byRequirement, groups } = useMemo(
     () => projectSchedule(reqQuery.data ?? [], plan.data, local),
     [reqQuery.data, plan.data, local]
   );
-  const refresh = () =>
-    Promise.all([
+  const refreshQueries = (strict: boolean) => {
+    const options = strict ? { throwOnError: true } : undefined;
+    return [
       utils.requirement.list.invalidate({ projectId }),
       utils.requirement.get.invalidate(),
       utils.requirement.history.invalidate(),
-      utils.projectPlan.list.invalidate({ projectId }),
+      utils.projectPlan.list.invalidate({ projectId }, undefined, options),
       utils.projectPlan.myTasks.invalidate(),
-      utils.project.get.invalidate({ projectId }),
+      utils.project.get.invalidate({ projectId }, undefined, options),
       utils.project.getOverview.invalidate({ projectId }),
       utils.project.list.invalidate(),
       utils.projectMemory.timeline.invalidate(),
       utils.projectMemory.progressTimeline.invalidate(),
-    ]);
+    ];
+  };
+  const refresh = () => Promise.all(refreshQueries(false));
+  async function refreshAfterOrder() {
+    const results = await Promise.allSettled(refreshQueries(true));
+    return results.every(result => result.status === "fulfilled");
+  }
   async function run(
     work: () => Promise<unknown>,
     success: string | null = "已保存",
     failure = "操作未完成"
   ) {
-    if (!canEdit || lock.current) return false;
+    if (!canEdit || lock.current || orders.current) return false;
     lock.current = true;
     setBusy(true);
     try {
@@ -239,7 +257,11 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     groups,
     local,
     setLocal,
-    busy,
+    busy: busy || sorting,
+    editing: busy,
+    sorting,
+    beginOrder,
+    refreshAfterOrder,
     run,
     refresh,
     projectVersion: detail.data?.project.version ?? 0,

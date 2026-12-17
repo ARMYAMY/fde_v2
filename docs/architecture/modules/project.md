@@ -6,6 +6,8 @@
 
 projectPlan.reorderTasks 委托 [排序用例](../../../api/application/project/taskOrder.ts) 和 [仓储](../../../db/repositories/project-plan/taskOrder.ts)。在 IMMEDIATE 事务内核对账号、编辑权限、项目及需求范围、唯一归属、版本和完整排列，再由 writeMemoryChange 同步写入项目修订、审计、事件及 Outbox。每条需求最后一条 project_plan.tasks_reordered 事件记录有序关联 ID。关联删除后自动退出，新关联按任务 ID 追加。版本绑定事件及有效关联，重放校验操作者、操作 ID 和原请求内容。保留这些事件是恢复手动顺序的必要条件。
 
+拖动开始时固定预期操作者。服务端以登录态鉴权并比对发起人，重放还需比对原关联集合。队列逐笔保留已确认顺序，账号切换后停止后续提交。排序与回读期间暂停依赖项目版本的编辑，允许继续拖动。列表回读失败时提示刷新核对。长列表以吸顶栏下缘为可见区域上界，顶栏不能接收落点。
+
 无数据库结构改动。无历史顺序的任务按 ID 展示，回退旧客户端仍可按 ID 查看。验证见 [集成测试](../../../tests/integration/taskOrder.test.ts) 与 [浏览器测试](../../../tests/e2e/task-order.spec.ts)。
 
 负责商机／项目列表与详情、成员、阶段、状态和基础信息；资料／AI、需求计划和交付属于关联子模块，修改时分别核对。主要维护人、替补检查人：待团队指定。

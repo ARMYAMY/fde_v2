@@ -41,6 +41,9 @@ export function planTaskOrders(projectId: number) {
 
 export function reorderTasks(actorId: number, input: TaskOrderInput) {
   const { projectId, requirementId, taskIds, operationId, expectedVersion } = input;
+  // The cookie authenticates the writer. The drag's actor is only a precondition.
+  if (input.expectedActorId !== actorId)
+    throw new TRPCError({ code: "FORBIDDEN", message: "登录账号已变化，请刷新后再排序" });
   return writeTaskOrder(store => {
     const { project } = requireRequirementEditor(store, actorId, projectId);
     const { rows, snapshots } = store.read(projectId, requirementId);
@@ -51,7 +54,10 @@ export function reorderTasks(actorId: number, input: TaskOrderInput) {
     const prior = store.receipt(uniqueKey);
     if (prior) {
       if (prior.data?.hash !== hash) throw new TRPCError({ code: "CONFLICT", message: "同一次排序的内容已变化" });
-      return { ...current, superseded: prior.id !== snapshots[0]?.id || !current.sortable };
+      const links = prior.data.linkIds;
+      const superseded = prior.id !== snapshots[0]?.id || !current.sortable ||
+        !Array.isArray(links) || !completeOrder(rows.map(row => row.linkId), links);
+      return { ...current, superseded };
     }
     if (!current.sortable) throw new TRPCError({ code: "CONFLICT", message: "请先修复任务归属" });
     if (expectedVersion !== current.version)

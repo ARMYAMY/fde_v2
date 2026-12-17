@@ -59,9 +59,9 @@ async function fixture() {
   const ids = await add(["A", "B", "C", "D"]), others = await add(["X", "Y"], other);
   const order = async (req = requirementId) => (await read.list({ projectId })).taskOrders[req];
   const input = async (taskIds: number[], req = requirementId) => ({
-    projectId, requirementId: req, taskIds, expectedVersion: (await order(req)).version, operationId: randomUUID(),
+    projectId, requirementId: req, expectedActorId: owner.id, taskIds, expectedVersion: (await order(req)).version, operationId: randomUUID(),
   });
-  return { api, edit, read, denied, member, projectId, requirementId, other, foreign, ids, others, version, add, order, input };
+  return { api, edit, read, denied, member, viewer, outsider, projectId, requirementId, other, foreign, ids, others, version, add, order, input };
 }
 
 function snapshot() {
@@ -78,10 +78,10 @@ it("preserves task fields, other requirements and plan order through sort, appen
   const plan = await f.api.list({ projectId: f.projectId });
   const before = snapshot();
   expect((await f.order()).taskIds).toEqual(f.ids);
-  await f.edit.reorderTasks(await f.input(f.ids));
+  await f.edit.reorderTasks({ ...await f.input(f.ids), expectedActorId: f.member.id });
   expect(snapshot()).toEqual(before);
   const independent = await f.input([...f.others].reverse(), f.other);
-  await f.edit.reorderTasks(await f.input([d, a, b, c]));
+  await f.edit.reorderTasks({ ...await f.input([d, a, b, c]), expectedActorId: f.member.id });
   expect((await f.order()).taskIds).toEqual([d, a, b, c]);
   const changed = snapshot();
   expect(changed.tasks).toEqual(before.tasks);
@@ -91,15 +91,15 @@ it("preserves task fields, other requirements and plan order through sort, appen
   expect(changed.outbox).toHaveLength(before.outbox.length + 1);
   expect((await f.api.list({ projectId: f.projectId })).unassignedTasks).toEqual(plan.unassignedTasks);
   await f.api.reorderTasks(await f.input([d, b, c, a]));
-  await f.edit.reorderTasks(independent);
+  await f.edit.reorderTasks({ ...independent, expectedActorId: f.member.id });
   const stale = await f.input(f.ids);
   const [e] = await f.add(["E"]);
-  await expect(f.edit.reorderTasks(stale)).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(f.edit.reorderTasks({ ...stale, expectedActorId: f.member.id })).rejects.toMatchObject({ code: "CONFLICT" });
   expect((await f.order()).taskIds).toEqual([d, b, c, a, e]);
   const pending = await f.input([a, b, c, d, e]);
   const target = { taskId: b, projectId: f.projectId };
   await f.api.deleteTask({ ...target, ...await f.api.previewDeleteTask(target), operationId: randomUUID() });
-  await expect(f.edit.reorderTasks(pending)).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(f.edit.reorderTasks({ ...pending, expectedActorId: f.member.id })).rejects.toMatchObject({ code: "CONFLICT" });
   expect((await f.order()).taskIds).toEqual([d, c, a, e]);
   expect((await f.order(f.other)).taskIds).toEqual(independent.taskIds);
 });
@@ -108,8 +108,8 @@ it("refuses unauthorized, duplicate, missing, foreign and ambiguous task links w
   const f = await fixture();
   const request = await f.input([...f.ids].reverse());
   const before = snapshot();
-  await expect(f.read.reorderTasks(request)).rejects.toMatchObject({ code: "FORBIDDEN" });
-  await expect(f.denied.reorderTasks(request)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(f.read.reorderTasks({ ...request, expectedActorId: f.viewer.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(f.denied.reorderTasks({ ...request, expectedActorId: f.outsider.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
   await expect(f.api.reorderTasks({ ...request, requirementId: f.foreign })).rejects.toMatchObject({ code: "NOT_FOUND" });
   for (const taskIds of [f.ids.slice(1), [f.ids[0], ...f.ids.slice(0, 3)], [f.others[0], ...f.ids.slice(1)]])
     await expect(f.api.reorderTasks({ ...request, taskIds })).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -121,7 +121,7 @@ it("refuses unauthorized, duplicate, missing, foreign and ambiguous task links w
 
 it("serializes competing writes, replays lost responses and prevents stale ABA overwrites", async () => {
   const f = await fixture();
-  const first = await f.input([...f.ids].reverse()), second = await f.input([...f.ids.slice(1), f.ids[0]]);
+  const first = await f.input([...f.ids].reverse()), second = { ...await f.input([...f.ids.slice(1), f.ids[0]]), expectedActorId: f.member.id };
   const results = await Promise.allSettled([f.api.reorderTasks(first), f.edit.reorderTasks(second)]);
   expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
   const winner = results[0].status === "fulfilled" ? f.api : f.edit;
@@ -131,14 +131,14 @@ it("serializes competing writes, replays lost responses and prevents stale ABA o
   await expect(winner.reorderTasks({ ...request, taskIds: f.ids })).rejects.toMatchObject({ code: "CONFLICT" });
   expect(snapshot()).toEqual(before);
   await f.api.reorderTasks(await f.input(f.ids));
-  await expect(f.edit.reorderTasks({ ...first, operationId: randomUUID() })).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(f.edit.reorderTasks({ ...first, expectedActorId: f.member.id, operationId: randomUUID() })).rejects.toMatchObject({ code: "CONFLICT" });
   expect(await winner.reorderTasks(request)).toMatchObject({ superseded: true });
   expect((await f.order()).taskIds).toEqual(f.ids);
 });
 
 it("detects moving out and back even when the task set is identical", async () => {
   const f = await fixture();
-  await f.edit.reorderTasks(await f.input([...f.ids].reverse()));
+  await f.edit.reorderTasks({ ...await f.input([...f.ids].reverse()), expectedActorId: f.member.id });
   const stale = await f.input(f.ids);
   const taskId = f.ids[3];
   for (const [from, to] of [[f.requirementId, f.other], [f.other, f.requirementId]]) {
@@ -147,7 +147,7 @@ it("detects moving out and back even when the task set is identical", async () =
       operationId: randomUUID(), expectedVersion: task.version, expectedProjectVersion: f.version() });
   }
   expect((await f.order()).taskIds).toEqual([f.ids[2], f.ids[1], f.ids[0], taskId]);
-  await expect(f.edit.reorderTasks(stale)).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(f.edit.reorderTasks({ ...stale, expectedActorId: f.member.id })).rejects.toMatchObject({ code: "CONFLICT" });
 });
 
 it("rolls back the entire write if the final outbox insert fails", async () => {
@@ -155,9 +155,41 @@ it("rolls back the entire write if the final outbox insert fails", async () => {
   const request = await f.input([...f.ids].reverse());
   const before = snapshot();
   sqlite.exec("CREATE TRIGGER fail_order BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;");
-  await expect(f.edit.reorderTasks(request)).rejects.toThrow();
+  await expect(f.edit.reorderTasks({ ...request, expectedActorId: f.member.id })).rejects.toThrow();
   expect(snapshot()).toEqual(before);
   sqlite.exec("DROP TRIGGER fail_order");
-  await f.edit.reorderTasks(request);
+  await f.edit.reorderTasks({ ...request, expectedActorId: f.member.id });
   expect((await f.order()).taskIds).toEqual(request.taskIds);
+});
+
+it("rejects a queued drop or retry after switching between two authorized editors without auditing the new actor", async () => {
+  const f = await fixture();
+  const first = await f.input([...f.ids].reverse());
+  await f.api.reorderTasks(first);
+  const queued = await f.input(f.ids);
+  const before = snapshot();
+  for (const request of [first, queued])
+    await expect(f.edit.reorderTasks(request)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(snapshot()).toEqual(before);
+  await f.edit.reorderTasks({ ...queued, expectedActorId: f.member.id, operationId: randomUUID() });
+  expect(snapshot().audit.at(-1)?.actorUserId).toBe(f.member.id);
+});
+
+it("supersedes a lost receipt when the last task leaves and returns with the same visible order", async () => {
+  const f = await fixture();
+  const [a, b, c, d] = f.ids;
+  const first = await f.input([d, a, b, c]);
+  await f.api.reorderTasks(first);
+  expect(await f.api.reorderTasks(first)).toMatchObject({ superseded: false });
+  const queued = await f.input([c, d, a, b]);
+  for (const [from, to] of [[f.requirementId, f.other], [f.other, f.requirementId]]) {
+    const task = db.select().from(schema.projectPlanItems).where(eq(schema.projectPlanItems.id, c)).get()!;
+    await f.edit.linkRequirement({ taskId: c, requirementId: to, previousRequirementId: from,
+      operationId: randomUUID(), expectedVersion: task.version, expectedProjectVersion: f.version() });
+  }
+  const before = snapshot();
+  expect(await f.api.reorderTasks(first)).toMatchObject({ superseded: true, taskIds: [d, a, b, c] });
+  await expect(f.api.reorderTasks(queued)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(snapshot()).toEqual(before);
+  expect(before.audit.filter(entry => entry.action === "project_plan.tasks_reordered")).toHaveLength(1);
 });

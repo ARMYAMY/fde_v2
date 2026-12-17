@@ -37,7 +37,11 @@ export function beginTaskDrag(event: ReactPointerEvent<HTMLDivElement>, ids: num
     if (gap < 0) return;
     marker = cards[gap] ?? cards[cards.length - 1];
     marker.dataset.insert = gap === cards.length ? "after" : "before";
-    const delta = y < 48 ? -12 : y > window.innerHeight - 48 ? 12 : 0;
+    // Only scroll from visible list space. The sticky workspace bar is never a drop target.
+    const header = document.elementFromPoint(x, 0)?.closest("header.sticky");
+    const top = header?.getBoundingClientRect().bottom ?? 0;
+    const delta = y < top + 48 && gap > 0 ? -12 :
+      y > window.innerHeight - 48 && gap < cards.length ? 12 : 0;
     if (delta) {
       frame = requestAnimationFrame(() => {
         window.scrollBy(0, delta);

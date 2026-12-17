@@ -161,7 +161,7 @@ test("rereads concurrent changes and restores the saved order on transport timeo
   const f = await setup(page);
   const [a, b, c, d] = f.ids;
   await f.api.projectPlan.reorderTasks.mutate({ projectId: f.projectId, requirementId: f.id, taskIds: [c, b, a, d],
-    expectedVersion: (await f.order()).version, operationId: crypto.randomUUID() });
+    expectedActorId: 2, expectedVersion: (await f.order()).version, operationId: crypto.randomUUID() });
   await drag(page, f.rows, 3, 0);
   await expect(page.getByText("任务排序未确认，正在重新读取").first()).toBeVisible();
   await expect(titles(f.rows)).toHaveText(names("CBAD"));
@@ -171,4 +171,167 @@ test("rereads concurrent changes and restores the saved order on transport timeo
   await expect.poll(() => posts).toBe(2);
   await expect(titles(f.rows)).toHaveText(names("CBAD"));
   await f.saved([c, b, a, d]);
+});
+
+async function delayReceipt(page: Page, lost = false) {
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route(endpoint, async route => {
+    const response = await route.fetch();
+    await hold;
+    if (lost) await route.abort("failed");
+    else await route.fulfill({ response });
+  }, { times: 1 });
+  return release;
+}
+
+test("S1 date editing and creation wait for the committed order and refreshed project version", async ({ page }) => {
+  const f = await setup(page);
+  const [a, b, c, d] = f.ids;
+  const edit = f.card.getByRole("button", { name: "编辑计划时间：任务D" });
+  const add = f.card.getByRole("button", { name: "新增任务", exact: true });
+  const first = await delayReceipt(page);
+  await drag(page, f.rows, 3, 0);
+  await f.saved([d, a, b, c]);
+  await expect(edit).toBeDisabled();
+  await expect(add).toBeDisabled();
+  const openDate = edit.click();
+  first();
+  await openDate;
+  await f.card.getByLabel("计划开始日期").fill("2028-03-10");
+  await f.card.getByLabel("计划结束日期").fill("2028-03-12");
+  await edit.click();
+  await expect(edit).toContainText("2028-03-12");
+  await expect(add).toBeEnabled();
+
+  const second = await delayReceipt(page);
+  await drag(page, f.rows, 1, 3);
+  await f.saved([d, b, c, a]);
+  await expect(add).toBeDisabled();
+  const create = add.click();
+  second();
+  await create;
+  await expect(f.rows).toHaveCount(5);
+  await expect(f.card.getByLabel("任务名称", { exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(titles(f.rows)).toHaveText([...names("DBCA"), "新任务"]);
+  await expect(edit).toContainText("2028-03-10");
+  await expect(edit).toContainText("2028-03-12");
+});
+
+test("S2 a failed second write, retry and list read keep the first acknowledgement", async ({ page }) => {
+  const f = await setup(page);
+  const [a, b, c, d] = f.ids;
+  const release = await delayReceipt(page);
+  await drag(page, f.rows, 3, 0);
+  await f.saved([d, a, b, c]);
+  await drag(page, f.rows, 1, 3);
+  await expect(titles(f.rows)).toHaveText(names("DBCA"));
+  let failed = 0;
+  await page.route(endpoint, async route => { failed++; await route.abort("timedout"); }, { times: 2 });
+  await page.route("**/api/trpc/*projectPlan.list*", route => route.abort("failed"), { times: 1 });
+  release();
+  await expect(page.getByText("无法读取最新任务顺序，请刷新核对").first()).toBeVisible();
+  expect(failed).toBe(2);
+  await expect(titles(f.rows)).toHaveText(names("DABC"));
+  await f.saved([d, a, b, c]);
+  await drag(page, f.rows, 1, 3);
+  await f.saved([d, b, c, a]);
+  await page.reload();
+  await expect(titles(f.rows)).toHaveText(names("DBCA"));
+});
+
+for (const lost of [false, true]) {
+  test("S3 switching editors in another tab cancels " + (lost ? "retry" : "queued drop"), async ({ page }) => {
+    const f = await setup(page);
+    const [a, b, c, d] = f.ids;
+    const projectId = f.projectId;
+    const version = async () => (await f.api.project.get.query({ projectId })).project.version;
+    await f.api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: await version() });
+    const other = await page.context().newPage();
+    await other.goto(f.url);
+    const logout = other.getByRole("button", { name: "退出登录", exact: true });
+    await expect(logout).toBeVisible();
+    await page.bringToFront();
+    let posts = 0;
+    page.on("request", r => { if (r.url().includes("projectPlan.reorderTasks")) posts++; });
+    const release = await delayReceipt(page, lost);
+    await drag(page, f.rows, 3, 0);
+    await f.saved([d, a, b, c]);
+    const confirmed = await version();
+    await drag(page, f.rows, 1, 3);
+    await expect(titles(f.rows)).toHaveText(names("DBCA"));
+    const out = other.waitForResponse(response => response.url().includes("auth.logout"));
+    await logout.click();
+    await (await out).finished();
+    await expect(other).toHaveURL(/#\/login$/);
+    await loginProjectUser(other, "fixture-member");
+    expect((await f.api.auth.me.query()).user?.id).toBe(3);
+    release();
+    await expect(page.getByText("登录账号已变化，已停止排序，请刷新核对").first()).toBeVisible();
+    expect(posts).toBe(1);
+    expect(await version()).toBe(confirmed);
+    await f.saved([d, a, b, c]);
+  });
+}
+
+test("S4 a lost receipt cannot carry a queued drop across a last-task relink", async ({ page }) => {
+  const f = await setup(page);
+  const [a, b, c, d] = f.ids;
+  const projectId = f.projectId;
+  let posts = 0;
+  page.on("request", r => { if (r.url().includes("projectPlan.reorderTasks")) posts++; });
+  const release = await delayReceipt(page, true);
+  await drag(page, f.rows, 3, 0);
+  await f.saved([d, a, b, c]);
+  await drag(page, f.rows, 3, 0);
+  await expect(titles(f.rows)).toHaveText(names("CDAB"));
+  for (const [from, to] of [[f.id, f.other], [f.other, f.id]]) {
+    const task = (await f.api.projectPlan.list.query({ projectId })).unassignedTasks.find(t => t.id === c)!;
+    await f.api.projectPlan.linkRequirement.mutate({ taskId: c, requirementId: to, previousRequirementId: from,
+      operationId: crypto.randomUUID(), expectedVersion: task.version,
+      expectedProjectVersion: (await f.api.project.get.query({ projectId })).project.version });
+  }
+  const current = await f.order();
+  expect(current.taskIds).toEqual([d, a, b, c]);
+  release();
+  await expect(page.getByText("任务排序未确认，正在重新读取").first()).toBeVisible();
+  await expect(titles(f.rows)).toHaveText(names("DABC"));
+  expect(posts).toBe(2);
+  expect(await f.order()).toEqual(current);
+});
+
+test("S5 drag from the bottom to first place below the sticky header, never onto it", async ({ page }) => {
+  const f = await setup(page);
+  const ids = [...f.ids, ...await f.add([..."EFGHIJKLMNOP"])];
+  await page.setViewportSize({ width: 1440, height: 720 });
+  await page.reload();
+  await expect(f.rows).toHaveCount(ids.length);
+  let writes = 0;
+  page.on("request", r => { if (r.url().includes("projectPlan.reorderTasks")) writes++; });
+  const bottom = f.rows.last();
+  const bar = page.locator("header.sticky").first();
+  async function lift() {
+    await bottom.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const box = (await bottom.boundingBox())!;
+    const header = (await bar.boundingBox())!;
+    expect((await f.rows.first().boundingBox())!.y).toBeLessThan(0);
+    await page.mouse.move(box.x + 35, box.y + 5);
+    await page.mouse.down();
+    return { x: box.x + 35, y: header.y + header.height };
+  }
+  const cancel = await lift();
+  await page.mouse.move(cancel.x, cancel.y / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(writes).toBe(0);
+  expect((await f.order()).taskIds).toEqual(ids);
+  const start = await lift();
+  await page.mouse.move(start.x, start.y + 12, { steps: 5 });
+  await expect(f.rows.first()).toHaveAttribute("data-insert", "before", { timeout: 10000 });
+  await page.mouse.up();
+  await f.saved([ids[ids.length - 1], ...ids.slice(0, -1)]);
+  expect(writes).toBe(1);
+  await page.reload();
+  await expect(titles(f.rows)).toHaveText(names("PABCDEFGHIJKLMNO"));
 });
