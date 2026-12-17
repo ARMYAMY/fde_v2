@@ -2,6 +2,11 @@ import type { RiskImageResult } from "@contracts/projectRiskImages";
 import { riskImageLimits } from "@contracts/projectRiskImages";
 
 export type ImageUploadReceipt = { key: string; name: string; retry?: "rejected" | "uncertain" };
+export function riskImageSizeError(file: Pick<File, "size">) {
+  if (file.size === 0) return "文件为空，请重新选择图片";
+  if (file.size > riskImageLimits.fileBytes) return "图片超过10MB，请选择不超过10MB的图片";
+}
+
 export class RiskImageHttpError extends Error {
   readonly uncertain: boolean;
   readonly rejectedUpload: boolean;
@@ -57,6 +62,8 @@ export function markImageRetry(storageKey: string, key: string, retry: ImageUplo
 
 /** Only an explicit retry receives an existing key; a new selection never matches by name. */
 export async function submitRiskImageUpload(root: string, item: ImageUploadReceipt & { file?: File }, signal: AbortSignal) {
+  const sizeError = item.file && riskImageSizeError(item.file);
+  if (sizeError) throw Error(sizeError);
   const operation = `${root}/operations/${encodeURIComponent(item.key)}`;
   const lookup = async () => {
     const result = await riskImageRequest<RiskImageResult | null>(operation, { signal });
@@ -75,7 +82,6 @@ export async function submitRiskImageUpload(root: string, item: ImageUploadRecei
     throw Error("本次上传未完成，请重新选择原文件重试");
   }
   const file = item.file;
-  if (!file.size || file.size > riskImageLimits.fileBytes) throw Error("单张图片须大于0且不超过10MB");
   const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())),
     byte => byte.toString(16).padStart(2, "0")).join("");
   const matches = (result: RiskImageResult) => result?.state === "active" && result.image?.key === item.key &&

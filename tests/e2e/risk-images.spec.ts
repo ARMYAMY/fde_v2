@@ -71,6 +71,47 @@ for (const width of [1440, 390]) {
   });
 }
 
+test("invalid sizes create no risk upload requests or receipts, even across refresh and mixed selections", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name: "图片本地校验", businessType: "project" });
+  const { project } = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: project.version,
+    description: "合成图片大小校验", impact: "medium", likelihood: "medium", ownerUserId: 2 });
+  const root = `/api/project-risk-images/${projectId}/${risk.id}`;
+  const storage = `fde:risk-image-uploads:2:${projectId}:${risk.id}`;
+  const receipts = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]"), storage);
+  const requests: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path === root + "/uploads" || path.startsWith(root + "/operations/")) requests.push(request.method());
+  });
+  await page.goto(`/#/projects/${projectId}?tab=risks`);
+  const component = page.getByLabel("服务端风险图片");
+  const input = component.getByLabel(`添加风险图片 ${risk.id}`, { exact: true });
+  const empty = { ...file("空文件.png"), buffer: Buffer.alloc(0) };
+  const oversized = { ...file("超限.png"), buffer: Buffer.alloc(10 * 1024 * 1024 + 1) };
+  await input.setInputFiles([empty, oversized]);
+  await expect(component.getByRole("alert")).toContainText("空文件.png：文件为空，请重新选择图片");
+  await expect(component.getByRole("alert")).toContainText("超限.png：图片超过10MB");
+  await expect(component.getByRole("button", { name: /核对上传结果|重试上传/ })).toHaveCount(0);
+  expect(await receipts()).toEqual([]);
+  await page.reload();
+  await expect(input).toBeAttached();
+  await expect(component.getByRole("alert")).toHaveCount(0);
+  await expect(component.getByRole("button", { name: "核对上传结果" })).toHaveCount(0);
+  await expect(component).not.toContainText("上次上传");
+  expect(await receipts()).toEqual([]);
+  expect(requests).toEqual([]);
+
+  await input.setInputFiles([empty, file("合规.png")]);
+  await expect(component.getByRole("alert")).toContainText("空文件.png：文件为空");
+  await expect(component.getByRole("button", { name: "放大 合规.png" })).toBeVisible();
+  expect(requests).toEqual(["GET", "POST"]);
+  expect(await receipts()).toEqual([]);
+});
+
 test("JPG and JPEG distinguish a missing upload from HTTP 500 after commit across refresh", async ({ page }) => {
   await loginProjectUser(page);
   const api = projectApi(page);
@@ -105,8 +146,14 @@ test("JPG and JPEG distinguish a missing upload from HTTP 500 after commit acros
   await expect(component).toContainText("上传结果尚未确认");
   await expect(component).not.toContainText("已核对上传结果");
   expect(posts).toBe(2);
+  const retry = component.getByLabel("重新选择原文件重试 待重试.jpg");
+  await retry.setInputFiles({ ...jpeg("待重试.jpg"), buffer: Buffer.alloc(0) });
+  await expect(component.getByRole("alert")).toContainText("文件为空");
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]"), storage)).toEqual(remaining);
+  expect(posts).toBe(2);
   await page.unroute(`**${root}/uploads`);
-  await component.getByLabel("重新选择原文件重试 待重试.jpg").setInputFiles(jpeg("待重试.jpg"));
+  await retry.setInputFiles(jpeg("待重试.jpg"));
+  await expect(component.getByRole("alert")).toHaveCount(0);
   await expect(component.getByRole("button", { name: "放大 待重试.jpg" })).toBeVisible();
   const snapshot = await (await page.request.get(root)).json();
   expect(snapshot.images).toHaveLength(2);

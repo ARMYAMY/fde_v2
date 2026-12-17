@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { submitRiskImageUpload } from "../../src/features/project/risk/riskImageUploads";
+import { riskImageSizeError, submitRiskImageUpload } from "../../src/features/project/risk/riskImageUploads";
 
 afterEach(() => vi.restoreAllMocks());
 const bytes = new Uint8Array([1, 2, 3]);
@@ -10,6 +10,19 @@ const receipt = (sha256 = createHash("sha256").update(bytes).digest("hex")) => (
   sha256, cleanupPending: false,
 });
 const attempt = () => submitRiskImageUpload("/images", { key: "original", name: "same.png", file: file() }, new AbortController().signal);
+
+it("accepts nonempty files up to and including 10 MiB at the size check", () => {
+  expect(riskImageSizeError({ size: 1 })).toBeUndefined();
+  expect(riskImageSizeError({ size: 10 * 1024 * 1024 })).toBeUndefined();
+});
+
+it.each([0, 10 * 1024 * 1024 + 1])("rejects %i bytes before any operation lookup or POST", async size => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(Error("unexpected request"));
+  const invalid = new File([new Uint8Array(size)], "invalid.png", { type: "image/png" });
+  await expect(submitRiskImageUpload("/images", { key: "original", name: invalid.name, file: invalid },
+    new AbortController().signal)).rejects.toThrow(size ? "超过10MB" : "文件为空");
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it("an active receipt never bypasses server validation of an explicitly retried file", async () => {
   const fetch = vi.spyOn(globalThis, "fetch")

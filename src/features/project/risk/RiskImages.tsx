@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { RiskImageResult, ServerRiskImage } from "@contracts/projectRiskImages";
 
 import { riskImageRequest, readImageUploadReceipts, rememberImageUploads, forgetImageUploads,
-  RiskImageHttpError, markImageRetry, submitRiskImageUpload } from "./riskImageUploads";
+  RiskImageHttpError, markImageRetry, riskImageSizeError, submitRiskImageUpload } from "./riskImageUploads";
 import { isBrowserProject } from "@/components/project/fusion/demo/enabled";
 
 type Item = { key: string; name: string; file?: File; state: "uploading" | "success" | "failed" | "unconfirmed" | "deleted"; error?: string };
@@ -43,6 +43,7 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
       error: item.retry === "rejected" ? "上次上传被拒绝，请检查后重选原文件" :
         item.retry === "uncertain" ? "上次上传未确认成功，可核对或重选原文件" : "上次上传结果待核对" })));
   const [message, setMessage] = useState("");
+  const [selectionError, setSelectionError] = useState("");
   const [view, setView] = useState<ServerRiskImage | null>(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -122,14 +123,24 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
       {editable && <label className="fr-add" title="上传图片到服务器"><Plus size={20} /><input type="file" multiple
         accept="image/png,image/jpeg,image/webp" disabled={busy} aria-label={`添加风险图片 ${riskId}`} onChange={event => {
           const files = Array.from(event.target.files ?? []); event.target.value = "";
-          const batch = files.map(file => ({ key: crypto.randomUUID(), name: file.name, file, state: "uploading" as const }));
+          if (!files.length) return;
+          const batch: Item[] = [];
+          const errors: string[] = [];
+          for (const file of files) {
+            const error = riskImageSizeError(file);
+            if (error) errors.push(`${file.name}：${error}`);
+            else batch.push({ key: crypto.randomUUID(), name: file.name, file, state: "uploading" });
+          }
+          setSelectionError(errors.join("；"));
+          if (!batch.length) { setMessage(""); return; }
           try { rememberImageUploads(receiptKey, batch); }
           catch { setMessage("无法保存上传重试记录，请检查浏览器存储后重试"); return; }
           setItems(old => [...old, ...batch]);
-          if (batch.length) void upload(batch);
+          void upload(batch);
         }} /></label>}
     </div>
     {editable && <p className="text-[11px] text-zinc-500">静态PNG/JPEG/WebP · 每张10MB · 每条10张 · 项目风险图片200MB · 单边8192/总量1600万像素</p>}
+    {selectionError && <p role="alert" className="break-all text-xs text-red-600">{selectionError}</p>}
     {query.isPending && <p className="text-xs text-zinc-500">正在读取图片…</p>}
     {query.isError && <button className="text-xs text-red-600" onClick={() => void query.refetch()}>图片读取失败，点击重试</button>}
     {items.filter(item => !query.data?.images.some(image => image.key === item.key) || item.state === "success" || (item.state === "failed" && item.file)).map(item => <div key={item.key} className="break-all text-xs" role="status">
@@ -140,7 +151,11 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
         选择原文件重试<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
           aria-label={`重新选择原文件重试 ${item.name}`} onChange={event => {
             const file = event.target.files?.[0]; event.target.value = "";
-            if (file) { update(item.key, { file }); void upload([{ ...item, file }]); }
+            if (!file) return;
+            const error = riskImageSizeError(file);
+            setSelectionError(error ? `${file.name}：${error}` : "");
+            if (error) return;
+            update(item.key, { file }); void upload([{ ...item, file }]);
           }} />
       </label>}
     </div>)}
