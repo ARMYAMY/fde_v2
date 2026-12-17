@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { fixturePassword, loginProjectUser, projectApi } from "../support/projectBrowser";
 
 async function setup(page: Page) {
@@ -354,14 +354,24 @@ test("S5 drag from the bottom to first place below the sticky header, never onto
   await expect(titles(f.rows)).toHaveText(names("PABCDEFGHIJKLMNO"));
 });
 
+const projectRead = (url: URL) =>
+  decodeURIComponent(url.pathname).split("/").pop()?.split(",").includes("project.get") === true;
+
+async function failProjectVersion(route: Route) {
+  const response = await route.fetch();
+  const results = await response.json();
+  const paths = decodeURIComponent(new URL(route.request().url()).pathname).split("/").pop()!.split(",");
+  results[paths.indexOf("project.get")] = { error: { json: { message: "合成版本读取失败", code: -32603,
+    data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503, path: "project.get" } } } };
+  await route.fulfill({ response, json: results });
+}
+
 test("S1-R retry the project version in place before editing dates or adding a task", async ({ page }) => {
   const f = await setup(page);
   const [a, b, c, d] = f.ids;
   const edit = f.card.getByRole("button", { name: "编辑计划时间：任务D" });
   const add = f.card.getByRole("button", { name: "新增任务", exact: true });
   const retry = page.getByRole("button", { name: "重试读取项目版本" });
-  const projectRead = (url: URL) =>
-    decodeURIComponent(url.pathname).split("/").pop()?.split(",").includes("project.get") === true;
   async function recover() {
     await expect(retry).toBeEnabled();
     await expect(edit).toBeDisabled();
@@ -386,14 +396,7 @@ test("S1-R retry the project version in place before editing dates or adding a t
   await expect(add).toBeEnabled();
 
   // Only the project version fails this time. A successful list read cannot unlock editing.
-  await page.route(projectRead, async route => {
-    const response = await route.fetch();
-    const results = await response.json();
-    const paths = decodeURIComponent(new URL(route.request().url()).pathname).split("/").pop()!.split(",");
-    results[paths.indexOf("project.get")] = { error: { json: { message: "合成版本读取失败", code: -32603,
-      data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503, path: "project.get" } } } };
-    await route.fulfill({ response, json: results });
-  }, { times: 1 });
+  await page.route(projectRead, failProjectVersion, { times: 1 });
   await drag(page, f.rows, 1, 3);
   await f.saved([d, b, c, a]);
   await recover();
@@ -480,4 +483,82 @@ test("S2-R a delayed acknowledgement preserves a newer server list already read 
   await expect(page.getByText("无法读取最新任务顺序，请刷新核对").first()).toBeVisible();
   await expect(titles(f.rows)).toHaveText(names("CBADE"));
   await f.saved([c, b, a, d, e]);
+});
+
+async function returnFromPlan(page: Page, card: Locator) {
+  await page.getByRole("tab", { name: "项目计划", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "项目时间线", exact: true })).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.getByRole("tab", { name: "需求", exact: true }).click();
+  await card.getByRole("button", { name: "展开需求 排序需求", exact: true }).click();
+}
+
+test("S1 keep failed version protection across tabs until retry, then save dates and a task", async ({ page }) => {
+  const f = await setup(page);
+  const [a, b, c, d] = f.ids;
+  const edit = f.card.getByRole("button", { name: "编辑计划时间：任务D" });
+  const add = f.card.getByRole("button", { name: "新增任务", exact: true });
+  const retry = page.getByRole("button", { name: "重试读取项目版本" });
+  await page.route(projectRead, failProjectVersion);
+  await drag(page, f.rows, 3, 0);
+  await f.saved([d, a, b, c]);
+  await expect(retry).toBeEnabled();
+
+  await returnFromPlan(page, f.card);
+  await expect(titles(f.rows)).toHaveText(names("DABC"));
+  await expect(retry).toBeEnabled();
+  await expect(edit).toBeDisabled();
+  await expect(add).toBeDisabled();
+  // A second failed read in the new instance must not clear the guard either.
+  const denied = page.waitForResponse(response => projectRead(new URL(response.url())));
+  await retry.click();
+  await (await denied).finished();
+  await expect(retry).toBeEnabled();
+  await expect(edit).toBeDisabled();
+  await expect(add).toBeDisabled();
+
+  await page.unroute(projectRead, failProjectVersion);
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await edit.click();
+  await f.card.getByLabel("计划开始日期").fill("2028-05-09");
+  await f.card.getByLabel("计划结束日期").fill("2028-05-11");
+  await edit.click();
+  await expect(edit).toContainText("2028-05-11");
+  await add.click();
+  const title = f.card.getByLabel("任务名称", { exact: true });
+  await expect(title).toBeFocused();
+  await title.fill("任务E");
+  await title.press("Enter");
+  await expect(titles(f.rows)).toHaveText(names("DABCE"));
+
+  await page.reload();
+  await f.card.getByRole("button", { name: "展开需求 排序需求", exact: true }).click();
+  await expect(titles(f.rows)).toHaveText(names("DABCE"));
+  await expect(edit).toContainText("2028-05-09");
+  await expect(edit).toContainText("2028-05-11");
+});
+
+test("S1 the original order receipt releases the remounted requirements editor only after readback", async ({ page }) => {
+  const f = await setup(page);
+  const [a, b, c, d] = f.ids;
+  const edit = f.card.getByRole("button", { name: "编辑计划时间：任务D" });
+  const add = f.card.getByRole("button", { name: "新增任务", exact: true });
+  const release = await delayReceipt(page);
+  try {
+    await drag(page, f.rows, 3, 0);
+    await f.saved([d, a, b, c]);
+    await returnFromPlan(page, f.card);
+    await expect(titles(f.rows)).toHaveText(names("DABC"));
+    await expect(edit).toBeDisabled();
+    await expect(add).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(edit).toBeEnabled();
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect(f.rows).toHaveCount(5);
+  await expect(f.card.getByLabel("任务名称", { exact: true })).toBeFocused();
+  expect((await f.order()).taskIds.slice(0, 4)).toEqual([d, a, b, c]);
 });

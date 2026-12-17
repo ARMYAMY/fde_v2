@@ -5,6 +5,7 @@ import { fusionStages as stages } from "./stages";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
+import { useTaskOrderGuard } from "@/features/project/requirements/useTaskOrderGuard";
 import { useProjectLocal } from "./localState";
 import { isBrowserProject } from "./demo/enabled";
 
@@ -184,18 +185,12 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
   }, [plan.data, local.hiddenRequirements, setLocal]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const orders = useRef(0);
-  const [sorting, setSorting] = useState(false);
-  const [versionMissing, setVersionMissing] = useState(false);
-  const versionRead = useRef(0);
+  const guard = useTaskOrderGuard(projectId);
+  const { sorting, versionMissing } = guard;
   // Drags can overlap their own readbacks, but versioned editors must wait for all of them.
   function beginOrder() {
     if (!canEdit || lock.current) return;
-    orders.current++;
-    setSorting(true);
-    return () => {
-      if (--orders.current === 0) setSorting(false);
-    };
+    return guard.beginOrder();
   }
   const notify = useNotify();
   const utils = trpc.useUtils();
@@ -219,13 +214,8 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     ...refreshRelated(),
   ]);
   // An order receipt confirms the task order, not the project version used by editors.
-  async function readOrderVersion() {
-    const attempt = ++versionRead.current;
-    const confirmed = await detail.refetch({ throwOnError: true }).then(
-      result => result.isSuccess,
-      () => false
-    );
-    if (attempt === versionRead.current) setVersionMissing(!confirmed);
+  function readOrderVersion() {
+    return guard.confirmVersion(async () => (await detail.refetch({ throwOnError: true })).isSuccess);
   }
   async function refreshAfterOrder() {
     const [list] = await Promise.allSettled([
@@ -241,7 +231,7 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     success: string | null = "已保存",
     failure = "操作未完成"
   ) {
-    if (!canEdit || lock.current || orders.current || versionMissing) return false;
+    if (!canEdit || lock.current || guard.blocksEdit()) return false;
     lock.current = true;
     setBusy(true);
     try {
