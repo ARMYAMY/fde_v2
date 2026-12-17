@@ -8,7 +8,7 @@ import { addQuoteMemoryNote, QuoteMemoryAddInputSchema } from "../services/quote
 import { migrateQuoteDeleteSchema } from "@db/quote-delete-schema";
 import { migrateQuoteMemory } from "@db/quote-memory-schema";
 import { quoteScope } from "../repositories/accessScope";
-import { assertQuoteReadable } from "../services/quoteAccess";
+import { assertQuoteContribution } from "../services/quoteAccess";
 import { loadPermissionGrants } from "../services/permissionGrants";
 import { hasDomainReadAll } from "../services/quoteAccessPolicy";
 
@@ -19,8 +19,7 @@ export const quoteMemoryRouter = createRouter({
   add: protectedQuery.input(QuoteMemoryAddInputSchema).mutation(async ({ ctx, input }) => {
     // 新库首次访问时幂等建表，避免“运行时先 add 再 500”。
     migrateQuoteMemory(getSqliteClient());
-    // 只能给自己可读的报价补经验；不可读统一 404，避免把备注写到别人看不到的单据上。
-    await assertQuoteReadable(ctx.user, input.quoteId);
+    await assertQuoteContribution(ctx.user, input.quoteId);
     return addQuoteMemoryNote(ctx.user.id, input);
   }),
   remove: protectedQuery.input(z.object({ id })).mutation(({ ctx, input }) => {

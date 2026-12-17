@@ -70,12 +70,26 @@ export async function assertQuoteReadable(actor: AccessActor, quoteId: number): 
   }
 }
 
+// Preserve existing participation paths, excluding only the project read grant.
+export async function assertQuoteContribution(actor: AccessActor, quoteId: number) {
+  const { quote, projectContext, grants } = await loadQuoteAccess(actor, quoteId);
+  const independent = projectContext && {
+    ...projectContext,
+    project: { ownerUserId: projectContext.project.ownerUserId, accessLevel: projectContext.project.accessLevel },
+  };
+  if (canReadQuote(actor, quote, independent, grants)) return;
+  if (!canReadQuote(actor, quote, projectContext, grants)) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "报价不存在或无权访问" });
+  }
+  throw new TRPCError({ code: "FORBIDDEN", message: "项目只读授权不能写入共享反馈或批注" });
+}
+
 export async function hasQuoteReadAll(actor: AccessActor) {
   return hasDomainReadAll(await loadPermissionGrants(actor.id));
 }
 
 /** 合同入口（AI 审查/问答等）统一按“所属报价可读”判断。 */
-export async function assertContractReadable(actor: AccessActor, contractId: number): Promise<void> {
+async function contractQuoteId(contractId: number) {
   const rows = await getDb()
     .select({ quoteId: quoteContracts.quoteId })
     .from(quoteContracts)
@@ -83,7 +97,15 @@ export async function assertContractReadable(actor: AccessActor, contractId: num
     .limit(1);
   const contract = rows[0];
   if (!contract) throw new TRPCError({ code: "NOT_FOUND", message: "合同不存在或无权访问" });
-  await assertQuoteReadable(actor, contract.quoteId);
+  return contract.quoteId;
+}
+
+export async function assertContractReadable(actor: AccessActor, contractId: number): Promise<void> {
+  await assertQuoteReadable(actor, await contractQuoteId(contractId));
+}
+
+export async function assertContractContribution(actor: AccessActor, contractId: number) {
+  await assertQuoteContribution(actor, await contractQuoteId(contractId));
 }
 
 export async function quoteReadScopeFor(actor: AccessActor) {
