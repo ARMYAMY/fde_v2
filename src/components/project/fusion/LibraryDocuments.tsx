@@ -202,7 +202,7 @@ function PreviewDialog({item, userId, projectId, allowRaw, loadBlob, onClose}: P
   const sample = isBrowserProject(projectId);
   const sampleSource = sample ? item.source : undefined;
   const serverId = sample ? undefined : item.source?.id;
-  const [current, setCurrent] = useState<{row: Source; canReadRaw: boolean}>();
+  const [current, setCurrent] = useState<{row: Source; canReadRaw: boolean; downloadable: boolean}>();
   const source = current?.row ?? sampleSource;
   const readable = allowRaw && (!serverId || current?.canReadRaw === true);
   const [blob, setBlob] = useState<Blob>();
@@ -231,9 +231,11 @@ function PreviewDialog({item, userId, projectId, allowRaw, loadBlob, onClose}: P
           if (!active) return;
           const row = list.items.find(entry => entry.projectId === projectId && entry.id === serverId);
           if (!row) throw new Error("资料已不可用或当前账号无权访问。");
-          setCurrent({row, canReadRaw: list.canReadRaw});
-          if (!allowRaw || !list.canReadRaw) return;
-          if (row.storageKey) {
+          const canRead = list.canReadRaw || list.grantedFileIds !== undefined;
+          const downloadable = list.canReadRaw ? !!row.storageKey : list.grantedFileIds?.includes(row.id) === true;
+          setCurrent({row, canReadRaw: canRead, downloadable});
+          if (!allowRaw || !canRead) return;
+          if (downloadable) {
             const response = await fetch("/api/project-files/" + row.id + "/download", {
               signal: controller.signal, credentials: "same-origin", cache: "no-store",
             });
@@ -393,7 +395,7 @@ function PreviewDialog({item, userId, projectId, allowRaw, loadBlob, onClose}: P
             )}
           {readable && !loading && !problem && (
             <DownloadOriginalButton
-              sourceDocumentId={current?.row.storageKey ? current.row.id : undefined}
+              sourceDocumentId={current?.downloadable ? current.row.id : undefined}
             />
           )}
           <Button variant="outline" onClick={onClose}>

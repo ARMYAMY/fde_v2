@@ -98,7 +98,8 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
     detail.data?.abilities.canEdit === true &&
     flags.data?.projectMemoryWrite === true;
   const manage = editable && detail.data?.abilities.canManage === true;
-  const raw = files.data?.canReadRaw === true;
+  const raw = !files.isError && files.data?.canReadRaw === true;
+  const canPreview = raw || (!sample && !files.isError && files.data?.grantedFileIds !== undefined);
   const members = detail.data?.members ?? [];
   const materials: Material[] = (files.data?.items ?? []).map(source => {
     const id = String(source.id),
@@ -521,11 +522,11 @@ function ProjectLibrary({projectId, canEdit}: LibraryProps) {
       )}
       {selectedFile && user && (
         <LibraryPreview
-          key={[projectId, user.id, selectedFile.id, selectedFile.source?.version, raw].join(":")}
+          key={[projectId, user.id, selectedFile.id, selectedFile.source?.version, canPreview].join(":")}
           item={selectedFile}
           projectId={projectId}
           sample={sample}
-          allowRaw={raw}
+          allowRaw={canPreview}
           onClose={() => setPreview(null)}
         />
       )}
