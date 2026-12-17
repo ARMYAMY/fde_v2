@@ -88,7 +88,8 @@ it("leaves on an outside click without a focus transition, but keeps both cells 
   await withEditor(async (host, field, outside) => {
     expect(document.activeElement).toBe(field);
     await act(async () => host.querySelector("select")!.focus());
-    await act(async () => host.querySelector("small")!.click());
+    expect(host.textContent).not.toMatch(/未保存草稿|上次核对|\/5000 字/);
+    await act(async () => host.querySelector<HTMLElement>('[data-field="应对"]')!.click());
     expect(host.querySelector("textarea")).toBe(field);
     await act(async () => outside.click());
     expect(host.querySelector("textarea")).toBeNull();
@@ -113,6 +114,25 @@ it("keeps IME confirmation and Shift+Enter separate from keyboard focus leaving 
     expect(api.update.mock.calls[0][0]).toEqual({ riskId: 8, expectedVersion: 4,
       operationId: expect.any(String), mitigation: "合成草稿\n下一行" });
     expect(host.querySelector("textarea")).toBeNull();
+  });
+});
+
+it("uses the shorter note limit only for a combined status and measure change", async () => {
+  await withEditor(async (host, field) => {
+    await typeMeasure(field, "字".repeat(1001));
+    expect(host.textContent).not.toContain("字，已超限");
+    const select = host.querySelector("select")!;
+    await act(async () => {
+      select.value = "mitigating";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.textContent).toContain("1001/1000 字，已超限");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("最多 1000 字");
+    await typeMeasure(field, "字".repeat(900));
+    expect(host.textContent).toContain("900/1000 字");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(api.status).not.toHaveBeenCalled();
+    expect(api.update).not.toHaveBeenCalled();
   });
 });
 
