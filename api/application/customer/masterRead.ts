@@ -1,4 +1,4 @@
-import { approvedCustomers } from "../../../db/repositories/access/grants";
+import { approvedCustomers, deletedCustomers } from "../../../db/repositories/access/grants";
 import { TRPCError } from "@trpc/server";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
@@ -58,7 +58,8 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
 
 // Batch lookup mirrors latestVisitForGroup without one database round trip per card.
 export function directoryAccess(actor: CustomerReader) {
-  if (actor.role === "admin") return () => true;
+  const deleted = deletedCustomers();
+  if (actor.role === "admin") return (id: number) => !deleted.has(id);
   const { assignments, profiles, recent } = masterOwners(actor.id, CUSTOMER_GROUP_WRITABLE_ROLES);
   const approved = approvedCustomers(actor.id);
   const assigned = new Set(assignments.map(row => row.groupId));
@@ -67,7 +68,7 @@ export function directoryAccess(actor: CustomerReader) {
   for (const visit of recent) {
     if (visit.groupId !== null && !latest.has(visit.groupId)) latest.set(visit.groupId, visit.userId);
   }
-  return (id: number) => canReadMaster(id, canMaintainMaster(actor, followers.get(id),
+  return (id: number) => !deleted.has(id) && canReadMaster(id, canMaintainMaster(actor, followers.get(id),
     assigned.has(id) || latest.get(id) === actor.id), approved);
 }
 

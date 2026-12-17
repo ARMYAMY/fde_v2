@@ -7,9 +7,29 @@ function hasRequests() {
   return !!getDb().get(sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'`);
 }
 
-// The decision itself is the durable grant. No separate cache or second write.
+function lifecycleInstalled() {
+  return !!getDb().get(sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_object_events'`);
+}
+
+export function availableObject(kind: "customer" | "project", id: SQL | SQLiteColumn) {
+  if (!lifecycleInstalled()) return undefined;
+  return sql`coalesce((SELECT ao.action FROM access_object_events ao
+    WHERE ao.object_type=${kind} AND ao.object_id=${id} ORDER BY ao.id DESC LIMIT 1),'active') <> 'deleted'`;
+}
+
+export function deletedCustomers() {
+  if (!lifecycleInstalled()) return new Set<number>();
+  const rows = getDb().all<{ id: number }>(sql`SELECT object_id AS id FROM access_object_events
+    WHERE object_type='customer' AND id IN (SELECT max(id) FROM access_object_events
+      WHERE object_type='customer' GROUP BY object_id) AND action='deleted'`);
+  return new Set(rows.map(row => row.id));
+}
+
+// The original approval stays intact. A later suspension or revocation takes precedence.
 function grant(userId: number, kind: "customer" | "project") {
-  return sql`ar.applicant_id=${userId} AND ar.object_type=${kind}
+  const active = lifecycleInstalled() ? sql`coalesce((SELECT ge.action FROM access_grant_events ge
+    WHERE ge.request_id=ar.id ORDER BY ge.id DESC LIMIT 1),'reinstated')='reinstated'` : sql`1`;
+  return sql`${active} AND ar.applicant_id=${userId} AND ar.object_type=${kind}
     AND ar.status='approved' AND ar.processed_by IS NOT NULL AND ar.processed_at IS NOT NULL
     AND EXISTS (SELECT 1 FROM users grant_user WHERE grant_user.id=ar.applicant_id
       AND grant_user.status='approved')`;

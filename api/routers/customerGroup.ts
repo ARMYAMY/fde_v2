@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { availableObject } from "../../db/repositories/access/grants";
 import { transferCustomerOwnerInput } from "@contracts/customerOwner";
 import { transferCustomerOwner } from "../application/customer/transferOwner";
 import { TRPCError } from "@trpc/server";
@@ -69,6 +70,7 @@ export const customerGroupRouter = createRouter({
       })
       .from(customerGroups)
       .leftJoin(customers, eq(customers.customerGroupId, customerGroups.id))
+      .where(availableObject("customer", customerGroups.id))
       .groupBy(customerGroups.id)
       .orderBy(desc(customerGroups.updatedAt));
     const readable = directoryAccess(ctx.user);

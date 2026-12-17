@@ -1,3 +1,4 @@
+import { availableObject } from "../access/grants";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { sql, asc, desc, eq, isNull, and, inArray } from "drizzle-orm";
 import { normalizeCustomerGroupName } from "../../customerGroupIdentity";
@@ -30,6 +31,7 @@ export function directoryData() {
     industry: customerMasterProfiles.industry,
   }).from(customerGroups)
     .leftJoin(customerMasterProfiles, eq(customerMasterProfiles.customerGroupId, customerGroups.id))
+    .where(availableObject("customer", customerGroups.id))
     .orderBy(asc(customerGroups.name)).all();
   const visits = db.select({
     id: customers.id,
@@ -56,9 +58,9 @@ export function masterHeader(key: { groupId: number } | { name: string }) {
     .from(customers).where(eq(customers.name, key.name)).orderBy(...byVisitDate).get() : null;
   const groupId = "groupId" in key ? key.groupId : legacyVisit?.groupId ?? null;
   const group = db.select({ id: customerGroups.id, name: customerGroups.name })
-    .from(customerGroups).where(groupId !== null
+    .from(customerGroups).where(and(availableObject("customer", customerGroups.id), groupId !== null
       ? eq(customerGroups.id, groupId)
-      : eq(customerGroups.normalizedName, normalizeCustomerGroupName("name" in key ? key.name : ""))).get();
+      : eq(customerGroups.normalizedName, normalizeCustomerGroupName("name" in key ? key.name : "")))).get();
   if (!group) return null;
   const profile = db.select({
     industry: customerMasterProfiles.industry,
