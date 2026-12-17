@@ -32,7 +32,7 @@ export function useTaskOrder(model: Model, tasks: Task[], requirementId?: number
   const order = server && completeOrder(ids, server.taskIds) ? server : undefined;
   const shown = preview && completeOrder(ids, preview) ? preview : order?.taskIds ?? ids;
 
-  async function send(input: TaskOrderInput, active: () => boolean) {
+  async function send(input: TaskOrderInput, active: () => boolean, verifyActor: () => Promise<void>) {
     const submit = () => {
       if (!active()) throw Error("登录账号已变化");
       return utils.client.projectPlan.reorderTasks.mutate(input, { signal: AbortSignal.timeout(12000) });
@@ -42,6 +42,7 @@ export function useTaskOrder(model: Model, tasks: Task[], requirementId?: number
     } catch (error) {
       // Only an ambiguous transport failure can be replayed, with the exact same key and version.
       if (!active() || (error as { data?: unknown })?.data) throw error;
+      await verifyActor();
       return submit();
     }
   }
@@ -63,6 +64,15 @@ export function useTaskOrder(model: Model, tasks: Task[], requirementId?: number
     pending.current = session;
     let revoked = false;
     const active = () => !revoked && sameAccount(actorId);
+    // The shared cookie can change before the other tab publishes its storage event.
+    // Check it before replaying or advancing a queue, without populating the auth cache.
+    async function verifyActor() {
+      if (active()) {
+        const { user: current } = await utils.client.auth.me.query(undefined, { signal: AbortSignal.timeout(12000) });
+        if (current?.id !== actorId) revoked = true;
+      }
+      if (!active()) throw Error("登录账号已变化");
+    }
     const onStorage = (e: StorageEvent) => {
       if (e.key !== "ai_fde_user" && e.key !== null) return;
       revoked = true;
@@ -76,16 +86,23 @@ export function useTaskOrder(model: Model, tasks: Task[], requirementId?: number
         const desired = session.desired;
         const expectedVersion = session.order.version;
         const saved = await send({ projectId, requirementId: id, taskIds: desired,
-          expectedActorId: actorId, operationId: createBusinessId(), expectedVersion }, active);
+          expectedActorId: actorId, operationId: createBusinessId(), expectedVersion }, active, verifyActor);
         if (!active()) return;
         if (("superseded" in saved && saved.superseded) || !sameOrder(saved.taskIds, desired))
           throw Error("其他成员已调整任务，请核对最新顺序");
-        // Advance only our own base. A newer read may already have replaced it.
-        utils.projectPlan.list.setData({ projectId }, plan =>
-          plan?.taskOrders[id]?.version === expectedVersion
-            ? { ...plan, taskOrders: { ...plan.taskOrders, [id]: saved } }
-            : plan);
-        session.order = saved;
+        try {
+          if (!sameOrder(session.desired, desired)) await verifyActor();
+        } finally {
+          // A failed network check stops the queue but cannot undo an acknowledged write.
+          // Never replace a newer read or populate a different account's cache.
+          if (active()) {
+            utils.projectPlan.list.setData({ projectId }, plan =>
+              plan?.taskOrders[id]?.version === expectedVersion
+                ? { ...plan, taskOrders: { ...plan.taskOrders, [id]: saved } }
+                : plan);
+            session.order = saved;
+          }
+        }
       }
     } catch (error) {
       session.failed = true;

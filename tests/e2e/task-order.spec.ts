@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { loginProjectUser, projectApi } from "../support/projectBrowser";
+import { fixturePassword, loginProjectUser, projectApi } from "../support/projectBrowser";
 
 async function setup(page: Page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -242,8 +242,12 @@ test("S2 a failed second write, retry and list read keep the first acknowledgeme
   await expect(titles(f.rows)).toHaveText(names("DBCA"));
 });
 
-for (const lost of [false, true]) {
-  test("S3 switching editors in another tab cancels " + (lost ? "retry" : "queued drop"), async ({ page }) => {
+for (const { lost, cookieOnly } of [
+  { lost: false, cookieOnly: false }, { lost: true, cookieOnly: false },
+  { lost: false, cookieOnly: true }, { lost: true, cookieOnly: true },
+]) {
+  test("S3 switching editors in another tab cancels " + (lost ? "retry" : "queued drop") +
+    (cookieOnly ? " before storage sync" : " on project reload"), async ({ page }) => {
     const f = await setup(page);
     const [a, b, c, d] = f.ids;
     const projectId = f.projectId;
@@ -262,14 +266,28 @@ for (const lost of [false, true]) {
     const confirmed = await version();
     await drag(page, f.rows, 1, 3);
     await expect(titles(f.rows)).toHaveText(names("DBCA"));
-    const out = other.waitForResponse(response => response.url().includes("auth.logout"));
-    await logout.click();
-    await (await out).finished();
-    await expect(other).toHaveURL(/#\/login$/);
-    await loginProjectUser(other, "fixture-member");
+    if (cookieOnly) {
+      // The new HttpOnly cookie is already shared, but the login UI has not published its snapshot yet.
+      await projectApi(other).auth.login.mutate({ username: "fixture-member", password: fixturePassword });
+      await expect(titles(f.rows)).toHaveText(names("DBCA"));
+    } else {
+      const out = other.waitForResponse(response => response.url().includes("auth.logout"));
+      await logout.click();
+      await (await out).finished();
+      await expect(other).toHaveURL(/#\/login$/);
+      // useProjectSessionSync reloads the original document on logout, including its toasts.
+      await expect(page.getByPlaceholder("请输入登录用户名")).toBeEditable();
+      await loginProjectUser(other, "fixture-member");
+    }
     expect((await f.api.auth.me.query()).user?.id).toBe(3);
     release();
-    await expect(page.getByText("登录账号已变化，已停止排序，请刷新核对").first()).toBeVisible();
+    if (cookieOnly) {
+      await expect(page.getByText("登录账号已变化，已停止排序，请刷新核对").first()).toBeVisible();
+      await expect(titles(f.rows)).toHaveText(names("ABCD"));
+    } else {
+      await other.goto(f.url);
+      await expect(titles(other.locator("#fusion-req-" + f.id + " .p15-task-card"))).toHaveText(names("DABC"));
+    }
     expect(posts).toBe(1);
     expect(await version()).toBe(confirmed);
     await f.saved([d, a, b, c]);
