@@ -141,6 +141,8 @@ test("ordinary task rows fit their content and historical repairs remain reachab
     expect(editing.fonts).toEqual(metrics.fonts);
     expect(editing.left).toEqual(metrics.left);
     expect(editing.fits).toBe(true);
+    expect(await input.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    expect(Math.abs(editing.titleLines - metrics.titleLines)).toBeLessThan(0.1);
     if (hasHeader) expect(editing.gap).toBeCloseTo(3, 1);
     else expect(editing.stacked).toBe(true);
     await info.attach("任务名称编辑-" + width, {
@@ -149,6 +151,19 @@ test("ordinary task rows fit their content and historical repairs remain reachab
     });
     await input.press("Escape");
     await expect(input).toHaveCount(0);
+    if (width === 820) {
+      // Exercise a constrained list independently of the shell's sidebar breakpoint.
+      const list = card.locator(".p15-task-list");
+      await list.evaluate(el => { el.style.maxWidth = "520px"; });
+      try {
+        await expect(card.locator(".p15-task-head")).toBeHidden();
+        const constrained = await taskMetrics(row);
+        expect(constrained.stacked).toBe(true);
+        expect(constrained.fits).toBe(true);
+      } finally {
+        await list.evaluate(el => { el.style.removeProperty("max-width"); });
+      }
+    }
     if (width === 1440 || width === 390) {
       await row.locator(".p32-task-note .p24-text-value").click();
       const noteInput = row.getByRole("textbox", { name: "任务备注" });

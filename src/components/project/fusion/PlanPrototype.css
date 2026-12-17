@@ -487,6 +487,8 @@
   padding: 2px 3px;
   overflow-wrap: anywhere;
 }
+/* Match the wrapped title height instead of clipping the last line at 160px. */
+:where(.fp-view) .p15-requirements .p15-task-title-cell .p15-inline-title-input { max-height: none; }
 @media (min-width: 761px) {
   @container requirement-tasks (min-width: 560px) {
     :where(.fp-view) .p15-requirements .p15-task-grid {
