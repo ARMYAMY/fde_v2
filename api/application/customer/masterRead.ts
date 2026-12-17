@@ -2,7 +2,7 @@ import { approvedCustomers, deletedCustomers } from "../../../db/repositories/ac
 import { TRPCError } from "@trpc/server";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
-import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
+import { customerPickerRows, visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
 import { canWriteCustomerGroupIn, CUSTOMER_GROUP_WRITABLE_ROLES } from "../../services/customerPolicy";
 import { getDb } from "../../queries/connection";
 
@@ -137,4 +137,11 @@ export function requireVisitRead(actor: CustomerReader, id: number) {
   const visit = visitById(id);
   if (!visit) throw new TRPCError({ code: "NOT_FOUND", message: "拜访不存在" });
   checkVisit(actor, visit);
+}
+
+export function customerPicker(actor: CustomerReader) {
+  const groups = customerPickerRows();
+  const readable = directoryAccess(actor);
+  return groups.map((group): { id: number; name: string; visitCount?: number; lastVisitAt?: number | null } =>
+    readable(group.id) ? group : { id: group.id, name: group.name });
 }

@@ -1,9 +1,8 @@
 import { z } from "zod";
-import { availableObject } from "../../db/repositories/access/grants";
 import { transferCustomerOwnerInput } from "@contracts/customerOwner";
 import { transferCustomerOwner } from "../application/customer/transferOwner";
 import { TRPCError } from "@trpc/server";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { normalizeCustomerGroupName } from "@db/customerGroupIdentity";
@@ -22,11 +21,10 @@ import {
 } from "../services/customerPolicy";
 import {
   createCustomerMaster,
-  linkLegacyCustomerVisits,
   updateCustomerMaster,
 } from "../services/customerMaster";
 
-import { directoryAccess, listCustomerDirectory, readCustomerMaster, requireMasterRead } from "../application/customer/masterRead";
+import { customerPicker, listCustomerDirectory, readCustomerMaster, requireMasterRead } from "../application/customer/masterRead";
 
 const MasterFields = z.object({
   name: z.string().trim().min(1, "请输入客户名称").max(200),
@@ -54,29 +52,7 @@ export const customerGroupRouter = createRouter({
   // ── 全部客户分组（供录入页下拉选择）──
   // 兜底：历史数据里的 customers 可能尚未回填 customer_group_id（migrate-v2 只在
   // 部署路径上执行）。这里按客户名幂等地补建分组并回填，保证下拉不为空。
-  list: protectedQuery.query(async ({ ctx }) => {
-    const db = getDb();
-    db.transaction(linkLegacyCustomerVisits, { behavior: "immediate" });
-    // 口径：v2.1 中一行 customers 就是一次真实拜访（每行有独立 visit_at / 原稿 /
-    // 拜访总结；同次拜访补材料属于同一行的增量，见 #78），没有独立的 visits 表。
-    // 用显式 LEFT JOIN + GROUP BY 计数：不用相关子查询，避免 SQLite 把未限定表名的
-    // "id" 解析成内层 customers.id，导致每组都数到全表客户（#82）。
-    const groups = await db
-      .select({
-        id: customerGroups.id,
-        name: customerGroups.name,
-        visitCount: sql<number>`count(${customers.id})`,
-        lastVisitAt: sql<number | null>`max(${customers.visitAt})`,
-      })
-      .from(customerGroups)
-      .leftJoin(customers, eq(customers.customerGroupId, customerGroups.id))
-      .where(availableObject("customer", customerGroups.id))
-      .groupBy(customerGroups.id)
-      .orderBy(desc(customerGroups.updatedAt));
-    const readable = directoryAccess(ctx.user);
-    return groups.map((group): { id: number; name: string; visitCount?: number; lastVisitAt?: number | null } =>
-      readable(group.id) ? group : { id: group.id, name: group.name });
-  }),
+  list: protectedQuery.query(({ ctx }) => customerPicker(ctx.user)),
 
   // ── 新建分组（重名时返回已有分组，幂等）──
   create: protectedQuery

@@ -133,3 +133,24 @@ export function visitById(id: number) {
   return getDb().select({ customerGroupId: customers.customerGroupId, userId: customers.userId })
     .from(customers).where(eq(customers.id, id)).get();
 }
+
+export function customerPickerRows() {
+    const db = getDb();
+    db.transaction(linkLegacyCustomerVisits, { behavior: "immediate" });
+    // 口径：v2.1 中一行 customers 就是一次真实拜访（每行有独立 visit_at / 原稿 /
+    // 拜访总结；同次拜访补材料属于同一行的增量，见 #78），没有独立的 visits 表。
+    // 用显式 LEFT JOIN + GROUP BY 计数：不用相关子查询，避免 SQLite 把未限定表名的
+    // "id" 解析成内层 customers.id，导致每组都数到全表客户（#82）。
+    return db
+      .select({
+        id: customerGroups.id,
+        name: customerGroups.name,
+        visitCount: sql<number>`count(${customers.id})`,
+        lastVisitAt: sql<number | null>`max(${customers.visitAt})`,
+      })
+      .from(customerGroups)
+      .leftJoin(customers, eq(customers.customerGroupId, customerGroups.id))
+      .where(availableObject("customer", customerGroups.id))
+      .groupBy(customerGroups.id)
+      .orderBy(desc(customerGroups.updatedAt)).all();
+}
