@@ -1,3 +1,4 @@
+import { availableObject, hasProjectGrant } from "./grants";
 import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { AccessSearchInput } from "@contracts/accessSearch";
 import { normalizeCustomerGroupName } from "../../customerGroupIdentity";
@@ -29,18 +30,20 @@ export function customerMatches({ keyword, cursor, limit }: AccessSearchInput) {
     id: customerGroups.id, name: customerGroups.name, industry,
   }).from(customerGroups)
     .leftJoin(customerMasterProfiles, eq(customerGroups.id, customerMasterProfiles.customerGroupId))
-    .where(and(match, gt(customerGroups.id, cursor ?? 0)))
+    .where(and(match, availableObject("customer", customerGroups.id), gt(customerGroups.id, cursor ?? 0)))
     .orderBy(asc(customerGroups.id)).limit(limit + 1).all();
 }
 
 export function projectByExactCode(code: string, userId: number) {
-  return getDb().select({
+  const project = getDb().select({
     id: projects.id, name: projects.name, code: projects.code,
     accessLevel: projects.accessLevel, ownerUserId: projects.ownerUserId,
     membership: { role: projectMembers.role, canViewConfidential: projectMembers.canViewConfidential },
   }).from(projects)
     .leftJoin(projectMembers, and(eq(projectMembers.projectId, projects.id),
       eq(projectMembers.userId, userId), isNull(projectMembers.leftAt)))
-    .where(and(eq(projects.code, code), inArray(projects.status, ["active", "on_hold", "completed"])))
+    .where(and(eq(projects.code, code), availableObject("project", projects.id), inArray(projects.status, ["active", "on_hold", "completed"])))
     .get();
+  if (!project) return undefined;
+  return { ...project, approvedReaderId: hasProjectGrant(userId, project.id) ? userId : undefined };
 }

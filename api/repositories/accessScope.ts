@@ -1,3 +1,4 @@
+import { approvedProjectScope, availableObject } from "../../db/repositories/access/grants";
 import { sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { projects, quotes } from "@db/schema";
@@ -8,7 +9,7 @@ import { quoteContracts } from "../services/quoteContractSchema";
  *
  * 规则与项目模块保持一致（见 api/services/projectPolicy.ts）：
  * - internal 项目：全员可读
- * - restricted 项目：有效成员可读
+ * - restricted 项目：有效成员或该项目获批只读者可读
  * - confidential 项目：项目负责人或 canViewConfidential=1 的成员可读
  * - 未关联项目的报价：登录用户可读（只读；改/删/导出仍限负责人与管理员）
  * 管理员与授权审批人（readAll）不加范围条件。
@@ -18,9 +19,10 @@ export type AccessActor = { id: number; role: string };
 type ProjectIdColumn = SQL | SQLiteColumn;
 
 /** SQL counterpart of domain/project/access.ts. Unknown levels grant no member access. */
-function readableProject(actor: AccessActor, id: ProjectIdColumn, level: ProjectIdColumn, owner: ProjectIdColumn): SQL {
-  return sql`(
+function readableProject(actor: AccessActor, id: ProjectIdColumn, level: ProjectIdColumn, owner: ProjectIdColumn, includeGrants = true): SQL {
+  return sql`(${availableObject("project", id) ?? sql`1`} AND (
     ${level} = 'internal'
+    OR (${level} = 'restricted' AND ${includeGrants ? approvedProjectScope(actor.id, id) : sql`0`})
     OR (${level} = 'confidential' AND ${owner} = ${actor.id})
     OR EXISTS (
       SELECT 1 FROM project_members pm_scope
@@ -32,7 +34,7 @@ function readableProject(actor: AccessActor, id: ProjectIdColumn, level: Project
           OR (${level} = 'confidential' AND (pm_scope.role = 'owner' OR pm_scope.can_view_confidential = 1))
         )
     )
-  )`;
+  ))`;
 }
 
 function projectReadScope(actor: AccessActor, projectIdColumn: ProjectIdColumn): SQL {
@@ -43,8 +45,14 @@ function projectReadScope(actor: AccessActor, projectIdColumn: ProjectIdColumn):
   )`;
 }
 
+// Creating a quote is not a read. A grant must not expand the set of writable links.
+export function quoteProjectLinkScope(actor: AccessActor): SQL | undefined {
+  if (actor.role === "admin") return availableObject("project", projects.id);
+  return readableProject(actor, projects.id, projects.accessLevel, projects.ownerUserId, false);
+}
+
 export function projectScope(actor: AccessActor): SQL | undefined {
-  if (actor.role === "admin") return undefined;
+  if (actor.role === "admin") return availableObject("project", projects.id);
   return readableProject(actor, projects.id, projects.accessLevel, projects.ownerUserId);
 }
 
