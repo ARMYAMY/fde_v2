@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,24 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
   const notify = useNotify();
   const mutation = trpc.projectRisk.assignPeople.useMutation({ trpc: { context: { fusionProjectId: projectId } } });
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    // Capture before the target handles the click. Leave focus and the action to that target.
+    function dismissOutside(event: Event) {
+      const target = event.target;
+      if (target instanceof Node && !trigger.current?.contains(target) && !panel.current?.contains(target)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("click", dismissOutside, true);
+    document.addEventListener("focusin", dismissOutside, true);
+    return () => {
+      document.removeEventListener("click", dismissOutside, true);
+      document.removeEventListener("focusin", dismissOutside, true);
+    };
+  }, [open]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState("");
   const [review, setReview] = useState<Roster | null>(null);
@@ -55,10 +73,15 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
       setMessage("未能核对保存结果，选择已保留。请重新核对后再提交。");
     }
   }
-  async function save() {
-    if (!draft || lock.current || review || needsCheck) return;
+  function changeSelection(next: Draft) {
+    const unchanged = roster && roster.version === next.expectedVersion && samePeople(roster, next);
+    setDraft(unchanged && !review && !needsCheck && !message ? null : next);
+  }
+  async function save(selection: Draft) {
+    if (!canManage || !roster || lock.current || review || needsCheck) return;
     lock.current = true; setBusy(true);
-    const submitted = { ...draft, collaboratorIds: [...draft.collaboratorIds] };
+    const submitted = { ...selection, collaboratorIds: [...selection.collaboratorIds] };
+    setDraft(submitted);
     try {
       await mutation.mutateAsync({ riskId, ...submitted });
       await complete();
@@ -73,24 +96,20 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
   const choices = new Set([...eligible.map(p => p.userId), ...(selected?.collaboratorIds ?? [])]);
   const active = new Set(eligible.map(p => p.userId));
   return <div data-field="成员" className="risk-people">
-    <button className="fr-members" disabled={!roster || !canManage}
+    <button ref={trigger} className="fr-members" disabled={!roster || !canManage}
       aria-label={"编辑风险成员 " + code} aria-expanded={open}
-      onClick={() => {
-        if (!draft && roster) setDraft({ ownerUserId: roster.ownerUserId,
-          collaboratorIds: roster.collaborators.map(p => p.userId), expectedVersion: roster.version });
-        setOpen(!open);
-      }}>
+      onClick={() => setOpen(value => !value)}>
       <span>{roster ? name(roster.ownerUserId) : "人员读取中…"}<small>主负责人</small></span>
       {!!roster?.collaborators.length && <span>{roster.collaborators.map(p => name(p.userId)).join("、")}<small>协作</small></span>}
       {draft && <small>有待保存选择</small>}
     </button>
-    {open && selected && <div role="group" aria-label="选择风险成员" className="fr-popover risk-people-editor">
+    {open && selected && <div ref={panel} role="group" aria-label="选择风险成员" className="fr-popover risk-people-editor">
       {hasLegacySelection && <p>此浏览器有旧协作名单，尚未同步。请按实际分工重新选择并保存。</p>}
       <label>主负责人<select className="fr-select" aria-label={"风险主负责人 " + code}
         value={selected.ownerUserId ?? ""} disabled={busy}
         onChange={event => {
           const id = event.target.value ? Number(event.target.value) : null;
-          setDraft({ ...selected, ownerUserId: id, collaboratorIds: selected.collaboratorIds.filter(p => p !== id) });
+          changeSelection({ ...selected, ownerUserId: id, collaboratorIds: selected.collaboratorIds.filter(p => p !== id) });
         }}>
         <option value="">待指定</option>
         {selected.ownerUserId !== null && !active.has(selected.ownerUserId) &&
@@ -100,7 +119,7 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
       <span>协作人</span>
       {[...choices].filter(id => id !== selected.ownerUserId).map(id => <label key={id} className="risk-person-choice">
         <input type="checkbox" aria-label={"风险协作人 " + name(id)} disabled={busy || (!active.has(id) && !selected.collaboratorIds.includes(id))}
-          checked={selected.collaboratorIds.includes(id)} onChange={event => setDraft({ ...selected,
+          checked={selected.collaboratorIds.includes(id)} onChange={event => changeSelection({ ...selected,
             collaboratorIds: event.target.checked ? [...selected.collaboratorIds, id] : selected.collaboratorIds.filter(p => p !== id) })} />
         {name(id)}{!active.has(id) && "（已失效，可移除）"}
       </label>)}
@@ -113,7 +132,7 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
         lock.current = true; setBusy(true);
         try { await check(selected); } finally { lock.current = false; setBusy(false); }
       }}>重新核对</Button>}
-      <div className="risk-people-actions"><Button size="sm" disabled={busy || !!review || needsCheck} onClick={() => void save()}>
+      <div className="risk-people-actions"><Button size="sm" disabled={busy || !!review || needsCheck} onClick={() => void save(selected)}>
         {busy ? "保存核对中…" : "保存人员"}</Button>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => {
         setDraft(null); setReview(null); setNeedsCheck(false); setMessage(""); setOpen(false);

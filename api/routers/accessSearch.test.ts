@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import { eq } from "drizzle-orm";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
+import { accessRequestSchema } from "@db/access-request-schema";
 import * as schema from "@db/schema";
 import { normalizeCustomerGroupName } from "@db/customerGroupIdentity";
 
@@ -36,6 +37,7 @@ beforeAll(async () => {
   const current = await generateSQLiteDrizzleJson(schema);
   for (const statement of await generateSQLiteMigration(empty, current))
     sqlite.exec(statement);
+  sqlite.exec(accessRequestSchema);
 }, 30_000);
 
 beforeEach(() => sqlite.exec("SAVEPOINT access_search_test"));
@@ -190,5 +192,113 @@ describe("accessRequest.searchTargets", () => {
     for (const extra of [{ keyword: "  " }, { limit: 31 }, { cursor: -1 }, { userId: 2 }]) {
       await expect(api.accessRequest.searchTargets({ ...input, ...extra })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     }
+  });
+});
+
+describe("accessRequest.submit", () => {
+  it("switches master access and application eligibility without transferring the project", async () => {
+    const from = createUser("user", "previous");
+    const to = createUser("user", "next");
+    const before = callerFor(from);
+    const after = callerFor(to);
+    const group = await before.customerGroup.createMaster({ name: "交接客户" });
+    const groupId = group.id;
+    const project = db.insert(schema.projects).values({ code: "HANDOVER", name: "独立项目",
+      customerGroupId: groupId, ownerUserId: from.id, accessLevel: "restricted" }).returning().get();
+    const input = { objectType: "customer" as const, objectId: groupId, reason: "查看" };
+    expect(await before.accessRequest.submit(input)).toEqual({ status: "already_readable" });
+    await expect(after.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await before.customerGroup.transferOwner({ groupId, expectedOwnerUserId: from.id, ownerUserId: to.id });
+    await expect(before.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(before.customerGroup.updateMaster({ groupId, name: "旧负责人修改" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await before.accessRequest.submit(input)).toMatchObject({ status: "pending", created: true });
+    expect(await after.accessRequest.submit(input)).toEqual({ status: "already_readable" });
+    expect(await after.customerGroup.getMaster({ groupId })).toMatchObject({ canWrite: true, ownerUserId: to.id });
+    await after.customerGroup.updateMaster({ groupId, name: group.name, industry: "制造" });
+    expect(sqlite.prepare("SELECT owner_user_id FROM projects WHERE id=?").pluck().get(project.id)).toBe(from.id);
+  });
+
+  it("rechecks a first visit added after search before creating a pending request", async () => {
+    const visitor = callerFor(createUser("user", "visitor"));
+    const other = createUser("user", "other");
+    const outsider = callerFor(other);
+    const group = await outsider.customerGroup.create({ name: "合成拜访客户" });
+    const result = await visitor.accessRequest.searchTargets({ objectType: "customer", keyword: group.name });
+    expect(result.items).toMatchObject([{ id: group.id, canApply: true }]);
+    const input = { objectType: "customer" as const, objectId: group.id, reason: "交接" };
+
+    await visitor.customer.create({
+      name: group.name, slug: "visit-after-search", industry: "制造业", summary: "首次拜访", data: {},
+    });
+    expect(await visitor.accessRequest.submit(input)).toEqual({ status: "already_readable" });
+    expect(sqlite.prepare("SELECT count(*) FROM access_requests").pluck().get()).toBe(0);
+    expect(await visitor.customerGroup.getMaster({ groupId: group.id })).toMatchObject({ id: group.id });
+
+    await expect(outsider.customerGroup.getMaster({ groupId: group.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const first = await outsider.accessRequest.submit(input);
+    expect(first).toMatchObject({ status: "pending", created: true });
+    expect(await outsider.accessRequest.submit(input)).toEqual({ ...first, created: false });
+    expect(sqlite.prepare("SELECT applicant_id, object_id, status FROM access_requests").all())
+      .toEqual([{ applicant_id: other.id, object_id: group.id, status: "pending" }]);
+  });
+
+  it("uses the session, preserves the first reason on retries and permits reapplication after rejection", async () => {
+    const actor = createUser("user", "submitter");
+    const api = callerFor(actor);
+    const group = createGroup("合成申请客户");
+    const input = { objectType: "customer" as const, objectId: group.id, reason: "  项目交接  " };
+    const [first, retry] = await Promise.all([api.accessRequest.submit(input), api.accessRequest.submit(input)]);
+    expect(first).toMatchObject({ status: "pending", created: true });
+    expect(retry).toEqual({ ...first, created: false });
+    expect(await api.accessRequest.submit({ ...input, reason: "重复提交" })).toEqual(retry);
+    expect(sqlite.prepare("SELECT applicant_id, reason FROM access_requests").all())
+      .toEqual([{ applicant_id: actor.id, reason: "项目交接" }]);
+    sqlite.exec("UPDATE access_requests SET status='rejected'");
+    const next = await api.accessRequest.submit(input);
+    expect(next).toMatchObject({ created: true });
+    expect(next).not.toEqual(first);
+  });
+
+  it("rechecks the exact project, membership, customer rights and actor at submit time", async () => {
+    const owner = createUser("user", "holder");
+    const actor = createUser("user", "reader");
+    const api = callerFor(actor);
+    const group = createGroup("合成申请");
+    const project = db.insert(schema.projects).values({
+      id: group.id, code: "FDE-2026-0300", customerGroupId: group.id, name: "独立项目",
+      accessLevel: "restricted", ownerUserId: owner.id,
+    }).returning().get();
+    const customer = { objectType: "customer" as const, objectId: group.id, reason: "交接" };
+    const input = { ...customer, objectType: "project" as const, code: project.code };
+    const missing = { code: "NOT_FOUND" };
+    await expect(api.accessRequest.submit({ ...input, code: "FDE-2026" })).rejects.toMatchObject(missing);
+    await expect(api.accessRequest.submit({ ...input, objectId: 99 })).rejects.toMatchObject(missing);
+    await expect(api.accessRequest.submit({ ...customer, objectId: 99 })).rejects.toMatchObject(missing);
+    expect(await api.accessRequest.submit(input)).toMatchObject({ created: true });
+    await expect(api.project.get({ projectId: project.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await api.accessRequest.submit(customer)).toMatchObject({ created: true });
+    db.insert(schema.projectMembers).values({
+      projectId: project.id, userId: actor.id, createdBy: owner.id, role: "member",
+    }).run();
+    const readable = { status: "already_readable" };
+    expect(await api.accessRequest.submit(input)).toEqual(readable);
+    db.insert(schema.customerMasterProfiles).values({ customerGroupId: group.id, initialFollowerUserId: actor.id }).run();
+    expect(await api.accessRequest.submit(customer)).toEqual(readable);
+    sqlite.exec("UPDATE projects SET access_level='confidential'");
+    await expect(api.accessRequest.submit(input)).rejects.toMatchObject(missing);
+    sqlite.exec("UPDATE projects SET status='deleted'");
+    await expect(api.accessRequest.submit(input)).rejects.toMatchObject(missing);
+    sqlite.prepare("UPDATE users SET status='disabled' WHERE id=?").run(actor.id);
+    await expect(api.accessRequest.submit(customer)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(sqlite.prepare("SELECT count(*) FROM access_requests").pluck().get()).toBe(2);
+  });
+
+  it("rejects forged applicant fields and blank or oversized reasons before writing", async () => {
+    const api = callerFor(createUser("user", "submitter"));
+    const input = { objectType: "customer" as const, objectId: createGroup("申请校验").id, reason: "跟进" };
+    for (const extra of [{ applicantId: 2 }, { reason: "  " }, { reason: "字".repeat(501) }]) {
+      await expect(api.accessRequest.submit({ ...input, ...extra })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(sqlite.prepare("SELECT count(*) FROM access_requests").pluck().get()).toBe(0);
   });
 });
