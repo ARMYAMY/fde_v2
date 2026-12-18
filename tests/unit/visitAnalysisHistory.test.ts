@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VisitSummary } from "@contracts/visitAnalysis";
-import { buildVisitAnalysisSnapshot } from "../../domain/customer/visitAnalysisHistory";
+import { buildVisitAnalysisSnapshot, locateVisitAnalysisCitation } from "../../domain/customer/visitAnalysisHistory";
 
 function summaryFor(quote: string): VisitSummary {
   const commitment = {
@@ -21,6 +21,23 @@ function summaryFor(quote: string): VisitSummary {
 }
 
 describe("visit analysis snapshot rules", () => {
+  const sharedPrefix = "同一前缀".repeat(15);
+
+  it.each([
+    { name: "complete quote longer than 60 UTF-16 units", quote: `${sharedPrefix}客户提供验收清单`, prefix: "前言", suffix: "。" },
+    { name: "distinct suffix after a shared 60-unit prefix", quote: `${sharedPrefix}新结论`, prefix: `${sharedPrefix}旧结论。\r\n`, suffix: "。" },
+    { name: "exact surrounding punctuation", quote: "“客户同意提供清单。”", prefix: "前言", suffix: "结语" },
+    { name: "CRLF and astral Unicode inside and before the quote", quote: "设备😀\r\n由客户验收", prefix: "前言🙂\r\n  ", suffix: "。\r\n" },
+  ])("shares one full exact citation for snapshot candidates: $name", ({ quote, prefix, suffix }) => {
+    const material = { version: 9, content: prefix + quote + suffix };
+    const expected = { materialVersion: 9, quote, start: prefix.length, end: prefix.length + quote.length };
+    expect(locateVisitAnalysisCitation(material, quote)).toEqual(expected);
+    const snapshot = buildVisitAnalysisSnapshot(material, summaryFor(quote), null);
+    expect(snapshot.candidates).toHaveLength(5);
+    for (const candidate of snapshot.candidates) expect(candidate.evidence).toEqual(expected);
+    expect(material.content.slice(expected.start, expected.end)).toBe(quote);
+  });
+
   it("preserves candidate identities, categories and exact UTF-16 evidence for the selected version", () => {
     const quote = "保留 📝 订单编号";
     const material = { version: 7, content: `前言😀\r\n  ${quote}。\r\n` };
@@ -55,8 +72,12 @@ describe("visit analysis snapshot rules", () => {
     ["重复", "重复。重复"],
     ["哈哈", "哈哈哈"],
     ["订单 编号", "订单编号"],
+    ["“客户同意提供清单。”", "客户同意提供清单。"],
+    ["第一行\n第二行", "第一行\r\n第二行"],
   ])("leaves uncertain evidence unlocated: %j in %j", (quote, content) => {
-    const snapshot = buildVisitAnalysisSnapshot({ version: 2, content }, summaryFor(quote), null);
+    const material = { version: 2, content };
+    expect(locateVisitAnalysisCitation(material, quote)).toBeNull();
+    const snapshot = buildVisitAnalysisSnapshot(material, summaryFor(quote), null);
     expect(snapshot.delta).toBeNull();
     expect(snapshot.candidates).toHaveLength(5);
     expect(snapshot.candidates.every(candidate => candidate.evidence === null)).toBe(true);

@@ -3,6 +3,7 @@ import { TRPCClientError } from "@trpc/client";
 import { FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
+import { locateVisitAnalysisCitation } from "../../../domain/customer/visitAnalysisHistory";
 import {
   QuoteDialogContent,
   QuoteDialogHeader,
@@ -37,7 +38,7 @@ export function CandidateSource({
   readSource: SourceReader;
 }) {
   if (!citation) {
-    return <p className="text-xs text-zinc-500">此候选未记录原文引文。</p>;
+    return <p className="text-xs text-zinc-500">此候选缺少可靠的原文定位依据。</p>;
   }
 
   return <CandidateSourceDialog citation={citation} readSource={readSource} />;
@@ -127,11 +128,10 @@ function CandidateSourceBody({
     result?.status === "ready" && result.material.version === materialVersion
       ? result.material
       : null;
+  const located = source ? locateVisitAnalysisCitation(source, quote) : null;
   const matchesQuote =
-    source !== null && quote.trim().length > 0 &&
-    Number.isInteger(start) && Number.isInteger(end) &&
-    start >= 0 && end > start && end <= source.content.length &&
-    source.content.slice(start, end) === quote;
+    Number.isSafeInteger(materialVersion) && materialVersion > 0 && quote.trim().length > 0 &&
+    located !== null && located.start === start && located.end === end;
 
   useLayoutEffect(() => {
     const region = scroller.current;
