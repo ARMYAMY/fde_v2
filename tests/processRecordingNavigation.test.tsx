@@ -21,6 +21,7 @@ vi.mock("../src/hooks/useAiServiceStatus", () => ({
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
     useUtils: () => ({ customer: { list: { invalidate: vi.fn() } } }),
+    accessRequest: { pendingCount: { useQuery: () => ({ data: { pendingCount: 0 } }) } },
     userAdmin: { pendingCount: { useQuery: () => ({}) } },
     actionItem: { myStats: { useQuery: () => ({}) } },
     project: { featureFlags: { useQuery: () => ({ data: { projectSpace: true } }) } },

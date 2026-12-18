@@ -1,3 +1,4 @@
+import { hasProjectGrant } from "./grants";
 import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { AccessSearchInput } from "@contracts/accessSearch";
 import { normalizeCustomerGroupName } from "../../customerGroupIdentity";
@@ -34,7 +35,7 @@ export function customerMatches({ keyword, cursor, limit }: AccessSearchInput) {
 }
 
 export function projectByExactCode(code: string, userId: number) {
-  return getDb().select({
+  const project = getDb().select({
     id: projects.id, name: projects.name, code: projects.code,
     accessLevel: projects.accessLevel, ownerUserId: projects.ownerUserId,
     membership: { role: projectMembers.role, canViewConfidential: projectMembers.canViewConfidential },
@@ -43,4 +44,6 @@ export function projectByExactCode(code: string, userId: number) {
       eq(projectMembers.userId, userId), isNull(projectMembers.leftAt)))
     .where(and(eq(projects.code, code), inArray(projects.status, ["active", "on_hold", "completed"])))
     .get();
+  if (!project) return undefined;
+  return { ...project, approvedReaderId: hasProjectGrant(userId, project.id) ? userId : undefined };
 }

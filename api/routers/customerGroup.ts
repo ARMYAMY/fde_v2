@@ -14,6 +14,7 @@ import {
   stages,
 } from "@db/schema";
 import {
+  changeCustomerStage,
   canWriteCustomerGroup,
   latestVisitForGroup,
   requireCustomerGroupWrite,
@@ -170,31 +171,7 @@ export const customerGroupRouter = createRouter({
   setStage: protectedQuery
     .input(z.object({ groupId: z.number().int(), stageId: z.number().int(), note: z.string().max(500).optional() }))
     .mutation(async ({ input, ctx }) => {
-      await requireCustomerGroupWrite(ctx.user, input.groupId, "只能修改自己负责的客户组阶段");
-      const db = getDb();
-      const group = await db.select().from(customerGroups).where(eq(customerGroups.id, input.groupId)).limit(1);
-      const stage = await db.select().from(stages).where(eq(stages.id, input.stageId)).limit(1);
-      if (!group[0] || !stage[0]) throw new TRPCError({ code: "NOT_FOUND", message: "客户组或阶段不存在" });
-      if (stage[0].stageType !== group[0].primaryBusinessState) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "阶段类型与客户当前主要业务状态不匹配" });
-      }
-      const latest = latestVisitForGroup(input.groupId);
-      if (!latest) throw new TRPCError({ code: "NOT_FOUND", message: "客户组暂无拜访记录" });
-      if (latest.stageId === input.stageId) return { success: true, changed: false };
-      db.transaction((tx) => {
-        tx.update(customers)
-          .set({ stageId: input.stageId, updatedAt: new Date() })
-          .where(eq(customers.id, latest.id))
-          .run();
-        tx.insert(customerStageHistory).values({
-          customerId: latest.id,
-          fromStageId: latest.stageId,
-          toStageId: input.stageId,
-          changedBy: ctx.user.id,
-          note: input.note ?? null,
-        }).run();
-      });
-      return { success: true, changed: true };
+      return changeCustomerStage(ctx.user, { groupId: input.groupId }, input);
     }),
 
   setBusinessState: protectedQuery

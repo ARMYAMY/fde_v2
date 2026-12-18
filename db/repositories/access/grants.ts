@@ -1,0 +1,37 @@
+import { sql, type SQL } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { getDb } from "../../../api/queries/connection";
+
+// Older unupgraded databases have no new grants. Never create tables on a read path.
+function hasRequests() {
+  return !!getDb().get(sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'`);
+}
+
+// The decision itself is the durable grant. No separate cache or second write.
+function grant(userId: number, kind: "customer" | "project") {
+  return sql`ar.applicant_id=${userId} AND ar.object_type=${kind}
+    AND ar.status='approved' AND ar.processed_by IS NOT NULL AND ar.processed_at IS NOT NULL
+    AND EXISTS (SELECT 1 FROM users grant_user WHERE grant_user.id=ar.applicant_id
+      AND grant_user.status='approved')`;
+}
+
+export function approvedCustomers(userId: number, groupId?: number): Set<number> {
+  if (!hasRequests()) return new Set();
+  const match = groupId == null ? sql`1=1` : sql`ar.object_id=${groupId}`;
+  const rows = getDb().all<{ id: number }>(sql`SELECT ar.object_id AS id FROM access_requests ar
+    WHERE ${match} AND ${grant(userId, "customer")}`);
+  return new Set(rows.map(row => row.id));
+}
+
+export function approvedProjectScope(userId: number, projectId: SQL | SQLiteColumn) {
+  if (!hasRequests()) return sql`0`;
+  return sql`EXISTS (SELECT 1 FROM access_requests ar
+    JOIN projects grant_project ON grant_project.id=ar.object_id
+    WHERE ar.object_id=${projectId} AND ${grant(userId, "project")}
+      AND grant_project.access_level='restricted'
+      AND grant_project.status IN ('active','on_hold','completed'))`;
+}
+
+export function hasProjectGrant(userId: number, projectId: number) {
+  return !!getDb().get(sql`SELECT 1 WHERE ${approvedProjectScope(userId, sql`${projectId}`)}`);
+}

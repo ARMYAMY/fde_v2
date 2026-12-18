@@ -9,7 +9,7 @@ export function canMaintainMaster(actor: CustomerReader, followerId: number | nu
   return actor.role === "admin" || (followerId == null ? legacyOwner : followerId === actor.id);
 }
 
-// #168 will supply approved customer IDs from server-side grants, independently of project membership.
+// An object grant never participates in canMaintainMaster.
 export function canReadMaster(groupId: number, canMaintain: boolean, approvedGroups?: ReadonlySet<number>) {
   return canMaintain || approvedGroups?.has(groupId) === true;
 }
