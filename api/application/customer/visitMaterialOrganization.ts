@@ -171,7 +171,7 @@ export function appendVisitMaterials(actor: CustomerActor, input: AppendVisitMat
   });
 }
 
-function readMaterialResultIn(tx: AppTransaction, actor: CustomerActor, ref: VisitMaterialResultReference) {
+export function readMaterialResultIn(tx: AppTransaction, actor: CustomerActor, ref: VisitMaterialResultReference) {
   const permissions = access(tx, actor, ref);
   requireSchema();
   const run = readFixedVisitMaterialRun(tx, ref);

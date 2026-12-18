@@ -1,0 +1,345 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CommitmentReviewDraft, ConfirmedCommitmentsInput, CustomerCommitmentRecord, CustomerCommitmentSnapshot } from "../contracts/customerConfirmedCommitments";
+import type { VisitMaterialResultReference } from "../contracts/visitMaterialOrganization";
+import type { ArchiveDecision } from "../domain/customer/archivePreview";
+import type { CandidateReviewRow } from "../src/features/knowledge-pack/candidateRows";
+
+const api = vi.hoisted(() => ({ useQuery: vi.fn(), refetch: vi.fn() }));
+vi.mock("../src/providers/trpc", () => ({ trpc: { visitAnalysis: {
+  confirmedCommitments: { useQuery: api.useQuery },
+} } }));
+
+import { CustomerCommitmentReview } from "../src/features/knowledge-pack/CustomerCommitmentReview";
+
+const refValue: VisitMaterialResultReference = {
+  customerGroupId: 4, visitId: 9, batchId: 6, version: 2, taskId: 21, summaryId: 35,
+};
+const analysisVersion = 3;
+const editedContent = "当前人工编辑后的验收清单承诺";
+const readSource = vi.fn(async (version: number) => ({ version, fileName: null, content: "合成材料原文" }));
+
+function row(index = 0, content = editedContent): CandidateReviewRow {
+  const candidate = {
+    id: `commitment:customer:${index}`, category: "commitment" as const,
+    content: `原生成承诺${index}`, owner: "customer" as const, dueDate: null, evidence: null,
+  };
+  return {
+    summaryId: refValue.summaryId, analysisVersion, candidate,
+    originPath: ["commitments", "byCustomer", index], existingItemId: null,
+    generatedValue: { category: "commitment", content: candidate.content, owner: "customer", dueDate: null },
+    current: {
+      status: "available", path: ["commitments", "byCustomer", index],
+      value: { category: "commitment", content, owner: "customer", dueDate: "2027-01-20" },
+    },
+  };
+}
+
+function record(id: number, confirmation: CustomerCommitmentRecord["confirmation"], content: string, owner = "customer"): CustomerCommitmentRecord {
+  const sourceTypes = { accepted: "accepted_ai_candidate", unverified: "visit_commitment", system: "milestone" };
+  return {
+    id, version: 2, customerGroupId: refValue.customerGroupId, sourceVisitId: 7, sourceSummaryId: 18,
+    sourceType: sourceTypes[confirmation], confirmation,
+    value: { category: "commitment", content, owner, dueDate: "2027-01-20" },
+    canUpdate: true, originCandidateId: confirmation === "accepted" ? 40 + id : null,
+    latestEvidenceCandidateId: null, evidenceSource: null,
+  };
+}
+
+function snapshot(items: CustomerCommitmentRecord[] = []): CustomerCommitmentSnapshot {
+  return {
+    ...refValue, analysisVersion, archiveSnapshotVersion: "a".repeat(64),
+    canReview: true, canWrite: true, items, relatedHistory: [],
+  };
+}
+
+function query(data: CustomerCommitmentSnapshot | undefined = snapshot()) {
+  return { data, error: null as Error | null, isFetching: false, refetch: api.refetch };
+}
+
+let host: HTMLDivElement;
+let root: Root;
+let client: QueryClient | undefined;
+async function render(rows: CandidateReviewRow[] = [row()], onReviewChange?: (drafts: readonly CommitmentReviewDraft[]) => void) {
+  await act(async () => root.render(<CustomerCommitmentReview refValue={refValue} rows={rows} readSource={readSource} onReviewChange={onReviewChange} />));
+}
+function candidate(index = 0) {
+  return host.querySelector(`[data-candidate-id="commitment:customer:${index}"]`)!;
+}
+async function click(text: string) {
+  const button = Array.from(host.querySelectorAll("button")).find(element => element.textContent?.trim() === text);
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+}
+function decisionControl(label: string) {
+  const select = Array.from(host.querySelectorAll("select")).find(control =>
+    control.getAttribute("aria-labelledby")?.split(/\s+/).some(id => document.getElementById(id)?.textContent === label));
+  expect(select).toBeDefined();
+  return select!;
+}
+async function choose(label: string, decision: ArchiveDecision | "") {
+  const select = decisionControl(label);
+  await act(async () => {
+    select.value = decision;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+async function flushQueries() {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  client = undefined;
+  api.useQuery.mockReturnValue(query());
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  client?.clear();
+  host.remove();
+});
+
+describe("CustomerCommitmentReview", () => {
+  it("compares current edited values and sends their stable identities with the complete fixed material reference", async () => {
+    const rows = [row()];
+    const saved = snapshot([record(8, "accepted", editedContent)]);
+    const before = structuredClone({ rows, saved });
+    api.useQuery.mockReturnValue(query(saved));
+    await render(rows);
+
+    expect(api.useQuery).toHaveBeenLastCalledWith({
+      ...refValue,
+      currentCandidates: [{
+        candidateId: "commitment:customer:0", candidateVersion: analysisVersion,
+        value: { category: "commitment", content: editedContent, owner: "customer", dueDate: "2027-01-20" },
+      }],
+    }, expect.objectContaining({ retry: false, staleTime: 0, gcTime: 0 }));
+    expect(candidate().textContent).toContain("重复");
+    expect(candidate().textContent).toContain("原生成承诺0");
+    expect(candidate().querySelector("dd")?.textContent).toContain(editedContent);
+    expect(candidate().querySelector("dd")?.textContent).not.toContain("原生成承诺0");
+    expect(host.querySelector('[aria-label="固定分析候选"]')).not.toBeNull();
+    expect(readSource).not.toHaveBeenCalled();
+    expect({ rows, saved }).toEqual(before);
+  });
+
+  it.each(["missing", "ambiguous", "untracked_edit"] as const)("keeps %s associations out of comparison and request projections", async reason => {
+    const unavailable = { ...row(), current: { status: "unavailable" as const, reason } };
+    await render([unavailable]);
+
+    expect(api.useQuery).toHaveBeenLastCalledWith({ ...refValue, currentCandidates: [] }, expect.any(Object));
+    expect(candidate().textContent).toContain("原生成承诺0");
+    expect(candidate().querySelector("dl")).toBeNull();
+    expect(candidate().textContent).not.toContain("AI 候选");
+    expect(candidate().textContent).not.toContain("无旧值");
+  });
+
+  it("shows an archive read error and retry while hiding cached old values", async () => {
+    api.useQuery.mockReturnValue({ ...query(snapshot([record(8, "accepted", "旧账号曾读取的正式承诺")])), error: Error("无权查看该客户承诺档案") });
+    await render();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("无权查看该客户承诺档案");
+    expect(host.textContent).not.toContain("旧账号曾读取的正式承诺");
+    expect(candidate().textContent).toContain("无法取得已确认档案");
+    expect(candidate().textContent).not.toContain("无旧值");
+    const retry = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "重新读取档案")!;
+    await act(async () => retry.click());
+    expect(api.refetch).toHaveBeenCalledOnce();
+  });
+
+  it("treats an in-progress refresh as unavailable until the authorized snapshot returns", async () => {
+    api.useQuery.mockReturnValue({ ...query(snapshot([record(8, "accepted", "刷新前的正式承诺")])), isFetching: true });
+    await render();
+
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("正在读取授权承诺档案");
+    expect(host.textContent).not.toContain("刷新前的正式承诺");
+    expect(candidate().textContent).toContain("无法取得已确认档案");
+    expect(candidate().textContent).not.toContain("无旧值");
+  });
+
+  it("limits unverified history to the related candidate and still compares an independent new commitment", async () => {
+    const linked = row(0, "措辞经过编辑的关联承诺");
+    const independent = row(1, "独立新增的设备交付承诺");
+    const saved = snapshot([
+      record(8, "unverified", "旧版待核实承诺"),
+      record(9, "system", "里程碑系统行动项"),
+    ]);
+    saved.relatedHistory = [
+      { candidateId: linked.candidate.id, itemIds: [8], fingerprintCollisionIds: [] },
+      { candidateId: independent.candidate.id, itemIds: [], fingerprintCollisionIds: [] },
+    ];
+    api.useQuery.mockReturnValue(query(saved));
+    await render([linked, independent]);
+
+    expect(candidate(0).textContent).toContain("待核对");
+    expect(candidate(0).textContent).toContain("相关历史承诺的内容采纳来源尚未核实");
+    expect(candidate(0).textContent).not.toContain("无旧值");
+    expect(candidate(1).textContent).toContain("补充");
+    expect(candidate(1).textContent).toContain("无旧值");
+    expect(candidate(1).textContent).not.toContain("待核对");
+    expect(host.querySelector("details")?.textContent).toContain("历史承诺采纳来源待核实");
+    expect(host.querySelector("details")?.textContent).toContain("系统行动项");
+  });
+
+  it("retains an unknown historical owner for manual review without treating the record as a confirmed value", async () => {
+    const saved = snapshot([record(8, "unverified", "来源待核实的历史承诺", "legacy-team")]);
+    saved.relatedHistory = [{ candidateId: row().candidate.id, itemIds: [8], fingerprintCollisionIds: [] }];
+    api.useQuery.mockReturnValue(query(saved));
+    await render();
+
+    expect(host.querySelector("details")?.textContent).toContain("来源待核实的历史承诺");
+    expect(host.querySelector("details")?.textContent).toContain("原承诺方 legacy-team 需要人工核对。");
+    expect(candidate().textContent).toContain("待核对");
+    expect(candidate().querySelectorAll("dd")).toHaveLength(2);
+    expect(candidate().querySelectorAll("dd")[1].textContent).toContain("暂无已核实的旧值");
+  });
+
+  it("keeps a delayed prior projection out of the current edited candidate through real TanStack query keys", async () => {
+    let resolveOld!: (value: CustomerCommitmentSnapshot) => void;
+    const delayed = new Promise<CustomerCommitmentSnapshot>(resolve => { resolveOld = resolve; });
+    const nextContent = "编辑后改为提供新的部署安排";
+    const next = row(0, nextContent);
+    if (next.current.status === "available" && next.current.value.category === "commitment") next.current.value.dueDate = "2027-02-10";
+    const newestRecord = record(8, "accepted", nextContent);
+    newestRecord.value = { ...newestRecord.value, dueDate: "2027-02-10" };
+    const newest = snapshot([newestRecord]);
+    const load = vi.fn((input: ConfirmedCommitmentsInput) =>
+      input.currentCandidates?.[0]?.value.content === editedContent ? delayed : Promise.resolve(newest));
+    api.useQuery.mockImplementation((input: ConfirmedCommitmentsInput, options: object) =>
+      useQuery({ queryKey: ["confirmed-commitments", input], queryFn: () => load(input), ...options }));
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+    const renderQuery = async (rows: CandidateReviewRow[]) => {
+      await act(async () => root.render(<QueryClientProvider client={client!}>
+        <CustomerCommitmentReview refValue={refValue} rows={rows} readSource={readSource} />
+      </QueryClientProvider>));
+      await flushQueries();
+    };
+    await renderQuery([row()]);
+    expect(load).toHaveBeenCalledOnce();
+    const previousInput = { ...refValue, currentCandidates: [{
+      candidateId: "commitment:customer:0", candidateVersion: analysisVersion,
+      value: { category: "commitment", content: editedContent, owner: "customer", dueDate: "2027-01-20" },
+    }] };
+    expect(load).toHaveBeenLastCalledWith(previousInput);
+    expect(client.getQueryCache().find({ queryKey: ["confirmed-commitments", previousInput], exact: true })?.queryKey)
+      .toEqual(["confirmed-commitments", previousInput]);
+    expect(host.textContent).toContain("正在读取授权承诺档案");
+    await renderQuery([next]);
+    expect(load).toHaveBeenCalledTimes(2);
+    const expectedInput = {
+      ...refValue, currentCandidates: [{ candidateId: next.candidate.id, candidateVersion: analysisVersion,
+        value: { category: "commitment", content: nextContent, owner: "customer", dueDate: "2027-02-10" } }],
+    };
+    expect(load).toHaveBeenLastCalledWith(expectedInput);
+    expect(client.getQueryCache().find({ queryKey: ["confirmed-commitments", expectedInput], exact: true })?.queryKey)
+      .toEqual(["confirmed-commitments", expectedInput]);
+    expect(candidate().textContent).toContain("重复");
+    expect(candidate().querySelector("dd")?.textContent).toContain(nextContent);
+    expect(candidate().querySelector("dd")?.textContent).toContain("2027-02-10");
+
+    await act(async () => resolveOld(snapshot([record(8, "accepted", "旧请求返回的客户正式承诺")])));
+    await flushQueries();
+    expect(host.textContent).not.toContain("旧请求返回的客户正式承诺");
+    expect(candidate().querySelector("dd")?.textContent).toContain(nextContent);
+    expect(candidate().querySelector("dd")?.textContent).toContain("2027-02-10");
+    expect(candidate().textContent).toContain("重复");
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(["confirmed-commitments", expectedInput])).toEqual(newest);
+  });
+
+  it("clears all selections and the open preview when the authorized archive snapshot changes", async () => {
+    const official = record(8, "accepted", editedContent);
+    official.value = { ...official.value, dueDate: "2027-01-10" };
+    const saved = snapshot([official]);
+    api.useQuery.mockReturnValue(query(saved));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    const onChange = (drafts: readonly CommitmentReviewDraft[]) => { notifications.push(drafts); };
+    await render([row()], onChange);
+    await choose(`${editedContent} · 到期日`, "replace");
+    await click("预览档案变更");
+    expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')?.textContent).toContain("2027-01-20");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: row().candidate.id, candidateVersion: analysisVersion,
+      operation: "update", targetId: 8, targetVersion: 2, fields: { dueDate: "2027-01-20" },
+    }]);
+
+    const updated = { ...saved, archiveSnapshotVersion: "b".repeat(64), items: [{ ...official, version: 3 }] };
+    api.useQuery.mockReturnValue(query(updated));
+    await render([row()], onChange);
+    expect(decisionControl(`${editedContent} · 到期日`).value).toBe("");
+    expect(notifications.at(-1)).toEqual([]);
+    expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')).toBeNull();
+    expect(official.value.dueDate).toBe("2027-01-10");
+    expect(official.version).toBe(2);
+  });
+
+  it.each([
+    { canReview: true, canWrite: false }, { canReview: false, canWrite: true },
+  ])("disables archive actions for review/write authorization %j", async permissions => {
+    api.useQuery.mockReturnValue(query({ ...snapshot(), ...permissions }));
+    await render();
+    expect(host.querySelector<HTMLFieldSetElement>('fieldset[aria-label="承诺候选处置"]')?.disabled).toBe(true);
+    expect(candidate().textContent).toContain("补充");
+    expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')).toBeNull();
+  });
+
+  it("clears an existing preview and its drafts when write authorization is withdrawn on the same archive snapshot", async () => {
+    const official = record(8, "accepted", editedContent);
+    official.value = { ...official.value, dueDate: "2027-01-10" };
+    const saved = snapshot([official]);
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    const onChange = (drafts: readonly CommitmentReviewDraft[]) => { notifications.push(drafts); };
+    api.useQuery.mockReturnValue(query(saved));
+    await render([row()], onChange);
+    await choose(`${editedContent} · 到期日`, "replace");
+    await click("预览档案变更");
+    expect(notifications.at(-1)?.[0]?.operation).toBe("update");
+
+    api.useQuery.mockReturnValue(query({ ...saved, canWrite: false }));
+    await render([row()], onChange);
+    expect(host.querySelector<HTMLFieldSetElement>('fieldset[aria-label="承诺候选处置"]')?.disabled).toBe(true);
+    expect(notifications.at(-1)).toEqual([]);
+    expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')).toBeNull();
+    api.useQuery.mockReturnValue(query(saved));
+    await render([row()], onChange);
+    expect(decisionControl(`${editedContent} · 到期日`).value).toBe("");
+    expect(notifications.at(-1)).toEqual([]);
+  });
+
+  it("offers evidence addition for a duplicate while withholding date replacement without the target update permission", async () => {
+    const duplicate = row();
+    duplicate.candidate = { ...duplicate.candidate, evidence: { materialVersion: refValue.version, quote: "新材料再次确认验收清单", start: 0, end: 12 } };
+    const date = row(1, "安排验收会议");
+    const original = record(8, "accepted", editedContent);
+    original.canUpdate = false;
+    original.evidenceSource = { candidateId: 48, sourceVisitId: 7, sourceSummaryId: 18 };
+    const lockedDate = record(9, "accepted", "安排验收会议");
+    lockedDate.canUpdate = false;
+    lockedDate.value = { ...lockedDate.value, dueDate: "2027-01-10" };
+    api.useQuery.mockReturnValue(query(snapshot([original, lockedDate])));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([duplicate, date], drafts => { notifications.push(drafts); });
+
+    expect(Array.from(decisionControl(`${editedContent} · 补充证据`).options).map(option => option.value)).toEqual(["", "attach_evidence", "defer"]);
+    expect(Array.from(decisionControl("安排验收会议 · 到期日").options).map(option => option.value)).toEqual(["", "defer"]);
+    expect(host.textContent).toContain("覆盖操作需要对应修改权限");
+    await choose(`${editedContent} · 补充证据`, "attach_evidence");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: duplicate.candidate.id, candidateVersion: analysisVersion,
+      operation: "attach_evidence", targetId: 8, targetVersion: 2,
+    }]);
+    await click("预览档案变更");
+    const preview = host.querySelector('[aria-label="累计档案预览"]:not([hidden])');
+    expect(preview?.textContent).toContain("新增来源");
+    expect(preview?.textContent).toContain("新材料再次确认验收清单");
+    expect(preview?.textContent?.match(/2027-01-20/g)).toHaveLength(2);
+    expect(original.value.dueDate).toBe("2027-01-20");
+  });
+});
