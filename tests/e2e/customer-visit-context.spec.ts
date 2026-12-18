@@ -417,3 +417,58 @@ test("a legacy browser draft requires explicit import and customer authorization
   await expect(page.getByRole("textbox", { name: "拜访原文", exact: true })).toHaveValue("虚构归属未知旧正文");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state")!).textInput)).toBe("无权旧正文");
 });
+
+test("an interrupted text read retries from the persisted original after refresh", async ({ page }) => {
+  await loginProjectUser(page, "fixture-admin");
+  const api = projectApi(page);
+  const master = await api.customerGroup.createMaster.mutate({ name: `虚构中断重读-${randomUUID()}` });
+  await openVisit(page, master.id);
+  await page.getByRole("button", { name: /上传转写文字/ }).click();
+  const name = "读取中断原件.txt";
+  const original = "虚构读取中断原文\n恢复后保留  双空格、𠮷字与全部字节。";
+  await page.evaluate(fileName => {
+    const arrayBuffer = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name === fileName) return new Promise<ArrayBuffer>(() => {});
+      return arrayBuffer.call(this);
+    };
+  }, name);
+  await page.locator('input[type="file"]').setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(original) });
+  const list = page.getByRole("list", { name: "已选文字文件", exact: true });
+  await expect(list.getByRole("listitem")).toContainText("正在读取");
+  await expect.poll(() => page.evaluate(async () => {
+    const draft = JSON.parse(localStorage.getItem("fde_generate_state:1")!);
+    const entry = draft?.textFiles?.[0];
+    if (!entry?.fileStorageId) return null;
+    const stored = await new Promise<{ userId: number; file: File } | undefined>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const read = database.transaction("draftFiles", "readonly").objectStore("draftFiles").get(entry.fileStorageId);
+        read.onerror = () => { database.close(); reject(read.error); };
+        read.onsuccess = () => { database.close(); resolve(read.result); };
+      };
+    });
+    if (stored?.userId !== 1 || !(stored.file instanceof File)) return null;
+    const buffer = await Blob.prototype.arrayBuffer.call(stored.file);
+    return { status: entry.status, fileStorageId: entry.fileStorageId, bytes: Array.from(new Uint8Array(buffer)) };
+  })).toEqual({ status: "reading", fileStorageId: expect.any(String), bytes: Array.from(Buffer.from(original)) });
+  await page.reload();
+  await expect(list.getByRole("listitem")).toContainText("文件读取中断");
+  await page.getByRole("button", { name: `重新读取 ${name}`, exact: true }).click();
+  const text = page.getByRole("textbox", { name: "拜访原文", exact: true });
+  await expect(text).toHaveValue(original);
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByRole("listitem")).toContainText("已读取");
+  await page.reload();
+  await expect(text).toHaveValue(original);
+  await expect(list.getByRole("listitem")).toContainText(name);
+  await expect(list.getByRole("listitem")).toContainText("已读取");
+  await page.getByRole("button", { name: "先保存资料", exact: true }).click();
+  await expect(page.getByRole("link", { name: "查看沟通记录", exact: true })).toBeVisible();
+  const saved = await api.customerGroup.getMaster.query({ groupId: master.id });
+  expect(saved!.visits).toHaveLength(1);
+  expect(await api.customer.getVisitMaterials.query({ visitId: saved!.visits[0].id }))
+    .toMatchObject({ content: original, fileName: name });
+});

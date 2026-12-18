@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { createBusinessId } from '@/lib/businessId';
 import { readTextFile, textFileInput, validateTextFile } from './textFiles';
 import type { TextFileEntry } from './textFiles';
-import { storeDraftFile } from './draftArchive';
+import { readDraftFile, storeDraftFile } from './draftArchive';
 
 /** 选择时固定顺序；代次和条目身份共同隔离手改、移除及离页后的迟到读取。 */
 export function useTextFiles(initial: { textFiles: TextFileEntry[]; textInput: string },
@@ -56,10 +56,32 @@ export function useTextFiles(initial: { textFiles: TextFileEntry[]; textInput: s
     });
   };
 
+  const retry = async (id: string) => {
+    const entry = files.current.find(file => file.id === id);
+    if (!entry || entry.status !== 'invalid') return;
+    const request = generation.current;
+    files.current = files.current.map(file => file.id === id ? { ...file, status: 'reading', error: undefined } : file);
+    publish(true);
+    let result: Partial<TextFileEntry>;
+    try {
+      const file = entry.originalFile ?? (userId !== undefined && entry.fileStorageId
+        ? await readDraftFile(userId, entry.fileStorageId) : null);
+      if (!file) throw Error('原文件暂时无法读取，请重新选择原文件。');
+      validateTextFile(file);
+      const fileStorageId = userId === undefined ? undefined : await storeDraftFile(userId, file);
+      result = { text: await readTextFile(file), originalFile: file, fileStorageId, status: 'ready', error: undefined };
+    } catch (error) {
+      result = { status: 'invalid', error: error instanceof Error ? error.message : '文件无法读取。' };
+    }
+    if (request !== generation.current || !files.current.some(file => file.id === id)) return;
+    files.current = files.current.map(file => file.id === id ? { ...file, ...result } : file);
+    publish(true);
+  };
+
   const remove = (id: string) => {
     const removed = files.current.find(file => file.id === id);
     files.current = files.current.filter(file => file.id !== id);
     publish(removed?.status !== 'ready');
   };
-  return { append, remove, clear, replace };
+  return { append, remove, clear, replace, retry };
 }
