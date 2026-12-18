@@ -54,7 +54,7 @@ export function updateActionItemDetailsIn(
       owner: item.owner,
       content: details.content,
     });
-    if (findActionItemDetailsDuplicateIn(tx, item.id, fingerprint)) {
+    if (findActionItemDetailsDuplicateIn(tx, item, fingerprint, details.content)) {
       throw new TRPCError({ code: "CONFLICT", message: "正式行动项已存在，请刷新后核对" });
     }
   }

@@ -10,7 +10,8 @@ import { canManageTask } from "../../services/actionItemPolicy";
 import { makeActionItemFingerprint, normalizeActionItemContent } from "../../services/candidateDedupe";
 import { commitmentReviewDigest } from "../../core/customer/materialIdentity";
 import { locateVisitAnalysisCitation } from "../../../domain/customer/visitAnalysisHistory";
-import { commitmentPayload, commitmentSlot, matchesOriginalCommitment, preservesReviewSources, validCommitmentDate } from "../../../domain/customer/commitmentAcceptance";
+import { commitmentPayload, commitmentSlot, matchesOriginalCommitment,
+  preservesReviewSources, validCommitmentDate } from "../../../domain/customer/commitmentAcceptance";
 import {
   acceptanceReceiptIn, actionItemByIdIn, attachCommitmentEvidenceIn, candidateByIdIn, commitmentEventIn,
   createAcceptedCommitmentIn, currentCommitmentActorIn, decideCommitmentCandidateIn, deferredUnmappedIn,
@@ -119,7 +120,8 @@ function facts(item: AcceptedActionItem | null) {
 function checkCreate(tx: AppTransaction, candidate: ExtractionCandidate, payload: ActionItemCandidatePayload) {
   const fingerprint = makeActionItemFingerprint({ groupId: candidate.customerGroupId, ...payload });
   const duplicate = groupActionItemsIn(tx, candidate.customerGroupId).some(item => item.fingerprint === fingerprint
-    || (item.owner === payload.owner && normalizeActionItemContent(item.content) === normalizeActionItemContent(payload.content)));
+    || ((item.sourceType === "accepted_ai_candidate" || item.sourceType === "visit_commitment")
+      && item.owner === payload.owner && normalizeActionItemContent(item.content) === normalizeActionItemContent(payload.content)));
   if (duplicate) conflict("正式行动项已存在，请重新比对该候选");
   return fingerprint;
 }
@@ -237,6 +239,9 @@ function reviewCommitmentsIn(tx: AppTransaction, actor: CustomerActor, input: Co
         throw new TRPCError({ code: "BAD_REQUEST", message: "补证据目标与原候选不一致" });
       }
     } else {
+      if (related?.itemIds.length) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该候选关联的旧承诺尚待核实" });
+      }
       const confirmed = snapshot.items.find(item => item.id === target.id);
       const originalTarget = commitmentSlot(current.originalSummary, decision.candidateId)?.entry.existingItemId;
       const sameContent = normalizeActionItemContent(target.content) === normalizeActionItemContent(payload.content);

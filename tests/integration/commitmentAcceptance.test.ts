@@ -185,6 +185,19 @@ async function nextAnalysis(f: Fixture, summary: VisitSummary) {
   return { owner: f.owner, ...await analyze(f.owner, material) };
 }
 
+async function sameTargetRound(values: { content: string; dueDate: string | null }[]) {
+  const f = await completed();
+  await f.owner.client.candidate.reviewCommitments.mutate(await intent(f));
+  const target = db.select().from(schema.actionItems).get()!;
+  const summary = modelSummary(values.map(value => value.content));
+  summary.commitments.byCustomer = summary.commitments.byCustomer.map((entry, index) => ({
+    ...entry, dueDate: values[index].dueDate, existingItemId: target.id,
+    evidence: { quote: `同一承诺第${index + 1}条独立依据：${entry.content}` },
+  }));
+  const next = await nextAnalysis(f, summary);
+  return { f, target, next };
+}
+
 // These requests traverse Hono, tRPC serialization, JWT and current user lookup.
 // The only replaced application boundaries are the model response and queue dispatch.
 describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
@@ -434,6 +447,136 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     await expect(f.owner.client.actionItem.update.mutate({ itemId: target.id, expectedVersion: current.version, content: duplicate.content }))
       .rejects.toMatchObject({ data: { code: "CONFLICT" } });
     expect(protectedRecords()).toEqual(before);
+  });
+
+  it("applies same-target date decisions in candidate order and records both accepted changes", async () => {
+    const { f, target, next } = await sameTargetRound([
+      { content: firstContent, dueDate: "2027-06-01" },
+      { content: firstContent, dueDate: "2027-06-02" },
+    ]);
+    const updates: CommitmentReviewDecision[] = [0, 1].map(index => ({
+      ...decision(next, index), operation: "update", targetId: target.id, targetVersion: target.version,
+      fields: { dueDate: next.result.summary.commitments.byCustomer[index].dueDate },
+    }));
+    const staleTarget = [updates[0], { ...updates[1], targetVersion: target.version + 100 }];
+    const before = protectedRecords();
+    await expect(f.owner.client.candidate.reviewCommitments.mutate(await intent(next, staleTarget)))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(protectedRecords()).toEqual(before);
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, updates));
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, target.id)).get()).toMatchObject({
+      content: target.content, dueDate: "2027-06-02", version: target.version + 2,
+    });
+    for (const index of [0, 1]) expect(candidateRow(next, index)).toMatchObject({ status: "accepted", acceptedEntityId: target.id, version: 1 });
+    const details = db.select().from(schema.actionItemEvents).orderBy(schema.actionItemEvents.id).all().filter(event => event.eventType === "details_changed");
+    expect(details).toHaveLength(2);
+    expect(details[0]).toMatchObject({ oldValueJson: { dueDate: null }, newValueJson: { dueDate: "2027-06-01" } });
+    expect(details[1]).toMatchObject({ oldValueJson: { dueDate: "2027-06-01" }, newValueJson: { dueDate: "2027-06-02" } });
+    const acceptedIds = [candidateRow(next, 0).id, candidateRow(next, 1).id];
+    const audits = db.select().from(schema.auditLogs).orderBy(schema.auditLogs.id).all().filter(row => row.action === "candidate.accepted" && acceptedIds.includes(row.entityId));
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({ entityId: acceptedIds[0], beforeJson: { value: { dueDate: null } },
+      afterJson: { operation: "update", value: { dueDate: "2027-06-01" } } });
+    expect(audits[1]).toMatchObject({ entityId: acceptedIds[1], beforeJson: { value: { dueDate: "2027-06-01" } },
+      afterJson: { operation: "update", value: { dueDate: "2027-06-02" } } });
+  });
+
+  it("applies complementary content and date updates to the same original target version", async () => {
+    const content = "客户提供最终确认的验收清单范围";
+    const { f, target, next } = await sameTargetRound([
+      { content, dueDate: null }, { content: firstContent, dueDate: "2027-06-10" },
+    ]);
+    const updates: CommitmentReviewDecision[] = [
+      { ...decision(next, 0), operation: "update", targetId: target.id, targetVersion: target.version, fields: { content } },
+      { ...decision(next, 1), operation: "update", targetId: target.id, targetVersion: target.version, fields: { dueDate: "2027-06-10" } },
+    ];
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, updates));
+    expect(db.select().from(schema.actionItems).all()).toHaveLength(1);
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, target.id)).get()).toMatchObject({
+      content, dueDate: "2027-06-10", version: target.version + 2, sourceSummaryId: target.sourceSummaryId,
+      fingerprint: makeActionItemFingerprint({ groupId: f.visit.customerGroupId, owner: "customer", content }),
+    });
+    expect(candidateRow(next, 0)).toMatchObject({ status: "accepted", acceptedEntityId: target.id,
+      payloadJson: { content, dueDate: null } });
+    expect(candidateRow(next, 1)).toMatchObject({ status: "accepted", acceptedEntityId: target.id,
+      payloadJson: { content: firstContent, dueDate: "2027-06-10" } });
+    const details = db.select().from(schema.actionItemEvents).orderBy(schema.actionItemEvents.id).all().filter(event => event.eventType === "details_changed");
+    expect(details).toHaveLength(2);
+    expect(details[0]).toMatchObject({ oldValueJson: { content: firstContent, dueDate: null }, newValueJson: { content, dueDate: null } });
+    expect(details[1]).toMatchObject({ oldValueJson: { content, dueDate: null }, newValueJson: { content, dueDate: "2027-06-10" } });
+  });
+
+  it("accepts repeated equal date updates for the same target", async () => {
+    const { f, target, next } = await sameTargetRound([
+      { content: firstContent, dueDate: "2027-06-15" }, { content: firstContent, dueDate: "2027-06-15" },
+    ]);
+    const updates: CommitmentReviewDecision[] = [0, 1].map(index => ({
+      ...decision(next, index), operation: "update", targetId: target.id, targetVersion: target.version,
+      fields: { dueDate: "2027-06-15" },
+    }));
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, updates));
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, target.id)).get()).toMatchObject({
+      content: target.content, dueDate: "2027-06-15", version: target.version + 2,
+    });
+    for (const index of [0, 1]) expect(candidateRow(next, index)).toMatchObject({ status: "accepted", acceptedEntityId: target.id, version: 1 });
+  });
+
+  it("attaches two independently fixed sources to one target without changing its formal content or date", async () => {
+    const { f, target, next } = await sameTargetRound([
+      { content: firstContent, dueDate: "2027-06-20" }, { content: firstContent, dueDate: "2027-06-21" },
+    ]);
+    const second = candidateRow(next, 1);
+    const attachments: CommitmentReviewDecision[] = [0, 1].map(index => ({
+      ...decision(next, index), operation: "attach_evidence", targetId: target.id, targetVersion: target.version,
+    }));
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, attachments));
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, target.id)).get()).toMatchObject({
+      content: target.content, dueDate: target.dueDate, version: target.version + 2,
+      sourceVisitId: target.sourceVisitId, sourceSummaryId: target.sourceSummaryId,
+      evidenceQuote: second.evidenceQuote, proposalSummaryId: next.ref.summaryId,
+    });
+    const archive = await f.owner.client.actionItem.confirmedArchive.query({ groupId: f.visit.customerGroupId });
+    const sources = archive.items.find(item => item.id === target.id)!.sources;
+    expect(sources).toHaveLength(3);
+    for (const index of [0, 1]) {
+      const candidate = candidateRow(next, index);
+      expect(candidate).toMatchObject({ status: "accepted", acceptedEntityId: target.id, version: 1 });
+      const source = await f.owner.client.actionItem.commitmentSource.query({ groupId: f.visit.customerGroupId, itemId: target.id, candidateId: candidate.id });
+      expect(source).toMatchObject({ status: "available", ref: next.ref, citation: { quote: candidate.evidenceQuote } });
+    }
+    expect(db.select().from(schema.actionItemEvents).all().filter(event => event.eventType === "candidate_evidence_attached")).toHaveLength(2);
+  });
+
+  it("allows independent creation beside a same-owner same-content milestone with its source fingerprint", async () => {
+    const f = await completed();
+    const milestone = addLegacy(f, firstContent, { owner: "customer", sourceType: "milestone", sourceRefId: 23,
+      fingerprint: "milestone:23", statusSource: "system" });
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(f));
+    expect(db.select().from(schema.actionItems).all()).toHaveLength(2);
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, milestone.id)).get()).toEqual(milestone);
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.sourceType, "accepted_ai_candidate")).get()).toMatchObject({
+      content: firstContent, owner: milestone.owner,
+      fingerprint: makeActionItemFingerprint({ groupId: f.visit.customerGroupId, owner: "customer", content: firstContent }),
+    });
+    expect(db.select().from(schema.actionItemEvents).all().every(event => event.actionItemId !== milestone.id)).toBe(true);
+  });
+
+  it("rejects an update matching actual legacy content even when that row still stores an older content fingerprint", async () => {
+    const f = await completed();
+    const oldContent = "历史原指纹对应的P内容";
+    const actualContent = "当前实际存在的Q内容";
+    const staleFingerprint = makeActionItemFingerprint({ groupId: f.visit.customerGroupId, owner: "customer", content: oldContent });
+    const legacy = addLegacy(f, actualContent, { fingerprint: staleFingerprint, sourceType: "visit_commitment" });
+    const editable = addLegacy(f, "另一条正常B承诺", {
+      sourceType: "visit_commitment", fingerprint: makeActionItemFingerprint({ groupId: f.visit.customerGroupId, owner: "customer", content: "另一条正常B承诺" }),
+    });
+    const before = protectedRecords();
+    await expect(f.owner.client.actionItem.update.mutate({ itemId: editable.id, expectedVersion: editable.version, content: actualContent }))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(protectedRecords()).toEqual(before);
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, legacy.id)).get()).toMatchObject({
+      content: actualContent, fingerprint: staleFingerprint, version: legacy.version,
+    });
   });
 
   it("checks the target version and writes only the selected final date through the shared update core", async () => {

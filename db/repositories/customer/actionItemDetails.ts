@@ -1,6 +1,7 @@
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb, type AppTransaction } from "../../../api/queries/connection";
 import { actionItemEvents, actionItems } from "../../schema";
+import { normalizeActionItemContent } from "../../../api/services/candidateDedupe";
 
 type ActionItemRow = typeof actionItems.$inferSelect;
 type ActionItemDetails = Pick<ActionItemRow, "content" | "dueDate" | "priority" | "notes">;
@@ -13,9 +14,17 @@ export function readActionItemDetailsIn(tx: AppTransaction, itemId: number) {
   return tx.select().from(actionItems).where(eq(actionItems.id, itemId)).get();
 }
 
-export function findActionItemDetailsDuplicateIn(tx: AppTransaction, itemId: number, fingerprint: string) {
-  return tx.select({ id: actionItems.id }).from(actionItems)
-    .where(and(eq(actionItems.fingerprint, fingerprint), ne(actionItems.id, itemId))).get();
+export function findActionItemDetailsDuplicateIn(
+  tx: AppTransaction, item: Pick<ActionItemRow, "id" | "customerGroupId" | "owner">, fingerprint: string, content: string,
+) {
+  const stored = tx.select({ id: actionItems.id }).from(actionItems)
+    .where(and(eq(actionItems.fingerprint, fingerprint), ne(actionItems.id, item.id))).get();
+  if (stored) return stored;
+  const existing = tx.select({ id: actionItems.id, content: actionItems.content }).from(actionItems).where(and(
+    eq(actionItems.customerGroupId, item.customerGroupId), eq(actionItems.owner, item.owner), ne(actionItems.id, item.id),
+    inArray(actionItems.sourceType, ["accepted_ai_candidate", "visit_commitment"]),
+  )).all();
+  return existing.find(row => normalizeActionItemContent(row.content) === normalizeActionItemContent(content));
 }
 
 export function saveActionItemDetailsIn(
