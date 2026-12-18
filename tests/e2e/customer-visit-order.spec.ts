@@ -179,6 +179,11 @@ test("controlled invalid legacy date responses keep registration and unknown-tim
     for (const entry of Array.isArray(body) ? body : [body]) {
       const data = entry.result?.data;
       if (data?.json?.id !== master.id) continue;
+      expect(data.json.visits.map((visit: { id: number }) => visit.id)).toEqual([unknown.customerId, registered.customerId]);
+      expect(data.meta?.values?.lastVisitAt).toEqual(["Date"]);
+      expect(data.meta?.referentialEqualities?.lastVisitAt).toContain("visits.0.visitAt");
+      // SuperJSON restores the shared Date from this representative path after its value annotations.
+      data.json.lastVisitAt = "invalid-legacy-date";
       for (const [index, visit] of data.json.visits.entries()) {
         expect(data.meta?.values?.[`visits.${index}.visitAt`]).toEqual(["Date"]);
         visit.visitAt = "invalid-legacy-date";
@@ -194,6 +199,8 @@ test("controlled invalid legacy date responses keep registration and unknown-tim
   });
 
   await page.goto(`/#/customers/profile?groupId=${master.id}&view=visits`);
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+  await expect.poll(() => patchedResponses).toBeGreaterThan(0);
   const list = visitList(page);
   const expectedLabels = ["第1次拜访 · 登记时间回退", "第2次拜访 · 时间未记录回退"];
   await expect(list.locator("button > span:first-child")).toHaveText(expectedLabels);
@@ -207,6 +214,7 @@ test("controlled invalid legacy date responses keep registration and unknown-tim
   await expect(page.locator("body")).not.toContainText("Invalid Date");
   await page.getByRole("button", { name: "返回沟通记录", exact: true }).click();
   await page.reload();
+  await expect.poll(() => patchedResponses).toBeGreaterThan(1);
   await expect(list.locator("button > span:first-child")).toHaveText(expectedLabels);
   await expect(list.getByRole("button", { name: /^第2次拜访/, pressed: true })).toBeVisible();
   await expect(page.locator("body")).not.toContainText("Invalid Date");
@@ -224,8 +232,10 @@ test("zero visits and pending-only histories keep readable empty states and sele
   const api = projectApi(page);
   const empty = await api.customerGroup.createMaster.mutate({ name: `虚构无拜访客户 ${randomUUID()}` });
   await page.goto(`/#/customers/profile?groupId=${empty.id}`);
-  await expect(page.getByText("0 次拜访", { exact: true })).toBeVisible();
-  await expect(page.getByText("暂无拜访记录", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: empty.name, exact: true })).toBeVisible();
+  const emptyMaster = page.getByRole("heading", { name: "客户主档", exact: true }).locator("../..");
+  await expect(emptyMaster.locator("dt").filter({ hasText: "拜访数" }).locator("..").locator("dd")).toHaveText("0 次拜访");
+  await expect(emptyMaster.getByText("暂无拜访记录", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "最近一次已整理沟通", exact: true })).toHaveCount(0);
   await page.getByRole("navigation", { name: "客户详情页签" }).getByRole("link", { name: "沟通记录", exact: true }).click();
   await expect(visitList(page).getByText("暂无拜访记录", { exact: true })).toBeVisible();
@@ -241,6 +251,7 @@ test("zero visits and pending-only histories keep readable empty states and sele
     visitAt: earlyVisitAt, visitNumber: 1, content: "全待整理客户补录旧原文",
   });
   await page.goto(`/#/customers/profile?groupId=${pendingMaster.id}`);
+  await expect(page.getByRole("heading", { level: 1, name: pendingMaster.name, exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "客户详情页签" }).getByRole("link", { name: "沟通记录", exact: true }))
     .toHaveAttribute("aria-current", "page");
   const list = visitList(page);
