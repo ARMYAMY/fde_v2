@@ -108,4 +108,3 @@ export async function hydrateDraft(userId: number, draft: RecordingDraft): Promi
   }));
   return { ...draft, file, textFiles };
 }
-

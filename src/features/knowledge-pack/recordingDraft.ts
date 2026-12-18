@@ -143,4 +143,3 @@ export function normalizeDraft(saved: Partial<RecordingDraft> | null): RestoredD
   }
   return { state: merged, interrupted: null };
 }
-
