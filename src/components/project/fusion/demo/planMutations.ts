@@ -1,3 +1,4 @@
+import { needsRequirementReason } from "../../../../../domain/project/manualRequirements";
 import { assertSampleTaskTitle } from "./taskTitles";
 import { mergePlanDates, planDatesError } from "../../../../../domain/project/planDates";
 import type { RequirementDeletionPreview } from "@contracts/requirementDeletion";
@@ -124,7 +125,8 @@ function nextCode(rows: { code: string }[], prefix: string) {
 export function mutatePlan(
   candidate: unknown,
   path: string,
-  raw: unknown
+  raw: unknown,
+  manualActorId?: number
 ): { handled: boolean; result?: unknown } {
   if (!routes.has(path)) return { handled: false };
   const state = candidate as PlanState,
@@ -210,7 +212,11 @@ export function mutatePlan(
       code: nextCode(state.requirements, "REQ"),
       projectId: project.id,
       title: titleOf(input.title),
-      status: "proposed",
+      // The separate organizer sample calls mutatePlan without a manual actor.
+      isManual: manualActorId !== undefined,
+      status: manualActorId !== undefined ? "confirmed" : "proposed",
+      confirmedBy: manualActorId ?? null,
+      confirmedAt: manualActorId !== undefined ? now : null,
       priority: "medium",
       version: 1,
       taskCount: 0,
@@ -219,7 +225,7 @@ export function mutatePlan(
       businessValue: null,
       ownerUserId: project.ownerUserId,
       ownerName: owner?.displayName || owner?.username || null,
-      createdBy: project.ownerUserId,
+      createdBy: manualActorId ?? project.ownerUserId,
       createdAt: now,
       updatedAt: now,
       confirmationNote: null,
@@ -234,7 +240,7 @@ export function mutatePlan(
     const req = getReq(input.requirementId);
     matches(input.expectedVersion, req.version);
     if (path === "requirement.update") {
-      if (req.status !== "proposed" && !String(input.changeReason ?? "").trim())
+      if (needsRequirementReason(req) && !String(input.changeReason ?? "").trim())
         throw Error("请填写变更原因");
       req.title = titleOf(input.title);
     } else {

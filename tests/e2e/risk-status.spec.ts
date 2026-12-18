@@ -19,11 +19,17 @@ for (const width of [1440, 390]) test(`risk closure and reopening synchronize co
   await expect(page.getByRole("heading", { name: /项目风险 未关闭 1/ })).toBeVisible();
   await card.getByRole("button", { name: `风险应对 ${risk.code}`, exact: true }).click();
   await card.getByRole("textbox", { name: `风险应对 ${risk.code}` }).fill("已安排应对负责人和检查");
+  await expect(card).not.toContainText(/上次核对|已保存|未保存草稿|\/5000 字/);
+  await expect(card.getByRole("img", { name: "草稿未保存" })).toBeVisible();
+  await info.attach(`risk-measure-editor-${width}`, {
+    body: await card.screenshot({ animations: "disabled" }), contentType: "image/png",
+  });
   // Moving inside this editor must not autosave the measure before choosing status.
   const selector = card.getByRole("combobox", { name: `风险状态 ${risk.code}` });
   await selector.focus();
   await selector.selectOption("closed");
   await expect(card.getByRole("status")).toHaveText("已保存");
+  await expect(card.getByRole("img", { name: "草稿未保存" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: /项目风险 未关闭 0 · 已关闭 1/ })).toBeVisible();
   expect((await api.project.getOverview.query({ projectId })).counts.openRisks).toBe(0);
   const closed = (await api.projectRisk.list.query({ projectId }))[0];
@@ -77,6 +83,8 @@ test("risk drafts survive excess length, failed transport, conflicts and later w
   const field = card.getByRole("textbox", { name: `风险应对 ${risk.code}` });
   await card.getByRole("button", { name: `风险应对 ${risk.code}`, exact: true }).click();
   const long = "字".repeat(5001);
+  await field.fill("字".repeat(4999));
+  await expect(card).toContainText("4999/5000 字");
   await field.fill(long); await field.press("Enter");
   await expect(card.getByRole("alert")).toContainText("最多 5000 字");
   await expect(field).toHaveValue(long);
@@ -179,10 +187,10 @@ test("outside clicks finish only the active mitigation and reach the next risk c
   await field.press("Shift+Enter");
   await field.pressSequentially("second");
   await expect(field).toHaveValue("第一行\nsecond");
-  await row.getByText(/字 · 未保存草稿/).click();
+  await row.getByRole("img", { name: "草稿未保存" }).click();
   await expect(field).toBeVisible();
   expect(updates).toBe(0);
-  // The text counter took focus away without moving it to a focusable control.
+  // The draft marker took focus away without moving it to a focusable control.
   await heading.click();
   await expect(open).toHaveText("第一行 second");
   expect(updates).toBe(1);
@@ -256,7 +264,7 @@ test("risk tab waits for one mitigation save before unmount, even with the mouse
   await open.click();
   await field.fill("取消草稿");
   await row.getByRole("combobox").focus();
-  await row.getByText(/字 · 未保存草稿/).click();
+  await row.getByRole("img", { name: "草稿未保存" }).click();
   await row.getByRole("button", { name: "取消", exact: true }).click();
   await expect(open).toHaveText("原值");
   expect(updates).toHaveLength(0);
