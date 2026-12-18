@@ -20,6 +20,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import {
+  customerWriteFlags,
   requireCustomerChildWrite,
   requireCustomerWrite,
 } from "../services/customerPolicy";
@@ -44,14 +45,15 @@ export const aggregateRouter = createRouter({
         customerSlug: customers.slug,
         customerName: customers.name,
         industry: customers.industry,
-        ownerUserId: customers.userId,
+        creatorId: customers.userId, groupId: customers.customerGroupId,
       })
       .from(aiOpportunities)
       .innerJoin(customers, eq(aiOpportunities.customerId, customers.id))
       .orderBy(aiOpportunities.priority);
-    return results.map(({ ownerUserId, ...row }) => ({
+    const canEditVisit = customerWriteFlags(ctx.user);
+    return results.map(({ creatorId, groupId, ...row }) => ({
       ...row,
-      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+      canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
   }),
 
@@ -132,14 +134,15 @@ export const aggregateRouter = createRouter({
         customerId: customers.id,
         customerSlug: customers.slug,
         customerName: customers.name,
-        ownerUserId: customers.userId,
+        creatorId: customers.userId, groupId: customers.customerGroupId,
       })
       .from(talkTracks)
       .innerJoin(customers, eq(talkTracks.customerId, customers.id))
       .orderBy(talkTracks.id);
-    return results.map(({ ownerUserId, ...row }) => ({
+    const canEditVisit = customerWriteFlags(ctx.user);
+    return results.map(({ creatorId, groupId, ...row }) => ({
       ...row,
-      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+      canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
   }),
 
@@ -215,14 +218,15 @@ export const aggregateRouter = createRouter({
         customerId: customers.id,
         customerSlug: customers.slug,
         customerName: customers.name,
-        ownerUserId: customers.userId,
+        creatorId: customers.userId, groupId: customers.customerGroupId,
       })
       .from(faqItems)
       .innerJoin(customers, eq(faqItems.customerId, customers.id))
       .orderBy(faqItems.id);
-    return results.map(({ ownerUserId, ...row }) => ({
+    const canEditVisit = customerWriteFlags(ctx.user);
+    return results.map(({ creatorId, groupId, ...row }) => ({
       ...row,
-      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+      canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
   }),
 
@@ -327,6 +331,7 @@ export const aggregateRouter = createRouter({
           latestByGroup.set(key, customer);
         }
       }
+      const canEditVisit = customerWriteFlags(ctx.user);
       const allCustomers = [...latestByGroup.values()]
         .filter((customer) => {
           if (customer.customerGroupId == null) return input.businessType === "opportunity";
@@ -445,7 +450,7 @@ export const aggregateRouter = createRouter({
         return {
           customerId: c.id,
           customerGroupId: c.customerGroupId,
-          canWrite: ctx.user.role === "admin" || c.userId === ctx.user.id,
+          canWrite: canEditVisit(c.customerGroupId, c.name, c.userId),
           businessState: c.customerGroupId != null
             ? groupMap.get(c.customerGroupId)?.primaryBusinessState ?? "opportunity"
             : "opportunity",

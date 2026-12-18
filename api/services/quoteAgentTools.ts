@@ -15,7 +15,7 @@ import type { SessionUser } from "../context";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getSqliteClient } from "../queries/connection";
 import { quoteScope } from "../repositories/accessScope";
-import { assertQuoteReadable } from "./quoteAccess";
+import { assertQuoteReadable, assertQuoteContribution } from "./quoteAccess";
 import { loadPermissionGrants } from "./permissionGrants";
 import { hasDomainReadAll } from "./quoteAccessPolicy";
 import { getCalibratedBoost } from "./quoteRetroService";
@@ -268,7 +268,7 @@ export async function searchQuoteMemory(
 export async function addQuoteMemory(actor: SessionUser, input: { quoteId: number; kind: "feedback" | "outcome"; content: string }) {
   const content = input.content.trim();
   if (!content || content.length > 4000) throw new AgentInputError("记忆内容需在 1–4000 字之间");
-  await assertQuoteReadable(actor, input.quoteId);
+  await assertQuoteContribution(actor, input.quoteId);
   const result = await addQuoteMemoryNote(actor.id, { ...input, content });
   return { ...result, quote_id: input.quoteId, kind: input.kind, content };
 }
