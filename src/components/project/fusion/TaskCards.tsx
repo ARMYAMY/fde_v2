@@ -4,6 +4,7 @@ import { planDatesError } from "../../../../domain/project/planDates";
 import { TaskRequirementEditor } from "./TaskRequirementEditor";
 import { isBrowserProject } from "./demo/enabled";
 import { useTaskRequirementRepair } from "@/features/project/requirements/useTaskRequirementRepair";
+import { useTaskOrder } from "@/features/project/requirements/useTaskOrder";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { TaskStatusNotesCell } from "./TaskStatusNotesCell";
 import { trpc } from "@/providers/trpc";
@@ -18,6 +19,7 @@ import {
 
 export function TaskCards({
   tasks,
+  requirementId,
   model,
   editable = false,
   focusTask,
@@ -25,15 +27,17 @@ export function TaskCards({
   onNewTaskHandled,
 }: {
   tasks: Task[];
+  requirementId?: number;
   model: Model;
   editable?: boolean;
   focusTask?: number;
   newTaskId?: number;
   onNewTaskHandled?: () => void;
 }) {
+  const { rows, start } = useTaskOrder(model, tasks, requirementId);
   if (!tasks.length) return <p className="fp-empty p15-no-tasks">暂无任务</p>;
   return (
-    <div className="fp-tasks p15-task-list">
+    <div className="fp-tasks p15-task-list" onPointerDown={editable && requirementId ? start : undefined}>
       <div
         className="fp-task-grid fp-task-head p15-task-grid p15-task-head"
         aria-hidden="true"
@@ -42,7 +46,7 @@ export function TaskCards({
           <span key={label}>{label}</span>
         ))}
       </div>
-      {tasks.map(task => (
+      {rows.map(task => (
         <TaskCard
           key={task.id}
           task={task}
@@ -265,6 +269,7 @@ function TaskCard({
               type="button"
               className={"fp-cell-button " + valueClass}
               aria-label={"编辑" + label + "：" + task.title}
+              disabled={model.sorting || model.versionMissing}
               aria-expanded={popover ? showing : undefined}
               onClick={() => (showing ? void save() : open(key))}
             >

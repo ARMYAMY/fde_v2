@@ -31,6 +31,8 @@ import { beginTaskOperation, replayTasks, assertTaskAssignee } from "../applicat
 import { changeTaskRequirement, recordCreatedTask, readTaskRequirementState } from "../application/project/taskRequirements";
 import { projectTaskPeople, prepareTaskPeople, assignTaskPeople } from "../application/project/taskPeople";
 import { listProjectMembers } from "../repositories/projectRepository";
+import { TaskOrderSchema } from "@contracts/taskOrder";
+import { planTaskOrders, reorderTasks } from "../application/project/taskOrder";
 
 const StatusSchema = z.enum([
   "not_started",
@@ -139,6 +141,10 @@ function assertProjectVersion(actual: number, expected: number) {
 }
 
 export const projectPlanRouter = createRouter({
+  reorderTasks: protectedQuery.input(TaskOrderSchema).mutation(({ ctx, input }) => {
+    assertProjectPlanEnabled();
+    return reorderTasks(ctx.user.id, input);
+  }),
   checkTaskTitle: protectedQuery.input(z.object({
     projectId: z.number().int().positive(), title: z.string().trim().min(1).max(200),
     excludeTaskId: z.number().int().positive().optional(),
@@ -250,7 +256,7 @@ export const projectPlanRouter = createRouter({
         ],
         dateToday()
       );
-      return { phases, unassignedTasks, summary, members };
+      return { phases, unassignedTasks, summary, members, taskOrders: planTaskOrders(input.projectId) };
     }),
 
   createPhase: protectedQuery

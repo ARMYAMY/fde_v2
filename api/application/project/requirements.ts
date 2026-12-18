@@ -39,7 +39,7 @@ export function snapshot(row: Requirement): Record<string, unknown> {
 }
 
 // Resolve the account, project scope and current membership inside the write lock.
-function editor(store: RequirementStore, actorId: number, projectId: number) {
+export function requireRequirementEditor(store: Pick<RequirementStore, "access">, actorId: number, projectId: number) {
   const account = store.access.getAccount(actorId);
   if (!account || account.status !== "approved")
     throw new TRPCError({ code: "FORBIDDEN", message: "账号已不可用" });
@@ -63,7 +63,7 @@ export function createManualRequirement(
   input: Fields & { projectId: number; expectedProjectVersion: number; activityId?: string }
 ) {
   return writeRequirements(store => {
-    const { project } = editor(store, actorId, input.projectId);
+    const { project } = requireRequirementEditor(store, actorId, input.projectId);
     checkVersion(project.version, input.expectedProjectVersion);
     const now = new Date();
     const created = store.create({
@@ -108,7 +108,7 @@ export function updateRequirement(
     const row = store.find(requirementId);
     if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "需求不存在" });
     const current = row.requirement;
-    const { actor, project } = editor(store, actorId, current.projectId);
+    const { actor, project } = requireRequirementEditor(store, actorId, current.projectId);
     if (needsRequirementReason({ status: current.status, isManual: row.isManual }, changes)) {
       if (!canManageProject(actor, project))
         throw new TRPCError({ code: "FORBIDDEN", message: "只有项目负责人或管理员可以确认正式内容" });
