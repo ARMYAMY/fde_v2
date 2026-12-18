@@ -1,5 +1,5 @@
 import type { ActionItemCandidatePayload } from "../../contracts/visitAnalysis";
-import type { ArchiveReviewCandidate } from "./archivePreview";
+import type { ArchiveEvidenceAddition, ArchiveReviewCandidate } from "./archivePreview";
 
 type CommitmentDetails = Pick<ActionItemCandidatePayload, "owner" | "dueDate">;
 type ComparisonValue = Readonly<{ category: string; content: string; person?: string } & Partial<CommitmentDetails>>;
@@ -21,6 +21,7 @@ type ComparisonItem = Readonly<{
   targetKey: string | null;
   oldValues: readonly Readonly<{
     targetKey: string;
+    targetId?: number;
     version: number;
     sourceVisitId: number;
     value: ComparisonValue;
@@ -36,6 +37,12 @@ type ComparisonResult<Item extends ComparisonItem> = {
 };
 
 type ComparedCandidate<Item extends ComparisonItem> = ArchiveReviewCandidate & { source: Item };
+
+export type ArchiveComparisonOptions = {
+  commitmentMode?: boolean;
+  reviewKey?: string;
+  newEvidenceByCandidateId?: ReadonlyMap<string, ArchiveEvidenceAddition>;
+};
 
 function ownerLabel(owner: CommitmentDetails["owner"]): string {
   return owner === "customer" ? "客户方" : "我方";
@@ -54,11 +61,14 @@ function isCalendarDate(value: string): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function toReviewCandidate(item: ComparisonItem): ArchiveReviewCandidate | undefined {
+function toReviewCandidate(item: ComparisonItem, options?: ArchiveComparisonOptions): ArchiveReviewCandidate | undefined {
   const { candidateId, candidateVersion, status, reason, targetKey, oldValues, newValue } = item;
-  if (status === "duplicate") return;
+  if (status === "duplicate" && !options?.commitmentMode) return;
 
   const id = JSON.stringify([candidateId, candidateVersion]);
+  const unresolved: ArchiveReviewCandidate = {
+    id, fieldKey: `unresolved:${id}`, label: "待核对候选", kind: "unresolved", before: null, incoming: previewText(newValue),
+  };
   const incomingDate = newValue.dueDate?.trim();
   if (newValue.category === "commitment" && newValue.owner && (!incomingDate || isCalendarDate(incomingDate))) {
     if (status === "supplement" && reason === "no_old_value" && targetKey === null && oldValues.length === 0) {
@@ -68,6 +78,26 @@ function toReviewCandidate(item: ComparisonItem): ArchiveReviewCandidate | undef
     const [old] = oldValues;
     if (targetKey && oldValues.length === 1 && old.targetKey === targetKey
         && old.value.category === "commitment" && old.value.owner) {
+      if (options?.commitmentMode) {
+        if (newValue.owner !== old.value.owner) {
+          return { ...unresolved, notice: "承诺方差异待确认，本轮可暂缓。" };
+        }
+        if (typeof old.targetId !== "number" || !Number.isSafeInteger(old.targetId) || old.targetId <= 0
+            || !Number.isSafeInteger(old.version) || old.version < 0) {
+          return { ...unresolved, notice: "档案目标或行版本尚待核实，可暂缓后重新读取。" };
+        }
+        if (status === "duplicate") {
+          const evidence = options.newEvidenceByCandidateId?.get(candidateId);
+          if (!evidence?.source.trim()) {
+            return { ...unresolved, notice: "当前承诺的新增来源尚待核实，可暂缓后补充依据。" };
+          }
+          const value = previewText(old.value);
+          return {
+            id, fieldKey: `${targetKey}:evidence:${id}`, label: `${old.value.content} · 补充证据`,
+            kind: "evidence", before: value, incoming: value, evidence,
+          };
+        }
+      }
       const oldDate = old.value.dueDate?.trim();
       if (newValue.owner === old.value.owner && incomingDate
           && ((status === "supplement" && reason === "additional_due_date")
@@ -77,7 +107,7 @@ function toReviewCandidate(item: ComparisonItem): ArchiveReviewCandidate | undef
           before: old.value.dueDate ?? null, incoming: incomingDate,
         };
       }
-      if (status === "conflict" && reason === "different_owners" && (!incomingDate || incomingDate === oldDate)) {
+      if (!options?.commitmentMode && status === "conflict" && reason === "different_owners" && (!incomingDate || incomingDate === oldDate)) {
         return {
           id, fieldKey: `${targetKey}:owner`, label: `${old.value.content} · 承诺方`, kind: "single",
           before: ownerLabel(old.value.owner), incoming: ownerLabel(newValue.owner),
@@ -86,16 +116,19 @@ function toReviewCandidate(item: ComparisonItem): ArchiveReviewCandidate | undef
     }
   }
 
-  return { id, fieldKey: `unresolved:${id}`, label: "待核对候选", kind: "unresolved", before: null, incoming: previewText(newValue) };
+  return status === "duplicate"
+    ? { ...unresolved, notice: "档案目标或新增来源尚待核实，可暂缓后重新读取。" }
+    : unresolved;
 }
 
 export function adaptArchiveComparison<Item extends ComparisonItem>(
   result: ComparisonResult<Item>,
   archiveSnapshotVersion: string,
+  options?: ArchiveComparisonOptions,
 ) {
   const groups = new Map<string, { id: string; label: string; candidates: ComparedCandidate<Item>[] }>();
   for (const item of result.items) {
-    const candidate = toReviewCandidate(item);
+    const candidate = toReviewCandidate(item, options);
     if (!candidate) continue;
     let group = groups.get(item.groupKey);
     if (!group) {
@@ -105,7 +138,7 @@ export function adaptArchiveComparison<Item extends ComparisonItem>(
     group.candidates.push({ ...candidate, source: item });
   }
   return {
-    reviewKey: JSON.stringify([result.customerGroupId, result.visitId, result.summaryId, archiveSnapshotVersion]),
+    reviewKey: options?.reviewKey ?? JSON.stringify([result.customerGroupId, result.visitId, result.summaryId, archiveSnapshotVersion]),
     groups: [...groups.values()],
   };
 }

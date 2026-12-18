@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -9,6 +9,7 @@ import {
 import type {
   ArchiveDecision,
   ArchiveDecisions,
+  ArchiveEvidenceAddition,
   ArchiveReviewCandidate,
   ArchiveReviewGroup,
   ArchiveReviewValue,
@@ -18,10 +19,11 @@ const decisionLabels = {
   replace: "覆盖",
   append: "追加",
   merge: "合并",
+  attach_evidence: "补充证据",
   defer: "暂缓",
 } satisfies Record<ArchiveDecision, string>;
 
-const decisionsInOrder = ["replace", "append", "merge", "defer"] as const;
+const decisionsInOrder = ["replace", "append", "merge", "attach_evidence", "defer"] as const;
 const valueClass = "whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 function ArchiveValue({ value, empty = "无内容" }: { value: ArchiveReviewValue; empty?: string }) {
@@ -31,6 +33,21 @@ function ArchiveValue({ value, empty = "无内容" }: { value: ArchiveReviewValu
     <ul className="list-disc space-y-1 ps-5">
       {value.map((entry, index) => <li key={index} className={valueClass}>{entry}</li>)}
     </ul>
+  );
+}
+
+function EvidenceAddition({ evidence }: { evidence: ArchiveEvidenceAddition }) {
+  return (
+    <dl className="space-y-2 text-sm">
+      <div>
+        <dt className="text-xs text-muted-foreground">新增来源</dt>
+        <dd className={valueClass}>{evidence.source}</dd>
+      </div>
+      {evidence.proposal && <div>
+        <dt className="text-xs text-muted-foreground">拟补充分配建议</dt>
+        <dd className={valueClass}>{evidence.proposal}</dd>
+      </div>}
+    </dl>
   );
 }
 
@@ -50,6 +67,8 @@ function CandidateDecision({
       <div className="min-w-0 space-y-1">
         <p id={`${id}-field`} className={`text-sm font-medium ${valueClass}`}>{candidate.label}</p>
         <div className="text-sm text-muted-foreground"><ArchiveValue value={candidate.incoming} /></div>
+        {candidate.kind === "evidence" && <EvidenceAddition evidence={candidate.evidence} />}
+        {candidate.notice && <p className="text-xs text-muted-foreground">{candidate.notice}</p>}
       </div>
       <div className="grid justify-items-start gap-1">
         <label id={`${id}-label`} htmlFor={id} className="text-xs text-muted-foreground">处理方式</label>
@@ -68,11 +87,37 @@ function CandidateDecision({
   );
 }
 
-function ArchiveReviewRound({ groups }: { groups: readonly ArchiveReviewGroup[] }) {
+function ArchiveReviewRound({ groups, onDecisionsChange }: {
+  groups: readonly ArchiveReviewGroup[];
+  onDecisionsChange?: (decisions: ArchiveDecisions) => void;
+}) {
   const [decisions, setDecisions] = useState<ArchiveDecisions>(() => new Map());
   const [previewOpen, setPreviewOpen] = useState(false);
+  const notifiedDecisions = useRef<ArchiveDecisions | null>(null);
   const previewId = useId();
   const { changes, deferred } = previewCustomerArchive(groups, decisions);
+  const evidenceCount = changes.filter(change => change.evidence).length;
+
+  useEffect(() => {
+    const allowed = new Map<string, readonly ArchiveDecision[]>();
+    for (const group of groups) {
+      for (const candidate of group.candidates) allowed.set(candidate.id, archiveDecisionOptions(candidate));
+    }
+    const next = new Map(decisions);
+    for (const [id, decision] of decisions) {
+      if (!allowed.get(id)?.includes(decision)) next.delete(id);
+    }
+    if (next.size !== decisions.size) {
+      setDecisions(next);
+      return;
+    }
+    if (onDecisionsChange && notifiedDecisions.current !== decisions) {
+      notifiedDecisions.current = decisions;
+      onDecisionsChange(decisions);
+    }
+  }, [groups, decisions, onDecisionsChange]);
+
+  if (groups.length === 0) return null;
 
   return (
     <section className="min-w-0 space-y-4 rounded-lg border bg-card p-4">
@@ -80,7 +125,7 @@ function ArchiveReviewRound({ groups }: { groups: readonly ArchiveReviewGroup[] 
         <div>
           <h3 className="text-sm font-semibold">处理候选</h3>
           <p role="status" className="mt-1 text-xs text-muted-foreground">
-            {changes.length} 项拟变更 · {deferred.length} 项暂缓
+            {changes.length - evidenceCount} 项拟变更{evidenceCount > 0 && ` · ${evidenceCount} 项证据补充`} · {deferred.length} 项暂缓
           </p>
         </div>
         <Button
@@ -103,19 +148,20 @@ function ArchiveReviewRound({ groups }: { groups: readonly ArchiveReviewGroup[] 
             <p className="text-xs text-muted-foreground">当前选择仅用于预览。</p>
             {changes.length === 0 ? <p className="text-sm">暂无拟变更</p> : (
               <ul className="space-y-3">
-                {changes.map(({ fieldKey, label, before, after }) => (
+                {changes.map(({ fieldKey, label, before, after, evidence }) => (
                   <li key={fieldKey} className="min-w-0 border-t pt-3">
                     <h5 className={`mb-2 text-sm font-medium ${valueClass}`}>{label}</h5>
                     <dl className="grid gap-2 text-sm sm:grid-cols-2">
                       <div className="min-w-0 space-y-1">
-                        <dt className="text-xs text-muted-foreground">档案原值</dt>
+                        <dt className="text-xs text-muted-foreground">{evidence ? "正式承诺" : "档案原值"}</dt>
                         <dd><ArchiveValue value={before} empty="无旧值" /></dd>
                       </div>
                       <div className="min-w-0 space-y-1">
-                        <dt className="text-xs text-muted-foreground">拟更新为</dt>
+                        <dt className="text-xs text-muted-foreground">{evidence ? "预览后承诺" : "拟更新为"}</dt>
                         <dd><ArchiveValue value={after} /></dd>
                       </div>
                     </dl>
+                    {evidence && <div className="mt-2"><EvidenceAddition evidence={evidence} /></div>}
                   </li>
                 ))}
               </ul>
@@ -180,11 +226,12 @@ function ArchiveReviewRound({ groups }: { groups: readonly ArchiveReviewGroup[] 
 export default function CustomerArchiveReview({
   reviewKey,
   groups,
+  onDecisionsChange,
 }: {
   /** Identifies the customer, visit, analysis, and archive snapshot shown by this review. */
   reviewKey: string;
   groups: readonly ArchiveReviewGroup[];
+  onDecisionsChange?: (decisions: ArchiveDecisions) => void;
 }) {
-  if (groups.length === 0) return null;
-  return <ArchiveReviewRound key={reviewKey} groups={groups} />;
+  return <ArchiveReviewRound key={reviewKey} groups={groups} onDecisionsChange={onDecisionsChange} />;
 }

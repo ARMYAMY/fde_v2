@@ -2,11 +2,15 @@ export type ArchiveReviewCandidate = {
   id: string;
   fieldKey: string;
   label: string;
+  notice?: string;
 } & (
   | { kind: "single"; before: string | null; incoming: string }
   | { kind: "list"; before: readonly string[] | null; incoming: readonly string[] }
   | { kind: "new" | "unresolved"; before: null; incoming: string }
+  | { kind: "evidence"; before: string; incoming: string; evidence: ArchiveEvidenceAddition }
 );
+
+export type ArchiveEvidenceAddition = { source: string; proposal?: string };
 
 export type ArchiveReviewGroup = {
   id: string;
@@ -14,7 +18,7 @@ export type ArchiveReviewGroup = {
   candidates: readonly ArchiveReviewCandidate[];
 };
 
-export type ArchiveDecision = "replace" | "append" | "merge" | "defer";
+export type ArchiveDecision = "replace" | "append" | "merge" | "attach_evidence" | "defer";
 export type ArchiveDecisions = ReadonlyMap<string, ArchiveDecision>;
 export type ArchiveReviewValue = string | readonly string[] | null;
 
@@ -23,12 +27,14 @@ type ArchiveChange = {
   label: string;
   before: ArchiveReviewValue;
   after: Exclude<ArchiveReviewValue, null>;
+  evidence?: ArchiveEvidenceAddition;
 };
 
 const singleDecisions: readonly ArchiveDecision[] = ["replace", "defer"];
 const listDecisions: readonly ArchiveDecision[] = ["replace", "append", "merge", "defer"];
 const newDecisions: readonly ArchiveDecision[] = ["append", "defer"];
 const unresolvedDecisions: readonly ArchiveDecision[] = ["defer"];
+const evidenceDecisions: readonly ArchiveDecision[] = ["attach_evidence", "defer"];
 
 export function archiveDecisionOptions(candidate: ArchiveReviewCandidate): readonly ArchiveDecision[] {
   switch (candidate.kind) {
@@ -36,6 +42,7 @@ export function archiveDecisionOptions(candidate: ArchiveReviewCandidate): reado
     case "list": return listDecisions;
     case "new": return newDecisions;
     case "unresolved": return unresolvedDecisions;
+    case "evidence": return evidenceDecisions;
   }
 }
 
@@ -73,6 +80,10 @@ export function previewCustomerArchive(groups: readonly ArchiveReviewGroup[], de
       }
 
       const { fieldKey, label } = candidate;
+      if (candidate.kind === "evidence") {
+        byField.set(fieldKey, { fieldKey, label, before: candidate.before, after: candidate.before, evidence: candidate.evidence });
+        continue;
+      }
       const current = byField.get(fieldKey);
       const before = current ? current.before : candidate.before;
       let after = candidate.incoming;
@@ -92,7 +103,7 @@ export function previewCustomerArchive(groups: readonly ArchiveReviewGroup[], de
   }
 
   return {
-    changes: [...byField.values()].filter(({ before, after }) => !sameValue(before, after)),
+    changes: [...byField.values()].filter(({ before, after, evidence }) => evidence || !sameValue(before, after)),
     deferred,
   };
 }

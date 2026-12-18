@@ -116,4 +116,30 @@ describe("客户档案累计预览", () => {
       deferred: [],
     });
   });
+
+  it("补充证据保留正式值，并将同一目标的每条新来源独立列入预览", () => {
+    const candidate = {
+      id: "source-1", fieldKey: "action-item:41:evidence:source-1", label: "补充承诺证据",
+      kind: "evidence", before: "安排试点评审 · 2026-12-15", incoming: "安排试点评审 · 2026-12-15",
+      evidence: { source: "拜访8 · 材料版本2 · 新的承诺引文", proposal: "建议技术负责人跟进" },
+    } satisfies ArchiveReviewCandidate;
+    const next = { ...candidate, id: "source-2", fieldKey: "action-item:41:evidence:source-2", evidence: { source: "拜访9 · 另一条承诺引文" } };
+    const candidates = [candidate, next];
+    const group = { id: "commitment", label: "承诺", candidates };
+    const original = structuredClone(group);
+    const decisions = setArchiveDecision(new Map(), candidates, "attach_evidence");
+
+    expect(previewCustomerArchive([group], decisions)).toEqual({
+      changes: candidates.map(({ fieldKey, label, before, incoming, evidence }) => ({ fieldKey, label, before, after: incoming, evidence })),
+      deferred: [],
+    });
+    const revised = setArchiveDecision(decisions, [next], "defer");
+    expect(previewCustomerArchive([group], revised)).toMatchObject({
+      changes: [{ fieldKey: candidate.fieldKey, before: candidate.before, after: candidate.before }],
+      deferred: [next],
+    });
+    expect(setArchiveDecision(new Map(), candidates, "replace").size).toBe(0);
+    expect(setArchiveDecision(new Map(), [schedule], "attach_evidence").size).toBe(0);
+    expect(group).toEqual(original);
+  });
 });

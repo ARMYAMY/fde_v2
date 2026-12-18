@@ -174,4 +174,82 @@ describe("将客户档案比对结果转换为累计预览", () => {
     expect(baseline.groups[0].candidates[0].id).toBe(decisionId("日期"));
     expect(next.groups[0].candidates[0].id).toBe(decisionId("日期", 3));
   });
+
+  it("正式承诺模式将承诺方差异留待核对，旧调用继续提供原操作", () => {
+    const input = comparison([compareItem("改承诺方", {
+      reason: "different_owners",
+      oldValues: [{ ...oldValue, targetId: 41 }],
+      newValue: { ...commitment, owner: "us", dueDate: null },
+    })]);
+    const formal = adaptArchiveComparison(input, "archive-3", { commitmentMode: true });
+    const candidate = formal.groups[0].candidates[0];
+    expect(candidate).toMatchObject({ kind: "unresolved", notice: "承诺方差异待确认，本轮可暂缓。" });
+    expect(archiveDecisionOptions(candidate)).toEqual(["defer"]);
+    expect(candidate.source.oldValues[0].targetId).toBe(41);
+    expect(adaptArchiveComparison(input, "archive-3").groups[0].candidates[0].kind).toBe("single");
+  });
+
+  it("重复承诺的新来源可单独补证据，正式内容和日期保持原值", () => {
+    const input = comparison([compareItem("重复", {
+      status: "duplicate", reason: "same_values", newValue: commitment,
+      oldValues: [{ ...oldValue, targetId: 41 }],
+    })]);
+    const evidence = { source: "拜访8 · 材料版本2 · 安排试点评审", proposal: "建议技术负责人跟进" };
+    const reviewKey = JSON.stringify([5, 8, 9, 2, 6, 12, 2, "archive-3"]);
+    const result = adaptArchiveComparison(input, "archive-3", {
+      commitmentMode: true, reviewKey, newEvidenceByCandidateId: new Map([["重复", evidence]]),
+    });
+    const candidate = result.groups[0].candidates[0];
+    expect(result.reviewKey).toBe(reviewKey);
+    expect(candidate).toMatchObject({
+      kind: "evidence", evidence,
+      before: "安排试点评审\n承诺方：客户方\n到期日：2026-12-15",
+      incoming: "安排试点评审\n承诺方：客户方\n到期日：2026-12-15",
+      source: { candidateId: "重复", candidateVersion: 2, oldValues: [{ targetId: 41, version: 3 }] },
+    });
+    expect(archiveDecisionOptions(candidate)).toEqual(["attach_evidence", "defer"]);
+    const selected = setArchiveDecision(new Map(), [candidate], "attach_evidence");
+    expect(previewCustomerArchive(result.groups, selected).changes).toMatchObject([
+      { before: candidate.before, after: candidate.before, evidence },
+    ]);
+    expect(adaptArchiveComparison(input, "archive-3").groups).toEqual([]);
+  });
+
+  it("重复承诺缺少新来源时给出适用原因，并支持暂缓", () => {
+    const input = comparison([compareItem("重复", {
+      status: "duplicate", reason: "same_values", newValue: commitment,
+      oldValues: [{ ...oldValue, targetId: 41 }],
+    })]);
+    for (const newEvidenceByCandidateId of [undefined, new Map([["重复", { source: "  " }]])]) {
+      const result = adaptArchiveComparison(input, "archive-3", { commitmentMode: true, newEvidenceByCandidateId });
+      const candidate = result.groups[0].candidates[0];
+      expect(candidate).toMatchObject({ kind: "unresolved", notice: "当前承诺的新增来源尚待核实，可暂缓后补充依据。" });
+      expect(archiveDecisionOptions(candidate)).toEqual(["defer"]);
+    }
+  });
+
+  it.each([
+    { targetId: undefined, version: 3 },
+    { targetId: 0, version: 3 },
+    { targetId: 41, version: -1 },
+    { targetId: 41, version: 1.5 },
+  ])("正式承诺模式保留未核实的数字目标和行版本 $targetId/$version", (target) => {
+    const input = comparison([compareItem("日期", { oldValues: [{ ...oldValue, ...target }] }),
+      compareItem("重复", { status: "duplicate", reason: "same_values", newValue: commitment, oldValues: [{ ...oldValue, ...target }] })]);
+    const result = adaptArchiveComparison(input, "archive-3", {
+      commitmentMode: true, newEvidenceByCandidateId: new Map([["重复", { source: "拜访8 · 新来源" }]]),
+    });
+    expect(result.groups[0].candidates.map(candidate => archiveDecisionOptions(candidate))).toEqual([["defer"], ["defer"]]);
+    expect(result.groups[0].candidates[0].source.oldValues[0].targetId).toBe(target.targetId);
+  });
+
+  it("正式模式保留明确数字目标的日期覆盖和新承诺追加", () => {
+    const result = adaptArchiveComparison(comparison([
+      compareItem("日期", { oldValues: [{ ...oldValue, targetId: 41 }] }),
+      compareItem("新增", { status: "supplement", reason: "no_old_value", targetKey: null, oldValues: [] }),
+    ]), "archive-3", { commitmentMode: true });
+    expect(result.groups[0].candidates.map(candidate => archiveDecisionOptions(candidate))).toEqual([
+      ["replace", "defer"], ["append", "defer"],
+    ]);
+  });
 });
