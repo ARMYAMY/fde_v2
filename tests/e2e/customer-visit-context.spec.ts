@@ -117,7 +117,13 @@ test("switching and restoring archives preserves both customers' complete text m
   const suffix = randomUUID();
   const a = await api.customerGroup.createMaster.mutate({ name: `虚构甲-${suffix}`, industry: "制造业" });
   const b = await api.customerGroup.createMaster.mutate({ name: `虚构乙-${suffix}`, industry: "教育" });
-  await openVisit(page, a.id);
+  const historySlug = `archive-history-${suffix}`;
+  await api.customer.createFromPack.mutate({ slug: historySlug, name: a.name, customerGroupId: a.id,
+    industry: "制造业", summary: "归档来源的历史拜访", data: {}, visitNumber: 1 });
+  const sourceA = `/customers/profile?groupId=${a.id}&view=visits&visit=${historySlug}&source=archive%2Freturn`;
+  const sourceB = `/customers/profile?groupId=${b.id}`;
+  await page.goto(`/#${sourceA}`);
+  await page.getByRole("link", { name: "记录拜访", exact: true }).click();
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   const first = "虚构甲第一份原文\n保留  双空格与𠮷字。";
   const second = "虚构甲第二份原文，保持选取顺序。";
@@ -179,6 +185,10 @@ test("switching and restoring archives preserves both customers' complete text m
   await page.reload();
   await expect(text).toHaveValue(`${first}\n\n${second}`);
   await expect(list.getByRole("listitem")).toHaveCount(2);
+  await page.getByRole("link", { name: "返回客户详情", exact: true }).click();
+  await expect(page).toHaveURL(`/#${sourceA}`);
+  await page.getByRole("link", { name: "记录拜访", exact: true }).click();
+  await expect(text).toHaveValue(`${first}\n\n${second}`);
   await restoreCustomer(page, b.name);
   await expect(customerField(page)).toHaveValue(String(b.id));
   await expect(text).toHaveValue("虚构乙独立正文");
@@ -188,7 +198,9 @@ test("switching and restoring archives preserves both customers' complete text m
   await info.attach("customer-draft-restored-375", {
     body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg",
   });
-  expect((await api.customerGroup.getMaster.query({ groupId: a.id }))!.visits).toHaveLength(0);
+  await page.getByRole("link", { name: "返回客户详情", exact: true }).click();
+  await expect(page).toHaveURL(`/#${sourceB}`);
+  expect((await api.customerGroup.getMaster.query({ groupId: a.id }))!.visits).toHaveLength(1);
   expect((await api.customerGroup.getMaster.query({ groupId: b.id }))!.visits).toHaveLength(0);
 });
 
@@ -311,15 +323,25 @@ test("failed archive storage keeps the active customer and materials available f
     .toEqual(expect.any(String));
   await page.evaluate(() => sessionStorage.setItem("allowDraftStorage", "0"));
   await input.setInputFiles({ name: "存储失败音频B.wav", mimeType: "audio/wav", buffer: audioB });
-  await expect(page.getByText(/未能持久保存原音频/)).toBeVisible();
-  const purpose = page.getByPlaceholder("例如：技术交流、首次破冰、Demo演示...");
-  await purpose.fill("音频B存储失败后的本次编辑");
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!).audioStorageId)).toBeNull();
+  await expect(page.getByText(/未能持久保存.*音频/)).toBeVisible();
   await page.evaluate(() => sessionStorage.setItem("allowDraftStorage", "1"));
   await page.reload();
   await expect(customerField(page)).toBeEnabled();
-  await expect(purpose).toHaveValue("音频B存储失败后的本次编辑");
   await expect(page.getByText("已持久保存音频A.wav", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!)))
+    .toMatchObject({ audioStorageId: null, audioFileInfo: { name: "存储失败音频B.wav" } });
+  await expect(page.getByText(/存储失败音频B\.wav.*重新选择|重新选择.*存储失败音频B\.wav/)).toBeVisible();
+
+  await input.setInputFiles({ name: "已持久保存音频A.wav", mimeType: "audio/wav", buffer: audioA });
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!).audioStorageId))
+    .toEqual(expect.any(String));
+  await page.getByRole("button", { name: "移除音频", exact: true }).click();
+  await page.reload();
+  await expect(customerField(page)).toBeEnabled();
+  await expect(page.getByText("已持久保存音频A.wav", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "移除音频", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!)))
+    .toMatchObject({ audioStorageId: null, audioFileInfo: null });
 });
 
 test("another account on the same browser cannot load or restore the previous account's drafts", async ({ page }) => {
@@ -416,4 +438,59 @@ test("a legacy browser draft requires explicit import and customer authorization
   await expect(customerField(page)).toHaveValue(String(master.id));
   await expect(page.getByRole("textbox", { name: "拜访原文", exact: true })).toHaveValue("虚构归属未知旧正文");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state")!).textInput)).toBe("无权旧正文");
+});
+
+test("an interrupted text read retries from the persisted original after refresh", async ({ page }) => {
+  await loginProjectUser(page, "fixture-admin");
+  const api = projectApi(page);
+  const master = await api.customerGroup.createMaster.mutate({ name: `虚构中断重读-${randomUUID()}` });
+  await openVisit(page, master.id);
+  await page.getByRole("button", { name: /上传转写文字/ }).click();
+  const name = "读取中断原件.txt";
+  const original = "虚构读取中断原文\n恢复后保留  双空格、𠮷字与全部字节。";
+  await page.evaluate(fileName => {
+    const arrayBuffer = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name === fileName) return new Promise<ArrayBuffer>(() => {});
+      return arrayBuffer.call(this);
+    };
+  }, name);
+  await page.locator('input[type="file"]').setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(original) });
+  const list = page.getByRole("list", { name: "已选文字文件", exact: true });
+  await expect(list.getByRole("listitem")).toContainText("正在读取");
+  await expect.poll(() => page.evaluate(async () => {
+    const draft = JSON.parse(localStorage.getItem("fde_generate_state:1")!);
+    const entry = draft?.textFiles?.[0];
+    if (!entry?.fileStorageId) return null;
+    const stored = await new Promise<{ userId: number; file: File } | undefined>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const read = database.transaction("draftFiles", "readonly").objectStore("draftFiles").get(entry.fileStorageId);
+        read.onerror = () => { database.close(); reject(read.error); };
+        read.onsuccess = () => { database.close(); resolve(read.result); };
+      };
+    });
+    if (stored?.userId !== 1 || !(stored.file instanceof File)) return null;
+    const buffer = await Blob.prototype.arrayBuffer.call(stored.file);
+    return { status: entry.status, fileStorageId: entry.fileStorageId, bytes: Array.from(new Uint8Array(buffer)) };
+  })).toEqual({ status: "reading", fileStorageId: expect.any(String), bytes: Array.from(Buffer.from(original)) });
+  await page.reload();
+  await expect(list.getByRole("listitem")).toContainText("文件读取中断");
+  await page.getByRole("button", { name: `重新读取 ${name}`, exact: true }).click();
+  const text = page.getByRole("textbox", { name: "拜访原文", exact: true });
+  await expect(text).toHaveValue(original);
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByRole("listitem")).toContainText("已读取");
+  await page.reload();
+  await expect(text).toHaveValue(original);
+  await expect(list.getByRole("listitem")).toContainText(name);
+  await expect(list.getByRole("listitem")).toContainText("已读取");
+  await page.getByRole("button", { name: "先保存资料", exact: true }).click();
+  await expect(page.getByRole("link", { name: "查看沟通记录", exact: true })).toBeVisible();
+  const saved = await api.customerGroup.getMaster.query({ groupId: master.id });
+  expect(saved!.visits).toHaveLength(1);
+  expect(await api.customer.getVisitMaterials.query({ visitId: saved!.visits[0].id }))
+    .toMatchObject({ content: original, fileName: name });
 });

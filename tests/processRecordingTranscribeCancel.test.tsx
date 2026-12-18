@@ -10,8 +10,10 @@ import type { RecordingDraft } from "../src/features/knowledge-pack/recordingDra
 import { CancelledError, transcribeAudio, type TranscriptionResult } from "../src/lib/senseaudio";
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
+import { hydrateDraft, readDraftFile, storeDraftFile } from "../src/features/knowledge-pack/draftArchive";
 
 const route = vi.hoisted(() => ({ key: "initial", search: "" }));
+const storedFiles = vi.hoisted(() => new Map<string, { userId: number; file: File }>());
 vi.mock("react-router", () => ({ Link: () => null, useLocation: () => ({ state: null, ...route }) }));
 vi.mock("mammoth", () => ({
   default: { extractRawText: vi.fn(async () => ({ value: "" })) },
@@ -68,12 +70,29 @@ vi.mock("../src/lib/senseaudio", async () => {
 });
 
 const transcribeMock = vi.mocked(transcribeAudio);
+const storeFileMock = vi.mocked(storeDraftFile);
+const readFileMock = vi.mocked(readDraftFile);
+const hydrateMock = vi.mocked(hydrateDraft);
 let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   Object.assign(route, { key: "initial", search: "" });
+  storedFiles.clear();
+  storeFileMock.mockReset().mockImplementation(async (userId, file, id = `fixture-file-${storedFiles.size}`) => {
+    storedFiles.set(id, { userId, file });
+    return id;
+  });
+  readFileMock.mockReset().mockImplementation(async (userId, id) => {
+    const stored = storedFiles.get(id);
+    return stored?.userId === userId ? stored.file : null;
+  });
+  hydrateMock.mockReset().mockImplementation(async (userId, state) => {
+    const file = state.file ?? (state.audioStorageId ? await readDraftFile(userId, state.audioStorageId) : null);
+    if (state.audioStorageId && !file) throw Error("草稿音频暂时无法读取，请重新选择原件。");
+    return { ...state, file };
+  });
   localStorage.clear();
   localStorage.setItem(
     "fde_generate_state:1",
@@ -95,7 +114,41 @@ afterEach(async () => {
   container.remove();
   localStorage.clear();
   transcribeMock.mockClear();
+  vi.restoreAllMocks();
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (failure: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+async function renderRecording() {
+  await act(async () => root.render(<AppProviders><ProcessRecording /></AppProviders>));
+}
+
+async function refreshRecording() {
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await renderRecording();
+}
+
+async function chooseAudio(file: File) {
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, "files", { configurable: true, value: [file] });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+}
+
+async function removeAudio() {
+  const button = container.querySelector<HTMLButtonElement>('[aria-label="移除音频"]');
+  expect(button).not.toBeNull();
+  await act(async () => button!.click());
+}
+
+function savedDraft(): RecordingDraft {
+  return JSON.parse(localStorage.getItem("fde_generate_state:1")!);
+}
 
 async function clickByText(text: string) {
   const button = Array.from(container.querySelectorAll("button")).find(candidate =>
@@ -178,6 +231,94 @@ describe("知识包生成页的转写取消", () => {
     });
     expect(container.textContent).not.toContain("客户甲的迟到转写");
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="拜访原文"]')?.value).toBe("客户乙的待处理正文");
+  });
+});
+
+describe("音频选件持久化与移除", () => {
+  it("新音频持久化失败后直接刷新保留新选件元信息，旧音频不能复活", async () => {
+    await renderRecording();
+    const first = new File(["first-audio"], "旧选择A.wav", { type: "audio/wav", lastModified: 100 });
+    const second = new File(["second-audio"], "新选择B.wav", { type: "audio/wav", lastModified: 200 });
+    await chooseAudio(first);
+    const firstId = savedDraft().audioStorageId;
+    expect(firstId).toEqual(expect.any(String));
+    const storage = deferred<string>();
+    storeFileMock.mockReturnValueOnce(storage.promise);
+    await chooseAudio(second);
+    const secondId = storeFileMock.mock.calls[1][2];
+    expect(secondId).toEqual(expect.any(String));
+    expect(secondId).not.toBe(firstId);
+    expect(savedDraft()).toMatchObject({
+      audioStorageId: secondId,
+      audioFileInfo: { name: second.name, size: second.size, lastModified: 200 },
+    });
+    await act(async () => storage.reject(new DOMException("Full", "QuotaExceededError")));
+    expect(container.textContent).toContain(second.name);
+    expect(savedDraft()).toMatchObject({
+      audioStorageId: null,
+      audioFileInfo: { name: second.name, size: second.size, lastModified: 200 },
+    });
+
+    // 不编辑其他字段，立即卸载并重新挂载，读取刚才落盘的草稿。
+    await refreshRecording();
+    expect(container.textContent).not.toContain(first.name);
+    expect(container.textContent).toContain(second.name);
+    expect(container.textContent).toMatch(/重新选择|重选/);
+    expect(container.textContent).not.toContain("开始语音转写");
+    expect(savedDraft().audioStorageId).toBeNull();
+    expect(savedDraft().audioFileInfo?.name).toBe(second.name);
+  });
+
+  it("新选件元信息无法落盘时维持原音频选择并明确反馈", async () => {
+    await renderRecording();
+    const first = new File(["first-audio"], "已保存A.wav", { type: "audio/wav" });
+    await chooseAudio(first);
+    const original = savedDraft();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    await chooseAudio(new File(["second-audio"], "不能接管B.wav", { type: "audio/wav" }));
+    expect(storeFileMock).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain(first.name);
+    expect(container.textContent).not.toContain("不能接管B.wav");
+    expect(container.textContent).toMatch(/浏览器.*(?:存储|保存)/);
+    expect(savedDraft()).toMatchObject({ audioStorageId: original.audioStorageId, audioFileInfo: original.audioFileInfo });
+  });
+
+  it("移除已保存音频后直接刷新不会恢复该音频", async () => {
+    await renderRecording();
+    const file = new File(["saved-audio"], "移除A.wav", { type: "audio/wav" });
+    await chooseAudio(file);
+    expect(savedDraft().audioStorageId).toEqual(expect.any(String));
+    await removeAudio();
+    expect(savedDraft()).toMatchObject({ file: null, audioStorageId: null, audioFileInfo: null });
+    expect(container.textContent).not.toContain(file.name);
+    await refreshRecording();
+    expect(container.textContent).not.toContain(file.name);
+    expect(container.textContent).not.toContain("开始语音转写");
+    expect(savedDraft()).toMatchObject({ audioStorageId: null, audioFileInfo: null });
+  });
+
+  it("音频保存未完成时移除，迟到成功不能重新选择该音频", async () => {
+    await renderRecording();
+    const first = new File(["first-audio"], "此前A.wav", { type: "audio/wav" });
+    const second = new File(["pending-audio"], "已移除B.wav", { type: "audio/wav" });
+    await chooseAudio(first);
+    const storage = deferred<string>();
+    storeFileMock.mockReturnValueOnce(storage.promise);
+    await chooseAudio(second);
+    const pendingId = storeFileMock.mock.calls[1][2]!;
+    expect(container.textContent).toContain(second.name);
+    await removeAudio();
+    expect(savedDraft()).toMatchObject({ audioStorageId: null, audioFileInfo: null });
+    // 模拟数据库随后完成写入，页面仍必须遵守已执行的移除决定。
+    storedFiles.set(pendingId, { userId: 1, file: second });
+    await act(async () => storage.resolve(pendingId));
+    expect(container.textContent).not.toContain(first.name);
+    expect(container.textContent).not.toContain(second.name);
+    expect(container.textContent).not.toContain("开始语音转写");
+    expect(savedDraft()).toMatchObject({ file: null, audioStorageId: null, audioFileInfo: null });
+    await refreshRecording();
+    expect(container.textContent).not.toContain(second.name);
+    expect(savedDraft().audioStorageId).toBeNull();
   });
 });
 
