@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import mammoth from "mammoth";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
@@ -10,6 +10,9 @@ import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrgan
 import { KnowledgePackReview } from "./KnowledgePackReview";
 import { invalidReviewNumbers } from "./reviewFields";
 import { materialReturnPath, materialReviewPath, type MaterialContext } from "./materialContext";
+import { FixedAnalysisCandidates } from "@/features/knowledge-pack/FixedAnalysisCandidates";
+import { buildCandidateReviewRows, type CandidateReviewRow } from "@/features/knowledge-pack/candidateRows";
+import type { ReviewPath } from "./reviewFields";
 
 const buttonClass = "rounded-lg bg-[#ed1c24] px-4 py-2 text-sm text-white disabled:opacity-50";
 const inputClass = "w-full min-w-0 rounded-lg border border-zinc-200 p-3 text-sm disabled:bg-zinc-50";
@@ -121,6 +124,14 @@ function ResultReview({ refValue, userId, back }: { refValue: VisitMaterialResul
 }
 
 type MaterialResult = RouterOutputs["visitAnalysis"]["materialResult"];
+function candidatePaths(rows: readonly CandidateReviewRow[]) {
+  const paths = new Map<string, ReviewPath>();
+  for (const row of rows) {
+    if (row.current.status === "available") paths.set(row.candidate.id, row.current.path);
+  }
+  return paths;
+}
+
 function ResultEditor({ value, refValue, userId, back, readLatest }: {
   value: RouterOutputs["visitAnalysis"]["materialResult"]; refValue: VisitMaterialResultReference; userId: number; back: string;
   readLatest: () => Promise<MaterialResult>;
@@ -131,6 +142,7 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
     return parsed.success && typeof draft?.token === "string" ? { summary: parsed.data, token: draft.token } : { summary: value.summary, token: value.reviewToken };
   });
   const [summary, setSummary] = useState<object>(initial.summary);
+  const [knownOriginPaths, setKnownOriginPaths] = useState(() => candidatePaths(buildCandidateReviewRows(value, initial.summary)));
   const [token, setToken] = useState(initial.token);
   const [taskVersion, setTaskVersion] = useState(value.taskVersion);
   const [latest, setLatest] = useState<MaterialResult | null>(null);
@@ -142,6 +154,11 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
   const lock = useRef(false);
   const save = trpc.visitAnalysis.reviewMaterialResult.useMutation();
   const utils = trpc.useUtils();
+  const parsedSummary = VisitSummarySchema.safeParse(summary);
+  const candidateRows = buildCandidateReviewRows(value, parsedSummary.success ? parsedSummary.data : null, knownOriginPaths);
+  const readSource = useCallback((version: number) => utils.client.visitAnalysis.getMaterialBatch.query({
+    customerGroupId: refValue.customerGroupId, visitId: refValue.visitId, batchId: refValue.batchId, version,
+  }), [utils.client, userId, refValue.customerGroupId, refValue.visitId, refValue.batchId]);
   async function compareLatest() {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError("");
@@ -153,7 +170,10 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
     if (lock.current || !latest?.canReview) return;
     const next = useServerSummary ? latest.summary : summary;
     setSummary(next); setToken(latest.reviewToken); setTaskVersion(latest.taskVersion);
-    if (useServerSummary) setNumbers({});
+    if (useServerSummary) {
+      setNumbers({});
+      setKnownOriginPaths(candidatePaths(buildCandidateReviewRows(latest, latest.summary)));
+    }
     setSaved(false); setError("");
     setDraftSaved(storeDraft(key, { summary: next, token: latest.reviewToken }));
     setLatest(null);
@@ -189,6 +209,7 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
         <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy || !latest.canReview || invalidReviewNumbers(numbers)} onClick={() => acceptLatest(false)}>已核对并合并，使用当前草稿</button>
       </div>
     </section>}
+    <FixedAnalysisCandidates key={`${userId}:${JSON.stringify(refValue)}`} rows={candidateRows} readSource={readSource} />
     <details className="rounded-lg border border-zinc-200 bg-white p-4"><summary className="text-sm">查看原始生成结果与候选来源（只读）</summary>
       <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ summary: value.generatedSummary, candidates: value.candidates, delta: value.delta }, null, 2)}</pre>
     </details>
