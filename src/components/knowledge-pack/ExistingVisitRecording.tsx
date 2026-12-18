@@ -156,9 +156,9 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
   const utils = trpc.useUtils();
   const parsedSummary = VisitSummarySchema.safeParse(summary);
   const candidateRows = buildCandidateReviewRows(value, parsedSummary.success ? parsedSummary.data : null, knownOriginPaths);
-  const readSource = useCallback((version: number) => utils.client.visitAnalysis.getMaterialBatch.query({
-    customerGroupId: refValue.customerGroupId, visitId: refValue.visitId, batchId: refValue.batchId, version,
-  }), [utils.client, userId, refValue.customerGroupId, refValue.visitId, refValue.batchId]);
+  const readSource = useCallback(() => utils.client.visitAnalysis.getMaterialBatch.query({
+    customerGroupId: refValue.customerGroupId, visitId: refValue.visitId, batchId: refValue.batchId, version: refValue.version,
+  }), [utils.client, userId, refValue.customerGroupId, refValue.visitId, refValue.batchId, refValue.version]);
   async function compareLatest() {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError("");
