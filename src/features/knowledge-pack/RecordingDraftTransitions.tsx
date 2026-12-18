@@ -115,6 +115,20 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
     return () => { active = false; };
   }, [applyContext, retry]);
 
+  async function continueCurrent() {
+    if (lock.current || busy || blocked) return;
+    lock.current = true;
+    setBusy(true); onBusy(true); setError('');
+    try {
+      await commit({ ...current.current, handledContextKey: contextKey });
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : '当前草稿暂时无法保存，请重试。');
+    } finally {
+      lock.current = false;
+      if (mounted.current) { setBusy(false); onBusy(false); }
+    }
+  }
+
   async function importLegacy() {
     const legacyRaw = localStorage.getItem(LEGACY_DRAFT_KEY);
     const prior = readDraft(LEGACY_DRAFT_KEY);
@@ -135,8 +149,8 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
       {error}
       {context && <div className="mt-2 flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>重新读取客户</Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => { void commit({ ...state, handledContextKey: contextKey }).then(() => setError('')).catch(failure => setError(String(failure))); }}>继续当前草稿</Button>
+        <Button size="sm" variant="outline" disabled={busy || blocked} onClick={() => { if (!lock.current && !blocked) setRetry(value => value + 1); }}>重新读取客户</Button>
+        <Button size="sm" variant="outline" disabled={busy || blocked} onClick={() => void continueCurrent()}>继续当前草稿</Button>
       </div>}
     </div>}
     {legacy && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">

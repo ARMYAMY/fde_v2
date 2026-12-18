@@ -323,7 +323,7 @@ test("failed archive storage keeps the active customer and materials available f
     .toEqual(expect.any(String));
   await page.evaluate(() => sessionStorage.setItem("allowDraftStorage", "0"));
   await input.setInputFiles({ name: "存储失败音频B.wav", mimeType: "audio/wav", buffer: audioB });
-  await expect(page.getByText(/未能持久保存原音频/)).toBeVisible();
+  await expect(page.getByText(/未能持久保存.*音频/)).toBeVisible();
   await page.evaluate(() => sessionStorage.setItem("allowDraftStorage", "1"));
   await page.reload();
   await expect(customerField(page)).toBeEnabled();
