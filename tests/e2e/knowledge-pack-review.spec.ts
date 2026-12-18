@@ -127,6 +127,9 @@ for (const width of [1440, 390]) {
       risks: [{ ...pack.risks[0], level: "medium" }],
       faq: [{ ...pack.faq[0], needs_internal_confirmation: false }],
     });
-    expect(await page.evaluate(() => localStorage.getItem("fde_generate_state"))).toBeNull();
+    expect(await page.evaluate(() => {
+      const user = JSON.parse(localStorage.getItem("ai_fde_user")!) as { id: number };
+      return localStorage.getItem(`fde_generate_state:${user.id}`);
+    })).toBeNull();
   });
 }

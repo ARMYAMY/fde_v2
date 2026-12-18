@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 import { materialReviewPath } from "../../src/components/knowledge-pack/materialContext";
+import { organizeVisitMaterialInput } from "../../contracts/visitMaterialOrganization";
 
 for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse real queue and review at ${width}px`, async ({ page, browser }, info) => {
   const errors: string[] = [];
@@ -115,4 +116,96 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
   await info.attach(`same-visit-review-${width}`, { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
+});
+
+for (const width of [1440, 390]) test(`retries the persisted failed material task from its customer record at ${width}px`, async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const marker = `material-retry-${width}-${crypto.randomUUID()}`;
+  const content = `${marker}\n合成失败恢复原文，重试后仍须保留这个登记版本。`;
+  const name = `合成失败恢复客户-${width}`;
+  const saved = await api.customer.saveVisitMaterials.mutate({
+    submissionId: crypto.randomUUID(), newCustomerName: name, content, visitPurpose: "验证原任务失败恢复",
+  });
+  const visit = { customerGroupId: saved.customerGroupId, visitId: saved.visitId };
+  const version = (await api.visitAnalysis.listMaterialBatches.query(visit)).batches[0].versions[0];
+  const ref = { ...visit, batchId: version.batchId, version: version.version };
+  const back = `/customers/${encodeURIComponent(name)}?${new URLSearchParams({ groupId: String(saved.customerGroupId), view: "visits", visit: saved.slug })}`;
+  const models = async () => (await (await page.request.get("/__test__/material-model-calls")).json()).calls as number;
+  const controlPath = "/__test__/material-model-failure";
+  const blocked = await page.request.post(controlPath, { data: { marker, blocked: true } });
+  expect(blocked.ok()).toBe(true);
+  try {
+    const before = await models();
+    await page.goto(`/#${back}`);
+    await page.getByRole("button", { name: /查看材料与整理.*版本 1/ }).click();
+    await expect(page.getByRole("region", { name: "登记版本 1 原文" })).toHaveText(content);
+    await page.getByRole("button", { name: "开始整理这版原文", exact: true }).click();
+    await expect.poll(async () => (await api.visitAnalysis.getMaterialBatch.query(ref)).status).toBe("failed");
+    const failed = await api.visitAnalysis.getMaterialBatch.query(ref);
+    expect(failed).toMatchObject({ ...ref, status: "failed", taskId: expect.any(Number), taskVersion: expect.any(Number), resultId: null });
+    await expect(page.getByRole("alert").filter({ hasText: "整理失败" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "重新整理这版原文", exact: true })).toBeVisible();
+    const failedCalls = await models();
+    expect(failedCalls).toBeGreaterThan(before);
+    await info.attach(`material-failed-${width}`, { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
+
+    await page.goto("/#/customers");
+    await page.goto(`/#${back}`);
+    await page.getByRole("button", { name: /查看材料与整理.*版本 1/ }).click();
+    await expect(page.getByRole("region", { name: "登记版本 1 原文" })).toHaveText(content);
+    await expect(page.getByRole("alert").filter({ hasText: "整理失败" })).toBeVisible();
+    expect(await api.visitAnalysis.getMaterialBatch.query(ref)).toMatchObject({
+      ...ref, content, status: "failed", taskId: failed.taskId, taskVersion: failed.taskVersion,
+    });
+    expect(await models()).toBe(failedCalls);
+
+    const retries: unknown[] = [];
+    await page.route(/\/api\/trpc\/visitAnalysis\.organizeMaterialBatch(?:\?|$)/, async route => {
+      const input = organizeVisitMaterialInput.parse(route.request().postDataJSON()[0].json);
+      expect(input).toMatchObject({ ...ref, expectedTaskVersion: failed.taskVersion });
+      retries.push(input);
+      // Release only after the page sends its explicit retry to the real API.
+      const released = await page.request.post(controlPath, { data: { marker, blocked: false } });
+      expect(released.ok()).toBe(true);
+      expect((await released.json()).failedCalls).toBeGreaterThan(0);
+      await route.continue();
+    }, { times: 1 });
+    await page.getByRole("button", { name: "重新整理这版原文", exact: true }).click();
+    await expect.poll(async () => (await api.visitAnalysis.getMaterialBatch.query(ref)).status).toBe("done");
+    expect(retries).toHaveLength(1);
+    const completed = await api.visitAnalysis.getMaterialBatch.query(ref);
+    expect(completed).toMatchObject({ ...ref, content, status: "done", taskId: failed.taskId, resultId: expect.any(Number) });
+    expect(completed.taskVersion!).toBeGreaterThan(failed.taskVersion!);
+    const reviewLink = page.getByRole("link", { name: "打开核对页", exact: true });
+    await expect(reviewLink).toBeVisible();
+    const reviewPath = new URL((await reviewLink.getAttribute("href"))!.replace(/^#/, ""), "http://fixture.invalid");
+    expect(Object.fromEntries(reviewPath.searchParams)).toMatchObject({
+      customerGroupId: String(ref.customerGroupId), visitId: String(ref.visitId), batchId: String(ref.batchId),
+      materialVersion: String(ref.version), taskId: String(failed.taskId), resultId: String(completed.resultId),
+    });
+    await reviewLink.click();
+    await expect(page.getByRole("heading", { name: "本次整理结果核对", exact: true })).toBeVisible();
+    const beforeReview = await models();
+    const reviewed = `人工核对：${width}px原任务失败恢复成功。`;
+    await page.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill(reviewed);
+    await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("已保存到原拜访");
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue(reviewed);
+    expect(await api.customer.listByName.query({ name })).toHaveLength(1);
+    const batches = await api.visitAnalysis.listMaterialBatches.query(visit);
+    expect(batches.batches).toHaveLength(1);
+    expect(batches.batches[0].versions).toHaveLength(1);
+    expect(await api.visitAnalysis.getMaterialBatch.query(ref)).toMatchObject({ ...ref, content, taskId: failed.taskId, resultId: completed.resultId });
+    expect(await models()).toBe(beforeReview);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await info.attach(`material-retried-review-${width}`, { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
+  } finally {
+    await page.request.delete(`${controlPath}/${encodeURIComponent(marker)}`);
+  }
 });
