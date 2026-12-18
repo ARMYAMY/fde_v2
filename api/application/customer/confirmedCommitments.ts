@@ -30,6 +30,8 @@ export function readConfirmedCommitments(actor: CustomerActor, input: ConfirmedC
       const evidenceAccepted = evidence?.operation === "attach_evidence" && evidence.targetEntityId === item.id
         && evidence.acceptedEntityId === item.id && evidence.evidenceQuote === item.evidenceQuote
         && evidence.evidenceStart === item.evidenceStart && evidence.evidenceEnd === item.evidenceEnd;
+      const currentSource = evidenceAccepted ? evidence : originAccepted && origin.evidenceQuote === item.evidenceQuote
+        && origin.evidenceStart === item.evidenceStart && origin.evidenceEnd === item.evidenceEnd ? origin : null;
       return {
         id: item.id, version: item.version, customerGroupId: item.customerGroupId,
         sourceVisitId: item.sourceVisitId, sourceSummaryId: item.sourceSummaryId, sourceType: item.sourceType,
@@ -38,6 +40,9 @@ export function readConfirmedCommitments(actor: CustomerActor, input: ConfirmedC
         canUpdate: canWrite && canManageTask(actor, item),
         originCandidateId: originAccepted ? origin.id : null,
         latestEvidenceCandidateId: evidenceAccepted ? evidence.id : null,
+        evidenceSource: currentSource ? {
+          candidateId: currentSource.id, sourceVisitId: currentSource.sourceVisitId, sourceSummaryId: currentSource.sourceSummaryId,
+        } : null,
       };
     });
     const current = input.currentCandidates ?? result.candidates.filter(candidate => candidate.category === "commitment")
