@@ -132,6 +132,63 @@ describe("compareProfileCandidates", () => {
     ]);
   });
 
+  it.each([
+    { content: " 发送部署清单。 ", existingItemId: null },
+    { content: "发送新版清单", existingItemId: 8 },
+  ])("leaves an unverified related old value for review for $content", ({ content, existingItemId }) => {
+    const input = { ...candidate("commitment:us:0", content, null), existingItemId };
+    const unverified = { ...old(8, "发送部署清单", null), confirmed: false };
+    const result = compareProfileCandidates(scope, [input], [], [unverified]);
+
+    expect(result.items[0]).toMatchObject({
+      status: "needs_review",
+      reason: "unverified_old_value",
+      targetKey: null,
+      oldValues: [],
+    });
+  });
+
+  it("keeps only proven old values when an unverified match makes the target uncertain", () => {
+    const input = candidate("commitment:us:0", "发送部署清单", null);
+    const verified = old(1, input.value.content, "2026-12-10");
+    const unverified = { ...old(8, input.value.content, "2026-12-11"), confirmed: false };
+    const result = compareProfileCandidates(scope, [input], [verified], [unverified]);
+
+    expect(result.items[0]).toMatchObject({
+      status: "needs_review",
+      reason: "unverified_old_value",
+      targetKey: null,
+      oldValues: [{ targetKey: "action_item:1", targetId: 1, value: { dueDate: "2026-12-10" } }],
+    });
+    expect(result.items[0]?.oldValues).toHaveLength(1);
+  });
+
+  it("continues comparing an explicit proven target alongside an unverified content match", () => {
+    const input = { ...candidate("commitment:us:0", "发送部署清单", "2026-12-14"), existingItemId: 1 };
+    const verified = old(1, input.value.content, "2026-12-10");
+    const unverified = { ...old(8, input.value.content, null), confirmed: false };
+    const result = compareProfileCandidates(scope, [input], [verified], [unverified]);
+
+    expect(result.items[0]).toMatchObject({
+      status: "conflict",
+      reason: "different_due_dates",
+      targetKey: "action_item:1",
+      oldValues: [{ targetId: 1 }],
+    });
+  });
+
+  it("allows a new commitment when unverified rows are unrelated or belong to another customer", () => {
+    const input = candidate("commitment:us:0", "发送部署清单", null);
+    const unverified = [
+      { ...old(8, "预约验收演示", null), confirmed: false },
+      { ...old(9, input.value.content, null), customerGroupId: 11, confirmed: false },
+    ];
+    const result = compareProfileCandidates(scope, [input], [], unverified);
+
+    expect(result.items[0]).toMatchObject({ status: "supplement", reason: "no_old_value", oldValues: [] });
+    expect(compareProfileCandidates(scope, [input], null, unverified).items[0]?.reason).toBe("archive_unavailable");
+  });
+
   it("recognizes a change to the commitment owner only with a related old record", () => {
     const row = candidate("commitment:customer:0", "发送部署清单", null);
     const input = {

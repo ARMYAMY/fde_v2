@@ -21,6 +21,7 @@ const comparisonNotes: Partial<Record<CustomerProfileComparisonReason, string>> 
   different_content: "发现有关联的档案记录，请核对措辞和细节。",
   unclear_due_date: "到期日需要人工核对。",
   multiple_old_values: "发现多条可能相关的档案记录，请核对对应项。",
+  unverified_old_value: "相关历史承诺的内容采纳来源尚未核实，请核对后再处理。",
 };
 
 const emptyArchiveLabels: Partial<Record<CustomerProfileComparisonReason, string>> = {
@@ -28,6 +29,7 @@ const emptyArchiveLabels: Partial<Record<CustomerProfileComparisonReason, string
   no_old_value: "无旧值",
   category_unmapped: "该类别尚未接入已确认档案",
   archive_unavailable: "无法取得已确认档案",
+  unverified_old_value: "暂无已核实的旧值",
 };
 
 function ComparisonValue({ value }: { value: CustomerProfileComparisonValue }) {

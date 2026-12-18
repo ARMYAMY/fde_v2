@@ -78,10 +78,12 @@ export function compareProfileCandidates(
   scope: CustomerProfileComparisonScope,
   candidates: readonly AnalysisCandidate[],
   profileItems: readonly ProfileActionItem[] | null,
+  unverifiedItems: readonly ProfileActionItem[] = [],
 ): CustomerProfileComparisonResult {
   const confirmed = profileItems?.filter(
     (item) => item.confirmed && item.customerGroupId === scope.customerGroupId,
   );
+  const unverified = unverifiedItems.filter((item) => item.customerGroupId === scope.customerGroupId);
   const items = candidates
     .filter(
       (candidate) => candidate.customerGroupId === scope.customerGroupId
@@ -121,10 +123,14 @@ export function compareProfileCandidates(
       const foundOnlyOtherOwners = !matches.length && sameContent.length > 0;
       const oldValues = (foundOnlyOtherOwners ? sameContent : matches).map((item): CustomerProfileOldValue => ({
         targetKey: `action_item:${item.id}`,
+        targetId: item.id,
         version: item.version,
         sourceVisitId: item.sourceVisitId,
         value: commitmentSnapshot(item.value),
       }));
+      if (!related && unverified.some((item) => item.id === candidate.existingItemId || contentKey(item.value.content) === key)) {
+        return { ...base, oldValues, targetKey: null, status: "needs_review", reason: "unverified_old_value" };
+      }
       const [old] = oldValues;
       if (!old) {
         return { ...base, oldValues, targetKey: null, status: "supplement", reason: "no_old_value" };

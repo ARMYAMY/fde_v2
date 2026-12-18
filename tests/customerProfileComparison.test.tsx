@@ -36,8 +36,19 @@ describe("CustomerProfileComparison", () => {
     ["unavailable", "archive_unavailable", "无法取得已确认档案"],
     ["unavailable", "category_unmapped", "该类别尚未接入已确认档案"],
     ["needs_review", "empty_content", "候选内容为空，无法定位旧值"],
+    ["needs_review", "unverified_old_value", "暂无已核实的旧值"],
   ] as const)("shows why the archive is empty for %s", (status, reason, message) => {
     const row: CustomerProfileComparisonItem = { ...item, status, reason, targetKey: null, oldValues: [] };
     expect(renderToStaticMarkup(<CustomerProfileComparison item={row} />)).toContain(message);
+  });
+
+  it("explains the unverified source while showing only proven old values", () => {
+    const row: CustomerProfileComparisonItem = { ...item, status: "needs_review", reason: "unverified_old_value", targetKey: null };
+    const html = renderToStaticMarkup(<CustomerProfileComparison item={row} />);
+
+    expect(html).toContain("待核对");
+    expect(html).toContain("相关历史承诺的内容采纳来源尚未核实，请核对后再处理。");
+    expect(html).toContain("2026-12-11");
+    expect(html).not.toContain("暂无已核实的旧值");
   });
 });

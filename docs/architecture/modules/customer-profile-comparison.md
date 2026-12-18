@@ -19,4 +19,12 @@
 4. [#225](https://github.com/ARMYAMY/fde_v2/issues/225) 在比对列表后按整轮挂载一次 `CustomerArchiveReview`。传入 `reviewKey` 和 `groups`。按 `groupKey` 分组，沿用比对顺序，以 `candidateId + candidateVersion` 标识组内候选。相同目标与字段使用同一 `fieldKey`。只有明确对应的档案行才有 `targetKey`，旧值附带 `version` 和 `sourceVisitId`。整轮 `reviewKey` 需要客户、拜访、分析与已确认档案的快照版本，当前契约提供匹配行的版本，快照版本待正式档案接口确认。
 5. #225 当前预览接收单个字段的字符串或字符串列表。接入层需按适用操作将结构化 `newValue` 和 `oldValues` 投影到可处置字段，例如已知目标的到期日。结构化行动项整体仍用于比对展示。重复候选保留旧值和来源，缺少目标或状态为 `needs_review`、`unavailable` 时禁止据此自动覆盖。
 
-当前未注册比对 HTTP 路由。真实入口联调须用同一合成客户浏览并刷新档案，同时校验同名异客户、未授权读取、旧版分析、无旧值和档案读取失败，核对正式字段及版本未改变。
+## 第七阶段承诺快照
+
+`visitAnalysis.confirmedCommitments` 通过[应用用例](../../../api/application/customer/confirmedCommitments.ts)在同一同步事务中复用固定材料结果校验、纯读主档授权和[完整行动项读取](../../../db/repositories/customer/confirmedCommitments.ts)。主档授权复用原 `authorize/masterAccess` 及已批准只读客户范围，纯读 header 保留未归组拜访原状。原主档兼容入口继续使用原历史关联行为。
+
+快照将已接受 create 候选形成的承诺、来源待核实的历史承诺和里程碑系统行动项分别标明。正式当前值保留合法人工编辑。内容采纳来源与最新补证据来源分开返回引用，原文按来源独立鉴权。全量相关行的排序 ID、版本及来源资格组成快照版本，覆盖新增、修改、删除和资格变化。当前编辑候选可投影到只读查询，服务器复用正式存储指纹规则，关联该候选的历史待核实行。
+
+来源待核实仅使相关候选依赖旧值的比较和覆盖进入待核对。独立新承诺仍可追加预览，正式采用时由第八阶段重新检查实际指纹、唯一约束、当前权限和版本。决定契约位于 [customerConfirmedCommitments](../../../contracts/customerConfirmedCommitments.ts)，区分固定 `candidateVersion = analysisVersion` 与可推进的 `expectedCandidateVersion`，操作为 create、update、attach_evidence 和 defer。覆盖字段限于 content、dueDate。承诺方覆盖、合并及其他类别继续保留原 Issue 待办。
+
+正式宿主接线及隔离 CI 验证继续按第六、七阶段顺序推进。专属集成测试覆盖固定引用、主档与原文权限、来源证明、快照变化、存储指纹和读取前后未归组记录、正式值、版本、关联及审计保持一致。测试定义的实际结果绑定后续 CI 提交记录。

@@ -13,6 +13,7 @@ export type CustomerProfileTargetKey = `action_item:${number}`;
 
 export type CustomerProfileOldValue = Readonly<{
   targetKey: CustomerProfileTargetKey;
+  targetId?: number;
   version: number;
   sourceVisitId: number;
   value: CustomerCommitmentValue;
@@ -36,6 +37,7 @@ export type CustomerProfileComparisonReason =
   | "empty_content"
   | "unclear_due_date"
   | "multiple_old_values"
+  | "unverified_old_value"
   | "category_unmapped"
   | "archive_unavailable";
 
