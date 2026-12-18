@@ -1,0 +1,139 @@
+import { approvedCustomers } from "../../../db/repositories/access/grants";
+import { TRPCError } from "@trpc/server";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
+import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
+import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
+import { canWriteCustomerGroupIn, CUSTOMER_GROUP_WRITABLE_ROLES } from "../../services/customerPolicy";
+import { getDb } from "../../queries/connection";
+
+function denyMaster(): never {
+  throw new TRPCError({ code: "FORBIDDEN", message: "暂无该客户主档的查看权限" });
+}
+
+export function requireMasterRead(actor: CustomerReader, groupId: number) {
+  const header = masterHeader({ groupId });
+  if (!header) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+  return authorize(actor, header);
+}
+
+type MasterHeader = NonNullable<ReturnType<typeof masterHeader>>;
+
+function masterAccess(actor: CustomerReader, header: MasterHeader) {
+  const { group, profile } = header;
+  const follower = profile?.initialFollowerUserId;
+  const canWrite = canMaintainMaster(actor, follower, follower == null && canWriteCustomerGroupIn(actor, group.id, getDb()));
+  return { canWrite, canRead: canReadMaster(group.id, canWrite, canWrite ? undefined : approvedCustomers(actor.id, group.id)) };
+}
+
+function authorize(actor: CustomerReader, header: MasterHeader) {
+  const { canWrite, canRead } = masterAccess(actor, header);
+  if (!canRead) denyMaster();
+  return canWrite;
+}
+
+export function canReadCustomerMaster(actor: CustomerReader, groupId: number) {
+  const header = masterHeader({ groupId });
+  return header !== null && masterAccess(actor, header).canRead;
+}
+
+export function readCustomerMaster(actor: CustomerReader, key: { groupId: number } | { name: string }) {
+  const header = masterHeader(key);
+  if (!header) return null;
+  const { group, profile } = header;
+  const canWrite = authorize(actor, header);
+  const visits = masterVisits(group.id);
+  return {
+    ...group,
+    industry: profile?.industry ?? historicIndustry(visits.find(visit => historicIndustry(visit.industry))?.industry),
+    focusStageId: profile?.focusStageId ?? null,
+    focusStageName: profile?.focusStageName ?? null,
+    ownerUserId: profile?.initialFollowerUserId ?? null,
+    canTransferOwner: canTransferCustomerOwner(actor, profile?.initialFollowerUserId ?? null),
+    initialFollowerName: profile?.initialFollowerName ?? profile?.initialFollowerUsername ?? null,
+    lastVisitAt: visits[0]?.visitAt ?? null,
+    canWrite,
+    visits,
+  };
+}
+
+// Batch lookup mirrors latestVisitForGroup without one database round trip per card.
+export function directoryAccess(actor: CustomerReader) {
+  if (actor.role === "admin") return () => true;
+  const { assignments, profiles, recent } = masterOwners(actor.id, CUSTOMER_GROUP_WRITABLE_ROLES);
+  const approved = approvedCustomers(actor.id);
+  const assigned = new Set(assignments.map(row => row.groupId));
+  const followers = new Map(profiles.map(row => [row.groupId, row.follower]));
+  const latest = new Map<number, number | null>();
+  for (const visit of recent) {
+    if (visit.groupId !== null && !latest.has(visit.groupId)) latest.set(visit.groupId, visit.userId);
+  }
+  return (id: number) => canReadMaster(id, canMaintainMaster(actor, followers.get(id),
+    assigned.has(id) || latest.get(id) === actor.id), approved);
+}
+
+export function listCustomerDirectory(actor: CustomerReader) {
+  const { groups, visits } = directoryData();
+  const readable = directoryAccess(actor);
+  const byGroup = new Map<number, typeof visits>();
+  for (const visit of visits) {
+    if (visit.groupId === null) continue;
+    const list = byGroup.get(visit.groupId) ?? [];
+    list.push(visit);
+    byGroup.set(visit.groupId, list);
+  }
+  return groups.map((group): {
+    id: number;
+    name: string;
+    industry: string | null;
+    visits?: typeof visits;
+    latestSummary?: string | null;
+    lastVisitAt?: Date | null;
+  } => {
+    const visits = byGroup.get(group.id) ?? [];
+    const industry = group.industry ?? historicIndustry(visits.find(visit => historicIndustry(visit.industry))?.industry);
+    if (!readable(group.id)) return { id: group.id, name: group.name, industry };
+    return {
+      ...group, industry,
+      latestSummary: visits.find(visit => visit.source !== PENDING_VISIT_MATERIALS)?.summary ?? null,
+      lastVisitAt: visits[0]?.visitAt ?? null,
+      visits,
+    };
+  });
+}
+
+type VisitIdentity = { customerGroupId: number | null; userId: number | null };
+
+function visitFilter(actor: CustomerReader) {
+  const readable = directoryAccess(actor);
+  return (visit: VisitIdentity) => visit.customerGroupId === null
+    ? actor.role === "admin" || visit.userId === actor.id
+    : readable(visit.customerGroupId);
+}
+
+export function listReadableVisits(actor: CustomerReader) {
+  return visitListRows().filter(visitFilter(actor)).map(({ customerGroupId: _groupId, ...visit }) => visit);
+}
+
+export function readVisitsByName(actor: CustomerReader, name: string) {
+  const rows = visitsByName(name);
+  const allowed = rows.filter(visitFilter(actor));
+  if (rows.length && !allowed.length) denyMaster();
+  return allowed;
+}
+
+function checkVisit(actor: CustomerReader, visit: VisitIdentity) {
+  if (visit.customerGroupId !== null) requireMasterRead(actor, visit.customerGroupId);
+  else if (actor.role !== "admin" && visit.userId !== actor.id) denyMaster();
+}
+
+export function readVisitBySlug(actor: CustomerReader, slug: string) {
+  const visit = visitBySlug(slug);
+  if (visit) checkVisit(actor, visit);
+  return visit ?? null;
+}
+
+export function requireVisitRead(actor: CustomerReader, id: number) {
+  const visit = visitById(id);
+  if (!visit) throw new TRPCError({ code: "NOT_FOUND", message: "拜访不存在" });
+  checkVisit(actor, visit);
+}

@@ -9,6 +9,7 @@ import { auditOpenJiuwenFallback, callOpenJiuwenAgent, OpenJiuwenError } from ".
 import { resolveOpenJiuwenConfig, resolveOpenJiuwenDataLink } from "../services/openjiuwenConfig";
 import { claimMemoryJobs, markFailed, markSubmitted, type MemoryJob } from "../services/openjiuwenMemoryJobs";
 import { buildContractMemoryEntry, buildQuoteMemoryEntry } from "../services/openjiuwenMemoryEntry";
+import { appLifecycle } from "../core/runtime/lifecycle";
 
 const INTERVAL_MS = 60_000;
 const MAX_JOBS = 3;
@@ -16,6 +17,11 @@ const TERMINAL_QUOTE_STATUSES = new Set(["accepted", "rejected", "expired", "arc
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let running = false;
+let kickoff: ReturnType<typeof setTimeout> | undefined;
+appLifecycle.onStop("openjiuwen-memory", () => {
+  if (timer) clearInterval(timer);
+  clearTimeout(kickoff);
+});
 
 function currentQuoteStatus(quoteId: number): string | null {
   const row = getSqliteClient().prepare("SELECT status, deleted_at AS deletedAt FROM quotes WHERE id = ?").get(quoteId) as
@@ -39,6 +45,13 @@ function memoryText(job: MemoryJob): string | null {
 }
 
 export async function runOpenJiuwenMemoryWorkerOnce(): Promise<number> {
+  if (running || appLifecycle.isStopping()) return 0;
+  running = true;
+  try { return await appLifecycle.track(runMemoryBatch); }
+  finally { running = false; }
+}
+
+async function runMemoryBatch(): Promise<number> {
   if (!env.featureOpenjiuwenMemoryAuto) return 0;
   const config = resolveOpenJiuwenConfig();
   const link = resolveOpenJiuwenDataLink();
@@ -101,17 +114,15 @@ export async function runOpenJiuwenMemoryWorkerOnce(): Promise<number> {
 }
 
 export function startOpenjiuwenMemoryWorker(): typeof timer {
+  if (appLifecycle.isStopping()) return null;
   if (timer) return timer;
   if (!env.featureOpenjiuwenMemoryAuto) return null;
   timer = setInterval(() => {
-    if (running) return;
-    running = true;
     void runOpenJiuwenMemoryWorkerOnce()
-      .catch(error => console.warn("oj_memory_worker failed", error instanceof Error ? error.message : ""))
-      .finally(() => { running = false; });
+      .catch(error => console.warn("oj_memory_worker failed", error instanceof Error ? error.message : ""));
   }, INTERVAL_MS);
   timer.unref?.();
-  const kickoff = setTimeout(() => void runOpenJiuwenMemoryWorkerOnce().catch(() => {}), 5_000);
+  kickoff = setTimeout(() => void runOpenJiuwenMemoryWorkerOnce().catch(() => {}), 5_000);
   kickoff.unref?.();
   return timer;
 }

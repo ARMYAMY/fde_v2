@@ -1,5 +1,9 @@
+import { isLibrarySourceActive } from "../../domain/project/libraryAvailability";
+import { deletedHistoryRiskIds } from "../application/project/deleteRisk";
+import { deletedHistoryTaskIds } from "../application/project/deleteTask";
+import { rejectCandidate } from "../application/project-ai/reviewActions";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   backgroundJobs,
@@ -22,7 +26,8 @@ import { INVALID_PDF_CODE, INVALID_PDF_MESSAGE, isInvalidPdfStructure, displayPa
 import { protectedQuery } from "../middleware";
 import { requestProjectAnalysis } from "../application/project-ai/requestAnalysis";
 import { requestProjectOrganize } from "../application/project-ai/requestOrganize";
-import { env } from "../lib/env";
+import { getExportHistoryBody } from "../application/project/exportAiHistory";
+import { processedReviewStatuses } from "../../domain/project-ai/candidateRules";
 import { LLM_CONFIG } from "../lib/llm";
 import { resolveAiConfig } from "../services/aiServiceConfig";
 import {
@@ -33,6 +38,7 @@ import {
   assertProjectDocumentParseEnabled,
   assertProjectAiOrganizerEnabled,
   assertProjectMemoryAiEnabled,
+  assertAiAudience,
   assertProjectMemorySearchEnabled,
 } from "../services/featureFlags";
 import {
@@ -60,15 +66,6 @@ function assertModelConfigured() {
   if (LLM_CONFIG.mock) return;
   try { resolveAiConfig(); }
   catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "AI服务暂不可用，请联系管理员" }); }
-}
-
-function assertAiAudience(user: { role: string }) {
-  if (env.projectMemoryAiAudience === "admin" && user.role !== "admin") {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "AI项目记忆当前仅向管理员试点开放",
-    });
-  }
 }
 
 const candidateTypes = [
@@ -109,7 +106,7 @@ async function sourceAndAccess(
     .from(sourceDocuments)
     .where(eq(sourceDocuments.id, sourceDocumentId))
     .limit(1);
-  if (!rows[0] || rows[0].archivedAt)
+  if (!rows[0] || !isLibrarySourceActive(rows[0]))
     throw new TRPCError({ code: "NOT_FOUND", message: "项目资料不存在" });
   const access = await requireProjectAccess(
     projectActor(user),
@@ -371,7 +368,7 @@ export const projectMemoryAiProcedures = {
           sourceDocuments,
           eq(sourceDocuments.id, sourceDocumentExtractions.sourceDocumentId)
         )
-        .where(eq(sourceDocumentExtractions.id, input.extractionId))
+        .where(and(eq(sourceDocumentExtractions.id, input.extractionId), isNull(sourceDocuments.archivedAt)))
         .limit(1);
       if (!rows[0])
         throw new TRPCError({ code: "NOT_FOUND", message: "解析结果不存在" });
@@ -566,6 +563,12 @@ export const projectMemoryAiProcedures = {
         .orderBy(desc(projectAiCandidates.id));
     }),
 
+  exportAiHistory: protectedQuery
+    .input(z.object({ projectId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      getExportHistoryBody(projectActor(ctx.user), { projectId: input.projectId, history: true })
+    ),
+
   aiReviewQueue: protectedQuery
     .input(
       z.object({
@@ -654,7 +657,7 @@ export const projectMemoryAiProcedures = {
         .filter(count => count.status !== "pending")
         .reduce((sum, count) => sum + Number(count.count), 0);
       const statuses =
-        input.view === "pending" ? ["pending"] : ["accepted", "rejected"];
+        input.view === "pending" ? ["pending"] : processedReviewStatuses;
       const baseFilters = [
         eq(projectAiCandidates.projectId, input.projectId),
         inArray(projectAiCandidates.status, statuses),
@@ -697,6 +700,12 @@ export const projectMemoryAiProcedures = {
         .from(projectAiCandidates)
         .where(and(...baseFilters))
         .groupBy(projectAiCandidates.candidateType);
+      const deletedTasks = deletedHistoryTaskIds(input.projectId, rows
+        .filter(row => row.candidate.candidateType === "action_item" && row.candidate.status === "accepted")
+        .flatMap(row => [row.candidate.acceptedEntityId ?? row.candidate.targetEntityId].filter((id): id is number => id != null)));
+      const deletedRisks = deletedHistoryRiskIds(input.projectId, rows
+        .filter(row => row.candidate.candidateType === "risk")
+        .flatMap(row => [row.candidate.acceptedEntityId ?? row.candidate.targetEntityId].filter((id): id is number => id != null)));
       const targetIds = rows
         .map(row => row.candidate.targetEntityId)
         .filter((id): id is number => Boolean(id));
@@ -719,6 +728,7 @@ export const projectMemoryAiProcedures = {
               .from(requirements)
               .where(
                 and(
+                  isNull(requirements.deletedAt),
                   eq(requirements.projectId, input.projectId),
                   inArray(requirements.id, targetIds)
                 )
@@ -741,6 +751,7 @@ export const projectMemoryAiProcedures = {
               .from(projectPlanItems)
               .where(
                 and(
+                  isNull(projectPlanItems.deletedAt),
                   eq(projectPlanItems.projectId, input.projectId),
                   inArray(projectPlanItems.id, targetIds)
                 )
@@ -817,6 +828,10 @@ export const projectMemoryAiProcedures = {
           payloadJson: candidateReviewPayload(candidate.payloadJson),
           evidenceQuote: undefined,
           evidenceLocatorJson: undefined,
+          acceptedTargetDeleted: candidate.status === "accepted" && (
+            (candidate.candidateType === "action_item" && deletedTasks.has(candidate.acceptedEntityId ?? candidate.targetEntityId ?? -1)) ||
+            (candidate.candidateType === "risk" && deletedRisks.has(candidate.acceptedEntityId ?? candidate.targetEntityId ?? -1))),
+          targetDeleted: candidate.candidateType === "risk" && deletedRisks.has(candidate.targetEntityId ?? -1),
           reviewerName: extra.reviewerName ?? extra.reviewerUsername ?? null,
           sourceTitle: extra.sourceTitle,
           currentValue:
@@ -1355,41 +1370,9 @@ export const projectMemoryAiProcedures = {
     .mutation(async ({ input, ctx }) => {
       assertProjectMemoryAiEnabled();
       assertAiAudience(ctx.user);
-      const rows = await database()
-        .select()
-        .from(projectAiCandidates)
-        .where(eq(projectAiCandidates.id, input.candidateId))
-        .limit(1);
-      if (!rows[0])
-        throw new TRPCError({ code: "NOT_FOUND", message: "候选不存在" });
-      await requireProjectAccess(
-        projectActor(ctx.user),
-        rows[0].projectId,
-        "manage"
+      return rejectCandidate(input, ctx.user.id, projectId =>
+        requireProjectAccess(projectActor(ctx.user), projectId, "manage")
       );
-      const result = await database()
-        .update(projectAiCandidates)
-        .set({
-          status: "rejected",
-          reviewReason: input.reason,
-          reviewedBy: ctx.user.id,
-          reviewedAt: new Date(),
-          version: sql`${projectAiCandidates.version} + 1`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(projectAiCandidates.id, input.candidateId),
-            eq(projectAiCandidates.status, "pending"),
-            eq(projectAiCandidates.version, input.expectedVersion)
-          )
-        );
-      if (result.changes !== 1)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "候选已被其他人处理",
-        });
-      return { ok: true };
     }),
 
   getSummary: protectedQuery

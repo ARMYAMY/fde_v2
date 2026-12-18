@@ -3,6 +3,7 @@
  * 与 quote_confirmation_docs 的运行时迁移方式一致（部署无需额外执行脚本）。
  */
 import type Database from "better-sqlite3";
+import { managedQuoteSchemaReady } from "@db/managed-schema";
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import type { ContractContent } from "@contracts/quoteContract";
 
@@ -10,6 +11,7 @@ export const MIGRATION_ID = "20261116_quote_contract_v1";
 const SNAPSHOT_MIGRATION = "20261117_contract_signed_snapshot_v1";
 
 export function migrateSignedContractSnapshots(db: Database.Database) {
+  if (managedQuoteSchemaReady(db)) return;
   if (db.prepare("SELECT 1 FROM schema_migrations WHERE id = ?").get(SNAPSHOT_MIGRATION)) return;
   db.transaction(() => {
     db.exec(`CREATE TABLE IF NOT EXISTS quote_contract_signed_snapshots (
@@ -22,6 +24,7 @@ export function migrateSignedContractSnapshots(db: Database.Database) {
 }
 
 export function migrateFinalizedContractSnapshots(db: Database.Database) {
+  if (managedQuoteSchemaReady(db)) return;
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quote_contract_finalized_snapshots'").get()) return;
   db.exec(`CREATE TABLE IF NOT EXISTS quote_contract_finalized_snapshots (
     contract_id INTEGER PRIMARY KEY REFERENCES quote_contracts(id),
@@ -57,6 +60,7 @@ export const quoteContracts = sqliteTable(
 );
 
 export function migrateQuoteContractSchema(db: Database.Database) {
+  if (managedQuoteSchemaReady(db)) return;
   const hasMigrations = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
     .get();

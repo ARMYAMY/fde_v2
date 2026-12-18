@@ -23,58 +23,31 @@ import {
 import { and, eq } from "drizzle-orm";
 import { normalizeCustomerDataStakeholders } from "@contracts/stakeholders";
 import { enqueueAnalysis } from "../services/analysisWorker";
-import { assertCanWriteCustomer, assertVisitAtNotFuture } from "../services/customerPolicy";
+import { changeCustomerStage, requireAssignedOwner, requireCustomerWrite, assertVisitAtNotFuture } from "../services/customerPolicy";
 import { env } from "../lib/env";
+import { PENDING_VISIT_MATERIALS, saveVisitMaterialsInput } from "@contracts/visitMaterials";
+import { getVisitMaterials, saveVisitMaterials } from "../services/visitMaterials";
+
+import { listReadableVisits, readVisitBySlug, readVisitsByName, requireVisitRead } from "../application/customer/masterRead";
 
 export const customerRouter = createRouter({
-  // ── List all customers ────────────────────────────
-  list: protectedQuery.query(async () => {
-    const db = getDb();
-    return db
-      .select({
-        id: customers.id,
-        slug: customers.slug,
-        name: customers.name,
-        industry: customers.industry,
-        summary: customers.summary,
-        data: customers.data,
-        source: customers.source,
-        userId: customers.userId,
-        createdByName: customers.createdByName,
-        meetingContext: customers.meetingContext,
-        visitNumber: customers.visitNumber,
-        visitPurpose: customers.visitPurpose,
-        createdAt: customers.createdAt,
-        updatedAt: customers.updatedAt,
-      })
-      .from(customers)
-      .orderBy(customers.name);
-  }),
+  saveVisitMaterials: protectedQuery
+    .input(saveVisitMaterialsInput)
+    .mutation(({ input, ctx }) => saveVisitMaterials(ctx.user, input)),
 
-  // ── Get single customer by slug ─────────────────
+  getVisitMaterials: protectedQuery
+    .input(z.object({ visitId: z.number().int().positive() }))
+    .query(({ input, ctx }) => getVisitMaterials(ctx.user, input.visitId)),
+
+  list: protectedQuery.query(({ ctx }) => listReadableVisits(ctx.user)),
+
   getBySlug: protectedQuery
     .input(z.object({ slug: z.string() }))
-    .query(async ({ input }) => {
-      const db = getDb();
-      const result = await db
-        .select()
-        .from(customers)
-        .where(eq(customers.slug, input.slug))
-        .limit(1);
-      return result[0] || null;
-    }),
+    .query(({ ctx, input }) => readVisitBySlug(ctx.user, input.slug)),
 
-  // ── List all visits by customer name ────────────
   listByName: protectedQuery
     .input(z.object({ name: z.string() }))
-    .query(async ({ input }) => {
-      const db = getDb();
-      return db
-        .select()
-        .from(customers)
-        .where(eq(customers.name, input.name))
-        .orderBy(customers.createdAt);
-    }),
+    .query(({ ctx, input }) => readVisitsByName(ctx.user, input.name)),
 
   // ── Create customer ─────────────────────────────
   create: protectedQuery
@@ -85,7 +58,7 @@ export const customerRouter = createRouter({
         industry: z.string().max(100).optional(),
         summary: z.string().optional(),
         data: z.record(z.string(), z.unknown()),
-        source: z.string().default("upload"),
+        source: z.string().refine(source => source !== PENDING_VISIT_MATERIALS, "请通过拜访资料登记保存待整理记录").default("upload"),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -99,6 +72,7 @@ export const customerRouter = createRouter({
       if (existing.length > 0) {
         throw new Error("客户标识已存在");
       }
+      requireAssignedOwner(ctx.user, null, input.name);
       await db.insert(customers).values({
         slug: input.slug,
         name: input.name,
@@ -123,47 +97,15 @@ export const customerRouter = createRouter({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-
-      // Get current stage
-      const customer = await db
-        .select()
-        .from(customers)
-        .where(eq(customers.id, input.customerId))
-        .limit(1);
-
-      if (customer.length === 0) {
-        throw new Error("客户不存在");
-      }
-      assertCanWriteCustomer(ctx.user, customer[0], "只能修改自己创建的客户的阶段");
-
-      const currentStageId = customer[0].stageId;
-
-      // Only record history if stage actually changes
-      if (currentStageId !== input.stageId) {
-        // Insert stage history
-        await db.insert(customerStageHistory).values({
-          customerId: input.customerId,
-          fromStageId: currentStageId,
-          toStageId: input.stageId,
-          changedBy: input.changedBy || null,
-          note: input.note || null,
-        });
-
-        // Update customer's current stage
-        await db
-          .update(customers)
-          .set({ stageId: input.stageId, updatedAt: new Date() })
-          .where(eq(customers.id, input.customerId));
-      }
-
+      changeCustomerStage(ctx.user, { customerId: input.customerId }, input);
       return { success: true };
     }),
 
   // ── Get stage history for a customer ────────────
   stageHistory: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      requireVisitRead(ctx.user, input.customerId);
       const db = getDb();
       const history = await db
         .select()
@@ -188,14 +130,17 @@ export const customerRouter = createRouter({
       const db = getDb();
       const { slug, ...updates } = input;
       const found = await db
-        .select({ id: customers.id, userId: customers.userId })
+        .select({ id: customers.id, groupId: customers.customerGroupId })
         .from(customers)
         .where(eq(customers.slug, slug))
         .limit(1);
       if (found.length === 0) {
         throw new Error("客户不存在");
       }
-      assertCanWriteCustomer(ctx.user, found[0], "只能编辑自己创建的客户");
+      await requireCustomerWrite(ctx.user, found[0].id);
+      if (updates.name !== undefined && found[0].groupId == null) {
+        requireAssignedOwner(ctx.user, null, updates.name);
+      }
       const updateData: Record<string, unknown> = {};
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.industry !== undefined) updateData.industry = updates.industry;
@@ -373,6 +318,7 @@ export const customerRouter = createRouter({
       }
       const meetingContext = meetingContextParts.join(' - ') || input.meetingContext || null;
 
+      requireAssignedOwner(ctx.user, customerGroupId, input.name);
       // 1. Insert customer
       const result = await db.insert(customers).values({
         slug: input.slug,

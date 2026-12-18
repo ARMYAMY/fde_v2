@@ -1,0 +1,131 @@
+{
+  "formatVersion": 1,
+  "baselineId": "fde-core-20261210-library-repositories-v1",
+  "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
+  "schemaSha256": "bfde8849d85511010e09104d0c997213337352385e53e2af8b805a93f22f3f1d",
+  "steps": [
+    {
+      "id": "20261201-core-schema-v1",
+      "kind": "schema",
+      "file": "baseline.sql",
+      "sha256": "b965dbaa05d989b39eb71bd97b2b08a9133871c4ee69f324892a870e8e85d0ec"
+    },
+    {
+      "id": "20261201-core-foundation-v1",
+      "kind": "foundation",
+      "file": "foundation.sql",
+      "sha256": "ce97791b98558f3db84a43518b1964e1b2a25ea4bab99e3ae25da2faff72c231"
+    },
+    {
+      "id": "20261202-quote-estimate-jobs-v1",
+      "kind": "schema",
+      "file": "quote-estimate-jobs.sql",
+      "sha256": "04ad643e831e579309bebb03c95b8930563cbf62c13529e87556a52638128c9b"
+    },
+    {
+      "id": "20261202-project-architecture-images-v1",
+      "kind": "schema",
+      "file": "project-architecture-images.sql",
+      "sha256": "95e23f6b110b3a3e7be5d744566cf1b609a8407d804b09b65fd66ddec13ea1e1"
+    },
+    {
+      "id": "20261202-project-tech-stack-v1",
+      "kind": "schema",
+      "file": "project-tech-stack.sql",
+      "sha256": "a381c9c3dbbcdf061f2588aec2605804d599ab931df67e0a668bf732adc6fb7f"
+    },
+    {
+      "id": "20261203-requirement-stage-v1",
+      "kind": "schema",
+      "file": "requirement-stage.sql",
+      "sha256": "b80e7170989f5296b92292ab2d1f3e6c1a0fce8f647f67cec14dbd55a2ef8116"
+    },
+    {
+      "id": "20261203-requirement-task-deletion-v1",
+      "kind": "schema",
+      "file": "requirement-task-deletion.sql",
+      "sha256": "99cd17ef7033dd25a19595305cbb8e79e772178f4b2367636a6bc95a56da1aa1"
+    },
+    {
+      "id": "20261207-ai-runtime-v1",
+      "kind": "schema",
+      "file": "ai-runtime.sql",
+      "sha256": "b424c830be981c2db0ee50767106e367df50ffebc697fbbabe137924e1be979b"
+    },
+    {
+      "id": "20261203-customer-master-profiles-v1",
+      "kind": "schema",
+      "file": "customer-master-profiles.sql",
+      "sha256": "11882d39d23c7374da777489c3637dd5b7a0904f66d815fe4904e89e7e7000bd"
+    },
+    {
+      "id": "20261208-task-collaborators-v1",
+      "kind": "schema",
+      "file": "task-collaborators.sql",
+      "sha256": "a2633f979dcd9de6fea397f40853442f7fb9a2b97a0f3697f1e71a75dca847b7"
+    },
+    {
+      "id": "20261209-quote-contract-runtime-v1",
+      "kind": "schema",
+      "file": "quote-contract-runtime.sql",
+      "sha256": "edca3ed54ae51357fee5d896d81947ce7baa1b15a5c1144771b27323308df0ed"
+    },
+    {
+      "id": "20261209-risk-collaborators-v1",
+      "kind": "schema",
+      "file": "risk-collaborators.sql",
+      "sha256": "c0428f78754400696dada082c49c855d5f54287d60bafcceaf072919352a12b9"
+    },
+    {
+      "id": "20261209-project-risk-images-v1",
+      "kind": "schema",
+      "file": "project-risk-images.sql",
+      "sha256": "89a93345a0922fc0812e1728e0569ca0a20274eaf1178ba0a7311a2d0ec4f931"
+    },
+    {
+      "id": "20261203-customer-visit-materials-v1",
+      "kind": "schema",
+      "file": "customer-visit-materials.sql",
+      "sha256": "873a684b1ffb05eece5a56c84e8abf459badfb508f939502159cb0dfaf9c312d"
+    },
+    {
+      "id": "20261209-risk-deletion-v1",
+      "kind": "schema",
+      "file": "risk-deletion.sql",
+      "sha256": "e0f51cb5ca05ebab61162f70fc12e130792163c2d8ec6098a41e2519e3d42662"
+    },
+    {
+      "file": "library-repositories.sql",
+      "id": "20261210-library-repositories-v1",
+      "kind": "schema",
+      "sha256": "9ac42ece171c1f475683dec58a17bb94421039e5eb7db9ff522c2fcf5ecd9a92"
+    }
+  ],
+  "upgradeOrigins": [
+    {
+      "baselineId": "fde-core-20261208-ai-v4-task-people",
+      "manifestSha256": "268301fabe80b8a45a31d2edc2985afb275fece24593a697b56ce9ffe8bf06f9",
+      "stepCount": 10
+    },
+    {
+      "baselineId": "fde-core-20261209-quote-contract-v1",
+      "manifestSha256": "bb46d48491b33af40a4c9fe2ff0ad03080fbf81792786832d1ae6443c1115575",
+      "stepCount": 11
+    },
+    {
+      "baselineId": "fde-core-20261209-risk-people-images",
+      "manifestSha256": "cb1d0d2ba22b595c2956860c47e5e92ec54119e70e79509925cbabdd79622118",
+      "stepCount": 13
+    },
+    {
+      "baselineId": "fde-core-20261209-risk-people-images-materials-v1",
+      "manifestSha256": "465fca6460f7d24564606317d050e223c428b8e76e15b63126d95d1611fa3f4c",
+      "stepCount": 14
+    },
+    {
+      "baselineId": "fde-core-20261209-risk-materials-deletion-v1",
+      "manifestSha256": "4cc3521e813b5e6dafb432e0b8d66d6601def57959c1167f26ab07a5f5f97a2c",
+      "stepCount": 15
+    }
+  ]
+}

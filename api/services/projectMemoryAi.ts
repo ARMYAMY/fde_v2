@@ -1,16 +1,16 @@
+import { readSummaryRisks } from "../../db/repositories/project-risk/riskLifecycleQueries";
+import { attachCandidateEvidence } from "../application/project-ai/reviewActions";
 import { resolveEvidenceLocator } from "../../domain/project-ai/candidateRules";
 import { candidateDedupeKey } from "../core/project-ai/candidateDedupeKey";
 import path from "node:path";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   backgroundJobs,
   decisions,
-  evidenceLinks,
   projectAiCandidates,
   projectAiRuns,
   projectPlanItems,
   projectProgressUpdates,
-  projectRisks,
   projectStakeholders,
   projectSummaries,
   projects,
@@ -74,7 +74,7 @@ export async function handleDocumentParseJob(
       sourceDocuments,
       eq(sourceDocuments.id, sourceDocumentExtractions.sourceDocumentId)
     )
-    .where(eq(sourceDocumentExtractions.id, extractionId))
+    .where(and(eq(sourceDocumentExtractions.id, extractionId), isNull(sourceDocuments.archivedAt)))
     .limit(1);
   const row = rows[0];
   if (!row) throw new Error("解析记录不存在");
@@ -179,11 +179,10 @@ export async function handleProjectOrganizeJob(
     .where(
       and(
         eq(sourceDocuments.projectId, run.projectId),
+        isNull(sourceDocuments.archivedAt),
         inArray(sourceDocuments.id, run.sourceScopeJson)
       )
     );
-  if (sources.length !== run.sourceScopeJson.length)
-    throw new Error("部分项目资料不存在或不属于当前项目");
 
   const failParsing = async (error: unknown) => {
     await database().update(projectAiRuns).set({
@@ -193,6 +192,11 @@ export async function handleProjectOrganizeJob(
     }).where(and(eq(projectAiRuns.id, run.id), sql`${projectAiRuns.status} <> 'done'`));
   };
 
+  if (sources.length !== run.sourceScopeJson.length) {
+    const error = new NonRetryableJobError("部分资料已回收或不属于当前项目，请重新选择有效资料");
+    await failParsing(error);
+    throw error;
+  }
   await database()
     .update(projectAiRuns)
     .set({
@@ -378,160 +382,7 @@ export function attachProjectCandidateEvidence(input: {
   entityType: string;
   entityId: number;
 }) {
-  return database().transaction(tx => {
-    let exists: { id: number } | undefined;
-    if (input.entityType === "requirement") {
-      exists = tx
-        .select({ id: requirements.id })
-        .from(requirements)
-        .where(
-          and(
-            eq(requirements.id, input.entityId),
-            eq(requirements.projectId, input.project.id)
-          )
-        )
-        .get();
-    } else if (input.entityType === "decision") {
-      exists = tx
-        .select({ id: decisions.id })
-        .from(decisions)
-        .where(
-          and(
-            eq(decisions.id, input.entityId),
-            eq(decisions.projectId, input.project.id)
-          )
-        )
-        .get();
-    } else if (
-      input.entityType === "project_phase" ||
-      input.entityType === "project_task"
-    ) {
-      exists = tx
-        .select({ id: projectPlanItems.id })
-        .from(projectPlanItems)
-        .where(
-          and(
-            eq(projectPlanItems.id, input.entityId),
-            eq(projectPlanItems.projectId, input.project.id),
-            eq(
-              projectPlanItems.itemType,
-              input.entityType === "project_phase" ? "phase" : "task"
-            )
-          )
-        )
-        .get();
-    } else if (input.entityType === "project_progress") {
-      exists = tx
-        .select({ id: projectProgressUpdates.id })
-        .from(projectProgressUpdates)
-        .where(
-          and(
-            eq(projectProgressUpdates.id, input.entityId),
-            eq(projectProgressUpdates.projectId, input.project.id)
-          )
-        )
-        .get();
-    } else if (input.entityType === "project") {
-      exists = tx
-        .select({ id: projects.id })
-        .from(projects)
-        .where(
-          and(
-            eq(projects.id, input.entityId),
-            eq(projects.id, input.project.id)
-          )
-        )
-        .get();
-    } else if (input.entityType === "risk") {
-      exists = tx
-        .select({ id: projectRisks.id })
-        .from(projectRisks)
-        .where(
-          and(
-            eq(projectRisks.id, input.entityId),
-            eq(projectRisks.projectId, input.project.id)
-          )
-        )
-        .get();
-    } else if (input.entityType === "stakeholder") {
-      exists = tx
-        .select({ id: projectStakeholders.id })
-        .from(projectStakeholders)
-        .where(
-          and(
-            eq(projectStakeholders.id, input.entityId),
-            eq(projectStakeholders.projectId, input.project.id)
-          )
-        )
-        .get();
-    }
-    if (!exists) throw new Error("要关联的正式对象不存在或不属于该项目");
-    if (input.entityType === "requirement" || input.entityType === "decision") {
-      tx.insert(evidenceLinks)
-        .values({
-          projectId: input.project.id,
-          entityType: input.entityType,
-          entityId: input.entityId,
-          sourceDocumentId: input.payload.sourceDocumentId,
-          createdBy: input.actorId,
-        })
-        .onConflictDoNothing()
-        .run();
-    }
-    const nextRevision = writeMemoryChange(tx, {
-      project: input.project,
-      actorId: input.actorId,
-      entityType: input.entityType,
-      entityId: input.entityId,
-      action: `${input.entityType}.ai_evidence_attached`,
-      eventType:
-        input.entityType === "project_task"
-          ? "project_state"
-          : input.entityType,
-      title: "AI候选证据已关联到现有项目内容",
-      summary: "已补充来源资料，原文证据请在资料详情中查看。",
-      uniqueKey: `project-ai-candidate:${input.candidate.id}:attached:${input.entityType}:${input.entityId}`,
-    });
-    const updated = tx
-      .update(projectAiCandidates)
-      .set({
-        status: "accepted",
-        targetMode: "attach_evidence",
-        payloadJson: input.payload as unknown as Record<string, unknown>,
-        acceptedEntityType: input.entityType,
-        acceptedEntityId: input.entityId,
-        reviewedBy: input.actorId,
-        reviewedAt: new Date(),
-        version: sql`${projectAiCandidates.version} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(projectAiCandidates.id, input.candidate.id),
-          eq(projectAiCandidates.status, "pending"),
-          eq(projectAiCandidates.version, input.candidate.version)
-        )
-      )
-      .run();
-    if (updated.changes !== 1) throw new Error("候选已被其他人处理");
-    tx.insert(backgroundJobs)
-      .values({
-        jobType: "project_summary_generate",
-        businessKey: `project-summary:${input.project.id}:${nextRevision}:${PROJECT_SUMMARY_PROMPT_VERSION}`,
-        payloadJson: {
-          projectId: input.project.id,
-          memoryRevision: nextRevision,
-        },
-        createdBy: input.actorId,
-      })
-      .onConflictDoNothing()
-      .run();
-    return {
-      entityType: input.entityType,
-      entityId: input.entityId,
-      nextRevision,
-    };
-  });
+  return attachCandidateEvidence(input, reviewTransactions(input.project));
 }
 
 export async function handleSummaryJob(
@@ -578,6 +429,7 @@ export async function handleSummaryJob(
       .from(requirements)
       .where(
         and(
+          isNull(requirements.deletedAt),
           eq(requirements.projectId, projectId),
           inArray(requirements.status, [
             "confirmed",
@@ -602,21 +454,13 @@ export async function handleSummaryJob(
       .from(projectPlanItems)
       .where(
         and(
+          isNull(projectPlanItems.deletedAt),
           eq(projectPlanItems.projectId, projectId),
           eq(projectPlanItems.itemType, "task")
         )
       )
       .all();
-    const risks = tx
-      .select()
-      .from(projectRisks)
-      .where(
-        and(
-          eq(projectRisks.projectId, projectId),
-          inArray(projectRisks.status, ["open", "mitigating"])
-        )
-      )
-      .all();
+    const risks = readSummaryRisks(tx, projectId);
     const stakeholders = tx
       .select()
       .from(projectStakeholders)

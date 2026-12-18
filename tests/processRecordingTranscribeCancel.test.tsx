@@ -3,24 +3,41 @@
  * 录音转写取消回归：转写中必须能取消，取消后回到输入态并保留已选文件；
  * 不请求真实模型、不依赖浏览器登录态。
  */
-import { act, createElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { transcribeAudio } from "../src/lib/senseaudio";
+import type { RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
+import { CancelledError, transcribeAudio, type TranscriptionResult } from "../src/lib/senseaudio";
 import ProcessRecording from "../src/pages/ProcessRecording";
+import { AppProviders } from "./support/AppProviders";
 
-vi.mock("react-router", () => ({ Link: () => null, useLocation: () => ({ state: null }) }));
+const route = vi.hoisted(() => ({ key: "initial", search: "" }));
+vi.mock("react-router", () => ({ Link: () => null, useLocation: () => ({ state: null, ...route }) }));
 vi.mock("mammoth", () => ({
   default: { extractRawText: vi.fn(async () => ({ value: "" })) },
 }));
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
-    useUtils: () => ({ customer: { list: { invalidate: vi.fn() } } }),
-    customerGroup: { list: { useQuery: () => ({ data: [] }) } },
+    useUtils: () => ({
+      customer: { list: { invalidate: vi.fn() } },
+      client: { customerGroup: {
+        getMaster: { query: vi.fn(async ({ groupId }: { groupId: number }) => ({ id: groupId })) },
+        directory: { query: vi.fn(async () => [{ id: 2, name: "客户乙", industry: "制造业" }]) },
+      } },
+    }),
+    customerGroup: { directory: { useQuery: () => ({ data: [] }) } },
     customer: {
       createFromPack: { useMutation: () => ({ mutateAsync: vi.fn() }) },
     },
   },
+}));
+vi.mock("../src/features/knowledge-pack/draftArchive", () => ({
+  storeDraftFile: vi.fn(async (_userId: number, _file: File, id?: string) => id ?? "fixture-file"),
+  readDraftFile: vi.fn(async () => null),
+  hydrateDraft: vi.fn(async (_userId: number, state: RecordingDraft) => state),
+  archiveDraft: vi.fn(async () => undefined),
+  listArchivedDrafts: vi.fn(async () => []),
+  readArchivedDraft: vi.fn(async () => null),
 }));
 vi.mock("../src/hooks/useAuth", () => ({
   useAuth: () => ({ user: { id: 1, name: "fixture" } }),
@@ -56,9 +73,10 @@ let root: Root;
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(route, { key: "initial", search: "" });
   localStorage.clear();
   localStorage.setItem(
-    "fde_generate_state",
+    "fde_generate_state:1",
     JSON.stringify({
       step: "upload",
       mode: "audio",
@@ -91,7 +109,7 @@ async function clickByText(text: string) {
 
 describe("知识包生成页的转写取消", () => {
   it("取消转写后回到输入态并保留录音文件", async () => {
-    await act(async () => root.render(createElement(ProcessRecording)));
+    await act(async () => root.render(<AppProviders><ProcessRecording /></AppProviders>));
 
     const input = container.querySelector<HTMLInputElement>('input[type="file"]');
     expect(input).not.toBeNull();
@@ -126,11 +144,46 @@ describe("知识包生成页的转写取消", () => {
     expect(container.textContent).toContain("meeting.wav");
     expect(container.textContent).toContain("开始语音转写");
   });
+
+  it.each(["success", "cancel"])("客户上下文切换后旧转写的 %s 结果不能改写新草稿", async outcome => {
+    let resolve!: (result: TranscriptionResult) => void;
+    let reject!: (error: Error) => void;
+    transcribeMock.mockReturnValueOnce(new Promise<TranscriptionResult>((done, fail) => {
+      resolve = done; reject = fail;
+    }));
+    await act(async () => root.render(<AppProviders><ProcessRecording /></AppProviders>));
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [new File(["audio"], "客户甲.wav", { type: "audio/wav" })] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    await clickByText("开始语音转写");
+    const signal = transcribeMock.mock.calls[0][1]?.signal;
+    expect(container.textContent).toContain("正在语音转写");
+
+    // The new route reopens the account's active customer B draft while A's response remains pending.
+    localStorage.setItem("fde_generate_state:1", JSON.stringify({
+      customerGroupId: 2, customerName: "客户乙", customerIndustry: "制造业",
+      mode: "text", step: "upload", textInput: "客户乙的待处理正文",
+    }));
+    Object.assign(route, { key: "customer-b", search: "?newVisitCustomerGroupId=2" });
+    await act(async () => root.render(<AppProviders><ProcessRecording /></AppProviders>));
+    expect(signal?.aborted).toBe(true);
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="拜访原文"]')?.value).toBe("客户乙的待处理正文");
+
+    await act(async () => {
+      if (outcome === "success") resolve({ text: "客户甲的迟到转写", duration: 1, audio_info: { duration: 1, format: "wav" } });
+      else reject(new CancelledError());
+    });
+    expect(JSON.parse(localStorage.getItem("fde_generate_state:1")!)).toMatchObject({
+      customerGroupId: 2, customerName: "客户乙", textInput: "客户乙的待处理正文", step: "upload",
+    });
+    expect(container.textContent).not.toContain("客户甲的迟到转写");
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="拜访原文"]')?.value).toBe("客户乙的待处理正文");
+  });
 });
 
 describe("知识包生成页的拜访时间上限", () => {
   it("用本地时间给 datetime-local 设置 max=现在+5 分钟，避免误填未来日期", async () => {
-    await act(async () => root.render(createElement(ProcessRecording)));
+    await act(async () => root.render(<AppProviders><ProcessRecording /></AppProviders>));
 
     const input = container.querySelector<HTMLInputElement>(
       'input[type="datetime-local"]'

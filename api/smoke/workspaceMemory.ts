@@ -119,14 +119,8 @@ await memberCaller.requirement.linkSource({
 });
 overview = await ownerCaller.project.getOverview({ projectId: project.id });
 project = overview.project;
-await ownerCaller.requirement.confirm({
-  requirementId: requirement.id,
-  expectedVersion: requirement.version,
-  expectedProjectVersion: project.version,
-  confirmationNote: null,
-});
-overview = await ownerCaller.project.getOverview({ projectId: project.id });
-project = overview.project;
+if (requirement.status !== "confirmed" || requirement.confirmedBy !== member.id)
+  throw new Error("Manual requirement was not confirmed by its creator");
 
 const firstDecision = await memberCaller.decision.create({
   projectId: project.id,

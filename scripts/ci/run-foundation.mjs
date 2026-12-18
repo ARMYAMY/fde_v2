@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { appendMaterialBrowserReport } from "./material-browser-report.mjs";
 
 // tmpfs disappears when the container exits. Export only bounded reports
 // through stdout; the host validates the frames after docker run has finished.
@@ -9,13 +10,17 @@ process.on("exit",()=>{
   for(const name of ["coverage-summary.json","browser-results.json","frontend-type-report.json"]) {
     const filename=path.join("/scratch/reports",name);
     if(!fs.existsSync(filename))continue;
-    let fd;
+    let fd, reportSize;
     try {
       const dir=fs.lstatSync("/scratch/reports");
       if(!dir.isDirectory() || dir.isSymbolicLink())throw Error("Unsafe report directory");
       fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
       const before=fs.fstatSync(fd);
-      if(!before.isFile() || before.nlink!==1 || before.size>2*1024*1024)throw Error("Unsafe report file");
+      reportSize=before.size;
+      const maxBytes=(name==="browser-results.json" ? 4 : 2)*1024*1024;
+      console.log(`FDE_REPORT_SIZE ${JSON.stringify({name,bytes:before.size,maxBytes})}`);
+      if(!before.isFile() || before.nlink!==1)throw Error("Unsafe report file");
+      if(before.size>maxBytes)throw Error("Report exceeds bounded size limit");
       const data=Buffer.alloc(before.size);
       let offset=0;
       while(offset<data.length) {
@@ -37,8 +42,8 @@ process.on("exit",()=>{
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
         }
       }
-    } catch {
-      console.error(`REPORT_EXPORT_FAILED ${name}`);process.exitCode=1;
+    } catch(error) {
+      console.error(`REPORT_EXPORT_FAILED ${name} bytes=${reportSize ?? "unknown"} code=${error.code ?? "INVALID_REPORT"} reason=${String(error.message).slice(0,200)}`);process.exitCode=1;
     } finally {if(fd!==undefined)fs.closeSync(fd);}
   }
 });
@@ -119,6 +124,18 @@ if (["all", "browser"].includes(lane)) {
   });
   check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","production","--outDir","/scratch/browser-public","--emptyOutDir","false"],{...browserEnv, NODE_ENV:"production"});
   check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
-  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv);
+  // The growing serial browser suite needs a finite fifteen-minute cap.
+  // Keep individual/material deadlines and outer container/job caps unchanged.
+  // The outer cap still includes build and material-suite time.
+  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,900_000);
+  const materialEnv = testEnvironment({
+    FEATURE_OPENJIUWEN_KB:"false", FEATURE_PROJECT_UI_V2:"true",
+  });
+  try {
+    check("registered material real queue workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.material.config.ts"],materialEnv,120_000);
+  } finally {
+    appendMaterialBrowserReport("/scratch/reports/browser-results.json", "/scratch/reports/material-results.json",
+      "/vm-fixture/browser-evidence", path.join(materialEnv.FDE_TEST_ROOT, "browser-output"));
+  }
 }
 console.log(`FDE_LANE_PASSED ${lane}`);

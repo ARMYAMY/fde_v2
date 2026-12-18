@@ -1,3 +1,9 @@
+import {
+  requirementOrder,
+  orderRequirementCards,
+} from "../../../../domain/project/requirementOrder";
+import { isBrowserProject } from "./demo/enabled";
+import { TaskCards } from "./TaskCards";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Plus } from "lucide-react";
@@ -84,8 +90,16 @@ function RequirementList({
     )
       reveal(id);
   }
-  const rows =
-    model.local.order === "asc" ? model.reqs : [...model.reqs].reverse();
+  const order = requirementOrder(model.local);
+  // Only the isolated sample derives its stages from the local planning view.
+  const sampleStages = isBrowserProject(props.projectId)
+    ? new Map(
+        model.groups.flatMap(group =>
+          group.rows.map(row => [row.id, group.stage] as const)
+        )
+      )
+    : undefined;
+  const rows = orderRequirementCards(model.reqs, order, sampleStages);
   if (model.error)
     return (
       <div role="alert" className="fp-empty">
@@ -110,16 +124,23 @@ function RequirementList({
               <select
                 className="merge-sort-select"
                 aria-label="需求排序"
-                value={model.local.order}
+                value={order}
                 onChange={e => {
-                  const order = e.target.value === "asc" ? "asc" : "desc";
+                  const next = e.target.value;
+                  if (next !== "stage" && next !== "asc" && next !== "desc")
+                    return;
                   try {
-                    model.setLocal(s => ({ ...s, order }));
+                    model.setLocal(s => ({
+                      ...s,
+                      order: next,
+                      orderExplicit: true,
+                    }));
                   } catch {
                     return;
                   }
                 }}
               >
+                <option value="stage">默认（按阶段排序）</option>
                 <option value="desc">最新在前（倒序）</option>
                 <option value="asc">最早在前（正序）</option>
               </select>
@@ -136,6 +157,19 @@ function RequirementList({
             )}
           </div>
         </header>
+        {model.versionMissing && (
+          <div role="alert" className="mx-3 mb-3 flex flex-wrap items-center gap-2 text-sm text-amber-800 sm:mx-[18px]">
+            <span>未能读取最新项目版本，重试成功后可继续编辑。</span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={model.sorting || model.readingVersion}
+              onClick={() => void model.readOrderVersion()}
+            >
+              重试读取项目版本
+            </Button>
+          </div>
+        )}
         {!rows.length && <p className="fp-empty">暂无项目需求</p>}
         <div className="p15-requirement-list">
           {rows.map(req => (
@@ -156,6 +190,10 @@ function RequirementList({
             />
           ))}
         </div>
+        {model.tasks.some(task => !task.requirements.length) && <section className="mt-4">
+          <h3 className="text-sm font-semibold">待核对归属的历史任务</h3>
+          <TaskCards tasks={model.tasks.filter(task => !task.requirements.length)} model={model} editable />
+        </section>}
       </section>
     </PlanEntrance>
   );

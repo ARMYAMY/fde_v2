@@ -6,3 +6,7 @@ export function customerPath(name: string | null | undefined): string | null {
   if (typeof name !== 'string' || name.trim() === '') return null;
   return `/customers/${encodeURIComponent(name)}`;
 }
+
+export function customerMasterPath(groupId: number): string {
+  return `/customers/profile?groupId=${groupId}`;
+}
