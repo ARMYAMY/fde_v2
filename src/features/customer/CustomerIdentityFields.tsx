@@ -66,7 +66,7 @@ export function CustomerIdentityFields({ value, disabled, onChange }: {
           {value.customerName || `客户 ${value.customerGroupId}`}（已选客户）
         </option>}
         {groups.map(group => <option key={group.id} value={group.id}>
-          {group.name}{group.visits.length > 0 ? `（已有 ${group.visits.length} 次拜访）` : ''}
+          {group.name}{group.visits?.length ? `（已有 ${group.visits.length} 次拜访）` : ''}
         </option>)}
       </select>
       {directory.isLoading && <p role="status" className="text-xs text-zinc-500 mt-1">正在加载已有客户…</p>}

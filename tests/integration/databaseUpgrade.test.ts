@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { fork } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { build } from "esbuild";
 import { beforeAll, expect, it } from "vitest";
@@ -14,7 +14,8 @@ const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).dige
 const bundle = () => readBootstrapBundle(path.resolve("db/bootstrap"));
 const actor = path.join(process.env.FDE_TEST_ROOT!, "database-upgrade", "actor.mjs");
 beforeAll(async () => {
-  await build({ entryPoints: ["tests/support/databaseUpgradeActor.ts"], outfile: actor,
+  await build({ entryPoints: { actor: "tests/support/databaseUpgradeActor.ts", "legacy-access": "db/migrate-access-requests.ts" },
+    outdir: path.dirname(actor), outExtension: { ".js": ".mjs" },
     platform: "node", format: "esm", packages: "external", bundle: true, logLevel: "silent",
     banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' } });
 });
@@ -85,6 +86,58 @@ it("upgrades the eleven-step quote baseline to risk tables without replacing its
   expect(open(filename, db => db.prepare("SELECT name FROM customer_groups").pluck().all())).toEqual(["Preserve quote baseline"]);
   expect(open(filename, db => db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('project_risk_collaborators','project_risk_images','project_risk_image_files') ORDER BY name").pluck().all()))
     .toEqual(["project_risk_collaborators", "project_risk_image_files", "project_risk_images"]);
+});
+
+it("rolls back a failed access-request upgrade, then preserves the exact nineteen-step database and pending requests on retry", () => {
+  const filename = fixture(), current = bundle();
+  // Reconstruct the manifest at 4a135449, including its original list of accepted sources.
+  const manifest = { ...current.manifest, baselineId: "fde-core-20261211-runtime-auxiliary-v1",
+    steps: current.manifest.steps.slice(0, 19), upgradeOrigins: current.manifest.upgradeOrigins!.filter(item => item.stepCount < 19) };
+  const manifestSha256 = hash(JSON.stringify(manifest, null, 2) + "\n");
+  expect(manifestSha256).toBe("722c3c8bca450b5459004873186a4157f8415c69a0875a840e8aaedf2790b169");
+  expect(current.manifest.upgradeOrigins).toContainEqual({ baselineId: manifest.baselineId, manifestSha256, stepCount: 19 });
+  expect(current.steps[19]).toMatchObject({ id: "20261207-access-requests-v1", file: "access-requests.sql" });
+  const historical = { manifest, manifestSha256, steps: current.steps.slice(0, 19) };
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  open(filename, db => db.exec("INSERT INTO customer_groups(id,name,normalized_name) VALUES(770,'Access fixture','access fixture')"));
+  const snapshot = () => open(filename, db => ({
+    users: db.prepare("SELECT * FROM users").all(),
+    customers: db.prepare("SELECT * FROM customer_groups").all(),
+    receipts: db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all(),
+  }));
+  const before = snapshot(), marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  const fingerprint = open(filename, structureFingerprint);
+  expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+
+  const legacyAttempt = spawnSync(process.execPath, [path.join(path.dirname(actor), "legacy-access.mjs")], {
+    env: { ...process.env, DATABASE_PATH: filename }, encoding: "utf8", timeout: 30_000,
+  });
+  expect(legacyAttempt.status).toBe(1);
+  expect(legacyAttempt.stderr).toContain("Managed database: use bootstrap upgrade");
+  expect(open(filename, structureFingerprint)).toBe(fingerprint);
+  expect(snapshot()).toEqual(before);
+
+  // Only the real fixture has this customer. Fail after the table and unique index have been created.
+  const request = `INSERT INTO access_requests(object_type,object_id,applicant_id,reason)
+    SELECT 'customer',id,1,'Synthetic access' FROM customer_groups WHERE id=770;`;
+  const broken = structuredClone(current);
+  broken.steps[19].sql += `\n${request}\n${request}`;
+  expect(() => upgradeDatabase(filename, broken)).toThrow("UNIQUE constraint failed: access_requests");
+  expect(open(filename, structureFingerprint)).toBe(fingerprint);
+  expect(snapshot()).toEqual(before);
+  expect(verifyDatabase(filename, historical).status).toBe("verified");
+
+  expect(upgradeDatabase(filename, current).status).toBe("upgraded");
+  const after = snapshot();
+  expect({ ...after, receipts: after.receipts.slice(0, 19) }).toEqual(before);
+  expect(after.receipts[19]).toMatchObject({ sequence: 19, id: current.steps[19].id, sha256: current.steps[19].sha256 });
+  open(filename, db => db.exec(request));
+  expect(upgradeDatabase(filename, current).status).toBe("verified");
+  expect(snapshot()).toEqual(after);
+  expect(open(filename, db => db.prepare("SELECT object_type,object_id,applicant_id,status FROM access_requests").all()))
+    .toEqual([{ object_type: "customer", object_id: 770, applicant_id: 1, status: "pending" }]);
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
 });
 
 it("refuses mismatched known tables and unexplained objects before any migration write", () => {
@@ -294,7 +347,7 @@ it.each([
   fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
   expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
   expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
-  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261210-customer-material-organization-v1" });
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261207-access-requests-v1" });
   expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
   if (stepCount === 16) {

@@ -343,14 +343,27 @@ describe("visit material registration", () => {
 });
 
 describe("customer read/write matrix (A, B, admin)", () => {
-  it("lets ordinary members read other members' customers but keeps writes owner/admin only", async () => {
-    const f: Seed = seed();
+  it("limits unrelated project owners to directory fields across master and legacy visit routes", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    sqlite.prepare("UPDATE projects SET owner_user_id=? WHERE id=?").run(f.alice.id, f.projectB.id);
+    expect((await f.aliceApi.project.get({ projectId: f.projectB.id })).project.ownerUserId).toBe(f.alice.id);
+    const entry = (await f.aliceApi.customerGroup.directory()).find(row => row.id === groupId);
+    expect(entry).toEqual({ id: groupId, name: f.groupB.name, industry: f.customerB.industry });
+    expect((await f.aliceApi.customerGroup.list()).find(row => row.id === groupId)).toEqual({ id: groupId, name: f.groupB.name });
+    expect((await f.aliceApi.customer.list()).some(row => row.id === f.customerB.id)).toBe(false);
+    const denied = { code: "FORBIDDEN" };
+    await expect(f.aliceApi.customerGroup.getMaster({ groupId })).rejects.toMatchObject(denied);
+    await expect(f.aliceApi.customerGroup.getMaster({ name: f.groupB.name })).rejects.toMatchObject(denied);
+    await expect(f.aliceApi.customerGroup.visits({ groupId })).rejects.toMatchObject(denied);
+    await expect(f.aliceApi.customer.listByName({ name: f.customerB.name })).rejects.toMatchObject(denied);
+    await expect(f.aliceApi.customer.getBySlug({ slug: "customer-b" })).rejects.toMatchObject(denied);
+    expect(await f.bobApi.customerGroup.getMaster({ groupId })).toMatchObject({ id: groupId, canWrite: true });
+    expect(await f.adminApi.customerGroup.getMaster({ groupId })).toMatchObject({ id: groupId });
+  });
 
-    // 读取：A 可以看到 B 的客户与客户资料（只读）。
-    const readByName = await f.aliceApi.customer.listByName({ name: f.customerB.name });
-    expect(readByName.map(row => row.slug)).toContain("customer-b");
-    const readBySlug = await f.aliceApi.customer.getBySlug({ slug: "customer-b" });
-    expect(readBySlug?.userId).toBe(f.bob.id);
+  it("keeps visit writes owner/admin only", async () => {
+    const f = seed();
     expect((await f.aliceApi.painPoint.listByCustomer({ customerId: f.customerB.id })).length).toBeGreaterThan(0);
 
     // 客户主记录写：A 改 B 的客户被拒绝。
@@ -546,9 +559,7 @@ describe("customer group explicit role assignments", () => {
     const carolApi = callerFor(carol);
 
     // 基线：Alice 既不是 B 组最新拜访创建人，也没有显式角色 → 只读。
-    expect(
-      (await f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
-    ).toBe(false);
+    await expect(f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
       f.aliceApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-A改名" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -607,9 +618,7 @@ describe("customer group explicit role assignments", () => {
         notes: "未指派成员写备注",
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(
-      (await carolApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
-    ).toBe(false);
+    await expect(carolApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     // 非“负责人”角色（如未来新增的观察角色）不得被误授权。
     assignGroupRole(f.groupB.id, "observer", carol.id, f.admin.id);
@@ -697,9 +706,7 @@ describe("createFromPack visitAt range", () => {
     expect(rows).toHaveLength(0);
 
     // Alice 仍不是 B 组写权限人（未来日期没有生效）。
-    expect(
-      (await f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
-    ).toBe(false);
+    await expect(f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     // Bob 作为当前最新真实拜访创建人仍可写。
     expect(
       (await f.bobApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite

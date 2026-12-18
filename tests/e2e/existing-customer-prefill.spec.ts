@@ -133,3 +133,44 @@ for (const width of [1440, 1024, 390, 375]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("a restricted directory entry can prefill public customer fields without visit details", async ({ browser, page }, testInfo) => {
+  await loginProjectUser(page, "fixture-admin");
+  const api = projectApi(page);
+  const name = `虚构受限回填-${Date.now()}`;
+  const master = await api.customerGroup.createMaster.mutate({ name, industry: "制造业" });
+  await api.customer.createFromPack.mutate({
+    name, customerGroupId: master.id, slug: `fixture-restricted-prefill-${master.id}`,
+    industry: "制造业", summary: "受限拜访摘要", visitNumber: 1, data: {},
+  });
+  const context = await browser.newContext({ viewport: { width: 375, height: 844 } });
+  try {
+    const separate = await context.newPage();
+    const errors: string[] = [];
+    separate.on("pageerror", error => errors.push(error.message));
+    separate.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await loginProjectUser(separate, "fixture-viewer");
+    const directory = await projectApi(separate).customerGroup.directory.query();
+    expect(directory.find(group => group.id === master.id)).toEqual({ id: master.id, name, industry: "制造业" });
+    await separate.goto("/#/process-recording");
+    const customer = separate.getByRole("combobox", { name: /^客户名称/ });
+    const industry = separate.getByRole("combobox", { name: /^客户行业/ });
+    await expect(customer.locator(`option[value="${master.id}"]`)).toHaveText(name);
+    await customer.selectOption(String(master.id));
+    await expect(industry).toHaveValue("制造业");
+    await industry.selectOption("教育");
+    await separate.reload();
+    await expect(customer).toHaveValue(String(master.id));
+    await expect(industry).toHaveValue("教育");
+    await expect(customer.locator(`option[value="${master.id}"]`)).toHaveText(name);
+    await expect(separate.getByText("受限拜访摘要", { exact: true })).toHaveCount(0);
+    expect(await separate.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    const fields = separate.getByRole("heading", { name: "客户与本次拜访", exact: true }).locator("..");
+    await testInfo.attach("restricted-customer-prefill-375", {
+      body: await fields.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg",
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

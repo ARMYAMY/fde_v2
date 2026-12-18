@@ -182,7 +182,7 @@ test("legacy transcript failures remain errors and a second account cannot read 
     const legacyReads: string[] = [];
     viewer.on("request", request => { if (request.url().includes("visitAnalysis.transcript")) legacyReads.push(request.url()); });
     await viewer.goto(path);
-    await expect(viewer.getByRole("alert")).toContainText("无权查看或处理该拜访的原始资料");
+    await expect(viewer.getByRole("alert")).toContainText("暂无该客户主档的查看权限");
     await expect(viewer.getByText(original, { exact: true })).toHaveCount(0);
     await expect(viewer.getByText("未找到本次拜访的原文。", { exact: true })).toHaveCount(0);
     await expect(viewer.getByText("查看原文", { exact: true })).toHaveCount(0);
@@ -194,7 +194,7 @@ test("legacy transcript failures remain errors and a second account cannot read 
   }
 });
 
-test("a separate read-only session can use customer views without edit controls", async ({ page, browser }) => {
+test("a separate session cannot open customer talk tracks via direct links", async ({ page, browser }) => {
   await loginProjectUser(page);
   const api = projectApi(page);
   const name = `虚构只读会议 ${Date.now()}`;
@@ -207,7 +207,8 @@ test("a separate read-only session can use customer views without edit controls"
     const viewer = await context.newPage();
     await loginProjectUser(viewer, "fixture-viewer");
     await viewer.goto(`/#/customers/profile?groupId=${master.id}&view=talktracks&visit=${visit.slug}`);
-    await expect(viewer.getByText("仅可查看的话术", { exact: true })).toBeVisible();
+    await expect(viewer.getByRole("alert")).toContainText("暂无该客户主档的查看权限");
+    await expect(viewer.getByText("仅可查看的话术", { exact: true })).toHaveCount(0);
     await expect(viewer.getByRole("button", { name: "编辑客户资料", exact: true })).toHaveCount(0);
     await expect(viewer.getByRole("button", { name: "添加话术", exact: true })).toHaveCount(0);
     await expect(projectApi(viewer).aggregate.createTalkTrack.mutate({ customerId: visit.id, script: "未授权修改" }))

@@ -1,4 +1,5 @@
-import { createBusinessId } from "@/lib/businessId";
+import { needsRequirementReason } from "../../../../domain/project/manualRequirements";
+import { useTaskCreation } from "@/features/project/requirements/useTaskCreation";
 import { useRef, useState } from "react";
 import {
   REQUIREMENT_STAGES,
@@ -51,21 +52,16 @@ export function RequirementCard({
     trpc: { context: { fusionProjectId: model.projectId } },
   };
   const update = trpc.requirement.update.useMutation(mutationOptions);
-  const createTasks = trpc.projectPlan.createTasks.useMutation(mutationOptions);
-  const confirmTask =
-    trpc.requirement.confirmAndCreateTask.useMutation(mutationOptions);
-  const pendingCreate = useRef<
-    { kind: "create"; input: Parameters<typeof createTasks.mutateAsync>[0] } |
-    { kind: "confirm"; input: Parameters<typeof confirmTask.mutateAsync>[0] } | null
-  >(null);
-  const [hasPendingCreate, setHasPendingCreate] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmationNote, setConfirmationNote] = useState("");
+  const {
+    addTask, confirming, setConfirming, confirmationNote, setConfirmationNote,
+    hasPendingCreate, newTaskId, clearNewTask,
+  } = useTaskCreation(model, req, stage);
+  const requiresReason = needsRequirementReason(req);
   const canRename =
     !!titles &&
     model.canWrite &&
     model.memoryWrite &&
-    (req.status === "proposed" || model.canManage);
+    (!requiresReason || model.canManage);
   const canAdd =
     model.canWrite &&
     model.planEnabled &&
@@ -75,7 +71,7 @@ export function RequirementCard({
   const canChangeStage = sample
     ? model.canWrite
     : model.canWrite && model.memoryWrite &&
-      (req.status === "proposed" || model.canManage);
+      (!requiresReason || model.canManage);
   function saveStage(change: StageChange, changeReason?: string) {
     return model.run(
       () => update.mutateAsync({ requirementId: req.id, ...change, changeReason }),
@@ -102,7 +98,7 @@ export function RequirementCard({
       expectedVersion: req.version,
       expectedProjectVersion: model.projectVersion,
     };
-    if (req.status !== "proposed") {
+    if (requiresReason) {
       setStageReason("");
       setStageChange(change);
       return;
@@ -127,7 +123,7 @@ export function RequirementCard({
         setEditing(false);
       return;
     }
-    if (req.status !== "proposed" && !reason.trim()) {
+    if (requiresReason && !reason.trim()) {
       notify.error("请填写变更原因");
       return;
     }
@@ -147,71 +143,6 @@ export function RequirementCard({
       )
     )
       setEditing(false);
-  }
-  async function addTask() {
-    const phaseId = model.phases.find(p => p.title === stage)?.id;
-    const task = { title: "新任务", priority: "medium" as const };
-    if (!pendingCreate.current && req.status === "proposed" && !confirming) {
-      setConfirming(true);
-      return;
-    }
-    if (
-      !pendingCreate.current &&
-      req.status === "proposed" &&
-      !confirmationNote.trim() &&
-      !req.sourceCount
-    ) {
-      notify.error("请填写需求确认说明");
-      return;
-    }
-    if (
-      await model.run(async () => {
-        try {
-          pendingCreate.current ??=
-            req.status === "proposed"
-              ? {
-                  kind: "confirm",
-                  input: {
-                    requirementId: req.id,
-                    expectedVersion: req.version,
-                    expectedProjectVersion: model.projectVersion,
-                    confirmationNote: confirmationNote.trim() || null,
-                    task: { ...task, phaseId },
-                    operationId: createBusinessId(),
-                  },
-                }
-              : {
-                  kind: "create",
-                  input: {
-                    projectId: model.projectId,
-                    phaseId,
-                    expectedProjectVersion: model.projectVersion,
-                    tasks: [{ ...task, requirementIds: [req.id] }],
-                    operationId: createBusinessId(),
-                  },
-                };
-          setHasPendingCreate(true);
-          const pending = pendingCreate.current;
-          if (pending.kind === "confirm")
-            await confirmTask.mutateAsync(pending.input);
-          else await createTasks.mutateAsync(pending.input);
-          pendingCreate.current = null;
-        } catch (e) {
-          if (
-            ["CONFLICT", "BAD_REQUEST", "FORBIDDEN", "NOT_FOUND"].includes(
-              (e as { data?: { code?: string } }).data?.code ?? ""
-            )
-          )
-            pendingCreate.current = null;
-          throw e;
-        } finally {
-          setHasPendingCreate(pendingCreate.current !== null);
-        }
-      }, "已新增任务")
-    ) {
-      setConfirming(false);
-      setConfirmationNote("");
-    }
   }
   const notice = titles?.notices[req.id];
   return (
@@ -247,7 +178,7 @@ export function RequirementCard({
                 maxLength={200}
                 onChange={e => setDraft(e.target.value)}
               />
-              {req.status !== "proposed" && (
+              {requiresReason && (
                 <input
                   aria-label="变更原因"
                   placeholder="变更原因"
@@ -407,10 +338,13 @@ export function RequirementCard({
             </form>
           )}
           <TaskCards
+            requirementId={req.id}
             tasks={tasks}
             model={model}
             editable={model.canWrite}
             focusTask={focusTask}
+            newTaskId={newTaskId}
+            onNewTaskHandled={clearNewTask}
           />
         </PlanEntrance>
       )}

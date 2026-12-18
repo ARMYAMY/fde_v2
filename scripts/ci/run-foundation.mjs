@@ -124,10 +124,10 @@ if (["all", "browser"].includes(lane)) {
   });
   check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","production","--outDir","/scratch/browser-public","--emptyOutDir","false"],{...browserEnv, NODE_ENV:"production"});
   check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
-  // The full serial browser suite outgrew the generic four-minute budget.
-  // Keep individual test deadlines and the outer container deadline unchanged.
-  // Preserve the merged #280 suite budget as this shared file is coordinated.
-  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,600_000);
+  // The growing serial browser suite needs a finite fifteen-minute cap.
+  // Keep individual/material deadlines and outer container/job caps unchanged.
+  // The outer cap still includes build and material-suite time.
+  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,900_000);
   const materialEnv = testEnvironment({
     FEATURE_OPENJIUWEN_KB:"false", FEATURE_PROJECT_UI_V2:"true",
   });

@@ -2,7 +2,7 @@ import { createBusinessId } from "@/lib/businessId";
 
 const attempts = new WeakMap<
   File,
-  { projectId: number; stage: string; id: string }
+  { projectId: number; stage: string; id: string; occurredAt: string }
 >();
 export async function uploadLibraryOriginal(
   file: File,
@@ -14,13 +14,13 @@ export async function uploadLibraryOriginal(
   const attempt =
     previous?.projectId === projectId && previous.stage === stage
       ? previous
-      : { projectId, stage, id: createBusinessId() };
+      : { projectId, stage, id: createBusinessId(), occurredAt: new Date().toISOString() };
   attempts.set(file, attempt);
   const form = new FormData();
   form.set("file", file);
   form.set("projectId", String(projectId));
   form.set("expectedProjectVersion", String(version));
-  form.set("occurredAt", new Date().toISOString());
+  form.set("occurredAt", attempt.occurredAt);
   form.set("title", file.name);
   form.set("materialStage", stage);
   form.set("operationId", attempt.id);

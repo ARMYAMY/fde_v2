@@ -13,8 +13,7 @@ for (const width of [1440, 390]) {
     const version = async () => (await api.project.get.query({ projectId })).project.version;
     await api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: await version() });
     const req = await api.requirement.create.mutate({ projectId, title: "日期需求", priority: "medium", expectedProjectVersion: await version() });
-    await api.requirement.confirm.mutate({ requirementId: req.id, expectedVersion: req.version,
-      expectedProjectVersion: await version(), confirmationNote: "合成日期验收" });
+    expect(req.status).toBe("confirmed");
     const [task] = await api.projectPlan.createTasks.mutate({ projectId, expectedProjectVersion: await version(),
       tasks: [{ title: "日期任务", requirementIds: [req.id], priority: "medium" }] });
     const read = async () => (await api.projectPlan.list.query({ projectId })).unassignedTasks.find(row => row.id === task.id)!;
@@ -106,8 +105,7 @@ test("a second account reads people and dates after requirement reassignment", a
   const reqs = [];
   for (const title of ["原需求", "新需求"]) {
     const req = await api.requirement.create.mutate({ projectId, title, priority: "medium", expectedProjectVersion: await version() });
-    await api.requirement.confirm.mutate({ requirementId: req.id, expectedVersion: req.version,
-      expectedProjectVersion: await version(), confirmationNote: "合成联合验收" });
+    expect(req.status).toBe("confirmed");
     reqs.push(req);
   }
   const [task] = await api.projectPlan.createTasks.mutate({ projectId, expectedProjectVersion: await version(),

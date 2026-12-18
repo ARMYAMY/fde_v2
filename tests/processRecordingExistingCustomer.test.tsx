@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
-  directory: { data: undefined as { id: number; name: string; industry: string | null; visits: object[] }[] | undefined, isLoading: false, isError: false, isFetching: false, refetch: vi.fn() },
+  directory: { data: undefined as { id: number; name: string; industry: string | null; visits?: object[] }[] | undefined, isLoading: false, isError: false, isFetching: false, refetch: vi.fn() },
   process: vi.fn(async (_text: string, _metadata: Record<string, unknown>) => '{"customer_summary":"虚构摘要"}'),
   save: vi.fn(async (_input: Record<string, unknown>) => ({ analysisTaskId: null })),
 }));
@@ -66,6 +66,17 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear(); });
 
 describe("#84 已有客户资料回填", () => {
+  it("目录省略受限客户拜访时仍可选择公开名称行业，且不显示拜访次数", async () => {
+    api.directory.data = [...groups, { id: 40, name: "虚构受限客户", industry: "教育" }];
+    await render();
+    expect(select(0).querySelector('option[value="40"]')?.textContent).toBe("虚构受限客户");
+    expect(select(0).querySelector('option[value="10"]')?.textContent).toBe("虚构制造客户（已有 1 次拜访）");
+    await choose(0, "40");
+    expect(select(1).value).toBe("教育");
+    expect(draft()).toMatchObject({ customerGroupId: 40, customerName: "虚构受限客户", customerIndustry: "教育",
+      visitPurpose: "本次目的", participants: "本次参与人" });
+  });
+
   it("选择时带出名称行业，保留本次拜访并把用户手改行业绑定到所选客户保存", async () => {
     await render();
     await choose(0, "10");

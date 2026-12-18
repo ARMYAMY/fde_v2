@@ -1,5 +1,19 @@
 # 项目管理模块
 
+### #325 同一需求内的任务顺序
+
+需求卡片用 [拖动交互](../../../src/features/project/requirements/taskDrag.ts) 和 [保存队列](../../../src/features/project/requirements/useTaskOrder.ts) 调整展示顺序。约束见 [排序契约](../../../contracts/taskOrder.ts) 与 [纯规则](../../../domain/project/taskOrder.ts)。仅需求卡片读取 projectPlan.list 的 taskOrders，日历与甘特仍使用原计划顺序。
+
+projectPlan.reorderTasks 委托 [排序用例](../../../api/application/project/taskOrder.ts) 和 [仓储](../../../db/repositories/project-plan/taskOrder.ts)。在 IMMEDIATE 事务内核对账号、编辑权限、项目及需求范围、唯一归属、版本和完整排列，再由 writeMemoryChange 同步写入项目修订、审计、事件及 Outbox。每条需求最后一条 project_plan.tasks_reordered 事件记录有序关联 ID。关联删除后自动退出，新关联按任务 ID 追加。版本绑定事件及有效关联，重放校验操作者、操作 ID 和原请求内容。保留这些事件是恢复手动顺序的必要条件。
+
+拖动开始时固定预期操作者。服务端以登录态鉴权并比对发起人，重放还需比对原关联集合。队列逐笔保留已确认顺序，账号切换后停止后续提交。长列表以吸顶栏下缘为可见区域上界，顶栏不能接收落点。
+
+接纳排序回执前，若缓存仍为本次提交的起始版本，取消该项目仍在途的计划列表读取。再次核对账号和版本后更新对应需求，避免迟到的旧列表覆盖已确认的顺序，也保留已经读到的新版本。列表回读失败时提示刷新核对。项目版本单独回读，只有最新一轮能更新编辑保护。回读失败时可在需求页重试，确认前暂停排期编辑、新增任务等依赖版本的操作，仍可连续拖动。
+
+[编辑保护](../../../src/features/project/requirements/useTaskOrderGuard.ts)按账号和项目保存在当前会话的 QueryClient 内存中。切换页签时，需求页重建仍能读到在途保存次数、回读序号和版本未确认标记。原请求结束时只更新同一会话的保护状态，退出登录清空。这里不存放任务顺序。
+
+无数据库结构改动。无历史顺序的任务按 ID 展示，回退旧客户端仍可按 ID 查看。验证见 [集成测试](../../../tests/integration/taskOrder.test.ts) 与 [浏览器测试](../../../tests/e2e/task-order.spec.ts)。
+
 负责商机／项目列表与详情、成员、阶段、状态和基础信息；资料／AI、需求计划和交付属于关联子模块，修改时分别核对。主要维护人、替补检查人：待团队指定。
 
 ## 当前实现入口
@@ -128,6 +142,8 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 #213 的任务归属增量入口为 [taskRequirements](../../../api/application/project/taskRequirements.ts) 与 [taskOperations](../../../api/application/project/taskOperations.ts)，界面复用 [TaskRequirementEditor](../../../src/components/project/fusion/TaskRequirementEditor.tsx)。复用既有项目事件保存事务回执，历史异常由管理者核对快照后显式修复，不自动选择归属。兼容、恢复和专属测试见 [#213 说明](../../tasks/213-task-requirements.md)，实际验证状态以对应 PR 为准。
 
+#312 需求页 [TaskCards](../../../src/components/project/fusion/TaskCards.tsx) 仅当项目负责人或管理员查看历史异常任务时挂载既有归属编辑器。普通成员可查看任务，不显示修复入口，也不额外查询归属快照。[异常识别](../../../src/features/project/requirements/useTaskRequirementRepair.ts) 保留无可见归属、多关联、已拒绝的入口。对管理者视口内只有一条可见关联的任务，用 #213 只读快照识别列表过滤掉的其他关联，修复前仍须核对最新快照。当前 FusionPlan 只读，旧 ProjectPlanPanel 保留共享调用。
+
 项目负责人或系统管理员通过需求卡片预览服务端任务集合，确认后在同一写事务中撤回需求和任务。重新校验项目版本、需求版本和任务 ID 及版本。集合变化需重新确认，涉及历史多重归属时提示任务并保留整组数据。任务新增要求一条同项目的有效需求，改挂需要明确原归属。AI 行动项在人工采纳时执行同一约束。
 
 需求修订、任务事件、交付引用和资料原件保留。工作视图、搜索、统计与新的关联选择排除已删除记录。发布前应在一致副本上运行随构建提供的 `migrate-workspace-plan` 扩展迁移，旧库新增可空删除时间和操作者。回退需保留识别删除标记的读写逻辑，直接运行旧版本会重新展示已撤回记录。
@@ -201,3 +217,67 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 ## 资料库代码仓库（#270）
 
 正式资料库通过 `libraryRepositories.list/save/verify` 读取项目仓库、保存登记与按操作者核对回执。普通链接取得稳定的 `link:<uuid>`，绑定使用 `github:<bindingId>`，地址及分支由有效绑定提供。人员引用用户 ID，事务内复查项目访问和新增人员资格。数据层持有 SQLite 事务，登记、版本、回执、项目事件与审计一起提交。第十六步专属 SQL 保留原十五步升级来源。回收、恢复和清除由 #277/#278 接入。整理器与导出仍有历史本机读取路径，须在相应任务中按稳定标识衔接。
+
+## 多文件上传与回执（#275）
+
+独立批次界面按项调用 #274 上传链路，application 协调操作占用/查询，db 仓储在既有事件唯一键上持久化身份并与资料登记事务一起完成成功回执。失败重试复用原UUID，查询重新授权；未知结果不盲目另建资料。名称规则来自 #268，原件/补偿沿用 #274，下载由 #276负责。批次限制、恢复边界和待验收项见[任务记录](../../tasks/275-library-batch.md)。
+
+## 资料库原文件授权下载（#276）
+
+既有 `GET /api/project-files/:sourceDocumentId/download` 保持兼容。路由解析编号与登录态并构造附件响应；[下载应用用例](../../../api/application/project/libraryDownload.ts) 复用项目及原件权限，读取前后核对当前账号、成员及资料归档状态；[资料仓储](../../../db/repositories/project/libraryDownload.ts) 持有原件元数据查询；[文件读取](../../../api/core/project/readLibraryOriginal.ts) 从 #274 登记的唯一 storageKey 读取原字节，拒绝越界路径、链接及非普通文件，并核对登记大小、SHA-256 和读取期间变化。路由不再直接访问 schema/ORM，对应两条架构例外同时移除。此查询不写资料、版本、事件或审计，不改变上传事务。
+
+[下载按钮](../../../src/features/project/library/DownloadOriginalButton.tsx) 每次重新请求服务端，不使用预览缓存或 contentText；网络、权限、资料和文件错误保持为可重试反馈，不将错误响应保存成附件。名称保持 originalFileName 及原始扩展名，title 只用于展示；中文名称通过 filename* 返回，缺原名的历史记录继续使用 download。没有服务端原件的本地资料明确禁用原件下载。所有格式均按 attachment/nosniff/private no-store 响应，HTML 增加 sandbox；ZIP 不解压。无摘要的历史记录兼容读取，但不能宣称已核对上传时摘要。已归档资料沿旧接口拒绝，后续回收/清除由对应任务接续。
+
+[HTTP/文件回归](../../../tests/integration/libraryDownload.test.ts)、[组件回归](../../../tests/libraryDownload.test.tsx) 和 [浏览器验收](../../../tests/e2e/library-download.spec.ts) 覆盖 16 格式上传后第二账号下载校验值、MD/TXT 原编码和空白、撤权/归档/替换发生于读取中、异常原件、中文名、失败重试和刷新。仅定义回归不代表运行通过，实际结果以本任务固定候选的隔离 CI 为准。#275 上传/重试、#268 名称/阶段/列表各自维护，预览与回收链路未迁；回退只撤销本单代码，保留所有原件与元数据。
+
+## 资料名称、阶段与统计（#268）
+
+[独立编辑组件](../../../src/features/project/library/LibraryMetadataEditor.tsx) 固定打开时的资料版本，保存失败保留草稿，丢响应回读当前值，显式核对后才使用新版本重试；现有 Library 页面只挂载与展示。`projectMemory.listSources/updateSourceMetadata` 保留入口、特性开关及可信操作者，将主体交给 [应用用例](../../../api/application/project/libraryMetadata.ts)；[仓储](../../../db/repositories/project/libraryMetadata.ts) 持有同步 IMMEDIATE 事务、范围查询、版本 CAS 和 writeMemoryChange。权限复用 projectScope/canEditProject，不增加第二套授权。
+
+[纯规则](../../../domain/project/libraryMetadata.ts) 统一名称规范、大小写不敏感的有效项目集合查重及阶段数量；[输入契约](../../../contracts/libraryMetadata.ts) 允许仅修改名称或阶段，兼容原 summary/occurredAt 调用。未归档集合一次查询，名称搜索与阶段筛选消费同一列表，分类总数不随搜索减少。旧 null/未知阶段只读映射“其他”，本机旧覆盖不参与共享列表，原本机资料保持且另列。原始文件名/存储/上传人不改；下载名称由 #276 沿 originalFileName，上传通过 #275 消费本单共享规则。
+
+无 schema/迁移改动；未迁的创建文本/链接、归档和 AI 处理入口仍在原模块，回收与永久删除交后续任务。本单不代表资料库整模块迁移。完整基线、分工、实际验证与待验范围见 [任务记录](../../tasks/268-library-metadata.md)。
+
+## 资料库回收站（#277）
+
+[界面](../../../src/components/project/fusion/Library.tsx)在确认对象时固定记录版本，[提交与重试](../../../src/features/project/library/useLibraryRecycle.ts)沿用同一个 operationId。项目成员从 [libraryRecycle.list/change](../../../api/routers/projectLibraryRecycle.ts) 查询及操作，应用重用项目权限。文件和普通仓库要求项目编辑权限，GitHub 绑定同时要求集成开启和项目管理权限。
+
+[事务仓储](../../../db/repositories/project/libraryRecycle.ts)按项目和对象查询最近一次生命周期事件。文件回收改 archivedAt，仓库回收保留原记录和绑定。记录版本、项目版本、事件回执、操作人和审计一并提交。恢复沿用 #268 的文件名称规则和 #270 的仓库名称／地址规则。原件在写事务外核对字节，在事务内复核资格、版本和原件身份。
+
+[普通文件有效性](../../../domain/project/libraryAvailability.ts)约束日常访问。回收前已有的证据关系、抽取文本和旧归档保留原有权限。资料搜索、新 AI 选材、仓库同步和普通项目导出使用有效集合。同步开始时取得的绑定版本和同步状态版本只对应当次操作，晚到的网络结果无法回写到已回收或已恢复的绑定。后续 #278 可按同一个项目、kind、id 和最近的回收事件识别清理对象。依赖和验收见[任务记录](../../tasks/277-library-recycle.md)。
+
+## 资料库预览（#269）
+
+资料名和预览按钮打开同一个[预览弹窗](../../../src/features/project/library/LibraryPreview.tsx)。每次打开和重试都按项目重新查询普通资料列表，取得原件时使用 [#276 授权读取](../../../api/application/project/libraryDownload.ts)。关闭或切换资料会取消读取、释放媒体 URL 和 PDF 渲染资源。独立下载按钮再次请求原件并重新鉴权。
+
+[格式规则](../../../src/features/project/library/previewFormat.ts)使用服务端原始文件名与 MIME。PDF 逐页绘制，图片和 MP3 使用浏览器控件，文本按 BOM 解码为纯文本，长文本可下载阅读；Office、HTML 和 ZIP 显示格式提示。旧资料只展示服务器实际留存的正文、摘要或来源。本地遗留条目提示缺少服务端原件。#277 负责回收状态与普通读取门禁，联验时使用同一地址重新请求，覆盖回收后拒绝、恢复后按当前权限读取。
+
+## 服务端项目资料包（#305）
+
+[导出接口](../../../api/interfaces/project/exportZip.ts)向[应用层](../../../api/application/project/exportZip.ts)传入会话和选择。应用层校验清单，组合 Markdown 和授权附件，调用[安全路径规则](../../../domain/project/exportZipPaths.ts)、[打包与交付](../../../api/core/project/projectZip.ts)和[导出审计](../../../db/repositories/project/exportZipAudit.ts)。文件写入前解除临时路径，取消时关闭文件并归还并发槽。见[任务记录和专项测试](../../tasks/305-project-zip.md)。
+
+## 资料库回收站彻底删除（#278）
+
+在[回收站](../../../src/features/project/library/LibraryRecycleBin.tsx)中，项目管理者可针对一条真实回收记录查看删除影响并二次确认。[libraryRecycle 路由](../../../api/routers/projectLibraryRecycle.ts)使用[共享契约](../../../contracts/projectLibraryPurge.ts)解析请求，[应用用例](../../../api/application/project/libraryPurge.ts)复核当前权限、版本、最近一次回收事件和引用。[引用仓储](../../../db/repositories/project/libraryPurgeReferences.ts)识别须完整保留的历史、跨项目共享原件和本地仓库绑定；[整理任务仓储](../../../db/repositories/project-ai/organizeRepository.ts)在写入选材范围前复核资料有效性。
+
+[事务仓储](../../../db/repositories/project/libraryPurge.ts)把业务删除及审计回执一起提交，再交[文件清理](../../../api/core/project/cleanLibraryOriginal.ts)处理确认的单个原件。失败时保留待清理回执及容量占用，可按原操作重试。删除链接或绑定不访问远端 Git。[任务记录](../../tasks/278-library-purge.md)给出引用规则、共享文件边界、旧数据处理和回退限制。
+
+### 项目导出清单（#303）
+
+[导出弹窗](../../../src/components/project/fusion/ProjectExport.tsx) 通过 [清单路由](../../../api/routers/projectExport.ts) 请求六模块数量。正式项目只使用服务端数据，浏览器样例单独进入 useSampleInventory。依据[选择契约](../../../contracts/projectExport.ts)和[清单规则](../../../domain/project/exportInventory.ts)投影 Markdown 章节或 ZIP 目录。历史可单选，图片只随 ZIP 对应模块导出。
+
+[应用入口](../../../api/application/project/exportInventory.ts) 在[同一读事务](../../../db/repositories/project/exportInventory.ts)中校验当前账号、可读项目和编辑权限。管理员或有项目读取权的非观察员有效成员可以导出。原件另按管理员或有效成员校验。沿用需求的七阶段分类、当前发布架构版本、未删除的业务行、有效图片、未归档资料和 #270 仓库范围。只有登记了存储标识的可读原件计入字节，文件内容完整性由实际读取方核验。读取失败阻止下载，保留选择供重试。
+
+#304、#305 使用 requireExportInventory(actor,input) 的内部结果及[展示信息](../../../db/repositories/project/exportDisplay.ts)，文件读取后重新验证，变化时丢弃结果并刷新。快照绑定账号和全部展示范围，未选模块变化也可能要求重新确认。#306 仅在选择历史时纳入审核版本、批次和来源。待两个格式的服务端下载接入后移除 [下载调度](../../../src/features/project/export/download.ts) 的过渡调用。
+
+复用合成约定见 [HTTP 用例](../../../tests/integration/exportInventory.test.ts) 和[浏览器用例](../../../tests/e2e/export-inventory.spec.ts)。项目 A 设 owner、member、outsider，项目 B 无关。合成原件与纯文本分开计数，覆盖回收恢复、同数量变更、无效选择、权限撤销、双浏览器及失败重试。静态检查不替代隔离 CI。
+
+## 手动需求与直接新增任务（#321）
+
+[需求路由](../../../api/routers/requirement.ts) 保留参数、登录及功能开关检查。[需求用例](../../../api/application/project/requirements.ts) 编排列表、查重、手动创建与修改。[仓储](../../../db/repositories/project/requirements.ts) 在同步写事务中读取最新账号、项目和成员关系，复用项目编辑权限、版本校验与 writeMemoryChange。手动创建一次写入 confirmed，创建与确认使用同一真实操作者和时间，确认说明留空，创建事件记录 manual 来源与状态，无额外审批事件。
+
+列表与写入均按同项目、同对象、同创建人的 human 来源 requirement.created 事件及 v0 唯一键识别手动记录。服务端重新读取来源，[修改规则](../../../domain/project/manualRequirements.ts) 仅允许对手动正式需求的名称、阶段免填原因。修订仍记录操作者、时间和前后值，无原因用空串。其他正式字段、AI 接纳记录及来源不明的正式记录保留原管理权限及原因要求。保留原草稿确认和 AI 审核链路，不迁移历史数据。
+
+[新增任务交互](../../../src/features/project/requirements/useTaskCreation.ts) 复用 projectPlan.createTasks 和 #213 的单一归属、版本及操作回执。首次和后续均直接关联当前手动需求，按回执 ID 选中新任务名称。结果不明时重放同一操作。验证入口为 [HTTP 权限与回滚](../../../tests/integration/authHttp.test.ts)、[AI 接纳](../../../api/services/projectAiWorkflow.test.ts) 和 [任务归属浏览器回归](../../../tests/e2e/task-requirements.spec.ts)。回退代码时保留已确认需求、任务、事件、修订和审计记录。
+
+[任务卡片](../../../src/components/project/fusion/TaskCards.tsx) 自动或手动开始改名时固定初始名称、任务版本及项目版本。后台回读不更新编辑基线。名称去除首尾空白后未变则直接退出，不查重、不写入。实际改名按打开时的版本提交，冲突时显示当前名称并保留草稿。用户核对后可按当前版本继续编辑，再次提交时重新查重。[双账号回归](../../../tests/e2e/task-titles.spec.ts) 覆盖断线重连回读后两种入口的失焦行为和冲突恢复。

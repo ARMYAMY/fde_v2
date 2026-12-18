@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { transferCustomerOwnerInput } from "@contracts/customerOwner";
+import { transferCustomerOwner } from "../application/customer/transferOwner";
 import { TRPCError } from "@trpc/server";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { createRouter, protectedQuery } from "../middleware";
@@ -19,10 +21,10 @@ import {
 import {
   createCustomerMaster,
   linkLegacyCustomerVisits,
-  listCustomerDirectory,
-  readCustomerMaster,
   updateCustomerMaster,
 } from "../services/customerMaster";
+
+import { directoryAccess, listCustomerDirectory, readCustomerMaster, requireMasterRead } from "../application/customer/masterRead";
 
 const MasterFields = z.object({
   name: z.string().trim().min(1, "请输入客户名称").max(200),
@@ -32,11 +34,14 @@ const MasterFields = z.object({
 const GroupId = z.number().int().positive();
 
 export const customerGroupRouter = createRouter({
-  directory: protectedQuery.query(() => listCustomerDirectory()),
+  directory: protectedQuery.query(({ ctx }) => listCustomerDirectory(ctx.user)),
 
   getMaster: protectedQuery
     .input(z.union([z.object({ groupId: GroupId }), z.object({ name: z.string().min(1) })]))
     .query(({ input, ctx }) => readCustomerMaster(ctx.user, input)),
+
+  transferOwner: protectedQuery.input(transferCustomerOwnerInput)
+    .mutation(({ ctx, input }) => transferCustomerOwner(ctx.user.id, input)),
 
   createMaster: protectedQuery.input(MasterFields)
     .mutation(({ input, ctx }) => createCustomerMaster(ctx.user, input)),
@@ -47,7 +52,7 @@ export const customerGroupRouter = createRouter({
   // ── 全部客户分组（供录入页下拉选择）──
   // 兜底：历史数据里的 customers 可能尚未回填 customer_group_id（migrate-v2 只在
   // 部署路径上执行）。这里按客户名幂等地补建分组并回填，保证下拉不为空。
-  list: protectedQuery.query(async () => {
+  list: protectedQuery.query(async ({ ctx }) => {
     const db = getDb();
     db.transaction(linkLegacyCustomerVisits, { behavior: "immediate" });
     // 口径：v2.1 中一行 customers 就是一次真实拜访（每行有独立 visit_at / 原稿 /
@@ -65,7 +70,9 @@ export const customerGroupRouter = createRouter({
       .leftJoin(customers, eq(customers.customerGroupId, customerGroups.id))
       .groupBy(customerGroups.id)
       .orderBy(desc(customerGroups.updatedAt));
-    return groups;
+    const readable = directoryAccess(ctx.user);
+    return groups.map((group): { id: number; name: string; visitCount?: number; lastVisitAt?: number | null } =>
+      readable(group.id) ? group : { id: group.id, name: group.name });
   }),
 
   // ── 新建分组（重名时返回已有分组，幂等）──
@@ -98,7 +105,7 @@ export const customerGroupRouter = createRouter({
       const all = await db
         .select({ id: customerGroups.id, name: customerGroups.name, normalizedName: customerGroups.normalizedName })
         .from(customerGroups);
-      return all.filter((g) => g.normalizedName.includes(kw) || kw.includes(g.normalizedName));
+      return all.filter(g => g.normalizedName.includes(kw) || kw.includes(g.normalizedName)).map(({ id, name }) => ({ id, name }));
     }),
 
   // ── 改名（编号不变，历史数据不断链，规范化名同步）──
@@ -112,7 +119,8 @@ export const customerGroupRouter = createRouter({
   // ── 某分组的全部拜访（按业务时间排序）──
   visits: protectedQuery
     .input(z.object({ groupId: z.number().int() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      requireMasterRead(ctx.user, input.groupId);
       const db = getDb();
       return db
         .select({
@@ -137,6 +145,7 @@ export const customerGroupRouter = createRouter({
     .input(z.object({ groupId: z.number().int() }))
     .query(async ({ input, ctx }) => {
       const db = getDb();
+      requireMasterRead(ctx.user, input.groupId);
       const groups = await db
         .select()
         .from(customerGroups)

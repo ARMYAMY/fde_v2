@@ -74,7 +74,7 @@ export async function handleDocumentParseJob(
       sourceDocuments,
       eq(sourceDocuments.id, sourceDocumentExtractions.sourceDocumentId)
     )
-    .where(eq(sourceDocumentExtractions.id, extractionId))
+    .where(and(eq(sourceDocumentExtractions.id, extractionId), isNull(sourceDocuments.archivedAt)))
     .limit(1);
   const row = rows[0];
   if (!row) throw new Error("解析记录不存在");
@@ -179,11 +179,10 @@ export async function handleProjectOrganizeJob(
     .where(
       and(
         eq(sourceDocuments.projectId, run.projectId),
+        isNull(sourceDocuments.archivedAt),
         inArray(sourceDocuments.id, run.sourceScopeJson)
       )
     );
-  if (sources.length !== run.sourceScopeJson.length)
-    throw new Error("部分项目资料不存在或不属于当前项目");
 
   const failParsing = async (error: unknown) => {
     await database().update(projectAiRuns).set({
@@ -193,6 +192,11 @@ export async function handleProjectOrganizeJob(
     }).where(and(eq(projectAiRuns.id, run.id), sql`${projectAiRuns.status} <> 'done'`));
   };
 
+  if (sources.length !== run.sourceScopeJson.length) {
+    const error = new NonRetryableJobError("部分资料已回收或不属于当前项目，请重新选择有效资料");
+    await failParsing(error);
+    throw error;
+  }
   await database()
     .update(projectAiRuns)
     .set({

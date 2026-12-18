@@ -43,6 +43,7 @@ import {
 import MethodologyEditForm from '@/components/customer/MethodologyEditForm';
 import ProfileEditForm from '@/components/customer/ProfileEditForm';
 import StakeholderCard from '@/components/customer/StakeholderCard';
+import CustomerOwnerDialog from '@/components/customer/CustomerOwnerDialog';
 import CustomerMasterDialog from '@/components/customer/CustomerMasterDialog';
 import type {
   PainPoint, AiOpportunity, TalkTrack,
@@ -308,6 +309,14 @@ export default function CustomerDetail() {
 
   if (visitsLoading) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#ed1c24] animate-spin" /></div>;
+  }
+
+  if ([masterQuery, legacyMasterQuery, primaryVisitsQuery, slugLookupQuery, fallbackVisitsQuery]
+    .some(query => query.error?.data?.code === 'FORBIDDEN')) {
+    return <div className="py-12 text-center">
+      <p role="alert">暂无该客户主档的查看权限</p>
+      <Link className="text-sm underline" to="/customers">返回客户目录</Link>
+    </div>;
   }
 
   if (masterQuery.isError || legacyMasterQuery.isError || (needsLegacyLookup && (
@@ -845,13 +854,14 @@ function CustomerMasterSummary({ master }: {
       <CardContent className="space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-semibold">客户主档</h2>
+          {master.canTransferOwner && <CustomerOwnerDialog key={master.id + ':' + master.ownerUserId} master={master} />}
         </div>
         <dl className="grid grid-cols-2 gap-3 text-sm md:flex md:flex-wrap md:gap-6">
           <div><dt className="text-zinc-500">所属行业</dt><dd className="break-all">{master.industry ?? '—'}</dd></div>
           <div><dt className="text-zinc-500">当前重点方向阶段</dt><dd>{master.focusStageName ?? '—'}</dd></div>
           <div><dt className="text-zinc-500">拜访数</dt><dd>{master.visits.length} 次拜访</dd></div>
           <div><dt className="text-zinc-500">最近拜访</dt><dd>{master.lastVisitAt?.toLocaleDateString('zh-CN') ?? '—'}</dd></div>
-          {master.initialFollowerName && <div><dt className="text-zinc-500">跟进人</dt><dd>{master.initialFollowerName}</dd></div>}
+          <div><dt className="text-zinc-500">客户负责人</dt><dd className="break-all">{master.initialFollowerName || '未指定'}</dd></div>
         </dl>
         {master.visits.length === 0 && <p className="text-sm text-zinc-500">暂无拜访记录</p>}
       </CardContent>
