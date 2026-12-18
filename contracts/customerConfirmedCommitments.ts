@@ -85,3 +85,8 @@ export const commitmentReviewInput = reviewMaterialResultInput.extend({
 
 export type CommitmentReviewDecision = z.infer<typeof commitmentReviewDecision>;
 export type CommitmentReviewInput = z.infer<typeof commitmentReviewInput>;
+export type CommitmentReviewDraft = {
+  [Operation in CommitmentReviewDecision["operation"]]: Omit<
+    Extract<CommitmentReviewDecision, { operation: Operation }>, "expectedCandidateVersion"
+  >;
+}[CommitmentReviewDecision["operation"]];

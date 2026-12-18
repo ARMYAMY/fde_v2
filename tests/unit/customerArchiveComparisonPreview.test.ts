@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { adaptArchiveComparison } from "../../domain/customer/archiveComparisonPreview";
+import { adaptArchiveComparison, commitmentReviewDrafts } from "../../domain/customer/archiveComparisonPreview";
 import { archiveDecisionOptions, previewCustomerArchive, setArchiveDecision } from "../../domain/customer/archivePreview";
+import type { ArchiveDecision } from "../../domain/customer/archivePreview";
 
 type ComparisonResult = Parameters<typeof adaptArchiveComparison>[0];
 type ComparisonItem = ComparisonResult["items"][number];
@@ -30,6 +31,26 @@ function comparison(items: ComparisonResult["items"]): ComparisonResult {
 const decisionId = (candidateId: string, version = 2) => JSON.stringify([candidateId, version]);
 
 describe("将客户档案比对结果转换为累计预览", () => {
+  it("输出固定身份和明确操作字段，数据库候选版本由真实投影提供", () => {
+    const withTarget = { ...oldValue, targetId: 41 };
+    const { groups } = adaptArchiveComparison(comparison([
+      compareItem("date", { oldValues: [withTarget] }),
+      compareItem("new", { status: "supplement", reason: "no_old_value", targetKey: null, oldValues: [] }),
+      compareItem("evidence", { status: "duplicate", reason: "same_values", newValue: commitment, oldValues: [withTarget] }),
+      compareItem("owner", { reason: "different_owners", newValue: { ...commitment, owner: "us" }, oldValues: [withTarget] }),
+    ]), "snapshot", { commitmentMode: true, newEvidenceByCandidateId: new Map([["evidence", { source: "登记版本2的新引文" }]]) });
+    const decisions = new Map<string, ArchiveDecision>([
+      [decisionId("date"), "replace" as const], [decisionId("new"), "append" as const],
+      [decisionId("evidence"), "attach_evidence" as const], [decisionId("owner"), "defer" as const],
+    ]);
+    expect(commitmentReviewDrafts(groups, decisions)).toEqual([
+      { candidateId: "date", candidateVersion: 2, operation: "update", targetId: 41, targetVersion: 3, fields: { dueDate: "2026-12-22" } },
+      { candidateId: "new", candidateVersion: 2, operation: "create" },
+      { candidateId: "evidence", candidateVersion: 2, operation: "attach_evidence", targetId: 41, targetVersion: 3 },
+      { candidateId: "owner", candidateVersion: 2, operation: "defer" },
+    ]);
+    expect(commitmentReviewDrafts(groups, decisions).every(draft => !Object.hasOwn(draft, "expectedCandidateVersion"))).toBe(true);
+  });
   it("保留分组与组内顺序，排除重复项并按档案字段提供可用操作", () => {
     const { groups } = adaptArchiveComparison(comparison([
       compareItem("风险", {

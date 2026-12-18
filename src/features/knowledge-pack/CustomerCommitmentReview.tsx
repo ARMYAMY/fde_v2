@@ -1,11 +1,11 @@
-import type { ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { trpc } from "@/providers/trpc";
 import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
 import type { CustomerCommitmentValue } from "@contracts/customerProfileComparison";
-import type { CustomerCommitmentRecord } from "@contracts/customerConfirmedCommitments";
+import type { CommitmentReviewDraft, CustomerCommitmentRecord } from "@contracts/customerConfirmedCommitments";
 import type { VisitSummary } from "@contracts/visitAnalysis";
 import { compareProfileCandidates } from "../../../domain/customer/compareProfileCandidates";
-import { adaptArchiveComparison } from "../../../domain/customer/archiveComparisonPreview";
+import { adaptArchiveComparison, commitmentReviewDrafts } from "../../../domain/customer/archiveComparisonPreview";
 import type { ArchiveDecisions, ArchiveEvidenceAddition } from "../../../domain/customer/archivePreview";
 import { CustomerProfileComparison } from "@/components/customer/CustomerProfileComparison";
 import CustomerArchiveReview from "@/components/customer/CustomerArchiveReview";
@@ -17,13 +17,15 @@ function comparableValue(item: CustomerCommitmentRecord): CustomerCommitmentValu
   return owner === "customer" || owner === "us" ? { ...item.value, owner } : null;
 }
 
-export function CustomerCommitmentReview({ refValue, rows, readSource, summary, onDecisionsChange }: {
+export function CustomerCommitmentReview({ refValue, rows, readSource, summary, onReviewChange }: {
   refValue: VisitMaterialResultReference;
   rows: readonly CandidateReviewRow[];
   readSource: ComponentProps<typeof FixedAnalysisCandidates>["readSource"];
   summary?: VisitSummary | null;
-  onDecisionsChange?: (decisions: ArchiveDecisions) => void;
+  onReviewChange?: (drafts: readonly CommitmentReviewDraft[]) => void;
 }) {
+  const [selection, setSelection] = useState<{ key: string; decisions: ArchiveDecisions }>(() => ({ key: "", decisions: new Map() }));
+  const notifiedDrafts = useRef<string | null>(null);
   const currentCandidates = rows.flatMap(row => row.current.status === "available" && row.current.value.category === "commitment"
     ? [{ candidateId: row.candidate.id, candidateVersion: row.analysisVersion, value: row.current.value }] : []);
   const query = trpc.visitAnalysis.confirmedCommitments.useQuery({ ...refValue, currentCandidates }, {
@@ -71,7 +73,8 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
   }
   const round = adaptArchiveComparison({ ...result, items: [...items.values()].filter(item => item.groupKey === "commitment") }, snapshot?.archiveSnapshotVersion ?? "unavailable", {
     commitmentMode: true,
-    reviewKey: JSON.stringify([refValue, rows[0]?.analysisVersion, snapshot?.archiveSnapshotVersion ?? "unavailable"]),
+    reviewKey: JSON.stringify([refValue, rows[0]?.analysisVersion, snapshot?.archiveSnapshotVersion ?? "unavailable",
+      snapshot?.canWrite === true, snapshot?.canReview === true]),
     newEvidenceByCandidateId: newEvidence,
   });
   const groups = snapshot ? round.groups.map(group => ({ ...group, candidates: group.candidates.map(candidate => {
@@ -80,6 +83,15 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
       ? { ...candidate, kind: "unresolved" as const, before: null, notice: "当前账号可以查看该承诺，覆盖操作需要对应修改权限。" }
       : candidate;
   }) })) : [];
+  const drafts = selection.key === round.reviewKey && snapshot?.canWrite && snapshot.canReview
+    ? commitmentReviewDrafts(groups, selection.decisions) : [];
+  const draftIdentity = JSON.stringify(drafts);
+  useEffect(() => {
+    if (onReviewChange && notifiedDrafts.current !== draftIdentity) {
+      notifiedDrafts.current = draftIdentity;
+      onReviewChange(drafts);
+    }
+  }, [onReviewChange, draftIdentity, drafts]);
   return <>
     {query.isFetching && <p role="status" className="text-sm text-zinc-500">正在读取授权承诺档案…</p>}
     {query.error && <p role="alert" className="text-sm text-red-700">{query.error.message}
@@ -92,7 +104,8 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
     }} />
     {snapshot?.canReview && !snapshot.canWrite && <p className="text-sm text-zinc-500">当前账号可以核对本次分析，档案变更需要客户维护权限。</p>}
     <fieldset aria-label="承诺候选处置" disabled={!snapshot?.canWrite || !snapshot?.canReview || query.isFetching} className="min-w-0">
-      <CustomerArchiveReview reviewKey={round.reviewKey} groups={groups} onDecisionsChange={onDecisionsChange} />
+      <CustomerArchiveReview reviewKey={round.reviewKey} groups={groups}
+        onDecisionsChange={decisions => setSelection({ key: round.reviewKey, decisions })} />
     </fieldset>
     {historical.length > 0 && <details className="rounded-lg border border-zinc-200 bg-white p-4">
       <summary className="text-sm text-zinc-600">历史与系统行动项（{historical.length}）</summary>

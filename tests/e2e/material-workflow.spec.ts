@@ -131,7 +131,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   await expect(snapshot.getByRole("textbox", { name: "客户现状摘要", exact: true })).toBeVisible();
   await snapshot.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill("人工核对：保存到原拜访。");
   await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("已保存到原拜访");
+  await expect(page.getByRole("status").filter({ hasText: "已保存到原拜访" })).toContainText("已保存到原拜访");
   await page.reload();
   await expect(page.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue("人工核对：保存到原拜访。");
   const beforeReview = await models();
@@ -144,7 +144,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
     await page.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill("A尚未保存的草稿");
     await reviewer.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill("B已保存的修改");
     await reviewer.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
-    await expect(reviewer.getByRole("status")).toContainText("已保存到原拜访");
+    await expect(reviewer.getByRole("status").filter({ hasText: "已保存到原拜访" })).toContainText("已保存到原拜访");
     await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "核对结果已由其他操作修改" })).toBeVisible();
     await page.reload();
@@ -160,7 +160,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
     await page.reload();
     await expect(page.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue("已明确合并A和B的核对结果");
     await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("已保存到原拜访");
+    await expect(page.getByRole("status").filter({ hasText: "已保存到原拜访" })).toContainText("已保存到原拜访");
     await reviewer.reload();
     await expect(reviewer.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue("已明确合并A和B的核对结果");
   } finally { await reviewerContext.close(); }
@@ -322,7 +322,7 @@ for (const width of [1440, 390]) test(`retries the persisted failed material tas
     const reviewed = `人工核对：${width}px原任务失败恢复成功。`;
     await page.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill(reviewed);
     await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("已保存到原拜访");
+    await expect(page.getByRole("status").filter({ hasText: "已保存到原拜访" })).toContainText("已保存到原拜访");
     await page.reload();
     await expect(page.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue(reviewed);
     expect(await api.customer.listByName.query({ name })).toHaveLength(1);
@@ -384,6 +384,38 @@ test("compares fixed commitment candidates with accepted customer facts without 
   expect(pendingReview.items).toHaveLength(4);
   const candidates = page.getByRole("region", { name: "固定分析候选", exact: true });
   await expect(candidates.locator("[data-candidate-id]")).toHaveCount(4);
+  const disposition = page.getByRole("group", { name: "承诺候选处置", exact: true });
+  const plan = disposition.getByRole("combobox", { name: /提供联调计划.*到期日/ });
+  const training = disposition.getByRole("combobox", { name: /安排培训.*到期日/ });
+  const addition = disposition.getByRole("combobox", { name: /新增承诺/ });
+  const evidence = disposition.getByRole("combobox", { name: /发送验收清单.*补充证据/ });
+  await disposition.getByRole("button", { name: "覆盖（2 项）", exact: true }).click();
+  await expect(plan).toHaveValue("replace");
+  await expect(training).toHaveValue("replace");
+  await training.selectOption("defer");
+  await addition.selectOption("append");
+  await evidence.selectOption("attach_evidence");
+  await disposition.getByRole("button", { name: "预览档案变更", exact: true }).click();
+  const preview = disposition.getByRole("region", { name: "累计档案预览", exact: true });
+  await expect(preview).toBeVisible();
+  await expect(disposition.getByRole("status")).toHaveText("2 项拟变更 · 1 项证据补充 · 1 项暂缓");
+  await expect(preview).toContainText("2026-12-25");
+  await expect(preview).toContainText("准备部署手册");
+  await expect(preview.getByRole("heading", { name: "暂缓项", exact: true })).toBeVisible();
+  await expect(preview).toContainText("安排培训");
+  await expect(preview).toContainText("新增来源");
+  await expect(preview).toContainText(reviewCommitmentFixture.commitments[0].quote);
+  await expect(preview).toContainText("拟补充分配建议");
+  const evidenceChange = preview.locator("li").filter({ has: page.getByRole("heading", { name: "发送验收清单 · 补充证据", exact: true }) });
+  await expect(evidenceChange.getByText("正式承诺", { exact: true })).toBeVisible();
+  await expect(evidenceChange.getByText("预览后承诺", { exact: true })).toBeVisible();
+  await expect(evidenceChange.locator("dd").filter({ hasText: "2026-12-20" })).toHaveCount(2);
+  await plan.selectOption("");
+  await expect(disposition.getByRole("status")).toHaveText("1 项拟变更 · 1 项证据补充 · 1 项暂缓");
+  await expect(preview.getByRole("heading", { name: "提供联调计划 · 到期日", exact: true })).toHaveCount(0);
+  expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
+  await plan.selectOption("replace");
+  await expect(disposition.getByRole("status")).toHaveText("2 项拟变更 · 1 项证据补充 · 1 项暂缓");
 
   for (const width of [1440, 1024, 390, 375]) {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
@@ -408,8 +440,18 @@ test("compares fixed commitment candidates with accepted customer facts without 
     await info.attach(`commitment-comparison-${width}`, {
       body: await candidates.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
     });
+    await expect(preview).toBeVisible();
+    await info.attach(`commitment-archive-preview-${width}`, {
+      body: await preview.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+    });
   }
 
+  await disposition.getByRole("button", { name: "退出预览", exact: true }).click();
+  await expect(preview).toBeHidden();
+  await expect(plan).toHaveValue("replace");
+  await expect(training).toHaveValue("defer");
+  await expect(addition).toHaveValue("append");
+  await expect(evidence).toHaveValue("attach_evidence");
   const snapshotAfter = await api.visitAnalysis.confirmedCommitments.query(reviewRef);
   expect(snapshotAfter.items).toEqual(snapshotBefore.items);
   expect(snapshotAfter.archiveSnapshotVersion).toBe(snapshotBefore.archiveSnapshotVersion);
@@ -418,6 +460,9 @@ test("compares fixed commitment candidates with accepted customer facts without 
   await page.reload();
   await expect(candidates.locator('[data-candidate-id="commitment:customer:0"]').getByText("重复", { exact: true })).toBeVisible();
   await expect(candidates.locator('[data-candidate-id="commitment:customer:3"]').getByText("无旧值", { exact: true })).toBeVisible();
+  await expect(disposition.getByRole("combobox")).toHaveCount(4);
+  for (const control of [plan, training, addition, evidence]) await expect(control).toHaveValue("");
+  await expect(preview).toBeHidden();
   expect((await api.visitAnalysis.confirmedCommitments.query(reviewRef)).items).toEqual(snapshotBefore.items);
   expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
   expect(await api.candidate.inbox.query({ customerGroupId: visit.customerGroupId, sourceVisitId: visit.visitId, status: "pending", limit: 50 })).toEqual(pendingReview);

@@ -1,5 +1,7 @@
 import type { ActionItemCandidatePayload } from "../../contracts/visitAnalysis";
-import type { ArchiveEvidenceAddition, ArchiveReviewCandidate } from "./archivePreview";
+import type { CommitmentReviewDraft } from "../../contracts/customerConfirmedCommitments";
+import { archiveDecisionOptions } from "./archivePreview";
+import type { ArchiveDecisions, ArchiveEvidenceAddition, ArchiveReviewCandidate } from "./archivePreview";
 
 type CommitmentDetails = Pick<ActionItemCandidatePayload, "owner" | "dueDate">;
 type ComparisonValue = Readonly<{ category: string; content: string; person?: string } & Partial<CommitmentDetails>>;
@@ -141,4 +143,40 @@ export function adaptArchiveComparison<Item extends ComparisonItem>(
     reviewKey: options?.reviewKey ?? JSON.stringify([result.customerGroupId, result.visitId, result.summaryId, archiveSnapshotVersion]),
     groups: [...groups.values()],
   };
+}
+
+export function commitmentReviewDrafts<Item extends ComparisonItem>(
+  groups: readonly { candidates: readonly ComparedCandidate<Item>[] }[],
+  decisions: ArchiveDecisions,
+): CommitmentReviewDraft[] {
+  const drafts: CommitmentReviewDraft[] = [];
+  for (const group of groups) {
+    for (const candidate of group.candidates) {
+      const decision = decisions.get(candidate.id);
+      if (!decision || !archiveDecisionOptions(candidate).includes(decision)) continue;
+      const { source } = candidate;
+      const identity = { candidateId: source.candidateId, candidateVersion: source.candidateVersion };
+      if (decision === "defer") {
+        drafts.push({ ...identity, operation: "defer" });
+        continue;
+      }
+      if (candidate.kind === "new" && decision === "append") {
+        drafts.push({ ...identity, operation: "create" });
+        continue;
+      }
+      const [old] = source.oldValues;
+      if (!old?.targetId || !Number.isSafeInteger(old.targetId) || old.targetId <= 0
+        || !Number.isSafeInteger(old.version) || old.version < 0) continue;
+      const target = { targetId: old.targetId, targetVersion: old.version };
+      if (candidate.kind === "evidence" && decision === "attach_evidence") {
+        drafts.push({ ...identity, ...target, operation: "attach_evidence" });
+      }
+      if (candidate.kind === "single" && decision === "replace" && source.newValue.category === "commitment"
+        && (source.reason === "additional_due_date" || source.reason === "different_due_dates")
+        && source.newValue.dueDate !== undefined) {
+        drafts.push({ ...identity, ...target, operation: "update", fields: { dueDate: source.newValue.dueDate } });
+      }
+    }
+  }
+  return drafts;
 }
