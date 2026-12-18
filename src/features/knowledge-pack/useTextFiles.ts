@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { createBusinessId } from '@/lib/businessId';
-import { readTextFile, textFileInput } from './textFiles';
+import { readTextFile, textFileInput, validateTextFile } from './textFiles';
 import type { TextFileEntry } from './textFiles';
+import { storeDraftFile } from './draftArchive';
 
 /** 选择时固定顺序；代次和条目身份共同隔离手改、移除及离页后的迟到读取。 */
 export function useTextFiles(initial: { textFiles: TextFileEntry[]; textInput: string },
-  onChange: (input: ReturnType<typeof textFileInput>) => void) {
+  onChange: (input: ReturnType<typeof textFileInput>) => void, userId?: number) {
   const files = useRef(initial.textFiles);
   const generation = useRef(0);
   const fallback = useRef(initial.textInput);
@@ -24,19 +25,28 @@ export function useTextFiles(initial: { textFiles: TextFileEntry[]; textInput: s
     onChange(input);
   };
 
+  const replace = (next: TextFileEntry[], textInput: string) => {
+    generation.current++;
+    files.current = next;
+    fallback.current = textInput;
+  };
+
   const append = (selected: File[]) => {
     if (!selected.length) return;
     const request = generation.current;
     // 与原入口一致：重新选择可恢复上次失败；已读及仍在读取的文件继续保留。
     const added: TextFileEntry[] = selected.map(file => ({
-      id: createBusinessId(), name: file.name, size: file.size, status: 'reading', text: '',
+      id: createBusinessId(), name: file.name, size: file.size, status: 'reading', text: '', originalFile: file, fileStorageId: userId === undefined ? undefined : createBusinessId(),
     }));
     files.current = [...files.current.filter(file => file.status !== 'invalid'), ...added];
     publish(true);
     selected.forEach(async (file, index) => {
       let result: Partial<TextFileEntry>;
       try {
-        result = { text: await readTextFile(file), status: 'ready' };
+        validateTextFile(file);
+        if (userId !== undefined) await storeDraftFile(userId, file, added[index].fileStorageId);
+        const text = await readTextFile(file);
+        result = { text, status: 'ready' };
       } catch (error) {
         result = { status: 'invalid', error: error instanceof Error ? error.message : '文件无法读取。' };
       }
@@ -51,5 +61,5 @@ export function useTextFiles(initial: { textFiles: TextFileEntry[]; textInput: s
     files.current = files.current.filter(file => file.id !== id);
     publish(removed?.status !== 'ready');
   };
-  return { append, remove, clear };
+  return { append, remove, clear, replace };
 }

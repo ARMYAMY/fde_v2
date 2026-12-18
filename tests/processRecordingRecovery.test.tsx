@@ -6,6 +6,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
 
 const api = vi.hoisted(() => ({
   processTranscript: vi.fn(),
@@ -19,6 +20,14 @@ vi.mock("react-router", () => ({
   Link: ({ to, children, ...rest }: { to: string; children?: ReactNode }) => <a href={to} {...rest}>{children}</a>,
 }));
 vi.mock("mammoth", () => ({ default: { extractRawText: vi.fn(async () => ({ value: "" })) } }));
+vi.mock("../src/features/knowledge-pack/draftArchive", () => ({
+  storeDraftFile: vi.fn(async (_userId: number, _file: File, id?: string) => id ?? "fixture-file"),
+  readDraftFile: vi.fn(async () => null),
+  hydrateDraft: vi.fn(async (_userId: number, state: RecordingDraft) => state),
+  archiveDraft: vi.fn(async () => undefined),
+  listArchivedDrafts: vi.fn(async () => []),
+  readArchivedDraft: vi.fn(async () => null),
+}));
 vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, username: "tester", role: "member" } }) }));
 vi.mock("../src/hooks/useAiServiceStatus", () => ({
   useAiServiceStatus: () => ({ available: true, isLoading: false, isError: false, refetch: vi.fn() }),
@@ -39,7 +48,7 @@ import { CancelledError } from "../src/lib/senseaudio";
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
 
-const STORAGE_KEY = "fde_generate_state";
+const STORAGE_KEY = "fde_generate_state:1";
 
 let host: HTMLDivElement;
 let root: Root;

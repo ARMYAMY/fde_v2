@@ -5,6 +5,7 @@ import { createPath, MemoryRouter, Route, Routes, useLocation } from "react-rout
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AppShell from "../src/components/layout/AppShell";
 import ProcessRecording from "../src/pages/ProcessRecording";
+import { AppProviders } from "./support/AppProviders";
 
 vi.mock("mammoth", () => ({ default: { extractRawText: vi.fn() } }));
 vi.mock("../src/hooks/useAuth", () => ({
@@ -61,7 +62,7 @@ async function open(entry: string | { pathname: string; state: { knowledgePackFr
             <Route path="/customers" element={<CurrentRoute />} />
             <Route path="/customers/:customerId" element={<CurrentRoute />} />
             <Route path="/projects/:projectId/*" element={<CurrentRoute />} />
-            <Route path="/process-recording" element={<ProcessRecording />} />
+            <Route path="/process-recording" element={<AppProviders><ProcessRecording /></AppProviders>} />
           </Route>
         </Routes>
       </MemoryRouter>,

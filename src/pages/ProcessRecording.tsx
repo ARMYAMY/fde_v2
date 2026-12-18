@@ -18,14 +18,11 @@ import {
   Type,
 } from 'lucide-react';
 import { useTextFiles } from '@/features/knowledge-pack/useTextFiles';
-import { textFileInput } from '@/features/knowledge-pack/textFiles';
-import type { TextFileEntry } from '@/features/knowledge-pack/textFiles';
 import {
   transcribeAudio,
   processTranscript,
   extractJsonFromResponse,
   isCancelledError,
-  type TranscriptionResult,
 } from '@/lib/senseaudio';
 import { trpc } from '@/providers/trpc';
 import { useAuth } from '@/hooks/useAuth';
@@ -41,68 +38,13 @@ import { KnowledgePackReview } from '@/components/knowledge-pack/KnowledgePackRe
 import { invalidReviewNumbers, reviewRecord } from '@/components/knowledge-pack/reviewFields';
 import { parseMaterialContext } from '@/components/knowledge-pack/materialContext';
 import { ExistingVisitRecording } from '@/components/knowledge-pack/ExistingVisitRecording';
+import { RecordingDraftTransitions } from '@/features/knowledge-pack/RecordingDraftTransitions';
+import { parseNewVisitContext } from '@/features/knowledge-pack/newVisitContext';
+import type { NewVisitContext } from '@/features/knowledge-pack/newVisitContext';
+import { hydrateDraft, storeDraftFile } from '@/features/knowledge-pack/draftArchive';
 import { CustomerIdentityFields } from '@/features/customer/CustomerIdentityFields';
-
- type Step = 'upload' | 'transcribing' | 'processing' | 'review' | 'saved';
- type Mode = 'audio' | 'text';
-
-interface ProcessState {
-  step: Step;
-  mode: Mode;
-  file: File | null;
-  transcript: TranscriptionResult | null;
-  textInput: string;
-  rawResponse: string;
-  parsedJson: object | null;
-  error: string;
-  customerName: string;
-  customerIndustry: string;
-  visitNumber: number;
-  visitPurpose: string;
-  participants: string;
-  customerGroupId: number | null; // v2.1：选中的客户分组（null = 新建）
-  visitAt: string;                // v2.1：真实拜访时间（datetime-local）
-  materialSubmissionId: string | null;
-  textFileName: string | null;
-  textFileStatus: 'reading' | 'invalid' | null;
-  textFiles: TextFileEntry[];
-  reviewNumberDrafts: Record<string, string>;
-}
-
-const STORAGE_KEY = 'fde_generate_state';
-
-function loadSavedState(): Partial<ProcessState> | null {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      return JSON.parse(saved);
-    }
-  } catch { /* ignore */ }
-  return null;
-}
-
-function saveState(state: ProcessState) {
-  try {
-    // Don't save File objects
-    const storable = {
-      ...state,
-      file: null,
-      // 文件正文已逐项保留，草稿不再重复存储合并正文，避免提前耗尽配额。
-      textInput: state.textFiles.some(file => file.status === 'ready') ? '' : state.textInput,
-      transcript: state.transcript ? { text: state.transcript.text } : null,
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(storable));
-    return true;
-  } catch { return false; }
-}
-
-function clearSavedState(materialSubmissionId?: string) {
-  try {
-    if (!materialSubmissionId || loadSavedState()?.materialSubmissionId === materialSubmissionId) {
-      localStorage.removeItem(STORAGE_KEY);
-    }
-  } catch { /* ignore */ }
-}
+import { initialState, restoreDraft, saveState as persistDraft, clearSavedState as removeDraft } from '@/features/knowledge-pack/recordingDraft';
+import type { RecordingDraft as ProcessState, RestoredDraft, Step, Mode } from '@/features/knowledge-pack/recordingDraft';
 
 /** 与后端 visitAt 校验一致的 5 分钟时钟容差；datetime-local 的 max 取本地时间。 */
 const VISIT_AT_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
@@ -120,29 +62,6 @@ function visitAtMaxValue(): string {
   return toDateTimeLocalValue(new Date(Date.now() + VISIT_AT_FUTURE_TOLERANCE_MS));
 }
 
-const initialState: ProcessState = {
-  step: 'upload',
-  mode: 'audio',
-  file: null,
-  transcript: null,
-  textInput: '',
-  rawResponse: '',
-  parsedJson: null,
-  error: '',
-  customerName: '',
-  customerIndustry: '',
-  visitNumber: 1,
-  visitPurpose: '',
-  participants: '',
-  customerGroupId: null,
-  visitAt: '',
-  materialSubmissionId: null,
-  textFileName: null,
-  textFileStatus: null,
-  textFiles: [],
-  reviewNumberDrafts: {},
-};
-
 /** 生成客户知识包的主 CTA：纯色品牌红，禁用态保持高对比，音频/文字两种模式共用。 */
 const processCtaClass = 'w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#ed1c24] text-white text-sm font-medium transition-colors hover:bg-[#d00018] disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-500 disabled:opacity-100';
 
@@ -155,48 +74,6 @@ function interruptedNotice(step: BusyStep): string {
   return step === 'transcribing'
     ? '上次的语音转写在页面刷新时被中断，不会自动重新发起转写。客户信息已保留，请重新选择音频文件后再转写。'
     : '上次的 AI 生成在页面刷新时被中断，不会自动重新发起模型请求。客户信息与已取得的文字已保留，可直接重新生成客户知识包。';
-}
-
-interface RestoredDraft {
-  state: ProcessState;
-  interrupted: BusyStep | null;
-}
-
-/** 恢复草稿：忙状态说明前台请求已随刷新丢失，归一到输入页并提示，绝不自动重发模型请求。 */
-function restoreDraft(): RestoredDraft {
-  const saved = loadSavedState();
-  if (!saved) return { state: initialState, interrupted: null };
-
-  const merged = { ...initialState, ...saved } as ProcessState;
-  // 老草稿仅保留单文件名和正文；作为一份已读取材料继续兼容。
-  merged.textFiles = saved.textFiles ?? (merged.textFileName && merged.textInput ? [{
-    id: 'legacy-text-file', name: merged.textFileName, size: 0,
-    status: 'ready', text: merged.textInput,
-  }] : []);
-  merged.textFiles = merged.textFiles.map(file => file.status === 'reading'
-    ? { ...file, status: 'invalid', error: '文件读取中断，请重新选择文件或修正正文。' } : file);
-  if (merged.textFiles.some(file => file.status === 'ready')) {
-    merged.textInput = textFileInput(merged.textFiles).textInput;
-  }
-  if (merged.textFileStatus === 'reading') {
-    merged.textFileStatus = 'invalid';
-    merged.error = '文件读取中断，请重新选择文件或修正正文。';
-  }
-  if (merged.step === 'transcribing' || merged.step === 'processing') {
-    const interrupted = merged.step;
-    const normalized: ProcessState = {
-      ...merged,
-      step: 'upload',
-      file: null,
-      rawResponse: '',
-      parsedJson: null,
-      error: '',
-    };
-    // 把归一化后的草稿写回，避免再次刷新继续恢复成失去请求关联的忙状态。
-    saveState(normalized);
-    return { state: normalized, interrupted };
-  }
-  return { state: merged, interrupted: null };
 }
 
 function returnDestination(source: unknown) {
@@ -216,22 +93,38 @@ function returnDestination(source: unknown) {
 }
 
 export default function ProcessRecording() {
-  const { search } = useLocation();
+  const location = useLocation();
+  const { user } = useAuth();
+  const search = location.search ?? '';
   const context = parseMaterialContext(search);
+  const newContext = parseNewVisitContext(search);
+  if (newContext === 'invalid' || (newContext && context)) return <main className="p-6"><p role="alert">新拜访客户引用无效，请从客户详情重新进入。</p><Link to="/customers">返回客户总览</Link></main>;
   if (context === 'invalid') return <main className="p-6"><p role="alert">原拜访材料引用不完整或无效，请从客户沟通记录重新进入。不会改为新建拜访。</p><Link to="/customers">返回客户总览</Link></main>;
-  return context ? <ExistingVisitRecording context={context} /> : <NewVisitRecording />;
+  return context ? <ExistingVisitRecording context={context} /> : <NewVisitRecording key={`${user?.id ?? 0}:${location.key ?? 'direct'}:${search}`} context={newContext} />;
 }
 
-function NewVisitRecording() {
-  const { state: navigationState } = useLocation();
-  const back = returnDestination(navigationState?.knowledgePackFrom);
+function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
+  const { user } = useAuth();
+  const userId = user?.id ?? 0;
+  const saveState = (value: ProcessState) => persistDraft(userId, value);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const clearSavedState = (id?: string) => { if (mounted.current) removeDraft(userId, id); };
+  const location = useLocation();
+  const navigationState = location.state;
+  const contextKey = `${location.key ?? 'direct'}:${context?.customerGroupId ?? ''}:${context?.returnTo ?? ''}`;
   const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();
   // Try to restore saved state on mount
-  const [bootState] = useState<RestoredDraft>(restoreDraft);
-  const [state, setState] = useState<ProcessState>(bootState.state);
+  const [bootState] = useState<RestoredDraft>(() => restoreDraft(userId));
+  const [state, setState] = useState<ProcessState>(() => ({ ...bootState.state,
+    returnTo: bootState.state.returnTo ?? (context ? null : navigationState?.knowledgePackFrom ?? null) }));
+  const back = returnDestination(state.returnTo);
+  const [transitionBusy, setTransitionBusy] = useState(false);
+  const audioSelection = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
   const [registeredVisitSlug, setRegisteredVisitSlug] = useState<string | null>(null);
+  const [savedVisitSlug, setSavedVisitSlug] = useState<string | null>(null);
   const [streamText, setStreamText] = useState('');
   const [cancelNotice, setCancelNotice] = useState(() => bootState.interrupted ? interruptedNotice(bootState.interrupted) : '');
   const abortRef = useRef<AbortController | null>(null);
@@ -242,7 +135,6 @@ function NewVisitRecording() {
   const packSaveInFlight = useRef(false);
   const [reviewDraftSaveFailed, setReviewDraftSaveFailed] = useState(false);
   const utils = trpc.useUtils();
-  const { user } = useAuth();
 
   const createFromPack = trpc.customer.createFromPack.useMutation({
     onSuccess: () => {
@@ -250,28 +142,49 @@ function NewVisitRecording() {
       utils.customerGroup.getMaster.invalidate();
       utils.customerGroup.directory.invalidate();
       utils.customerGroup.list.invalidate();
-      clearSavedState();
     },
   });
 
   // Auto-save state to localStorage on every change
   const update = useCallback((partial: Partial<ProcessState>) => {
+    if (!mounted.current) return;
     setState(prev => {
+      if (!mounted.current) return prev;
       const next = { ...prev, ...partial };
       // Don't save if we're in saved state
       if (next.step !== 'saved') {
-        saveState(next);
+        if (!persistDraft(userId, next) && !next.error) {
+          next.error = '浏览器无法保存当前草稿，材料仍在本页。请保留本页并释放存储空间后重试。';
+        }
       }
       return next;
     });
-  }, []);
+  }, [userId]);
 
-  const textFiles = useTextFiles(bootState.state, input => update({ ...input, file: null }));
+  const textFiles = useTextFiles(bootState.state, input => update({ ...input, file: null, audioStorageId: null, audioFileInfo: null }), userId);
+  const replaceDraft = (draft: ProcessState) => {
+    audioSelection.current++;
+    textFiles.replace(draft.textFiles, draft.textInput);
+    setRegisteredVisitSlug(null); setSavedVisitSlug(null); setStreamText(''); setCancelNotice('');
+    setReviewDraftSaveFailed(false); setState(draft);
+  };
+  useEffect(() => {
+    let active = true;
+    const selection = audioSelection.current;
+    if (bootState.interrupted) persistDraft(userId, bootState.state);
+    if (bootState.state.audioStorageId) {
+      void hydrateDraft(userId, bootState.state).then(draft => {
+        if (active && audioSelection.current === selection) setState(previous => ({ ...previous, file: draft.file }));
+      }).catch(failure => { if (active) setCancelNotice(failure instanceof Error ? failure.message : '原音频无法读取，请重新选择。'); });
+    }
+    return () => { active = false; audioSelection.current++; };
+  }, [bootState, userId]);
 
   // ── Mode Switch ─────────────────────────────────────────
 
   const switchMode = (mode: Mode) => {
-    if (materialSaveInFlight.current || state.mode === mode) return;
+    if (transitionBusy || materialSaveInFlight.current || state.mode === mode) return;
+    audioSelection.current++;
     textFiles.clear();
     setStreamText('');
     setCancelNotice('');
@@ -280,13 +193,13 @@ function NewVisitRecording() {
     update({
       step: 'upload', mode, file: null, transcript: null, textInput: '',
       rawResponse: '', parsedJson: null, error: '', materialSubmissionId: null,
-      textFileName: null, textFileStatus: null, textFiles: [], reviewNumberDrafts: {},
+      textFileName: null, textFileStatus: null, textFiles: [], reviewNumberDrafts: {}, audioStorageId: null, audioFileInfo: null,
     });
   };
 
   // ── File Upload (Audio) ─────────────────────────────────
 
-  const handleAudioFileSelect = useCallback((file: File) => {
+  const handleAudioFileSelect = useCallback(async (file: File) => {
     const validTypes = [
       'audio/wav', 'audio/mp3', 'audio/mpeg', 'audio/ogg', 'audio/flac',
       'audio/aac', 'audio/mp4', 'audio/m4a', 'audio/webm', 'video/mp4',
@@ -303,8 +216,16 @@ function NewVisitRecording() {
       update({ error: '文件大小超过 10MB 限制。' });
       return;
     }
-    update({ file, error: '' });
-  }, [update]);
+    const selection = ++audioSelection.current;
+    setState(previous => ({ ...previous, file, audioStorageId: null, audioFileInfo: null, error: '' }));
+    try {
+      const audioStorageId = await storeDraftFile(userId, file);
+      if (selection !== audioSelection.current) return;
+      update({ file, audioStorageId, audioFileInfo: { name: file.name, size: file.size, lastModified: file.lastModified }, error: '' });
+    } catch {
+      if (selection === audioSelection.current) setCancelNotice('浏览器未能持久保存原音频，文件仍在本页。请保留本页，释放存储空间后重新选择。');
+    }
+  }, [update, userId]);
 
   const handleAudioDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -328,7 +249,7 @@ function NewVisitRecording() {
   // ── Step 1: Transcribe (Audio mode) ─────────────────────
 
   const handleTranscribe = async () => {
-    if (!state.file) return;
+    if (transitionBusy || !state.file) return;
     if (!hasTeamAi) {
       update({ error: 'AI服务暂不可用，请联系管理员。' });
       return;
@@ -374,6 +295,7 @@ function NewVisitRecording() {
   // ── Step 2: AI Process ──────────────────────────────────
 
   const handleProcess = async () => {
+    if (transitionBusy) return;
     if (state.mode === 'text' && state.textFileStatus !== null) return;
     if (state.mode === 'text' && state.textInput.length > MAX_VISIT_MATERIAL_LENGTH) {
       update({ error: '正文超过长度限制，请缩短后再生成。' });
@@ -453,7 +375,7 @@ function NewVisitRecording() {
   };
 
   const handleSave = async () => {
-    if (packSaveInFlight.current || !reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || !state.customerName) return;
+    if (transitionBusy || packSaveInFlight.current || !reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || !state.customerName) return;
     if (invalidReviewNumbers(state.reviewNumberDrafts)) return;
     if (!state.customerIndustry) {
       update({ error: '请选择客户行业' });
@@ -463,6 +385,8 @@ function NewVisitRecording() {
       update({ error: '请填写第几次拜访' });
       return;
     }
+    const saveId = state.materialSubmissionId ?? createBusinessId();
+    update({ materialSubmissionId: saveId });
     packSaveInFlight.current = true;
     setSaving(true);
 
@@ -499,8 +423,9 @@ function NewVisitRecording() {
         newCustomerGroupName: state.customerGroupId == null ? state.customerName.trim() : undefined,
         visitAt: visitAtSec,
       });
+      setSavedVisitSlug(slug);
       update({ step: 'saved', error: '' });
-      clearSavedState();
+      clearSavedState(saveId);
       if (result.analysisTaskId) {
         setCancelNotice('材料包已保存，AI 正在后台生成本次拜访总结与环比分析，稍后可在客户详情页查看');
       }
@@ -514,7 +439,7 @@ function NewVisitRecording() {
   };
 
   const handleSaveMaterials = async () => {
-    if (materialSaveInFlight.current || state.textFileStatus === 'reading') return;
+    if (transitionBusy || materialSaveInFlight.current || state.textFileStatus === 'reading') return;
     if (state.textFileStatus === 'invalid') {
       update({ error: '当前文件无法读取，请重新选择文件或修正正文。' });
       return;
@@ -561,6 +486,7 @@ function NewVisitRecording() {
         fileName: state.textFileName ?? undefined,
       });
       setRegisteredVisitSlug(result.slug);
+      setSavedVisitSlug(result.slug);
       update({ step: 'saved', customerName: result.customerName });
       clearSavedState(materialSubmissionId);
       void utils.customer.list.invalidate();
@@ -579,8 +505,9 @@ function NewVisitRecording() {
 
   const handleReset = () => {
     textFiles.clear();
-    setRegisteredVisitSlug(null);
-    setState(initialState);
+    audioSelection.current++;
+    setRegisteredVisitSlug(null); setSavedVisitSlug(null);
+    setState({ ...initialState, returnTo: state.returnTo, handledContextKey: contextKey });
     clearSavedState();
   };
 
@@ -612,10 +539,17 @@ function NewVisitRecording() {
             ? '请选择客户行业。'
             : '';
 
+  const savedVisitPath = savedVisitSlug && state.customerGroupId != null
+    ? `/customers/${encodeURIComponent(state.customerName)}?${new URLSearchParams({ groupId: String(state.customerGroupId), view: 'visits', visit: savedVisitSlug })}`
+    : savedVisitSlug ? `/customers/${encodeURIComponent(savedVisitSlug)}` : '/customers';
+
   // ── Render ──────────────────────────────────────────────
 
   return (
     <div className="mx-auto min-w-0 max-w-6xl space-y-6">
+      <RecordingDraftTransitions key={contextKey} userId={userId} state={state} context={context} contextKey={contextKey}
+        blocked={saving || state.step === 'processing' || state.step === 'transcribing'} onReplace={replaceDraft} onBusy={setTransitionBusy} />
+      <fieldset disabled={transitionBusy} className="contents" aria-label="拜访资料录入">
       {/* Header */}
       <div className="space-y-2">
         <Link to={back.path} replace className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-600 hover:bg-black/5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed1c24]">
@@ -1180,7 +1114,7 @@ function NewVisitRecording() {
             </div>
             <div className="flex justify-center gap-3">
               <Link
-                to={registeredVisitSlug ? `/customers/${encodeURIComponent(registeredVisitSlug)}` : '/customers'}
+                to={savedVisitPath}
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors"
               >
                 {registeredVisitSlug ? '查看沟通记录' : '查看客户知识库'}
@@ -1196,6 +1130,7 @@ function NewVisitRecording() {
           </CardContent>
         </Card>
       )}
+      </fieldset>
     </div>
   );
 }

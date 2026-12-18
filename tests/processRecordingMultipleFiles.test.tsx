@@ -3,6 +3,8 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storeDraftFile } from "../src/features/knowledge-pack/draftArchive";
+import type { RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
 import { MAX_VISIT_MATERIAL_LENGTH } from "../contracts/visitMaterials";
 
 const api = vi.hoisted(() => ({
@@ -16,6 +18,35 @@ vi.mock("react-router", () => ({
   Link: ({ to, children, ...rest }: { to: string; children?: ReactNode }) => <a href={to} {...rest}>{children}</a>,
 }));
 vi.mock("mammoth", () => ({ default: { extractRawText: api.extractRawText } }));
+vi.mock("../src/features/knowledge-pack/draftArchive", () => {
+  const files = new Map<string, { userId: number; file: File }>();
+  return {
+    storeDraftFile: vi.fn(async (userId: number, file: File, requestedId?: string) => {
+      const id = requestedId ?? `fixture-file-${files.size + 1}`;
+      files.set(id, { userId, file });
+      return id;
+    }),
+    readDraftFile: vi.fn(async (userId: number, id: string) => {
+      const saved = files.get(id);
+      return saved?.userId === userId ? saved.file : null;
+    }),
+    hydrateDraft: vi.fn(async (userId: number, state: RecordingDraft) => {
+      const read = (id: string) => {
+        const saved = files.get(id);
+        return saved?.userId === userId ? saved.file : null;
+      };
+      return { ...state,
+        file: state.file ?? (state.audioStorageId ? read(state.audioStorageId) : null),
+        textFiles: state.textFiles.map(entry => ({ ...entry,
+          originalFile: entry.originalFile ?? (entry.fileStorageId ? read(entry.fileStorageId) ?? undefined : undefined),
+        })),
+      };
+    }),
+    archiveDraft: vi.fn(async () => undefined),
+    listArchivedDrafts: vi.fn(async () => []),
+    readArchivedDraft: vi.fn(async () => null),
+  };
+});
 vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, username: "tester", role: "member" } }) }));
 vi.mock("../src/hooks/useAiServiceStatus", () => ({
   useAiServiceStatus: () => ({ available: true, isLoading: false, isError: false, refetch: vi.fn() }),
@@ -42,7 +73,7 @@ vi.mock("../src/providers/trpc", () => ({
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
 
-const STORAGE_KEY = "fde_generate_state";
+const STORAGE_KEY = "fde_generate_state:1";
 const draft = { mode: "text", step: "upload", customerName: "虚构多文件客户", customerIndustry: "制造业", visitNumber: 1 };
 let host: HTMLDivElement;
 let root: Root;
@@ -271,8 +302,22 @@ describe("#55 首次生成的多份转写文字", () => {
     await render();
     await upload([file("保留.md", "有效正文"), large]);
     expect(read).not.toHaveBeenCalled();
+    expect(vi.mocked(storeDraftFile).mock.calls.map(([, stored]) => stored.name)).toEqual(["保留.md"]);
     expect(host.textContent).toContain("文件大小超过 5MB");
     expect(textarea().value).toBe("有效正文");
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
+    expect(api.processTranscript).not.toHaveBeenCalled();
+  });
+
+  it("不支持的格式在持久保存前拒绝，保留手工正文", async () => {
+    const read = vi.fn(async () => bytes("不应读取"));
+    await render();
+    await fill("已有手工正文");
+    await upload([file("不支持.pdf", "", read)]);
+    expect(read).not.toHaveBeenCalled();
+    expect(storeDraftFile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("不支持的文件格式");
+    expect(textarea().value).toBe("已有手工正文");
     expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
     expect(api.processTranscript).not.toHaveBeenCalled();
   });

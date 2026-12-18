@@ -87,3 +87,9 @@ M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../..
 ## 知识包客户选择（#84）
 
 新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源仍由 [customerMaster](../../api/services/customerMaster.ts) 的既有主档优先、有效历史回退规则提供，本批未迁移其 SQL 或改变权限。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。
+
+## 客户详情新拜访与可恢复草稿（#351）
+
+客户详情的记录拜访入口使用 `newVisitCustomerGroupId` 与完整 `returnTo`，由 `src/features/knowledge-pack/newVisitContext.ts` 校验，与原拜访固定材料协议独立。`RecordingDraftTransitions` 通过既有主档授权与公开目录按稳定 ID 读取当前名称行业，组织确认、归档、恢复及历史稿显式导入。`recordingDraft.ts` 保留旧单文件与忙状态恢复，活动草稿改为账号键。`draftArchive.ts` 用 IndexedDB 持久化账号归档及原始 File，事务完成后才替换活动稿。`DraftArchiveControls` 提供当前账号的找回入口，文字读取代次继续由 `useTextFiles` 隔离。
+
+保存复用原 `createFromPack` 与 `saveVisitMaterials` 及 #338 的同一负责人规则，两操作按各自既有资格校验。旧全局稿归属未知，确认导入并校验当前客户访问后迁入账号稿，旧版未留存的原件需重选。定向回归为 `tests/processRecordingCustomerContext.test.tsx`、`tests/processRecordingDraftArchive.test.tsx` 与 `tests/e2e/customer-visit-context.spec.ts`，实际结果绑定本单组合 CI。

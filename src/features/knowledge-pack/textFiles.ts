@@ -8,6 +8,8 @@ export interface TextFileEntry {
   status: 'reading' | 'ready' | 'invalid';
   text: string;
   error?: string;
+  originalFile?: File;
+  fileStorageId?: string;
 }
 
 export function textFileInput(files: TextFileEntry[]) {
@@ -24,12 +26,16 @@ export function textFileInput(files: TextFileEntry[]) {
   };
 }
 
-/** 复用原文字入口的格式、大小、UTF-8 和正文校验，不上传原文件。 */
-export async function readTextFile(file: File): Promise<string> {
+export function validateTextFile(file: File): void {
   if (!['.txt', '.md', '.doc', '.docx'].some(ext => file.name.toLowerCase().endsWith(ext))) {
     throw new Error('不支持的文件格式。请上传 txt, md, doc, docx 格式的文件。');
   }
   if (file.size > 5 * 1024 * 1024) throw new Error('文件大小超过 5MB 限制。');
+}
+
+/** 复用原文字入口的格式、大小、UTF-8 和正文校验，不上传原文件。 */
+export async function readTextFile(file: File): Promise<string> {
+  validateTextFile(file);
   let text: string;
   try {
     const arrayBuffer = await file.arrayBuffer();
