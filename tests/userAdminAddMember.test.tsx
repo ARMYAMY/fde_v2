@@ -260,6 +260,25 @@ describe("成员管理「添加成员」入口", () => {
     expect(findButton("确认添加")!.disabled).toBe(false);
   });
 
+  it("用户名内部空白阻止提交，修正后按裁剪后的用户名登记", async () => {
+    await renderPage();
+    await openAddDialog();
+    await fillMinimalMember();
+    const username = document.querySelector<HTMLInputElement>("#add-member-username")!;
+    await act(async () => setInputValue(username, "sample member"));
+    expect(username.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(username.getAttribute("aria-describedby")!)?.textContent).toContain("用户名不能包含空白字符");
+    expect(findButton("确认添加")!.disabled).toBe(true);
+    expect(api.lastCreate).toBeNull();
+
+    await act(async () => setInputValue(username, " sample-member "));
+    expect(username.getAttribute("aria-invalid")).toBe("false");
+    expect(document.querySelector("#add-member-username-error")).toBeNull();
+    expect(findButton("确认添加")!.disabled).toBe(false);
+    await act(async () => findButton("确认添加")!.click());
+    expect(api.lastCreate?.username).toBe("sample-member");
+  });
+
   it("把复制步骤按钮绑定到 Keycloak 引导文案", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
