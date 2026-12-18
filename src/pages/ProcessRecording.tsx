@@ -918,6 +918,11 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                           <p className="break-all text-sm font-medium text-zinc-900">{file.name}</p>
                           <p className="text-xs text-zinc-500">{file.status === 'reading' ? '正在读取…' : file.status === 'invalid' ? file.error : '已读取'}</p>
                         </div>
+                        {file.status === 'invalid' && (file.fileStorageId || file.originalFile) && <button
+                          type="button" disabled={saving} aria-label={`重新读取 ${file.name}`}
+                          onClick={() => void textFiles.retry(file.id)} className="shrink-0 text-xs text-zinc-600 underline">
+                          重新读取
+                        </button>}
                         <button type="button" aria-label={`移除 ${file.name}`} disabled={saving}
                           onClick={() => textFiles.remove(file.id)}
                           className="flex h-12 w-12 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-[#ed1c24]">
@@ -927,7 +932,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                     ))}
                   </ul>
                 )}
-                {state.textFiles.length > 1 && <p className="text-xs text-zinc-500">按清单顺序合并正文后生成或保存，原文件不会分别保存。编辑下方正文将改为手工输入并清除文件清单。</p>}
+                {state.textFiles.length > 1 && <p className="text-xs text-zinc-500">登记时按清单顺序保存合并正文，原文件保留在当前浏览器的草稿中。编辑下方正文将改为手工输入并清除文件清单。</p>}
 
                 {/* Text input area */}
                 <div
