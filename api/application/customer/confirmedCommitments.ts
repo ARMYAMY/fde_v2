@@ -53,7 +53,7 @@ export function readConfirmedCommitmentsIn(
   });
   const current = input.currentCandidates ?? result.candidates.filter(candidate => candidate.category === "commitment")
     .map(candidate => ({ candidateId: candidate.id, candidateVersion: result.analysisVersion, value: candidate }));
-  const originalTargets = new Map((["customer", "us"] as const).flatMap(owner => {
+  const originalTargets = new Map<string, number | null>((["customer", "us"] as const).flatMap(owner => {
     const entries = owner === "customer" ? result.generatedSummary.commitments.byCustomer : result.generatedSummary.commitments.byUs;
     return entries.map((entry, index) => [`commitment:${owner}:${index}`, entry.existingItemId] as const);
   }));
