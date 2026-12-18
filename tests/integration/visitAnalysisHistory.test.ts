@@ -274,7 +274,7 @@ describe("saved visit analysis history", () => {
     await started;
     const api = f.api;
     const visitId = f.visit.visitId;
-    let nextClaim: Awaited<ReturnType<typeof claimAnalysisTask>> = null;
+    let nextClaim: Awaited<ReturnType<typeof claimAnalysisTask>> | null = null;
     try {
       db.update(schema.analysisTasks).set({
         status: "pending",
