@@ -13,6 +13,7 @@
 | M03 项目列表、详情与可见范围 | [项目列表](../../src/pages/ProjectList.tsx)、[项目详情与六个页签](../../src/pages/ProjectOverview.tsx)、[融合版页面组件](../../src/components/project/fusion)、[项目接口](../../api/routers/project.ts) | [api/services/projectPolicy.test.ts](../../api/services/projectPolicy.test.ts)、[tests/e2e/projects.spec.ts](../../tests/e2e/projects.spec.ts) |
 | M03 项目导出清单 | [弹窗](../../src/components/project/fusion/ProjectExport.tsx)、[选择契约](../../contracts/projectExport.ts)、[授权快照](../../api/application/project/exportInventory.ts)、[读取仓储](../../db/repositories/project/exportInventory.ts) | [HTTP 与数据库](../../tests/integration/exportInventory.test.ts)、[双账号预览](../../tests/e2e/export-inventory.spec.ts) |
 | M04 项目创建、成员、阶段、状态与审计 | [api/services/projectService.ts](../../api/services/projectService.ts)、[contracts/project.ts](../../contracts/project.ts) | [api/services/projectPolicy.test.ts](../../api/services/projectPolicy.test.ts)、[tests/e2e/project-create.spec.ts](../../tests/e2e/project-create.spec.ts) |
+| M05 客户主档与子项写入 | [实际归属查询](../../db/repositories/customer/writeScope.ts)、[子项写守卫](../../api/services/customerPolicy.ts)、[子项](../../api/routers/modules.ts)、[汇总入口](../../api/routers/aggregate.ts) | [移交、拒绝跨客户写入](../../api/routers/customerAccess.test.ts) |
 | M05 客户唯一负责人 | [主档移交](../../src/components/customer/CustomerOwnerDialog.tsx)、[输入约束](../../contracts/customerOwner.ts)、[接口](../../api/routers/customerGroup.ts)、[移交用例](../../api/application/customer/transferOwner.ts)、[授权规则](../../domain/customer/masterAccess.ts)、[事务与审计](../../db/repositories/customer/owner.ts) | [权限与并发](../../api/routers/customerGroup.test.ts)、[双账号交接](../../tests/e2e/customer-master.spec.ts) |
 | M05 客户、客户组、阶段与利益相关人 | [src/pages/CustomerList.tsx](../../src/pages/CustomerList.tsx)、[api/routers/customer.ts](../../api/routers/customer.ts)、[主档读取用例](../../api/application/customer/masterRead.ts)、[权限规则](../../domain/customer/masterAccess.ts)、[读取仓储](../../db/repositories/customer/masterRead.ts) | [api/routers/customerAccess.test.ts](../../api/routers/customerAccess.test.ts)、[tests/customerNavigation.test.tsx](../../tests/customerNavigation.test.tsx) |
 | M06 项目资料、附件、原文、提取与搜索 | [资料库预览](../../src/features/project/library/LibraryPreview.tsx)、 [单文件上传](../../api/application/project/libraryUpload.ts)、 [src/components/project/ProjectMemoryPanel.tsx](../../src/components/project/ProjectMemoryPanel.tsx)、[api/routers/projectMemory.ts](../../api/routers/projectMemory.ts)、[contracts/documentParsing.ts](../../contracts/documentParsing.ts) | [api/routes/projectFiles.test.ts](../../api/routes/projectFiles.test.ts)、[tests/integration/documentFailure.test.ts](../../tests/integration/documentFailure.test.ts) |
@@ -32,7 +33,11 @@
 | M20 CI、构建、测试与发布工具 | [.github/workflows/test-foundation.yml](../../.github/workflows/test-foundation.yml)、[scripts/ci/build-release.mjs](../../scripts/ci/build-release.mjs) | [tests/unit/frontendTypePolicy.test.ts](../../tests/unit/frontendTypePolicy.test.ts)、[tests/unit/environment.test.ts](../../tests/unit/environment.test.ts) |
 | M21 原型、设计素材、内置资料和旧部署入口 | [src/prototype/README.md](../../src/prototype/README.md) | 先确认用途和调用，不预先标记可删 |
 
+M12 首次上传多份转写文字（#55）：页面继续调用现有生成和保存入口；[读取与校验](../../src/features/knowledge-pack/textFiles.ts) 复用原格式解析，[清单与读取代次](../../src/features/knowledge-pack/useTextFiles.ts) 管理有序追加、移除及迟到隔离。多文件保存为一份合并正文，不分别持久化原文件；已保存拜访补录仍由 #78/#209 承接。验证入口为 [组件回归](../../tests/processRecordingMultipleFiles.test.tsx) 和 [浏览器联合生成](../../tests/e2e/multiple-transcripts.spec.ts)。
+
 ## 公共影响与维护规则
+
+M05 客户沟通日期排序（#350）由 [CustomerDetail](../../src/pages/CustomerDetail.tsx) 使用 [纯日期规则](../../domain/customer/visitOrder.ts)，沿用读取仓储的实际拜访时间、登记时间、ID 降序。缺失或非法拜访时间置于有效日期后，显示回退到登记时间或时间未记录。显式 visit 选择和最近已整理过滤保留原入口。回归见 [日期边界](../../domain/customer/visitOrder.test.ts) 与 [正式页面](../../tests/e2e/customer-visit-order.spec.ts)。客户权限、读取编排及其他页面逻辑沿原位置继续迁移。
 
 M08 风险人员保存（#254）：[人员用例](../../api/application/project/riskPeople.ts) 组织权限、版本及事务内操作；[纯人员规则](../../domain/project/riskPeople.ts) 处理去重、角色互斥及历史资格；[人员仓储](../../db/repositories/project-risk/riskPeople.ts) 持有 SQL、同步事务及旧 owner 入口适配。验证入口为 [真实 HTTP/SQLite](../../tests/integration/riskPeople.test.ts) 和 [浏览器](../../tests/e2e/risk-people.spec.ts)，与 #253/#256 的共享整合及未验项见 [本单记录](../team/feature-254-risk-people.md)。
 
@@ -78,3 +83,13 @@ M16 GitHub 同步在[应用层](../../api/application/project/libraryGithubSync.
 M06 项目导出 ZIP（#305）从[下载入口](../../src/features/project/export/downloadZip.ts)到[资料包用例](../../api/application/project/exportZip.ts)，按授权清单复用原件与图片读取。见[模块卡](modules/project.md#服务端项目资料包305)和[验收记录](../tasks/305-project-zip.md)。
 
 M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../../api/routers/projectLibraryRecycle.ts)进入[项目清理用例](../../api/application/project/libraryPurge.ts)。[引用查询](../../db/repositories/project/libraryPurgeReferences.ts)和[事务仓储](../../db/repositories/project/libraryPurge.ts)判定历史保留与当前持有人；[文件清理](../../api/core/project/cleanLibraryOriginal.ts)处理单个已登记原件。[模块卡](modules/project.md#资料库回收站彻底删除278)说明适用权限及恢复入口。
+
+## 知识包客户选择（#84）
+
+新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源仍由 [customerMaster](../../api/services/customerMaster.ts) 的既有主档优先、有效历史回退规则提供，本批未迁移其 SQL 或改变权限。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。
+
+## 客户详情新拜访与可恢复草稿（#351）
+
+客户详情的记录拜访入口使用 `newVisitCustomerGroupId` 与完整 `returnTo`，由 `src/features/knowledge-pack/newVisitContext.ts` 校验，与原拜访固定材料协议独立。`RecordingDraftTransitions` 通过既有主档授权与公开目录按稳定 ID 读取当前名称行业，组织确认、归档、恢复及历史稿显式导入。`recordingDraft.ts` 保留旧单文件与忙状态恢复，活动草稿改为账号键。`draftArchive.ts` 用 IndexedDB 持久化账号归档及原始 File，事务完成后才替换活动稿。`DraftArchiveControls` 提供当前账号的找回入口，文字读取代次继续由 `useTextFiles` 隔离。
+
+保存复用原 `createFromPack` 与 `saveVisitMaterials` 及 #338 的同一负责人规则，两操作按各自既有资格校验。旧全局稿归属未知，确认导入并校验当前客户访问后迁入账号稿，旧版未留存的原件需重选。定向回归为 `tests/processRecordingCustomerContext.test.tsx`、`tests/processRecordingDraftArchive.test.tsx` 与 `tests/e2e/customer-visit-context.spec.ts`，实际结果绑定本单组合 CI。

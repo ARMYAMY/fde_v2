@@ -13,14 +13,14 @@ vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, userna
 vi.mock("../src/hooks/useAiServiceStatus", () => ({ useAiServiceStatus: () => ({ available: true, isLoading: false, isError: false }) }));
 vi.mock("../src/providers/trpc", () => ({ trpc: {
   useUtils: () => ({ customer: { list: { invalidate: api.invalidate } } }),
-  customerGroup: { list: { useQuery: () => ({ data: [{ id: 42, name: "虚构已有企业", visitCount: 1 }], isLoading: false, error: null }) } },
+  customerGroup: { directory: { useQuery: () => ({ data: [{ id: 42, name: "虚构已有企业", industry: "制造业", visits: [{}] }], isLoading: false, error: null }) } },
   customer: { createFromPack: { useMutation: () => ({ mutateAsync: api.save, isPending: false }) } },
 } }));
 
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
 
-const key = "fde_generate_state";
+const key = "fde_generate_state:1";
 const pack = {
   customer_summary: "初始摘要", customer_profile: { name: "虚构客户", regions: ["区域甲"] },
   risks: [{ risk: "待核对", level: "high", evidence: { quote: "原始证据" } }],
