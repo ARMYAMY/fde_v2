@@ -171,11 +171,15 @@ describe('recording draft recovery', () => {
   it('reports local storage failure while preserving the previous persisted and current in-memory draft', () => {
     saveState(7, draft({ textInput: '已保存正文' }));
     const current = draft({ textInput: '页内新正文', file: new File(['audio'], '保留.wav') });
-    vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); });
-    expect(saveState(7, current)).toBe(false);
-    expect(loadSavedState(7)?.textInput).toBe('已保存正文');
-    expect(current.textInput).toBe('页内新正文');
-    expect(current.file?.name).toBe('保留.wav');
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); });
+    try {
+      expect(saveState(7, current)).toBe(false);
+      expect(loadSavedState(7)?.textInput).toBe('已保存正文');
+      expect(current.textInput).toBe('页内新正文');
+      expect(current.file?.name).toBe('保留.wav');
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it('ignores malformed and array-shaped persisted values', () => {

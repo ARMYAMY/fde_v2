@@ -274,7 +274,7 @@ describe("音频选件持久化与移除", () => {
     const first = new File(["first-audio"], "已保存A.wav", { type: "audio/wav" });
     await chooseAudio(first);
     const original = savedDraft();
-    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
     await chooseAudio(new File(["second-audio"], "不能接管B.wav", { type: "audio/wav" }));
     expect(storeFileMock).toHaveBeenCalledOnce();
     expect(container.textContent).toContain(first.name);
