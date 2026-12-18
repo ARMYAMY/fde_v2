@@ -1,6 +1,6 @@
 # 联调服务启动、重启与数据盘演练
 
-本页对应 [Issue #199](https://github.com/ARMYAMY/fde_v2/issues/199)。运行环境是 GitHub 分配给该作业的一次性 Ubuntu 24.04 x86_64 虚拟机。应用由虚拟机内的 systemd（Linux 服务管理器）启动，使用非 root 的 `fde` 账号和独立网络命名空间。测试程序通过该空间的回环地址访问应用。所有账号、项目和磁盘均为本轮合成数据。
+本页对应 [Issue #199](https://github.com/ARMYAMY/fde_v2/issues/199)。运行环境是 GitHub 分配给该作业的一次性 Ubuntu 24.04 x86_64 虚拟机。应用由虚拟机内的 systemd（Linux 服务管理器）启动，使用非 root 的 `fde` 账号。C 第三批的生产模板采用同机回环地址，临时 VM 另加专用网络命名空间，供应用与 Nginx 共用，测试客户端在第二个空间且没有外网路由；测试 drop-in 不交付真实服务器。所有账号、项目和磁盘均为本轮合成数据。
 
 ## 服务从哪里启动
 
@@ -27,4 +27,4 @@
 
 作业成功后，在本次联调包产物中查看 `systemd-vm-report.json`。失败时查看对应步骤与阶段标记，保留原始作业记录。业务数据、账号密码和登录令牌留在临时虚拟机内。
 
-本批验证服务级重启。整机重启后的开机挂载、集团入口与 HTTPS、后台任务中断恢复及真实服务器部署另行验收。[运行包与第一批备份恢复演练](integration-release.md)
+本页验证服务级重启。接着在同一 VM 执行[HTTPS 入口与发布切换](integration-entry-release.md)，额外生成 `entry-release-report.json`，不重复构建另一套应用包。整机重启后的开机挂载、集团实际入口与证书、后台任务中断恢复及真实服务器部署另行验收。[运行包与第一批备份恢复演练](integration-release.md)

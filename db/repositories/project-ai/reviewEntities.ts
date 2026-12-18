@@ -1,4 +1,7 @@
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
+import { readTaskCollaborators, validateTaskPeople } from "../project-plan/taskPeople";
+import { readRiskCollaborators, validateRiskPeople } from "../project-risk/riskPeople";
+import { and, isNull, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   decisionOptions,
   decisions,
@@ -100,7 +103,7 @@ export function countReviewRequirements(
     .select({ id: requirements.id })
     .from(requirements)
     .where(
-      and(eq(requirements.projectId, projectId), inArray(requirements.id, ids))
+      and(isNull(requirements.deletedAt), eq(requirements.projectId, projectId), inArray(requirements.id, ids))
     )
     .all().length;
 }
@@ -112,7 +115,7 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .select()
         .from(requirements)
         .where(
-          and(eq(requirements.id, id), eq(requirements.projectId, projectId))
+          and(isNull(requirements.deletedAt), eq(requirements.id, id), eq(requirements.projectId, projectId))
         )
         .get();
     },
@@ -209,6 +212,7 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .from(projectPlanItems)
         .where(
           and(
+            isNull(projectPlanItems.deletedAt),
             eq(projectPlanItems.id, id),
             eq(projectPlanItems.projectId, projectId),
             eq(projectPlanItems.itemType, itemType)
@@ -217,6 +221,8 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .get();
     },
     createPlanItem(fields: NewPlanItem) {
+      if (fields.itemType === "task")
+        validateTaskPeople(tx, projectId, fields.ownerUserId ?? null, []);
       const code = nextCode(
         tx,
         projectPlanItems,
@@ -237,6 +243,11 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .get();
     },
     updatePlanItem(id: number, fields: PhaseFields | TaskFields) {
+      if ("ownerUserId" in fields) {
+        const collaboratorIds = readTaskCollaborators(tx, projectId)
+          .filter(person => person.taskId === id).map(person => person.userId);
+        validateTaskPeople(tx, projectId, fields.ownerUserId ?? null, collaboratorIds);
+      }
       return tx
         .update(projectPlanItems)
         .set({
@@ -274,11 +285,12 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .select()
         .from(projectRisks)
         .where(
-          and(eq(projectRisks.id, id), eq(projectRisks.projectId, projectId))
+          and(eq(projectRisks.id, id), eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt))
         )
         .get();
     },
     createRisk(fields: RiskFields & { createdBy: number }) {
+      validateRiskPeople(tx, projectId, fields.ownerUserId, []);
       return tx
         .insert(projectRisks)
         .values({
@@ -290,6 +302,15 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
         .get();
     },
     updateRisk(id: number, fields: RiskFields) {
+      const previous = tx.select().from(projectRisks)
+        .where(and(eq(projectRisks.id, id), eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt))).get();
+      if (!previous) throw new TRPCError({ code: "NOT_FOUND", message: "风险不存在或已删除" });
+      const collaboratorIds = readRiskCollaborators(tx, projectId)
+        .filter(person => person.riskId === id).map(person => person.userId);
+      // AI review does not edit the collaborator roster: a conflicting role must be resolved
+      // through the atomic personnel editor instead of silently dropping another assignment.
+      validateRiskPeople(tx, projectId, fields.ownerUserId, collaboratorIds,
+        previous ? { ownerUserId: previous.ownerUserId, collaboratorIds } : undefined);
       return tx
         .update(projectRisks)
         .set({
@@ -297,7 +318,7 @@ export function createReviewEntities(tx: AppTransaction, projectId: number) {
           version: sql`${projectRisks.version} + 1`,
           updatedAt: new Date(),
         })
-        .where(eq(projectRisks.id, id))
+        .where(and(eq(projectRisks.id, id), eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt)))
         .returning()
         .get();
     },

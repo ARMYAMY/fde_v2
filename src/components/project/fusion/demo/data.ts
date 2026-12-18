@@ -7,6 +7,7 @@ export type BrowserData = {
   plan: RouterOutputs["projectPlan"]["list"];
   requirements: RouterOutputs["requirement"]["list"];
   risks: RouterOutputs["projectRisk"]["list"];
+  riskPeople?: Record<number, number[]>;
 };
 
 // Project API timestamps cross the browser storage boundary as ISO strings.

@@ -2,6 +2,8 @@
 
 拿到 Issue 后，先从[模块地图](module-map.md)找页面、接口、规则、数据和测试，再读相关模块卡：[身份与账号](modules/identity.md)、[项目管理](modules/project.md)。日常 Git／PR 规则统一看[开发流程](../team/GIT_WORKFLOW.md)，环境和发布步骤统一看[运维手册](../../scripts/local-ops/README.md)。
 
+客户与知识包的后续接线，先核对[客户、拜访与材料身份](customer-material-identity.md)及[整理、交接与入档状态](customer-organize-lifecycle.md)（#205/#206 评审稿）。两文分别标明现状和待评审目标，不代表 #209、多批材料或入档链已经实现。
+
 ## 当前阶段与启用条件
 
 Issue #112 建立开发基础：长期集成规则、模块地图、双分支 CI 和第一版依赖检查。工程引导见 [PR #113](https://github.com/ARMYAMY/fde_v2/pull/113)，项目读取样板见 [PR #114](https://github.com/ARMYAMY/fde_v2/pull/114)，密码登录样板见 [Issue #115](https://github.com/ARMYAMY/fde_v2/issues/115) 和[身份模块卡](modules/identity.md)，项目基础信息更新样板见 [Issue #118](https://github.com/ARMYAMY/fde_v2/issues/118) 和[项目模块卡](modules/project.md)。A 的密码登录与项目读取已合入 dev-architecture；各项被测提交、CI、评审和合入证据仍以对应 PR／Issue 记录为准。这不表示全仓六层目录已经迁移完成，也不改变 main 发布与服务器操作权限。

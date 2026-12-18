@@ -1,3 +1,4 @@
+import { accessRequestRouter } from "./interfaces/access/search";
 import { createRouter, publicQuery } from "./middleware";
 import { authRouter } from "./routers/auth";
 import { aiSettingsRouter } from "./routers/aiSettings";
@@ -35,6 +36,9 @@ import { projectPlanRouter } from "./routers/projectPlan";
 import { projectStakeholderRouter } from "./routers/projectStakeholder";
 import { projectRiskRouter } from "./routers/projectRisk";
 import { deliveryRouter } from "./routers/delivery";
+import { libraryRecycleRouter } from "./routers/projectLibraryRecycle";
+import { projectExportRouter } from "./routers/projectExport";
+import { libraryRepositoriesRouter } from "./routers/projectLibraryRepositories";
 import { githubIntegrationRouter } from "./routers/githubIntegration";
 import { quoteRouter } from "./routers/quote";
 import { quoteMemoryRouter } from "./routers/quoteMemory";
@@ -47,6 +51,7 @@ import { openjiuwenDataRouter } from "./routers/openjiuwenData";
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
   auth: authRouter,
+  accessRequest: accessRequestRouter,
   aiSettings: aiSettingsRouter,
   userAdmin: userAdminRouter,
   customer: customerRouter,
@@ -81,6 +86,9 @@ export const appRouter = createRouter({
   projectStakeholder: projectStakeholderRouter,
   projectRisk: projectRiskRouter,
   delivery: deliveryRouter,
+  libraryRecycle: libraryRecycleRouter,
+  projectExport: projectExportRouter,
+  libraryRepositories: libraryRepositoriesRouter,
   githubIntegration: githubIntegrationRouter,
   quote: quoteRouter,
   quoteMemory: quoteMemoryRouter,

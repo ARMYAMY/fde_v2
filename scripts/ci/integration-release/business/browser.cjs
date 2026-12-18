@@ -82,6 +82,35 @@ async function createProject(page, name) {
   return project.id;
 }
 
+async function exerciseQuoteContract(page, receipt, create) {
+  const call = async (procedure, input, mutation = false) => {
+    const response = mutation
+      ? await page.request.post("/api/trpc/" + procedure, { data: { json: input }, timeout: 20_000 })
+      : await page.request.get("/api/trpc/" + procedure + "?input=" + encodeURIComponent(JSON.stringify({ json: input })), { timeout: 20_000 });
+    check(response.ok(), procedure + " HTTP " + response.status());
+    return (await response.json()).result?.data?.json;
+  };
+  if (create) {
+    const quote = await call("quote.create", { title: "Synthetic packaged quote", customerName: "Synthetic packaged customer",
+      requestId: "packaged-quote-" + randomUUID(), config: { mode: "project",
+        phases: [{ key: "delivery", name: "Synthetic delivery", lines: [{ roleKey: "developer", days: 2 }] }],
+        expenses: [], taxMode: "exclusive", manualDiscountPercent: 0 } }, true);
+    check(positiveId(quote?.quote?.id), "quote creation returned no ID");
+    receipt.quoteId = quote.quote.id;
+    const result = await call("quoteContract.createFromQuote", { quoteId: receipt.quoteId }, true);
+    check(positiveId(result?.contractId), "contract creation returned no ID");
+    receipt.contractId = result.contractId;
+    for (const status of ["finalized", "signed"]) {
+      const doc = await call("quoteContract.get", { contractId: receipt.contractId });
+      await call("quoteContract.changeStatus", { contractId: receipt.contractId, editToken: doc.editToken, status }, true);
+    }
+  }
+  check(positiveId(receipt.quoteId) && positiveId(receipt.contractId), "missing packaged quote/contract receipt");
+  const contract = await call("quoteContract.get", { contractId: receipt.contractId });
+  check(contract.status === "signed" && contract.quoteId === receipt.quoteId, "signed contract readback differs");
+  await call("quoteContract.reviewFeed", { contractId: receipt.contractId });
+}
+
 async function openLibrary(page, receipt) {
   await page.goto("/#/projects");
   const row = page.getByRole("row", { name: "查看项目 " + receipt.projectName, exact: true });
@@ -175,6 +204,8 @@ async function run() {
       step = "upload original binary through project library";
       receipt.sourceId = await uploadAttachment(page, receipt);
     }
+    step = "quote and contract use before backup or after restore";
+    await exerciseQuoteContract(page, receipt, phase === "create");
     step = "download original from project library and compare bytes";
     await downloadAttachment(page, receipt);
     if (phase === "create")

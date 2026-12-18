@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   projects, requirements, decisions, projectPlanItems, projectRisks,
   projectStakeholders, projectProgressUpdates, deliveryVersions,
@@ -45,6 +45,7 @@ export async function listCandidateSourceExtractions(projectId: number, sourceId
     .where(
       and(
         eq(sourceDocuments.projectId, projectId),
+        isNull(sourceDocuments.archivedAt),
         inArray(sourceDocuments.id, sourceIds)
       )
     )
@@ -62,7 +63,7 @@ export async function loadCandidateProjectContext(projectId: number) {
     getDb()
       .select()
       .from(requirements)
-      .where(eq(requirements.projectId, projectId)),
+      .where(and(isNull(requirements.deletedAt), eq(requirements.projectId, projectId))),
     getDb()
       .select()
       .from(decisions)
@@ -70,11 +71,11 @@ export async function loadCandidateProjectContext(projectId: number) {
     getDb()
       .select()
       .from(projectPlanItems)
-      .where(eq(projectPlanItems.projectId, projectId)),
+      .where(and(isNull(projectPlanItems.deletedAt), eq(projectPlanItems.projectId, projectId))),
     getDb()
       .select()
       .from(projectRisks)
-      .where(eq(projectRisks.projectId, projectId)),
+      .where(and(eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt))),
     getDb()
       .select()
       .from(projectStakeholders)
@@ -97,6 +98,8 @@ export async function listPendingRequirementCandidates(projectId: number) {
       payloadJson: projectAiCandidates.payloadJson,
     })
     .from(projectAiCandidates)
+    .innerJoin(sourceDocuments, and(eq(sourceDocuments.id, projectAiCandidates.sourceDocumentId),
+      eq(sourceDocuments.projectId, projectId), isNull(sourceDocuments.archivedAt)))
     .where(
       and(
         eq(projectAiCandidates.projectId, projectId),
@@ -129,6 +132,7 @@ function findCandidateDuplicate(
       .from(requirements)
       .where(
         and(
+          isNull(requirements.deletedAt),
           eq(requirements.projectId, projectId),
           eq(requirements.title, candidate.title)
         )
@@ -157,6 +161,7 @@ function findCandidateDuplicate(
       .from(projectPlanItems)
       .where(
         and(
+          isNull(projectPlanItems.deletedAt),
           eq(projectPlanItems.projectId, projectId),
           eq(projectPlanItems.itemType, "task"),
           eq(projectPlanItems.title, candidate.title)
@@ -172,6 +177,7 @@ function findCandidateDuplicate(
       .from(projectPlanItems)
       .where(
         and(
+          isNull(projectPlanItems.deletedAt),
           eq(projectPlanItems.projectId, projectId),
           eq(projectPlanItems.itemType, "phase"),
           eq(projectPlanItems.title, candidate.title)
@@ -202,7 +208,8 @@ function findCandidateDuplicate(
       .where(
         and(
           eq(projectRisks.projectId, projectId),
-          eq(projectRisks.description, candidate.description)
+          eq(projectRisks.description, candidate.description),
+          isNull(projectRisks.deletedAt)
         )
       )
       .limit(1)
@@ -246,6 +253,11 @@ function findCandidateDuplicate(
  */
 export function saveCandidateBatch(run: CandidateRun, accepted: ProjectAiCandidate[], makeDedupeKey: CandidateKey) {
   getDb().transaction(tx => {
+    const activeSources = tx.select({id: sourceDocuments.id}).from(sourceDocuments)
+      .where(and(eq(sourceDocuments.projectId, run.projectId), inArray(sourceDocuments.id, run.sourceScopeJson),
+        isNull(sourceDocuments.archivedAt))).all();
+    if (activeSources.length !== new Set(run.sourceScopeJson).size)
+      throw Error("本次分析的资料已变更，请重新选择有效资料");
     for (const candidate of accepted) {
       const duplicate =
         (candidate.operation ?? "create") === "create"
