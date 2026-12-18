@@ -14,6 +14,10 @@ const output = {
   dimensions: { 需求明确度: "→", 技术验证: "→", 商务推进: "→", 决策人支持: "→", 风险水平: "→", 下一步明确度: "→" },
   progress: [], stalled: [], nextFocus: [], overallTrend: "持平",
 };
+const historyVersions = [
+  { marker: "material-history-v1", customerSnapshot: "第一版固定分析", needQuote: "客户希望报告保留订单编号。", commitmentQuote: "客户承诺周五提供验收清单。" },
+  { marker: "material-history-v2", customerSnapshot: "第二版固定分析", needQuote: "客户希望报告增加签收时间。", commitmentQuote: "客户承诺周一提供设备清单。" },
+];
 const provider = createServer(async (req, res) => {
   let input = "";
   for await (const chunk of req) input += chunk.toString();
@@ -26,7 +30,17 @@ const provider = createServer(async (req, res) => {
     res.end(JSON.stringify({ error: { message: "Synthetic material provider unavailable" } }));
     return;
   }
-  res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: "stop" }] }));
+  const history = historyVersions.find(version => input.includes(version.marker));
+  const result = history ? {
+    ...output,
+    customerSnapshot: history.customerSnapshot,
+    newNeeds: [{ content: history.needQuote, evidence: { quote: history.needQuote } }],
+    commitments: { byUs: [], byCustomer: [{
+      content: history.commitmentQuote, evidence: { quote: history.commitmentQuote }, dueDate: null,
+      suggestedRole: "technical", suggestedPriority: "normal", suggestionReason: "合成历史分析候选", existingItemId: null,
+    }] },
+  } : output;
+  res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) }, finish_reason: "stop" }] }));
 });
 await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
 const address = provider.address();

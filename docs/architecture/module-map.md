@@ -37,7 +37,7 @@ M12 首次上传多份转写文字（#55）：页面继续调用现有生成和�
 
 ## 公共影响与维护规则
 
-#222 的拜访历史分析从 [history router](../../api/routers/visitAnalysisHistory.ts) 进入 [历史读取用例](../../api/application/customer/visitAnalysisHistory.ts)，复用原文权限后读取 [快照仓储](../../db/repositories/customer/visitAnalysisHistory.ts)。[候选与引文规则](../../domain/customer/visitAnalysisHistory.ts) 保留结果内候选 ID、四类候选及原版 UTF-16 引文定位；[旧 service](../../api/services/visitAnalysisHistory.ts) 兼容现有分析引擎与路由。生成快照与人工修订总结分开，缺少材料来源的旧分析不伪造版本；缺表列表为空、单条读取为 NOT_FOUND。回归见 [纯规则](../../tests/unit/visitAnalysisHistory.test.ts) 和 [历史分析集成](../../tests/integration/visitAnalysisHistory.test.ts)。材料/任务绑定及结果保存已由 #209 接入同一事务；正式历史选择和当前组合 CI 随本轮交付核对。
+#222 的拜访历史分析由客户材料区的 [历史选择组件](../../src/features/knowledge-pack/VisitAnalysisHistory.tsx) 经 [history router](../../api/routers/visitAnalysisHistory.ts) 进入 [历史读取用例](../../api/application/customer/visitAnalysisHistory.ts)，复用原文权限后读取 [快照仓储](../../db/repositories/customer/visitAnalysisHistory.ts)。[候选与引文规则](../../domain/customer/visitAnalysisHistory.ts) 保留结果内候选 ID、四类候选及原版 UTF-16 引文定位；[旧 service](../../api/services/visitAnalysisHistory.ts) 兼容分析引擎与路由。生成快照与人工修订总结分开，旧分析缺少材料来源时保留缺失状态；缺表列表为空、单条读取为 NOT_FOUND。材料及任务绑定、结果保存由 #209 接入同一事务。回归覆盖 [历史分析集成](../../tests/integration/visitAnalysisHistory.test.ts)、[组件交互](../../tests/visitAnalysisHistory.test.tsx) 和 [正式材料流程](../../tests/e2e/material-workflow.spec.ts)，当前组合结果按原 PR 的隔离 CI 记录。
 
 M05 客户沟通日期排序（#350）由 [CustomerDetail](../../src/pages/CustomerDetail.tsx) 使用 [纯日期规则](../../domain/customer/visitOrder.ts)，沿用读取仓储的实际拜访时间、登记时间、ID 降序。缺失或非法拜访时间置于有效日期后，显示回退到登记时间或时间未记录。显式 visit 选择和最近已整理过滤保留原入口。回归见 [日期边界](../../domain/customer/visitOrder.test.ts) 与 [正式页面](../../tests/e2e/customer-visit-order.spec.ts)。客户权限、读取编排及其他页面逻辑沿原位置继续迁移。
 

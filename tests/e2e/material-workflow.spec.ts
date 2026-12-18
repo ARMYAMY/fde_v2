@@ -9,45 +9,57 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
   await loginProjectUser(page);
   const api = projectApi(page);
+  const versions = [
+    { marker: "material-history-v1", customerSnapshot: "第一版固定分析", needQuote: "客户希望报告保留订单编号。", commitmentQuote: "客户承诺周五提供验收清单。" },
+    { marker: "material-history-v2", customerSnapshot: "第二版固定分析", needQuote: "客户希望报告增加签收时间。", commitmentQuote: "客户承诺周一提供设备清单。" },
+  ].map(version => ({ ...version, content: [version.marker, "合成会议 📝", version.needQuote, version.commitmentQuote].join("\n") }));
   const name = `合成闭环客户-${width}`;
   const saved = await api.customer.saveVisitMaterials.mutate({ submissionId: crypto.randomUUID(), newCustomerName: name,
-    content: "第一批原文，必须保持原版。", participants: "合成参与人", visitPurpose: "验证同拜访资料" });
+    content: versions[0].content, participants: "合成参与人", visitPurpose: "验证同拜访资料" });
   const visit = { customerGroupId: saved.customerGroupId, visitId: saved.visitId };
   const first = (await api.visitAnalysis.listMaterialBatches.query(visit)).batches[0].versions[0];
   const back = `/customers/${encodeURIComponent(name)}?${new URLSearchParams({ groupId: String(saved.customerGroupId), view: "visits", visit: saved.slug })}`;
   const models = async () => (await (await page.request.get("/__test__/material-model-calls")).json()).calls as number;
   const before = await models();
   await page.goto(`/#${materialReviewPath({ ...visit, batchId: first.batchId, version: first.version }, back)}`);
-  await expect(page.getByRole("region", { name: "登记版本 1 原文" })).toHaveText("第一批原文，必须保持原版。");
+  await expect(page.getByRole("region", { name: "登记版本 1 原文" })).toHaveText(versions[0].content);
   await page.reload();
   await expect(page.getByRole("button", { name: "整理并预览", exact: true })).toBeVisible();
   expect(await models()).toBe(before);
-  await page.getByRole("link", { name: "返回原客户拜访", exact: true }).click();
-  expect(await models()).toBe(before);
+  await page.getByRole("button", { name: "整理并预览", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "本次整理结果核对", exact: true })).toBeVisible();
+  const firstMaterial = await api.visitAnalysis.getMaterialBatch.query({ ...visit, batchId: first.batchId, version: first.version });
+  expect(firstMaterial).toMatchObject({ status: "done", taskId: expect.any(Number), resultId: expect.any(Number) });
+  const firstRef = { ...visit, batchId: first.batchId, version: first.version, taskId: firstMaterial.taskId!, summaryId: firstMaterial.resultId! };
+  const originalFirst = await api.visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: firstRef.summaryId });
+  const afterFirstAnalysis = await models();
+  expect(afterFirstAnalysis).toBeGreaterThan(before);
+  await page.getByRole("link", { name: "返回原客户拜访", exact: true }).first().click();
+  expect(await models()).toBe(afterFirstAnalysis);
   // The user-facing #78 entry writes a real second batch, without another visit.
   await page.goto(`/#/process-recording?${new URLSearchParams({ customerGroupId: String(saved.customerGroupId), visitId: String(saved.visitId), action: "append", returnTo: back })}`);
   // Hold the real file-read boundary so participant editing overlaps its await.
-  await page.evaluate(() => {
+  await page.evaluate(content => {
     File.prototype.text = function () {
       return new Promise<string>(resolve => {
-        (window as unknown as { releaseMaterialRead: () => void }).releaseMaterialRead = () => resolve("第二批独立资料，不能覆盖第一批。");
+        (window as unknown as { releaseMaterialRead: () => void }).releaseMaterialRead = () => resolve(content);
       });
     };
-  });
+  }, versions[1].content);
   await page.getByLabel("补录文字资料文件").setInputFiles({ name: "second.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic deferred file") });
   await expect(page.getByText("正在读取文字资料…", { exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "参与人", exact: true }).fill("读取期间补填的参与人");
   await page.evaluate(() => (window as unknown as { releaseMaterialRead: () => void }).releaseMaterialRead());
-  await expect(page.getByRole("textbox", { name: "补录资料正文", exact: true })).toHaveValue("第二批独立资料，不能覆盖第一批。");
+  await expect(page.getByRole("textbox", { name: "补录资料正文", exact: true })).toHaveValue(versions[1].content);
   await page.reload();
   await expect(page.getByRole("textbox", { name: "参与人", exact: true })).toHaveValue("读取期间补填的参与人");
-  await expect(page.getByRole("textbox", { name: "补录资料正文", exact: true })).toHaveValue("第二批独立资料，不能覆盖第一批。");
+  await expect(page.getByRole("textbox", { name: "补录资料正文", exact: true })).toHaveValue(versions[1].content);
   await expect(page.getByText("来源文件：second.txt", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "保存为新批次", exact: true }).click();
-  await expect(page.getByRole("region", { name: "登记版本 2 原文" })).toHaveText("第二批独立资料，不能覆盖第一批。");
+  await expect(page.getByRole("region", { name: "登记版本 2 原文" })).toHaveText(versions[1].content);
   await expect(page.getByText("参与人：读取期间补填的参与人", { exact: true })).toBeVisible();
   expect(await api.customer.listByName.query({ name })).toHaveLength(1);
-  expect(await models()).toBe(before);
+  expect(await models()).toBe(afterFirstAnalysis);
   const secondPath = page.url();
   // Same record restores in a new browser context with no local draft.
   const other = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width, height: 900 } });
@@ -55,9 +67,9 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
     const next = await other.newPage();
     await loginProjectUser(next);
     await next.goto(secondPath);
-    await expect(next.getByRole("region", { name: "登记版本 2 原文" })).toHaveText("第二批独立资料，不能覆盖第一批。");
+    await expect(next.getByRole("region", { name: "登记版本 2 原文" })).toHaveText(versions[1].content);
     await next.goto(`/#${materialReviewPath({ ...visit, batchId: first.batchId, version: first.version }, back)}`);
-    await expect(next.getByRole("region", { name: "登记版本 1 原文" })).toHaveText("第一批原文，必须保持原版。");
+    await expect(next.getByRole("region", { name: "登记版本 1 原文" })).toHaveText(versions[0].content);
   } finally { await other.close(); }
   // Lose only the browser response after the real API committed/enqueued.
   let submits = 0;
@@ -73,7 +85,27 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   await expect(page.getByRole("heading", { name: "本次整理结果核对", exact: true })).toBeVisible();
   expect(payloads).toHaveLength(2);
   expect(payloads[0]).toBe(payloads[1]);
-  expect(await models()).toBeGreaterThan(before);
+  expect(await models()).toBeGreaterThan(afterFirstAnalysis);
+  const second = (await api.visitAnalysis.listMaterialBatches.query(visit)).batches.flatMap(batch => batch.versions).find(version => version.version === 2);
+  expect(second).toMatchObject({ status: "done", taskId: expect.any(Number), resultId: expect.any(Number) });
+  const originalSecond = await api.visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: second!.resultId! });
+  expect(await api.visitAnalysisHistory.list.query({ visitId: saved.visitId })).toMatchObject([
+    { summaryId: originalSecond.summaryId, analysisVersion: 2, materialVersion: 2 },
+    { summaryId: originalFirst.summaryId, analysisVersion: 1, materialVersion: 1 },
+  ]);
+  for (const [analysis, version] of [[originalFirst, versions[0]], [originalSecond, versions[1]]] as const) {
+    expect(analysis.summary.customerSnapshot).toBe(version.customerSnapshot);
+    expect(analysis.candidates).toEqual([
+      { id: "need:0", category: "need", content: version.needQuote, evidence: {
+        materialVersion: analysis.materialVersion, quote: version.needQuote,
+        start: version.content.indexOf(version.needQuote), end: version.content.indexOf(version.needQuote) + version.needQuote.length,
+      } },
+      { id: "commitment:customer:0", category: "commitment", owner: "customer", dueDate: null, content: version.commitmentQuote, evidence: {
+        materialVersion: analysis.materialVersion, quote: version.commitmentQuote,
+        start: version.content.indexOf(version.commitmentQuote), end: version.content.indexOf(version.commitmentQuote) + version.commitmentQuote.length,
+      } },
+    ]);
+  }
   const snapshot = page.getByRole("tabpanel", { name: "本次摘要", exact: true });
   await expect(snapshot.getByRole("textbox", { name: "客户现状摘要", exact: true })).toBeVisible();
   await snapshot.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill("人工核对：保存到原拜访。");
@@ -116,6 +148,62 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
   await info.attach(`same-visit-review-${width}`, { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
+
+  expect(await api.customerGroup.setBusinessState.mutate({ groupId: saved.customerGroupId, primaryBusinessState: "project" }))
+    .toMatchObject({ success: true, changed: true });
+  expect(await api.customerGroup.getBusinessState.query({ groupId: saved.customerGroupId })).toMatchObject({ primaryBusinessState: "project" });
+  const firstReview = await api.visitAnalysis.materialResult.query(firstRef);
+  const editedFirst = `人工修订第一版摘要-${width}`;
+  const reviewedFirst = await api.visitAnalysis.reviewMaterialResult.mutate({
+    ...firstRef, expectedTaskVersion: firstReview.taskVersion, expectedReviewToken: firstReview.reviewToken,
+    summary: { ...firstReview.summary, customerSnapshot: editedFirst },
+  });
+  expect(reviewedFirst).toMatchObject({ summary: { customerSnapshot: editedFirst }, generatedSummary: originalFirst.summary, candidates: originalFirst.candidates });
+  expect(await api.visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: firstRef.summaryId })).toEqual(originalFirst);
+  expect(await api.visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: originalSecond.summaryId })).toEqual(originalSecond);
+
+  page.on("console", event => { if (event.type() === "error") errors.push(event.text()); });
+  await page.getByRole("link", { name: "返回原客户拜访", exact: true }).first().click();
+  const select = page.getByLabel("选择分析版本", { exact: true });
+  await expect(select).toHaveValue("");
+  const detail = page.getByRole("region", { name: "历史分析详情", exact: true });
+  for (const [analysis, version] of [[originalSecond, versions[1]], [originalFirst, versions[0]]] as const) {
+    await select.selectOption(String(analysis.summaryId));
+    await expect(select).toHaveValue(String(analysis.summaryId));
+    await expect(detail).toContainText(`分析版本 ${analysis.analysisVersion} · 材料版本 ${analysis.materialVersion}`);
+    await expect(detail).toContainText(version.customerSnapshot);
+    await expect(detail.locator("blockquote")).toHaveText([version.needQuote, version.commitmentQuote]);
+    await expect(detail).not.toContainText(editedFirst);
+    await info.attach(`material-analysis-history-v${analysis.materialVersion}-${width}`, {
+      body: await page.getByRole("region", { name: "历史分析", exact: true }).screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg",
+    });
+  }
+  const firstHistoryPath = new URL(page.url()).hash.slice(1);
+  expect(Object.fromEntries(new URL(firstHistoryPath, "http://fixture.invalid").searchParams)).toMatchObject({
+    groupId: String(saved.customerGroupId), visit: saved.slug, view: "visits", analysis: String(originalFirst.summaryId),
+  });
+  await page.reload();
+  await expect(select).toHaveValue(String(originalFirst.summaryId));
+  await expect(detail).toContainText(versions[0].customerSnapshot);
+  await expect(detail.locator("blockquote")).toHaveText([versions[0].needQuote, versions[0].commitmentQuote]);
+  const historyContext = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width, height: width < 500 ? 844 : 900 } });
+  try {
+    const next = await historyContext.newPage();
+    next.on("pageerror", error => errors.push(error.message));
+    next.on("console", event => { if (event.type() === "error") errors.push(event.text()); });
+    await loginProjectUser(next);
+    await next.goto(`/#${firstHistoryPath}`);
+    const restored = next.getByRole("region", { name: "历史分析详情", exact: true });
+    await expect(next.getByLabel("选择分析版本", { exact: true })).toHaveValue(String(originalFirst.summaryId));
+    await expect(restored).toContainText(versions[0].customerSnapshot);
+    await expect(restored.locator("blockquote")).toHaveText([versions[0].needQuote, versions[0].commitmentQuote]);
+    expect(await projectApi(next).visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: firstRef.summaryId })).toEqual(originalFirst);
+  } finally { await historyContext.close(); }
+  expect((await api.customerGroup.list.query()).find(group => group.id === saved.customerGroupId)?.visitCount).toBe(1);
+  expect((await api.customerGroup.visits.query({ groupId: saved.customerGroupId })).map(row => row.id)).toEqual([saved.visitId]);
+  expect(await models()).toBe(beforeReview);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
 });
 
 for (const width of [1440, 390]) test(`retries the persisted failed material task from its customer record at ${width}px`, async ({ page }, info) => {
