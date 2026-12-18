@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../queries/connection", () => ({ getSqliteClient: () => ({ prepare: () => ({ get: () => ({ id: 1, role: "admin", status: "approved", mustChange: 0 }) }) }) }));
+vi.mock("./quoteAccess", () => ({ assertContractContribution: vi.fn(), assertContractReadable: vi.fn() }));
 vi.mock("./quoteContractService", () => ({ getQuoteContract: vi.fn() }));
 vi.mock("./quoteContractAiService", async importOriginal => {
   const actual = await importOriginal<typeof import("./quoteContractAiService")>();

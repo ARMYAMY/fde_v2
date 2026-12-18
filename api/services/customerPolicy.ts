@@ -3,42 +3,53 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { AnySQLiteTable, SQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   customerGroups,
+  customerStageHistory,
+  stages,
+  customerMasterProfiles,
   customers,
   groupRoleAssignments,
 } from "@db/schema";
 import { ownerVisitOrder } from "../../db/repositories/customer/masterRead";
 import { getDb, type AppDatabase } from "../queries/connection";
 
-/**
- * 客户/客户组写权限策略。
- *
- * 归属定义（当前代码里唯一可用的创建人字段）：
- * - 一次拜访记录（customers 行）归 `customers.user_id`；为空的存量/内置数据视为团队公共资产，
- *   只有管理员可写。
- * - 客户组（稳定客户身份）没有 owner 字段，因此组级写权限取以下三类的并集：
- *   管理员、管理员显式指派到该组的负责人（`group_role_assignments`）、组内“最新一次
- *   拜访”的创建人。
- * - 管理员始终拥有全量读写权限。
- *
- * 主档与目录读取由 application/customer/masterRead 统一判断。
- */
+import { canMaintainMaster } from "../../domain/customer/masterAccess";
+import { approvedCustomers } from "../../db/repositories/access/grants";
+import { assignedOwners, visitWriteTarget, writeTarget } from "../../db/repositories/customer/writeScope";
+
+// 明确归属优先；未指定时，拜访子项仍归创建者，组级职责另按原规则判断。
 export type CustomerActor = { id: number; role: string };
-export type CustomerResource = { userId: number | null };
+export type CustomerResource = { userId: number | null; ownerId: number | null };
 
 export function canWriteCustomer(
   actor: CustomerActor,
   customer: CustomerResource
 ): boolean {
-  return (
-    actor.role === "admin" ||
-    (customer.userId !== null && customer.userId === actor.id)
-  );
+  return canMaintainMaster(actor, customer.ownerId, customer.userId === actor.id);
+}
+
+export function customerWriteFlags(actor: CustomerActor) {
+  const lookup = assignedOwners();
+  return (groupId: number | null, name: string, userId: number | null) =>
+    canWriteCustomer(actor, { userId, ownerId: lookup(groupId, name) });
+}
+
+export function requireAssignedOwner(actor: CustomerActor, groupId: number | null, name: string) {
+  const target = writeTarget(groupId, name);
+  if (groupId != null && !target) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+  // A grant-only reader of an unassigned master must not become its latest editor by registering a visit.
+  if (target && target.ownerId == null && approvedCustomers(actor.id, target.id).has(target.id)
+    && !canWriteCustomerGroupIn(actor, target.id, getDb())) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "当前客户仅有查看权限" });
+  }
+  if (target?.ownerId != null && !canMaintainMaster(actor, target.ownerId, false)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "仅当前负责人或管理员可修改客户资料" });
+  }
 }
 
 export function assertCanWriteCustomer(
   actor: CustomerActor,
   customer: CustomerResource,
-  message = "只能修改自己创建的客户"
+  message = "无权修改该客户资料"
 ): void {
   if (!canWriteCustomer(actor, customer)) {
     throw new TRPCError({ code: "FORBIDDEN", message });
@@ -49,29 +60,23 @@ export function assertCanWriteCustomer(
 export async function requireCustomerWrite(
   actor: CustomerActor,
   customerId: number,
-  message = "只能修改自己创建的客户"
+  message = "无权修改该客户资料"
 ): Promise<CustomerResource & { id: number }> {
-  const rows = await getDb()
-    .select({ id: customers.id, userId: customers.userId })
-    .from(customers)
-    .where(eq(customers.id, customerId))
-    .limit(1);
-  if (!rows[0]) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
-  }
-  assertCanWriteCustomer(actor, rows[0], message);
-  return rows[0];
+  const target = visitWriteTarget(customerId);
+  if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+  assertCanWriteCustomer(actor, target, message);
+  return target;
 }
 
 /**
  * 子表（痛点/POC/进度/里程碑/简报等）写权限：先按记录 id 找到其 customer_id，
- * 再按拜访创建人判定。表需同时具备 id 与 customerId 列。
+ * 再按客户当前归属判定。表需同时具备 id 与 customerId 列。
  */
 export async function requireCustomerChildWrite(
   actor: CustomerActor,
   table: AnySQLiteTable,
   recordId: number,
-  message = "只能修改自己创建的客户资料"
+  message = "无权修改该客户的子项"
 ): Promise<void> {
   const idColumn = (table as unknown as { id: SQLiteColumn }).id;
   const customerIdColumn = (table as unknown as { customerId: SQLiteColumn })
@@ -144,6 +149,10 @@ export function canWriteCustomerGroupIn(
   db: Pick<AppDatabase, "select">
 ): boolean {
   if (actor.role === "admin") return true;
+  // Group operations may require an independent role, but that role cannot bypass an explicit owner.
+  const profile = db.select({ owner: customerMasterProfiles.initialFollowerUserId })
+    .from(customerMasterProfiles).where(eq(customerMasterProfiles.customerGroupId, groupId)).get();
+  if (profile?.owner != null && profile.owner !== actor.id) return false;
   const role = db
     .select({ id: groupRoleAssignments.id })
     .from(groupRoleAssignments)
@@ -157,6 +166,20 @@ export function canWriteCustomerGroupIn(
     .limit(1)
     .get();
   return Boolean(role) || latestVisitForGroup(groupId, db)?.userId === actor.id;
+}
+
+// Briefs and milestones belong to the group. A named owner supersedes the legacy fallback.
+export async function canEditGroupChild(actor: CustomerActor, groupId: number) {
+  const group = writeTarget(groupId, "");
+  return !!group && canMaintainMaster(actor, group.ownerId,
+    group.ownerId == null && canWriteCustomerGroupIn(actor, groupId, getDb()));
+}
+
+export async function requireGroupChildWrite(actor: CustomerActor, groupId: number, message: string) {
+  if (!(await canEditGroupChild(actor, groupId))) {
+    if (!writeTarget(groupId, "")) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
+    throw new TRPCError({ code: "FORBIDDEN", message });
+  }
 }
 
 export async function canWriteCustomerGroup(
@@ -182,4 +205,43 @@ export async function requireCustomerGroupWrite(
     throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
   }
   throw new TRPCError({ code: "FORBIDDEN", message });
+}
+
+// The newest visit carries the group's current stage. Check both entry points
+// under the same lock as the history insert so a concurrent handover cannot slip in.
+export function changeCustomerStage(actor: CustomerActor, target: { groupId: number } | { customerId: number },
+  input: { stageId: number; note?: string }) {
+  return getDb().transaction(tx => {
+    const visit = "customerId" in target
+      ? tx.select({ id: customers.id, groupId: customers.customerGroupId, stageId: customers.stageId })
+        .from(customers).where(eq(customers.id, target.customerId)).get()
+      : undefined;
+    if ("customerId" in target && !visit) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+    const groupId = "groupId" in target ? target.groupId : visit?.groupId;
+    const latest = groupId == null ? null : latestVisitForGroup(groupId, tx);
+    if (groupId != null && (!visit || latest?.id === visit.id)) {
+      const group = tx.select().from(customerGroups).where(eq(customerGroups.id, groupId)).get();
+      if (!group) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
+      if (!canWriteCustomerGroupIn(actor, groupId, tx)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "只能修改自己负责的客户组阶段" });
+      }
+      const stage = tx.select().from(stages).where(eq(stages.id, input.stageId)).get();
+      if (!stage) throw new TRPCError({ code: "NOT_FOUND", message: "阶段不存在" });
+      if (stage.stageType !== group.primaryBusinessState) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "阶段类型与客户当前主要业务状态不匹配" });
+      }
+    } else if (visit) {
+      const resource = visitWriteTarget(visit.id);
+      if (!resource) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+      assertCanWriteCustomer(actor, resource);
+    }
+    const row = visit ?? latest;
+    if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "客户组暂无拜访记录" });
+    if (row.stageId === input.stageId) return { success: true, changed: false };
+    tx.update(customers).set({ stageId: input.stageId, updatedAt: new Date() }).where(eq(customers.id, row.id)).run();
+    tx.insert(customerStageHistory).values({
+      customerId: row.id, fromStageId: row.stageId, toStageId: input.stageId, changedBy: actor.id, note: input.note ?? null,
+    }).run();
+    return { success: true, changed: true };
+  }, { behavior: "immediate" });
 }
