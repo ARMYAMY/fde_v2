@@ -241,17 +241,17 @@ test("zero visits and pending-only histories keep readable empty states and sele
   await expect(visitList(page).getByText("暂无拜访记录", { exact: true })).toBeVisible();
   await expect(visitList(page).getByRole("button")).toHaveCount(0);
 
-  const pendingMaster = await api.customerGroup.createMaster.mutate({ name: `虚构全待整理客户 ${randomUUID()}` });
+  const pendingName = `虚构全待整理客户 ${randomUUID()}`;
   const recent = await api.customer.saveVisitMaterials.mutate({
-    submissionId: randomUUID(), customerGroupId: pendingMaster.id,
+    submissionId: randomUUID(), newCustomerName: pendingName,
     visitAt: pendingVisitAt, visitNumber: 2, content: "全待整理客户最新原文",
   });
   await api.customer.saveVisitMaterials.mutate({
-    submissionId: randomUUID(), customerGroupId: pendingMaster.id,
+    submissionId: randomUUID(), customerGroupId: recent.customerGroupId,
     visitAt: earlyVisitAt, visitNumber: 1, content: "全待整理客户补录旧原文",
   });
-  await page.goto(`/#/customers/profile?groupId=${pendingMaster.id}`);
-  await expect(page.getByRole("heading", { level: 1, name: pendingMaster.name, exact: true })).toBeVisible();
+  await page.goto(`/#/customers/profile?groupId=${recent.customerGroupId}`);
+  await expect(page.getByRole("heading", { level: 1, name: pendingName, exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "客户详情页签" }).getByRole("link", { name: "沟通记录", exact: true }))
     .toHaveAttribute("aria-current", "page");
   const list = visitList(page);
@@ -262,7 +262,7 @@ test("zero visits and pending-only histories keep readable empty states and sele
   await expect(page.getByText("全待整理客户最新原文", { exact: true })).toBeVisible();
   await page.reload();
   await expect(list.getByRole("button", { name: /^第2次拜访/, pressed: true })).toBeVisible();
-  expect((await api.customerGroup.getMaster.query({ groupId: pendingMaster.id }))!.visits[0].id).toBe(recent.visitId);
+  expect((await api.customerGroup.getMaster.query({ groupId: recent.customerGroupId }))!.visits[0].id).toBe(recent.visitId);
   await expect(page.locator("body")).not.toContainText("Invalid Date");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
   expect(errors).toEqual([]);
