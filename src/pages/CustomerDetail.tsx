@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate, useSearchParams, useLocation, createPath 
 import { newVisitPath } from '@/features/knowledge-pack/newVisitContext';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
 import VisitMaterialBatches from '@/components/customer/VisitMaterialBatches';
+import CustomerCommitmentArchive from '@/features/customer/CustomerCommitmentArchive';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
 import {
@@ -393,7 +394,8 @@ export default function CustomerDetail() {
       {mainView === 'overview' && !meetingMode && <div className="space-y-4">
         {master && <CustomerMasterSummary master={master} />}
         <SectionCard title="累积判断">
-          <p className="text-sm text-zinc-500">客户累积档案尚未接通，当前可查看客户主档和各次沟通资料。</p>
+          {master ? <CustomerCommitmentArchive groupId={master.id} />
+            : <p className="text-sm text-zinc-500">此历史客户尚未关联主档，请从各次沟通查看资料。</p>}
         </SectionCard>
         {confirmedVisit && <SectionCard title="最近一次已整理沟通">
           <p className="whitespace-pre-wrap break-words text-sm text-zinc-700">{confirmedVisit.summary || '本次暂无摘要'}</p>

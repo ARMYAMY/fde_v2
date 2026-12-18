@@ -17,7 +17,7 @@ import {
   fixedCandidatesIn, groupActionItemsIn, hasMaterialResultBindingIn, recordedCandidateBindingsIn, writeCommitmentAuditIn,
 } from "@db/repositories/customer/commitmentAcceptance";
 import type { ExtractionCandidate, AcceptedActionItem } from "@db/repositories/customer/commitmentAcceptance";
-import { readRegisteredVisitMaterial, readVisitMaterialAccess,
+import { listVisitMaterialRuns, readRegisteredVisitMaterial, readVisitMaterialAccess,
   updateVisitMaterialReview, withVisitMaterialTransaction } from "@db/repositories/customer/visitMaterialRuns";
 import { hasVisitAnalysisHistoryTable, readVisitAnalysisSnapshotIn } from "@db/repositories/customer/visitAnalysisHistory";
 import { readMaterialResultIn } from "./visitMaterialOrganization";
@@ -83,6 +83,32 @@ export function readMaterialCandidates(actor: CustomerActor, ref: VisitMaterialR
       status: row?.status ?? "unmapped", decision: row?.reviewReason === "deferred" || (!row && deferred.has(candidateId)) ? "defer" : null,
       acceptedEntityId: row?.acceptedEntityId ?? null, reason: row ? null : "candidate_mapping_unavailable",
     })) };
+  });
+}
+
+export function candidateReviewNavigation(actor: CustomerActor, candidateId: number): {
+  required: boolean; ref: VisitMaterialResultReference | null;
+} {
+  return withVisitMaterialTransaction(tx => {
+    const currentActor = activeActor(tx, actor);
+    const candidate = candidateByIdIn(tx, candidateId);
+    if (!candidate) return { required: true, ref: null };
+    const bound = hasMaterialResultBindingIn(tx, candidate);
+    if (!bound) {
+      const history = hasVisitAnalysisHistoryTable() && readVisitAnalysisSnapshotIn(tx, candidate.sourceVisitId, candidate.sourceSummaryId);
+      return { required: !!history, ref: null };
+    }
+    const { visit, assignments } = readVisitMaterialAccess(tx, candidate.sourceVisitId);
+    if (!visit || visit.source === "deleted" || visit.customerGroupId !== candidate.customerGroupId
+      || !canReadRawDataFor(currentActor, { creatorUserId: visit.creatorUserId, assignedUserIds: assignments.map(row => row.userId) })) {
+      return { required: true, ref: null };
+    }
+    const runs = listVisitMaterialRuns(tx, candidate.sourceVisitId).filter(run => run.status === "done"
+      && run.resultId === candidate.sourceSummaryId && run.customerGroupId === candidate.customerGroupId);
+    if (runs.length !== 1) return { required: true, ref: null };
+    const run = runs[0];
+    return { required: true, ref: { customerGroupId: candidate.customerGroupId, visitId: candidate.sourceVisitId,
+      batchId: run.batchId, version: run.version, taskId: run.taskId, summaryId: candidate.sourceSummaryId } };
   });
 }
 

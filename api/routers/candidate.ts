@@ -9,7 +9,7 @@ import { ActionItemCandidatePayloadSchema } from "@contracts/visitAnalysis";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { assertCanReviewVisit, canReviewVisit } from "../services/visitAccessPolicy";
-import { acceptCandidate, readMaterialCandidates, reviewCommitments } from "../application/customer/commitmentAcceptance";
+import { acceptCandidate, candidateReviewNavigation, readMaterialCandidates, reviewCommitments } from "../application/customer/commitmentAcceptance";
 import { commitmentReviewInput } from "@contracts/customerConfirmedCommitments";
 import { visitMaterialResultInput } from "@contracts/visitMaterialOrganization";
 
@@ -65,6 +65,7 @@ export const candidateRouter = createRouter({
         ...row,
         payload: ActionItemCandidatePayloadSchema.parse(row.payloadJson),
         payloadJson: undefined,
+        reviewNavigation: candidateReviewNavigation(ctx.user, row.id),
       }));
       return {
         items,
