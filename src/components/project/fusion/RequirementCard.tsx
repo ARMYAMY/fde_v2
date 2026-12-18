@@ -1,4 +1,4 @@
-import { needsRequirementReason } from "../../../../domain/project/manualRequirements";
+import { useRequirementRename } from "@/features/project/requirements/useRequirementRename";
 import { useTaskCreation } from "@/features/project/requirements/useTaskCreation";
 import { useRef, useState } from "react";
 import {
@@ -41,12 +41,9 @@ export function RequirementCard({
     model.groups.find(g => g.rows.some(r => r.id === req.id))?.stage ??
     stages[0];
   const tasks = model.byRequirement.get(req.id) ?? [];
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(req.title);
-  const [reason, setReason] = useState("");
+  const titleInput = useRef<HTMLInputElement>(null);
   const [stageChange, setStageChange] = useState<StageChange | null>(null);
   const [stageReason, setStageReason] = useState("");
-  const cancelled = useRef(false);
   const notify = useNotify();
   const mutationOptions = {
     trpc: { context: { fusionProjectId: model.projectId } },
@@ -56,12 +53,8 @@ export function RequirementCard({
     addTask, confirming, setConfirming, confirmationNote, setConfirmationNote,
     hasPendingCreate, newTaskId, clearNewTask,
   } = useTaskCreation(model, req, stage);
-  const requiresReason = needsRequirementReason(req);
-  const canRename =
-    !!titles &&
-    model.canWrite &&
-    model.memoryWrite &&
-    (!requiresReason || model.canManage);
+  const { edit, change, startEdit, cancel, rename, requiresReason, canRename } =
+    useRequirementRename(model, req, titles, update.mutateAsync);
   const canAdd =
     model.canWrite &&
     model.planEnabled &&
@@ -105,45 +98,6 @@ export function RequirementCard({
     }
     await saveStage(change);
   }
-  function startEdit() {
-    cancelled.current = false;
-    setDraft(req.title);
-    setReason("");
-    setEditing(true);
-  }
-  async function rename() {
-    if (cancelled.current || model.busy || !titles) return;
-    const title = draft.trim();
-    if (!title) {
-      notify.error("需求名称不能为空");
-      return;
-    }
-    if (req.title.trim() === title) {
-      if (await model.run(() => titles.checkUnchanged(req.id, title), null))
-        setEditing(false);
-      return;
-    }
-    if (requiresReason && !reason.trim()) {
-      notify.error("请填写变更原因");
-      return;
-    }
-    if (
-      await model.run(() =>
-        titles.save(
-          title,
-          () => update.mutateAsync({
-            requirementId: req.id,
-            expectedVersion: req.version,
-            expectedProjectVersion: model.projectVersion,
-            title,
-            changeReason: reason.trim() || undefined,
-          }),
-          req.id
-        )
-      )
-    )
-      setEditing(false);
-  }
   const notice = titles?.notices[req.id];
   return (
     <article
@@ -153,7 +107,7 @@ export function RequirementCard({
       <header className="fp-req-header p15-requirement-header" onClick={toggle}>
         <small className="p1-code p15-requirement-code">{req.code}</small>
         <>
-          {editing ? (
+          {edit ? (
             <div
               className="fp-name-editor"
               onClick={e => e.stopPropagation()}
@@ -163,29 +117,27 @@ export function RequirementCard({
               onKeyDown={e => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing)
                   void rename();
-                if (e.key === "Escape") {
-                  cancelled.current = true;
-                  setEditing(false);
-                }
+                if (e.key === "Escape") cancel();
               }}
             >
               <input
                 className="p15-inline-title-input"
                 aria-label="需求名称"
                 autoFocus
-                value={draft}
-                readOnly={model.busy}
+                ref={titleInput}
+                value={edit.draft}
+                readOnly={model.busy || !canRename}
                 maxLength={200}
-                onChange={e => setDraft(e.target.value)}
+                onChange={e => change({ draft: e.target.value })}
               />
               {requiresReason && (
                 <input
                   aria-label="变更原因"
                   placeholder="变更原因"
                   maxLength={1000}
-                  value={reason}
-                  readOnly={model.busy}
-                  onChange={e => setReason(e.target.value)}
+                  value={edit.reason}
+                  readOnly={model.busy || !canRename}
+                  onChange={e => change({ reason: e.target.value })}
                 />
               )}
             </div>
@@ -193,6 +145,7 @@ export function RequirementCard({
             <button
               type="button"
               className="fp-title-button p15-inline-title"
+              disabled={model.busy}
               onClick={e => {
                 e.stopPropagation();
                 startEdit();
@@ -241,6 +194,22 @@ export function RequirementCard({
           <DeleteRequirementButton req={req} model={model} />
         )}
       </header>
+      {edit?.conflict && (
+        <div className="mx-3 mb-3 break-words text-xs text-amber-800 sm:mx-[18px]">
+          <p role="alert">需求或项目已更新，草稿已保留。当前名称：{req.title}</p>
+          <button
+            type="button"
+            className="underline"
+            disabled={model.busy || !canRename}
+            onClick={() => {
+              startEdit(edit.draft, edit.reason);
+              titleInput.current?.focus();
+            }}
+          >
+            核对后继续编辑
+          </button>
+        </div>
+      )}
       {stageChange && canChangeStage && (
         <form
           className="fp-confirm-task px-4"
@@ -281,7 +250,7 @@ export function RequirementCard({
           </Button>
         </form>
       )}
-      {notice && notice.title === (editing ? draft : req.title).trim() && (
+      {notice && notice.title === (edit?.draft ?? req.title).trim() && (
         <p role="status" className="mx-3 mb-3 break-words text-xs text-amber-800 sm:mx-[18px]">
           {notice.message}
         </p>
