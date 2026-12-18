@@ -158,11 +158,22 @@ for (const width of [1440, 390])
     if (!(await page.getByRole("textbox", { name: label }).count()))
       await page.getByRole("button", { name: label }).click();
     const input = page.getByRole("textbox", { name: label });
+    await input.fill("合成风险描述");
+    await expect(card).not.toContainText(/上次核对|未保存草稿|\/5000 字/);
+    await expect(card.getByRole("img", { name: "草稿未保存" })).toBeVisible();
+    await info.attach(`risk-description-editor-${width}`, {
+      body: await card.screenshot({ animations: "disabled" }), contentType: "image/png",
+    });
+    await input.fill(" " + "字".repeat(4499) + " ");
+    await expect(card).not.toContainText("/5000 字");
+    await input.fill("字".repeat(4500));
+    await expect(card).toContainText("4500/5000 字");
     await input.fill(" ");
     await input.press("Enter");
     await expect(card.getByRole("alert")).toContainText("不能为空");
     await expect(input).toHaveValue(" ");
     await input.fill("x".repeat(5001));
+    await expect(card).toContainText("5001/5000 字，已超限");
     await input.press("Enter");
     await expect(input).toHaveValue("x".repeat(5001));
     await expect(card.getByRole("alert")).toContainText("5000");
@@ -200,6 +211,7 @@ for (const width of [1440, 390])
     await page
       .getByRole("button", { name: `风险程度 ${rows[0].code}`, exact: true })
       .click();
+    await expect(card).not.toContainText("上次核对");
     await page
       .getByRole("combobox", { name: `风险程度 ${rows[0].code}`, exact: true })
       .selectOption("high");

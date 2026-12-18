@@ -70,7 +70,7 @@ for (const width of [1440, 390]) {
       });
       await loginProjectUser(second, "fixture-viewer");
       await second.goto(selected);
-      await expect(second.getByRole("alert")).toContainText("无权查看或处理该拜访的原始资料");
+      await expect(second.getByRole("alert")).toContainText("暂无该客户主档的查看权限");
       await expect(second.getByText(fixture.pendingOriginal, { exact: true })).toHaveCount(0);
       await expect(projectApi(second).customer.getVisitMaterials.query({ visitId: ids.pendingVisitId }))
         .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });

@@ -48,7 +48,7 @@ export default function CustomerList() {
         <div>
           <h1 className="flex items-center gap-2.5 text-2xl font-bold text-[#18181b]"><span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.customers} size={20} /></span>客户总览</h1>
           <p className="text-sm text-[#71717a] mt-1">查看重点方向、跟进行动和需要核对的资料。</p>
-          {directory.data && <p className="mt-1 text-xs text-zinc-500">{groups.length} 个可查看客户 · {groups.reduce((total, group) => total + group.visits.length, 0)} 次沟通记录</p>}
+          {directory.data && <p className="mt-1 text-xs text-zinc-500">{groups.length} 个可查看客户 · {groups.reduce((total, group) => total + (group.visits?.length ?? 0), 0)} 次沟通记录</p>}
         </div>
         <CustomerMasterDialog trigger={<Button><Plus className="size-4" />新建客户</Button>} />
       </div>
@@ -86,7 +86,15 @@ export default function CustomerList() {
       </div>
 
       <div className="grid md:grid-cols-2 gap-4">
-        {filtered.map(g => (
+        {filtered.map(g => !g.visits ? (
+          <Card key={g.id}>
+            <CardContent className="p-5">
+              <h3 className="break-all font-semibold">{g.name}</h3>
+              <p className="text-xs text-zinc-500">客户编号 {g.id} · {g.industry || '未知行业'}</p>
+              <p className="mt-3 text-sm text-zinc-600">仅可查看目录信息</p>
+            </CardContent>
+          </Card>
+        ) : (
           <Link key={g.id} to={customerMasterPath(g.id)} className="min-w-0">
             <Card className="h-full hover:shadow-md hover:border-[#ed1c24] transition-all group">
               <CardContent className="p-5">

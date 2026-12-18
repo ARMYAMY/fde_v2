@@ -86,6 +86,10 @@ export function searchProjectMemory(
   // Validate live sources in the same query, before ranking/limit. A stale
   // index (including a concurrent rebuild) must not resurrect deleted facts.
   const activeSourceFilter = `
+    AND (c.source_type != 'source_document' OR EXISTS (
+      SELECT 1 FROM source_documents sd
+      WHERE sd.id=c.source_id AND sd.project_id=c.project_id AND sd.archived_at IS NULL
+    ))
     AND (c.source_type != 'requirement' OR EXISTS (
       SELECT 1 FROM requirements r
       WHERE r.id=c.source_id AND r.project_id=c.project_id AND r.deleted_at IS NULL

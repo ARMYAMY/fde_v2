@@ -743,7 +743,7 @@ function NewVisitRecording() {
                     <option value="__new__">＋ 新建客户…</option>
                     {customerGroups?.map(g => (
                       <option key={g.id} value={g.id}>
-                        {g.name}{g.visitCount > 0 ? `（已有 ${g.visitCount} 次拜访）` : ''}
+                        {g.name}{(g.visitCount ?? 0) > 0 ? `（已有 ${g.visitCount} 次拜访）` : ''}
                       </option>
                     ))}
                   </select>

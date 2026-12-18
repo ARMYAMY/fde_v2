@@ -1,3 +1,4 @@
+import { checkOwnerHistory, checkSecondHistory } from "../support/exportAiHistory";
 import { createCanvas } from "@napi-rs/canvas";
 import { test, expect, type Page } from "@playwright/test";
 import {
@@ -106,11 +107,11 @@ test("owner creates and assigns a task, follows its requirement from the plan, a
       has: page.getByRole("button", { name: "浏览器新增需求", exact: true }),
     });
   await renamed.getByRole("button", { name: "新增任务" }).click();
-  await renamed.getByPlaceholder("需求确认说明").fill("人工已核对合成资料");
-  await renamed.getByRole("button", { name: "确认并新增任务" }).click();
-  await renamed.getByRole("button", { name: "编辑任务：新任务" }).click();
   const taskTitle = renamed.getByRole("textbox", { name: "任务名称" });
-  await taskTitle.fill("浏览器执行任务");
+  await expect(taskTitle).toBeFocused();
+  await expect(taskTitle).toHaveValue("新任务");
+  await expect(renamed.getByPlaceholder("需求确认说明")).toHaveCount(0);
+  await page.keyboard.insertText("浏览器执行任务");
   await taskTitle.press("Enter");
   await expect(
     renamed.getByRole("button", { name: "编辑任务：浏览器执行任务" })
@@ -179,7 +180,11 @@ test("active requirements accept and aggregate task schedules; closed requiremen
     }
     for (let count = 1; count <= (name.startsWith("实现中") ? 2 : 1); count++) {
       await add.click();
-      await expect(req.locator("article[data-task-id]")).toHaveCount(count);
+      const rows = req.locator("article[data-task-id]");
+      await expect(rows).toHaveCount(count);
+      const title = rows.nth(count - 1).getByRole("textbox", { name: "任务名称" });
+      await expect(title).toBeFocused();
+      await expect(title).toHaveValue("新任务");
       await expect(req.getByPlaceholder("需求确认说明")).toHaveCount(0);
     }
   }
@@ -192,7 +197,9 @@ test("active requirements accept and aggregate task schedules; closed requiremen
   async function schedule(index: number, start: string, end: string) {
     const task = tasks.nth(index);
     const dates = task.getByRole("button", { name: "编辑计划时间：新任务" });
+    // A single click from a focused default title must reach the date control.
     await dates.click();
+    await expect(dates).toHaveAttribute("aria-expanded", "true");
     await task.getByLabel("计划开始日期").fill(start);
     await task.getByLabel("计划结束日期").fill(end);
     await dates.click();
@@ -326,7 +333,7 @@ test("overview retains over-limit and failed drafts, then recovers a lost succes
   expect(after.version).toBe(before.version+1);
 });
 
-test("uploads Markdown to the real library, restores its stage after recycling, and reopens the text after reload", async ({
+test("uploads Markdown to the real library, keeps its server stage despite a legacy recycle marker, and reopens the text after reload", async ({
   page,
 }) => {
   await login(page);
@@ -359,21 +366,17 @@ test("uploads Markdown to the real library, restores its stage after recycling, 
   await expect(preview.getByText(body, { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(preview).toBeHidden();
-  await page.getByRole("button", { name: "更多操作 " + name }).click();
-  await page.getByText("删除资料", { exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "删除这份资料？" })
-    .getByRole("button", { name: "移入回收站" })
-    .click();
-  await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  // A browser-only recycle marker from an older session cannot hide a shared source.
+  const source=(await api.projectMemory.listSources.query({projectId:1})).items.find(row=>row.title===name)!;
+  await page.evaluate(({id,userId})=>{
+    const key="fde:project-ui:v1:"+userId+":1";
+    const local=JSON.parse(localStorage.getItem(key) || "{}");
+    local.libraryFiles={...local.libraryFiles,[id]:{stage:"其他",deletedAt:"2020-01-01T00:00:00Z"}};
+    localStorage.setItem(key,JSON.stringify(local));
+  },{id:source.id,userId:source.createdBy});
   await page.reload();
   await category.getByRole("button", { name: /^回收站/ }).click();
-  const deleted = page.getByRole("article").filter({ hasText: name });
-  await deleted.getByRole("button", { name: "恢复" }).click();
-  await page
-    .getByRole("dialog", { name: "恢复这条记录？" })
-    .getByRole("button", { name: "恢复" })
-    .click();
+  await expect(page.getByRole("article").filter({hasText:name})).toHaveCount(0);
   await category.getByRole("button", { name: /^需求分析/ }).click();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
 });
@@ -463,6 +466,8 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
       .getByRole("button", { name, exact: true })
   ).toBeVisible();
   await expect(page.getByText(note, { exact: false })).toHaveCount(0);
+  const exported = await checkOwnerHistory(page, name, note);
+  await page.evaluate(() => localStorage.removeItem("fde:project-ui:v1:2:2"));
   await logOut(page);
   await login(page, "fixture-admin");
   await project(page, "ai", 2);
@@ -473,6 +478,9 @@ test("confirmed AI requirements use the reviewed title; a member can inspect but
   await page.getByRole("button", {name:"历史记录",exact:true}).click();
   const remoteHistory = page.getByRole("dialog", { name: "整理历史" });
   await expect(remoteHistory.locator("article").filter({hasText:"暂不采用的测试需求"})).toContainText("未采用");
+  await remoteHistory.getByRole("button", { name: "关闭" }).click();
+  await project(page, "overview", 2);
+  await checkSecondHistory(page, exported);
 });
 
 test("a failed evidence check writes no part of the selected batch", async ({

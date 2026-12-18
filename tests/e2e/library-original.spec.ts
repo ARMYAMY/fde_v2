@@ -1,4 +1,7 @@
+import { syntheticWordAndSlides, syntheticWorkbooks } from "../support/projectZipDocuments";
+import { readZipEntries } from "../../api/lib/minizip";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createCanvas } from "@napi-rs/canvas";
 import { expect, test } from "@playwright/test";
 import * as XLSX from "xlsx";
@@ -37,14 +40,23 @@ test("stores the original bytes of all sixteen formats and returns the same reco
   const jpg = canvas.toBuffer("image/jpeg");
   canvas.getContext("2d").fillStyle = "white";
   canvas.getContext("2d").fillRect(0, 0, 2, 2);
+  const blank = await page.context().newPage();
+  const pdf = await (async () => {
+    try {
+      await blank.setContent("<p>Synthetic ZIP fixture</p>");
+      return await blank.pdf();
+    } finally {
+      await blank.close();
+    }
+  })();
+  const frame = Buffer.alloc(417);
+  frame.set([0xff, 0xfb, 0x90, 0x00]);
   const fixtures: Record<string, Buffer> = {
-    pdf: Buffer.from("%PDF-1.4\n% synthetic library fixture\n%%EOF"),
+    pdf,
     doc: container(["WordDocument"], false),
     ppt: container(["PowerPoint Document"], false),
-    xls: container(["Workbook"], false),
-    docx: container(["[Content_Types].xml", "word/document.xml"], true),
-    pptx: container(["[Content_Types].xml", "ppt/presentation.xml"], true),
-    xlsx: container(["[Content_Types].xml", "xl/workbook.xml"], true),
+    ...syntheticWordAndSlides(),
+    ...syntheticWorkbooks(),
     md: Buffer.from("\uFEFF  # synthetic markdown  \r\n"),
     txt: Buffer.from("\uFEFF  synthetic text\r\n", "utf16le"),
     html: Buffer.from("<!doctype html><html><body>fixture</body></html>"),
@@ -52,7 +64,7 @@ test("stores the original bytes of all sixteen formats and returns the same reco
     jpg,
     jpeg: canvas.toBuffer("image/jpeg"),
     webp: canvas.toBuffer("image/webp"),
-    mp3: Buffer.concat([Buffer.from([255, 251, 144, 0]), Buffer.alloc(413)]),
+    mp3: Buffer.concat(Array.from({ length: 80 }, () => frame)),
     zip: container(["fixture.txt"], true),
   };
   const other = await browser.newContext({
@@ -115,9 +127,68 @@ test("stores the original bytes of all sixteen formats and returns the same reco
               multipart: { ...form, replacesSourceDocumentId: "2" },
             })
           ).status()
+        ).toBe(409);
+        expect(
+          (
+            await page.request.post(url, {
+              multipart: { ...form, operationId: randomUUID(), replacesSourceDocumentId: "2" },
+            })
+          ).status()
         ).toBe(400);
       }
     }
+    // Reuse the sixteen actual uploads above, including HTML and an opaque ZIP.
+    const inventory = await api.projectExport.inventory.query({ projectId });
+    expect(inventory.materials).toBe(16);
+    const archive = await page.request.post("/api/project-export/zip", {
+      data: { projectId, selected: ["library"], snapshot: inventory.snapshot, images: false, history: false, format: "zip" },
+    });
+    expect(archive.status()).toBe(200);
+    const entries = readZipEntries(await archive.body());
+    expect(entries.map(entry => entry.name).slice(0, 2)).toEqual(["项目汇总.md", "05_资料库.md"]);
+    expect(entries).toHaveLength(18);
+    for (const [extension, original] of Object.entries(fixtures)) {
+      const path = "资料/需求分析/library-original-274." + extension.toUpperCase();
+      const extracted = entries.find(entry => entry.name === path);
+      expect(extracted, path).toBeDefined();
+      expect(createHash("sha256").update(extracted!.data).digest("hex"), path)
+        .toBe(createHash("sha256").update(original).digest("hex"));
+      if (extension === "xlsx" || extension === "xls") {
+        // Keep parser cursor and helper properties off the original export bytes.
+        const workbook = XLSX.read(Buffer.from(extracted!.data), { type: "buffer" });
+        expect(workbook.Sheets.Export.B1.v).toBe(305);
+      }
+    }
+    // Cross-check the six-module preview and the partial API export against the same originals.
+    await page.goto("/#/projects/" + projectId + "?tab=sources");
+    await page.getByRole("button", { name: "导出项目资料", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "导出项目资料" });
+    await dialog.getByRole("checkbox", { name: "附带风险与架构图片" }).uncheck();
+    const preview = dialog.locator(".p57-export-tree");
+    const documents = [
+      "项目汇总.md", "01_项目概览.md", "02_项目计划.md", "03_需求与任务.md",
+      "04_项目风险.md", "05_资料库.md", "06_代码仓库.md",
+    ];
+    await expect(preview.locator("li span")).toHaveText([...documents, "资料/"]);
+    await expect(preview.locator("li small")).toHaveText("16 项");
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      dialog.getByRole("button", { name: "导出所选内容" }).click(),
+    ]);
+    const full = readZipEntries(await readFile((await file.path())!));
+    expect(full.slice(0, documents.length).map(entry => entry.name)).toEqual(documents);
+    const fullOriginals = full.slice(documents.length);
+    const partialOriginals = entries.slice(2);
+    expect(fullOriginals.map(item => item.name)).toEqual(partialOriginals.map(item => item.name));
+    for (const [index, item] of fullOriginals.entries()) {
+      const partial = partialOriginals[index];
+      expect(item.data.length, item.name).toBe(partial.data.length);
+      expect(createHash("sha256").update(item.data).digest("hex"), item.name)
+        .toBe(createHash("sha256").update(partial.data).digest("hex"));
+      expect(item.data.equals(partial.data), item.name).toBe(true);
+    }
+    await dialog.getByRole("button", { name: "完成", exact: true }).click();
+
     const outsider = await browser.newContext({
       baseURL: new URL(page.url()).origin,
     });
@@ -189,11 +260,11 @@ test("keeps the selected original after a failed request and recovers a lost suc
   const route = "**/api/project-files/upload";
   await page.route(
     route,
-    r => r.fulfill({ status: 500, json: { error: "合成登记失败" } }),
+    r => r.fulfill({ status: 400, json: { error: "合成登记失败" } }),
     { times: 1 }
   );
   await submit.click();
-  await expect(dialog.getByRole("alert")).toHaveText("合成登记失败");
+  await expect(dialog.getByLabel("上传项 " + name)).toContainText("合成登记失败");
   expect(
     (await api.projectMemory.listSources.query({ projectId })).items
   ).toHaveLength(0);
@@ -206,9 +277,9 @@ test("keeps the selected original after a failed request and recovers a lost suc
     },
     { times: 1 }
   );
-  await submit.click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await submit.click();
+  await dialog.getByRole("button", { name: "重试此项" }).click();
+  await expect(dialog.getByLabel("上传项 " + name)).toContainText("已保存");
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.reload();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();

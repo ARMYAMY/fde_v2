@@ -1,0 +1,18 @@
+.p15-task-list[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
+}
+.p15-task-list[data-dragging] > .p15-task-card[data-drag-source] {
+  opacity: .55;
+}
+.p15-task-list[data-dragging] > .p15-task-card[data-insert]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  border-radius: 2px;
+  pointer-events: none;
+  background: #176fe4;
+}
+.p15-task-list[data-dragging] > .p15-task-card[data-insert="before"]::after { top: -7px; }
+.p15-task-list[data-dragging] > .p15-task-card[data-insert="after"]::after { bottom: -7px; }
