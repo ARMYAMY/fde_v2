@@ -1,7 +1,25 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 import { materialReviewPath } from "../../src/components/knowledge-pack/materialContext";
 import { organizeVisitMaterialInput } from "../../contracts/visitMaterialOrganization";
+
+async function verifyCandidateSources(page: Page, version: number, quotes: { needQuote: string; commitmentQuote: string }, info?: TestInfo) {
+  const candidates = page.getByRole("region", { name: "固定分析候选", exact: true });
+  for (const [id, quote] of [["need:0", quotes.needQuote], ["commitment:customer:0", quotes.commitmentQuote]]) {
+    const button = candidates.locator(`[data-candidate-id="${id}"]`).getByRole("button", { name: "查看原文", exact: true });
+    await button.click();
+    const dialog = page.getByRole("dialog", { name: "候选原文", exact: true });
+    await expect(dialog.getByText(`版本 ${version}`, { exact: true })).toBeVisible();
+    await expect(dialog.locator("mark")).toHaveText(quote);
+    await expect(dialog.getByRole("region", { name: "材料原文", exact: true })).toContainText(quote);
+    if (info && id === "commitment:customer:0") await info.attach(`candidate-citation-v${version}-${page.viewportSize()?.width}`, {
+      body: await dialog.screenshot({ type: "jpeg", quality: 60 }), contentType: "image/jpeg",
+    });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(button).toBeFocused();
+  }
+}
 
 for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse real queue and review at ${width}px`, async ({ page, browser }, info) => {
   const errors: string[] = [];
@@ -32,6 +50,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   expect(firstMaterial).toMatchObject({ status: "done", taskId: expect.any(Number), resultId: expect.any(Number) });
   const firstRef = { ...visit, batchId: first.batchId, version: first.version, taskId: firstMaterial.taskId!, summaryId: firstMaterial.resultId! };
   const originalFirst = await api.visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: firstRef.summaryId });
+  await verifyCandidateSources(page, 1, versions[0]);
   const afterFirstAnalysis = await models();
   expect(afterFirstAnalysis).toBeGreaterThan(before);
   await page.getByRole("link", { name: "返回原客户拜访", exact: true }).first().click();
@@ -86,6 +105,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   expect(payloads).toHaveLength(2);
   expect(payloads[0]).toBe(payloads[1]);
   expect(await models()).toBeGreaterThan(afterFirstAnalysis);
+  await verifyCandidateSources(page, 2, versions[1]);
   const second = (await api.visitAnalysis.listMaterialBatches.query(visit)).batches.flatMap(batch => batch.versions).find(version => version.version === 2);
   expect(second).toMatchObject({ status: "done", taskId: expect.any(Number), resultId: expect.any(Number) });
   const originalSecond = await api.visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: second!.resultId! });
@@ -203,6 +223,26 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   expect((await api.customerGroup.visits.query({ groupId: saved.customerGroupId })).map(row => row.id)).toEqual([saved.visitId]);
   expect(await models()).toBe(beforeReview);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+  await page.goto(`/#${materialReviewPath({ ...visit, batchId: first.batchId, version: first.version }, back)}`);
+  await expect(page.getByRole("heading", { name: "本次整理结果核对", exact: true })).toBeVisible();
+  await verifyCandidateSources(page, 1, versions[0]);
+  await page.getByRole("tab", { name: "沟通与行动", exact: true }).click();
+  await page.getByRole("textbox", { name: /拜访承诺.*客户承诺.*内容/ }).fill("人工编辑后的承诺内容");
+  await verifyCandidateSources(page, 1, versions[0], info);
+  await info.attach(`fixed-candidate-sources-${width}`, { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
+  if (width === 1440) {
+    const deniedContext = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      const denied = await deniedContext.newPage();
+      await loginProjectUser(denied, "fixture-viewer");
+      await denied.goto(page.url());
+      await expect(denied.getByRole("alert")).toContainText("无权查看或处理");
+      await expect(denied.getByRole("button", { name: "查看原文", exact: true })).toHaveCount(0);
+      await expect(denied.getByRole("region", { name: "材料原文", exact: true })).toHaveCount(0);
+    } finally { await deniedContext.close(); }
+  }
+  expect(await models()).toBe(beforeReview);
   expect(errors).toEqual([]);
 });
 
