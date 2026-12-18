@@ -3,9 +3,15 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MaterialContext } from "../src/components/knowledge-pack/materialContext";
+import type { VisitSummary } from "@contracts/visitAnalysis";
+import type { VisitAnalysisCandidate } from "@contracts/visitAnalysisHistory";
+import type { CommitmentReviewDraft, CommitmentReviewInput } from "@contracts/customerConfirmedCommitments";
+import type { CommitmentReviewContext } from "../src/features/knowledge-pack/CustomerCommitmentReview";
 
 const api = vi.hoisted(() => ({
   result: vi.fn(), readLatest: vi.fn(), save: vi.fn(), append: vi.fn(), organize: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(),
+  projection: vi.fn(), readProjection: vi.fn(), accept: vi.fn(), raw: vi.fn(),
+  drafts: [] as CommitmentReviewDraft[], reviewContext: null as CommitmentReviewContext | null,
 }));
 vi.mock("react-router", () => ({
   useLocation: () => ({ pathname: "/process-recording", search: "" }), useNavigate: () => api.navigate,
@@ -14,17 +20,36 @@ vi.mock("react-router", () => ({
 vi.mock("mammoth", () => ({ default: { extractRawText: vi.fn() } }));
 vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 2 } }) }));
 vi.mock("../src/providers/trpc", () => ({ trpc: {
-  useUtils: () => ({ visitAnalysis: { materialResult: { invalidate: api.invalidate }, listMaterialBatches: { invalidate: api.invalidate } } }),
+  useUtils: () => ({
+    client: { visitAnalysis: { getMaterialBatch: { query: api.raw } } },
+    visitAnalysis: { materialResult: { invalidate: api.invalidate }, listMaterialBatches: { invalidate: api.invalidate },
+      confirmedCommitments: { invalidate: api.invalidate } },
+    candidate: { materialCandidates: { invalidate: api.invalidate }, inbox: { invalidate: api.invalidate } },
+    actionItem: { confirmedArchive: { invalidate: api.invalidate }, commitmentSource: { invalidate: api.invalidate },
+      list: { invalidate: api.invalidate }, listByVisit: { invalidate: api.invalidate }, myStats: { invalidate: api.invalidate },
+      listMyTasks: { invalidate: api.invalidate } },
+  }),
+  candidate: {
+    materialCandidates: { useQuery: () => ({ data: api.projection(), isFetching: false, refetch: api.readProjection }) },
+    reviewCommitments: { useMutation: () => ({ mutateAsync: api.accept }) },
+  },
   visitAnalysis: {
     getMaterialBatch: { useQuery: () => ({ data: { status: "done", taskId: 5, resultId: 6, content: "合成原文", canOrganize: true,
       visit: { name: "合成客户", slug: "visit-fixture" } }, isLoading: false }) },
     materialResult: { useQuery: () => ({ data: api.result(), isLoading: false, refetch: api.readLatest }) },
     reviewMaterialResult: { useMutation: () => ({ mutateAsync: api.save }) },
+    confirmedCommitments: { useQuery: () => ({ data: null, isFetching: false }) },
     listMaterialBatches: { useQuery: () => ({ data: { canOrganize: true, visit: { name: "合成客户", slug: "visit-fixture" } }, isLoading: false }) },
     appendVisitMaterials: { useMutation: () => ({ mutateAsync: api.append }) },
     organizeMaterialBatch: { useMutation: () => ({ mutateAsync: api.organize }) },
   },
 } }));
+vi.mock("../src/features/knowledge-pack/CustomerCommitmentReview", () => ({
+  CustomerCommitmentReview: ({ onReviewChange, disabled }: {
+    onReviewChange?: (drafts: readonly CommitmentReviewDraft[], context: CommitmentReviewContext | null) => void;
+    disabled?: boolean;
+  }) => <button type="button" disabled={disabled} onClick={() => onReviewChange?.(api.drafts, api.reviewContext)}>选择合成承诺处置</button>,
+}));
 
 import { ExistingVisitRecording } from "../src/components/knowledge-pack/ExistingVisitRecording";
 
@@ -34,10 +59,11 @@ const context: MaterialContext = { kind: "review", ref: { customerGroupId: 1, vi
 const appendContext: MaterialContext = { kind: "append", ref: { customerGroupId: 1, visitId: 2 }, returnTo: null };
 const reviewKey = `fde-material-review:2:${JSON.stringify(ref)}`;
 const appendKey = "fde-material-append:2:1:2";
-const summary = (text: string) => ({ customerSnapshot: text, stageSuggestion: "需求分析", newNeeds: [], attitudeChanges: [],
+const acceptanceKey = `fde-material-acceptance:2:${JSON.stringify(ref)}`;
+const summary = (text: string): VisitSummary => ({ customerSnapshot: text, stageSuggestion: "需求分析", newNeeds: [], attitudeChanges: [],
   commitments: { byCustomer: [], byUs: [] }, riskSignals: [] });
-const result = (text: string, token: string) => ({ summary: summary(text), generatedSummary: summary("原始生成值"),
-  candidates: [], delta: null, canReview: true, taskVersion: 10, reviewToken: token });
+const result = (text: string, token: string) => ({ ...ref, analysisVersion: 2, summary: summary(text), generatedSummary: summary("原始生成值"),
+  candidates: [] as VisitAnalysisCandidate[], delta: null, canReview: true, taskVersion: 10, reviewToken: token });
 let server = result("初始服务端结果", "token-0");
 let host: HTMLDivElement, root: Root;
 function deferred<T>() {
@@ -88,11 +114,17 @@ beforeEach(() => {
   api.readLatest.mockImplementation(async () => ({ data: server }));
   api.save.mockImplementation(async (input: { summary: ReturnType<typeof summary> }) => ({ ...server, summary: input.summary, reviewToken: "token-saved" }));
   api.append.mockResolvedValue({ ...appendContext.ref, batchId: 7, version: 2 });
+  api.projection.mockReset().mockReturnValue({ items: [] });
+  api.readProjection.mockImplementation(async () => ({ data: api.projection() }));
+  api.accept.mockReset().mockImplementation(async (request: CommitmentReviewInput) => ({ success: true, summaryId: request.summaryId,
+    reviewToken: "c".repeat(64), decisions: request.decisions.map(decision => ({ ...decision, extractionCandidateId: 77, version: 8, actionItemId: 90 })) }));
+  api.raw.mockResolvedValue({ ...ref, content: "合成原文", fileName: null });
+  api.drafts = []; api.reviewContext = null;
   api.invalidate.mockResolvedValue(undefined);
   host = document.createElement("div"); document.body.appendChild(host);
 });
 afterEach(async () => {
-  await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.restoreAllMocks();
+  await act(async () => root.unmount()); vi.unstubAllGlobals(); host.remove(); localStorage.clear(); vi.restoreAllMocks();
 });
 
 it("R1 preserves a stale draft through conflict/refresh, then requires explicit comparison before accepting a new token", async () => {
@@ -178,4 +210,97 @@ it("R2 ignores a late older file and a read finishing after unmount", async () =
   await fill(host.querySelector('input:not([type="file"])') as HTMLInputElement, "重进后的参与人");
   await act(async () => stale.resolve("离开后才读完的正文"));
   expect(JSON.parse(localStorage.getItem(appendKey)!)).toMatchObject({ content: "较新正文", fileName: "new.txt", participants: "重进后的参与人" });
+});
+
+function prepareAcceptance() {
+  server = result("核对中的承诺", "a".repeat(64));
+  const entry = { content: "合成客户承诺提供清单", dueDate: null, evidence: { quote: "客户提供清单的固定依据" },
+    suggestedRole: "sales" as const, suggestedPriority: "normal" as const, suggestionReason: "合成建议", existingItemId: null };
+  server.summary.commitments.byCustomer = [entry];
+  server.generatedSummary = structuredClone(server.summary);
+  server.candidates = [{ id: "commitment:customer:0", category: "commitment", content: entry.content, owner: "customer", dueDate: null,
+    evidence: { materialVersion: ref.version, quote: entry.evidence.quote, start: 0, end: entry.evidence.quote.length } }];
+  api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
+    version: 7, status: "pending", decision: null, acceptedEntityId: null, reason: null }] });
+  api.drafts = [{ candidateId: "commitment:customer:0", candidateVersion: server.analysisVersion, operation: "create" }];
+  api.reviewContext = { archiveSnapshotVersion: "b".repeat(64), reviewKey: "fixed-archive-round" };
+}
+
+it("R3 binds the selected fixed analysis, archive and actual candidate version into the acceptance request", async () => {
+  prepareAcceptance();
+  await mount();
+  expect(button("确认采用并保存").disabled).toBe(true);
+  await click(button("选择合成承诺处置"));
+  expect(button("确认采用并保存").disabled).toBe(false);
+  await click(button("确认采用并保存"));
+  expect(api.accept).toHaveBeenCalledOnce();
+  expect(api.accept.mock.calls[0][0]).toEqual({
+    ...ref, analysisVersion: 2, expectedTaskVersion: 10, expectedReviewToken: "a".repeat(64),
+    archiveSnapshotVersion: "b".repeat(64), summary: server.summary,
+    decisions: [{ candidateId: "commitment:customer:0", candidateVersion: 2, operation: "create", expectedCandidateVersion: 7 }],
+  });
+  expect(host.textContent).toContain("已采用 1 项，暂缓 0 项");
+  expect(localStorage.getItem(acceptanceKey)).toBeNull();
+  expect(api.save).not.toHaveBeenCalled();
+});
+
+it("R3 restores the complete lost-response request after refresh and retries its original versions", async () => {
+  prepareAcceptance();
+  api.accept.mockRejectedValueOnce(Error("合成采用响应丢失"));
+  await mount(); await click(button("选择合成承诺处置")); await click(button("确认采用并保存"));
+  const original = structuredClone(api.accept.mock.calls[0][0]);
+  expect(JSON.parse(localStorage.getItem(acceptanceKey)!).request).toEqual(original);
+  expect(host.textContent).toContain("原采用请求和核对草稿已保留");
+  server = { ...server, reviewToken: "d".repeat(64), taskVersion: 11 };
+  api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
+    version: 12, status: "accepted", decision: null, acceptedEntityId: 90, reason: null }] });
+  await refresh();
+  expect(button("确认采用并保存").disabled).toBe(true);
+  expect(button("选择合成承诺处置").disabled).toBe(true);
+  await click(button("核对原采用请求"));
+  expect(api.accept.mock.calls[1][0]).toEqual(original);
+  expect(api.accept.mock.calls[1][0]).toMatchObject({ expectedTaskVersion: 10, expectedReviewToken: "a".repeat(64),
+    decisions: [{ expectedCandidateVersion: 7 }] });
+  expect(localStorage.getItem(acceptanceKey)).toBeNull();
+  expect(api.save).not.toHaveBeenCalled();
+});
+
+it("R3 invalidates an old selection when the server candidate version changes and requires a new explicit choice", async () => {
+  prepareAcceptance();
+  await mount(); await click(button("选择合成承诺处置"));
+  expect(button("确认采用并保存").disabled).toBe(false);
+  api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
+    version: 8, status: "pending", decision: "defer", acceptedEntityId: null, reason: null }] });
+  await act(async () => root.render(<ExistingVisitRecording context={context} />));
+  expect(button("确认采用并保存").disabled).toBe(true);
+  await click(button("确认采用并保存"));
+  expect(api.accept).not.toHaveBeenCalled();
+  await click(button("选择合成承诺处置")); await click(button("确认采用并保存"));
+  expect(api.accept).toHaveBeenCalledOnce();
+  expect(api.accept.mock.calls[0][0].decisions[0].expectedCandidateVersion).toBe(8);
+});
+
+it("R3 continues adoption when local request storage is full and retries the same in-memory body", async () => {
+  prepareAcceptance();
+  api.accept.mockRejectedValueOnce(Error("合成采用响应暂不可确认"));
+  await mount(); await click(button("选择合成承诺处置"));
+  const storage = localStorage;
+  const write = vi.fn((key: string, value: string) => {
+    if (key === acceptanceKey) throw new DOMException("Full", "QuotaExceededError");
+    storage.setItem(key, value);
+  });
+  vi.stubGlobal("localStorage", { getItem: storage.getItem.bind(storage), removeItem: storage.removeItem.bind(storage), setItem: write });
+  await click(button("确认采用并保存"));
+  expect(api.accept).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledOnce();
+  expect(write.mock.calls[0][0]).toBe(acceptanceKey);
+  expect(host.textContent).toContain("原采用请求已保留在当前页面，浏览器存储不可用");
+  expect(storage.getItem(acceptanceKey)).toBeNull();
+  const original = structuredClone(api.accept.mock.calls[0][0]);
+  await click(button("核对原采用请求"));
+  expect(api.accept).toHaveBeenCalledTimes(2);
+  expect(api.accept.mock.calls[1][0]).toEqual(original);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain("已采用 1 项，暂缓 0 项");
+  expect(api.save).not.toHaveBeenCalled();
 });

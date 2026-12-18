@@ -7,7 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
 import * as materialTables from "@db/repositories/customer/visitMaterialSchema";
-import { VisitSummarySchema, type VisitSummary } from "@contracts/visitAnalysis";
+import { VisitSummarySchema, type VisitSummary, type ActionItemCandidatePayload } from "@contracts/visitAnalysis";
 import type { CommitmentReviewDecision, CommitmentReviewInput } from "@contracts/customerConfirmedCommitments";
 import type { VisitMaterialReference } from "@contracts/visitMaterialOrganization";
 
@@ -201,6 +201,47 @@ async function sameTargetRound(values: { content: string; dueDate: string | null
 // These requests traverse Hono, tRPC serialization, JWT and current user lookup.
 // The only replaced application boundaries are the model response and queue dispatch.
 describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
+  it("preserves the edited legacy accept contract for a candidate with no material run or history binding", async () => {
+    const owner = await actor("genuine-legacy-owner");
+    const group = db.insert(schema.customerGroups).values({ name: "独立历史客户", normalizedName: "独立历史客户" }).returning().get();
+    const visit = db.insert(schema.customers).values({ slug: "genuine-legacy-visit", name: group.name,
+      customerGroupId: group.id, userId: owner.user.id, source: "upload", data: { customer_summary: "历史知识包" } }).returning().get();
+    const savedSummary = db.insert(schema.visitSummaries).values({ customerId: visit.id,
+      summaryJson: modelSummary(["历史生成的清单范围"]) as Record<string, unknown>,
+      promptVersion: "synthetic-legacy-prompt", model: "synthetic-legacy-model", inputHash: "synthetic-legacy-input" }).returning().get();
+    const generated: ActionItemCandidatePayload = { type: "action_item", version: 1, content: "历史生成的清单范围", owner: "customer",
+      dueDate: null, suggestedRole: "sales", suggestedPriority: "normal", suggestionReason: "旧模型建议" };
+    const candidate = db.insert(schema.extractionCandidates).values({ candidateType: "action_item", operation: "create",
+      customerGroupId: group.id, sourceVisitId: visit.id, sourceSummaryId: savedSummary.id, payloadVersion: 1,
+      payloadJson: generated as unknown as Record<string, unknown>, evidenceQuote: "旧会议中的承诺依据",
+      dedupeKey: "synthetic-genuine-legacy-candidate", model: "synthetic-legacy-model", promptVersion: "synthetic-legacy-prompt" }).returning().get();
+    expect(db.select().from(schema.analysisTasks).all()).toHaveLength(0);
+    expect(db.select().from(materialTables.visitMaterialRuns).all()).toHaveLength(0);
+    expect(protectedRecords().history).toHaveLength(0);
+    const editedPayload = { ...generated, content: "人工修改后的历史清单范围", dueDate: "2027-08-20" };
+    const request = { candidateId: candidate.id, expectedVersion: candidate.version, editedPayload };
+    const accepted = await owner.client.candidate.accept.mutate(request);
+    const item = db.select().from(schema.actionItems).where(eq(schema.actionItems.id, accepted.actionItemId)).get()!;
+    expect(item).toMatchObject({ content: editedPayload.content, dueDate: editedPayload.dueDate, owner: "customer",
+      customerGroupId: group.id, sourceVisitId: visit.id, sourceSummaryId: savedSummary.id,
+      sourceType: "accepted_ai_candidate", sourceRefId: candidate.id, confirmedBy: owner.user.id });
+    expect(db.select().from(schema.extractionCandidates).where(eq(schema.extractionCandidates.id, candidate.id)).get()).toMatchObject({
+      status: "accepted", version: candidate.version + 1, acceptedEntityId: item.id, payloadJson: editedPayload,
+    });
+    expect(db.select().from(schema.actionItems).all()).toHaveLength(1);
+    expect(db.select().from(schema.actionItemEvents).all()).toHaveLength(1);
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(1);
+    const committed = protectedRecords();
+    const archive = await owner.client.actionItem.confirmedArchive.query({ groupId: group.id });
+    expect(archive.items).toMatchObject([{ id: item.id, content: editedPayload.content, dueDate: editedPayload.dueDate,
+      sources: [{ candidateId: candidate.id, status: "unavailable", reason: "fixed_result_missing" }] }]);
+    expect(await owner.client.actionItem.commitmentSource.query({ groupId: group.id, itemId: item.id, candidateId: candidate.id }))
+      .toEqual({ candidateId: candidate.id, status: "unavailable", reason: "fixed_result_missing" });
+    await expect(owner.client.candidate.accept.mutate(request)).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    expect(protectedRecords()).toEqual(committed);
+    expect(enqueueAnalysis).not.toHaveBeenCalled();
+  });
+
   it("commits one edited commitment and one deferral, then preserves both decisions across sessions", async () => {
     const f = await completed();
     const summary = structuredClone(f.result.summary);
@@ -576,6 +617,37 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     expect(protectedRecords()).toEqual(before);
     expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, legacy.id)).get()).toMatchObject({
       content: actualContent, fingerprint: staleFingerprint, version: legacy.version,
+    });
+  });
+
+  it("allows a current customer maintainer to attach evidence while task management still gates content updates", async () => {
+    const { f, target, next } = await sameTargetRound([{ content: firstContent, dueDate: "2027-07-30" }]);
+    db.update(schema.actionItems).set({ assigneeUserId: f.owner.user.id, assignedBy: f.owner.user.id })
+      .where(eq(schema.actionItems.id, target.id)).run();
+    db.update(schema.customerMasterProfiles).set({ initialFollowerUserId: f.outsider.user.id })
+      .where(eq(schema.customerMasterProfiles.customerGroupId, f.visit.customerGroupId)).run();
+    db.insert(schema.groupRoleAssignments).values({ customerGroupId: f.visit.customerGroupId, userId: f.outsider.user.id,
+      role: "project_manager", updatedBy: f.owner.user.id }).run();
+    const manager = { ...next, owner: f.outsider };
+    expect((await manager.owner.client.visitAnalysis.materialResult.query(manager.ref)).canReview).toBe(true);
+    const snapshot = await manager.owner.client.visitAnalysis.confirmedCommitments.query(manager.ref);
+    expect(snapshot).toMatchObject({ canReview: true, canWrite: true });
+    expect(snapshot.items.find(item => item.id === target.id)?.canUpdate).toBe(false);
+    const update: CommitmentReviewDecision = { ...decision(manager, 0), operation: "update", targetId: target.id,
+      targetVersion: target.version, fields: { dueDate: "2027-07-30" } };
+    const before = protectedRecords();
+    await expect(manager.owner.client.actionItem.update.mutate({ itemId: target.id, expectedVersion: target.version, dueDate: "2027-07-30" }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await expect(manager.owner.client.candidate.reviewCommitments.mutate(await intent(manager, [update])))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    expect(protectedRecords()).toEqual(before);
+    const attachment: CommitmentReviewDecision = { ...decision(manager, 0), operation: "attach_evidence",
+      targetId: target.id, targetVersion: target.version };
+    await manager.owner.client.candidate.reviewCommitments.mutate(await intent(manager, [attachment]));
+    expect(candidateRow(manager, 0)).toMatchObject({ status: "accepted", acceptedEntityId: target.id, reviewedBy: f.outsider.user.id });
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, target.id)).get()).toMatchObject({
+      content: target.content, dueDate: target.dueDate, version: target.version + 1,
+      sourceVisitId: target.sourceVisitId, sourceSummaryId: target.sourceSummaryId,
     });
   });
 
