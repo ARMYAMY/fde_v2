@@ -70,7 +70,7 @@ function CommitmentArchive({ groupId }: { groupId: number }) {
     <Button type="button" variant="link" size="sm" onClick={() => void query.refetch()}>重新读取</Button></div>;
   const archive = query.data;
   if (!archive) return null;
-  return <div aria-label="客户累计承诺" className="min-w-0 space-y-3">
+  return <div role="region" aria-label="客户累计承诺" className="min-w-0 space-y-3">
     {archive.items.length === 0 && <p className="text-sm text-zinc-500">暂无已采用承诺。</p>}
     {archive.items.map(item => <article key={item.id} className="min-w-0 space-y-2 rounded-lg border border-zinc-200 p-3">
       <p className="whitespace-pre-wrap break-words text-sm text-zinc-900">{item.content}</p>

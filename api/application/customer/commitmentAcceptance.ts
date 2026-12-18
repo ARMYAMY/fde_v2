@@ -138,7 +138,6 @@ function applyAccepted(tx: AppTransaction, actor: CustomerActor, candidate: Extr
     if (!target || target.customerGroupId !== candidate.customerGroupId) {
       throw new TRPCError({ code: "NOT_FOUND", message: "目标行动项不属于该客户" });
     }
-    if (!canManageTask(actor, target)) throw new TRPCError({ code: "FORBIDDEN", message: "当前账号无权修改目标行动项" });
     if (operation === "update") {
       after = updateActionItemDetailsIn(tx, actor, { itemId: target.id, expectedVersion: target.version, ...fields }).after;
     } else {
@@ -226,19 +225,19 @@ function reviewCommitmentsIn(tx: AppTransaction, actor: CustomerActor, input: Co
       if (row.operation !== "create" || row.targetEntityId !== null) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该候选已绑定原承诺，请重新核对覆盖或补证据操作" });
       }
-      if (related?.itemIds.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该候选关联的旧承诺尚待核实" });
       checkCreate(tx, row, payload);
+      if (related?.itemIds.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该候选关联的旧承诺尚待核实" });
       return { decision, row, payload, target: null };
     }
     const target = actionItemByIdIn(tx, decision.targetId);
     if (!target || target.customerGroupId !== input.customerGroupId) throw new TRPCError({ code: "NOT_FOUND", message: "目标行动项不属于该客户" });
     if (target.version !== decision.targetVersion) conflict("目标行动项版本已变化，请重新比对");
-    if (!canManageTask(currentActor, target)) throw new TRPCError({ code: "FORBIDDEN", message: "当前账号无权修改目标行动项" });
     if (decision.operation === "attach_evidence") {
       if (row.operation !== "attach_evidence" || row.targetEntityId !== target.id) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "补证据目标与原候选不一致" });
       }
     } else {
+      if (!canManageTask(currentActor, target)) throw new TRPCError({ code: "FORBIDDEN", message: "当前账号无权修改目标行动项" });
       if (related?.itemIds.length) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该候选关联的旧承诺尚待核实" });
       }

@@ -17,14 +17,21 @@ function comparableValue(item: CustomerCommitmentRecord): CustomerCommitmentValu
   return owner === "customer" || owner === "us" ? { ...item.value, owner } : null;
 }
 
-export function CustomerCommitmentReview({ refValue, rows, readSource, summary, onReviewChange }: {
+export type CommitmentReviewContext = { archiveSnapshotVersion: string; reviewKey: string };
+
+export function CustomerCommitmentReview({ refValue, rows, readSource, summary, onReviewChange,
+  processedCandidateIds = [], unavailableCandidateIds = [], disabled = false }: {
   refValue: VisitMaterialResultReference;
   rows: readonly CandidateReviewRow[];
   readSource: ComponentProps<typeof FixedAnalysisCandidates>["readSource"];
   summary?: VisitSummary | null;
-  onReviewChange?: (drafts: readonly CommitmentReviewDraft[]) => void;
+  onReviewChange?: (drafts: readonly CommitmentReviewDraft[], context: CommitmentReviewContext | null) => void;
+  processedCandidateIds?: readonly string[];
+  unavailableCandidateIds?: readonly string[];
+  disabled?: boolean;
 }) {
   const [selection, setSelection] = useState<{ key: string; decisions: ArchiveDecisions }>(() => ({ key: "", decisions: new Map() }));
+  const [refreshEpoch, setRefreshEpoch] = useState(0);
   const notifiedDrafts = useRef<string | null>(null);
   const currentCandidates = rows.flatMap(row => row.current.status === "available" && row.current.value.category === "commitment"
     ? [{ candidateId: row.candidate.id, candidateVersion: row.analysisVersion, value: row.current.value }] : []);
@@ -71,39 +78,50 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
       proposal: entry ? [entry.suggestedRole, entry.suggestedPriority, entry.suggestionReason].filter(Boolean).join(" · ") : undefined,
     });
   }
-  const round = adaptArchiveComparison({ ...result, items: [...items.values()].filter(item => item.groupKey === "commitment") }, snapshot?.archiveSnapshotVersion ?? "unavailable", {
+  const round = adaptArchiveComparison({ ...result, items: [...items.values()].filter(item => item.groupKey === "commitment"
+    && !processedCandidateIds.includes(item.candidateId)) }, snapshot?.archiveSnapshotVersion ?? "unavailable", {
     commitmentMode: true,
     reviewKey: JSON.stringify([refValue, rows[0]?.analysisVersion, snapshot?.archiveSnapshotVersion ?? "unavailable",
-      snapshot?.canWrite === true, snapshot?.canReview === true]),
+      snapshot?.canWrite === true, snapshot?.canReview === true, disabled, refreshEpoch]),
     newEvidenceByCandidateId: newEvidence,
   });
   const groups = snapshot ? round.groups.map(group => ({ ...group, candidates: group.candidates.map(candidate => {
+    if (unavailableCandidateIds.includes(candidate.source.candidateId)) {
+      return { ...candidate, kind: "unresolved" as const, before: null, notice: "此候选缺少唯一存储映射，本轮可暂缓核实。" };
+    }
     const target = snapshot.items.find(item => item.id === candidate.source.oldValues[0]?.targetId);
     return candidate.kind === "single" && !target?.canUpdate
       ? { ...candidate, kind: "unresolved" as const, before: null, notice: "当前账号可以查看该承诺，覆盖操作需要对应修改权限。" }
       : candidate;
   }) })) : [];
-  const drafts = selection.key === round.reviewKey && snapshot?.canWrite && snapshot.canReview
+  const context = snapshot?.canWrite && snapshot.canReview && !disabled
+    ? { archiveSnapshotVersion: snapshot.archiveSnapshotVersion, reviewKey: round.reviewKey } : null;
+  const drafts = selection.key === round.reviewKey && context
     ? commitmentReviewDrafts(groups, selection.decisions) : [];
-  const draftIdentity = JSON.stringify(drafts);
+  const draftIdentity = JSON.stringify([drafts, context]);
   useEffect(() => {
     if (onReviewChange && notifiedDrafts.current !== draftIdentity) {
       notifiedDrafts.current = draftIdentity;
-      onReviewChange(drafts);
+      onReviewChange(drafts, context);
     }
-  }, [onReviewChange, draftIdentity, drafts]);
+  }, [onReviewChange, draftIdentity, drafts, context]);
+  function refreshArchive() {
+    setRefreshEpoch(previous => previous + 1);
+    void query.refetch();
+  }
   return <>
     {query.isFetching && <p role="status" className="text-sm text-zinc-500">正在读取授权承诺档案…</p>}
     {query.error && <p role="alert" className="text-sm text-red-700">{query.error.message}
-      <button type="button" className="ml-3 underline" onClick={() => void query.refetch()}>重新读取档案</button>
+      <button type="button" className="ml-3 underline" onClick={refreshArchive}>重新读取档案</button>
     </p>}
-    {snapshot && <button type="button" className="text-sm text-zinc-600 underline" onClick={() => void query.refetch()}>刷新承诺档案并重新比对</button>}
+    {snapshot && <button type="button" className="text-sm text-zinc-600 underline" onClick={refreshArchive}>刷新承诺档案并重新比对</button>}
     <FixedAnalysisCandidates rows={rows} readSource={readSource} renderCandidateDetails={row => {
       const item = items.get(row.candidate.id);
       return row.current.status === "available" && item ? <CustomerProfileComparison item={item} /> : null;
     }} />
     {snapshot?.canReview && !snapshot.canWrite && <p className="text-sm text-zinc-500">当前账号可以核对本次分析，档案变更需要客户维护权限。</p>}
-    <fieldset aria-label="承诺候选处置" disabled={!snapshot?.canWrite || !snapshot?.canReview || query.isFetching} className="min-w-0">
+    <fieldset aria-label="承诺候选处置" disabled={disabled || !snapshot?.canWrite || !snapshot?.canReview || query.isFetching} className="min-w-0">
+      <legend className="sr-only">承诺候选处置</legend>
       <CustomerArchiveReview reviewKey={round.reviewKey} groups={groups}
         onDecisionsChange={decisions => setSelection({ key: round.reviewKey, decisions })} />
     </fieldset>
