@@ -40,6 +40,16 @@ async function configureAi(page: Page) {
   });
 }
 
+async function expectForbiddenSave(page: Page, procedure: "saveVisitMaterials" | "createFromPack", label: string) {
+  const response = page.waitForResponse(reply => reply.url().includes(`/api/trpc/customer.${procedure}`)
+    && reply.request().method() === "POST");
+  await page.getByRole("button", { name: label, exact: true }).click();
+  const denied = await response;
+  expect(denied.status()).toBe(403);
+  const body = await denied.json();
+  expect(Array.isArray(body) ? body[0] : body).toMatchObject({ error: { json: { data: { code: "FORBIDDEN" } } } });
+}
+
 // Login, directory authorization, draft persistence and material registration use the real isolated application.
 for (const { width, view } of [
   { width: 1440, view: "overview" },
@@ -109,6 +119,50 @@ for (const { width, view } of [
     expect(errors).toEqual([]);
   });
 }
+
+test("a zero-visit owner retains a denied registration draft before saving a generated pack", async ({ page }) => {
+  await loginProjectUser(page);
+  await configureAi(page);
+  const api = projectApi(page);
+  const master = await api.customerGroup.createMaster.mutate({ name: `虚构零拜访权限-${randomUUID()}`, industry: "制造业" });
+  const original = "虚构零拜访负责人的原始材料，登记拒绝后仍应保留。";
+  const reviewed = "虚构零拜访负责人核对后的摘要";
+  await page.route("**/api/ai/chat", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ customer_summary: "虚构零拜访生成摘要" }) } }],
+    }),
+  }));
+  await openVisit(page, master.id);
+  await expect(customerField(page)).toHaveValue(String(master.id));
+  await page.getByRole("button", { name: /上传转写文字/ }).click();
+  const text = page.getByRole("textbox", { name: "拜访原文", exact: true });
+  await text.fill(original);
+  expect((await api.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
+
+  await expectForbiddenSave(page, "saveVisitMaterials", "先保存资料");
+  await expect(page.getByRole("alert").filter({ hasText: "只能为自己负责的客户登记拜访资料" })).toBeVisible();
+  await expect(text).toHaveValue(original);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+    customerGroupId: master.id, customerName: master.name, textInput: original, step: "upload",
+  });
+  await page.reload();
+  await expect(customerField(page)).toHaveValue(String(master.id));
+  await expect(text).toHaveValue(original);
+  expect((await api.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
+
+  await page.getByRole("button", { name: "使用 AI 生成客户知识包", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "核对本次知识包", exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "客户摘要", exact: true }).fill(reviewed);
+  await page.getByRole("button", { name: "保存到客户知识库", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "客户知识包已保存" })).toBeVisible();
+  const saved = await api.customerGroup.getMaster.query({ groupId: master.id });
+  expect(saved).toMatchObject({ id: master.id, name: master.name, visits: [expect.objectContaining({
+    customerGroupId: master.id, name: master.name, summary: reviewed, data: { customer_summary: reviewed },
+  })] });
+  expect(saved!.visits).toHaveLength(1);
+  expect(await api.visitAnalysis.transcript.query({ customerId: saved!.visits[0].id }))
+    .toMatchObject({ found: true, content: original });
+});
 
 test("switching and restoring archives preserves both customers' complete text materials", async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 844 });
@@ -382,8 +436,15 @@ test("another account on the same browser cannot load or restore the previous ac
 
 test("revoked access and forged context identifiers preserve the original draft without creating visits", async ({ page, browser }) => {
   await loginProjectUser(page);
+  await configureAi(page);
   const api = projectApi(page);
-  const master = await api.customerGroup.createMaster.mutate({ name: `虚构撤权-${randomUUID()}` });
+  const master = await api.customerGroup.createMaster.mutate({ name: `虚构撤权-${randomUUID()}`, industry: "制造业" });
+  const reviewed = "虚构撤权后仍需保留的人工核对摘要";
+  await page.route("**/api/ai/chat", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ customer_summary: "虚构撤权保存前生成摘要" }) } }],
+    }),
+  }));
   await openVisit(page, master.id);
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   const original = "虚构撤权前已填材料不能丢失";
@@ -397,10 +458,38 @@ test("revoked access and forged context identifiers preserve the original draft 
     await page.reload();
     await expect(page.getByRole("alert").filter({ hasText: /权限|无权|不可用/ })).toBeVisible();
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!).textInput)).toBe(original);
+    await expectForbiddenSave(page, "saveVisitMaterials", "先保存资料");
+    await expect(page.getByRole("alert").filter({ hasText: "只能为自己负责的客户登记拜访资料" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "拜访原文", exact: true })).toHaveValue(original);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+      customerGroupId: master.id, textInput: original, step: "upload",
+    });
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "拜访原文", exact: true })).toHaveValue(original);
+    expect((await admin.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
+
+    await page.getByRole("button", { name: "使用 AI 生成客户知识包", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "核对本次知识包", exact: true })).toBeVisible();
+    const summary = page.getByRole("textbox", { name: "客户摘要", exact: true });
+    await summary.fill(reviewed);
+    await expectForbiddenSave(page, "createFromPack", "保存到客户知识库");
+    await expect(page.getByRole("alert").filter({ hasText: "保存到数据库失败" })).toBeVisible();
+    await expect(summary).toHaveValue(reviewed);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+      customerGroupId: master.id, textInput: original, step: "review", parsedJson: { customer_summary: reviewed },
+    });
+    await page.reload();
+    await expect(summary).toHaveValue(reviewed);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+      customerGroupId: master.id, textInput: original, step: "review", parsedJson: { customer_summary: reviewed },
+    });
+    expect((await admin.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
     for (const id of ["-1", "1.5", "9007199254740992", "999999999"]) {
       await page.goto(`/#/process-recording?newVisitCustomerGroupId=${id}&returnTo=%2Fcustomers`);
-      await expect(page.getByRole("alert")).toBeVisible();
-      expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!).textInput)).toBe(original);
+      await expect(page.getByRole("alert").filter({ hasText: /新拜访客户引用无效|客户不存在/ })).toBeVisible();
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+        customerGroupId: master.id, textInput: original, parsedJson: { customer_summary: reviewed },
+      });
     }
     expect((await admin.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
   } finally {
