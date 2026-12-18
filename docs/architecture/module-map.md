@@ -32,6 +32,8 @@
 | M20 CI、构建、测试与发布工具 | [.github/workflows/test-foundation.yml](../../.github/workflows/test-foundation.yml)、[scripts/ci/build-release.mjs](../../scripts/ci/build-release.mjs) | [tests/unit/frontendTypePolicy.test.ts](../../tests/unit/frontendTypePolicy.test.ts)、[tests/unit/environment.test.ts](../../tests/unit/environment.test.ts) |
 | M21 原型、设计素材、内置资料和旧部署入口 | [src/prototype/README.md](../../src/prototype/README.md) | 先确认用途和调用，不预先标记可删 |
 
+M12 首次上传多份转写文字（#55）：页面继续调用现有生成和保存入口；[读取与校验](../../src/features/knowledge-pack/textFiles.ts) 复用原格式解析，[清单与读取代次](../../src/features/knowledge-pack/useTextFiles.ts) 管理有序追加、移除及迟到隔离。多文件保存为一份合并正文，不分别持久化原文件；已保存拜访补录仍由 #78/#209 承接。验证入口为 [组件回归](../../tests/processRecordingMultipleFiles.test.tsx) 和 [浏览器联合生成](../../tests/e2e/multiple-transcripts.spec.ts)。
+
 ## 公共影响与维护规则
 
 M08 风险人员保存（#254）：[人员用例](../../api/application/project/riskPeople.ts) 组织权限、版本及事务内操作；[纯人员规则](../../domain/project/riskPeople.ts) 处理去重、角色互斥及历史资格；[人员仓储](../../db/repositories/project-risk/riskPeople.ts) 持有 SQL、同步事务及旧 owner 入口适配。验证入口为 [真实 HTTP/SQLite](../../tests/integration/riskPeople.test.ts) 和 [浏览器](../../tests/e2e/risk-people.spec.ts)，与 #253/#256 的共享整合及未验项见 [本单记录](../team/feature-254-risk-people.md)。
@@ -78,3 +80,7 @@ M16 GitHub 同步在[应用层](../../api/application/project/libraryGithubSync.
 M06 项目导出 ZIP（#305）从[下载入口](../../src/features/project/export/downloadZip.ts)到[资料包用例](../../api/application/project/exportZip.ts)，按授权清单复用原件与图片读取。见[模块卡](modules/project.md#服务端项目资料包305)和[验收记录](../tasks/305-project-zip.md)。
 
 M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../../api/routers/projectLibraryRecycle.ts)进入[项目清理用例](../../api/application/project/libraryPurge.ts)。[引用查询](../../db/repositories/project/libraryPurgeReferences.ts)和[事务仓储](../../db/repositories/project/libraryPurge.ts)判定历史保留与当前持有人；[文件清理](../../api/core/project/cleanLibraryOriginal.ts)处理单个已登记原件。[模块卡](modules/project.md#资料库回收站彻底删除278)说明适用权限及恢复入口。
+
+## 知识包客户选择（#84）
+
+新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源仍由 [customerMaster](../../api/services/customerMaster.ts) 的既有主档优先、有效历史回退规则提供，本批未迁移其 SQL 或改变权限。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。
