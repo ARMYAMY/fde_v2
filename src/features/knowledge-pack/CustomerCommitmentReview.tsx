@@ -1,0 +1,73 @@
+import type { ComponentProps } from "react";
+import { trpc } from "@/providers/trpc";
+import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
+import type { CustomerCommitmentValue } from "@contracts/customerProfileComparison";
+import type { CustomerCommitmentRecord } from "@contracts/customerConfirmedCommitments";
+import { compareProfileCandidates } from "../../../domain/customer/compareProfileCandidates";
+import { CustomerProfileComparison } from "@/components/customer/CustomerProfileComparison";
+import { FixedAnalysisCandidates } from "./FixedAnalysisCandidates";
+import type { CandidateReviewRow } from "./candidateRows";
+
+function comparableValue(item: CustomerCommitmentRecord): CustomerCommitmentValue | null {
+  const { owner } = item.value;
+  return owner === "customer" || owner === "us" ? { ...item.value, owner } : null;
+}
+
+export function CustomerCommitmentReview({ refValue, rows, readSource }: {
+  refValue: VisitMaterialResultReference;
+  rows: readonly CandidateReviewRow[];
+  readSource: ComponentProps<typeof FixedAnalysisCandidates>["readSource"];
+}) {
+  const currentCandidates = rows.flatMap(row => row.current.status === "available" && row.current.value.category === "commitment"
+    ? [{ candidateId: row.candidate.id, candidateVersion: row.analysisVersion, value: row.current.value }] : []);
+  const query = trpc.visitAnalysis.confirmedCommitments.useQuery({ ...refValue, currentCandidates }, {
+    retry: false, staleTime: 0, gcTime: 0,
+  });
+  const snapshot = query.error || query.isFetching ? undefined : query.data;
+  const profile = snapshot?.items.flatMap(item => {
+    const value = comparableValue(item);
+    return value ? [{ ...item, value, confirmed: item.confirmation === "accepted" }] : [];
+  });
+  const candidates = rows.flatMap(row => {
+    if (row.current.status !== "available") return [];
+    const collisions = snapshot?.relatedHistory.find(entry => entry.candidateId === row.candidate.id)?.fingerprintCollisionIds ?? [];
+    return [{
+      id: row.candidate.id, version: row.analysisVersion,
+      customerGroupId: refValue.customerGroupId, sourceVisitId: refValue.visitId, sourceSummaryId: row.summaryId,
+      existingItemId: row.existingItemId ?? (collisions.length === 1 ? collisions[0] : null),
+      value: row.current.value,
+    }];
+  });
+  const result = compareProfileCandidates(refValue, candidates, profile ?? null,
+    profile?.filter(item => item.confirmation === "unverified") ?? []);
+  const items = new Map(result.items.map(item => {
+    const history = snapshot?.relatedHistory.find(entry => entry.candidateId === item.candidateId);
+    const row = rows.find(entry => entry.candidate.id === item.candidateId);
+    const explicitAccepted = snapshot?.items.some(old => old.id === row?.existingItemId && old.confirmation === "accepted");
+    return [item.candidateId, history?.itemIds.length && !explicitAccepted
+      ? { ...item, status: "needs_review" as const, reason: "unverified_old_value" as const, targetKey: null }
+      : item] as const;
+  }));
+  const historical = snapshot?.items.filter(item => item.confirmation !== "accepted") ?? [];
+  return <>
+    {query.isFetching && <p role="status" className="text-sm text-zinc-500">正在读取授权承诺档案…</p>}
+    {query.error && <p role="alert" className="text-sm text-red-700">{query.error.message}
+      <button type="button" className="ml-3 underline" onClick={() => void query.refetch()}>重新读取档案</button>
+    </p>}
+    {snapshot && <button type="button" className="text-sm text-zinc-600 underline" onClick={() => void query.refetch()}>刷新承诺档案并重新比对</button>}
+    <FixedAnalysisCandidates rows={rows} readSource={readSource} renderCandidateDetails={row => {
+      const item = items.get(row.candidate.id);
+      return row.current.status === "available" && item ? <CustomerProfileComparison item={item} /> : null;
+    }} />
+    {historical.length > 0 && <details className="rounded-lg border border-zinc-200 bg-white p-4">
+      <summary className="text-sm text-zinc-600">历史与系统行动项（{historical.length}）</summary>
+      <ul className="mt-3 space-y-3 text-sm">
+        {historical.map(item => <li key={item.id} className="space-y-1 border-t pt-2 [overflow-wrap:anywhere]">
+          <p>{item.value.content}</p>
+          <p className="text-xs text-zinc-500">{item.confirmation === "system" ? "系统行动项" : "历史承诺采纳来源待核实"} · 到期日 {item.value.dueDate || "未记录"}</p>
+          {item.value.owner !== "customer" && item.value.owner !== "us" && <p className="text-xs text-amber-700">原承诺方 {item.value.owner} 需要人工核对。</p>}
+        </li>)}
+      </ul>
+    </details>}
+  </>;
+}

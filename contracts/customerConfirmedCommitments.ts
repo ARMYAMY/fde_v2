@@ -30,6 +30,7 @@ export type CustomerCommitmentRecord = {
   canUpdate: boolean;
   originCandidateId: number | null;
   latestEvidenceCandidateId: number | null;
+  evidenceSource: { candidateId: number; sourceVisitId: number; sourceSummaryId: number } | null;
 };
 
 export type CustomerCommitmentSnapshot = {

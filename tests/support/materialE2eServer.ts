@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
 import { assertTestEnvironment } from "./environment";
+import { reviewCommitmentFixture, seedCommitmentFixture } from "./customerCommitmentFixtures";
 
 const safe = assertTestEnvironment(process.env, process.cwd());
 process.env.VISIT_AI_ANALYSIS_ENABLED = "true";
@@ -31,7 +32,15 @@ const provider = createServer(async (req, res) => {
     return;
   }
   const history = historyVersions.find(version => input.includes(version.marker));
-  const result = history ? {
+  const commitmentFixture = [seedCommitmentFixture, reviewCommitmentFixture].find(fixture => input.includes(fixture.marker));
+  const result = commitmentFixture ? {
+    ...output,
+    customerSnapshot: commitmentFixture.customerSnapshot,
+    commitments: { byUs: [], byCustomer: commitmentFixture.commitments.map(item => ({
+      content: item.content, dueDate: item.dueDate, evidence: { quote: item.quote },
+      suggestedRole: "technical", suggestedPriority: "normal", suggestionReason: "合成承诺比对候选", existingItemId: null,
+    })) },
+  } : history ? {
     ...output,
     customerSnapshot: history.customerSnapshot,
     newNeeds: [{ content: history.needQuote, evidence: { quote: history.needQuote } }],

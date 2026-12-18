@@ -1,7 +1,26 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 import { materialReviewPath } from "../../src/components/knowledge-pack/materialContext";
 import { organizeVisitMaterialInput } from "../../contracts/visitMaterialOrganization";
+import { reviewCommitmentFixture, seedCommitmentFixture } from "../support/customerCommitmentFixtures";
+
+async function verifyCandidateSources(page: Page, version: number, quotes: { needQuote: string; commitmentQuote: string }, info?: TestInfo) {
+  const candidates = page.getByRole("region", { name: "固定分析候选", exact: true });
+  for (const [id, quote] of [["need:0", quotes.needQuote], ["commitment:customer:0", quotes.commitmentQuote]]) {
+    const button = candidates.locator(`[data-candidate-id="${id}"]`).getByRole("button", { name: "查看原文", exact: true });
+    await button.click();
+    const dialog = page.getByRole("dialog", { name: "候选原文", exact: true });
+    await expect(dialog.getByText(`版本 ${version}`, { exact: true })).toBeVisible();
+    await expect(dialog.locator("mark")).toHaveText(quote);
+    await expect(dialog.getByRole("region", { name: "材料原文", exact: true })).toContainText(quote);
+    if (info && id === "commitment:customer:0") await info.attach(`candidate-citation-v${version}-${page.viewportSize()?.width}`, {
+      body: await dialog.screenshot({ type: "jpeg", quality: 60 }), contentType: "image/jpeg",
+    });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(button).toBeFocused();
+  }
+}
 
 for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse real queue and review at ${width}px`, async ({ page, browser }, info) => {
   const errors: string[] = [];
@@ -32,6 +51,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   expect(firstMaterial).toMatchObject({ status: "done", taskId: expect.any(Number), resultId: expect.any(Number) });
   const firstRef = { ...visit, batchId: first.batchId, version: first.version, taskId: firstMaterial.taskId!, summaryId: firstMaterial.resultId! };
   const originalFirst = await api.visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: firstRef.summaryId });
+  await verifyCandidateSources(page, 1, versions[0]);
   const afterFirstAnalysis = await models();
   expect(afterFirstAnalysis).toBeGreaterThan(before);
   await page.getByRole("link", { name: "返回原客户拜访", exact: true }).first().click();
@@ -86,6 +106,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   expect(payloads).toHaveLength(2);
   expect(payloads[0]).toBe(payloads[1]);
   expect(await models()).toBeGreaterThan(afterFirstAnalysis);
+  await verifyCandidateSources(page, 2, versions[1]);
   const second = (await api.visitAnalysis.listMaterialBatches.query(visit)).batches.flatMap(batch => batch.versions).find(version => version.version === 2);
   expect(second).toMatchObject({ status: "done", taskId: expect.any(Number), resultId: expect.any(Number) });
   const originalSecond = await api.visitAnalysisHistory.get.query({ visitId: saved.visitId, summaryId: second!.resultId! });
@@ -204,6 +225,26 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   expect(await models()).toBe(beforeReview);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+  await page.goto(`/#${materialReviewPath({ ...visit, batchId: first.batchId, version: first.version }, back)}`);
+  await expect(page.getByRole("heading", { name: "本次整理结果核对", exact: true })).toBeVisible();
+  await verifyCandidateSources(page, 1, versions[0]);
+  await page.getByRole("tab", { name: "沟通与行动", exact: true }).click();
+  await page.getByRole("textbox", { name: /拜访承诺.*客户承诺.*内容/ }).fill("人工编辑后的承诺内容");
+  await verifyCandidateSources(page, 1, versions[0], info);
+  await info.attach(`fixed-candidate-sources-${width}`, { body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
+  if (width === 1440) {
+    const deniedContext = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      const denied = await deniedContext.newPage();
+      await loginProjectUser(denied, "fixture-viewer");
+      await denied.goto(page.url());
+      await expect(denied.getByRole("alert")).toContainText("无权查看或处理");
+      await expect(denied.getByRole("button", { name: "查看原文", exact: true })).toHaveCount(0);
+      await expect(denied.getByRole("region", { name: "材料原文", exact: true })).toHaveCount(0);
+    } finally { await deniedContext.close(); }
+  }
+  expect(await models()).toBe(beforeReview);
+  expect(errors).toEqual([]);
 });
 
 for (const width of [1440, 390]) test(`retries the persisted failed material task from its customer record at ${width}px`, async ({ page }, info) => {
@@ -296,4 +337,91 @@ for (const width of [1440, 390]) test(`retries the persisted failed material tas
   } finally {
     await page.request.delete(`${controlPath}/${encodeURIComponent(marker)}`);
   }
+});
+
+test("compares fixed commitment candidates with accepted customer facts without writing at four viewport widths", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", event => { if (event.type() === "error") errors.push(event.text()); });
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const name = `合成承诺比对客户-${crypto.randomUUID()}`;
+  const saved = await api.customer.saveVisitMaterials.mutate({
+    submissionId: crypto.randomUUID(), newCustomerName: name, content: seedCommitmentFixture.content,
+  });
+  const visit = { customerGroupId: saved.customerGroupId, visitId: saved.visitId };
+  const first = (await api.visitAnalysis.listMaterialBatches.query(visit)).batches[0].versions[0];
+  const seedMaterial = { ...visit, batchId: first.batchId, version: first.version };
+  const seedTask = await api.visitAnalysis.organizeMaterialBatch.mutate({ ...seedMaterial, requestId: crypto.randomUUID() });
+  await expect.poll(async () => (await api.visitAnalysis.getMaterialBatch.query(seedMaterial)).status).toBe("done");
+  const seedResult = await api.visitAnalysis.getMaterialBatch.query(seedMaterial);
+  const seedRef = { ...seedMaterial, taskId: seedTask.taskId, summaryId: seedResult.resultId! };
+  const pendingSeed = await api.candidate.inbox.query({ customerGroupId: visit.customerGroupId, sourceVisitId: visit.visitId, status: "pending", limit: 50 });
+  expect(pendingSeed.items).toHaveLength(3);
+  for (const candidate of pendingSeed.items) {
+    expect(candidate).toMatchObject({ sourceSummaryId: seedRef.summaryId, operation: "create" });
+    await api.candidate.accept.mutate({ candidateId: candidate.id, expectedVersion: candidate.version });
+  }
+  const snapshotBefore = await api.visitAnalysis.confirmedCommitments.query(seedRef);
+  expect(snapshotBefore.items).toHaveLength(3);
+  expect(snapshotBefore.items.every(item => item.confirmation === "accepted")).toBe(true);
+  expect(snapshotBefore.items.map(item => item.value)).toEqual(expect.arrayContaining(
+    seedCommitmentFixture.commitments.map(item => ({ category: "commitment", content: item.content, owner: "customer", dueDate: item.dueDate })),
+  ));
+  const actionsBefore = await api.actionItem.list.query({ customerGroupId: visit.customerGroupId });
+  const reviewMaterial = await api.visitAnalysis.appendVisitMaterials.mutate({
+    ...visit, submissionId: crypto.randomUUID(), content: reviewCommitmentFixture.content,
+  });
+  const back = `/customers/${encodeURIComponent(name)}?${new URLSearchParams({ groupId: String(saved.customerGroupId), view: "visits", visit: saved.slug })}`;
+  await page.goto(`/#${materialReviewPath(reviewMaterial, back)}`);
+  await expect(page.getByRole("region", { name: `登记版本 ${reviewMaterial.version} 原文`, exact: true })).toHaveText(reviewCommitmentFixture.content);
+  await page.getByRole("button", { name: "整理并预览", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "本次整理结果核对", exact: true })).toBeVisible();
+  const reviewResult = await api.visitAnalysis.getMaterialBatch.query(reviewMaterial);
+  expect(reviewResult.status).toBe("done");
+  const reviewRef = { ...reviewMaterial, taskId: reviewResult.taskId!, summaryId: reviewResult.resultId! };
+  const pendingReview = await api.candidate.inbox.query({ customerGroupId: visit.customerGroupId, sourceVisitId: visit.visitId, status: "pending", limit: 50 });
+  expect(pendingReview.items).toHaveLength(4);
+  const candidates = page.getByRole("region", { name: "固定分析候选", exact: true });
+  await expect(candidates.locator("[data-candidate-id]")).toHaveCount(4);
+
+  for (const width of [1440, 1024, 390, 375]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    for (const [index, label, oldDate] of [
+      [0, "重复", "2026-12-20"],
+      [1, "补充", "未记录"],
+      [2, "冲突", "2026-12-21"],
+      [3, "补充", "无旧值"],
+    ] as const) {
+      const row = candidates.locator(`[data-candidate-id="commitment:customer:${index}"]`);
+      await expect(row.getByText(label, { exact: true })).toBeVisible();
+      const values = row.locator("dl dd");
+      await expect(values.first()).toContainText(reviewCommitmentFixture.commitments[index].content);
+      await expect(values.first()).toContainText(reviewCommitmentFixture.commitments[index].dueDate ?? "未记录");
+      await expect(values.nth(1)).toContainText(oldDate);
+      if (index < seedCommitmentFixture.commitments.length) {
+        await expect(values.nth(1)).toContainText(seedCommitmentFixture.commitments[index].content);
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await info.attach(`commitment-comparison-${width}`, {
+      body: await candidates.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+    });
+  }
+
+  const snapshotAfter = await api.visitAnalysis.confirmedCommitments.query(reviewRef);
+  expect(snapshotAfter.items).toEqual(snapshotBefore.items);
+  expect(snapshotAfter.archiveSnapshotVersion).toBe(snapshotBefore.archiveSnapshotVersion);
+  expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
+  const callsBeforeRefresh = (await (await page.request.get("/__test__/material-model-calls")).json()).calls as number;
+  await page.reload();
+  await expect(candidates.locator('[data-candidate-id="commitment:customer:0"]').getByText("重复", { exact: true })).toBeVisible();
+  await expect(candidates.locator('[data-candidate-id="commitment:customer:3"]').getByText("无旧值", { exact: true })).toBeVisible();
+  expect((await api.visitAnalysis.confirmedCommitments.query(reviewRef)).items).toEqual(snapshotBefore.items);
+  expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
+  expect(await api.candidate.inbox.query({ customerGroupId: visit.customerGroupId, sourceVisitId: visit.visitId, status: "pending", limit: 50 })).toEqual(pendingReview);
+  expect((await (await page.request.get("/__test__/material-model-calls")).json()).calls).toBe(callsBeforeRefresh);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
 });

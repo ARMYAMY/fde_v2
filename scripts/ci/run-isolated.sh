@@ -17,6 +17,10 @@ if [[ "$FDE_CI_LANE" == deployment ]]; then
 fi
 echo "FDE_CHECK_CONTEXT lane=$FDE_CI_LANE candidate=$GITHUB_SHA tree=$(git rev-parse 'HEAD^{tree}')"
 docker image inspect fde-test-tools --format '{{.Id}}'
+lane_timeout=900s
+if [[ "$FDE_CI_LANE" == browser ]]; then
+  lane_timeout=1200s
+fi
 docker run --name fde-checks --init --network none --read-only \
   --cpus 2 --memory 5g --memory-swap 5g --pids-limit 512 --shm-size 256m \
   --cap-drop ALL --security-opt no-new-privileges \
@@ -29,5 +33,5 @@ docker run --name fde-checks --init --network none --read-only \
   --env FDE_RELEASE_COMMIT="$GITHUB_SHA" --env FDE_SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')" \
   --mount "type=bind,src=${baseline_dir},dst=/type-baseline-source,readonly" \
   --workdir /scratch fde-test-tools \
-  timeout --kill-after=10s 900s bash /source/scripts/ci/container-entry.sh \
+  timeout --kill-after=10s "$lane_timeout" bash /source/scripts/ci/container-entry.sh \
   2>&1 | python3 scripts/ci/stream-log.py "${RUNNER_TEMP}/fde-checks.log"

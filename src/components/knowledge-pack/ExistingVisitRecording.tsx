@@ -10,7 +10,7 @@ import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrgan
 import { KnowledgePackReview } from "./KnowledgePackReview";
 import { invalidReviewNumbers } from "./reviewFields";
 import { materialReturnPath, materialReviewPath, type MaterialContext } from "./materialContext";
-import { FixedAnalysisCandidates } from "@/features/knowledge-pack/FixedAnalysisCandidates";
+import { CustomerCommitmentReview } from "@/features/knowledge-pack/CustomerCommitmentReview";
 import { buildCandidateReviewRows, type CandidateReviewRow } from "@/features/knowledge-pack/candidateRows";
 import type { ReviewPath } from "./reviewFields";
 
@@ -156,9 +156,9 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
   const utils = trpc.useUtils();
   const parsedSummary = VisitSummarySchema.safeParse(summary);
   const candidateRows = buildCandidateReviewRows(value, parsedSummary.success ? parsedSummary.data : null, knownOriginPaths);
-  const readSource = useCallback((version: number) => utils.client.visitAnalysis.getMaterialBatch.query({
-    customerGroupId: refValue.customerGroupId, visitId: refValue.visitId, batchId: refValue.batchId, version,
-  }), [utils.client, userId, refValue.customerGroupId, refValue.visitId, refValue.batchId]);
+  const readSource = useCallback(() => utils.client.visitAnalysis.getMaterialBatch.query({
+    customerGroupId: refValue.customerGroupId, visitId: refValue.visitId, batchId: refValue.batchId, version: refValue.version,
+  }), [utils.client, userId, refValue.customerGroupId, refValue.visitId, refValue.batchId, refValue.version]);
   async function compareLatest() {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError("");
@@ -209,7 +209,7 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
         <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy || !latest.canReview || invalidReviewNumbers(numbers)} onClick={() => acceptLatest(false)}>已核对并合并，使用当前草稿</button>
       </div>
     </section>}
-    <FixedAnalysisCandidates key={`${userId}:${JSON.stringify(refValue)}`} rows={candidateRows} readSource={readSource} />
+    <CustomerCommitmentReview key={`${userId}:${JSON.stringify(refValue)}`} refValue={refValue} rows={candidateRows} readSource={readSource} />
     <details className="rounded-lg border border-zinc-200 bg-white p-4"><summary className="text-sm">查看原始生成结果与候选来源（只读）</summary>
       <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ summary: value.generatedSummary, candidates: value.candidates, delta: value.delta }, null, 2)}</pre>
     </details>
