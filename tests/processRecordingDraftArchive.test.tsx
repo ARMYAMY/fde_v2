@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  archiveDraft, listArchivedDrafts, readArchivedDraft, readDraftFile, storeDraftFile,
+  archiveDraft, hydrateDraft, listArchivedDrafts, readArchivedDraft, readDraftFile, storeDraftFile,
 } from '../src/features/knowledge-pack/draftArchive';
 import {
   clearSavedState, draftStorageKey, initialState, LEGACY_DRAFT_KEY, loadSavedState,
@@ -294,6 +294,21 @@ describe('recording draft archive storage', () => {
     expect(await idb.finish(storeDraftFile(7, file, id))).toBe(id);
     expect(await idb.finish(readDraftFile(7, id))).toMatchObject({ name: file.name, size: file.size });
     expect(idb.store.get).toHaveBeenCalledWith(id);
+  });
+
+  it.each(['audio', 'text'] as const)('rejects hydration with a missing %s original while preserving the draft', async mode => {
+    const idb = indexedDbHarness();
+    const current = draft(mode === 'audio'
+      ? { audioStorageId: 'missing-original', audioFileInfo: { name: '原件.wav', size: 4, lastModified: 1 }, textInput: '保留正文' }
+      : { mode: 'text', textInput: '保留正文', textFiles: [
+        { id: 'text', name: '原件.docx', size: 4, status: 'ready', text: '保留正文', fileStorageId: 'missing-original' },
+      ] });
+    await expect(idb.finish(hydrateDraft(7, current))).rejects.toThrow('暂时无法读取');
+    expect(current.file).toBeNull();
+    expect(current.textInput).toBe('保留正文');
+    expect(idb.entries.draftFiles.size).toBe(0);
+    expect(idb.store.get).toHaveBeenCalledWith('missing-original');
+    expect(idb.database.close).toHaveBeenCalledOnce();
   });
 
   it('rejects unavailable storage and closes a late connection after a blocked open', async () => {

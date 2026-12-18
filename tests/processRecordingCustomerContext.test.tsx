@@ -31,6 +31,16 @@ vi.mock('../src/components/common/AppConfirm', async importOriginal => ({
 vi.mock('../src/features/knowledge-pack/draftArchive', () => ({
   archiveDraft: api.archive, listArchivedDrafts: api.list, readArchivedDraft: api.read,
   readDraftFile: api.readFile, storeDraftFile: api.storeFile,
+  hydrateDraft: async (userId: number, state: RecordingDraft) => {
+    const file = state.file ?? (state.audioStorageId ? await api.readFile(userId, state.audioStorageId) : null);
+    if (state.audioStorageId && !file) throw Error('草稿音频暂时无法读取');
+    const textFiles = await Promise.all(state.textFiles.map(async entry => {
+      const originalFile = entry.originalFile ?? (entry.fileStorageId ? await api.readFile(userId, entry.fileStorageId) : undefined);
+      if (entry.fileStorageId && !originalFile) throw Error('草稿原文件暂时无法读取');
+      return { ...entry, originalFile: originalFile ?? undefined };
+    }));
+    return { ...state, file, textFiles };
+  },
 }));
 
 import { RecordingDraftTransitions } from '../src/features/knowledge-pack/RecordingDraftTransitions';

@@ -324,14 +324,24 @@ test("failed archive storage keeps the active customer and materials available f
   await page.evaluate(() => sessionStorage.setItem("allowDraftStorage", "0"));
   await input.setInputFiles({ name: "存储失败音频B.wav", mimeType: "audio/wav", buffer: audioB });
   await expect(page.getByText(/未能持久保存原音频/)).toBeVisible();
-  const purpose = page.getByPlaceholder("例如：技术交流、首次破冰、Demo演示...");
-  await purpose.fill("音频B存储失败后的本次编辑");
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!).audioStorageId)).toBeNull();
   await page.evaluate(() => sessionStorage.setItem("allowDraftStorage", "1"));
   await page.reload();
   await expect(customerField(page)).toBeEnabled();
-  await expect(purpose).toHaveValue("音频B存储失败后的本次编辑");
   await expect(page.getByText("已持久保存音频A.wav", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!)))
+    .toMatchObject({ audioStorageId: null, audioFileInfo: { name: "存储失败音频B.wav" } });
+  await expect(page.getByText(/存储失败音频B\.wav.*重新选择|重新选择.*存储失败音频B\.wav/)).toBeVisible();
+
+  await input.setInputFiles({ name: "已持久保存音频A.wav", mimeType: "audio/wav", buffer: audioA });
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!).audioStorageId))
+    .toEqual(expect.any(String));
+  await page.getByRole("button", { name: "移除音频", exact: true }).click();
+  await page.reload();
+  await expect(customerField(page)).toBeEnabled();
+  await expect(page.getByText("已持久保存音频A.wav", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "移除音频", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!)))
+    .toMatchObject({ audioStorageId: null, audioFileInfo: null });
 });
 
 test("another account on the same browser cannot load or restore the previous account's drafts", async ({ page }) => {

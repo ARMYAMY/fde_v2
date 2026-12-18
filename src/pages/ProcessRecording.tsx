@@ -115,18 +115,32 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   const contextKey = `${location.key ?? 'direct'}:${context?.customerGroupId ?? ''}:${context?.returnTo ?? ''}`;
   const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();
   // Try to restore saved state on mount
-  const [bootState] = useState<RestoredDraft>(() => restoreDraft(userId));
-  const [state, setState] = useState<ProcessState>(() => ({ ...bootState.state,
-    returnTo: bootState.state.returnTo ?? (context ? null : navigationState?.knowledgePackFrom ?? null) }));
+  const hasNavigationSource = !context && navigationState?.knowledgePackFrom !== undefined;
+  const [bootState] = useState<RestoredDraft>(() => {
+    const restored = restoreDraft(userId);
+    if (hasNavigationSource && restored.state.handledContextKey !== contextKey) {
+      return { ...restored, state: { ...restored.state,
+        returnTo: returnDestination(navigationState.knowledgePackFrom).path, handledContextKey: contextKey } };
+    }
+    return restored;
+  });
+  const [state, setState] = useState<ProcessState>(bootState.state);
   const back = returnDestination(state.returnTo);
   const [transitionBusy, setTransitionBusy] = useState(false);
+  const transitionLock = useRef(false);
+  const changeTransitionBusy = useCallback((busy: boolean) => {
+    transitionLock.current = busy;
+    setTransitionBusy(busy);
+  }, []);
   const audioSelection = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
   const [registeredVisitSlug, setRegisteredVisitSlug] = useState<string | null>(null);
   const [savedVisitSlug, setSavedVisitSlug] = useState<string | null>(null);
   const [streamText, setStreamText] = useState('');
-  const [cancelNotice, setCancelNotice] = useState(() => bootState.interrupted ? interruptedNotice(bootState.interrupted) : '');
+  const [cancelNotice, setCancelNotice] = useState(() => bootState.interrupted ? interruptedNotice(bootState.interrupted)
+    : bootState.state.audioFileInfo && !bootState.state.audioStorageId
+      ? `上次选中的音频${bootState.state.audioFileInfo.name}尚未持久保存，请重新选择原音频。` : '');
   const abortRef = useRef<AbortController | null>(null);
   const transcribeAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -171,19 +185,19 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   useEffect(() => {
     let active = true;
     const selection = audioSelection.current;
-    if (bootState.interrupted) persistDraft(userId, bootState.state);
+    if (bootState.interrupted || hasNavigationSource) persistDraft(userId, bootState.state);
     if (bootState.state.audioStorageId) {
       void hydrateDraft(userId, bootState.state).then(draft => {
         if (active && audioSelection.current === selection) setState(previous => ({ ...previous, file: draft.file }));
       }).catch(failure => { if (active) setCancelNotice(failure instanceof Error ? failure.message : '原音频无法读取，请重新选择。'); });
     }
     return () => { active = false; audioSelection.current++; };
-  }, [bootState, userId]);
+  }, [bootState, userId, hasNavigationSource]);
 
   // ── Mode Switch ─────────────────────────────────────────
 
   const switchMode = (mode: Mode) => {
-    if (transitionBusy || materialSaveInFlight.current || state.mode === mode) return;
+    if (transitionLock.current || materialSaveInFlight.current || state.mode === mode) return;
     audioSelection.current++;
     textFiles.clear();
     setStreamText('');
@@ -200,6 +214,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   // ── File Upload (Audio) ─────────────────────────────────
 
   const handleAudioFileSelect = useCallback(async (file: File) => {
+    if (transitionLock.current || materialSaveInFlight.current || packSaveInFlight.current) return;
     const validTypes = [
       'audio/wav', 'audio/mp3', 'audio/mpeg', 'audio/ogg', 'audio/flac',
       'audio/aac', 'audio/mp4', 'audio/m4a', 'audio/webm', 'video/mp4',
@@ -216,19 +231,42 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       update({ error: '文件大小超过 10MB 限制。' });
       return;
     }
-    const selection = ++audioSelection.current;
-    setState(previous => ({ ...previous, file, audioStorageId: null, audioFileInfo: null, error: '' }));
-    try {
-      const audioStorageId = await storeDraftFile(userId, file);
-      if (selection !== audioSelection.current) return;
-      update({ file, audioStorageId, audioFileInfo: { name: file.name, size: file.size, lastModified: file.lastModified }, error: '' });
-    } catch {
-      if (selection === audioSelection.current) setCancelNotice('浏览器未能持久保存原音频，文件仍在本页。请保留本页，释放存储空间后重新选择。');
+    const audioStorageId = createBusinessId();
+    const audioFileInfo = { name: file.name, size: file.size, lastModified: file.lastModified };
+    const pending = { ...state, file, audioStorageId, audioFileInfo, error: '' };
+    if (!persistDraft(userId, pending)) {
+      setCancelNotice('浏览器无法保存新的音频选择，当前草稿和原音频已保留。请释放存储空间后重新选择。');
+      return;
     }
-  }, [update, userId]);
+    const selection = ++audioSelection.current;
+    setState(pending);
+    try {
+      await storeDraftFile(userId, file, audioStorageId);
+      if (selection !== audioSelection.current) return;
+      update({ file, audioStorageId, audioFileInfo, error: '' });
+    } catch {
+      if (selection !== audioSelection.current) return;
+      update({ file, audioStorageId: null, audioFileInfo, error: '' });
+      setCancelNotice(`浏览器未能持久保存音频${file.name}，文件仍在本页。请保留本页，释放存储空间后重新选择。`);
+    }
+  }, [state, update, userId]);
+
+  const handleRemoveAudio = () => {
+    if (transitionLock.current) return;
+    const cleared = { ...state, file: null, audioStorageId: null, audioFileInfo: null, error: '' };
+    if (!persistDraft(userId, cleared)) {
+      setCancelNotice('浏览器未能保存移除操作，原音频仍保留在当前草稿中。请释放存储空间后重试。');
+      return;
+    }
+    audioSelection.current++;
+    setState(cleared);
+    setCancelNotice('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
   const handleAudioDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
+    if (transitionLock.current) return;
     setDragOver(false);
     const file = e.dataTransfer.files[0];
     if (file) handleAudioFileSelect(file);
@@ -237,11 +275,12 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   // ── File Upload (Text) ──────────────────────────────────
 
   const handleTextFileSelect = (files: File[]) => {
-    if (!materialSaveInFlight.current) textFiles.append(files);
+    if (!transitionLock.current && !materialSaveInFlight.current && !packSaveInFlight.current) textFiles.append(files);
   };
 
   const handleTextDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    if (transitionLock.current) return;
     setDragOver(false);
     handleTextFileSelect(Array.from(e.dataTransfer.files));
   };
@@ -249,7 +288,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   // ── Step 1: Transcribe (Audio mode) ─────────────────────
 
   const handleTranscribe = async () => {
-    if (transitionBusy || !state.file) return;
+    if (transitionLock.current || !state.file) return;
     if (!hasTeamAi) {
       update({ error: 'AI服务暂不可用，请联系管理员。' });
       return;
@@ -295,7 +334,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   // ── Step 2: AI Process ──────────────────────────────────
 
   const handleProcess = async () => {
-    if (transitionBusy) return;
+    if (transitionLock.current) return;
     if (state.mode === 'text' && state.textFileStatus !== null) return;
     if (state.mode === 'text' && state.textInput.length > MAX_VISIT_MATERIAL_LENGTH) {
       update({ error: '正文超过长度限制，请缩短后再生成。' });
@@ -375,7 +414,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   };
 
   const handleSave = async () => {
-    if (transitionBusy || packSaveInFlight.current || !reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || !state.customerName) return;
+    if (transitionLock.current || packSaveInFlight.current || !reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || !state.customerName) return;
     if (invalidReviewNumbers(state.reviewNumberDrafts)) return;
     if (!state.customerIndustry) {
       update({ error: '请选择客户行业' });
@@ -439,7 +478,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   };
 
   const handleSaveMaterials = async () => {
-    if (transitionBusy || materialSaveInFlight.current || state.textFileStatus === 'reading') return;
+    if (transitionLock.current || materialSaveInFlight.current || state.textFileStatus === 'reading') return;
     if (state.textFileStatus === 'invalid') {
       update({ error: '当前文件无法读取，请重新选择文件或修正正文。' });
       return;
@@ -548,7 +587,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   return (
     <div className="mx-auto min-w-0 max-w-6xl space-y-6">
       <RecordingDraftTransitions key={contextKey} userId={userId} state={state} context={context} contextKey={contextKey}
-        blocked={saving || state.step === 'processing' || state.step === 'transcribing'} onReplace={replaceDraft} onBusy={setTransitionBusy} />
+        blocked={saving || state.step === 'processing' || state.step === 'transcribing'} onReplace={replaceDraft} onBusy={changeTransitionBusy} />
       <fieldset disabled={transitionBusy} className="contents" aria-label="拜访资料录入">
       {/* Header */}
       <div className="space-y-2">
@@ -761,7 +800,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                 {!state.transcript && (
                   <div
                     onDrop={handleAudioDrop}
-                    onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                    onDragOver={e => { e.preventDefault(); if (!transitionLock.current) setDragOver(true); }}
                     onDragLeave={() => setDragOver(false)}
                     onClick={() => fileInputRef.current?.click()}
                     className={`relative border-2 border-dashed rounded-2xl p-10 text-center cursor-pointer transition-all ${
@@ -796,10 +835,10 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                       <p className="text-sm font-medium text-[#18181b] truncate">{state.file.name}</p>
                       <p className="text-xs text-[#71717a]">{(state.file.size / 1024 / 1024).toFixed(2)} MB</p>
                     </div>
-                    <button
+                    <button aria-label="移除音频"
                       onClick={e => {
                         e.stopPropagation();
-                        update({ file: null });
+                        handleRemoveAudio();
                       }}
                       className="p-1 rounded hover:bg-black/5 text-[#a1a1aa]"
                     >
@@ -937,7 +976,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                 {/* Text input area */}
                 <div
                   onDrop={handleTextDrop}
-                  onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                  onDragOver={e => { e.preventDefault(); if (!transitionLock.current) setDragOver(true); }}
                   onDragLeave={() => setDragOver(false)}
                   className={`relative border-2 rounded-2xl transition-all ${
                     dragOver ? 'border-[#ed1c24] bg-red-50/50' : 'border-[#e4e4e7]'
