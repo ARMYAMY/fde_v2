@@ -56,6 +56,13 @@ function deferred<T>() {
 async function flushQueries() {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
+async function waitForHistory(text: string) {
+  await vi.waitFor(async () => {
+    await flushQueries();
+    expect(client.isFetching()).toBe(0);
+    expect(host.querySelector('[aria-label="历史分析详情"]')?.textContent).toContain(text);
+  });
+}
 function CurrentLocation() {
   const location = useLocation();
   return <output aria-label="当前地址参数">{location.search}</output>;
@@ -178,7 +185,7 @@ it.each([{ id: 3, role: "user" }, { id: 2, role: "admin" }])("clears content and
   expect(host.querySelector("select")).toBeNull();
   expect(host.textContent).not.toContain("分析 11 当时的客户摘要");
   await act(async () => next.resolve(versions));
-  await flushQueries();
+  await waitForHistory("分析 11 当时的客户摘要");
   expect(host.querySelector("select")?.value).toBe("11");
   expect(api.list).toHaveBeenCalledTimes(2);
   expect(api.get).toHaveBeenCalledTimes(2);
@@ -188,6 +195,7 @@ it("keeps the selected analysis in the URL across a fresh router and preserves o
   await render(); await choose(11);
   const search = host.querySelector("output")!.textContent!;
   await render(2, search, "refreshed-router");
+  await waitForHistory("分析 11 当时的客户摘要");
   expect(host.querySelector("select")?.value).toBe("11");
   expect(host.textContent).toContain("分析 11 当时的客户摘要");
   expect(host.querySelector("output")?.textContent).toBe("?groupId=1&visit=original&materialBatch=7&analysis=11");
@@ -213,7 +221,8 @@ it("discards an old account's delayed response while re-reading the same URL for
   await render(); await choose(11);
   const oldSignal = api.get.mock.calls[0][1] as AbortSignal;
   api.actor = { id: 3, role: "user" };
-  await render(); await flushQueries();
+  await render();
+  await waitForHistory("新账号重新授权读取的结果");
   expect(oldSignal.aborted).toBe(true);
   expect(host.textContent).toContain("新账号重新授权读取的结果");
   await act(async () => old.resolve(snapshot()));
