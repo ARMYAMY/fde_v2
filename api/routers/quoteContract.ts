@@ -2,6 +2,7 @@
  * 合同初稿 tRPC 路由：生成、读取、列表、编辑正文、状态流转、复制文本、模板维护。
  * 鉴权沿用既有约定：读用 protectedQuery，改模板用 adminQuery。
  */
+import { assertContractContribution } from "../services/quoteAccess";
 import { z } from "zod";
 import {
   ChangeContractStatusInputSchema,
@@ -55,9 +56,11 @@ export const quoteContractRouter = createRouter({
     .input(ContractAiReviewInputSchema)
     .output(ContractAiReviewResultSchema)
     .mutation(async ({ input, ctx }) => {
+      await assertContractContribution(ctx.user, input.contractId);
       // 先固定本次审查对应的合同版本，避免审查期间正文被保存后把旧结果标成新版本。
       const doc = await getQuoteContract(ctx.user, input.contractId);
       const result = await reviewContractClauses(ctx.user, input, { document: doc });
+      await assertContractContribution(ctx.user, input.contractId);
       try {
         if (input.focus) {
           const suggestion = result.source !== "rule" ? result.sections.annotations[0]?.suggestion : "";

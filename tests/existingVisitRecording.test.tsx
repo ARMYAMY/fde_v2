@@ -2,10 +2,12 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CustomerCommitmentSnapshot } from "../contracts/customerConfirmedCommitments";
 import type { MaterialContext } from "../src/components/knowledge-pack/materialContext";
 
 const api = vi.hoisted(() => ({
   result: vi.fn(), readLatest: vi.fn(), save: vi.fn(), append: vi.fn(), organize: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(),
+  commitments: vi.fn(),
 }));
 vi.mock("react-router", () => ({
   useLocation: () => ({ pathname: "/process-recording", search: "" }), useNavigate: () => api.navigate,
@@ -19,6 +21,7 @@ vi.mock("../src/providers/trpc", () => ({ trpc: {
     getMaterialBatch: { useQuery: () => ({ data: { status: "done", taskId: 5, resultId: 6, content: "合成原文", canOrganize: true,
       visit: { name: "合成客户", slug: "visit-fixture" } }, isLoading: false }) },
     materialResult: { useQuery: () => ({ data: api.result(), isLoading: false, refetch: api.readLatest }) },
+    confirmedCommitments: { useQuery: api.commitments },
     reviewMaterialResult: { useMutation: () => ({ mutateAsync: api.save }) },
     listMaterialBatches: { useQuery: () => ({ data: { canOrganize: true, visit: { name: "合成客户", slug: "visit-fixture" } }, isLoading: false }) },
     appendVisitMaterials: { useMutation: () => ({ mutateAsync: api.append }) },
@@ -36,7 +39,10 @@ const reviewKey = `fde-material-review:2:${JSON.stringify(ref)}`;
 const appendKey = "fde-material-append:2:1:2";
 const summary = (text: string) => ({ customerSnapshot: text, stageSuggestion: "需求分析", newNeeds: [], attitudeChanges: [],
   commitments: { byCustomer: [], byUs: [] }, riskSignals: [] });
-const result = (text: string, token: string) => ({ summary: summary(text), generatedSummary: summary("原始生成值"),
+const result = (text: string, token: string) => ({
+  customerGroupId: ref.customerGroupId, visitId: ref.visitId, batchId: ref.batchId,
+  taskId: ref.taskId, summaryId: ref.summaryId, materialVersion: ref.version, analysisVersion: 1,
+  summary: summary(text), generatedSummary: summary("原始生成值"),
   candidates: [], delta: null, canReview: true, taskVersion: 10, reviewToken: token });
 let server = result("初始服务端结果", "token-0");
 let host: HTMLDivElement, root: Root;
@@ -85,6 +91,11 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   server = result("初始服务端结果", "token-0");
   api.result.mockImplementation(() => server);
+  const commitments: CustomerCommitmentSnapshot = {
+    ...ref, analysisVersion: server.analysisVersion, archiveSnapshotVersion: "a".repeat(64),
+    canReview: true, canWrite: true, items: [], relatedHistory: [],
+  };
+  api.commitments.mockReturnValue({ data: commitments, error: null, isFetching: false, refetch: vi.fn() });
   api.readLatest.mockImplementation(async () => ({ data: server }));
   api.save.mockImplementation(async (input: { summary: ReturnType<typeof summary> }) => ({ ...server, summary: input.summary, reviewToken: "token-saved" }));
   api.append.mockResolvedValue({ ...appendContext.ref, batchId: 7, version: 2 });
@@ -97,6 +108,8 @@ afterEach(async () => {
 
 it("R1 preserves a stale draft through conflict/refresh, then requires explicit comparison before accepting a new token", async () => {
   await mount();
+  expect(api.commitments).toHaveBeenLastCalledWith({ ...ref, currentCandidates: [] },
+    expect.objectContaining({ retry: false, staleTime: 0, gcTime: 0 }));
   await fill(draftSnapshot(), "A的本地修改");
   server = result("B已保存的修改", "token-1");
   api.save.mockRejectedValueOnce(Error("CONFLICT：结果已变化"));

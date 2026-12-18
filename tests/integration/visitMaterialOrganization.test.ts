@@ -25,7 +25,7 @@ vi.mock("../../api/services/analysisWorker", () => ({ enqueueAnalysis: vi.fn() }
 import { appRouter } from "../../api/router";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { claimAnalysisTask } from "../../api/services/analysisTaskStore";
-import { runVisitAnalysis } from "../../api/services/analysisService";
+import { locateEvidence, runVisitAnalysis } from "../../api/services/analysisService";
 import { enqueueAnalysis } from "../../api/services/analysisWorker";
 import * as llm from "../../api/lib/llm";
 import * as resources from "../../api/services/aiResources";
@@ -387,5 +387,61 @@ describe("#209 fixed material identity and explicit organization", () => {
     sqlite.exec("DROP TABLE customer_visit_material_runs");
     await expect(f.owner.caller.visitAnalysis.getMaterialBatch(f.first)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_material_runs'").get()).toBeUndefined();
+  });
+});
+
+describe("#223 complete exact evidence on fixed materials", () => {
+  const sharedPrefix = "同一前缀".repeat(15);
+  const longQuote = `${sharedPrefix}客户提供完整验收清单`;
+  const prefix = "前言😀\r\n";
+  const samePrefixFirst = `${sharedPrefix}旧结论。\r\n`;
+  const unicodeQuote = "设备🙂\r\n由客户验收";
+
+  it.each([
+    { name: "full quote longer than 60 units", content: `${prefix}${longQuote}。`, quote: longQuote, start: prefix.length },
+    { name: "two 60-unit prefixes with different suffixes", content: `${samePrefixFirst}${sharedPrefix}新结论。`, quote: `${sharedPrefix}新结论`, start: samePrefixFirst.length },
+    { name: "exact surrounding punctuation", content: "前言“客户同意提供清单。”结语", quote: "“客户同意提供清单。”", start: 2 },
+    { name: "CRLF and astral Unicode", content: `${prefix}${unicodeQuote}。\r\n`, quote: unicodeQuote, start: prefix.length },
+    { name: "repeated full quote", content: "客户提供清单。客户提供清单。", quote: "客户提供清单。", start: null },
+    { name: "overlapping full quote", content: "哈哈哈", quote: "哈哈", start: null },
+    { name: "extra punctuation absent from the material", content: "客户同意提供清单。", quote: "“客户同意提供清单。”", start: null },
+    { name: "different line ending", content: "第一行\r\n第二行", quote: "第一行\n第二行", start: null },
+    { name: "missing full quote", content: "客户仍在确认资料。", quote: "客户已提供清单。", start: null },
+  ])("keeps the immutable snapshot and persisted candidate evidence consistent: $name", async ({ content, quote, start }) => {
+    const f = await fixture();
+    const ref = await f.owner.caller.visitAnalysis.appendVisitMaterials({
+      ...f.visit, submissionId: "55555555-5555-4555-8555-555555555555", content, fileName: "合成引文材料.txt",
+    });
+    model().mockResolvedValueOnce(modelResult(quote) as never);
+    const run = await f.owner.caller.visitAnalysis.organizeMaterialBatch({ ...ref, requestId });
+    await execute(run.taskId);
+    const material = await f.owner.caller.visitAnalysis.getMaterialBatch(ref);
+    expect(material).toMatchObject({ status: "done", content });
+    const result = await f.owner.caller.visitAnalysis.materialResult({ ...ref, taskId: run.taskId, summaryId: material.resultId! });
+    const expected = start === null ? null : { materialVersion: ref.version, quote, start, end: start + quote.length };
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0]).toMatchObject({ id: "commitment:customer:0", evidence: expected });
+    expect((await f.owner.caller.visitAnalysisHistory.get({ visitId: ref.visitId, summaryId: result.summaryId })).candidates).toEqual(result.candidates);
+
+    const persisted = db.select().from(schema.extractionCandidates)
+      .where(eq(schema.extractionCandidates.sourceSummaryId, result.summaryId)).all();
+    if (expected) {
+      expect(persisted).toHaveLength(1);
+      expect(persisted[0]).toMatchObject({
+        sourceVisitId: ref.visitId, sourceSummaryId: result.summaryId,
+        evidenceQuote: expected.quote, evidenceStart: expected.start, evidenceEnd: expected.end,
+      });
+      expect(material.content.slice(persisted[0].evidenceStart!, persisted[0].evidenceEnd!)).toBe(quote);
+    } else {
+      expect(persisted).toHaveLength(0);
+    }
+    expect(db.select().from(schema.actionItems).all()).toHaveLength(0);
+    expect((await f.owner.caller.visitAnalysis.getMaterialBatch(f.first)).content).toBe(original);
+  });
+
+  it("preserves the legacy public locator's prefix, punctuation and first-match behavior", () => {
+    expect(locateEvidence(`${prefix}${longQuote}。`, longQuote)).toEqual({ start: prefix.length, end: prefix.length + 60 });
+    expect(locateEvidence("客户提供清单。", "“客户提供清单。”")).toEqual({ start: 0, end: "客户提供清单".length });
+    expect(locateEvidence("哈哈哈", "哈哈")).toEqual({ start: 0, end: 2 });
   });
 });
