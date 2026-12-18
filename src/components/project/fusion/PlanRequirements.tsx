@@ -157,6 +157,19 @@ function RequirementList({
             )}
           </div>
         </header>
+        {model.versionMissing && (
+          <div role="alert" className="mx-3 mb-3 flex flex-wrap items-center gap-2 text-sm text-amber-800 sm:mx-[18px]">
+            <span>未能读取最新项目版本，重试成功后可继续编辑。</span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={model.sorting || model.readingVersion}
+              onClick={() => void model.readOrderVersion()}
+            >
+              重试读取项目版本
+            </Button>
+          </div>
+        )}
         {!rows.length && <p className="fp-empty">暂无项目需求</p>}
         <div className="p15-requirement-list">
           {rows.map(req => (

@@ -338,6 +338,7 @@ export function RequirementCard({
             </form>
           )}
           <TaskCards
+            requirementId={req.id}
             tasks={tasks}
             model={model}
             editable={model.canWrite}
