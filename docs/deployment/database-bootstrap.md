@@ -86,6 +86,8 @@ FDE_BOOTSTRAP_UPGRADE_OFFLINE=1 "$FDE_NODE" "$FDE_RELEASE/tools/bootstrap/cli.mj
 
 v4 清单 `fde-core-20261203-v4` 依次执行 v3 的四个步骤和 `project-tech-stack.sql`。第五步创建项目技术栈表及提交回执表。已有业务库使用增量迁移 `db/migrate-project-tech-stack.ts`，先在备份副本上演练。
 
+早期 #222 分支的 `fde-core-20261204-k15-v1` 曾登记独立快照 SQL。当前快照表由第 18 步 `customer-material-organization.sql` 创建，原 SQL 作为历史来源保留。原 SQL 的正材料版本及有效 JSON 两项 CHECK 尚未进入当前表定义，本轮保持既有受管步骤与摘要。旧分析缺少材料来源时继续保留缺失状态。
+
 #195 的新库清单 `fde-core-20261204-v5` 在集成基线 `cd3a8d000d44971cf6b9b768ca02a9254bad2deb` 上保留 v4 前五步的原编号、内容和摘要。第六步执行 `requirement-stage.sql`，为需求增加独立的阶段字段，默认值为“产品定位”。历史 v4 清单不改写或复用，技术栈与需求阶段的增量迁移工具均随运行包交付。
 
 历史业务库需先保全副本，再用本版 `tools/legacy/migrate-requirement-stage.js` 对指定绝对路径 `DATABASE_PATH` 作增量迁移。脚本以同项目、编号最早的关联任务为准，沿用其有效的七阶段之一；没有可用依据时写入“产品定位”。迁移重复运行保留之后的成员编辑。回退应用版本时可以保留新增列。历史库完成增量迁移后，结构指纹会变化，原始标记仍用于核验迁移前的备份。需要恢复迁移前结构时，应一并还原当时的数据库、标记和版本清单。

@@ -5,9 +5,9 @@ import { getDb } from "../queries/connection";
 import { customers, milestones } from "@db/schema";
 import { and, eq, desc, inArray } from "drizzle-orm";
 import {
-  canWriteCustomer,
-  canWriteCustomerGroup,
-  requireCustomerGroupWrite,
+  customerWriteFlags,
+  canEditGroupChild,
+  requireGroupChildWrite,
   requireCustomerWrite,
   type CustomerActor,
 } from "../services/customerPolicy";
@@ -24,9 +24,9 @@ type MilestoneScope = { customerId: number; customerGroupId: number | null };
 
 /**
  * 里程碑写权限：
- * - 有 customerGroupId 的是客户组级数据，按组写权限（最新拜访创建人/管理员）判定；
+ * - 有 customerGroupId 的是客户组级数据，优先按主档负责人判定；
  *   customerId 只记录来源拜访，不再作为授权依据。
- * - 无 customerGroupId 的存量里程碑回退到原拜访归属（拜访创建人/管理员）。
+ * - 无 customerGroupId 的存量里程碑回退到来源拜访的当前写权限。
  */
 async function requireMilestoneScopeWrite(
   actor: CustomerActor,
@@ -34,7 +34,7 @@ async function requireMilestoneScopeWrite(
   message: string
 ): Promise<void> {
   if (scope.customerGroupId != null) {
-    await requireCustomerGroupWrite(actor, scope.customerGroupId, message);
+    await requireGroupChildWrite(actor, scope.customerGroupId, message);
     return;
   }
   await requireCustomerWrite(actor, scope.customerId, message);
@@ -101,11 +101,12 @@ export const milestoneRouter = createRouter({
       ));
       const visitOwners = visitIds.length > 0
         ? await db
-          .select({ id: customers.id, userId: customers.userId })
+          .select({ id: customers.id, userId: customers.userId, groupId: customers.customerGroupId, name: customers.name })
           .from(customers)
           .where(inArray(customers.id, visitIds))
         : [];
-      const ownerByVisitId = new Map(visitOwners.map(row => [row.id, row.userId]));
+      const canEditVisit = customerWriteFlags(ctx.user);
+      const byVisitId = new Map(visitOwners.map(row => [row.id, row]));
       const groupCanWriteCache = new Map<number, Promise<boolean>>();
 
       return Promise.all(rows.map(async (row) => {
@@ -113,14 +114,13 @@ export const milestoneRouter = createRouter({
         if (row.customerGroupId != null) {
           let pending = groupCanWriteCache.get(row.customerGroupId);
           if (pending === undefined) {
-            pending = canWriteCustomerGroup(ctx.user, row.customerGroupId);
+            pending = canEditGroupChild(ctx.user, row.customerGroupId);
             groupCanWriteCache.set(row.customerGroupId, pending);
           }
           canWrite = await pending;
         } else {
-          canWrite = canWriteCustomer(ctx.user, {
-            userId: ownerByVisitId.get(row.customerId) ?? null,
-          });
+          const visit = byVisitId.get(row.customerId);
+          canWrite = !!visit && canEditVisit(visit.groupId, visit.name, visit.userId);
         }
         return { ...row, canWrite };
       }));

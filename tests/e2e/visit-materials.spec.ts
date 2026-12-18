@@ -15,7 +15,7 @@ test("retries one registration after draft quota exhaustion, a lost response and
   await page.evaluate(() => {
     const put = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
-      if (this === localStorage && key === "fde_generate_state" &&
+      if (this === localStorage && key.startsWith("fde_generate_state:") &&
           (!sessionStorage.getItem("allowCompactDraft") || JSON.parse(value).textInput)) {
         throw new DOMException("Synthetic quota", "QuotaExceededError");
       }

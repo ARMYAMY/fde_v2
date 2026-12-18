@@ -34,6 +34,7 @@ import { assertCanOrganizeVisitMaterialIn } from "../application/customer/visitM
 import { assertVisitAiAnalysisEnabled } from "./featureFlags";
 import { withAiActor } from "./aiResources";
 import { buildVisitAnalysisSnapshot } from "./visitAnalysisHistory";
+import { locateVisitAnalysisCitation } from "../../domain/customer/visitAnalysisHistory";
 import {
   hasVisitAnalysisHistoryTable,
   insertVisitAnalysisSnapshot,
@@ -233,7 +234,9 @@ export async function runVisitAnalysis(
             : openItems.find((item) => item.id === c.existingItemId) ?? null;
         const fingerprintTarget = openItems.find((item) => item.fingerprint === fingerprint) ?? null;
         const target = explicitTarget ?? fingerprintTarget;
-        const loc = locateEvidence(transcript, c.evidence.quote);
+        const loc = material
+          ? locateVisitAnalysisCitation(material, c.evidence.quote)
+          : locateEvidence(transcript, c.evidence.quote);
         // 不能在原稿中定位的“引文”不具备证据资格，不进入可接受候选。
         if (!loc) continue;
         const payload: ActionItemCandidatePayload = {

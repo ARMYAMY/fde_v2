@@ -8,12 +8,12 @@ export type VisitAnalysisCitation = {
   end: number;
 };
 
-type CandidateDetails =
+export type VisitAnalysisCandidateValue =
   | { category: "need" | "risk"; content: string }
   | { category: "attitude"; content: string; person: string }
   | { category: "commitment"; content: string; owner: "customer" | "us"; dueDate: string | null };
 
-export type VisitAnalysisCandidate = CandidateDetails & {
+export type VisitAnalysisCandidate = VisitAnalysisCandidateValue & {
   /** Stable within the analysis identified by summaryId. */
   id: string;
   evidence: VisitAnalysisCitation | null;
