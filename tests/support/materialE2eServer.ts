@@ -7,6 +7,7 @@ const safe = assertTestEnvironment(process.env, process.cwd());
 process.env.VISIT_AI_ANALYSIS_ENABLED = "true";
 process.env.LLM_MOCK = "0";
 let calls = 0;
+const modelFailures = new Map<string, { blocked: boolean; failedCalls: number }>();
 const output = {
   customerSnapshot: "合成资料的本次整理结果", newNeeds: [], attitudeChanges: [], commitments: { byCustomer: [], byUs: [] },
   riskSignals: [], stageSuggestion: "需求分析",
@@ -14,9 +15,17 @@ const output = {
   progress: [], stalled: [], nextFocus: [], overallTrend: "持平",
 };
 const provider = createServer(async (req, res) => {
-  for await (const _chunk of req) { /* Only synthetic bounded model input. */ }
+  let input = "";
+  for await (const chunk of req) input += chunk.toString();
   calls++;
   res.setHeader("Content-Type", "application/json");
+  const failure = [...modelFailures].find(([marker]) => input.includes(marker))?.[1];
+  if (failure?.blocked) {
+    failure.failedCalls++;
+    res.statusCode = 503;
+    res.end(JSON.stringify({ error: { message: "Synthetic material provider unavailable" } }));
+    return;
+  }
   res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: "stop" }] }));
 });
 await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
@@ -45,6 +54,17 @@ if (!fs.existsSync(path.join(publicRoot, "index.html")) || fs.existsSync(path.jo
 const app = createApp();
 // Read-only fixture counter; not imported by production app or packaged runtime.
 app.get("/__test__/material-model-calls", c => c.json({ calls }));
+app.post("/__test__/material-model-failure", async c => {
+  const { marker, blocked } = await c.req.json<{ marker: string; blocked: boolean }>();
+  const failure = modelFailures.get(marker) ?? { blocked, failedCalls: 0 };
+  failure.blocked = blocked;
+  modelFailures.set(marker, failure);
+  return c.json(failure);
+});
+app.delete("/__test__/material-model-failure/:marker", c => {
+  modelFailures.delete(c.req.param("marker"));
+  return c.json({ cleared: true });
+});
 serveStaticFiles(app, publicRoot);
 const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 4197 });
 console.log(`Material browser fixture ready: ${path.basename(safe.root)}; real bootstrap/API/queue/SQLite, local provider only`);
