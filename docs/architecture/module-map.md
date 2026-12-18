@@ -7,6 +7,7 @@
 | 模块 | 优先阅读的现有路径 | 已有验证入口（本轮未运行） |
 | --- | --- | --- |
 | M01 登录、会话、注册审批与账号管理 | [features/auth/LoginPage](../../src/features/auth/LoginPage.tsx)、[原页面兼容入口](../../src/pages/Login.tsx)、[密码登录接口](../../api/interfaces/identity/passwordLogin.ts)、[api/context.ts](../../api/context.ts)；应用/规则/db/core及保留边界见[身份卡](modules/identity.md) | [tests/integration/authHttp.test.ts](../../tests/integration/authHttp.test.ts)、[api/services/authToken.test.ts](../../api/services/authToken.test.ts) |
+| M01 访问审批与只读授权 | [审批参数](../../contracts/accessDecision.ts)、[审批用例](../../api/application/access/decide.ts)、[决定事务](../../db/repositories/access/decision.ts)、[只读范围](../../db/repositories/access/grants.ts)、[项目与报价合同](../../api/repositories/accessScope.ts) | [并发、交接、对象隔离与只读](../../api/routers/accessSearch.test.ts) |
 | M01 访问申请提交 | [提交契约](../../contracts/accessSubmission.ts)、[重新判权](../../api/application/access/submit.ts)、[待审事务](../../db/repositories/access/submission.ts) | [提交与重试](../../api/routers/accessSearch.test.ts) |
 | M01 客户与项目访问申请搜索 | [接口](../../api/interfaces/access/search.ts)、[输入契约](../../contracts/accessSearch.ts)、[申请对象查询](../../api/application/access/search.ts)、[项目发现规则](../../domain/access/projectDiscovery.ts)、[查询仓储](../../db/repositories/access/search.ts) | [目录字段、分页及保密资格](../../api/routers/accessSearch.test.ts) |
 | M02 基础 UI、提示、确认框与导航外壳 | [src/components/ui](../../src/components/ui) | [tests/adminRoute.test.tsx](../../tests/adminRoute.test.tsx)、[tests/staffNavigation.test.tsx](../../tests/staffNavigation.test.tsx) |

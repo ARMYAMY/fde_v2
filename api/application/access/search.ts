@@ -21,7 +21,6 @@ export function searchAccessTargets(actor: ProjectActor, input: AccessSearchInpu
   const readable = directoryAccess(actor);
   const items = rows.slice(0, input.limit).map(({ id, name, industry }) => ({
     objectType: "customer" as const, id, name, industry,
-    // #168 will also account for independent read-only grants.
     canApply: !readable(id),
   }));
   return { items, nextCursor: rows.length > input.limit ? items[items.length - 1].id : null };
