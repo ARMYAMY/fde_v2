@@ -4,6 +4,8 @@ import superjson from "superjson";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { and, eq } from "drizzle-orm";
 import * as schema from "@db/schema";
+import { accessRequestSchema } from "@db/access-request-schema";
+import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
@@ -312,6 +314,32 @@ function projectFixture() {
   const input={projectId:project.id,title:"New fixture text",sourceType:"meeting" as const,contentText:"Synthetic new body",occurredAt:new Date("2026-11-02T00:00:00Z"),expectedProjectVersion:0};
   return {admin,owner,member,viewer,project,source,input};
 }
+
+it("keeps the approved project read-only after re-login and uses the transferred owner at decision time", async () => {
+  sqlite.exec(accessRequestSchema);
+  const f = projectFixture();
+  const projectId = f.project.id;
+  db.update(schema.projects).set({ accessLevel: "restricted" }).where(eq(schema.projects.id, projectId)).run();
+  const applicant = api(await login(f.viewer.username));
+  const old = api(await login(f.owner.username));
+  const next = api(await login(f.member.username));
+  const request = await applicant.accessRequest.submit.mutate({
+    objectType: "project", objectId: projectId, code: f.project.code, reason: "合成交接",
+  });
+  if (request.status !== "pending") throw Error("missing pending application");
+  const decision = { requestId: request.requestId, decision: "approved" as const };
+  await old.project.transferOwner.mutate({ projectId, ownerUserId: f.member.id, expectedVersion: 0 });
+  await expect(old.accessRequest.decide.mutate(decision)).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  await expect(applicant.project.get.query({ projectId })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  await next.accessRequest.decide.mutate(decision);
+  const fresh = api(await login(f.viewer.username));
+  const detail = await fresh.project.get.query({ projectId });
+  expect(detail.abilities).toMatchObject({ canEdit: false, canManage: false });
+  await expect(fresh.project.update.mutate({ projectId, expectedVersion: detail.project.version, name: "越权" }))
+    .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+  await expect(fresh.customerGroup.getMaster.query({ groupId: f.project.customerGroupId }))
+    .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+});
 
 describe("project catalog persistence through real HTTP", () => {
   it("transfers to a non-member atomically and updates management and membership", async () => {
@@ -813,6 +841,207 @@ function projectWriteState() {
     jobs: db.select().from(schema.backgroundJobs).all(),
   };
 }
+
+describe("manual requirements through real HTTP (#321)", () => {
+  it.each(["admin", "owner", "member"] as const)(
+    "lets %s submit, edit and create two linked tasks without additional confirmation",
+    async role => {
+      const f = projectFixture();
+      const projectId = f.project.id;
+      const actor = f[role];
+      const writer = api(await login(actor.username));
+      const reader = api(await login(f.viewer.username));
+      const input = { projectId, expectedProjectVersion: 0, title: "手动录入" };
+      const created = await writer.requirement.create.mutate(input);
+      expect(created).toMatchObject({
+        status: "confirmed", createdBy: actor.id, confirmedBy: actor.id,
+        confirmationNote: null, confirmedAt: expect.any(Date), version: 0,
+      });
+      expect(created.confirmedAt).toEqual(created.createdAt);
+      expect(db.select().from(schema.evidenceLinks).all()).toHaveLength(0);
+      expect(db.select().from(schema.projectEvents).get()).toMatchObject({
+        createdBy: actor.id, targetId: created.id, actionType: "requirement.created",
+        metadataJson: { origin: "manual", status: "confirmed" }, occurredAt: created.createdAt,
+      });
+      expect(db.select().from(schema.auditLogs).where(eq(schema.auditLogs.action, "requirement.created")).get())
+        .toMatchObject({ actorUserId: actor.id, source: "human",
+          afterJson: { status: "confirmed", origin: "manual", confirmedBy: actor.id } });
+      await expect(writer.requirement.create.mutate(input))
+        .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+
+      const requirementId = created.id;
+      const edit = { requirementId, expectedVersion: 0, expectedProjectVersion: 1 };
+      await writer.requirement.update.mutate({ ...edit, title: "已改名" });
+      await writer.requirement.update.mutate({
+        requirementId, expectedVersion: 1, expectedProjectVersion: 2, stage: "软件测试",
+      });
+      const history = await reader.requirement.history.query({ requirementId });
+      expect(history).toMatchObject([
+        { revision: 2, changedBy: actor.id, createdAt: expect.any(Date), changeReason: "",
+          beforeJson: { stage: "产品定位" }, afterJson: { stage: "软件测试" } },
+        { revision: 1, changedBy: actor.id, createdAt: expect.any(Date), changeReason: "",
+          beforeJson: { title: "手动录入" }, afterJson: { title: "已改名" } },
+      ]);
+      const taskIds: number[] = [];
+      for (const expectedProjectVersion of [3, 4]) {
+        const request = { projectId, expectedProjectVersion, operationId: randomUUID(),
+          tasks: [{ title: "新任务", requirementIds: [requirementId] }] };
+        const [task] = await writer.projectPlan.createTasks.mutate(request);
+        taskIds.push(task.id);
+        expect(await writer.projectPlan.createTasks.mutate(request)).toMatchObject([{ id: task.id }]);
+      }
+      expect(new Set(taskIds).size).toBe(2);
+      expect(await reader.requirement.list.query({ projectId })).toMatchObject([
+        { id: requirementId, isManual: true, title: "已改名", stage: "软件测试", taskCount: 2 },
+      ]);
+      const plan = await reader.projectPlan.list.query({ projectId });
+      expect(plan.unassignedTasks.map(task => task.id).sort()).toEqual(taskIds.sort());
+      for (const task of plan.unassignedTasks) {
+        expect(task.requirements).toMatchObject([{ id: requirementId }]);
+        expect(task.title).toBe("新任务");
+      }
+      expect((await reader.project.get.query({ projectId })).project.version).toBe(5);
+    }
+  );
+
+  it("does not widen mixed edits, observer or revoked access, even with forged source data", async () => {
+    const f = projectFixture();
+    const projectId = f.project.id;
+    const owner = api(await login(f.owner.username));
+    const editor = api(await login(f.member.username));
+    const observer = api(await login(f.viewer.username));
+    db.insert(schema.projectMembers).values({
+      projectId, userId: f.viewer.id, role: "observer", createdBy: f.owner.id,
+    }).run();
+    const input = { projectId, expectedProjectVersion: 0, title: "仅手动" };
+    await expect(observer.requirement.create.mutate(input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    const req = await editor.requirement.create.mutate(input);
+    const edit = { requirementId: req.id, title: "尝试改名", expectedVersion: 0, expectedProjectVersion: 1 };
+    const before = projectWriteState();
+    await expect(observer.requirement.update.mutate(edit)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await expect(observer.projectPlan.createTasks.mutate({
+      projectId, expectedProjectVersion: 1, tasks: [{ title: "新任务", requirementIds: [req.id] }],
+    })).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    const mixed = { ...edit, priority: "high" as const, isManual: true };
+    await expect(editor.requirement.update.mutate({ ...mixed, changeReason: "无权变更优先级" }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await expect(owner.requirement.update.mutate(mixed)).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    expect(projectWriteState()).toEqual(before);
+
+    // Old manual creations lack metadata but have the same trusted event identity.
+    db.update(schema.projectEvents).set({ metadataJson: null }).run();
+    expect(await editor.requirement.list.query({ projectId })).toMatchObject([{ isManual: true }]);
+    db.update(schema.projectEvents).set({ actionType: "candidate.accepted" }).run();
+    const forged = { ...edit, isManual: true, origin: "manual" };
+    await expect(editor.requirement.update.mutate(forged)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    db.update(schema.projects).set({ accessLevel: "restricted" }).where(eq(schema.projects.id, projectId)).run();
+    db.update(schema.projectMembers).set({ leftAt: new Date() }).where(eq(schema.projectMembers.userId, f.member.id)).run();
+    await expect(editor.requirement.create.mutate({ ...input, expectedProjectVersion: 1 }))
+      .rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    await expect(editor.requirement.update.mutate(edit)).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    expect(db.select().from(schema.requirements).all()).toMatchObject([{ title: input.title, version: 0 }]);
+  });
+
+  it("rolls back the confirmed row, event, audit and version on outbox failure", async () => {
+    const f = projectFixture();
+    const writer = api(await login(f.member.username));
+    const before = projectWriteState();
+    sqlite.exec("CREATE TRIGGER fail_manual BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'manual rollback'); END");
+    await expect(writer.requirement.create.mutate({
+      projectId: f.project.id, expectedProjectVersion: 0, title: "回滚验收",
+    })).rejects.toThrow();
+    expect(projectWriteState()).toEqual(before);
+    expect(db.select().from(schema.requirements).all()).toHaveLength(0);
+  });
+});
+
+describe("shared requirement stages through real HTTP", () => {
+  it("defaults new requirements and shares all seven stages without changing other fields or records", async () => {
+    const f = projectFixture();
+    const projectId = f.project.id;
+    const projectStage = db.insert(schema.stages).values({ name: "程序开发", stageType: "project" }).returning().get();
+    db.update(schema.projects).set({ stageId: projectStage.id }).where(eq(schema.projects.id, projectId)).run();
+    const writer = api(await login(f.member.username));
+    const reader = api(await login(f.owner.username));
+    const first = await writer.requirement.create.mutate({ projectId, title: "第一条", priority: "high", expectedProjectVersion: 0 });
+    const second = await writer.requirement.create.mutate({ projectId, title: "第二条", expectedProjectVersion: 1 });
+    expect(first.stage).toBe("产品定位");
+    expect(second).toMatchObject({ stage: "产品定位", priority: "medium" });
+
+    let expectedVersion = first.version;
+    let expectedProjectVersion = 2;
+    for (const stage of [...REQUIREMENT_STAGES.slice(1), REQUIREMENT_STAGES[0]]) {
+      const updated = await writer.requirement.update.mutate({
+        requirementId: first.id, expectedVersion, expectedProjectVersion, stage,
+      });
+      expect(updated).toMatchObject({ stage, priority: "high", version: expectedVersion + 1 });
+      const rows = await reader.requirement.list.query({ projectId });
+      expect(rows.find(row => row.id === first.id)).toMatchObject({ stage, title: "第一条" });
+      expect(rows.find(row => row.id === second.id)).toMatchObject({ stage: "产品定位", version: second.version });
+      expectedVersion = updated.version;
+      expectedProjectVersion++;
+    }
+    expect((await reader.project.get.query({ projectId })).project.stageId).toBe(projectStage.id);
+  });
+
+  it("keeps the saved stage on invalid, read-only, stale or reasonless writes and audits a confirmed change", async () => {
+    const f = projectFixture();
+    const owner = api(await login(f.owner.username));
+    const member = api(await login(f.member.username));
+    const viewer = api(await login(f.viewer.username));
+    // Legacy draft with no trusted manual creation event: retain the original
+    // confirmation, reason and revision checks even after manual creation changes.
+    const requirement = db.insert(schema.requirements).values({
+      projectId: f.project.id, code: "REQ-001", title: "阶段待确认", createdBy: f.member.id,
+    }).returning().get();
+    db.update(schema.projects).set({ version: 1 }).where(eq(schema.projects.id, f.project.id)).run();
+    const input = {
+      requirementId: requirement.id, expectedVersion: 0, expectedProjectVersion: 1, stage: "部署上线" as const,
+    };
+    await expect(viewer.requirement.update.mutate(input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    // @ts-expect-error An untyped HTTP caller may submit an unknown phase.
+    await expect(member.requirement.update.mutate({ ...input, stage: "unknown" })).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    await member.requirement.update.mutate(input);
+    await expect(owner.requirement.update.mutate({ ...input, expectedProjectVersion: 2, stage: "软件测试" }))
+      .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+    const rename = await member.requirement.update.mutate({
+      requirementId: requirement.id, expectedVersion: 1, expectedProjectVersion: 2, title: "已命名",
+    });
+    expect(rename.stage).toBe("部署上线");
+    await owner.requirement.confirm.mutate({
+      requirementId: requirement.id, expectedVersion: 2, expectedProjectVersion: 3, confirmationNote: "范围已确认",
+    });
+    const change = { ...input, expectedVersion: 3, expectedProjectVersion: 4, stage: "持续迭代" as const };
+    await expect(member.requirement.update.mutate({ ...change, changeReason: "越权" }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await expect(owner.requirement.update.mutate(change)).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    expect(await viewer.requirement.get.query({ requirementId: requirement.id }))
+      .toMatchObject({ stage: "部署上线", version: 3 });
+    const reason = "转入持续维护";
+    await owner.requirement.update.mutate({ ...change, changeReason: reason });
+    const snapshots = { beforeJson: { stage: "部署上线" }, afterJson: { stage: "持续迭代" } };
+    expect(db.select().from(schema.requirementRevisions).all()).toMatchObject([
+      { ...snapshots, changeReason: reason, changedBy: f.owner.id },
+    ]);
+    expect(db.select().from(schema.auditLogs).all()).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        actorUserId: f.owner.id, entityId: requirement.id, action: "requirement.updated",
+        beforeJson: expect.objectContaining(snapshots.beforeJson), afterJson: expect.objectContaining(snapshots.afterJson),
+      }),
+    ]));
+    expect((await viewer.requirement.get.query({ requirementId: requirement.id })).stage).toBe("持续迭代");
+
+    const before = projectWriteState();
+    sqlite.exec("CREATE TRIGGER requirement_stage_failure BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'stage rollback'); END");
+    await expect(owner.requirement.update.mutate({
+      ...change, expectedVersion: 4, expectedProjectVersion: 5, stage: "需求分析", changeReason: "故障回滚",
+    })).rejects.toThrow();
+    expect(projectWriteState()).toEqual(before);
+    expect(db.select().from(schema.requirementRevisions).all()).toHaveLength(1);
+    expect(await viewer.requirement.get.query({ requirementId: requirement.id }))
+      .toMatchObject({ stage: "持续迭代", version: 4 });
+  });
+});
 
 describe("project update application compatibility through real HTTP",()=>{
   it("updates every ordinary field once while retaining the historical response metadata",async()=>{

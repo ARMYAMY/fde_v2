@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { projectAiRuns, sourceDocumentExtractions, sourceDocuments } from "@db/schema";
 import { getDb } from "../queries/connection";
 
@@ -16,6 +16,7 @@ export async function listReadyProjectAnalysisExtractions(projectId: number, sou
       eq(sourceDocumentExtractions.sourceDocumentId, sourceDocuments.id))
     .where(and(
       eq(sourceDocuments.projectId, projectId),
+      isNull(sourceDocuments.archivedAt),
       inArray(sourceDocuments.id, sourceIds),
       inArray(sourceDocumentExtractions.status, ["ready", "confirmed"])
     ))

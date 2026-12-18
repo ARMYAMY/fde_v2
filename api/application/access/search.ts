@@ -1,0 +1,27 @@
+import type { AccessSearchInput, AccessTarget } from "@contracts/accessSearch";
+import { customerMatches, projectByExactCode } from "../../../db/repositories/access/search";
+import { projectDiscovery } from "../../../domain/access/projectDiscovery";
+import type { ProjectActor } from "../../../domain/project/access";
+import { directoryAccess } from "../customer/masterRead";
+
+export function searchAccessTargets(actor: ProjectActor, input: AccessSearchInput): {
+  items: AccessTarget[];
+  nextCursor: number | null;
+} {
+  if (input.objectType === "project") {
+    const project = projectByExactCode(input.keyword, actor.id);
+    if (!project || project.id <= (input.cursor ?? 0)) return { items: [], nextCursor: null };
+    const access = projectDiscovery(actor, project, project.membership);
+    if (!access) return { items: [], nextCursor: null };
+    const { id, code, name } = project;
+    return { items: [{ objectType: "project", id, code, name, ...access }], nextCursor: null };
+  }
+
+  const rows = customerMatches(input);
+  const readable = directoryAccess(actor);
+  const items = rows.slice(0, input.limit).map(({ id, name, industry }) => ({
+    objectType: "customer" as const, id, name, industry,
+    canApply: !readable(id),
+  }));
+  return { items, nextCursor: rows.length > input.limit ? items[items.length - 1].id : null };
+}

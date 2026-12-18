@@ -119,13 +119,13 @@ export function applySampleRecords(
   const presentation = {
     ...readProjectLocal<Presentation>(userId, projectId, "presentation", {}),
   };
-  const all = items.filter(i => i.accepted && isSampleTarget(i.target));
+  const all = items.filter(i => i.accepted && (isSampleTarget(i.target) || i.target === "taskCollaborators"));
   const newReq = new Map<string, number>();
   const title = (item: ManualItem) => item.content.trim();
   const reqDuplicate = (name: string, id?: number) =>
     data.requirements.some(
       r =>
-        !planning.hiddenRequirements.includes(r.id) &&
+        !r.deletedAt && !planning.hiddenRequirements.includes(r.id) &&
         r.id !== id &&
         r.title.trim() === name
     );
@@ -148,6 +148,14 @@ export function applySampleRecords(
       planning.stages = { ...planning.stages, [result.id]: item.stage };
   }
   for (const item of all) {
+    if (item.target === "taskCollaborators") {
+      const tasks = [...data.plan.phases.flatMap(phase => phase.tasks), ...data.plan.unassignedTasks];
+      const task = tasks.find(row => row.id === Number(item.entityId));
+      if (!task) throw Error("关联的任务已失效。");
+      mutatePlan(data, "projectPlan.assignTask", {
+        taskId: task.id, ownerUserId: task.ownerUserId, collaboratorIds: item.memberIds ?? [],
+      });
+    }
     if (item.target === "profile") {
       data.detail.project.name = title(item);
       data.detail.project.status =
@@ -169,7 +177,7 @@ export function applySampleRecords(
         ? newReq.get(item.relation.slice(4))
         : Number(item.relation?.slice(3));
       const req = data.requirements.find(
-        r => r.id === rid && !planning.hiddenRequirements.includes(r.id)
+        r => r.id === rid && !r.deletedAt && !planning.hiddenRequirements.includes(r.id)
       );
       if (!req) throw Error("任务关联的需求已失效。");
       const tasks = [
@@ -181,6 +189,7 @@ export function applySampleRecords(
       if (
         tasks.some(
           t =>
+            !t.deletedAt &&
             t.id !== existing &&
             !planning.hiddenTasks.includes(t.id) &&
             t.title.trim() === title(item)
@@ -190,7 +199,7 @@ export function applySampleRecords(
       let taskId = existing;
       if (existing) {
         const task = tasks.find(t => t.id === existing);
-        if (!task || planning.hiddenTasks.includes(existing))
+        if (!task || task.deletedAt || planning.hiddenTasks.includes(existing))
           throw Error("关联的任务已失效。");
         const oldId = task.requirements[0]?.id;
         mutatePlan(data, "projectPlan.updateItem", {
@@ -198,12 +207,6 @@ export function applySampleRecords(
           itemId: existing,
           title: title(item),
         });
-        if (item.ownerId)
-          mutatePlan(data, "projectPlan.assignTask", {
-            projectId,
-            taskId: existing,
-            ownerUserId: item.ownerId,
-          });
         if (oldId !== rid) {
           const old = data.requirements.find(r => r.id === oldId);
           if (old) old.taskCount = Math.max(0, old.taskCount - 1);
@@ -255,11 +258,13 @@ export function applySampleRecords(
             plannedStartDate: item.startDate || null,
             plannedEndDate: item.endDate || null,
           });
-        if (item.memberIds)
-          planning.collaborators = {
-            ...planning.collaborators,
-            [taskId]: item.memberIds.filter(id => id !== item.ownerId),
-          };
+        const currentTask = [...data.plan.phases.flatMap(phase => phase.tasks), ...data.plan.unassignedTasks]
+          .find(row => row.id === taskId)!;
+        mutatePlan(data, "projectPlan.assignTask", {
+          taskId,
+          ownerUserId: item.ownerId ?? currentTask.ownerUserId,
+          collaboratorIds: (item.memberIds ?? []).filter(id => id !== item.ownerId),
+        });
       }
     }
     if (item.target === "riskRecord") {

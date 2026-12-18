@@ -55,16 +55,20 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       contentType: "image/jpeg",
     });
 
+    // Checking an unchanged title must not disable later stage saves or lose its advisory.
+    await rename(second, "支持批量导入", "支持批量导入");
+    await expect(warning).toBeVisible();
     await rename(second, "支持批量导入", "独立需求");
     await expect(warning).toHaveCount(0);
     await page.reload();
     await expect(card(page, "REQ-002").getByRole("button", { name: "独立需求", exact: true })).toBeVisible();
+    await expect(card(page, "REQ-001").getByRole("combobox")).toHaveValue("需求分析");
+    await expect(card(page, "REQ-002").getByRole("combobox")).toHaveValue("程序开发");
   });
 }
 
-test("a stale member sees the committed codes, keeps the draft and explicitly retries", async ({ page, browser }) => {
-  test.setTimeout(75_000);
-  const { id: projectId } = await newProject(page, "需求名称双成员验收");
+async function sharedProject(page: Page, name: string) {
+  const { id: projectId } = await newProject(page, name);
   const owner = projectApi(page);
   const projectVersion = async () => (await owner.project.get.query({ projectId })).project.version;
   await owner.project.addMember.mutate({
@@ -73,6 +77,12 @@ test("a stale member sees the committed codes, keeps the draft and explicitly re
   const ownerAdds = async (title: string) => owner.requirement.create.mutate({
     projectId, title, expectedProjectVersion: await projectVersion(),
   });
+  return { projectId, owner, projectVersion, ownerAdds };
+}
+
+test("a stale member sees the committed codes, keeps the draft and explicitly retries", async ({ page, browser }) => {
+  test.setTimeout(75_000);
+  const { projectId, owner, projectVersion, ownerAdds } = await sharedProject(page, "需求名称双成员验收");
   const original = await ownerAdds("原需求");
   const memberPage = await browser.newPage({ baseURL: new URL(page.url()).origin });
   try {
@@ -91,6 +101,7 @@ test("a stale member sees the committed codes, keeps the draft and explicitly re
     await expect(editor).toHaveValue(title);
     expect((await owner.requirement.get.query({ requirementId: original.id })).title).toBe(original.title);
 
+    await row.getByRole("button", { name: "核对后继续编辑" }).click();
     await expect(editor).toBeEditable();
     await editor.press("Enter");
     const button = row.getByRole("button", { name: title, exact: true });
@@ -119,5 +130,87 @@ test("a stale member sees the committed codes, keeps the draft and explicitly re
     expect(await defaults()).toHaveLength(2);
   } finally {
     await memberPage.close();
+  }
+});
+
+test("reconnecting during a manual requirement rename preserves the other member's saved title", async ({
+  page, browser,
+}) => {
+  const { projectId, owner, projectVersion, ownerAdds } = await sharedProject(page, "需求名称重连验收");
+  const original = await ownerAdds("原需求");
+  const duplicate = await ownerAdds("同事首次改名");
+  expect(original.status).toBe("confirmed");
+  const requirementId = original.id;
+  const read = () => owner.requirement.get.query({ requirementId });
+  const member = await browser.newPage({ baseURL: new URL(page.url()).origin });
+  try {
+    await member.clock.install();
+    await loginProjectUser(member, "fixture-member");
+    await member.goto(`/#/projects/${projectId}?tab=requirements`);
+    const row = card(member, original.code);
+    const editor = row.getByRole("textbox", { name: "需求名称" });
+    const writes: unknown[] = [];
+    const procedures = (url: string) => decodeURIComponent(new URL(url).pathname).split("/").pop()!.split(",");
+    member.on("request", request => {
+      const index = procedures(request.url()).indexOf("requirement.update");
+      if (index >= 0) writes.push(request.postDataJSON()[index].json);
+    });
+
+    for (const changed of [false, true]) {
+      const initial = await read();
+      const version = await projectVersion();
+      const mine = "我的改名草稿";
+      const theirs = changed ? "同事再次改名" : duplicate.title;
+      await row.getByRole("button", { name: initial.title, exact: true }).click();
+      await expect(editor).toBeFocused();
+      if (changed) await editor.fill(mine);
+      await owner.requirement.update.mutate({
+        requirementId, title: theirs, expectedVersion: initial.version, expectedProjectVersion: version,
+      });
+
+      // Expire both queries and reconnect without remounting the open editor.
+      await member.clock.fastForward(31_000);
+      const detail = member.waitForResponse(response => procedures(response.url()).includes("project.get"));
+      await member.evaluate(() => {
+        window.dispatchEvent(new Event("offline"));
+        window.dispatchEvent(new Event("online"));
+      });
+      const response = await detail;
+      const index = procedures(response.url()).indexOf("project.get");
+      expect((await response.json())[index].result.data.json.project.version).toBe(version + 1);
+      await expect(row.getByRole("button", { name: "展开需求 " + theirs, exact: true })).toBeVisible();
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue(changed ? mine : initial.title);
+      await editor.press("Tab");
+
+      if (!changed) {
+        await expect(row.getByRole("button", { name: theirs, exact: true })).toBeVisible();
+        await expect(row.getByRole("status")).toHaveText("本项目已有同名需求：" + duplicate.code);
+        expect(writes).toHaveLength(0);
+      } else {
+        await expect(row.getByRole("alert")).toContainText(theirs);
+        await expect(editor).toHaveValue(mine);
+        await expect(editor).toBeEditable();
+        expect(writes).toEqual([expect.objectContaining({
+          requirementId, title: mine, expectedVersion: initial.version, expectedProjectVersion: version,
+        })]);
+      }
+      expect(await read()).toMatchObject({ title: theirs, version: initial.version + 1 });
+      expect(await projectVersion()).toBe(version + 1);
+      if (changed) {
+        // Neither focus changes nor Enter may silently adopt the refreshed versions.
+        await editor.press("Enter");
+        await editor.press("Tab");
+        await row.getByRole("button", { name: "核对后继续编辑" }).click();
+        await expect(editor).toHaveValue(mine);
+        expect(writes).toHaveLength(1);
+        await editor.press("Enter");
+        await expect(row.getByRole("button", { name: mine, exact: true })).toBeVisible();
+        expect(writes).toHaveLength(2);
+        expect(await read()).toMatchObject({ title: mine, version: initial.version + 2 });
+      }
+    }
+  } finally {
+    await member.close();
   }
 });

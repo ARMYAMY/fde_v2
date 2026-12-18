@@ -90,6 +90,42 @@ def ordinary_doc(name, contents):
             and bool(contents) and all(not COMMAND.search(text) for text in contents))
 
 
+# An explicit topology map, not a general Markdown exemption. These operational
+# documents retain full business/package checks, including their command blocks.
+# Unknown docs and references to legacy operations or shared CI retain all lanes.
+DEPLOYMENT_DOC_LANES = {
+    "docs/deployment/database-bootstrap.md": ("business", "package"),
+    "docs/deployment/integration-release.md": ("business", "package"),
+    "docs/deployment/integration-systemd.md": ("business", "package", "package_vm"),
+    "docs/deployment/integration-entry-release.md": ("business", "package", "package_vm"),
+    "docs/deployment/workspace-worker-stop.md": ("business", "package"),
+}
+# Environment identifiers have ASCII boundaries even in adjacent Chinese prose.
+CROSS_TOPOLOGY_OPERATION = re.compile(
+    r"deploy/https|fde-https|https-systemd-vm|systemd-guest|https_cutover|"
+    r"18890|18990|8621c85|scripts/local-ops|[.]github/workflows|"
+    r"scripts/ci/(?!integration-release/)|Caddyfile|tls-(?:internal|provided)[.]caddy|"
+    r"(?a:\bFDE_(?:BOOT_ENTRY|BIND_HOST|GATEWAY_MODE|TLS_CONFIG|ADMIN_SOCKET|PUBLIC_IP|HTTPS_PORT|APP_PORT|CERT_CHAIN|CERT_KEY|CA_FILE)\b)|"
+    r"\bcaddy\s+(?:run|reload|validate|adapt|stop|start)\b", re.I)
+
+
+NEW_TOPOLOGY_OPERATION = re.compile(
+    r"scripts/ci/integration-release/systemd-vm/|deploy/integration-(?:nginx|systemd)|fde-integration(?:-proxy)?[.]service|"
+    r"\b(?:systemctl|mount|umount|mountpoint|findmnt|nginx)\s", re.I)
+
+
+def deployment_doc_lanes(name, contents):
+    from urllib.parse import unquote
+    selected = DEPLOYMENT_DOC_LANES.get(name)
+    if not selected or not contents or any(CROSS_TOPOLOGY_OPERATION.search(unquote(text)) for text in contents):
+        return None
+    # Even a known bootstrap/worker document can acquire service/mount commands.
+    # Escalate its new topology checks instead of treating the path as a waiver.
+    if any(NEW_TOPOLOGY_OPERATION.search(unquote(text)) for text in contents):
+        return tuple(set(selected) | {"package_vm"})
+    return selected
+
+
 def classify(paths, reader):
     if not paths:
         return {"business": True, "legacy_vm": True, "package": True, "package_vm": True,
@@ -97,7 +133,14 @@ def classify(paths, reader):
     flags = dict(business=False, legacy_vm=False, package=False, package_vm=False)
     reasons = []
     for name in paths:
-        if ordinary_doc(name, reader(name)):
+        contents = reader(name)
+        doc_lanes = deployment_doc_lanes(name, contents)
+        if doc_lanes:
+            for lane in doc_lanes:
+                flags[lane] = True
+            reasons.append(f"Operational document; full business and mapped topology checks: {name}")
+            continue
+        if ordinary_doc(name, contents):
             reasons.append(f"Ordinary documentation: {name}")
             continue
         flags["business"] = True  # no module selection in the first release
@@ -107,7 +150,7 @@ def classify(paths, reader):
             flags = dict.fromkeys(flags, True)
         elif name.startswith(("deploy/https/", "scripts/local-ops/")) or name in ("tests/https_cutover.py", "tests/systemd-guest.py", "scripts/ci/build-release.mjs", "scripts/ci/https-systemd-vm.sh"):
             flags["legacy_vm"] = True
-        elif name.startswith(("deploy/integration-systemd/", "scripts/ci/integration-release/systemd-vm/")):
+        elif name.startswith(("deploy/integration-systemd/", "deploy/integration-nginx/", "scripts/ci/integration-release/systemd-vm/")):
             flags["package"] = flags["package_vm"] = True
         elif name.startswith(("db/", "scripts/ci/integration-release/")):
             flags["package"] = True

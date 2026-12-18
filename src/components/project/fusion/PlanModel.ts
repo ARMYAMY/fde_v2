@@ -1,8 +1,13 @@
+import { isCancelledError } from "@tanstack/react-query";
+import type { RequirementOrder } from "../../../../domain/project/requirementOrder";
+import { isBusinessDate, planDatesError } from "../../../../domain/project/planDates";
 import { fusionStages as stages } from "./stages";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
+import { useTaskOrderGuard } from "@/features/project/requirements/useTaskOrderGuard";
 import { useProjectLocal } from "./localState";
+import { isBrowserProject } from "./demo/enabled";
 
 export type Task = RouterOutputs["projectPlan"]["list"]["unassignedTasks"][number];
 export type Requirement = RouterOutputs["requirement"]["list"][number];
@@ -36,14 +41,15 @@ export interface PlanningLocal {
   memberColors?: Record<number, string>;
   hiddenRequirements: number[];
   hiddenTasks: number[];
-  order: "asc" | "desc";
+  order: RequirementOrder;
+  orderExplicit?: boolean;
 }
 export const emptyPlanning: PlanningLocal = {
   stages: {},
   collaborators: {},
   hiddenRequirements: [],
   hiddenTasks: [],
-  order: "desc",
+  order: "stage",
 };
 
 export function civilDay(date: Date) {
@@ -52,7 +58,7 @@ export function civilDay(date: Date) {
   );
 }
 export function dayValue(value: string | null | undefined) {
-  if (!value) return null;
+  if (!value || !isBusinessDate(value)) return null;
   const day = Date.parse(value + "T00:00:00Z") / 86400000;
   return Number.isFinite(day) ? day : null;
 }
@@ -78,6 +84,7 @@ export function dayLabel(day: number, mode: "short" | "long" = "short") {
     : d.getUTCMonth() + 1 + "/" + d.getUTCDate();
 }
 export function taskRange(task: Task) {
+  if (planDatesError(task.plannedStartDate, task.plannedEndDate)) return null;
   const start = dayValue(task.plannedStartDate),
     end = dayValue(task.plannedEndDate);
   return start === null && end === null
@@ -93,8 +100,9 @@ export function projectSchedule(
   plan: RouterOutputs["projectPlan"]["list"] | null | undefined,
   local: PlanningLocal
 ) {
-  const hiddenReqs = new Set(local.hiddenRequirements);
-  const hiddenTasks = new Set(local.hiddenTasks);
+  const sample = requirements.some(row => isBrowserProject(row.projectId));
+  const hiddenReqs = new Set(sample ? local.hiddenRequirements : []);
+  const hiddenTasks = new Set(sample ? local.hiddenTasks : []);
   const reqs = requirements
     .filter(row => !hiddenReqs.has(row.id))
     .sort((a, b) => a.id - b.id);
@@ -119,6 +127,8 @@ export function projectSchedule(
   }
   const groups = stages.map((stage, index) => {
     const rows = reqs.filter(req => {
+      if (!isBrowserProject(req.projectId)) return req.stage === stage;
+      // The isolated browser sample predates the shared requirement field.
       const firstTask = byRequirement.get(req.id)?.[0];
       const phase = plan?.phases.find(p => p.id === firstTask?.parentId)?.title;
       return (
@@ -135,7 +145,7 @@ export function projectSchedule(
       color: stageColors[index],
       rows,
       percent: rows.length ? Math.round((100 * done) / rows.length) : 0,
-      start: dayValue(firstTask?.plannedStartDate),
+      start: firstTask ? taskRange(firstTask)?.start ?? null : null,
     };
   });
   return { reqs, tasks, byRequirement, groups };
@@ -149,36 +159,79 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
   );
   const plan = trpc.projectPlan.list.useQuery(
     { projectId },
-    { enabled: flags.data?.projectPlan === true, retry: false }
+    { enabled: flags.data?.projectPlan === true, retry: false, staleTime: 0 }
   );
   const [local, setLocal] = useProjectLocal(
     projectId,
     "planning",
     emptyPlanning
   );
+  // Older cards hid a requirement and its exclusively owned tasks in this browser.
+  // Reveal server records again; a stored local preference never authorizes a deletion.
+  useEffect(() => {
+    if (!plan.data || !local.hiddenRequirements.length) return;
+    const allTasks = [...plan.data.phases.flatMap(phase => phase.tasks), ...plan.data.unassignedTasks];
+    try {
+      setLocal(previous => {
+        const hidden = new Set(previous.hiddenRequirements);
+        const formerlyHidden = new Set(allTasks.filter(task =>
+          task.requirements.length && task.requirements.every(req => hidden.has(req.id))
+        ).map(task => task.id));
+        return { ...previous, hiddenRequirements: [], hiddenTasks: previous.hiddenTasks.filter(id => !formerlyHidden.has(id)) };
+      });
+    } catch {
+      // useProjectLocal reports a failed preference write.
+    }
+  }, [plan.data, local.hiddenRequirements, setLocal]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const guard = useTaskOrderGuard(projectId);
+  const { sorting, versionMissing } = guard;
+  // Drags can overlap their own readbacks, but versioned editors must wait for all of them.
+  function beginOrder() {
+    if (!canEdit || lock.current) return;
+    return guard.beginOrder();
+  }
   const notify = useNotify();
   const utils = trpc.useUtils();
   const { reqs, tasks, byRequirement, groups } = useMemo(
     () => projectSchedule(reqQuery.data ?? [], plan.data, local),
     [reqQuery.data, plan.data, local]
   );
-  const refresh = () =>
-    Promise.all([
-      utils.requirement.list.invalidate({ projectId }),
-      utils.requirement.get.invalidate(),
-      utils.requirement.history.invalidate(),
-      utils.projectPlan.list.invalidate({ projectId }),
-      utils.projectPlan.myTasks.invalidate(),
-      utils.project.get.invalidate({ projectId }),
-      utils.project.getOverview.invalidate({ projectId }),
-      utils.project.list.invalidate(),
-      utils.projectMemory.timeline.invalidate(),
-      utils.projectMemory.progressTimeline.invalidate(),
+  const refreshRelated = () => [
+    utils.requirement.list.invalidate({ projectId }),
+    utils.requirement.get.invalidate(),
+    utils.requirement.history.invalidate(),
+    utils.projectPlan.myTasks.invalidate(),
+    utils.project.getOverview.invalidate({ projectId }),
+    utils.project.list.invalidate(),
+    utils.projectMemory.timeline.invalidate(),
+    utils.projectMemory.progressTimeline.invalidate(),
+  ];
+  const refresh = () => Promise.all([
+    utils.projectPlan.list.invalidate({ projectId }),
+    utils.project.get.invalidate({ projectId }),
+    ...refreshRelated(),
+  ]);
+  // An order receipt confirms the task order, not the project version used by editors.
+  function readOrderVersion() {
+    return guard.confirmVersion(async () => (await detail.refetch({ throwOnError: true })).isSuccess);
+  }
+  async function refreshAfterOrder() {
+    const [list] = await Promise.allSettled([
+      utils.projectPlan.list.invalidate({ projectId }, undefined, { throwOnError: true }),
+      readOrderVersion(),
+      ...refreshRelated(),
     ]);
-  async function run(work: () => Promise<unknown>, success: string | null = "已保存") {
-    if (!canEdit || lock.current) return false;
+    // A later acknowledgement deliberately cancels a read of an earlier order.
+    return list.status === "fulfilled" || isCancelledError(list.reason);
+  }
+  async function run(
+    work: () => Promise<unknown>,
+    success: string | null = "已保存",
+    failure = "操作未完成"
+  ) {
+    if (!canEdit || lock.current || guard.blocksEdit()) return false;
     lock.current = true;
     setBusy(true);
     try {
@@ -191,7 +244,7 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
       return true;
     } catch (e) {
       notify.error(
-        "操作未完成",
+        failure,
         e instanceof Error ? e.message : "请刷新后重试"
       );
       await refresh().catch(() => undefined);
@@ -206,11 +259,20 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     reqs,
     tasks,
     byRequirement,
+    taskOrders: plan.data?.taskOrders,
     groups,
     local,
     setLocal,
-    busy,
+    busy: busy || sorting || versionMissing,
+    editing: busy,
+    sorting,
+    versionMissing,
+    readingVersion: detail.isFetching,
+    readOrderVersion,
+    beginOrder,
+    refreshAfterOrder,
     run,
+    refresh,
     projectVersion: detail.data?.project.version ?? 0,
     canManage: canEdit && detail.data?.abilities.canManage === true,
     canWrite: canEdit && detail.data?.abilities.canEdit === true,
@@ -223,7 +285,11 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
       detail.isLoading ||
       flags.isLoading ||
       (flags.data?.projectPlan === true && plan.isLoading),
-    error: reqQuery.error ?? detail.error ?? flags.error ?? plan.error,
+    // Keep the mounted editors and drafts when a background read fails.
+    error: (!reqQuery.data ? reqQuery.error : null) ??
+      (!detail.data ? detail.error : null) ??
+      (!flags.data ? flags.error : null) ??
+      (!plan.data ? plan.error : null),
   };
 }
 export type Model = ReturnType<typeof usePlanModel>;
@@ -242,8 +308,7 @@ export function requirementStatus(tasks: Task[]): Status {
 export function memberName(member: Member) {
   return member.displayName || member.username;
 }
-export function taskPeople(task: Task, model: Model) {
-  const collab = model.local.collaborators[task.id] ?? [];
+export function taskPeople(task: Task, _model: Model) {
   return [
     ...(task.ownerUserId
       ? [
@@ -254,8 +319,8 @@ export function taskPeople(task: Task, model: Model) {
           },
         ]
       : []),
-    ...model.members
-      .filter(m => m.userId !== task.ownerUserId && collab.includes(m.userId))
-      .map(m => ({ id: m.userId, name: memberName(m), role: "协作" })),
+    ...(task.collaborators ?? [])
+      .filter(m => m.userId !== task.ownerUserId)
+      .map(m => ({ id: m.userId, name: m.displayName || m.username, role: "协作" })),
   ];
 }

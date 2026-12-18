@@ -39,20 +39,31 @@ function cli(filename: string, command = "init", extra: Record<string, string> =
   if (result.error) throw result.error;
   return result;
 }
+function migrateRequirementStage(filename: string) {
+  const result = spawnSync(process.execPath, [path.join(tools, "requirement-stage.mjs")], {
+    env: { ...process.env, DATABASE_PATH: filename }, encoding: "utf8", timeout: 30_000,
+  });
+  if (result.error) throw result.error;
+  expect(result.status, result.stderr).toBe(0);
+}
 beforeAll(async () => {
   fs.mkdirSync(tools, { recursive: true, mode: 0o700 });
-  await build({ entryPoints: { cli: "db/bootstrap/cli.ts", actor: "tests/support/databaseBootstrapActor.ts" },
+  await build({ entryPoints: { cli: "db/bootstrap/cli.ts", actor: "tests/support/databaseBootstrapActor.ts",
+      "legacy/migrate-risk-collaborators": "db/migrate-risk-collaborators.ts",
+      "requirement-stage": "db/migrate-requirement-stage.ts" },
     outdir: tools, bundle: true, packages: "external", platform: "node", format: "esm",
     outExtension: { ".js": ".mjs" }, logLevel: "silent",
     banner: { js: 'import { createRequire as bootstrapRequire } from "node:module"; const require = bootstrapRequire(import.meta.url);' },
   });
   copyBundleTo(tools);
+  fs.mkdirSync(path.join(tools, "bootstrap"));
+  fs.copyFileSync(path.join(source, "risk-collaborators.sql"), path.join(tools, "bootstrap/risk-collaborators.sql"));
 });
 
 it("keeps the reviewed SQL baseline synchronized with its declared schema inputs", async () => {
   const generated = await generateBootstrapBaseline(process.cwd());
   expect(generated.steps.map(step => step.file)).toEqual([
-    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql",
+    "baseline.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "customer-master-profiles.sql", "task-collaborators.sql", "risk-collaborators.sql", "project-risk-images.sql", "risk-deletion.sql", "library-upload-stage.sql", "access-requests.sql",
   ]);
   for (const { file, sql } of generated.steps) {
     const filename = path.join(source, file);
@@ -75,13 +86,29 @@ it("keeps the reviewed SQL baseline synchronized with its declared schema inputs
   }
 }, 30_000);
 
+it("expands an existing risk database through the packaged personnel migration twice", () => {
+  const filename = fixture(); initialize(filename);
+  const db = new Database(filename);
+  const original = structureFingerprint(db);
+  const usersBefore = db.prepare("SELECT * FROM users").all();
+  db.exec("DROP TABLE project_risk_collaborators"); db.close();
+  for (let i = 0; i < 2; i++) {
+    const result = spawnSync(process.execPath, [path.join(tools, "legacy/migrate-risk-collaborators.mjs")], {
+      env: { ...process.env, DATABASE_PATH: filename }, encoding: "utf8", timeout: 30_000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+  }
+  expect(read(filename, structureFingerprint)).toBe(original);
+  expect(read(filename, connection => connection.prepare("SELECT * FROM users").all())).toEqual(usersBefore);
+});
+
 it("creates a real empty database, all reviewed schema objects, controlled admin and no sample business data", async () => {
   const filename = fixture();
   expect(initialize(filename).status).toBe("initialized");
   const expected = bundle();
   const state = read(filename, db => ({
     users: db.prepare("SELECT username,role,status,source,must_change_password,password_hash FROM users").all(),
-    counts: ["customers", "customer_groups", "projects"].map(table => db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()),
+    counts: ["customers", "customer_groups", "projects", "access_requests"].map(table => db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()),
     stages: db.prepare("SELECT name FROM stages WHERE stage_type='project' ORDER BY \"order\"").pluck().all(),
     history: db.prepare("SELECT id,sha256 FROM fde_bootstrap_steps ORDER BY sequence").all(),
     tables: db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").pluck().all(),
@@ -89,13 +116,19 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   }));
   expect(state.users).toEqual([expect.objectContaining({ username: adminUsername, role: "admin", status: "approved",
     source: "local", must_change_password: 1, password_hash: expect.not.stringContaining(password) })]);
-  expect(state.counts).toEqual([0, 0, 0]);
+  expect(state.counts).toEqual([0, 0, 0, 0]);
   expect(state.stages).toEqual(["产品定位", "需求分析", "原型设计", "程序开发", "软件测试", "部署上线", "持续迭代"]);
   expect(state.history).toEqual(expected.steps.map(({ id, sha256 }) => ({ id, sha256 })));
   expect(state.integrity).toBe("ok");
   expect(state.foreignKeys).toEqual([]);
   expect(state.tables).toEqual([...(await generateBootstrapBaseline(process.cwd())).tables,
-    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs"].sort());
+    "schema_migrations", "fde_bootstrap_state", "fde_bootstrap_steps", "quote_estimate_jobs",
+    "customer_visit_materials", "customer_visit_material_batches", "customer_visit_material_versions", "customer_visit_material_runs", "customer_visit_analysis_history",
+    "library_repositories", "library_repository_receipts", "quote_approval_policy", "quote_approval_assignments", "quote_write_requests", "quote_revision_approvals",
+    "quote_contracts", "quote_contract_signed_snapshots", "quote_contract_finalized_snapshots", "quote_contract_ai_reviews",
+    "openjiuwen_agent_calls", "quote_agent_tokens", "quote_agent_simulation_limits", "access_requests",
+    "ai_model_endpoints", "openjiuwen_configs", "openjiuwen_memory_jobs",
+    "openjiuwen_kb_docs", "openjiuwen_kb_chunks", "openjiuwen_kb_sync_jobs", "openjiuwen_kb_sync_state"].sort());
   expect(verifyDatabase(filename, expected).status).toBe("verified");
 });
 
@@ -221,10 +254,10 @@ it("rejects exposed marker permissions and malformed marker contents", () => {
   fs.chmodSync(marker, 0o600); fs.writeFileSync(marker, "null");
   expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_MARKER_MISMATCH");
 });
-it("detects unexpected schema changes without deleting them", () => {
+it("reports unrelated extra tables without treating every additive object as an application startup failure", () => {
   const filename = fixture(); initialize(filename);
   const db = new Database(filename); db.exec("CREATE TABLE unexpected(value TEXT)"); db.close();
-  expect(() => verifyDatabase(filename, bundle())).toThrow("BOOTSTRAP_STRUCTURE_DRIFT");
+  expect(verifyDatabase(filename, bundle()).extraObjects).toEqual(["unexpected"]);
   expect(read(filename, db => db.prepare("SELECT name FROM sqlite_master WHERE name='unexpected'").pluck().get())).toBe("unexpected");
 });
 it("detects a copied reservation from another initialized database", () => {
@@ -244,25 +277,41 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql", "quote-contract-runtime.sql", "risk-collaborators.sql", "project-risk-images.sql", "customer-visit-materials.sql", "risk-deletion.sql", "library-repositories.sql", "library-upload-stage.sql", "customer-material-organization.sql", "runtime-auxiliary.sql", "access-requests.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
 
-const originalSchema = {
-  initialSource: "4186721f27fd0f02387857dc857c9f34f61df9ec",
+const initialBootstrapSchema = {
+  source: "4186721f27fd0f02387857dc857c9f34f61df9ec",
   schemaSha256: "b0136d8fda8fa48864a70dd1cdd8e2f0614566acb7a29ef967dfd5985b625855",
 };
 it.each([
-  { ...originalSchema, baselineId: "fde-core-20261201-v1", steps: 2, sha256: "5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7" },
-  { ...originalSchema, baselineId: "fde-core-20261202-v2", steps: 3, sha256: "7ceec426c3ea7e086ee5a5ae84a8d640cfb45c2802616caaf4d0095cb331a7b2" },
-  { baselineId: "fde-core-20261202-v3", steps: 4, sha256: "46b59db5443b8c4f8bc25d55aec39c9b3c3cc51e48fcfdf229f437ff918bbe87",
-    initialSource: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b", schemaSha256: "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c" },
-])("refuses to verify or reinitialize a $baselineId database with the current bundle and preserves its files", historical => {
+  { baselineId: "fde-core-20261201-v1", steps: 2, ...initialBootstrapSchema,
+    sha256: "5e13d1481169a95b4aef064a421abdb83c5c862c2c05ed0fecf8df7f6d0ca1f7" },
+  { baselineId: "fde-core-20261202-v2", steps: 3, ...initialBootstrapSchema,
+    sha256: "7ceec426c3ea7e086ee5a5ae84a8d640cfb45c2802616caaf4d0095cb331a7b2" },
+  { baselineId: "fde-core-20261202-v3", steps: 4, source: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
+    schemaSha256: "b50ccbf867a8ac0cf49c1d9d07ad8f4a6b11a55cd74fde46a87c6787800acb5c",
+    sha256: "46b59db5443b8c4f8bc25d55aec39c9b3c3cc51e48fcfdf229f437ff918bbe87" },
+  { baselineId: "fde-core-20261203-v4", steps: 5, source: "83e67b00eb3f6161b62a7b44f27cbda2ccd0e82b",
+    schemaSha256: "240e3291e17410df555f25193320944907454f3b0b9488e48b0f80a5558a66de",
+    sha256: "1886fc83ea3e39acddcba85cbea11f2ddb6a64be0d4df25aab180632caccd560" },
+  { baselineId: "fde-core-20261204-v5", steps: 6, source: "cd3a8d000d44971cf6b9b768ca02a9254bad2deb",
+    schemaSha256: "f87d2620f0533656f0d192d39bf760dcd5a68deadf61216e2e1890dafa0179f4",
+    sha256: "d21be959c7a68e1cdcf4192d6881e32b05cf3cec6b665af9fd5c03ef146bc46f" },
+  { baselineId: "fde-core-20261207-v6", steps: 7, source: "eb7e4f7ba6c7181b4c57436d49c421950c83c7f8",
+    schemaSha256: "6792c18d294562c0563c81e8909f6a10aa1053eb952053bcb5d91db4e30a199f", sha256: "476f59a967c640a6b8c3fd75faf9b8fdfebe183064813e0e6276f532b0965b9b" },
+  { baselineId: "fde-core-20261207-ai-v2", steps: 8, source: "eb7e4f7ba6c7181b4c57436d49c421950c83c7f8",
+    schemaSha256: "6792c18d294562c0563c81e8909f6a10aa1053eb952053bcb5d91db4e30a199f", sha256: "be91f78374638df5893dc69742dde89749b0b48a71d9de51ca94d80b9507760e" },
+  { baselineId: "fde-core-20261208-ai-v3-customer-master", steps: 9, source: "ae81ccbaf7d5ceaa80ba6c1bbe057843c90ba331",
+    schemaSha256: "307974e2edcf146424d382203381e96e2a403409f209f98d12d86326540d1125", sha256: "5a803dca27b4305233c2036f605860a43e5c11a6e1db24cccae1cd86d0389d55" },
+])("preserves $baselineId on incompatible bootstrap and upgrades its stage by explicit migration", historical => {
   const directory = copiedBundle();
   const manifest = bundle().manifest;
+  delete manifest.upgradeOrigins;
   manifest.baselineId = historical.baselineId;
-  manifest.initialSource = historical.initialSource;
+  manifest.initialSource = historical.source;
   manifest.schemaSha256 = historical.schemaSha256;
   manifest.steps = manifest.steps.slice(0, historical.steps);
   fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
@@ -278,16 +327,37 @@ it.each([
   expect(() => initialize(filename)).toThrow("BOOTSTRAP_MARKER_MISMATCH");
   expect(files()).toEqual(before);
   expect(verifyDatabase(filename, original).status).toBe("verified");
+  migrateRequirementStage(filename);
+  expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
+    expect.objectContaining({ name: "stage", notnull: 1, dflt_value: "'产品定位'" })
+  );
+  expect(read(filename, db => db.prepare("SELECT baseline_id FROM fde_bootstrap_state WHERE id=1").pluck().get()))
+    .toBe(historical.baselineId);
 });
-it("initializes quote jobs, architecture images and tech stacks together in a fresh v4 database", () => {
+it("initializes a fresh AI-ready database with customer profiles, deletion markers, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261203-v4");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261215-access-requests-v1");
+  migrateRequirementStage(filename);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+  expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
+    expect.objectContaining({ name: "stage", notnull: 1, dflt_value: "'产品定位'" })
+  );
   read(filename, db => {
+    for (const table of ["requirements", "project_plan_items"]) {
+      expect(db.pragma(`table_info(${table})`)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: "deleted_at", notnull: 0 }),
+        expect.objectContaining({ name: "deleted_by", notnull: 0 }),
+      ]));
+      expect(db.pragma(`foreign_key_list(${table})`)).toContainEqual(
+        expect.objectContaining({ from: "deleted_by", table: "users", to: "id" })
+      );
+    }
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
-      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name='quote_estimate_jobs') ORDER BY name`).pluck().all();
-    expect(tables).toEqual(["project_architecture_collections", "project_architecture_drafts",
+      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_visit_analysis_history', 'customer_master_profiles', 'project_task_collaborators', 'project_risk_collaborators', 'project_risk_images', 'project_risk_image_files', 'customer_visit_materials')) ORDER BY name`).pluck().all();
+    expect(tables).toEqual(["customer_master_profiles", "customer_visit_analysis_history", "customer_visit_materials", "project_architecture_collections", "project_architecture_drafts",
       "project_architecture_files", "project_architecture_revisions",
-      "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);
+      "project_risk_collaborators", "project_risk_image_files", "project_risk_images",
+      "project_task_collaborators", "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);
     const uniqueIndexes = db.prepare(`SELECT idx.name FROM sqlite_master tbl, pragma_index_list(tbl.name) idx
       WHERE tbl.type='table' AND tbl.name GLOB 'project_architecture_*' AND idx."unique"=1 AND idx.origin='c'
       ORDER BY idx.name`).pluck().all();
@@ -413,3 +483,25 @@ it("uses actual HTTP auth/project/key-item CRUD on a new database and preserves 
   expect(snapshot()).toEqual(before);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
 }, 40_000);
+
+it("initializes the task collaboration indexes and foreign keys before first use without later structure drift", () => {
+  const filename = fixture(); initialize(filename);
+  const before = read(filename, structureFingerprint);
+  const db = new Database(filename);
+  try {
+    expect(db.pragma("index_list(project_task_collaborators)")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "idx_project_task_collaborator_unique", unique: 1 }),
+      expect.objectContaining({ name: "idx_project_task_collaborator_project", unique: 0 }),
+    ]));
+    expect(db.pragma("foreign_key_list(project_task_collaborators)")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: "project_id", table: "projects", to: "id" }),
+      expect.objectContaining({ from: "task_id", table: "project_plan_items", to: "id" }),
+      expect.objectContaining({ from: "user_id", table: "users", to: "id" }),
+      expect.objectContaining({ from: "created_by", table: "users", to: "id" }),
+    ]));
+    db.exec(fs.readFileSync(path.join(source, "task-collaborators.sql"), "utf8"));
+    db.exec(fs.readFileSync(path.join(source, "task-collaborators.sql"), "utf8"));
+  } finally { db.close(); }
+  expect(read(filename, structureFingerprint)).toBe(before);
+  expect(verifyDatabase(filename, bundle()).status).toBe("verified");
+});

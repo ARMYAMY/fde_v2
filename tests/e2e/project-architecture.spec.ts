@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { createCanvas } from "@napi-rs/canvas";
 import fs from "node:fs/promises";
 import {
   loginProjectUser as login,
@@ -152,6 +153,50 @@ for (const viewport of [
   });
 }
 
+test("architecture retries the same staged JPEG after HTTP 500 and a mismatched receipt", async ({ page }) => {
+  await open(page);
+  await edit(page);
+  const dialog = page.getByRole("dialog", { name: "编辑技术架构" });
+  await dialog.getByRole("tab", { name: /核心业务流程图/ }).click();
+  const jpeg = createCanvas(1200, 900).toBuffer("image/jpeg");
+  await dialog.getByRole("tabpanel").locator("input[type=file]").setInputFiles({
+    name: "流程图.jpg", mimeType: "image/jpeg", buffer: jpeg,
+  });
+  const save = dialog.getByRole("button", { name: "保存技术架构", exact: true });
+  const keys: string[] = [];
+  let publications = 0;
+  page.on("request", request => {
+    if (request.url().includes("/api/trpc/project.saveArchitecture")) publications++;
+  });
+  await page.route(`**/api/project-architecture/${projectId}/uploads`, async route => {
+    const staged = await route.fetch();
+    expect(staged.ok()).toBe(true);
+    const receipt = await staged.json();
+    keys.push(receipt.id);
+    if (keys.length === 1)
+      await route.fulfill({ status: 500, contentType: "text/html", body: "<html>gateway detail</html>" });
+    else if (keys.length === 2)
+      await route.fulfill({ json: { ...receipt, id: crypto.randomUUID() } });
+    else await route.fulfill({ response: staged });
+  });
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText("HTTP 500");
+  await expect(dialog).not.toContainText("gateway detail");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText("未收到匹配的图片上传回执");
+  expect(publications).toBe(0);
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(keys).toEqual([keys[0], keys[0], keys[0]]);
+  expect(publications).toBe(1);
+  await page.reload();
+  await page.locator("details.fo-arch > summary").click();
+  await expect(page.getByRole("img", { name: "流程图.jpg", exact: true })).toBeVisible();
+  const saved = await projectApi(page).project.getArchitecture.query({ projectId });
+  expect(saved.business.map(image => image.id)).toEqual([keys[0]]);
+  expect(saved.system).toHaveLength(0);
+});
+
 test("architecture keeps partial-upload drafts, recovers a lost publication response and exports shared images", async ({
   page,
 }) => {
@@ -220,10 +265,17 @@ test("architecture keeps partial-upload drafts, recovers a lost publication resp
   await exporter
     .getByRole("radio", { name: "ZIP 资料包", exact: true })
     .check();
+  const preview = exporter.locator(".p57-export-tree");
+  await expect(preview.locator("li span")).toHaveText(["项目汇总.md", "01_项目概览.md", "架构图片/"]);
+  await expect(preview.locator("li small")).toHaveText((saved.system.length + saved.business.length) + " 项");
+  const zipResponse = page.waitForResponse(response =>
+    response.url().endsWith("/api/project-export/zip") && response.request().method() === "POST"
+  );
   const download = page.waitForEvent("download");
   await exporter
     .getByRole("button", { name: "导出所选内容", exact: true })
     .click();
+  expect((await zipResponse).status()).toBe(200);
   const file = await download;
   const binary = await fs.readFile((await file.path())!);
   let overviewMarkdown = "";

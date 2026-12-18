@@ -124,13 +124,21 @@ export function useManualTargets(projectId: number, enabled: boolean) {
     riskImage: [],
     requirementStage: (reqs.data ?? [])
       .filter(r => !local.hiddenRequirements.includes(r.id))
-      .map(r => ({ id: String(r.id), name: r.title })),
+      .map(r => ({
+        id: String(r.id),
+        name: r.title,
+        fields: {
+          stage: isBrowserProject(projectId)
+            ? local.stages[r.id] || "产品定位"
+            : r.stage,
+        },
+      })),
     taskCollaborators: tasks
       .filter(
         t =>
-          !local.hiddenTasks.includes(t.id) &&
+          (!isBrowserProject(projectId) || !local.hiddenTasks.includes(t.id)) &&
           (!t.requirements.length ||
-            t.requirements.some(r => !local.hiddenRequirements.includes(r.id)))
+            t.requirements.some(r => !isBrowserProject(projectId) || !local.hiddenRequirements.includes(r.id)))
       )
       .map(t => ({ id: String(t.id), name: t.title, owner: t.ownerUserId })),
     riskCollaborators: (risk.data ?? [])
@@ -151,10 +159,7 @@ export function useManualTargets(projectId: number, enabled: boolean) {
     ].filter(f => !files[f.id]?.deletedAt && !files[f.id]?.purged),
   };
   choices.riskImage = choices.riskCollaborators;
-  choices.requirementRecord = choices.requirementStage.map(r => ({
-    ...r,
-    fields: { stage: local.stages[Number(r.id)] || "产品定位" },
-  }));
+  choices.requirementRecord = choices.requirementStage;
   choices.taskRecord = choices.taskCollaborators.map(r => {
     const t = tasks.find(t => String(t.id) === r.id)!;
     return {
@@ -167,7 +172,7 @@ export function useManualTargets(projectId: number, enabled: boolean) {
         startDate: t.plannedStartDate ?? "",
         endDate: t.plannedEndDate ?? "",
         relation: t.requirements[0] ? "id:" + t.requirements[0].id : "",
-        memberIds: local.collaborators[t.id] ?? [],
+        memberIds: (t.collaborators ?? []).map(person => person.userId),
       },
     };
   });
@@ -310,12 +315,17 @@ export function formatManual(item: ManualItem, targets: Targets) {
         .join("、") || "无协作成员";
   return [entity?.name, change].filter(Boolean).join(" → ");
 }
+const manualStageWarning = "请取消采用此项，前往需求卡片保存团队共享的阶段。";
+const manualPeopleWarning = "请取消采用此项，前往任务卡片保存团队共享的人员分工。";
 export function targetWarning(
   item: ManualItem,
   all: ManualItem[],
   targets: Targets
 ) {
   if (!item.accepted) return "";
+  if (item.target === "taskCollaborators" && !targets.sample) return manualPeopleWarning;
+  if (item.target === "requirementStage" && !targets.sample)
+    return manualStageWarning;
   if (
     item.recordMode === "edit" &&
     ["keyItem", "stackRow", "repoRecord"].includes(item.target) &&
@@ -458,7 +468,7 @@ function writeManualRecords(
         (item.target === "requirementStage" &&
           planning.hiddenRequirements.includes(Number(entity))) ||
         (item.target === "taskCollaborators" &&
-          planning.hiddenTasks.includes(Number(entity))) ||
+          isBrowserProject(projectId) && planning.hiddenTasks.includes(Number(entity))) ||
         (item.target.startsWith("risk") && risks[entity]?.hidden) ||
         (item.target === "fileStage" &&
           (files[entity]?.deletedAt || files[entity]?.purged))
@@ -596,15 +606,12 @@ function writeManualRecords(
           overview.acceptance = item.content.trim();
           break;
         case "requirementStage":
+          if (!isBrowserProject(projectId)) throw Error(manualStageWarning);
           planning.stages = { ...planning.stages, [entity]: item.stage! };
           changes.planning = planning;
           break;
         case "taskCollaborators":
-          planning.collaborators = {
-            ...planning.collaborators,
-            [entity]: item.memberIds ?? [],
-          };
-          changes.planning = planning;
+          if (!isBrowserProject(projectId)) throw Error(manualPeopleWarning);
           break;
         case "riskCollaborators":
           risks[entity] = {
@@ -623,7 +630,7 @@ function writeManualRecords(
       ...overview,
       reviews: [review, ...(overview.reviews ?? [])],
     };
-    if (items.some(i => i.accepted && isSampleTarget(i.target)))
+    if (items.some(i => i.accepted && (isSampleTarget(i.target) || i.target === "taskCollaborators")))
       Object.assign(
         changes,
         applySampleRecords(

@@ -9,6 +9,7 @@
  */
 import Database from "better-sqlite3";
 import path from "path";
+import { PENDING_VISIT_MATERIALS } from "../contracts/visitMaterials";
 
 const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), "fde_training.db");
 const db = new Database(DB_PATH);
@@ -163,8 +164,8 @@ CREATE INDEX IF NOT EXISTS idx_customers_visit_at ON customers(visit_at);
 const backfill = db.transaction(() => {
   // 3a. 按 name 分组创建 customer_groups
   const customers = db
-    .prepare("SELECT id, name, created_at, customer_group_id, visit_at FROM customers")
-    .all() as {
+    .prepare("SELECT id, name, created_at, customer_group_id, visit_at FROM customers WHERE source <> ?")
+    .all(PENDING_VISIT_MATERIALS) as {
     id: number;
     name: string;
     created_at: number;

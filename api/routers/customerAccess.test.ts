@@ -1,6 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 
 vi.mock("../queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../queries/connection")>();
@@ -17,6 +20,7 @@ vi.mock("../queries/connection", async importOriginal => {
 import { appRouter } from "../router";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { isVisitAtInFuture } from "../services/customerPolicy";
+import { compensateMissingAnalyses } from "../services/analysisService";
 
 const db = getDb();
 const sqlite = getSqliteClient();
@@ -25,6 +29,8 @@ beforeAll(async () => {
   const empty = await generateSQLiteDrizzleJson({});
   const current = await generateSQLiteDrizzleJson(schema);
   for (const statement of await generateSQLiteMigration(empty, current)) sqlite.exec(statement);
+  // Use the shipped migration instead of creating tables during an API request.
+  sqlite.exec(readFileSync(new URL("../../db/bootstrap/customer-visit-materials.sql", import.meta.url), "utf8"));
 }, 30_000);
 
 beforeEach(() => sqlite.exec("SAVEPOINT customer_access_test"));
@@ -103,6 +109,7 @@ function seed() {
     .values({
       slug: "customer-b",
       name: "客户B",
+      industry: "制造业",
       data: { customer_summary: "B 的客户" },
       source: "upload",
       userId: bob.id,
@@ -238,15 +245,182 @@ function seed() {
 
 type Seed = ReturnType<typeof seed>;
 
-describe("customer read/write matrix (A, B, admin)", () => {
-  it("lets ordinary members read other members' customers but keeps writes owner/admin only", async () => {
-    const f: Seed = seed();
+describe("visit material registration", () => {
+  it("replays a submission without writing a second visit or changing confirmed customer fields", async () => {
+    const f = seed();
+    const input = {
+      submissionId: randomUUID(),
+      customerGroupId: f.groupB.id,
+      visitPurpose: "技术交流",
+      participants: "客户甲、FDE 乙",
+      content: "  脱敏的拜访纪要\n",
+      fileName: "拜访纪要.txt",
+    };
+    const before = await f.bobApi.customerGroup.getBusinessState({ groupId: f.groupB.id });
+    const [saved, retry] = await Promise.all([
+      f.bobApi.customer.saveVisitMaterials(input),
+      f.bobApi.customer.saveVisitMaterials(input),
+    ]);
+    expect(retry).toEqual(saved);
+    expect(await f.bobApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).toEqual(before);
+    const visits = await f.bobApi.customer.listByName({ name: f.groupB.name });
+    expect(visits.filter(visit => visit.source === PENDING_VISIT_MATERIALS)).toEqual([
+      expect.objectContaining({
+        id: saved.visitId, industry: f.customerB.industry, visitAt: null, visitPurpose: input.visitPurpose, data: {},
+      }),
+    ]);
+    expect(visits).toContainEqual(f.customerB);
+    await expect(f.bobApi.customer.getVisitMaterials({ visitId: saved.visitId })).resolves.toEqual({
+      version: 1, participants: input.participants, content: input.content, fileName: input.fileName,
+    });
+    await expect(f.aliceApi.customer.getVisitMaterials({ visitId: saved.visitId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.bobApi.customer.saveVisitMaterials({ ...input, content: "本次提交改了正文" }))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(f.bobApi.visitAnalysis.uploadTranscript({ customerId: saved.visitId, content: "旧入口不能覆盖待整理材料" }))
+      .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await compensateMissingAnalyses()).toBe(0);
+    expect(db.select().from(schema.analysisTasks).all()).toEqual([]);
+  });
 
-    // 读取：A 可以看到 B 的客户与客户资料（只读）。
-    const readByName = await f.aliceApi.customer.listByName({ name: f.customerB.name });
-    expect(readByName.map(row => row.slug)).toContain("customer-b");
-    const readBySlug = await f.aliceApi.customer.getBySlug({ slug: "customer-b" });
-    expect(readBySlug?.userId).toBe(f.bob.id);
+  it("rejects empty and unauthorized saves and rolls back a new customer if material storage fails", async () => {
+    const f = seed();
+    const input = { submissionId: randomUUID(), content: "脱敏拜访记录" };
+    const initial = db.select().from(schema.customers).all();
+    await expect(f.aliceApi.customer.saveVisitMaterials({ ...input, customerGroupId: f.groupB.id }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.aliceApi.customer.saveVisitMaterials({ ...input, newCustomerName: f.groupB.name }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.aliceApi.customer.saveVisitMaterials({ ...input, newCustomerName: "空白客户", content: " \n " }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.select().from(schema.customers).all()).toEqual(initial);
+
+    await f.aliceApi.customer.saveVisitMaterials({ ...input, customerGroupId: f.groupA.id });
+    sqlite.exec(`CREATE TRIGGER reject_fixture_material BEFORE INSERT ON customer_visit_materials
+      WHEN NEW.content = '回滚夹具' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;`);
+    await expect(f.aliceApi.customer.saveVisitMaterials({
+      submissionId: randomUUID(), newCustomerName: "失败后应回滚的客户", content: "回滚夹具",
+    })).rejects.toThrow();
+    expect((await f.aliceApi.customerGroup.list()).map(group => group.name)).not.toContain("失败后应回滚的客户");
+    expect(await f.aliceApi.customer.listByName({ name: "失败后应回滚的客户" })).toEqual([]);
+  });
+
+  it("keeps renamed group visits reachable through the current customer directory", async () => {
+    const f = seed();
+    await f.aliceApi.customerGroup.rename({ id: f.groupA.id, name: "客户A新名称" });
+    const saved = await f.aliceApi.customer.saveVisitMaterials({
+      submissionId: randomUUID(),
+      customerGroupId: f.groupA.id,
+      content: "改名后的拜访",
+      visitAt: 1_700_000_000,
+    });
+    expect((await f.aliceApi.customer.listByName({ name: f.customerA.name })).map(visit => visit.id).sort((a, b) => a - b))
+      .toEqual([f.customerA.id, saved.visitId]);
+    expect(await f.aliceApi.customer.getBySlug({ slug: saved.slug })).toMatchObject({
+      customerGroupId: f.groupA.id, visitAt: new Date(1_700_000_000_000),
+    });
+  });
+
+  it("does not add untracked schema to a database managed by an older bootstrap bundle", async () => {
+    const actor = callerFor(createUser("user", "member-legacy-bootstrap"));
+    // The shared fixture now applies the materials migration. Restore this
+    // older-bundle case explicitly; afterEach rolls the DROP back to its savepoint.
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_materials'").get()).toBeDefined();
+    sqlite.exec("DROP TABLE customer_visit_materials");
+    sqlite.exec("CREATE TABLE fde_bootstrap_state (id INTEGER PRIMARY KEY)");
+    const fingerprint = () => sqlite.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name").all();
+    const before = fingerprint();
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_materials'").get()).toBeUndefined();
+    const input = {
+      submissionId: randomUUID(), newCustomerName: "待升级数据库", content: "脱敏纪要",
+    };
+    await expect(actor.customer.saveVisitMaterials(input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(actor.customer.saveVisitMaterials(input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(fingerprint()).toEqual(before);
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='customer_visit_materials'").get()).toBeUndefined();
+    expect(await actor.customerGroup.list()).toEqual([]);
+    expect(db.select().from(schema.customers).all()).toEqual([]);
+  });
+});
+
+describe("customer read/write matrix (A, B, admin)", () => {
+  it("limits unrelated project owners to directory fields across master and legacy visit routes", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    sqlite.prepare("UPDATE projects SET owner_user_id=? WHERE id=?").run(f.alice.id, f.projectB.id);
+    expect((await f.aliceApi.project.get({ projectId: f.projectB.id })).project.ownerUserId).toBe(f.alice.id);
+    const entry = (await f.aliceApi.customerGroup.directory()).find(row => row.id === groupId);
+    expect(entry).toEqual({ id: groupId, name: f.groupB.name, industry: f.customerB.industry });
+    expect((await f.aliceApi.customerGroup.list()).find(row => row.id === groupId)).toEqual({ id: groupId, name: f.groupB.name });
+    expect((await f.aliceApi.customer.list()).some(row => row.id === f.customerB.id)).toBe(false);
+    const denied = { code: "FORBIDDEN" };
+    await expect(f.aliceApi.customerGroup.getMaster({ groupId })).rejects.toMatchObject(denied);
+    await expect(f.aliceApi.customerGroup.getMaster({ name: f.groupB.name })).rejects.toMatchObject(denied);
+    await expect(f.aliceApi.customerGroup.visits({ groupId })).rejects.toMatchObject(denied);
+    await expect(f.aliceApi.customer.listByName({ name: f.customerB.name })).rejects.toMatchObject(denied);
+    await expect(f.aliceApi.customer.getBySlug({ slug: "customer-b" })).rejects.toMatchObject(denied);
+    expect(await f.bobApi.customerGroup.getMaster({ groupId })).toMatchObject({ id: groupId, canWrite: true });
+    expect(await f.adminApi.customerGroup.getMaster({ groupId })).toMatchObject({ id: groupId });
+  });
+
+  it("moves child editing to the assigned owner without granting visit deletion or cross-customer edits", async () => {
+    const f = seed();
+    const { aliceApi, bobApi, adminApi } = f;
+    const groupId = f.groupB.id;
+    const customerId = f.customerB.id;
+    const denied = { code: "FORBIDDEN" };
+    await bobApi.stakeholder.create({ customerId, role: "产品" });
+    const [contact] = await bobApi.stakeholder.listByCustomer({ customerId });
+    await adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
+    await bobApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.bob.id, ownerUserId: f.alice.id });
+    const forged = { id: contact.id, customerId: f.customerA.id, role: "未授权修改" };
+    await expect(bobApi.stakeholder.update(forged)).rejects.toMatchObject(denied);
+    await expect(bobApi.stakeholder.delete({ id: contact.id })).rejects.toMatchObject(denied);
+    await expect(bobApi.painPoint.update({ id: f.painB.id, pain: "旧负责人" })).rejects.toMatchObject(denied);
+    await expect(bobApi.customer.update({ slug: "customer-b", summary: "旧负责人" })).rejects.toMatchObject(denied);
+    await expect(bobApi.customerGroup.updateMaster({ groupId, name: "旧负责人" })).rejects.toMatchObject(denied);
+    await expect(bobApi.weeklyProgress.upsert({ customerId, weekStart: "2026-11-16" })).rejects.toMatchObject(denied);
+    await expect(aliceApi.customer.delete({ slug: "customer-b" })).rejects.toMatchObject(denied);
+    await expect(bobApi.visitBrief.saveNotes({ briefId: f.briefB.id, notes: "原负责人" })).rejects.toMatchObject(denied);
+    await aliceApi.visitBrief.saveNotes({ briefId: f.briefB.id, notes: "现负责人" });
+    await aliceApi.stakeholder.update({ id: contact.id, role: "商务" });
+    expect(await aliceApi.stakeholder.listByCustomer({ customerId })).toMatchObject([{ role: "商务" }]);
+    await aliceApi.stakeholder.delete({ id: contact.id });
+    expect(await aliceApi.stakeholder.listByCustomer({ customerId })).toEqual([]);
+    await aliceApi.customer.update({ slug: "customer-b", summary: "现负责人" });
+    await aliceApi.painPoint.update({ id: f.painB.id, pain: "现负责人" });
+    await adminApi.pocScenario.delete({ id: f.pocB.id });
+    await aliceApi.stakeholder.create({ customerId: f.customerA.id, role: "其他客户" });
+    const [other] = await aliceApi.stakeholder.listByCustomer({ customerId: f.customerA.id });
+    await adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.alice.id, ownerUserId: f.bob.id });
+    const substitution = { id: other.id, customerId, role: "替换编号" };
+    await expect(bobApi.stakeholder.update(substitution)).rejects.toMatchObject(denied);
+    await expect(bobApi.stakeholder.delete({ id: other.id })).rejects.toMatchObject(denied);
+    expect(await aliceApi.stakeholder.listByCustomer({ customerId: f.customerA.id })).toMatchObject([{ role: "其他客户" }]);
+  });
+
+  it("checks normalized names before legacy linking and keeps aggregate write flags consistent", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    const customerId = f.customerB.id;
+    await f.bobApi.aggregate.createTalkTrack({ customerId, script: "合成话术" });
+    const visit = db.insert(schema.customers).values({
+      slug: "orphan", name: "客户 Ｂ", userId: f.bob.id, data: {},
+    }).returning().get();
+    await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.alice.id });
+    await expect(f.bobApi.customer.create({ name: visit.name, slug: "extra", data: {} })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.bobApi.customer.createFromPack({ name: "不同名", customerGroupId: groupId, slug: "pack", data: {} }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.bobApi.stakeholder.create({ customerId: visit.id, role: "旧归属" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await f.aliceApi.stakeholder.create({ customerId: visit.id, role: "新归属" });
+    const [row] = await f.bobApi.aggregate.listAllTalkTracks();
+    expect(row.canWrite).toBe(false);
+    expect((await f.aliceApi.aggregate.listAllTalkTracks())[0].canWrite).toBe(true);
+    await expect(f.bobApi.aggregate.deleteTalkTrack({ id: row.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await f.aliceApi.aggregate.deleteTalkTrack({ id: row.id });
+  });
+
+  it("keeps visit writes owner/admin only", async () => {
+    const f = seed();
     expect((await f.aliceApi.painPoint.listByCustomer({ customerId: f.customerB.id })).length).toBeGreaterThan(0);
 
     // 客户主记录写：A 改 B 的客户被拒绝。
@@ -342,6 +516,35 @@ describe("customer read/write matrix (A, B, admin)", () => {
 });
 
 describe("project read/write matrix (A, B, admin)", () => {
+  it("applies historical visibility consistently to the project list and detail", async () => {
+    const f = seed();
+    const id = f.projectArchiveB.id;
+    const outsider = callerFor(createUser("user", "outsider"));
+    async function check(api: typeof outsider, allowed: boolean) {
+      const list = await api.project.list({ limit: 30 });
+      expect(list.items.some(row => row.id === id)).toBe(allowed);
+      const detail = api.project.get({ projectId: id });
+      if (allowed) await expect(detail).resolves.toMatchObject({ project: { id } });
+      else await expect(detail).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    const level = sqlite.prepare("UPDATE projects SET access_level=? WHERE id=?");
+    db.insert(schema.projectMembers).values({
+      projectId: id, userId: f.alice.id, role: "member", createdBy: f.bob.id,
+    }).run();
+    await check(outsider, true);
+    level.run("restricted", id);
+    await check(outsider, false);
+    await check(f.aliceApi, true);
+    level.run("confidential", id);
+    await check(f.adminApi, true);
+    await check(f.bobApi, true);
+    await check(f.aliceApi, false);
+    sqlite.prepare("UPDATE project_members SET can_view_confidential=1 WHERE project_id=? AND user_id=?").run(id, f.alice.id);
+    await check(f.aliceApi, true);
+    level.run("unknown", id);
+    await check(f.aliceApi, false);
+  });
+
   it("lets members read internal projects but only owner/active members can write them", async () => {
     const f: Seed = seed();
 
@@ -407,15 +610,49 @@ function assignGroupRole(
 }
 
 describe("customer group explicit role assignments", () => {
+  it("applies the same group and stage rules after transfer through both stage routes", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    // The November 3 row, not the November 2 visit, supplies the group stage.
+    const customerId = f.deletableCustomer.id;
+    const api = f.aliceApi;
+    await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
+    await f.bobApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.bob.id, ownerUserId: f.alice.id });
+    const wrong = db.insert(schema.stages).values({ name: "项目", order: 2, stageType: "project" }).returning().get();
+    const change = (stageId: number) => api.customer.updateStage({ customerId, stageId, changedBy: f.bob.id });
+    const group = (stageId: number) => api.customerGroup.setStage({ groupId, stageId });
+    const state = () => api.customerGroup.getBusinessState({ groupId });
+    const history = () => db.select().from(schema.customerStageHistory).all();
+    const before = await state();
+    const original = history();
+    for (const send of [change, group]) {
+      await expect(send(f.opportunityStage.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(await state()).toEqual(before);
+    assignGroupRole(groupId, "sales", f.alice.id, f.admin.id);
+    for (const send of [change, group]) {
+      await expect(send(wrong.id)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect((await state()).currentStageId).toEqual(before.currentStageId);
+    expect(history()).toEqual(original);
+    await change(f.opportunityStage.id);
+    expect((await state()).currentStageId).toBe(f.opportunityStage.id);
+    expect(await group(f.opportunityStage.id)).toMatchObject({ changed: false });
+    expect(history()).toHaveLength(original.length + 1);
+    expect(history().at(-1)).toMatchObject({ customerId, changedBy: f.alice.id });
+    await api.customer.updateStage({ customerId: f.customerB.id, stageId: wrong.id });
+    expect((await state()).currentStageId).toBe(f.opportunityStage.id);
+    const isolated = db.insert(schema.customers).values({ slug: "alone", userId: f.alice.id, name: "独立", data: {} }).returning().get();
+    await expect(api.customer.updateStage({ customerId: isolated.id, stageId: wrong.id })).resolves.toMatchObject({ success: true });
+  });
+
   it("joins admin / explicit group owner / latest visit creator and nothing else", async () => {
     const f: Seed = seed();
     const carol = createUser("user", "member-c");
     const carolApi = callerFor(carol);
 
     // 基线：Alice 既不是 B 组最新拜访创建人，也没有显式角色 → 只读。
-    expect(
-      (await f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
-    ).toBe(false);
+    await expect(f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
       f.aliceApi.customerGroup.rename({ id: f.groupB.id, name: "客户B-A改名" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -474,9 +711,7 @@ describe("customer group explicit role assignments", () => {
         notes: "未指派成员写备注",
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(
-      (await carolApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
-    ).toBe(false);
+    await expect(carolApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     // 非“负责人”角色（如未来新增的观察角色）不得被误授权。
     assignGroupRole(f.groupB.id, "observer", carol.id, f.admin.id);
@@ -564,9 +799,7 @@ describe("createFromPack visitAt range", () => {
     expect(rows).toHaveLength(0);
 
     // Alice 仍不是 B 组写权限人（未来日期没有生效）。
-    expect(
-      (await f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
-    ).toBe(false);
+    await expect(f.aliceApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     // Bob 作为当前最新真实拜访创建人仍可写。
     expect(
       (await f.bobApi.customerGroup.getBusinessState({ groupId: f.groupB.id })).canWrite
@@ -598,4 +831,31 @@ describe("createFromPack visitAt range", () => {
     // 时区偏移很大但绝对时间在过去：允许历史补录。
     expect(isVisitAtInFuture(Date.parse("2026-11-23T00:00:00+14:00") / 1000, now)).toBe(false);
   });
+});
+
+
+it("keeps standalone master permissions and profile fields when an authorized actor registers its first material", async () => {
+  const f = seed();
+  const master = await f.aliceApi.customerGroup.createMaster({ name: "零拜访主档衔接", industry: "虚构保留行业", focusStageId: f.opportunityStage.id });
+  const before = await f.aliceApi.customerGroup.getMaster({ groupId: master.id });
+  expect(before).toMatchObject({ canWrite: true, visits: [] });
+  const input = { submissionId: randomUUID(), customerGroupId: master.id, content: "主档首份虚构纪要" };
+  // #210 granted this follower basic profile maintenance only, not group writes.
+  await expect(f.aliceApi.customer.saveVisitMaterials(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const saved = await f.adminApi.customer.saveVisitMaterials(input);
+  const after = await f.aliceApi.customerGroup.getMaster({ groupId: master.id });
+  expect(after).toMatchObject({ id: master.id, industry: before!.industry, focusStageId: before!.focusStageId,
+    initialFollowerName: before!.initialFollowerName, visits: [expect.objectContaining({ id: saved.visitId, visitAt: null })] });
+  expect((await f.aliceApi.customerGroup.directory()).find(group => group.id === master.id))
+    .toMatchObject({ name: master.name, industry: "虚构保留行业", latestSummary: null });
+});
+
+it("does not hide the confirmed directory summary behind newly registered pending materials", async () => {
+  const f = seed();
+  sqlite.prepare("UPDATE customers SET summary=? WHERE customer_group_id=?").run("已有虚构确认摘要", f.groupB.id);
+  await f.bobApi.customer.saveVisitMaterials({ submissionId: randomUUID(), customerGroupId: f.groupB.id, content: "新资料没有生成摘要" });
+  expect((await f.bobApi.customerGroup.directory()).find(group => group.id === f.groupB.id))
+    .toMatchObject({ latestSummary: "已有虚构确认摘要", visits: expect.arrayContaining([
+      expect.objectContaining({ source: PENDING_VISIT_MATERIALS }), expect.objectContaining({ id: f.customerB.id }),
+    ]) });
 });
