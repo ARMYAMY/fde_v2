@@ -193,6 +193,7 @@ export function readMaterialResultIn(tx: AppTransaction, actor: CustomerActor, r
     result: {
       ...metadata, batchId: ref.batchId, taskId: run.taskId, taskVersion: run.taskVersion,
       summary: parsed.data, generatedSummary: snapshot.summary, delta: snapshot.delta, candidates: snapshot.candidates,
+      ...(snapshot.candidateBindings ? { candidateBindings: snapshot.candidateBindings } : {}),
       confirmState: review.confirmState,
       reviewToken: materialReviewToken(ref.summaryId, review.summaryRaw, review.confirmState),
       canReview: permissions.canReview,

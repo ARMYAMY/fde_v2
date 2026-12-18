@@ -170,9 +170,13 @@ export function canWriteCustomerGroupIn(
 
 // Briefs and milestones belong to the group. A named owner supersedes the legacy fallback.
 export async function canEditGroupChild(actor: CustomerActor, groupId: number) {
-  const group = writeTarget(groupId, "");
+  return canEditGroupChildIn(actor, groupId, getDb());
+}
+
+export function canEditGroupChildIn(actor: CustomerActor, groupId: number, reader: Pick<AppDatabase, "select">) {
+  const group = writeTarget(groupId, "", reader);
   return !!group && canMaintainMaster(actor, group.ownerId,
-    group.ownerId == null && canWriteCustomerGroupIn(actor, groupId, getDb()));
+    group.ownerId == null && canWriteCustomerGroupIn(actor, groupId, reader));
 }
 
 export async function requireGroupChildWrite(actor: CustomerActor, groupId: number, message: string) {

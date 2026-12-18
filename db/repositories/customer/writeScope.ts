@@ -1,11 +1,11 @@
 import { eq, isNotNull } from "drizzle-orm";
-import { getDb } from "../../../api/queries/connection";
+import { getDb, type AppDatabase } from "../../../api/queries/connection";
 import { normalizeCustomerGroupName } from "../../customerGroupIdentity";
 import { customerGroups, customerMasterProfiles, customers } from "../../schema";
 
 // Old uploads can have a name but no link yet. A real group ID always wins over its display name.
-export function writeTarget(groupId: number | null, name: string) {
-  return getDb().select({ id: customerGroups.id, ownerId: customerMasterProfiles.initialFollowerUserId })
+export function writeTarget(groupId: number | null, name: string, reader: Pick<AppDatabase, "select"> = getDb()) {
+  return reader.select({ id: customerGroups.id, ownerId: customerMasterProfiles.initialFollowerUserId })
     .from(customerGroups)
     .leftJoin(customerMasterProfiles, eq(customerMasterProfiles.customerGroupId, customerGroups.id))
     .where(groupId == null ? eq(customerGroups.normalizedName, normalizeCustomerGroupName(name))
