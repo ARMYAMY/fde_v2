@@ -112,6 +112,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
   localStorage.clear();
   transcribeMock.mockClear();
   vi.restoreAllMocks();
@@ -274,8 +275,13 @@ describe("音频选件持久化与移除", () => {
     const first = new File(["first-audio"], "已保存A.wav", { type: "audio/wav" });
     await chooseAudio(first);
     const original = savedDraft();
-    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    const storage = localStorage;
+    const write = vi.fn(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    vi.stubGlobal("localStorage", {
+      getItem: storage.getItem.bind(storage), removeItem: storage.removeItem.bind(storage), setItem: write,
+    });
     await chooseAudio(new File(["second-audio"], "不能接管B.wav", { type: "audio/wav" }));
+    expect(write).toHaveBeenCalledOnce();
     expect(storeFileMock).toHaveBeenCalledOnce();
     expect(container.textContent).toContain(first.name);
     expect(container.textContent).not.toContain("不能接管B.wav");

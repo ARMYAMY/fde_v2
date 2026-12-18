@@ -212,6 +212,8 @@ test("an archived audio file retains its real upload bytes after restoration and
   const b = await api.customerGroup.createMaster.mutate({ name: `虚构音频乙-${randomUUID()}` });
   const bytes = Buffer.from("524946462c00000057415645666d74201000000001000100401f0000401f00000100080064617461080000000020406080a0c0ff", "hex");
   await openVisit(page, a.id);
+  await expect(customerField(page)).toHaveValue(String(a.id));
+  await expect(customerField(page)).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({ name: "真实合成音频.wav", mimeType: "audio/wav", buffer: bytes });
   await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
   await openVisit(page, b.id);
@@ -292,7 +294,7 @@ test("failed archive storage keeps the active customer and materials available f
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   const text = page.getByRole("textbox", { name: "拜访原文", exact: true });
   await text.fill("虚构存储失败仍需保留的正文");
-  await page.addInitScript(() => {
+  const installStorageFailure = () => {
     const open = indexedDB.open.bind(indexedDB);
     indexedDB.open = (...args: Parameters<IDBFactory["open"]>) => {
       if (args[0] === "fde-recording-drafts" && sessionStorage.getItem("allowDraftStorage") !== "1") {
@@ -300,7 +302,9 @@ test("failed archive storage keeps the active customer and materials available f
       }
       return open(...args);
     };
-  });
+  };
+  await page.addInitScript(installStorageFailure);
+  await page.evaluate(installStorageFailure);
   await openVisit(page, b.id);
   await page.getByRole("dialog", { name: "切换拜访草稿？", exact: true })
     .getByRole("button", { name: "归档并切换", exact: true }).click();
