@@ -3,8 +3,12 @@ import { trpc } from "@/providers/trpc";
 import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
 import type { CustomerCommitmentValue } from "@contracts/customerProfileComparison";
 import type { CustomerCommitmentRecord } from "@contracts/customerConfirmedCommitments";
+import type { VisitSummary } from "@contracts/visitAnalysis";
 import { compareProfileCandidates } from "../../../domain/customer/compareProfileCandidates";
+import { adaptArchiveComparison } from "../../../domain/customer/archiveComparisonPreview";
+import type { ArchiveDecisions, ArchiveEvidenceAddition } from "../../../domain/customer/archivePreview";
 import { CustomerProfileComparison } from "@/components/customer/CustomerProfileComparison";
+import CustomerArchiveReview from "@/components/customer/CustomerArchiveReview";
 import { FixedAnalysisCandidates } from "./FixedAnalysisCandidates";
 import type { CandidateReviewRow } from "./candidateRows";
 
@@ -13,10 +17,12 @@ function comparableValue(item: CustomerCommitmentRecord): CustomerCommitmentValu
   return owner === "customer" || owner === "us" ? { ...item.value, owner } : null;
 }
 
-export function CustomerCommitmentReview({ refValue, rows, readSource }: {
+export function CustomerCommitmentReview({ refValue, rows, readSource, summary, onDecisionsChange }: {
   refValue: VisitMaterialResultReference;
   rows: readonly CandidateReviewRow[];
   readSource: ComponentProps<typeof FixedAnalysisCandidates>["readSource"];
+  summary?: VisitSummary | null;
+  onDecisionsChange?: (decisions: ArchiveDecisions) => void;
 }) {
   const currentCandidates = rows.flatMap(row => row.current.status === "available" && row.current.value.category === "commitment"
     ? [{ candidateId: row.candidate.id, candidateVersion: row.analysisVersion, value: row.current.value }] : []);
@@ -49,6 +55,31 @@ export function CustomerCommitmentReview({ refValue, rows, readSource }: {
       : item] as const;
   }));
   const historical = snapshot?.items.filter(item => item.confirmation !== "accepted") ?? [];
+  const newEvidence = new Map<string, ArchiveEvidenceAddition>();
+  for (const row of rows) {
+    const item = items.get(row.candidate.id);
+    const target = snapshot?.items.find(old => old.id === item?.oldValues[0]?.targetId);
+    if (row.current.status !== "available" || !row.candidate.evidence || !target?.evidenceSource
+      || target.evidenceSource.sourceSummaryId === refValue.summaryId) continue;
+    const [section, party, index] = row.current.path;
+    const entry = summary && section === "commitments" && (party === "byCustomer" || party === "byUs") && typeof index === "number"
+      ? summary.commitments[party][index] : undefined;
+    newEvidence.set(row.candidate.id, {
+      source: `拜访 ${refValue.visitId} · 登记版本 ${refValue.version} · ${row.candidate.evidence.quote}`,
+      proposal: entry ? [entry.suggestedRole, entry.suggestedPriority, entry.suggestionReason].filter(Boolean).join(" · ") : undefined,
+    });
+  }
+  const round = adaptArchiveComparison({ ...result, items: [...items.values()].filter(item => item.groupKey === "commitment") }, snapshot?.archiveSnapshotVersion ?? "unavailable", {
+    commitmentMode: true,
+    reviewKey: JSON.stringify([refValue, rows[0]?.analysisVersion, snapshot?.archiveSnapshotVersion ?? "unavailable"]),
+    newEvidenceByCandidateId: newEvidence,
+  });
+  const groups = snapshot ? round.groups.map(group => ({ ...group, candidates: group.candidates.map(candidate => {
+    const target = snapshot.items.find(item => item.id === candidate.source.oldValues[0]?.targetId);
+    return candidate.kind === "single" && !target?.canUpdate
+      ? { ...candidate, kind: "unresolved" as const, before: null, notice: "当前账号可以查看该承诺，覆盖操作需要对应修改权限。" }
+      : candidate;
+  }) })) : [];
   return <>
     {query.isFetching && <p role="status" className="text-sm text-zinc-500">正在读取授权承诺档案…</p>}
     {query.error && <p role="alert" className="text-sm text-red-700">{query.error.message}
@@ -59,6 +90,10 @@ export function CustomerCommitmentReview({ refValue, rows, readSource }: {
       const item = items.get(row.candidate.id);
       return row.current.status === "available" && item ? <CustomerProfileComparison item={item} /> : null;
     }} />
+    {snapshot?.canReview && !snapshot.canWrite && <p className="text-sm text-zinc-500">当前账号可以核对本次分析，档案变更需要客户维护权限。</p>}
+    <fieldset aria-label="承诺候选处置" disabled={!snapshot?.canWrite || !snapshot?.canReview || query.isFetching} className="min-w-0">
+      <CustomerArchiveReview reviewKey={round.reviewKey} groups={groups} onDecisionsChange={onDecisionsChange} />
+    </fieldset>
     {historical.length > 0 && <details className="rounded-lg border border-zinc-200 bg-white p-4">
       <summary className="text-sm text-zinc-600">历史与系统行动项（{historical.length}）</summary>
       <ul className="mt-3 space-y-3 text-sm">
