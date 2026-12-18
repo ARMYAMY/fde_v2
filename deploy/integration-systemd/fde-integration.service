@@ -8,14 +8,17 @@ User=fde
 Group=fde
 UMask=0077
 WorkingDirectory=/
+# Optional here only so a missing disk reaches ExecStartPre's precise guard.
+# start.sh still requires the real config before it can start the application.
+EnvironmentFile=-/data/fde/environments/integration/.env
 ExecStartPre=/usr/local/libexec/fde-integration-start check-mount
 ExecStart=/usr/local/libexec/fde-integration-start start
 KillMode=control-group
 TimeoutStopSec=30s
 Restart=on-abnormal
 
-# The VM probe reaches loopback from this service's network namespace.
-PrivateNetwork=yes
+# Same-host proxy reaches only 127.0.0.1:18080. The disposable CI VM adds
+# NetworkNamespacePath for BOTH services; never install that test drop-in.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 DevicePolicy=closed

@@ -1,13 +1,26 @@
+import { needsRequirementReason } from "../../../../domain/project/manualRequirements";
+import { useTaskCreation } from "@/features/project/requirements/useTaskCreation";
 import { useRef, useState } from "react";
+import {
+  REQUIREMENT_STAGES,
+  type RequirementStage,
+} from "@contracts/requirementStage";
 import { ChevronDown, Plus } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/common/AppConfirm";
+import { DeleteRequirementButton } from "./DeleteRequirementButton";
 import { useNotify } from "@/components/common/AppNotifications";
 import { TaskCards } from "./TaskCards";
 import { stages, stageColors, type Model, type Requirement } from "./PlanModel";
 import { PlanEntrance } from "./PlanEntrance";
 import type { RequirementTitles } from "./useRequirementTitles";
+import { isBrowserProject } from "./demo/enabled";
+
+type StageChange = {
+  stage: RequirementStage;
+  expectedVersion: number;
+  expectedProjectVersion: number;
+};
 
 export function RequirementCard({
   req,
@@ -31,28 +44,67 @@ export function RequirementCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(req.title);
   const [reason, setReason] = useState("");
+  const [stageChange, setStageChange] = useState<StageChange | null>(null);
+  const [stageReason, setStageReason] = useState("");
   const cancelled = useRef(false);
-  const confirm = useConfirm();
   const notify = useNotify();
   const mutationOptions = {
     trpc: { context: { fusionProjectId: model.projectId } },
   };
   const update = trpc.requirement.update.useMutation(mutationOptions);
-  const createTasks = trpc.projectPlan.createTasks.useMutation(mutationOptions);
-  const confirmTask =
-    trpc.requirement.confirmAndCreateTask.useMutation(mutationOptions);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmationNote, setConfirmationNote] = useState("");
+  const {
+    addTask, confirming, setConfirming, confirmationNote, setConfirmationNote,
+    hasPendingCreate, newTaskId, clearNewTask,
+  } = useTaskCreation(model, req, stage);
+  const requiresReason = needsRequirementReason(req);
   const canRename =
     !!titles &&
     model.canWrite &&
     model.memoryWrite &&
-    (req.status === "proposed" || model.canManage);
+    (!requiresReason || model.canManage);
   const canAdd =
     model.canWrite &&
     model.planEnabled &&
     (["confirmed", "in_progress"].includes(req.status) ||
       (req.status === "proposed" && model.canManage && model.memoryWrite));
+  const sample = isBrowserProject(model.projectId);
+  const canChangeStage = sample
+    ? model.canWrite
+    : model.canWrite && model.memoryWrite &&
+      (!requiresReason || model.canManage);
+  function saveStage(change: StageChange, changeReason?: string) {
+    return model.run(
+      () => update.mutateAsync({ requirementId: req.id, ...change, changeReason }),
+      "需求阶段已保存",
+      "需求阶段保存未确认"
+    );
+  }
+  async function changeStage(next: RequirementStage) {
+    if (!canChangeStage || model.busy || next === stage) return;
+    if (sample) {
+      try {
+        model.setLocal(s => ({
+          ...s,
+          stages: { ...s.stages, [req.id]: next },
+        }));
+        notify.success("阶段已保存到当前浏览器");
+      } catch {
+        // useProjectLocal reports storage failures.
+      }
+      return;
+    }
+    const change = {
+      stage: next,
+      expectedVersion: req.version,
+      expectedProjectVersion: model.projectVersion,
+    };
+    if (requiresReason) {
+      setStageReason("");
+      setStageChange(change);
+      return;
+    }
+    await saveStage(change);
+  }
   function startEdit() {
     cancelled.current = false;
     setDraft(req.title);
@@ -71,7 +123,7 @@ export function RequirementCard({
         setEditing(false);
       return;
     }
-    if (req.status !== "proposed" && !reason.trim()) {
+    if (requiresReason && !reason.trim()) {
       notify.error("请填写变更原因");
       return;
     }
@@ -91,80 +143,6 @@ export function RequirementCard({
       )
     )
       setEditing(false);
-  }
-  async function addTask() {
-    const phaseId = model.phases.find(p => p.title === stage)?.id;
-    const task = { title: "新任务", priority: "medium" as const };
-    if (req.status === "proposed" && !confirming) {
-      setConfirming(true);
-      return;
-    }
-    if (
-      req.status === "proposed" &&
-      !confirmationNote.trim() &&
-      !req.sourceCount
-    ) {
-      notify.error("请填写需求确认说明");
-      return;
-    }
-    if (
-      await model.run(
-        () =>
-          req.status === "proposed"
-            ? confirmTask.mutateAsync({
-                requirementId: req.id,
-                expectedVersion: req.version,
-                expectedProjectVersion: model.projectVersion,
-                confirmationNote: confirmationNote.trim() || null,
-                task: { ...task, phaseId },
-              })
-            : createTasks.mutateAsync({
-                projectId: model.projectId,
-                phaseId,
-                expectedProjectVersion: model.projectVersion,
-                tasks: [{ ...task, requirementIds: [req.id] }],
-              }),
-        "已新增任务"
-      )
-    ) {
-      setConfirming(false);
-      setConfirmationNote("");
-    }
-  }
-  async function remove() {
-    const orphanTasks = tasks.filter(
-      t =>
-        !t.requirements.some(
-          link =>
-            link.id !== req.id &&
-            !model.local.hiddenRequirements.includes(link.id)
-        )
-    );
-    if (
-      await confirm({
-        title: "删除这条需求？",
-        description: <span className="fp-delete-name">{req.title}</span>,
-        details:
-          "当前浏览器将移除此需求及其下 " +
-          orphanTasks.length +
-          " 项独立任务。",
-        tone: "danger",
-        confirmLabel: "删除需求",
-      })
-    ) {
-      try {
-        model.setLocal(old => ({
-          ...old,
-          hiddenRequirements: [...new Set([...old.hiddenRequirements, req.id])],
-          hiddenTasks: [
-            ...new Set([...old.hiddenTasks, ...orphanTasks.map(t => t.id)]),
-          ],
-        }));
-      } catch {
-        return;
-      }
-      notify.success("已从当前浏览器移除");
-    }
   }
   const notice = titles?.notices[req.id];
   return (
@@ -200,7 +178,7 @@ export function RequirementCard({
                 maxLength={200}
                 onChange={e => setDraft(e.target.value)}
               />
-              {req.status !== "proposed" && (
+              {requiresReason && (
                 <input
                   aria-label="变更原因"
                   placeholder="变更原因"
@@ -228,32 +206,22 @@ export function RequirementCard({
             </strong>
           )}
         </>
-        {
-          <select
-            aria-label={req.code + " 所属阶段"}
-            className="fp-stage-select p30-phase-select"
-            value={stage}
-            style={{ backgroundColor: stageColors[stages.indexOf(stage)] }}
-            disabled={!model.canWrite || model.busy}
-            onClick={e => e.stopPropagation()}
-            onChange={e => {
-              const next = e.target.value;
-              try {
-                model.setLocal(s => ({
-                  ...s,
-                  stages: { ...s.stages, [req.id]: next },
-                }));
-              } catch {
-                return;
-              }
-              notify.success("阶段已保存到当前浏览器");
-            }}
-          >
-            {stages.map(s => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        }
+        <select
+          aria-label={req.code + " 所属阶段"}
+          className="fp-stage-select p30-phase-select"
+          value={stage}
+          style={{ backgroundColor: stageColors[stages.indexOf(stage)] }}
+          disabled={!canChangeStage || model.busy || !!stageChange}
+          onClick={e => e.stopPropagation()}
+          onChange={e => {
+            const next = REQUIREMENT_STAGES.find(s => s === e.target.value);
+            if (next) void changeStage(next);
+          }}
+        >
+          {stages.map(s => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
         <button
           className="fp-expand p15-requirement-toggle"
           aria-label={(expanded ? "收起" : "展开") + "需求 " + req.title}
@@ -269,21 +237,50 @@ export function RequirementCard({
             style={{ transform: expanded ? "rotate(180deg)" : undefined }}
           />
         </button>
-        {model.canWrite && (
-          <button
-            type="button"
-            disabled={model.busy}
-            className="fp-remove p15-card-remove"
-            aria-label={"删除需求 " + req.title}
-            onClick={e => {
-              e.stopPropagation();
-              void remove();
-            }}
-          >
-            ×
-          </button>
+        {model.canManage && model.planEnabled && model.memoryWrite && (
+          <DeleteRequirementButton req={req} model={model} />
         )}
       </header>
+      {stageChange && canChangeStage && (
+        <form
+          className="fp-confirm-task px-4"
+          onSubmit={async e => {
+            e.preventDefault();
+            if (!stageReason.trim() || model.busy) return;
+            await saveStage(stageChange, stageReason.trim());
+            setStageChange(null);
+          }}
+        >
+          <label>
+            改为「{stageChange.stage}」的原因
+            <input
+              aria-label="阶段变更原因"
+              autoFocus
+              required
+              maxLength={1000}
+              disabled={model.busy}
+              value={stageReason}
+              onChange={e => setStageReason(e.target.value)}
+            />
+          </label>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={model.busy || !stageReason.trim()}
+          >
+            确认修改阶段
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={model.busy}
+            onClick={() => setStageChange(null)}
+          >
+            取消
+          </Button>
+        </form>
+      )}
       {notice && notice.title === (editing ? draft : req.title).trim() && (
         <p role="status" className="mx-3 mb-3 break-words text-xs text-amber-800 sm:mx-[18px]">
           {notice.message}
@@ -304,7 +301,7 @@ export function RequirementCard({
                 onClick={() => void addTask()}
               >
                 <Plus />
-                新增任务
+                {hasPendingCreate ? "重试新增任务" : "新增任务"}
               </Button>
             )}
           </header>
@@ -341,10 +338,13 @@ export function RequirementCard({
             </form>
           )}
           <TaskCards
+            requirementId={req.id}
             tasks={tasks}
             model={model}
             editable={model.canWrite}
             focusTask={focusTask}
+            newTaskId={newTaskId}
+            onNewTaskHandled={clearNewTask}
           />
         </PlanEntrance>
       )}

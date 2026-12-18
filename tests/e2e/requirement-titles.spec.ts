@@ -55,10 +55,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       contentType: "image/jpeg",
     });
 
+    // Checking an unchanged title must not disable later stage saves or lose its advisory.
+    await rename(second, "支持批量导入", "支持批量导入");
+    await expect(warning).toBeVisible();
     await rename(second, "支持批量导入", "独立需求");
     await expect(warning).toHaveCount(0);
     await page.reload();
     await expect(card(page, "REQ-002").getByRole("button", { name: "独立需求", exact: true })).toBeVisible();
+    await expect(card(page, "REQ-001").getByRole("combobox")).toHaveValue("需求分析");
+    await expect(card(page, "REQ-002").getByRole("combobox")).toHaveValue("程序开发");
   });
 }
 

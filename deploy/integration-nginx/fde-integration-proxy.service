@@ -1,0 +1,28 @@
+[Unit]
+Description=FDE integration HTTPS proxy (fallback for absent group gateway)
+After=network.target
+
+[Service]
+Type=exec
+User=fde-proxy
+Group=fde-proxy
+UMask=0077
+RuntimeDirectory=fde-proxy
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/sbin/nginx -e stderr -t -c /etc/fde/nginx.conf
+ExecStart=/usr/sbin/nginx -e stderr -c /etc/fde/nginx.conf -g "daemon off;"
+KillMode=control-group
+KillSignal=SIGQUIT
+TimeoutStopSec=30s
+Restart=on-abnormal
+NoNewPrivileges=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+DevicePolicy=closed
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/run/fde-proxy
+
+[Install]
+WantedBy=multi-user.target

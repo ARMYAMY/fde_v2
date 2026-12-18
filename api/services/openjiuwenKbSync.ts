@@ -12,6 +12,7 @@
  * last_error 与指数退避的 next_attempt_at_ms。
  */
 import { getSqliteClient } from "../queries/connection";
+import { appLifecycle } from "../core/runtime/lifecycle";
 import type { QuoteBreakdown, QuoteConfig, QuotePresentation } from "@contracts/quote";
 import {
   chunkSnapshotBody,
@@ -359,9 +360,17 @@ async function processJob(job: SyncJob, now: number, signal?: AbortSignal): Prom
  * 执行一次同步：发现 → 领任务 → 逐个入向量库。
  * 单次批量上限控制额度消耗；失败任务按指数退避重排，不阻塞后续任务。
  */
-export async function runOpenjiuwenKbSync(
+export function runOpenjiuwenKbSync(
   opts: { batch?: number; signal?: AbortSignal; bootstrap?: boolean } = {}
 ): Promise<SyncRunResult> {
+  // Own the real batch, not its HTTP connection or Response. This covers the
+  // admin entry point even after its browser disconnects, plus scheduled runs.
+  // Existing caller cancellation is preserved; accepted manual work drains
+  // within the common deadline rather than being abandoned with its socket.
+  return appLifecycle.track(() => runSyncBatch(opts));
+}
+
+async function runSyncBatch(opts: { batch?: number; signal?: AbortSignal; bootstrap?: boolean }): Promise<SyncRunResult> {
   const now = Date.now();
   const result: SyncRunResult = { discovered: 0, processed: 0, synced: 0, skipped: 0, failed: 0, errors: [] };
   if (opts.bootstrap !== false) result.discovered += bootstrap(now);

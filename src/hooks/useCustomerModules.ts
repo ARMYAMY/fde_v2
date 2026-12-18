@@ -265,6 +265,8 @@ export function useCustomerUpdate() {
       utils.customer.list.invalidate();
       utils.customer.listByName.invalidate(); // invalidate all listByName queries
       utils.customer.getBySlug.invalidate({ slug: variables.slug });
+      utils.customerGroup.getMaster.invalidate();
+      utils.customerGroup.directory.invalidate();
     },
   });
 

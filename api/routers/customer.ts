@@ -25,56 +25,29 @@ import { normalizeCustomerDataStakeholders } from "@contracts/stakeholders";
 import { enqueueAnalysis } from "../services/analysisWorker";
 import { assertCanWriteCustomer, assertVisitAtNotFuture } from "../services/customerPolicy";
 import { env } from "../lib/env";
+import { PENDING_VISIT_MATERIALS, saveVisitMaterialsInput } from "@contracts/visitMaterials";
+import { getVisitMaterials, saveVisitMaterials } from "../services/visitMaterials";
+
+import { listReadableVisits, readVisitBySlug, readVisitsByName, requireVisitRead } from "../application/customer/masterRead";
 
 export const customerRouter = createRouter({
-  // ── List all customers ────────────────────────────
-  list: protectedQuery.query(async () => {
-    const db = getDb();
-    return db
-      .select({
-        id: customers.id,
-        slug: customers.slug,
-        name: customers.name,
-        industry: customers.industry,
-        summary: customers.summary,
-        data: customers.data,
-        source: customers.source,
-        userId: customers.userId,
-        createdByName: customers.createdByName,
-        meetingContext: customers.meetingContext,
-        visitNumber: customers.visitNumber,
-        visitPurpose: customers.visitPurpose,
-        createdAt: customers.createdAt,
-        updatedAt: customers.updatedAt,
-      })
-      .from(customers)
-      .orderBy(customers.name);
-  }),
+  saveVisitMaterials: protectedQuery
+    .input(saveVisitMaterialsInput)
+    .mutation(({ input, ctx }) => saveVisitMaterials(ctx.user, input)),
 
-  // ── Get single customer by slug ─────────────────
+  getVisitMaterials: protectedQuery
+    .input(z.object({ visitId: z.number().int().positive() }))
+    .query(({ input, ctx }) => getVisitMaterials(ctx.user, input.visitId)),
+
+  list: protectedQuery.query(({ ctx }) => listReadableVisits(ctx.user)),
+
   getBySlug: protectedQuery
     .input(z.object({ slug: z.string() }))
-    .query(async ({ input }) => {
-      const db = getDb();
-      const result = await db
-        .select()
-        .from(customers)
-        .where(eq(customers.slug, input.slug))
-        .limit(1);
-      return result[0] || null;
-    }),
+    .query(({ ctx, input }) => readVisitBySlug(ctx.user, input.slug)),
 
-  // ── List all visits by customer name ────────────
   listByName: protectedQuery
     .input(z.object({ name: z.string() }))
-    .query(async ({ input }) => {
-      const db = getDb();
-      return db
-        .select()
-        .from(customers)
-        .where(eq(customers.name, input.name))
-        .orderBy(customers.createdAt);
-    }),
+    .query(({ ctx, input }) => readVisitsByName(ctx.user, input.name)),
 
   // ── Create customer ─────────────────────────────
   create: protectedQuery
@@ -85,7 +58,7 @@ export const customerRouter = createRouter({
         industry: z.string().max(100).optional(),
         summary: z.string().optional(),
         data: z.record(z.string(), z.unknown()),
-        source: z.string().default("upload"),
+        source: z.string().refine(source => source !== PENDING_VISIT_MATERIALS, "请通过拜访资料登记保存待整理记录").default("upload"),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -163,7 +136,8 @@ export const customerRouter = createRouter({
   // ── Get stage history for a customer ────────────
   stageHistory: protectedQuery
     .input(z.object({ customerId: z.number().int() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      requireVisitRead(ctx.user, input.customerId);
       const db = getDb();
       const history = await db
         .select()

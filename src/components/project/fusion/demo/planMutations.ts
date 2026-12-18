@@ -1,3 +1,7 @@
+import { needsRequirementReason } from "../../../../../domain/project/manualRequirements";
+import { assertSampleTaskTitle } from "./taskTitles";
+import { mergePlanDates, planDatesError } from "../../../../../domain/project/planDates";
+import type { RequirementDeletionPreview } from "@contracts/requirementDeletion";
 import { requirementStatus, type Task, type Requirement } from "../PlanModel";
 import { duplicateRequirementCodes } from "../../../../../domain/project/requirementTitles";
 
@@ -23,7 +27,7 @@ function summarize(
 ) {
   const active = phases
     .flatMap(p => p.tasks)
-    .filter(t => t.status !== "cancelled");
+    .filter(t => !t.deletedAt && t.status !== "cancelled");
   const open = active.filter(t => t.status !== "done");
   return {
     total: active.length,
@@ -59,8 +63,31 @@ type PlanState = {
     summary: ReturnType<typeof summarize>;
   };
 };
+export function sampleDeletionPreview(state: PlanState, requirementId: number): RequirementDeletionPreview {
+  const req = state.requirements.find(row => row.id === requirementId && !row.deletedAt);
+  if (!req) throw Error("需求不存在或已删除");
+  const tasks = [...state.plan.phases.flatMap(phase => phase.tasks), ...state.plan.unassignedTasks]
+    .filter(task => !task.deletedAt && task.requirements.some(owner => owner.id === req.id))
+    .sort((a, b) => a.id - b.id);
+  return {
+    title: req.title, taskCount: tasks.length,
+    confirmation: JSON.stringify([state.detail.project.version, req.id, req.version, tasks.map(task => [task.id, task.version])]),
+    blockedTasks: tasks.filter(task => task.requirements.length !== 1).map(({ code, title }) => ({ code, title })),
+  };
+}
+
+export function sampleTaskDeletionPreview(state: PlanState, taskId: number) {
+  const task = [...state.plan.phases.flatMap(p => p.tasks), ...state.plan.unassignedTasks].find(t => t.id === taskId && !t.deletedAt);
+  if (!task) throw Error("任务不存在或已删除");
+  return { title: task.title, code: task.code, requirementId: task.requirements[0]?.id ?? null,
+    expectedVersion: task.version, expectedProjectVersion: state.detail.project.version,
+    expectedFingerprint: "0".repeat(64) };
+}
+
 const routes = new Set([
+  "projectPlan.deleteTask",
   "requirement.create",
+  "requirement.deleteWithTasks",
   "requirement.update",
   "requirement.confirmAndCreateTask",
   "projectPlan.createTasks",
@@ -98,7 +125,8 @@ function nextCode(rows: { code: string }[], prefix: string) {
 export function mutatePlan(
   candidate: unknown,
   path: string,
-  raw: unknown
+  raw: unknown,
+  manualActorId?: number
 ): { handled: boolean; result?: unknown } {
   if (!routes.has(path)) return { handled: false };
   const state = candidate as PlanState,
@@ -110,14 +138,14 @@ export function mutatePlan(
     throw Error("当前项目不存在这条记录");
   matches(input.expectedProjectVersion, project.version);
   const getReq = (id: unknown) => {
-    const req = state.requirements.find(r => r.id === id);
+    const req = state.requirements.find(r => r.id === id && !r.deletedAt);
     if (!req) throw Error("找不到关联需求");
     return req;
   };
   function withDuplicateCodes(req: Requirement) {
     return {
       ...req,
-      duplicateCodes: duplicateRequirementCodes(state.requirements, req.title, req.id),
+      duplicateCodes: duplicateRequirementCodes(state.requirements.filter(row => !row.deletedAt), req.title, req.id),
     };
   }
   function getPerson(id: unknown) {
@@ -129,10 +157,17 @@ export function mutatePlan(
   const owner = members.find(m => m.userId === project.ownerUserId);
   const now = new Date().toISOString();
   function makeTask(draft: Draft, req: Requirement) {
+    assertSampleTaskTitle(tasks, titleOf(draft.title), draft.duplicateTitleConfirmation);
     const parentId = draft.phaseId ?? input.phaseId ?? null,
       phase = phases.find(p => p.id === parentId);
     if (parentId !== null && !phase) throw Error("阶段不存在");
     const member = getPerson(draft.ownerUserId ?? project.ownerUserId);
+    const dates = mergePlanDates({}, {
+      plannedStartDate: draft.plannedStartDate as string | null | undefined,
+      plannedEndDate: draft.plannedEndDate as string | null | undefined,
+    });
+    const dateError = planDatesError(dates.plannedStartDate, dates.plannedEndDate);
+    if (dateError) throw Error(dateError);
     const task = {
       id: nextId(tasks, 1001),
       code: nextCode(tasks, "TASK"),
@@ -146,8 +181,8 @@ export function mutatePlan(
       progress: 0,
       ownerUserId: member?.userId ?? null,
       ownerName: member?.displayName || member?.username || null,
-      plannedStartDate: null,
-      plannedEndDate: null,
+      collaborators: [],
+      ...dates,
       notes: null,
       blockerNote: null,
       createdAt: now,
@@ -177,7 +212,11 @@ export function mutatePlan(
       code: nextCode(state.requirements, "REQ"),
       projectId: project.id,
       title: titleOf(input.title),
-      status: "proposed",
+      // The separate organizer sample calls mutatePlan without a manual actor.
+      isManual: manualActorId !== undefined,
+      status: manualActorId !== undefined ? "confirmed" : "proposed",
+      confirmedBy: manualActorId ?? null,
+      confirmedAt: manualActorId !== undefined ? now : null,
       priority: "medium",
       version: 1,
       taskCount: 0,
@@ -186,7 +225,7 @@ export function mutatePlan(
       businessValue: null,
       ownerUserId: project.ownerUserId,
       ownerName: owner?.displayName || owner?.username || null,
-      createdBy: project.ownerUserId,
+      createdBy: manualActorId ?? project.ownerUserId,
       createdAt: now,
       updatedAt: now,
       confirmationNote: null,
@@ -201,7 +240,7 @@ export function mutatePlan(
     const req = getReq(input.requirementId);
     matches(input.expectedVersion, req.version);
     if (path === "requirement.update") {
-      if (req.status !== "proposed" && !String(input.changeReason ?? "").trim())
+      if (needsRequirementReason(req) && !String(input.changeReason ?? "").trim())
         throw Error("请填写变更原因");
       req.title = titleOf(input.title);
     } else {
@@ -216,6 +255,21 @@ export function mutatePlan(
     req.version++;
     updateLinks(req);
     if (path === "requirement.update") result = withDuplicateCodes(req);
+  } else if (path === "requirement.deleteWithTasks") {
+    const req = state.requirements.find(row => row.id === input.requirementId);
+    if (!req) throw Error("需求不存在");
+    if (req.deletedAt) return { handled: true, result: { status: "alreadyDeleted" } };
+    const preview = sampleDeletionPreview(state, req.id);
+    if (preview.blockedTasks.length || preview.confirmation !== input.confirmation)
+      return { handled: true, result: { status: "changed", preview } };
+    const stamp = new Date();
+    req.deletedAt = stamp;
+    req.version++;
+    for (const task of tasks.filter(row => !row.deletedAt && row.requirements.some(owner => owner.id === req.id))) {
+      task.deletedAt = stamp;
+      task.version++;
+    }
+    result = { status: "deleted", taskCount: preview.taskCount };
   } else if (path === "projectPlan.createTasks") {
     if (!Array.isArray(input.tasks) || !input.tasks.length)
       throw Error("缺少任务");
@@ -228,11 +282,22 @@ export function mutatePlan(
       return makeTask(draft, getReq(draft.requirementIds[0]));
     });
   } else {
-    const task = tasks.find(t => t.id === (input.itemId ?? input.taskId));
+    const task = tasks.find(t => t.id === (input.itemId ?? input.taskId) && !t.deletedAt);
     if (!task) throw Error("找不到任务");
     matches(input.expectedVersion, task.version);
-    if (path === "projectPlan.assignTask") {
+    if (path === "projectPlan.deleteTask") {
+      task.deletedAt = new Date();
+    } else if (path === "projectPlan.assignTask") {
       const member = getPerson(input.ownerUserId);
+      const ids = input.collaboratorIds ?? (task.collaborators ?? []).map(person => person.userId);
+      if (!Array.isArray(ids) || ids.some(id => !Number.isInteger(id) || id <= 0))
+        throw Error("协作人名单无效");
+      const collaborators = [...new Set(ids as number[])].sort((a, b) => a - b).map(id => {
+        if (id === member?.userId) throw Error("主负责人不能同时是协作人");
+        const person = getPerson(id)!;
+        return { taskId: task.id, userId: id, username: person.username, displayName: person.displayName ?? null };
+      });
+      task.collaborators = collaborators;
       task.ownerUserId = member?.userId ?? null;
       task.ownerName = member?.displayName || member?.username || null;
     } else if (path === "projectPlan.changeTaskStatus") {
@@ -245,25 +310,31 @@ export function mutatePlan(
       if (task.status === "done") task.progress = 100;
       else if (task.status === "not_started") task.progress = 0;
     } else {
-      if (input.title !== undefined) task.title = titleOf(input.title);
+      if (input.title !== undefined) {
+        const title = titleOf(input.title);
+        if (title !== task.title) assertSampleTaskTitle(tasks, title, input.duplicateTitleConfirmation, task.id);
+        task.title = title;
+      }
       if (input.notes !== undefined)
         task.notes = input.notes === null ? null : String(input.notes);
       if ("plannedStartDate" in input || "plannedEndDate" in input) {
-        const start = input.plannedStartDate,
-          end = input.plannedEndDate;
-        if (!!start !== !!end || (start && end && String(start) > String(end)))
-          throw Error("计划日期无效");
-        task.plannedStartDate = start ? String(start) : null;
-        task.plannedEndDate = end ? String(end) : null;
+        const dates = mergePlanDates(task, {
+          plannedStartDate: input.plannedStartDate as string | null | undefined,
+          plannedEndDate: input.plannedEndDate as string | null | undefined,
+        });
+        const error = planDatesError(dates.plannedStartDate, dates.plannedEndDate);
+        if (error) throw Error(error);
+        Object.assign(task, dates);
       }
     }
     task.version++;
     result = path === "projectPlan.updateItem" ? task : { ok: true };
   }
   for (const phase of phases) {
-    phase.progress = progress(phase.tasks);
+    const active = phase.tasks.filter(task => !task.deletedAt);
+    phase.progress = progress(active);
     if (phase.status !== "cancelled")
-      phase.status = requirementStatus(phase.tasks);
+      phase.status = requirementStatus(active);
   }
   const local = new Date();
   const today = new Date(local.getTime() - local.getTimezoneOffset() * 60000)

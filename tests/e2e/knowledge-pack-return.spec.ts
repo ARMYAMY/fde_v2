@@ -15,7 +15,7 @@ for (const { width, path, tab } of [
     if (width === 390) {
       await page.getByRole("button", { name: "打开侧边栏", exact: true }).click();
     }
-    await page.getByRole("navigation").getByRole("button", { name: "知识包生成", exact: true }).click();
+    await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "知识包生成", exact: true }).click();
     await expect(page).toHaveURL("/#/process-recording");
     await page.getByRole("link", { name: "返回项目详情", exact: true }).click();
 
@@ -34,7 +34,7 @@ test("knowledge pack returns to the original customer detail", async ({ page }) 
   const heading = page.getByRole("heading", { name, exact: true });
   await expect(heading).toBeVisible();
 
-  await page.getByRole("navigation").getByRole("button", { name: "知识包生成", exact: true }).click();
+  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "知识包生成", exact: true }).click();
   await page.getByRole("link", { name: "返回客户详情", exact: true }).click();
   await expect(page).toHaveURL(path);
   await expect(heading).toBeVisible();
