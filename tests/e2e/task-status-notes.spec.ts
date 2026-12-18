@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
 async function setup(page: Page) {
@@ -10,8 +10,7 @@ async function setup(page: Page) {
   await api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: await version() });
   const req = await api.requirement.create.mutate({ projectId, title: "状态备注合成需求",
     priority: "medium", expectedProjectVersion: await version() });
-  await api.requirement.confirm.mutate({ requirementId: req.id, expectedVersion: req.version,
-    expectedProjectVersion: await version(), confirmationNote: "合成验收" });
+  expect(req.status).toBe("confirmed");
   const day = new Date().toISOString().slice(0, 10);
   const [task] = await api.projectPlan.createTasks.mutate({ projectId, expectedProjectVersion: await version(),
     tasks: [{ title: "状态备注合成任务", priority: "medium", requirementIds: [req.id], ownerUserId: 2,
@@ -27,6 +26,17 @@ async function setup(page: Page) {
     return [...plan.phases.flatMap(p => p.tasks), ...plan.unassignedTasks].find(t => t.id === task.id)!;
   };
   return { api, projectId, task, req, url, card, read, version };
+}
+
+async function expectCompactEditor(control: Locator) {
+  await expect(control).toBeVisible();
+  const editor = control.locator("..");
+  await expect(editor).not.toContainText(/已保存：|未保存草稿|自动保存|\/5000\s*字/);
+  await expect(editor.locator("p")).toHaveCount(0);
+  // A single control should fill the editor without empty rows above or below it.
+  await expect.poll(() => control.evaluate(el =>
+    el.parentElement!.getBoundingClientRect().height - el.getBoundingClientRect().height
+  )).toBeLessThanOrEqual(1);
 }
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
@@ -45,9 +55,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       for (const status of ["blocked", "in_progress", "done", "in_progress", "cancelled", "not_started"] as const) {
         await page.goto(f.url);
         await f.card.getByRole("button", { name: "编辑状态：" + f.task.title }).click();
-        await f.card.getByRole("combobox", { name: "任务状态" }).selectOption(status);
+        const select = f.card.getByRole("combobox", { name: "任务状态" });
+        if (status === "blocked") {
+          await expectCompactEditor(select);
+          await info.attach("状态编辑-" + viewport.width, { body: await f.card.screenshot(), contentType: "image/png" });
+        }
+        await select.selectOption(status);
         if (status === "blocked") {
           await f.card.getByRole("textbox", { name: "受阻原因" }).fill("等待验收接口");
+          await expect(select.locator("..").locator("p")).toHaveCount(0);
           await page.getByRole("heading", { name: "项目需求", exact: true }).click();
         }
         await expect(f.card.getByRole("combobox", { name: "任务状态" })).toHaveCount(0);
@@ -74,7 +90,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       }
       await page.goto(f.url);
       await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
-      await f.card.getByRole("textbox", { name: "任务备注" }).fill("跨账号保存的备注");
+      const notes = f.card.getByRole("textbox", { name: "任务备注" });
+      await expect(notes).toHaveValue("原备注");
+      await expectCompactEditor(notes);
+      await notes.fill("跨账号保存的备注");
+      await expectCompactEditor(notes);
+      await expect(notes.locator("..")).not.toContainText("原备注");
+      await info.attach("备注编辑-" + viewport.width, { body: await f.card.screenshot(), contentType: "image/png" });
       await page.getByRole("heading", { name: "项目需求", exact: true }).click();
       await expect(f.card.getByRole("textbox", { name: "任务备注" })).toHaveCount(0);
       await reader.goto(f.url);
@@ -88,6 +110,30 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
+test("Escape discards notes and a pending blocked reason without submitting", async ({ page }) => {
+  const f = await setup(page);
+  const before = await f.read();
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (/projectPlan\.(updateItem|changeTaskStatus)/.test(request.url())) writes.push(request.url());
+  });
+  await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
+  const notes = f.card.getByRole("textbox", { name: "任务备注" });
+  await notes.fill("取消的备注");
+  await notes.press("Escape");
+  await expect(notes).toHaveCount(0);
+  await expect(f.card.getByRole("button", { name: "编辑备注：" + f.task.title })).toHaveText("原备注");
+  await f.card.getByRole("button", { name: "编辑状态：" + f.task.title }).click();
+  await f.card.getByRole("combobox", { name: "任务状态" }).selectOption("blocked");
+  const reason = f.card.getByRole("textbox", { name: "受阻原因" });
+  await reason.fill("取消的原因");
+  await reason.press("Escape");
+  await expect(reason).toHaveCount(0);
+  expect(await f.read()).toMatchObject({ version: before.version, notes: before.notes,
+    status: before.status, blockerNote: before.blockerNote });
+  expect(writes).toEqual([]);
+});
+
 test("oversize, failures, conflicts and lost responses retain or confirm the exact draft", async ({ page }) => {
   test.setTimeout(120_000);
   // Bound real UI actions so unstable controls fail with a call log instead of exhausting the suite budget.
@@ -97,15 +143,21 @@ test("oversize, failures, conflicts and lost responses retain or confirm the exa
   const blur = () => page.getByRole("heading", { name: "项目需求", exact: true }).click();
   await f.card.getByRole("button", { name: "编辑备注：" + f.task.title }).click();
   const oversized = "完整草稿".repeat(1251);
-  await input.fill(oversized); await blur();
+  await input.fill(oversized);
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await expect(f.card).toContainText("5004/5000 字");
+  await blur();
   await expect(input).toHaveValue(oversized);
   await expect(f.card.getByRole("alert")).toContainText("5000");
+  await expect(f.card).toContainText("已保存：原备注");
   expect((await f.read()).notes).toBe("原备注");
   await input.fill("故障草稿");
+  await expectCompactEditor(input);
   await page.route("**/api/trpc/projectPlan.updateItem*", route => route.abort());
   await blur();
   await expect(f.card.getByRole("alert")).toContainText("未能确认");
   await expect(input).toHaveValue("故障草稿");
+  await expect(f.card).toContainText("已保存：原备注");
   await page.unroute("**/api/trpc/projectPlan.updateItem*");
   await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
   await expect(input).toHaveCount(0);
@@ -138,6 +190,7 @@ test("oversize, failures, conflicts and lost responses retain or confirm the exa
   const reason = f.card.getByRole("textbox", { name: "受阻原因" });
   await reason.fill("  "); await blur();
   await expect(f.card.getByRole("alert")).toContainText("请填写受阻原因");
+  await expect(f.card).toContainText("已保存：未开始");
   await reason.fill("丢失响应的受阻原因");
   await page.route("**/api/trpc/projectPlan.changeTaskStatus*", async route => { await route.fetch(); await route.abort(); });
   await blur();
@@ -161,6 +214,7 @@ test("failed readback leaves the mounted draft intact and a rejected permission 
       data: { code: "FORBIDDEN", httpStatus: 403, path: "projectPlan.updateItem" } } } }]) }));
   await f.card.getByRole("button", { name: "核对后按最新版本重试" }).click();
   await expect(f.card.getByRole("alert")).toContainText("当前无保存权限");
+  await expect(f.card).toContainText("已保存：原备注");
   await expect(input).toHaveValue("回读失败也保留的完整草稿");
   expect((await f.read()).notes).toBe("原备注");
 });

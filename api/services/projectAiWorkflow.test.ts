@@ -928,6 +928,17 @@ describe("AI project review workflow on isolated SQLite", () => {
         confirmedBy: formal === "confirmed" ? f.owner.id : null,
         confirmedAt: formal === "confirmed" ? expect.any(Date) : null,
       });
+      const [aiRequirement] = await f.ownerApi.requirement.list({ projectId: f.project.id });
+      expect(aiRequirement).toMatchObject({ id: result.entityId, isManual: false });
+      if (formal === "confirmed") {
+        const edit = {
+          requirementId: aiRequirement.id, expectedVersion: aiRequirement.version,
+          expectedProjectVersion: db.select().from(schema.projects).where(eq(schema.projects.id, f.project.id)).get()!.version,
+          title: "AI 需求改名",
+        };
+        await expect(f.memberApi.requirement.update(edit)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(f.ownerApi.requirement.update(edit)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      }
       expect(db.select().from(schema.projectAiCandidates).get()).toMatchObject({
         id: candidateId,
         status: "accepted",

@@ -54,12 +54,21 @@ for (const width of [1440, 1024, 390, 375]) {
     await testInfo.attach("customer-master-dialog", { body: await page.screenshot(), contentType: "image/png" });
     await dialog.getByRole("button", { name: "取消" }).click();
     await expect(page.getByText("软件行业", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "移交负责人" }).click();
+    const handover = page.getByRole("dialog", { name: "移交负责人" });
+    await expect(handover.getByRole("button", { name: "确认移交" })).toBeDisabled();
+    await handover.getByRole("combobox").selectOption({ label: "fixture-viewer" });
+    await expect(handover.getByRole("option", { name: "fixture-disabled" })).toHaveCount(0);
+    await testInfo.attach("customer-owner-" + width, { body: await page.screenshot(), contentType: "image/png" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await handover.getByRole("button", { name: "取消" }).click();
+    await expect(page.getByRole("button", { name: "移交负责人" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(errors).toEqual([]);
   });
 }
 
-test("a separate customer session can view a standalone master but cannot save it", async ({ browser, page }) => {
+test("a separate session sees only the directory card and cannot read or save a master", async ({ browser, page }) => {
   await loginProjectUser(page);
   const name = `只读测试客户 ${Date.now()}`;
   const master = await projectApi(page).customerGroup.createMaster.mutate({ name });
@@ -68,11 +77,64 @@ test("a separate customer session can view a standalone master but cannot save i
     const separate = await context.newPage();
     await loginProjectUser(separate, "fixture-viewer");
     await separate.goto("/#/customers");
-    await separate.getByRole("link", { name: new RegExp(name) }).click();
     await expect(separate.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(separate.getByRole("link", { name: new RegExp(name) })).toHaveCount(0);
+    await separate.goto(`/#/customers/profile?groupId=${master.id}`);
+    await expect(separate.getByRole("alert")).toContainText("暂无该客户主档的查看权限");
     await expect(separate.getByRole("button", { name: "编辑客户资料" })).toHaveCount(0);
     await expect(projectApi(separate).customerGroup.updateMaster.mutate({ groupId: master.id, name: "未获授权" }))
       .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+  } finally {
+    await context.close();
+  }
+});
+
+test("only one admin request can fill a vacant binding and a stale page cannot overwrite it", async ({ page }) => {
+  await loginProjectUser(page, "fixture-admin");
+  const admin = projectApi(page);
+  const group = await admin.customerGroup.create.mutate({ name: "无归属交接 " + Date.now() });
+  await page.goto("/#/customers/profile?groupId=" + group.id);
+  await page.getByRole("button", { name: "指定负责人" }).click();
+  const dialog = page.getByRole("dialog", { name: "指定负责人" });
+  await dialog.getByRole("combobox").selectOption({ label: "fixture-owner" });
+  const attempts = await Promise.allSettled([3, 4].map(ownerUserId =>
+    projectApi(page).customerGroup.transferOwner.mutate({ groupId: group.id, expectedOwnerUserId: null, ownerUserId })
+  ));
+  expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  expect(attempts.filter(result => result.status === "rejected")).toMatchObject([{ reason: { data: { code: "CONFLICT" } } }]);
+  const current = await admin.customerGroup.getMaster.query({ groupId: group.id });
+  await dialog.getByRole("button", { name: "确认指定" }).click();
+  await expect(page.getByRole("button", { name: "移交负责人" })).toBeVisible();
+  const refreshed = await admin.customerGroup.getMaster.query({ groupId: group.id });
+  expect(refreshed?.ownerUserId).toBe(current?.ownerUserId);
+  expect([3, 4]).toContain(refreshed?.ownerUserId);
+});
+
+test("customer handover persists for the recipient and removes the old owner's master access", async ({ browser, page }) => {
+  await loginProjectUser(page);
+  const name = "合成交接客户 " + Date.now();
+  const master = await projectApi(page).customerGroup.createMaster.mutate({ name });
+  const path = "/#/customers/profile?groupId=" + master.id;
+  await page.goto(path);
+  await page.getByRole("button", { name: "移交负责人" }).click();
+  const dialog = page.getByRole("dialog", { name: "移交负责人" });
+  await dialog.getByRole("combobox").selectOption({ label: "fixture-viewer" });
+  await dialog.getByRole("button", { name: "确认移交" }).click();
+  await expect(page).toHaveURL(/#\/customers$/);
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveCount(0);
+  await page.goto(path);
+  await expect(page.getByRole("alert")).toContainText("暂无该客户主档的查看权限");
+
+  const context = await browser.newContext();
+  try {
+    const next = await context.newPage();
+    await loginProjectUser(next, "fixture-viewer");
+    await next.goto(path);
+    await expect(next.getByRole("button", { name: "编辑客户资料" })).toBeVisible();
+    await next.reload();
+    await expect(next.locator("dt").filter({ hasText: "客户负责人" }).locator("..").locator("dd")).toHaveText("fixture-viewer");
+    await expect(next.getByRole("button", { name: "移交负责人" })).toBeVisible();
   } finally {
     await context.close();
   }
@@ -111,4 +173,32 @@ test("renaming an existing client keeps its visit, project and knowledge-pack re
   await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
   await page.goto(legacyPath);
   await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
+});
+
+test("refresh recovers an owner change after a lost response and a replay cannot transfer twice", async ({ page }) => {
+  await loginProjectUser(page, "fixture-admin");
+  const api = projectApi(page);
+  const group = await api.customerGroup.createMaster.mutate({ name: "回执丢失客户 " + Date.now() });
+  const groupId = group.id;
+  const before = await api.customerGroup.getMaster.query({ groupId });
+  await page.goto("/#/customers/profile?groupId=" + groupId);
+  await page.getByRole("button", { name: "移交负责人" }).click();
+  const dialog = page.getByRole("dialog", { name: "移交负责人" });
+  await dialog.getByRole("combobox").selectOption({ label: "fixture-member" });
+  let committed = false;
+  await page.route("**/api/trpc/customerGroup.transferOwner**", async route => {
+    const response = await route.fetch();
+    committed = response.ok();
+    await route.abort("failed");
+  }, { times: 1 });
+  await dialog.getByRole("button", { name: "确认移交" }).click();
+  const owner = page.locator("dt").filter({ hasText: "客户负责人" }).locator("..").locator("dd");
+  await expect(owner).toHaveText("fixture-member");
+  expect(committed).toBe(true);
+  await page.reload();
+  await expect(owner).toHaveText("fixture-member");
+  await expect(api.customerGroup.transferOwner.mutate({
+    groupId, expectedOwnerUserId: before!.ownerUserId, ownerUserId: 3,
+  })).rejects.toMatchObject({ data: { code: "CONFLICT" } });
+  expect((await api.customerGroup.getMaster.query({ groupId }))?.ownerUserId).toBe(3);
 });

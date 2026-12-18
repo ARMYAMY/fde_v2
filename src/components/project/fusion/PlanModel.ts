@@ -1,8 +1,11 @@
+import { isCancelledError } from "@tanstack/react-query";
+import type { RequirementOrder } from "../../../../domain/project/requirementOrder";
 import { isBusinessDate, planDatesError } from "../../../../domain/project/planDates";
 import { fusionStages as stages } from "./stages";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
+import { useTaskOrderGuard } from "@/features/project/requirements/useTaskOrderGuard";
 import { useProjectLocal } from "./localState";
 import { isBrowserProject } from "./demo/enabled";
 
@@ -38,14 +41,15 @@ export interface PlanningLocal {
   memberColors?: Record<number, string>;
   hiddenRequirements: number[];
   hiddenTasks: number[];
-  order: "asc" | "desc";
+  order: RequirementOrder;
+  orderExplicit?: boolean;
 }
 export const emptyPlanning: PlanningLocal = {
   stages: {},
   collaborators: {},
   hiddenRequirements: [],
   hiddenTasks: [],
-  order: "desc",
+  order: "stage",
 };
 
 export function civilDay(date: Date) {
@@ -181,31 +185,53 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
   }, [plan.data, local.hiddenRequirements, setLocal]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const guard = useTaskOrderGuard(projectId);
+  const { sorting, versionMissing } = guard;
+  // Drags can overlap their own readbacks, but versioned editors must wait for all of them.
+  function beginOrder() {
+    if (!canEdit || lock.current) return;
+    return guard.beginOrder();
+  }
   const notify = useNotify();
   const utils = trpc.useUtils();
   const { reqs, tasks, byRequirement, groups } = useMemo(
     () => projectSchedule(reqQuery.data ?? [], plan.data, local),
     [reqQuery.data, plan.data, local]
   );
-  const refresh = () =>
-    Promise.all([
-      utils.requirement.list.invalidate({ projectId }),
-      utils.requirement.get.invalidate(),
-      utils.requirement.history.invalidate(),
-      utils.projectPlan.list.invalidate({ projectId }),
-      utils.projectPlan.myTasks.invalidate(),
-      utils.project.get.invalidate({ projectId }),
-      utils.project.getOverview.invalidate({ projectId }),
-      utils.project.list.invalidate(),
-      utils.projectMemory.timeline.invalidate(),
-      utils.projectMemory.progressTimeline.invalidate(),
+  const refreshRelated = () => [
+    utils.requirement.list.invalidate({ projectId }),
+    utils.requirement.get.invalidate(),
+    utils.requirement.history.invalidate(),
+    utils.projectPlan.myTasks.invalidate(),
+    utils.project.getOverview.invalidate({ projectId }),
+    utils.project.list.invalidate(),
+    utils.projectMemory.timeline.invalidate(),
+    utils.projectMemory.progressTimeline.invalidate(),
+  ];
+  const refresh = () => Promise.all([
+    utils.projectPlan.list.invalidate({ projectId }),
+    utils.project.get.invalidate({ projectId }),
+    ...refreshRelated(),
+  ]);
+  // An order receipt confirms the task order, not the project version used by editors.
+  function readOrderVersion() {
+    return guard.confirmVersion(async () => (await detail.refetch({ throwOnError: true })).isSuccess);
+  }
+  async function refreshAfterOrder() {
+    const [list] = await Promise.allSettled([
+      utils.projectPlan.list.invalidate({ projectId }, undefined, { throwOnError: true }),
+      readOrderVersion(),
+      ...refreshRelated(),
     ]);
+    // A later acknowledgement deliberately cancels a read of an earlier order.
+    return list.status === "fulfilled" || isCancelledError(list.reason);
+  }
   async function run(
     work: () => Promise<unknown>,
     success: string | null = "已保存",
     failure = "操作未完成"
   ) {
-    if (!canEdit || lock.current) return false;
+    if (!canEdit || lock.current || guard.blocksEdit()) return false;
     lock.current = true;
     setBusy(true);
     try {
@@ -233,10 +259,18 @@ export function usePlanModel({ projectId, canEdit }: PlanProps) {
     reqs,
     tasks,
     byRequirement,
+    taskOrders: plan.data?.taskOrders,
     groups,
     local,
     setLocal,
-    busy,
+    busy: busy || sorting || versionMissing,
+    editing: busy,
+    sorting,
+    versionMissing,
+    readingVersion: detail.isFetching,
+    readOrderVersion,
+    beginOrder,
+    refreshAfterOrder,
     run,
     refresh,
     projectVersion: detail.data?.project.version ?? 0,

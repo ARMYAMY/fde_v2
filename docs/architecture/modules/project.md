@@ -1,5 +1,19 @@
 # 项目管理模块
 
+### #325 同一需求内的任务顺序
+
+需求卡片用 [拖动交互](../../../src/features/project/requirements/taskDrag.ts) 和 [保存队列](../../../src/features/project/requirements/useTaskOrder.ts) 调整展示顺序。约束见 [排序契约](../../../contracts/taskOrder.ts) 与 [纯规则](../../../domain/project/taskOrder.ts)。仅需求卡片读取 projectPlan.list 的 taskOrders，日历与甘特仍使用原计划顺序。
+
+projectPlan.reorderTasks 委托 [排序用例](../../../api/application/project/taskOrder.ts) 和 [仓储](../../../db/repositories/project-plan/taskOrder.ts)。在 IMMEDIATE 事务内核对账号、编辑权限、项目及需求范围、唯一归属、版本和完整排列，再由 writeMemoryChange 同步写入项目修订、审计、事件及 Outbox。每条需求最后一条 project_plan.tasks_reordered 事件记录有序关联 ID。关联删除后自动退出，新关联按任务 ID 追加。版本绑定事件及有效关联，重放校验操作者、操作 ID 和原请求内容。保留这些事件是恢复手动顺序的必要条件。
+
+拖动开始时固定预期操作者。服务端以登录态鉴权并比对发起人，重放还需比对原关联集合。队列逐笔保留已确认顺序，账号切换后停止后续提交。长列表以吸顶栏下缘为可见区域上界，顶栏不能接收落点。
+
+接纳排序回执前，若缓存仍为本次提交的起始版本，取消该项目仍在途的计划列表读取。再次核对账号和版本后更新对应需求，避免迟到的旧列表覆盖已确认的顺序，也保留已经读到的新版本。列表回读失败时提示刷新核对。项目版本单独回读，只有最新一轮能更新编辑保护。回读失败时可在需求页重试，确认前暂停排期编辑、新增任务等依赖版本的操作，仍可连续拖动。
+
+[编辑保护](../../../src/features/project/requirements/useTaskOrderGuard.ts)按账号和项目保存在当前会话的 QueryClient 内存中。切换页签时，需求页重建仍能读到在途保存次数、回读序号和版本未确认标记。原请求结束时只更新同一会话的保护状态，退出登录清空。这里不存放任务顺序。
+
+无数据库结构改动。无历史顺序的任务按 ID 展示，回退旧客户端仍可按 ID 查看。验证见 [集成测试](../../../tests/integration/taskOrder.test.ts) 与 [浏览器测试](../../../tests/e2e/task-order.spec.ts)。
+
 负责商机／项目列表与详情、成员、阶段、状态和基础信息；资料／AI、需求计划和交付属于关联子模块，修改时分别核对。主要维护人、替补检查人：待团队指定。
 
 ## 当前实现入口
@@ -128,6 +142,8 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 #213 的任务归属增量入口为 [taskRequirements](../../../api/application/project/taskRequirements.ts) 与 [taskOperations](../../../api/application/project/taskOperations.ts)，界面复用 [TaskRequirementEditor](../../../src/components/project/fusion/TaskRequirementEditor.tsx)。复用既有项目事件保存事务回执，历史异常由管理者核对快照后显式修复，不自动选择归属。兼容、恢复和专属测试见 [#213 说明](../../tasks/213-task-requirements.md)，实际验证状态以对应 PR 为准。
 
+#312 需求页 [TaskCards](../../../src/components/project/fusion/TaskCards.tsx) 仅当项目负责人或管理员查看历史异常任务时挂载既有归属编辑器。普通成员可查看任务，不显示修复入口，也不额外查询归属快照。[异常识别](../../../src/features/project/requirements/useTaskRequirementRepair.ts) 保留无可见归属、多关联、已拒绝的入口。对管理者视口内只有一条可见关联的任务，用 #213 只读快照识别列表过滤掉的其他关联，修复前仍须核对最新快照。当前 FusionPlan 只读，旧 ProjectPlanPanel 保留共享调用。
+
 项目负责人或系统管理员通过需求卡片预览服务端任务集合，确认后在同一写事务中撤回需求和任务。重新校验项目版本、需求版本和任务 ID 及版本。集合变化需重新确认，涉及历史多重归属时提示任务并保留整组数据。任务新增要求一条同项目的有效需求，改挂需要明确原归属。AI 行动项在人工采纳时执行同一约束。
 
 需求修订、任务事件、交付引用和资料原件保留。工作视图、搜索、统计与新的关联选择排除已删除记录。发布前应在一致副本上运行随构建提供的 `migrate-workspace-plan` 扩展迁移，旧库新增可空删除时间和操作者。回退需保留识别删除标记的读写逻辑，直接运行旧版本会重新展示已撤回记录。
@@ -255,3 +271,15 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 #304、#305 使用 requireExportInventory(actor,input) 的内部结果及[展示信息](../../../db/repositories/project/exportDisplay.ts)，文件读取后重新验证，变化时丢弃结果并刷新。快照绑定账号和全部展示范围，未选模块变化也可能要求重新确认。#306 仅在选择历史时纳入审核版本、批次和来源。待两个格式的服务端下载接入后移除 [下载调度](../../../src/features/project/export/download.ts) 的过渡调用。
 
 复用合成约定见 [HTTP 用例](../../../tests/integration/exportInventory.test.ts) 和[浏览器用例](../../../tests/e2e/export-inventory.spec.ts)。项目 A 设 owner、member、outsider，项目 B 无关。合成原件与纯文本分开计数，覆盖回收恢复、同数量变更、无效选择、权限撤销、双浏览器及失败重试。静态检查不替代隔离 CI。
+
+## 手动需求与直接新增任务（#321）
+
+[需求路由](../../../api/routers/requirement.ts) 保留参数、登录及功能开关检查。[需求用例](../../../api/application/project/requirements.ts) 编排列表、查重、手动创建与修改。[仓储](../../../db/repositories/project/requirements.ts) 在同步写事务中读取最新账号、项目和成员关系，复用项目编辑权限、版本校验与 writeMemoryChange。手动创建一次写入 confirmed，创建与确认使用同一真实操作者和时间，确认说明留空，创建事件记录 manual 来源与状态，无额外审批事件。
+
+列表与写入均按同项目、同对象、同创建人的 human 来源 requirement.created 事件及 v0 唯一键识别手动记录。服务端重新读取来源，[修改规则](../../../domain/project/manualRequirements.ts) 仅允许对手动正式需求的名称、阶段免填原因。修订仍记录操作者、时间和前后值，无原因用空串。其他正式字段、AI 接纳记录及来源不明的正式记录保留原管理权限及原因要求。保留原草稿确认和 AI 审核链路，不迁移历史数据。
+
+[新增任务交互](../../../src/features/project/requirements/useTaskCreation.ts) 复用 projectPlan.createTasks 和 #213 的单一归属、版本及操作回执。首次和后续均直接关联当前手动需求，按回执 ID 选中新任务名称。结果不明时重放同一操作。验证入口为 [HTTP 权限与回滚](../../../tests/integration/authHttp.test.ts)、[AI 接纳](../../../api/services/projectAiWorkflow.test.ts) 和 [任务归属浏览器回归](../../../tests/e2e/task-requirements.spec.ts)。回退代码时保留已确认需求、任务、事件、修订和审计记录。
+
+[任务卡片](../../../src/components/project/fusion/TaskCards.tsx) 自动或手动开始改名时固定初始名称、任务版本及项目版本。后台回读不更新编辑基线。名称去除首尾空白后未变则直接退出，不查重、不写入。实际改名按打开时的版本提交，冲突时显示当前名称并保留草稿。用户核对后可按当前版本继续编辑，再次提交时重新查重。[双账号回归](../../../tests/e2e/task-titles.spec.ts) 覆盖断线重连回读后两种入口的失焦行为和冲突恢复。
+
+[需求卡片](../../../src/components/project/fusion/RequirementCard.tsx) 通过 [useRequirementRename](../../../src/features/project/requirements/useRequirementRename.ts) 在打开编辑器时记录原名称、需求版本和项目版本。重连刷新不改变这三项。名称去除首尾空白后未变，只对当前显示的名称查重。改名按原版本提交，冲突后保留草稿并显示当前名称。点击「核对后继续编辑」只更新编辑基准，后续保存仍校验两个版本。[双账号回归](../../../tests/e2e/requirement-titles.spec.ts) 覆盖失焦零写入、同名提示、冲突保稿和核对后重试。
