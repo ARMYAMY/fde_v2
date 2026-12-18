@@ -7,6 +7,7 @@ import { reviewCommitmentFixture, seedCommitmentFixture } from "./customerCommit
 const safe = assertTestEnvironment(process.env, process.cwd());
 process.env.VISIT_AI_ANALYSIS_ENABLED = "true";
 process.env.LLM_MOCK = "0";
+process.env.AI_USER_REQUESTS_PER_MINUTE = "64";
 let calls = 0;
 const modelFailures = new Map<string, { blocked: boolean; failedCalls: number }>();
 const output = {
