@@ -196,6 +196,28 @@ describe("accessRequest.searchTargets", () => {
 });
 
 describe("accessRequest.submit", () => {
+  it("switches master access and application eligibility without transferring the project", async () => {
+    const from = createUser("user", "previous");
+    const to = createUser("user", "next");
+    const before = callerFor(from);
+    const after = callerFor(to);
+    const group = await before.customerGroup.createMaster({ name: "交接客户" });
+    const groupId = group.id;
+    const project = db.insert(schema.projects).values({ code: "HANDOVER", name: "独立项目",
+      customerGroupId: groupId, ownerUserId: from.id, accessLevel: "restricted" }).returning().get();
+    const input = { objectType: "customer" as const, objectId: groupId, reason: "查看" };
+    expect(await before.accessRequest.submit(input)).toEqual({ status: "already_readable" });
+    await expect(after.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await before.customerGroup.transferOwner({ groupId, expectedOwnerUserId: from.id, ownerUserId: to.id });
+    await expect(before.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(before.customerGroup.updateMaster({ groupId, name: "旧负责人修改" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await before.accessRequest.submit(input)).toMatchObject({ status: "pending", created: true });
+    expect(await after.accessRequest.submit(input)).toEqual({ status: "already_readable" });
+    expect(await after.customerGroup.getMaster({ groupId })).toMatchObject({ canWrite: true, ownerUserId: to.id });
+    await after.customerGroup.updateMaster({ groupId, name: group.name, industry: "制造" });
+    expect(sqlite.prepare("SELECT owner_user_id FROM projects WHERE id=?").pluck().get(project.id)).toBe(from.id);
+  });
+
   it("rechecks a first visit added after search before creating a pending request", async () => {
     const visitor = callerFor(createUser("user", "visitor"));
     const other = createUser("user", "other");

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { transferCustomerOwnerInput } from "@contracts/customerOwner";
+import { transferCustomerOwner } from "../application/customer/transferOwner";
 import { TRPCError } from "@trpc/server";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { createRouter, protectedQuery } from "../middleware";
@@ -37,6 +39,9 @@ export const customerGroupRouter = createRouter({
   getMaster: protectedQuery
     .input(z.union([z.object({ groupId: GroupId }), z.object({ name: z.string().min(1) })]))
     .query(({ input, ctx }) => readCustomerMaster(ctx.user, input)),
+
+  transferOwner: protectedQuery.input(transferCustomerOwnerInput)
+    .mutation(({ ctx, input }) => transferCustomerOwner(ctx.user.id, input)),
 
   createMaster: protectedQuery.input(MasterFields)
     .mutation(({ input, ctx }) => createCustomerMaster(ctx.user, input)),
