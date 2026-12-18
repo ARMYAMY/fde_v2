@@ -31,6 +31,16 @@ vi.mock('../src/components/common/AppConfirm', async importOriginal => ({
 vi.mock('../src/features/knowledge-pack/draftArchive', () => ({
   archiveDraft: api.archive, listArchivedDrafts: api.list, readArchivedDraft: api.read,
   readDraftFile: api.readFile, storeDraftFile: api.storeFile,
+  hydrateDraft: async (userId: number, state: RecordingDraft) => {
+    const file = state.file ?? (state.audioStorageId ? await api.readFile(userId, state.audioStorageId) : null);
+    if (state.audioStorageId && !file) throw Error('草稿音频暂时无法读取');
+    const textFiles = await Promise.all(state.textFiles.map(async entry => {
+      const originalFile = entry.originalFile ?? (entry.fileStorageId ? await api.readFile(userId, entry.fileStorageId) : undefined);
+      if (entry.fileStorageId && !originalFile) throw Error('草稿原文件暂时无法读取');
+      return { ...entry, originalFile: originalFile ?? undefined };
+    }));
+    return { ...state, file, textFiles };
+  },
 }));
 
 import { RecordingDraftTransitions } from '../src/features/knowledge-pack/RecordingDraftTransitions';
@@ -255,6 +265,78 @@ describe('customer context draft transitions', () => {
     expect(api.replace).not.toHaveBeenCalled();
     expect(currentText()).toBe('不能丢的材料');
     expect(loadSavedState(7)?.customerGroupId).toBe(1);
+  });
+
+  it('locks continue-current while its file commit is pending and replaces the draft once after success', async () => {
+    localStorage.setItem(LEGACY_DRAFT_KEY, JSON.stringify(draft({ textInput: '旧版正文' })));
+    const file = new File(['current-audio'], '当前原件.wav', { type: 'audio/wav' });
+    const current = draft({ customerGroupId: 1, customerName: '保留客户甲', textInput: '保留现稿正文', file });
+    api.master.mockRejectedValueOnce(Error('上下文暂时读取失败'));
+    await mount(current, newVisitPath(2, source));
+    await showArchived(draft({ customerGroupId: 2, textInput: '归档正文' }));
+    const storage = deferred<string>();
+    api.storeFile.mockReturnValueOnce(storage.promise);
+    api.busy.mockClear();
+    const continueButton = button('继续当前草稿');
+    await act(async () => {
+      continueButton.click();
+      continueButton.click();
+    });
+    expect(api.busy).toHaveBeenCalledWith(true);
+    expect(api.busy.mock.lastCall?.[0]).toBe(true);
+    expect(api.storeFile).toHaveBeenCalledOnce();
+    expect(api.storeFile.mock.calls[0]?.slice(0, 2)).toEqual([7, file]);
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(button('恢复草稿').disabled).toBe(true);
+    expect(button('导入此浏览器旧草稿').disabled).toBe(true);
+    await click('恢复草稿');
+    await click('导入此浏览器旧草稿');
+    expect(api.read).not.toHaveBeenCalled();
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(currentText()).toBe('保留现稿正文');
+    await act(async () => storage.resolve('continued-file'));
+    expect(api.replace).toHaveBeenCalledOnce();
+    expect(api.replace).toHaveBeenCalledWith(expect.objectContaining({
+      customerGroupId: 1, customerName: '保留客户甲', textInput: '保留现稿正文',
+      audioStorageId: 'continued-file', handledContextKey: 'default',
+    }));
+    expect(loadSavedState(7)).toMatchObject({ customerGroupId: 1, audioStorageId: 'continued-file', textInput: '保留现稿正文' });
+    expect(api.busy.mock.lastCall?.[0]).toBe(false);
+    expect(api.archive).not.toHaveBeenCalled();
+  });
+
+  it('releases continue-current busy state after file persistence fails and retains the current draft', async () => {
+    const current = draft({
+      customerGroupId: 1, customerName: '客户甲', textInput: '不能丢的现稿', file: new File(['audio'], '保留.wav'),
+    });
+    saveState(7, current);
+    api.master.mockRejectedValueOnce(Error('上下文读取失败'));
+    await mount(current, newVisitPath(2, source));
+    api.storeFile.mockRejectedValueOnce(Error('原件保存失败'));
+    api.busy.mockClear();
+    await click('继续当前草稿');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('原件保存失败');
+    expect(api.busy.mock.calls.map(call => call[0])).toEqual([true, false]);
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(currentText()).toBe('不能丢的现稿');
+    expect(loadSavedState(7)?.customerGroupId).toBe(1);
+  });
+
+  it('disables continue-current and reload actions when the parent becomes blocked', async () => {
+    const current = draft({ customerGroupId: 1, textInput: '保留现稿正文' });
+    api.master.mockRejectedValueOnce(Error('上下文读取失败'));
+    const route = newVisitPath(2, source);
+    await mount(current, route);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('上下文读取失败');
+    await mount(current, route, true);
+    expect(button('继续当前草稿').disabled).toBe(true);
+    expect(button('重新读取客户').disabled).toBe(true);
+    await click('继续当前草稿');
+    await click('重新读取客户');
+    expect(api.master).toHaveBeenCalledOnce();
+    expect(api.storeFile).not.toHaveBeenCalled();
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(currentText()).toBe('保留现稿正文');
   });
 
   it('protects the current draft before restoring an explicitly selected archive', async () => {
