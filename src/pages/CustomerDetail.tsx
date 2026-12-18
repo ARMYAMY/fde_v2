@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { trpc, type RouterOutputs } from '@/providers/trpc';
 import { PENDING_VISIT_MATERIALS } from '@contracts/visitMaterials';
+import { compareVisitsByDate, validDate } from '../../domain/customer/visitOrder';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { useAuth } from '@/hooks/useAuth';
 import { useNotify } from '@/components/common/AppNotifications';
@@ -90,6 +91,13 @@ const asArr = <T,>(v: unknown, fallback: T[] = []): T[] => {
   return fallback;
 };
 
+function formatVisitTime(visit: { visitAt: Date | null; createdAt: Date | null }): string {
+  const visitAt = validDate(visit.visitAt);
+  if (visitAt) return `拜访时间 ${visitAt.toLocaleString('zh-CN')}`;
+  const createdAt = validDate(visit.createdAt);
+  return createdAt ? `登记时间 ${createdAt.toLocaleString('zh-CN')}` : '时间未记录';
+}
+
 export default function CustomerDetail() {
   const location = useLocation();
   const { customerId: customerNameParam } = useParams<{ customerId: string }>();
@@ -166,14 +174,9 @@ export default function CustomerDetail() {
     (!!fallbackName && fallbackVisitsQuery.isLoading);
   const customerName = fallbackName || routeName;
 
-  // Sort visits by createdAt desc (newest first)
   const sortedVisits = useMemo(() => {
     if (!allVisits) return [];
-    return [...allVisits].sort((a, b) => {
-      const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return tB - tA;
-    });
+    return [...allVisits].sort(compareVisitsByDate);
   }, [allVisits]);
 
   const confirmedVisit = sortedVisits.find(visit => visit.source !== PENDING_VISIT_MATERIALS);
@@ -407,7 +410,7 @@ export default function CustomerDetail() {
               onClick={() => changeView('visits', { visit: visit.slug })}
               className={`min-w-0 rounded-lg border p-4 text-left ${customer?.slug === visit.slug ? 'border-red-600 bg-red-50/40' : 'border-zinc-200 hover:border-zinc-400'}`}>
               <span className="block break-words text-sm font-medium">{visit.visitNumber ? `第${visit.visitNumber}次拜访` : visit.meetingContext || `拜访 #${sortedVisits.length - index}`}{visit.visitPurpose ? ` · ${visit.visitPurpose}` : ''}</span>
-              <span className="mt-2 block text-xs text-zinc-500">{visit.visitAt ? `拜访时间 ${new Date(visit.visitAt).toLocaleString('zh-CN')}` : visit.createdAt ? `登记时间 ${new Date(visit.createdAt).toLocaleString('zh-CN')}` : '时间未记录'}</span>
+              <span className="mt-2 block text-xs text-zinc-500">{formatVisitTime(visit)}</span>
               <span className="mt-2 block text-xs text-zinc-600">{visit.source === PENDING_VISIT_MATERIALS ? '已保存，待整理' : '已有沟通资料'}</span>
             </button>)}
           </div>
@@ -499,8 +502,8 @@ export default function CustomerDetail() {
                     {v.visitNumber ? `第${v.visitNumber}次拜访${v.visitPurpose ? ` - ${v.visitPurpose}` : ''}` : (v.meetingContext || `拜访 #${sortedVisits.length - i}`)}
                     {v.source === PENDING_VISIT_MATERIALS ? (
                       <span className="ml-2">已保存，待整理</span>
-                    ) : v.createdAt && (
-                      <span className="ml-1 opacity-60">{new Date(v.createdAt).toLocaleDateString('zh-CN')}</span>
+                    ) : (
+                      <span className="ml-1 opacity-60">{validDate(v.visitAt)?.toLocaleDateString('zh-CN') ?? formatVisitTime(v)}</span>
                     )}
                   </button>
                 ))}
@@ -860,7 +863,7 @@ function CustomerMasterSummary({ master }: {
           <div><dt className="text-zinc-500">所属行业</dt><dd className="break-all">{master.industry ?? '—'}</dd></div>
           <div><dt className="text-zinc-500">当前重点方向阶段</dt><dd>{master.focusStageName ?? '—'}</dd></div>
           <div><dt className="text-zinc-500">拜访数</dt><dd>{master.visits.length} 次拜访</dd></div>
-          <div><dt className="text-zinc-500">最近拜访</dt><dd>{master.lastVisitAt?.toLocaleDateString('zh-CN') ?? '—'}</dd></div>
+          <div><dt className="text-zinc-500">最近拜访</dt><dd>{validDate(master.lastVisitAt)?.toLocaleDateString('zh-CN') ?? '—'}</dd></div>
           <div><dt className="text-zinc-500">客户负责人</dt><dd className="break-all">{master.initialFollowerName || '未指定'}</dd></div>
         </dl>
         {master.visits.length === 0 && <p className="text-sm text-zinc-500">暂无拜访记录</p>}
@@ -906,7 +909,7 @@ function PendingVisitMaterials({ visitId, customerGroupId, isRegisteredVisit = f
   return (<>
     <SectionCard title="拜访资料">
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        <div><dt className="text-zinc-500">拜访时间</dt><dd>{visitAt ? new Date(visitAt).toLocaleString('zh-CN') : '—'}</dd></div>
+        <div><dt className="text-zinc-500">拜访时间</dt><dd>{validDate(visitAt)?.toLocaleString('zh-CN') ?? '—'}</dd></div>
         <div><dt className="text-zinc-500">拜访目的</dt><dd>{purpose || '—'}</dd></div>
         {materials.data && <>
           <div><dt className="text-zinc-500">参与人</dt><dd>{materials.data.participants || '—'}</dd></div>
