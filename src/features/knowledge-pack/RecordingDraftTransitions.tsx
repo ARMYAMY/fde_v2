@@ -72,10 +72,6 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
       const restored = normalizeDraft(await hydrateDraft(userId, draft)).state;
       await protectCurrent();
       return await commit({ ...restored, handledContextKey: contextKey });
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : '恢复失败，当前草稿已保留。';
-      if (mounted.current) setError(message);
-      throw failure;
     } finally {
       lock.current = false;
       if (mounted.current) { setBusy(false); onBusy(false); }
@@ -129,7 +125,9 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
         if (localStorage.getItem(LEGACY_DRAFT_KEY) === legacyRaw) localStorage.removeItem(LEGACY_DRAFT_KEY);
         setLegacy(false);
       }
-    } catch { /* restore keeps its actionable error. */ }
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : '导入失败，原草稿已保留。');
+    }
   }
 
   return <section className="space-y-3" aria-label="拜访草稿">

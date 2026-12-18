@@ -117,7 +117,13 @@ test("switching and restoring archives preserves both customers' complete text m
   const suffix = randomUUID();
   const a = await api.customerGroup.createMaster.mutate({ name: `虚构甲-${suffix}`, industry: "制造业" });
   const b = await api.customerGroup.createMaster.mutate({ name: `虚构乙-${suffix}`, industry: "教育" });
-  await openVisit(page, a.id);
+  const historySlug = `archive-history-${suffix}`;
+  await api.customer.createFromPack.mutate({ slug: historySlug, name: a.name, customerGroupId: a.id,
+    industry: "制造业", summary: "归档来源的历史拜访", data: {}, visitNumber: 1 });
+  const sourceA = `/customers/profile?groupId=${a.id}&view=visits&visit=${historySlug}&source=archive%2Freturn`;
+  const sourceB = `/customers/profile?groupId=${b.id}`;
+  await page.goto(`/#${sourceA}`);
+  await page.getByRole("link", { name: "记录拜访", exact: true }).click();
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   const first = "虚构甲第一份原文\n保留  双空格与𠮷字。";
   const second = "虚构甲第二份原文，保持选取顺序。";
@@ -179,6 +185,10 @@ test("switching and restoring archives preserves both customers' complete text m
   await page.reload();
   await expect(text).toHaveValue(`${first}\n\n${second}`);
   await expect(list.getByRole("listitem")).toHaveCount(2);
+  await page.getByRole("link", { name: "返回客户详情", exact: true }).click();
+  await expect(page).toHaveURL(`/#${sourceA}`);
+  await page.getByRole("link", { name: "记录拜访", exact: true }).click();
+  await expect(text).toHaveValue(`${first}\n\n${second}`);
   await restoreCustomer(page, b.name);
   await expect(customerField(page)).toHaveValue(String(b.id));
   await expect(text).toHaveValue("虚构乙独立正文");
@@ -188,7 +198,9 @@ test("switching and restoring archives preserves both customers' complete text m
   await info.attach("customer-draft-restored-375", {
     body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg",
   });
-  expect((await api.customerGroup.getMaster.query({ groupId: a.id }))!.visits).toHaveLength(0);
+  await page.getByRole("link", { name: "返回客户详情", exact: true }).click();
+  await expect(page).toHaveURL(`/#${sourceB}`);
+  expect((await api.customerGroup.getMaster.query({ groupId: a.id }))!.visits).toHaveLength(1);
   expect((await api.customerGroup.getMaster.query({ groupId: b.id }))!.visits).toHaveLength(0);
 });
 
