@@ -17,7 +17,9 @@ import {
   X,
   Type,
 } from 'lucide-react';
-import mammoth from 'mammoth';
+import { useTextFiles } from '@/features/knowledge-pack/useTextFiles';
+import { textFileInput } from '@/features/knowledge-pack/textFiles';
+import type { TextFileEntry } from '@/features/knowledge-pack/textFiles';
 import {
   transcribeAudio,
   processTranscript,
@@ -62,6 +64,7 @@ interface ProcessState {
   materialSubmissionId: string | null;
   textFileName: string | null;
   textFileStatus: 'reading' | 'invalid' | null;
+  textFiles: TextFileEntry[];
   reviewNumberDrafts: Record<string, string>;
 }
 
@@ -83,6 +86,8 @@ function saveState(state: ProcessState) {
     const storable = {
       ...state,
       file: null,
+      // 文件正文已逐项保留，草稿不再重复存储合并正文，避免提前耗尽配额。
+      textInput: state.textFiles.some(file => file.status === 'ready') ? '' : state.textInput,
       transcript: state.transcript ? { text: state.transcript.text } : null,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storable));
@@ -133,6 +138,7 @@ const initialState: ProcessState = {
   materialSubmissionId: null,
   textFileName: null,
   textFileStatus: null,
+  textFiles: [],
   reviewNumberDrafts: {},
 };
 
@@ -161,6 +167,16 @@ function restoreDraft(): RestoredDraft {
   if (!saved) return { state: initialState, interrupted: null };
 
   const merged = { ...initialState, ...saved } as ProcessState;
+  // 老草稿仅保留单文件名和正文；作为一份已读取材料继续兼容。
+  merged.textFiles = saved.textFiles ?? (merged.textFileName && merged.textInput ? [{
+    id: 'legacy-text-file', name: merged.textFileName, size: 0,
+    status: 'ready', text: merged.textInput,
+  }] : []);
+  merged.textFiles = merged.textFiles.map(file => file.status === 'reading'
+    ? { ...file, status: 'invalid', error: '文件读取中断，请重新选择文件或修正正文。' } : file);
+  if (merged.textFiles.some(file => file.status === 'ready')) {
+    merged.textInput = textFileInput(merged.textFiles).textInput;
+  }
   if (merged.textFileStatus === 'reading') {
     merged.textFileStatus = 'invalid';
     merged.error = '文件读取中断，请重新选择文件或修正正文。';
@@ -221,7 +237,6 @@ function NewVisitRecording() {
   const transcribeAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
-  const textFileRequest = useRef(0);
   const materialSaveInFlight = useRef(false);
   const packSaveInFlight = useRef(false);
   const [reviewDraftSaveFailed, setReviewDraftSaveFailed] = useState(false);
@@ -253,11 +268,13 @@ function NewVisitRecording() {
     });
   }, []);
 
+  const textFiles = useTextFiles(bootState.state, input => update({ ...input, file: null }));
+
   // ── Mode Switch ─────────────────────────────────────────
 
   const switchMode = (mode: Mode) => {
     if (materialSaveInFlight.current || state.mode === mode) return;
-    textFileRequest.current++;
+    textFiles.clear();
     setStreamText('');
     setCancelNotice('');
     setReviewDraftSaveFailed(false);
@@ -265,7 +282,7 @@ function NewVisitRecording() {
     update({
       step: 'upload', mode, file: null, transcript: null, textInput: '',
       rawResponse: '', parsedJson: null, error: '', materialSubmissionId: null,
-      textFileName: null, textFileStatus: null, reviewNumberDrafts: {},
+      textFileName: null, textFileStatus: null, textFiles: [], reviewNumberDrafts: {},
     });
   };
 
@@ -300,57 +317,15 @@ function NewVisitRecording() {
 
   // ── File Upload (Text) ──────────────────────────────────
 
-  const handleTextFileSelect = useCallback(async (file: File) => {
-    if (materialSaveInFlight.current) return;
-    const request = ++textFileRequest.current;
-    const rejectFile = (error: string) => update({
-      file: null, textFileName: null, textFileStatus: 'invalid', error,
-    });
-    const validExts = ['.txt', '.md', '.doc', '.docx'];
-    const isValidExt = validExts.some(ext => file.name.toLowerCase().endsWith(ext));
+  const handleTextFileSelect = (files: File[]) => {
+    if (!materialSaveInFlight.current) textFiles.append(files);
+  };
 
-    if (!isValidExt) {
-      rejectFile('不支持的文件格式。请上传 txt, md, doc, docx 格式的文件。');
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      rejectFile('文件大小超过 5MB 限制。');
-      return;
-    }
-
-    update({ file: null, textFileName: null, textFileStatus: 'reading', error: '' });
-    try {
-      let text = '';
-      const name = file.name.toLowerCase();
-
-      if (name.endsWith('.docx') || name.endsWith('.doc')) {
-        const arrayBuffer = await file.arrayBuffer();
-        const result = await mammoth.extractRawText({ arrayBuffer });
-        text = result.value;
-      } else {
-        // txt, md
-        text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-      }
-
-      if (request !== textFileRequest.current) return;
-      if (!text.trim() || text.includes('\0') || text.length > MAX_VISIT_MATERIAL_LENGTH) {
-        rejectFile('文件没有可保存的正文，或正文超过长度限制。');
-        return;
-      }
-      update({ file, textFileName: file.name, textInput: text, textFileStatus: null, error: '' });
-    } catch {
-      if (request === textFileRequest.current) {
-        rejectFile('文件无法读取，请重新选择文件或粘贴正文。');
-      }
-    }
-  }, [update]);
-
-  const handleTextDrop = useCallback((e: React.DragEvent) => {
+  const handleTextDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragOver(false);
-    const file = e.dataTransfer.files[0];
-    if (file) handleTextFileSelect(file);
-  }, [handleTextFileSelect]);
+    handleTextFileSelect(Array.from(e.dataTransfer.files));
+  };
 
   // ── Step 1: Transcribe (Audio mode) ─────────────────────
 
@@ -401,6 +376,11 @@ function NewVisitRecording() {
   // ── Step 2: AI Process ──────────────────────────────────
 
   const handleProcess = async () => {
+    if (state.mode === 'text' && state.textFileStatus !== null) return;
+    if (state.mode === 'text' && state.textInput.length > MAX_VISIT_MATERIAL_LENGTH) {
+      update({ error: '正文超过长度限制，请缩短后再生成。' });
+      return;
+    }
     const transcriptText = state.mode === 'audio'
       ? (state.transcript?.text || '')
       : state.textInput;
@@ -559,7 +539,7 @@ function NewVisitRecording() {
     const fullDraftSaved = saveState(draft);
     // 大文件可能放不进草稿；保留同一提交标识，重新提供原文即可安全重试。
     if (!fullDraftSaved && !saveState({
-      ...draft, textInput: '', transcript: null, rawResponse: '', parsedJson: null,
+      ...draft, textInput: '', textFiles: [], transcript: null, rawResponse: '', parsedJson: null,
       error: draft.textFileName
         ? '浏览器仅保留了拜访信息。请重新选择同名原文件，再重试本次登记。'
         : '浏览器仅保留了拜访信息。请重新粘贴原文，再重试本次登记。',
@@ -600,6 +580,7 @@ function NewVisitRecording() {
   };
 
   const handleReset = () => {
+    textFiles.clear();
     setRegisteredVisitSlug(null);
     setState(initialState);
     clearSavedState();
@@ -1048,6 +1029,7 @@ function NewVisitRecording() {
                 {/* Text file upload */}
                 <div className="flex items-center gap-3">
                   <button
+                    type="button"
                     onClick={() => textFileInputRef.current?.click()}
                     disabled={saving}
                     className="inline-flex items-center gap-2 px-4 py-2 border border-[#e4e4e7] text-[#3f3f46] text-sm rounded-lg hover:bg-[#fafafa] transition-colors"
@@ -1059,35 +1041,38 @@ function NewVisitRecording() {
                     ref={textFileInputRef}
                     type="file"
                     accept=".txt,.md,.doc,.docx"
+                    multiple
+                    aria-label="上传文字文件"
                     onChange={e => {
-                      const f = e.target.files?.[0];
+                      const files = Array.from(e.target.files ?? []);
                       e.target.value = '';
-                      if (f) handleTextFileSelect(f);
+                      handleTextFileSelect(files);
                     }}
                     className="hidden"
                   />
                   <span className="text-xs text-[#a1a1aa]">支持 txt, md, doc, docx 格式</span>
                 </div>
 
-                {/* File info if uploaded */}
-                {state.textFileName && (
-                  <div className="flex items-center gap-3 p-3 bg-[#fafafa] rounded-lg border border-[#f4f4f5]">
-                    <FileText className="w-5 h-5 text-[#ed1c24]" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-[#18181b] truncate">{state.textFileName}</p>
-                      {state.file && <p className="text-xs text-[#71717a]">{(state.file.size / 1024).toFixed(1)} KB</p>}
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="移除文字文件"
-                      disabled={saving}
-                      onClick={() => update({ file: null, textFileName: null })}
-                      className="p-1 rounded hover:bg-black/5 text-[#a1a1aa]"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
+                <p className="text-xs text-zinc-500">可多选或继续追加，每份不超过 5MB，合并正文不超过 {MAX_VISIT_MATERIAL_LENGTH} 字符。重新选择会替换失败项。</p>
+                {state.textFiles.length > 0 && (
+                  <ul aria-label="已选文字文件" aria-live="polite" className="space-y-2">
+                    {state.textFiles.map(file => (
+                      <li key={file.id} className="flex min-w-0 items-center gap-3 rounded-lg border border-zinc-100 bg-zinc-50 p-3">
+                        <FileText aria-hidden="true" className="h-5 w-5 shrink-0 text-[#ed1c24]" />
+                        <div className="min-w-0 flex-1">
+                          <p className="break-all text-sm font-medium text-zinc-900">{file.name}</p>
+                          <p className="text-xs text-zinc-500">{file.status === 'reading' ? '正在读取…' : file.status === 'invalid' ? file.error : '已读取'}</p>
+                        </div>
+                        <button type="button" aria-label={`移除 ${file.name}`} disabled={saving}
+                          onClick={() => textFiles.remove(file.id)}
+                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-[#ed1c24]">
+                          <X aria-hidden="true" className="h-4 w-4" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
+                {state.textFiles.length > 1 && <p className="text-xs text-zinc-500">按清单顺序合并正文后生成或保存，原文件不会分别保存。编辑下方正文将改为手工输入并清除文件清单。</p>}
 
                 {/* Text input area */}
                 <div
@@ -1103,8 +1088,8 @@ function NewVisitRecording() {
                     aria-label="拜访原文"
                     disabled={saving}
                     onChange={e => {
-                      textFileRequest.current++;
-                      update({ textInput: e.target.value, file: null, textFileName: null, textFileStatus: null, error: '' });
+                      textFiles.clear(e.target.value);
+                      update({ textInput: e.target.value, file: null, textFileName: null, textFileStatus: null, textFiles: [], error: '' });
                     }}
                     placeholder="请粘贴或拖拽上传录音转写文字内容...&#10;&#10;建议保留：&#10;- 说话人标识（如：发言人1、发言人2）&#10;- 时间戳&#10;- 原始对话内容&#10;&#10;AI 会基于此内容生成完整的客户知识包。"
                     className="w-full h-72 p-5 text-sm text-[#3f3f46] leading-relaxed bg-transparent resize-none focus:outline-none rounded-2xl"

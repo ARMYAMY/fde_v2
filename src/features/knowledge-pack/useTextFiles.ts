@@ -1,0 +1,55 @@
+import { useEffect, useRef } from 'react';
+import { createBusinessId } from '@/lib/businessId';
+import { readTextFile, textFileInput } from './textFiles';
+import type { TextFileEntry } from './textFiles';
+
+/** 选择时固定顺序；代次和条目身份共同隔离手改、移除及离页后的迟到读取。 */
+export function useTextFiles(initial: { textFiles: TextFileEntry[]; textInput: string },
+  onChange: (input: ReturnType<typeof textFileInput>) => void) {
+  const files = useRef(initial.textFiles);
+  const generation = useRef(0);
+  const fallback = useRef(initial.textInput);
+
+  const clear = (textInput = '') => {
+    generation.current++;
+    files.current = [];
+    fallback.current = textInput;
+  };
+  useEffect(() => () => { generation.current++; }, []);
+
+  const publish = (preserveInput = false) => {
+    const input = textFileInput(files.current);
+    if (preserveInput && !files.current.some(file => file.status === 'ready')) input.textInput = fallback.current;
+    else fallback.current = input.textInput;
+    onChange(input);
+  };
+
+  const append = (selected: File[]) => {
+    if (!selected.length) return;
+    const request = generation.current;
+    // 与原入口一致：重新选择可恢复上次失败；已读及仍在读取的文件继续保留。
+    const added: TextFileEntry[] = selected.map(file => ({
+      id: createBusinessId(), name: file.name, size: file.size, status: 'reading', text: '',
+    }));
+    files.current = [...files.current.filter(file => file.status !== 'invalid'), ...added];
+    publish(true);
+    selected.forEach(async (file, index) => {
+      let result: Partial<TextFileEntry>;
+      try {
+        result = { text: await readTextFile(file), status: 'ready' };
+      } catch (error) {
+        result = { status: 'invalid', error: error instanceof Error ? error.message : '文件无法读取。' };
+      }
+      if (request !== generation.current || !files.current.some(item => item.id === added[index].id)) return;
+      files.current = files.current.map(item => item.id === added[index].id ? { ...item, ...result } : item);
+      publish(true);
+    });
+  };
+
+  const remove = (id: string) => {
+    const removed = files.current.find(file => file.id === id);
+    files.current = files.current.filter(file => file.id !== id);
+    publish(removed?.status !== 'ready');
+  };
+  return { append, remove, clear };
+}
