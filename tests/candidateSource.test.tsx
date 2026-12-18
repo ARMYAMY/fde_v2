@@ -203,7 +203,9 @@ describe("candidate source with the shared dialog and citation rule", () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toBe("候选原文");
     expect(document.getElementById(dialog.getAttribute("aria-describedby")!)?.textContent).toBe("查看生成此候选时引用的材料。");
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger.getAttribute("aria-controls")).toBe(dialog.id);
+    expect(host.getAttribute("aria-hidden")).toBe("true");
     expect(dialog.contains(document.activeElement)).toBe(true);
     const region = sourceRegion()!, close = button("关闭");
     region.focus();
