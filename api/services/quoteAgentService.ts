@@ -4,7 +4,7 @@ import type { SessionUser } from "../context";
 import { getSqliteClient } from "../queries/connection";
 import { migrateQuoteAgent } from "@db/quote-agent-schema";
 import type { IssuableScope } from "@contracts/agentScopes";
-import { agentTokenTag, tokenScopes } from "../../domain/identity/agentScopes";
+import { agentTokenTag, tokenScopes } from "../../domain/mcp/agentScopes";
 
 type TokenRow = {
   scopes: IssuableScope[];

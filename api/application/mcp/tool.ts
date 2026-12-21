@@ -20,8 +20,19 @@ function permitted(actor: AgentPrincipal, tool: McpTool) {
   return tool.requiredScope !== "project:write" && actor.scopes.includes(tool.requiredScope);
 }
 
-function audit(actor: AgentPrincipal, transport: Transport, tool: string, outcome: "success" | "denied" | "error") {
-  recordAgentOperation(getSqliteClient(), actor.user.id, actor.tokenId, transport, tool, outcome);
+function audit(actor: AgentPrincipal, transport: Transport, tool: string, outcome: "started" | "success" | "denied" | "error", operationId?: number) {
+  return recordAgentOperation(getSqliteClient(), actor.user.id, actor.tokenId, transport, tool, outcome, operationId);
+}
+
+// Business tools can commit independently. Keep the durable start event and
+// report a missing receipt without asking a caller to repeat a completed write.
+function finish(actor: AgentPrincipal, transport: Transport, name: string, operationId: number,
+  outcome: "success" | "denied" | "error") {
+  try {
+    audit(actor, transport, name, outcome, operationId);
+  } catch {
+    console.error("MCP audit receipt unavailable", { operationId, outcome });
+  }
 }
 
 export function createToolRegistry(tools: readonly McpTool[]) {
@@ -44,6 +55,8 @@ export function createToolRegistry(tools: readonly McpTool[]) {
         audit(actor, transport, tool?.name ?? "unknown", "denied");
         throw new TRPCError({ code: "FORBIDDEN", message: "工具不可用或未授权" });
       }
+      // If the initial audit cannot be persisted, do not invoke the tool.
+      const operationId = audit(actor, transport, tool.name, "started");
       let result: unknown;
       try {
         if (!args || typeof args !== "object" || Array.isArray(args) ||
@@ -53,10 +66,10 @@ export function createToolRegistry(tools: readonly McpTool[]) {
         result = await tool.execute(Object.freeze({ ...actor.user }), args as Record<string, unknown>);
       } catch (error) {
         const denied = error instanceof TRPCError && ["FORBIDDEN", "UNAUTHORIZED"].includes(error.code);
-        audit(actor, transport, tool.name, denied ? "denied" : "error");
+        finish(actor, transport, tool.name, operationId, denied ? "denied" : "error");
         throw error;
       }
-      audit(actor, transport, tool.name, "success");
+      finish(actor, transport, tool.name, operationId, "success");
       return result;
     },
   };

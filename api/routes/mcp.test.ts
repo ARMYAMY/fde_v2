@@ -288,3 +288,33 @@ describe("MCP personal scopes", () => {
     expect((await mcp(token, "/tools")).status).toBe(401);
   });
 });
+
+describe("MCP audit failures", () => {
+  const draft = { meta: { title: "audit-fixture", customerName: "fixture" }, items: [customItem] };
+  const draftCount = () => sqlite.prepare("SELECT COUNT(*) AS n FROM quotes WHERE title='audit-fixture'").get();
+
+  it("fails closed before a write if operation logging is unavailable", async () => {
+    const { token } = await authorized("audit-before");
+    sqlite.exec(`CREATE TEMP TRIGGER fail_agent_audit BEFORE INSERT ON audit_logs
+      WHEN NEW.action='mcp.operation' BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+    expect((await rpcCall(token, "create_quote_draft", draft)).isError).toBe(true);
+    expect((await mcp(token, "/quotes/draft", { method: "POST", body: JSON.stringify(draft) })).status).toBe(500);
+    expect(draftCount()).toEqual({ n: 0 });
+  });
+
+  it("preserves success and the start record if the final receipt fails", async () => {
+    const { token } = await authorized("audit-after");
+    sqlite.exec(`CREATE TEMP TRIGGER fail_agent_receipt BEFORE INSERT ON audit_logs
+      WHEN NEW.action='mcp.operation' AND json_extract(NEW.after_json,'$.outcome')='success'
+      BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+    const warning = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await rpcCall(token, "create_quote_draft", draft)).isError).toBe(false);
+      expect(draftCount()).toEqual({ n: 1 });
+      const receipt = sqlite.prepare("SELECT id FROM audit_logs WHERE action='mcp.operation' AND json_extract(after_json,'$.outcome')='started'").get() as { id: number };
+      expect(warning).toHaveBeenCalledWith("MCP audit receipt unavailable", { operationId: receipt.id, outcome: "success" });
+    } finally {
+      warning.mockRestore();
+    }
+  });
+});
