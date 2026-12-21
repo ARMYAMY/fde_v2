@@ -80,3 +80,7 @@ M16 GitHub 同步在[应用层](../../api/application/project/libraryGithubSync.
 M06 项目导出 ZIP（#305）从[下载入口](../../src/features/project/export/downloadZip.ts)到[资料包用例](../../api/application/project/exportZip.ts)，按授权清单复用原件与图片读取。见[模块卡](modules/project.md#服务端项目资料包305)和[验收记录](../tasks/305-project-zip.md)。
 
 M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../../api/routers/projectLibraryRecycle.ts)进入[项目清理用例](../../api/application/project/libraryPurge.ts)。[引用查询](../../db/repositories/project/libraryPurgeReferences.ts)和[事务仓储](../../db/repositories/project/libraryPurge.ts)判定历史保留与当前持有人；[文件清理](../../api/core/project/cleanLibraryOriginal.ts)处理单个已登记原件。[模块卡](modules/project.md#资料库回收站彻底删除278)说明适用权限及恢复入口。
+
+## 知识包客户选择（#84）
+
+新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源由 [masterRead 应用用例](../../api/application/customer/masterRead.ts) 组织，复用 [masterRead 仓储](../../db/repositories/customer/masterRead.ts) 和 [historicIndustry 规则](../../domain/customer/masterAccess.ts)，优先读取主档，缺值时回退有效历史行业。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。

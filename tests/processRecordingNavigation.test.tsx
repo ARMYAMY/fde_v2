@@ -24,7 +24,7 @@ vi.mock("../src/providers/trpc", () => ({
     userAdmin: { pendingCount: { useQuery: () => ({}) } },
     actionItem: { myStats: { useQuery: () => ({}) } },
     project: { featureFlags: { useQuery: () => ({ data: { projectSpace: true } }) } },
-    customerGroup: { list: { useQuery: () => ({ data: [] }) } },
+    customerGroup: { directory: { useQuery: () => ({ data: [] }) } },
     customer: {
       list: { useQuery: () => ({ data: [] }) },
       createFromPack: { useMutation: () => ({ mutateAsync: vi.fn() }) },
