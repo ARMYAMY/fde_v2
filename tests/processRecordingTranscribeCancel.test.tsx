@@ -236,6 +236,48 @@ describe("知识包生成页的转写取消", () => {
 });
 
 describe("音频选件持久化与移除", () => {
+  it.each(["before", "after"])("同客户重新进入时保留音频，初始恢复在上下文替换%s完成", async order => {
+    const file = new File(["original-audio"], "保留音频.wav", { type: "audio/wav" });
+    storedFiles.set("saved-audio", { userId: 1, file });
+    localStorage.setItem("fde_generate_state:1", JSON.stringify({
+      customerGroupId: 2, customerName: "客户乙", customerIndustry: "制造业", mode: "audio", step: "upload",
+      file: null, audioStorageId: "saved-audio", audioFileInfo: { name: file.name, size: file.size, lastModified: file.lastModified },
+      handledContextKey: "previous-entry",
+    }));
+    Object.assign(route, { key: "same-customer-entry", search: "?newVisitCustomerGroupId=2" });
+    const boot = deferred<void>();
+    if (order === "after") {
+      hydrateMock.mockImplementationOnce(async (_userId, state) => {
+        await boot.promise;
+        return { ...state, file };
+      });
+    }
+    await renderRecording();
+    expect(container.textContent).toContain(file.name);
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="移除音频"]')?.disabled).toBe(false);
+    expect(container.textContent).toContain("开始语音转写");
+    if (order === "after") await act(async () => boot.resolve());
+    expect(container.textContent).toContain(file.name);
+    await clickByText("开始语音转写");
+    expect(transcribeMock.mock.calls[0]?.[0]).toBe(file);
+    expect(savedDraft()).toMatchObject({ customerGroupId: 2, audioFileInfo: { name: file.name } });
+    await clickByText("取消转写");
+  });
+
+  it("同客户重新进入时保留未持久保存音频的重选提示", async () => {
+    localStorage.setItem("fde_generate_state:1", JSON.stringify({
+      customerGroupId: 2, customerName: "客户乙", mode: "audio", step: "upload", file: null,
+      audioStorageId: null, audioFileInfo: { name: "需重选音频.wav", size: 12, lastModified: 100 },
+      handledContextKey: "previous-entry",
+    }));
+    Object.assign(route, { key: "same-customer-entry", search: "?newVisitCustomerGroupId=2" });
+    await renderRecording();
+    expect(container.textContent).toContain("需重选音频.wav");
+    expect(container.textContent).toContain("请重新选择原音频");
+    expect(container.textContent).not.toContain("开始语音转写");
+    expect(savedDraft().audioFileInfo?.name).toBe("需重选音频.wav");
+  });
+
   it("新音频持久化失败后直接刷新保留新选件元信息，旧音频不能复活", async () => {
     await renderRecording();
     const first = new File(["first-audio"], "旧选择A.wav", { type: "audio/wav", lastModified: 100 });

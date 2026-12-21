@@ -213,6 +213,23 @@ describe('customer context draft transitions', () => {
     expect(host.querySelector('[aria-label="当前草稿行业"]')?.textContent).toBe('手改行业');
   });
 
+  it('restores the original audio when cancelling a switch to another customer', async () => {
+    const file = new File(['original-audio'], '原客户音频.wav', { type: 'audio/wav' });
+    const current = draft({
+      customerGroupId: 1, customerName: '客户甲', audioStorageId: 'saved-audio',
+      audioFileInfo: { name: file.name, size: file.size, lastModified: file.lastModified },
+    });
+    api.readFile.mockResolvedValue(file);
+    api.confirm.mockResolvedValue(false);
+    await mount(current, newVisitPath(2, source));
+    expect(api.archive).not.toHaveBeenCalled();
+    expect(api.replace).toHaveBeenCalledWith(expect.objectContaining({
+      customerGroupId: 1, customerName: '客户甲', file, audioStorageId: 'stored-file',
+    }));
+    expect(loadSavedState(7)).toMatchObject({ customerGroupId: 1, audioFileInfo: { name: file.name } });
+    expect(currentCustomer()).toBe('客户甲');
+  });
+
   it('reports revoked access on a handled context without discarding its draft', async () => {
     api.master.mockRejectedValueOnce(Error('客户权限已撤回'));
     await mount(draft({ customerGroupId: 1, textInput: '保留撤权前正文', handledContextKey: 'default' }), newVisitPath(2, source));

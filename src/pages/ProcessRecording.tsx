@@ -179,7 +179,9 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   const replaceDraft = (draft: ProcessState) => {
     audioSelection.current++;
     textFiles.replace(draft.textFiles, draft.textInput);
-    setRegisteredVisitSlug(null); setSavedVisitSlug(null); setStreamText(''); setCancelNotice('');
+    setRegisteredVisitSlug(null); setSavedVisitSlug(null); setStreamText('');
+    setCancelNotice(draft.audioFileInfo && !draft.audioStorageId && !draft.file
+      ? `上次选中的音频${draft.audioFileInfo.name}尚未持久保存，请重新选择原音频。` : '');
     setReviewDraftSaveFailed(false); setState(draft);
   };
   useEffect(() => {

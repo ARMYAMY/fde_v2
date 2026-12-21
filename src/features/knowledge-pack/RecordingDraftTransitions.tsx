@@ -41,7 +41,8 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
 
   async function commit(next: RecordingDraft) {
     if (!mounted.current) return false;
-    const draft = { ...next };
+    const draft = await hydrateDraft(userId, next);
+    if (!mounted.current) return false;
     if (draft.file) draft.audioStorageId = await storeDraftFile(userId, draft.file);
     draft.textFiles = await Promise.all(draft.textFiles.map(async entry => ({
       ...entry, fileStorageId: entry.originalFile ? await storeDraftFile(userId, entry.originalFile) : entry.fileStorageId,
