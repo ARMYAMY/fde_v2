@@ -405,3 +405,135 @@ test("risk text, personnel and images remain consistent when ownership changes a
     expect((await api.projectRisk.people.query({ projectId })).risks[0].collaborators.map(person => person.userId)).toEqual([3]);
   } finally { await context.close(); }
 });
+
+async function recoveryFixture(page: import("@playwright/test").Page, name: string) {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name, businessType: "project" });
+  const { project } = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: project.version,
+    description: name, impact: "medium", likelihood: "medium", ownerUserId: 2 });
+  const root = `/api/project-risk-images/${projectId}/${risk.id}`;
+  const storage = `fde:risk-image-uploads:2:${projectId}:${risk.id}`;
+  const component = page.getByLabel("服务端风险图片");
+  const original = { key: crypto.randomUUID(), name: "original.png" };
+  await page.evaluate(({ storage, original }) => localStorage.setItem(storage, JSON.stringify([original])), { storage, original });
+  const close = component.getByRole("button", { name: "关闭上传提示 original.png" });
+  const receipts = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]"), storage);
+  const open = async () => {
+    const checked = page.waitForResponse(response => response.url().endsWith(root + "/operations/" + original.key));
+    await page.goto(`/#/projects/${projectId}?tab=risks`);
+    await checked;
+    await expect(close).toBeVisible();
+  };
+  return { root, storage, original, component, close, receipts, open, riskId: risk.id };
+}
+
+test("a dismissed failed reservation can retry the original key after reload and cleanup", async ({ page }, info) => {
+  const { root, original, component, close, receipts, open } = await recoveryFixture(page, "隐藏后原编号重试");
+  const failed = { state: "failed", image: { ...original, size: png.length, mimeType: "image/png" }, cleanupPending: false };
+  const writes: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  // Simulate the failed reservation only. The retry POST, subsequent list and image reads use the real API.
+  let retrying = false;
+  await page.route(url => url.pathname === root || url.pathname.startsWith(root + "/"), async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET") writes.push(path);
+    if (path === root + "/uploads") retrying = true;
+    if (!retrying) {
+      if (path === root) return route.fulfill({ json: { images: [], pending: [failed] } });
+      if (path === root + "/operations/" + original.key || path === root + "/operations/" + original.key + "/cleanup")
+        return route.fulfill({ json: failed });
+    }
+    return route.continue();
+  });
+  await open();
+  await info.attach("risk-retry-before-dismiss", { body: await component.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await close.click();
+  await expect.poll(receipts).toEqual([{ ...original, dismissed: true }]);
+  await page.reload();
+  const check = component.getByRole("button", { name: "核对结果", exact: true });
+  await expect(check).toBeVisible();
+  await expect(close).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await check.click();
+  await expect(component.getByText("上传未完成，请原上传者选择原文件重试")).toBeVisible();
+  const picker = component.getByLabel("重新选择原文件重试 original.png");
+  await expect(picker).toBeEnabled();
+  for (const width of [1440, 1024, 390, 375]) {
+    await page.setViewportSize({ width, height: width < 400 ? 844 : 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach("risk-retry-" + width, { body: await component.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  }
+  const posted = page.waitForResponse(response => response.url().endsWith(root + "/uploads"));
+  await picker.setInputFiles(file(original.name));
+  const result = await posted;
+  expect(result.status()).toBe(200);
+  expect((await result.json()).image.key).toBe(original.key);
+  await expect(component.getByRole("button", { name: "放大 original.png" })).toHaveCount(1);
+  await expect(component).not.toContainText("上传未完成");
+  await expect(picker).toHaveCount(0);
+  await expect.poll(receipts).toEqual([]);
+  expect(writes).toEqual([root + "/operations/" + original.key + "/cleanup", root + "/uploads"]);
+  await page.reload();
+  await expect(component.getByRole("button", { name: "放大 original.png" })).toBeVisible();
+  await expect(close).toHaveCount(0);
+  const snapshot = await (await page.request.get(root)).json();
+  expect(snapshot.images).toMatchObject([original]);
+  expect(snapshot.pending).toEqual([]);
+  expect(await (await page.request.get(root + "/images/" + original.key)).body()).toEqual(png);
+  expect(errors).toEqual([]);
+});
+
+test("offline failure is dismissible while list refresh is paused and other receipts remain usable", async ({ page, context }) => {
+  const { component, close, original, receipts, open, riskId } = await recoveryFixture(page, "断网关闭失败提示");
+  await open();
+  const offlineClose = component.getByRole("button", { name: "关闭上传提示 offline.png" });
+  await context.setOffline(true);
+  try {
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+    await component.getByLabel("添加风险图片 " + riskId, { exact: true }).setInputFiles(file("offline.png"));
+    await expect(offlineClose).toBeEnabled();
+    await component.getByRole("button", { name: "查看其他 1 条上传提示" }).click();
+    await expect(close).toBeEnabled();
+    await offlineClose.click();
+    await expect(offlineClose).toHaveCount(0);
+    expect(await receipts()).toMatchObject([original, { name: "offline.png", dismissed: true }]);
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+  } finally { await context.setOffline(false); }
+  await page.reload();
+  await expect(close).toBeEnabled();
+  await expect(offlineClose).toHaveCount(0);
+  await close.click();
+  await expect(close).toHaveCount(0);
+});
+
+test("a failed browser receipt read keeps the notice until dismissal can be persisted", async ({ page }) => {
+  const { component, storage, close, original, receipts, open } = await recoveryFixture(page, "回执暂不可读");
+  await open();
+  await page.evaluate(storage => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function(key) {
+      if (key === storage) {
+        Storage.prototype.getItem = read;
+        throw new DOMException("Synthetic unavailable storage", "SecurityError");
+      }
+      return read.call(this, key);
+    };
+  }, storage);
+  await close.click();
+  await expect(component.getByText("无法关闭提示，请检查浏览器存储后重试")).toBeVisible();
+  await expect(close).toBeEnabled();
+  expect(await receipts()).toEqual([original]);
+  await close.click();
+  await expect(close).toHaveCount(0);
+  expect(await receipts()).toEqual([{ ...original, dismissed: true }]);
+  const checked = page.waitForResponse(response => response.url().endsWith("/operations/" + original.key));
+  await page.reload();
+  await checked;
+  await expect(close).toHaveCount(0);
+});

@@ -14,7 +14,7 @@ import { riskImageRequest, readImageUploadReceipts, rememberImageUploads, forget
   RiskImageHttpError, markImageRetry, riskImageSizeError, submitRiskImageUpload } from "./riskImageUploads";
 import { isBrowserProject } from "@/components/project/fusion/demo/enabled";
 
-type Item = { key: string; name: string; file?: File; state: "uploading" | "failed" | "unconfirmed"; error?: string };
+type Item = { key: string; name: string; file?: File; dismissed?: boolean; state: "uploading" | "failed" | "unconfirmed"; error?: string };
 type Snapshot = { images: ServerRiskImage[]; pending: RiskImageResult[] };
 type Props = { projectId: number; riskId: number; editable: boolean; onChanged?: () => void };
 export function RiskImages(props: Props) {
@@ -41,8 +41,8 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
   }
   const root = `/api/project-risk-images/${projectId}/${riskId}`;
   const [history] = useState(() => readImageUploadReceipts(receiptKey));
-  const [items, setItems] = useState<Item[]>(() => history.filter(item => !item.dismissed)
-    .map(item => ({ key: item.key, name: item.name, state: item.retry === "rejected" ? "failed" : "unconfirmed",
+  const [items, setItems] = useState<Item[]>(() => history
+    .map(item => ({ key: item.key, name: item.name, dismissed: item.dismissed, state: item.retry === "rejected" ? "failed" : "unconfirmed",
       error: item.retry === "rejected" ? "上次上传失败" : "上传结果待核对" })));
   const [expanded, setExpanded] = useState(false);
   const checking = useRef(new Set(history.map(item => item.key)));
@@ -88,10 +88,10 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
   const imageUrl = (key: string) => `${root}/images/${encodeURIComponent(key)}`;
   const update = (key: string, change: Partial<Item>) => setItems(old => old.map(item => item.key === key ? { ...item, ...change } : item));
   function dismiss(key: string) {
-    if (lock.current) return;
+    // Only completed notices have a close button. Unrelated network work must not block local dismissal.
     try { dismissImageUpload(receiptKey, key); }
     catch { setMessage("无法关闭提示，请检查浏览器存储后重试"); return; }
-    setItems(old => old.filter(item => item.key !== key));
+    update(key, { dismissed: true, file: undefined });
     setMessage("");
   }
   async function upload(batch: Item[]) {
@@ -121,8 +121,8 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
       }
     }
     if (transport.current.signal.aborted) return;
-    await refetch();
-    if (transport.current.signal.aborted) return;
+    // React Query may pause a refresh indefinitely while offline. The batch has already settled.
+    void refetch();
     // Only unresolved operation IDs survive reloads; new selections are always independent.
     if (batch.every(item => !item.file)) {
       if (resolved === batch.length) notify.success("已核对上传结果");
@@ -164,12 +164,32 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
         forgetImageUploads(receiptKey, [result.image.key]);
         setItems(old => old.filter(item => item.key !== result.image.key));
       }
-      await query.refetch(); setMessage("已核对服务端结果；未完成的上传请通过原记录重试");
+      await query.refetch();
+      setMessage(latest.state === "failed" ? "上传未完成，请原上传者选择原文件重试" : "已核对服务端结果");
     } catch (error) { setMessage(error instanceof Error ? error.message : "核对失败，请重试"); }
     finally { lock.current = false; setBusy(false); onChanged?.(); }
   }
-  const notices = items.filter(item => item.state !== "uploading");
-  const uploading = items.length - notices.length;
+  function retryPicker(item: Item) {
+    return <label className="ml-2 text-red-600">
+      选择原文件重试<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
+        aria-label={`重新选择原文件重试 ${item.name}`} onChange={event => {
+          const file = event.target.files?.[0]; event.target.value = "";
+          if (!file || lock.current) return;
+          const error = riskImageSizeError(file);
+          setSelectionError(error ? `${file.name}：${error}` : "");
+          if (error) return;
+          if (item.dismissed) {
+            try { rememberImageUploads(receiptKey, [item]); }
+            catch { setMessage("无法保存上传重试记录，请检查浏览器存储后重试"); return; }
+            setExpanded(true);
+          }
+          update(item.key, { file, dismissed: false });
+          void upload([{ ...item, file }]);
+        }} />
+    </label>;
+  }
+  const notices = items.filter(item => !item.dismissed && item.state !== "uploading");
+  const uploading = items.filter(item => item.state === "uploading").length;
   return <div className="min-w-0 space-y-2" aria-label="服务端风险图片">
     <div className="flex flex-wrap gap-2">
       {query.data?.images.map(image => <div key={image.key} className="relative h-16 w-20 shrink-0 rounded border border-zinc-200">
@@ -212,33 +232,27 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     {(expanded ? notices : notices.slice(-1)).map(item => <div key={item.key} className="break-all text-xs" role="status">
       <div className="flex items-start gap-2">
         <span className="min-w-0 flex-1">{item.name}：{item.error}</span>
-        <button type="button" disabled={busy} aria-label={`关闭上传提示 ${item.name}`}
+        <button type="button" aria-label={`关闭上传提示 ${item.name}`}
           className="shrink-0 text-zinc-500 hover:text-red-600" onClick={() => dismiss(item.key)}>关闭</button>
       </div>
       {editable && item.file && <button type="button" disabled={busy} className="text-red-600" onClick={() => void upload([item])}>重试上传</button>}
       {!item.file && <button type="button" disabled={busy} className="text-red-600" onClick={() => void upload([item])}>核对上传结果</button>}
-      {editable && !item.file && <label className="ml-2 text-red-600">
-        选择原文件重试<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
-          aria-label={`重新选择原文件重试 ${item.name}`} onChange={event => {
-            const file = event.target.files?.[0]; event.target.value = "";
-            if (!file) return;
-            const error = riskImageSizeError(file);
-            setSelectionError(error ? `${file.name}：${error}` : "");
-            if (error) return;
-            update(item.key, { file }); void upload([{ ...item, file }]);
-          }} />
-      </label>}
+      {editable && !item.file && retryPicker(item)}
     </div>)}
     {notices.length > 1 && <button type="button" className="text-xs text-zinc-500 hover:text-red-600"
       aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
       {expanded ? "收起上传提示" : `查看其他 ${notices.length - 1} 条上传提示`}
     </button>}
-    {editable && query.data?.pending.map(item => <div key={item.image.key} className="break-all text-xs text-zinc-500">
-      {item.image.name}：{item.cleanupPending ? "待清理" : "上传未完成"}
-      <button disabled={busy} className="ml-2 inline-flex items-center gap-1 text-red-600" onClick={() => void recover(item)}>
-        <RotateCcw size={12} />{item.cleanupPending ? "重试清理" : "核对结果"}</button>
-      {item.state === "failed" && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void remove(item.image)}>放弃本次上传</button>}
-    </div>)}
+    {editable && query.data?.pending.map(item => {
+      const hidden = item.state === "failed" && items.find(entry => entry.dismissed && entry.key === item.image.key);
+      return <div key={item.image.key} className="break-all text-xs text-zinc-500">
+        {item.image.name}：{item.cleanupPending ? "待清理" : "上传未完成"}
+        <button disabled={busy} className="ml-2 inline-flex items-center gap-1 text-red-600" onClick={() => void recover(item)}>
+          <RotateCcw size={12} />{item.cleanupPending ? "重试清理" : "核对结果"}</button>
+        {hidden && retryPicker(hidden)}
+        {item.state === "failed" && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void remove(item.image)}>放弃本次上传</button>}
+      </div>;
+    })}
     {message && <p role="status" className="break-words text-xs text-zinc-600">{message}</p>}
     <Dialog open={!!view} onOpenChange={open => { if (!open) setView(null); }}>
       <DialogContent className="max-w-3xl"><DialogTitle className="break-all">{view?.name}</DialogTitle>

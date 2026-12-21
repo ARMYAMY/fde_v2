@@ -140,3 +140,22 @@ it("dismisses only the selected browser receipt, keeping unconfirmed keys until 
   expect(readImageUploadReceipts("scope")).toEqual([{ ...other, dismissed: true }, next]);
   expect(data.get("elsewhere")).toBe(seed);
 });
+
+it("never overwrites other receipts if storage reads fail during a mutation", () => {
+  const setItem = vi.fn();
+  const getItem = vi.fn(() => { throw Error("offline storage"); });
+  vi.stubGlobal("localStorage", { getItem, setItem });
+  const image = { key: crypto.randomUUID(), name: "same.png" };
+  expect(readImageUploadReceipts("scope")).toEqual([]);
+  expect(() => dismissImageUpload("scope", image.key)).toThrow("offline storage");
+  expect(() => rememberImageUploads("scope", [image])).toThrow("offline storage");
+  forgetImageUploads("scope", [image.key]);
+  expect(setItem).not.toHaveBeenCalled();
+});
+
+it("keeps dismissal idempotent for a receipt already removed elsewhere", () => {
+  const setItem = vi.fn();
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem });
+  dismissImageUpload("scope", crypto.randomUUID());
+  expect(setItem).not.toHaveBeenCalled();
+});
