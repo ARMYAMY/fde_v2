@@ -1,0 +1,61 @@
+import { expect, it } from "vitest";
+import { verifiedLibraryMime } from "../../api/core/project/libraryFormat";
+
+const html = (source: string) =>
+  verifiedLibraryMime("html", Buffer.from(source));
+const script = (body: string) =>
+  '<html><script type="text/javascript">' + body + "</script></html>";
+
+it("recognizes raw ZIP constants in inline libraries, including a mixed JS backspace escape", () => {
+  const source = script(
+    String.raw`const escaped="PK\x03\x04";` +
+      'const local="PK\x03\x04", central="PK\x01\x02", end="PK\x05\x06";' +
+      "const locator='PK\x06\x07', descriptor='PK\x07\\b';"
+  );
+  expect(source.match(/[\x01-\x08]/g)).toHaveLength(9);
+  expect(html(source)).toBe("text/html");
+  expect(
+    html(
+      "<!doctype html><SCRIPT>const end=`PK\x06\x06`;</SCRIPT>" +
+        script('let descriptor="PK\x07\x08";')
+    )
+  ).toBe("text/html");
+});
+
+it("keeps literal escape sequences and ordinary text formats compatible", () => {
+  expect(html(script(String.raw`const local="PK\x03\x04";`))).toBe("text/html");
+  for (const ext of ["md", "txt"]) {
+    for (const encoding of ["utf8", "utf16le"] as const) {
+      const text = Buffer.from("\uFEFF# 原文\t\r\n\f", encoding);
+      expect(verifiedLibraryMime(ext, text)).toBe(
+        ext === "md" ? "text/markdown" : "text/plain"
+      );
+    }
+    expect(
+      verifiedLibraryMime(ext, Buffer.from(script('const x="PK\x03\x04"')))
+    ).toBeUndefined();
+  }
+});
+
+it.each([
+  ["no HTML markup", '<script>"PK\x03\x04"</script>'],
+  ["ordinary body", '<html><body>"PK\x03\x04"</body></html>'],
+  ["outside a completed script", script("") + '"PK\x03\x04"'],
+  ["in an attribute", '<html><script data-test="PK\x03\x04"></script></html>'],
+  ["in a different element", '<html><scripted>"PK\x03\x04"</scripted></html>'],
+  ["unterminated script", '<html><script>"PK\x03\x04"'],
+  ["not quoted", script("PK\x03\x04")],
+  ["unrelated pair", script('"PK\x01\x07"')],
+  ["embedded NUL", script('"PK\x03\x04"; "bad\x00"')],
+  ["unrelated binary after a valid block", script('"PK\x05\x06"') + "\x1f"],
+  ["truncated signature", script('"PK\x03"')],
+  ["embedded archive bytes", script('"PK\x03\x04\x14\x00"')],
+])("rejects %s", (_, source) => expect(html(source)).toBeUndefined());
+
+it("rejects invalid UTF-8 even alongside a recognized ZIP signature", () => {
+  const bytes = Buffer.concat([
+    Buffer.from(script('"PK\x03\x04"')),
+    Buffer.from([0xc3, 0x28]),
+  ]);
+  expect(verifiedLibraryMime("html", bytes)).toBeUndefined();
+});

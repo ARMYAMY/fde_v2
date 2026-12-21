@@ -44,6 +44,44 @@ const mime: Record<string, string> = {
   mp3: "audio/mpeg",
 };
 
+// Minified ZIP libraries can embed literal C0 bytes in quoted PK signatures.
+// Only inspect decoded text. Never evaluate scripts or change the stored bytes.
+function validText(text: string, html: boolean): boolean {
+  if (
+    html &&
+    !/<(?:!doctype\s+html|html|head|body|div|p|article)(?:\s|>)/i.test(text)
+  )
+    return false;
+
+  const controls = /[\x00-\x08\x0b\x0e-\x1f]/g;
+  let control = controls.exec(text);
+  if (!control) return true;
+  if (!html) return false;
+
+  // Advance monotonically across complete script blocks, even on large inputs.
+  // ZIP local, directory, end, ZIP64 end/locator and data descriptor signatures.
+  const signature =
+    /(["'`])PK(?:\x03\x04|\x01\x02|\x05\x06|\x06[\x06\x07]|\x07(?:\x08|\\b))\1/y;
+  const open = /<script(?=[\s>])[^<>]*>/gi;
+  const close = /<\/script\s*>/gi;
+  while (control) {
+    if (!open.test(text) || control.index < open.lastIndex) return false;
+    close.lastIndex = open.lastIndex;
+    const end = close.exec(text);
+    if (!end) return false;
+    while (control && control.index < end.index) {
+      // The first control must follow the opening quote and uppercase PK.
+      signature.lastIndex = control.index - 3;
+      if (signature.lastIndex < open.lastIndex || !signature.test(text))
+        return false;
+      controls.lastIndex = signature.lastIndex;
+      control = controls.exec(text);
+    }
+    open.lastIndex = close.lastIndex;
+  }
+  return true;
+}
+
 export function verifiedLibraryMime(
   ext: string,
   b: Buffer
@@ -135,26 +173,7 @@ export function verifiedLibraryMime(
           : "utf-8";
       try {
         const text = new TextDecoder(encoding, { fatal: true }).decode(b);
-        let binary = false;
-        for (let i = 0; i < text.length; i++) {
-          const code = text.charCodeAt(i);
-          if (
-            code < 32 &&
-            code !== 9 &&
-            code !== 10 &&
-            code !== 12 &&
-            code !== 13
-          ) {
-            binary = true;
-            break;
-          }
-        }
-        valid =
-          !binary &&
-          (ext !== "html" ||
-            /<(?:!doctype\s+html|html|head|body|div|p|article)(?:\s|>)/i.test(
-              text
-            ));
+        valid = validText(text, ext === "html");
       } catch {
         return;
       }
