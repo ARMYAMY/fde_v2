@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { riskImageSizeError, submitRiskImageUpload } from "../../src/features/project/risk/riskImageUploads";
+import { dismissImageUpload, forgetImageUploads, readImageUploadReceipts, readRiskImageOperation,
+  rememberImageUploads, riskImageSizeError, submitRiskImageUpload } from "../../src/features/project/risk/riskImageUploads";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const bytes = new Uint8Array([1, 2, 3]);
 const file = () => new File([bytes], "same.png", { type: "image/png" });
 const receipt = (sha256 = createHash("sha256").update(bytes).digest("hex")) => ({
@@ -101,4 +102,41 @@ it("does not repost an upload still covered by its server lease", async () => {
     .mockResolvedValueOnce(Response.json(current));
   await expect(attempt()).rejects.toThrow("服务端仍在处理图片");
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/images/operations/original", "/images/operations/original/recover"]);
+});
+
+it.each(["uploading", "failed", "active", "deleted"])("automatic lookup of %s is read-only", async state => {
+  const saved = { ...receipt(), state };
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(saved));
+  await expect(readRiskImageOperation("/images", "original", new AbortController().signal)).resolves.toEqual(saved);
+  expect(fetch.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([["/images/operations/original", "GET"]]);
+});
+
+it("never reconciles another operation or treats a missing receipt as success", async () => {
+  const signal = new AbortController().signal;
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(null)).mockResolvedValueOnce(Response.json(receipt()));
+  await expect(readRiskImageOperation("/images", "missing", signal)).resolves.toBeNull();
+  await expect(readRiskImageOperation("/images", "other", signal)).rejects.toThrow("未收到匹配");
+});
+
+it("dismisses only the selected browser receipt, keeping unconfirmed keys until reconciled", () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+  });
+  const legacy = { name: "same.png", key: crypto.randomUUID() };
+  const other = { ...legacy, key: crypto.randomUUID(), retry: "uncertain" };
+  const rejected = { ...legacy, key: crypto.randomUUID(), retry: "rejected" };
+  const seed = JSON.stringify([legacy, legacy, { key: "..", name: "bad" }, other, rejected]);
+  data.set("scope", seed);
+  data.set("elsewhere", seed);
+  dismissImageUpload("scope", legacy.key);
+  dismissImageUpload("scope", rejected.key);
+  expect(readImageUploadReceipts("scope")).toEqual([{ ...legacy, dismissed: true }, other, { ...rejected, dismissed: true }]);
+  const next = { ...legacy, key: crypto.randomUUID() };
+  rememberImageUploads("scope", [next]);
+  dismissImageUpload("scope", other.key);
+  forgetImageUploads("scope", [legacy.key, rejected.key]);
+  expect(readImageUploadReceipts("scope")).toEqual([{ ...other, dismissed: true }, next]);
+  expect(data.get("elsewhere")).toBe(seed);
 });

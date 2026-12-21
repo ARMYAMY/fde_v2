@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X, RotateCcw } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -10,18 +10,24 @@ import { riskImageLimits } from "@contracts/projectRiskImages";
 import type { RiskImageResult, ServerRiskImage } from "@contracts/projectRiskImages";
 
 import { riskImageRequest, readImageUploadReceipts, rememberImageUploads, forgetImageUploads,
+  dismissImageUpload, readRiskImageOperation,
   RiskImageHttpError, markImageRetry, riskImageSizeError, submitRiskImageUpload } from "./riskImageUploads";
 import { isBrowserProject } from "@/components/project/fusion/demo/enabled";
 
-type Item = { key: string; name: string; file?: File; state: "uploading" | "success" | "failed" | "unconfirmed" | "deleted"; error?: string };
+type Item = { key: string; name: string; file?: File; state: "uploading" | "failed" | "unconfirmed"; error?: string };
 type Snapshot = { images: ServerRiskImage[]; pending: RiskImageResult[] };
 type Props = { projectId: number; riskId: number; editable: boolean; onChanged?: () => void };
 export function RiskImages(props: Props) {
   if (isBrowserProject(props.projectId)) return <p className="text-xs text-zinc-500">样例项目仅展示本地图片；请在正式项目上传服务端图片。</p>;
   return <ServerRiskImages {...props} />;
 }
-function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
+function ServerRiskImages(props: Props) {
   const { user } = useAuth();
+  if (!user) return null;
+  const scope = `${user.id}:${props.projectId}:${props.riskId}`;
+  return <RiskImageCard key={scope} {...props} userId={user.id} receiptKey={`fde:risk-image-uploads:${scope}`} />;
+}
+function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receiptKey }: Props & { userId: number; receiptKey: string }) {
   const confirm = useConfirm();
   const notify = useNotify();
   const transport = useRef(new AbortController());
@@ -34,18 +40,46 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
     return riskImageRequest<T>(url, { ...init, signal: transport.current.signal });
   }
   const root = `/api/project-risk-images/${projectId}/${riskId}`;
-  const receiptKey = `fde:risk-image-uploads:${user?.id}:${projectId}:${riskId}`;
-  const query = useQuery({ queryKey: ["risk-images", user?.id, projectId, riskId],
-    queryFn: async () => {
-      const snapshot = await request<Snapshot>(root);
-      forgetImageUploads(receiptKey, [...snapshot.images.map(image => image.key),
+  const [history] = useState(() => readImageUploadReceipts(receiptKey));
+  const [items, setItems] = useState<Item[]>(() => history.filter(item => !item.dismissed)
+    .map(item => ({ key: item.key, name: item.name, state: item.retry === "rejected" ? "failed" : "unconfirmed",
+      error: item.retry === "rejected" ? "上次上传失败" : "上传结果待核对" })));
+  const [expanded, setExpanded] = useState(false);
+  const checking = useRef(new Set(history.map(item => item.key)));
+  const settleHistory = useCallback((keys: string[]) => {
+    const settled = keys.filter(key => checking.current.delete(key));
+    if (!settled.length) return false;
+    forgetImageUploads(receiptKey, settled);
+    setItems(old => old.filter(item => !settled.includes(item.key)));
+    return true;
+  }, [receiptKey]);
+  const query = useQuery({ queryKey: ["risk-images", userId, projectId, riskId],
+    queryFn: async ({ signal }) => {
+      const snapshot = await riskImageRequest<Snapshot>(root, { signal });
+      if (!signal.aborted) settleHistory([...snapshot.images.map(image => image.key),
         ...snapshot.pending.filter(item => item.state === "deleted").map(item => item.image.key)]);
       return snapshot;
-    }, enabled: !!user, refetchOnWindowFocus: true });
-  const [items, setItems] = useState<Item[]>(() => readImageUploadReceipts(receiptKey)
-    .map(item => ({ key: item.key, name: item.name, state: item.retry === "rejected" ? "failed" : "unconfirmed",
-      error: item.retry === "rejected" ? "上次上传被拒绝，请检查后重选原文件" :
-        item.retry === "uncertain" ? "上次上传未确认成功，可核对或重选原文件" : "上次上传结果待核对" })));
+    }, staleTime: 0, refetchOnWindowFocus: true });
+  const { refetch, isFetchedAfterMount } = query;
+  // Only reconcile records restored on entry. Never replay a POST or replace a newer explicit retry.
+  useEffect(() => {
+    if (!isFetchedAfterMount) return;
+    const { signal } = transport.current;
+    async function reconcile() {
+      let changed = false;
+      for (const { key } of history) {
+        if (signal.aborted) return;
+        if (!checking.current.has(key)) continue;
+        const result = await readRiskImageOperation(root, key, signal).catch(() => null);
+        if (signal.aborted) return;
+        if (result?.state === "active" || result?.state === "deleted") {
+          if (settleHistory([key])) changed = true;
+        }
+      }
+      if (changed) void refetch();
+    }
+    void reconcile();
+  }, [history, root, refetch, settleHistory, isFetchedAfterMount]);
   const [message, setMessage] = useState("");
   const [selectionError, setSelectionError] = useState("");
   const [view, setView] = useState<ServerRiskImage | null>(null);
@@ -53,6 +87,13 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
   const lock = useRef(false);
   const imageUrl = (key: string) => `${root}/images/${encodeURIComponent(key)}`;
   const update = (key: string, change: Partial<Item>) => setItems(old => old.map(item => item.key === key ? { ...item, ...change } : item));
+  function dismiss(key: string) {
+    if (lock.current) return;
+    try { dismissImageUpload(receiptKey, key); }
+    catch { setMessage("无法关闭提示，请检查浏览器存储后重试"); return; }
+    setItems(old => old.filter(item => item.key !== key));
+    setMessage("");
+  }
   async function upload(batch: Item[]) {
     if (lock.current) return;
     lock.current = true; setBusy(true); setMessage("");
@@ -60,29 +101,34 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
     let resolved = 0;
     for (const item of batch) {
       if (transport.current.signal.aborted) break;
+      if (item.file) checking.current.delete(item.key);
       update(item.key, { state: "uploading", error: undefined });
       if (item.file) markImageRetry(receiptKey, item.key, undefined);
       try {
-        const result = await submitRiskImageUpload(root, item, transport.current.signal);
+        const result = await submitRiskImageUpload(root, item, transport.current.signal, editable);
+        if (transport.current.signal.aborted) return;
+        checking.current.delete(item.key);
         forgetImageUploads(receiptKey, [item.key]);
         resolved++;
-        update(item.key, { state: result.state === "deleted" ? "deleted" : "success", file: undefined });
+        setItems(old => old.filter(entry => entry.key !== item.key));
         if (result.state === "active") succeeded++;
       } catch (error) {
         if (item.file && !transport.current.signal.aborted) {
           markImageRetry(receiptKey, item.key, error instanceof RiskImageHttpError && error.rejectedUpload ? "rejected" : "uncertain");
         }
-        update(item.key, { state: "failed", error: error instanceof Error ? error.message : "上传失败" });
+        const detail = error instanceof Error ? error.message : "上传失败";
+        update(item.key, { state: "failed", error: item.file ? detail : `上传结果尚未确认，${detail}` });
       }
     }
-    await query.refetch();
+    if (transport.current.signal.aborted) return;
+    await refetch();
+    if (transport.current.signal.aborted) return;
     // Only unresolved operation IDs survive reloads; new selections are always independent.
     if (batch.every(item => !item.file)) {
       if (resolved === batch.length) notify.success("已核对上传结果");
-      else setMessage("上传结果尚未确认，请按原记录提示处理");
     } else if (succeeded === batch.length) {
       notify.success(`已上传${succeeded}张图片`);
-    } else {
+    } else if (batch.length > 1) {
       setMessage(`已上传${succeeded}张，${batch.length - succeeded}张未完成，可重试`);
     }
     setBusy(false); lock.current = false;
@@ -114,11 +160,16 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
     lock.current = true; setBusy(true);
     try {
       const latest = await request<RiskImageResult>(`${root}/operations/${result.image.key}/${result.state === "uploading" ? "recover" : "cleanup"}`, { method: "POST" });
-      if (latest.state === "active" || latest.state === "deleted") forgetImageUploads(receiptKey, [result.image.key]);
+      if (latest.state === "active" || latest.state === "deleted") {
+        forgetImageUploads(receiptKey, [result.image.key]);
+        setItems(old => old.filter(item => item.key !== result.image.key));
+      }
       await query.refetch(); setMessage("已核对服务端结果；未完成的上传请通过原记录重试");
     } catch (error) { setMessage(error instanceof Error ? error.message : "核对失败，请重试"); }
     finally { lock.current = false; setBusy(false); onChanged?.(); }
   }
+  const notices = items.filter(item => item.state !== "uploading");
+  const uploading = items.length - notices.length;
   return <div className="min-w-0 space-y-2" aria-label="服务端风险图片">
     <div className="flex flex-wrap gap-2">
       {query.data?.images.map(image => <div key={image.key} className="relative h-16 w-20 shrink-0 rounded border border-zinc-200">
@@ -143,6 +194,7 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
           if (!batch.length) { setMessage(""); return; }
           try { rememberImageUploads(receiptKey, batch); }
           catch { setMessage("无法保存上传重试记录，请检查浏览器存储后重试"); return; }
+          setExpanded(false);
           setItems(old => [...old, ...batch]);
           void upload(batch);
         }} /></TooltipTrigger></label>
@@ -156,11 +208,16 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
     {selectionError && <p role="alert" className="break-all text-xs text-red-600">{selectionError}</p>}
     {query.isPending && <p className="text-xs text-zinc-500">正在读取图片…</p>}
     {query.isError && <button className="text-xs text-red-600" onClick={() => void query.refetch()}>图片读取失败，点击重试</button>}
-    {items.filter(item => !query.data?.images.some(image => image.key === item.key) || (item.state === "failed" && item.file)).map(item => <div key={item.key} className="break-all text-xs" role="status">
-      {item.name}：{item.state === "uploading" ? "上传中…" : item.state === "success" ? "上传成功" : item.state === "deleted" ? "原上传图片已删除" : item.error}
-      {item.state === "failed" && item.file && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void upload([item])}>重试上传</button>}
-      {(item.state === "failed" || item.state === "unconfirmed") && !item.file && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void upload([item])}>核对上传结果</button>}
-      {editable && (item.state === "failed" || item.state === "unconfirmed") && !item.file && <label className="ml-2 text-red-600">
+    {uploading > 0 && <p role="status" className="text-xs text-zinc-500">正在处理 {uploading} 张图片…</p>}
+    {(expanded ? notices : notices.slice(-1)).map(item => <div key={item.key} className="break-all text-xs" role="status">
+      <div className="flex items-start gap-2">
+        <span className="min-w-0 flex-1">{item.name}：{item.error}</span>
+        <button type="button" disabled={busy} aria-label={`关闭上传提示 ${item.name}`}
+          className="shrink-0 text-zinc-500 hover:text-red-600" onClick={() => dismiss(item.key)}>关闭</button>
+      </div>
+      {editable && item.file && <button type="button" disabled={busy} className="text-red-600" onClick={() => void upload([item])}>重试上传</button>}
+      {!item.file && <button type="button" disabled={busy} className="text-red-600" onClick={() => void upload([item])}>核对上传结果</button>}
+      {editable && !item.file && <label className="ml-2 text-red-600">
         选择原文件重试<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
           aria-label={`重新选择原文件重试 ${item.name}`} onChange={event => {
             const file = event.target.files?.[0]; event.target.value = "";
@@ -172,6 +229,10 @@ function ServerRiskImages({ projectId, riskId, editable, onChanged }: Props) {
           }} />
       </label>}
     </div>)}
+    {notices.length > 1 && <button type="button" className="text-xs text-zinc-500 hover:text-red-600"
+      aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      {expanded ? "收起上传提示" : `查看其他 ${notices.length - 1} 条上传提示`}
+    </button>}
     {editable && query.data?.pending.map(item => <div key={item.image.key} className="break-all text-xs text-zinc-500">
       {item.image.name}：{item.cleanupPending ? "待清理" : "上传未完成"}
       <button disabled={busy} className="ml-2 inline-flex items-center gap-1 text-red-600" onClick={() => void recover(item)}>
