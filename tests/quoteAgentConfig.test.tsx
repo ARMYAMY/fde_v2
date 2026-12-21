@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quoteAgentConfig, quoteAgentEnvironment } from "../src/lib/quoteAgentConfig";
+import { quoteAgentSetup, quoteAgentConfig, quoteAgentEnvironment } from "../src/lib/quoteAgentConfig";
 
 describe("Agent client configuration", () => {
   const origin = "https://quote.example:33828";
@@ -20,7 +20,12 @@ describe("Agent client configuration", () => {
     const config = JSON.parse(quoteAgentConfig("generic", origin).text);
     expect(config.mcpServers.fde_quote).toEqual({ url: origin + "/api/mcp/rpc", headers: { Authorization: "Bearer <你的访问令牌>" } });
   });
-  it("auto-fills the issued token into every generated artifact", () => {
+  it("never embeds the PAT in the Codex setup block", () => {
+    const setup = quoteAgentSetup("codex", origin, token);
+    expect(setup.text).toBe(quoteAgentConfig("codex", origin).text);
+    expect(setup.text).not.toContain(token);
+  });
+  it("retains explicit shell helpers and non-Codex credentials", () => {
     expect(quoteAgentEnvironment("bash", token)).toBe(`export FDE_QUOTE_TOKEN='${token}'`);
     expect(quoteAgentEnvironment("powershell", token)).toBe(`$env:FDE_QUOTE_TOKEN = '${token}'`);
     const generic = JSON.parse(quoteAgentConfig("generic", origin, "bash", token).text);
