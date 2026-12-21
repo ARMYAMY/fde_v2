@@ -1,3 +1,4 @@
+import { approvedCustomers } from "../../../db/repositories/access/grants";
 import { TRPCError } from "@trpc/server";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
@@ -21,7 +22,7 @@ function masterAccess(actor: CustomerReader, header: MasterHeader) {
   const { group, profile } = header;
   const follower = profile?.initialFollowerUserId;
   const canWrite = canMaintainMaster(actor, follower, follower == null && canWriteCustomerGroupIn(actor, group.id, getDb()));
-  return { canWrite, canRead: canReadMaster(group.id, canWrite) };
+  return { canWrite, canRead: canReadMaster(group.id, canWrite, canWrite ? undefined : approvedCustomers(actor.id, group.id)) };
 }
 
 function authorize(actor: CustomerReader, header: MasterHeader) {
@@ -59,6 +60,7 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
 export function directoryAccess(actor: CustomerReader) {
   if (actor.role === "admin") return () => true;
   const { assignments, profiles, recent } = masterOwners(actor.id, CUSTOMER_GROUP_WRITABLE_ROLES);
+  const approved = approvedCustomers(actor.id);
   const assigned = new Set(assignments.map(row => row.groupId));
   const followers = new Map(profiles.map(row => [row.groupId, row.follower]));
   const latest = new Map<number, number | null>();
@@ -66,7 +68,7 @@ export function directoryAccess(actor: CustomerReader) {
     if (visit.groupId !== null && !latest.has(visit.groupId)) latest.set(visit.groupId, visit.userId);
   }
   return (id: number) => canReadMaster(id, canMaintainMaster(actor, followers.get(id),
-    assigned.has(id) || latest.get(id) === actor.id));
+    assigned.has(id) || latest.get(id) === actor.id), approved);
 }
 
 export function listCustomerDirectory(actor: CustomerReader) {

@@ -22,7 +22,7 @@ import { enqueueMemoryJob } from "./openjiuwenMemoryJobs";
 import { resolveOpenJiuwenDataLink } from "./openjiuwenConfig";
 import { resolveCustomerGroupId } from "./customerLink";
 import { loadQuoteAccess, quoteReadScopeFor } from "./quoteAccess";
-import { projectScope } from "../repositories/accessScope";
+import { quoteProjectLinkScope } from "../repositories/accessScope";
 import { ensurePermissionSchema } from "./permissionGrants";
 import { assignQuoteApproval, mayDecideQuoteApproval, quoteApprovalInboxFilter, readQuoteApprovalAssignment, readQuoteApprovalPolicy } from "./quoteApprovalWorkflow";
 import { buildQuoteAbility, canReadQuote } from "./quoteAccessPolicy";
@@ -571,7 +571,7 @@ function createQuoteRows(actor: QuoteActor, input: QuoteCreateInput): QuoteWrite
     const project = db
       .select({ id: projects.id })
       .from(projects)
-      .where(and(eq(projects.id, input.projectId), projectScope(actor) ?? sql`1 = 1`))
+      .where(and(eq(projects.id, input.projectId), quoteProjectLinkScope(actor) ?? sql`1 = 1`))
       .limit(1)
       .get();
     // 不区分“不存在”和“无权限”，避免成为项目存在性探针。
