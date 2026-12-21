@@ -30,27 +30,30 @@ export async function riskImageRequest<T>(url: string, init?: RequestInit): Prom
   if (!response.ok) throw new RiskImageHttpError(typeof result?.error === "string" ? result.error : `图片操作失败（HTTP ${response.status}），请重试`, url);
   return result as T;
 }
+// A failed read must never become an empty list in a read-modify-write operation.
+function loadReceipts(storageKey: string): ImageUploadReceipt[] {
+  const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+  if (!Array.isArray(saved)) throw Error("无法读取上传记录");
+  const receipts = new Map<string, ImageUploadReceipt>();
+  for (const item of saved) {
+    if (typeof item?.name !== "string" || !RiskImageOperation.shape.key.safeParse(item.key).success) continue;
+    receipts.set(item.key, item);
+  }
+  return [...receipts.values()].slice(-20);
+}
 export function readImageUploadReceipts(storageKey: string): ImageUploadReceipt[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(storageKey) || "[]");
-    if (!Array.isArray(saved)) return [];
-    const receipts = new Map<string, ImageUploadReceipt>();
-    for (const item of saved) {
-      if (typeof item?.name !== "string" || !RiskImageOperation.shape.key.safeParse(item.key).success) continue;
-      receipts.set(item.key, item);
-    }
-    return [...receipts.values()].slice(-20);
-  } catch { return []; }
+  try { return loadReceipts(storageKey); }
+  catch { return []; }
 }
 export function rememberImageUploads(storageKey: string, batch: ImageUploadReceipt[]) {
-  const previous = readImageUploadReceipts(storageKey);
+  const previous = loadReceipts(storageKey);
   const keys = new Set(batch.map(item => item.key));
   localStorage.setItem(storageKey, JSON.stringify([...previous.filter(item => !keys.has(item.key)),
     ...batch.map(({ key, name }) => ({ key, name }))].slice(-20)));
 }
 // A local dismissal never abandons a server upload. Uncertain keys remain available for read-only checks.
 export function dismissImageUpload(storageKey: string, key: string) {
-  const saved = readImageUploadReceipts(storageKey);
+  const saved = loadReceipts(storageKey);
   const item = saved.find(entry => entry.key === key);
   if (!item) return;
   // Even an old "rejected" receipt may have come from a proxy error without a definitive result.
@@ -59,14 +62,14 @@ export function dismissImageUpload(storageKey: string, key: string) {
 }
 export function forgetImageUploads(storageKey: string, keys: string[]) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(readImageUploadReceipts(storageKey).filter(item => !keys.includes(item.key))));
+    localStorage.setItem(storageKey, JSON.stringify(loadReceipts(storageKey).filter(item => !keys.includes(item.key))));
   } catch { /* New selections always get new keys, even if stale receipts cannot be removed. */ }
 }
 
 // Keep the original key, never the file contents or the server's error text.
 export function markImageRetry(storageKey: string, key: string, retry: ImageUploadReceipt["retry"]) {
   try {
-    const saved = readImageUploadReceipts(storageKey);
+    const saved = loadReceipts(storageKey);
     const item = saved.find(entry => entry.key === key);
     if (item && item.retry !== retry) {
       item.retry = retry;
