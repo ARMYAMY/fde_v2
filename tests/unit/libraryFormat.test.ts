@@ -12,7 +12,9 @@ it("recognizes raw ZIP constants in inline libraries, including a mixed JS backs
       'const local="PK\x03\x04", central="PK\x01\x02", end="PK\x05\x06";' +
       "const locator='PK\x06\x07', descriptor='PK\x07\\b';"
   );
-  expect(source.match(/[\x01-\x08]/g)).toHaveLength(9);
+  expect(
+    Array.from(source).filter(char => char.charCodeAt(0) < 32)
+  ).toHaveLength(9);
   expect(html(source)).toBe("text/html");
   expect(
     html(
