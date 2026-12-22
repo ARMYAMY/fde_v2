@@ -222,7 +222,7 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 上传表单沿用资料库入口，通过 [上传契约](../../../contracts/libraryUpload.ts) 将一个原件提交至现有 project-files 路由。[应用层](../../../api/application/project/libraryUpload.ts) 核对权限和参数，[格式校验](../../../api/core/project/libraryFormat.ts) 辨识内容，[原件存储](../../../api/core/project/storeLibraryOriginal.ts) 独占写入和同步文件，[资料仓储](../../../db/repositories/project/libraryUpload.ts) 在同一事务复核权限、去重、配额并登记审计。服务端每个文件最多 50 MiB，所有项目资料合计 100 GiB，写入后需保留 1 GiB 可用磁盘。跨请求的操作查询及多文件队列由 #275 接续。
 
-#365 沿用上述入口和存储事务。格式校验严格解码 UTF-8 或带 BOM 的 UTF-16，HTML 额外识别脚本块内的 ZIP 标记字符串，不执行脚本、不解压、不修改原字节。TXT 和 Markdown 不放宽控制字符规则。见[格式边界测试](../../../tests/unit/libraryFormat.test.ts)与[混合批次及跨账号下载](../../../tests/e2e/library-html-upload.spec.ts)。
+#365 沿用上述入口和存储事务。格式校验严格解码 UTF-8 或带 BOM 的 UTF-16，HTML 额外识别脚本块内的 ZIP 标记字符串，不执行脚本、不解压、不修改原字节。ZIP64 定位标记既可为 `50 4B 06 07`，也可为原始 06 字节后接字面文本 `\x07`（`50 4B 06 5C 78 30 37`）。两者仍须在完整脚本块内独立成串且引号匹配。TXT 和 Markdown 不放宽控制字符规则。见[格式边界测试](../../../tests/unit/libraryFormat.test.ts)与[混合批次及跨账号下载](../../../tests/e2e/library-html-upload.spec.ts)。
 
 每次尝试生成独立 storageKey。登记失败或重复内容会清理本次写入；清理失败时按日志 library_upload_cleanup_required 的项目、操作标识和 storageKey 排查。进程意外退出时，可在暂停写入后按项目目录与 source_documents.storage_key 核对未登记的文件。历史 SQL 和原文件保留。[存储与边界用例](../../../tests/integration/libraryOriginal.test.ts) 和 [跨成员原件验收](../../../tests/e2e/library-original.spec.ts) 由隔离 CI 运行。
 
