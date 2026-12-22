@@ -11,3 +11,7 @@ function ordered(_key: string, value: unknown) {
 export function requestFingerprint(input: Adoption, legacy = false) {
   return createHash("sha256").update(JSON.stringify(input, legacy ? undefined : ordered)).digest("hex");
 }
+
+export function fingerprint(value:object) {
+  return createHash("sha256").update(JSON.stringify(value,ordered)).digest("hex");
+}
