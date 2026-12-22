@@ -4,6 +4,7 @@ import { getDb } from "../queries/connection";
 import { weeklyProgress } from "@db/schema";
 import { eq, and } from "drizzle-orm";
 import {
+  withCustomerMutation,
   requireCustomerChildWrite,
   requireCustomerWrite,
 } from "../services/customerPolicy";
@@ -57,10 +58,9 @@ export const weeklyProgressRouter = createRouter({
         resolution: z.string().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      await requireCustomerWrite(ctx.user, input.customerId, "只能修改自己创建的客户的进展");
-      const existing = await db
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      requireCustomerWrite(db, ctx.user, input.customerId, "无权修改该客户的进展");
+      const existing = db
         .select()
         .from(weeklyProgress)
         .where(
@@ -69,7 +69,7 @@ export const weeklyProgressRouter = createRouter({
             eq(weeklyProgress.weekStart, input.weekStart)
           )
         )
-        .limit(1);
+        .limit(1).all();
 
       if (existing.length > 0) {
         // Update
@@ -80,15 +80,15 @@ export const weeklyProgressRouter = createRouter({
         if (input.blockers !== undefined) updateData.blockers = input.blockers;
         if (input.resolution !== undefined) updateData.resolution = input.resolution;
 
-        await db
+        db
           .update(weeklyProgress)
           .set(updateData)
-          .where(eq(weeklyProgress.id, existing[0].id));
+          .where(eq(weeklyProgress.id, existing[0].id)).run();
 
         return { success: true, id: existing[0].id, action: "updated" };
       } else {
         // Create
-        const result = await db.insert(weeklyProgress).values({
+        const result = db.insert(weeklyProgress).values({
           customerId: input.customerId,
           weekStart: input.weekStart,
           customerDynamic: input.customerDynamic || null,
@@ -96,19 +96,18 @@ export const weeklyProgressRouter = createRouter({
           nextPlan: input.nextPlan || null,
           blockers: input.blockers || null,
           resolution: input.resolution || null,
-        }).returning({ id: weeklyProgress.id });
+        }).returning({ id: weeklyProgress.id }).all();
 
         return { success: true, id: result[0].id, action: "created" };
       }
-    }),
+    })),
 
   // ── Delete progress ─────────────────────────────
   delete: protectedQuery
     .input(z.object({ id: z.number().int() }))
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      await requireCustomerChildWrite(ctx.user, weeklyProgress, input.id, "只能删除自己创建的客户的进展");
-      await db.delete(weeklyProgress).where(eq(weeklyProgress.id, input.id));
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      requireCustomerChildWrite(db, ctx.user, weeklyProgress, input.id, "无权删除该客户的进展");
+      db.delete(weeklyProgress).where(eq(weeklyProgress.id, input.id)).run();
       return { success: true };
-    }),
+    })),
 });
