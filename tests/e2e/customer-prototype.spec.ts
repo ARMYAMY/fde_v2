@@ -7,7 +7,7 @@ function detailNavigation(page: Page) {
 }
 
 for (const width of [1440, 1024, 390, 375]) {
-  test(`customer views retain the selected visit without starting AI at ${width}px`, async ({ page }) => {
+  test(`customer views retain the selected visit without starting AI at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = [];
     const writes: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -18,11 +18,15 @@ for (const width of [1440, 1024, 390, 375]) {
     const name = `虚构融合版客户 ${width} ${Date.now()}`;
     const master = await api.customerGroup.createMaster.mutate({ name, industry: "虚构制造行业" });
     const slug = `fixture-prototype-${master.id}`;
-    await api.customer.create.mutate({ name, slug, summary: "旧会议的独立摘要", data: {} });
+    await api.customer.create.mutate({ name, slug, summary: "旧会议的独立摘要", data: {
+      stakeholders: [{ speaker: "虚构业务联系人", role: "运营负责人", concerns: ["信息完整性"] }],
+      priority_poc_scenarios: [{ name: "原始场景名称" }],
+    } });
     const [oldVisit] = await api.customer.listByName.query({ name });
     // The legacy create endpoint leaves groupId empty; the existing master read links it.
     await api.customerGroup.getMaster.query({ groupId: master.id });
     await api.aggregate.createTalkTrack.mutate({ customerId: oldVisit.id, script: "先核对本次会议目标", scene: "首次沟通" });
+    await api.pocScenario.create.mutate({ customerId: oldVisit.id, name: "已维护的正式场景", goal: "人工核对结果" });
     const pending = await api.customer.saveVisitMaterials.mutate({
       submissionId: randomUUID(), customerGroupId: master.id, visitNumber: 2,
       visitPurpose: "核对资料版本", participants: "虚构参与人甲", content: "第二次会议原文，只属于这个客户。",
@@ -42,8 +46,19 @@ for (const width of [1440, 1024, 390, 375]) {
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(detailNavigation(page).getByRole("link")).toHaveText(["客户概览", "沟通记录", "关联项目", "沟通话术"]);
     await expect(page.getByText("旧会议的独立摘要", { exact: true })).toBeVisible();
+    const overview = page.locator('.customer-overview');
+    await expect(overview.getByRole('heading', { name: '客户总览', exact: true })).toBeVisible();
+    await expect(overview.getByRole('heading', { name: '业务与需求', exact: true })).toBeVisible();
+    await expect(overview.getByRole('heading', { name: '下一步行动', exact: true })).toBeVisible();
+    await expect(overview.getByRole('note')).toContainText('单次沟通资料');
+    await expect(overview.getByText('虚构业务联系人', { exact: true })).toBeVisible();
+    await expect(overview.getByText('已维护的正式场景', { exact: true })).toBeVisible();
+    await expect(overview.getByText('原始场景名称', { exact: true })).toHaveCount(0);
     await expect(page.getByText("客户累积档案尚未接通", { exact: false })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await testInfo.attach(`customer-overview-${width}`, {
+      body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
+    });
 
     await detailNavigation(page).getByRole("link", { name: "沟通记录", exact: true }).click();
     await page.getByRole("button", { name: /已保存，待整理/ }).click();
