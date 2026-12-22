@@ -1,4 +1,3 @@
-import { getDb } from "../../../api/queries/connection";
 import type { PackInput } from "@contracts/knowledgePack";
 import type { ProjectWriteTransaction } from "../../../api/repositories/projectWriteRepository";
 import { customers, pocScenarios, painPoints, aiOpportunities, talkTracks, faqItems, riskItems, stakeholders, openQuestions, transcripts, analysisTasks } from "@db/schema";
@@ -200,8 +199,4 @@ export function insertVisit(db: ProjectWriteTransaction, actor: {id:number; disp
       }
 
       return { customerId, analysisTaskId };
-}
-
-export function saveVisit(actor: Parameters<typeof insertVisit>[1], input: PackInput, groupId: number | null, analyze: boolean) {
-  return getDb().transaction(tx => insertVisit(tx, actor, input, groupId, analyze));
 }

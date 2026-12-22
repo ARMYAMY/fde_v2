@@ -1,5 +1,5 @@
 import { packInput } from "@contracts/knowledgePack";
-import { saveLegacyVisit } from "../application/knowledge-pack/adopt";
+import { insertVisit } from "@db/repositories/knowledge-pack/visit";
 import { z } from "zod";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
@@ -25,7 +25,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { normalizeCustomerDataStakeholders } from "@contracts/stakeholders";
 import { enqueueAnalysis } from "../services/analysisWorker";
-import { assertCanWriteCustomer, assertVisitAtNotFuture } from "../services/customerPolicy";
+import { withCustomerMutation, changeCustomerStage, requireAssignedOwner, requireCustomerWrite, assertVisitAtNotFuture } from "../services/customerPolicy";
 import { env } from "../lib/env";
 import { PENDING_VISIT_MATERIALS, saveVisitMaterialsInput } from "@contracts/visitMaterials";
 import { getVisitMaterials, saveVisitMaterials } from "../services/visitMaterials";
@@ -63,18 +63,18 @@ export const customerRouter = createRouter({
         source: z.string().refine(source => source !== PENDING_VISIT_MATERIALS, "请通过拜访资料登记保存待整理记录").default("upload"),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
       // Check slug uniqueness
-      const existing = await db
+      const existing = db
         .select()
         .from(customers)
         .where(eq(customers.slug, input.slug))
-        .limit(1);
+        .limit(1).all();
       if (existing.length > 0) {
         throw new Error("客户标识已存在");
       }
-      await db.insert(customers).values({
+      requireAssignedOwner(db, ctx.user, null, input.name);
+      db.insert(customers).values({
         slug: input.slug,
         name: input.name,
         industry: input.industry || "未知行业",
@@ -83,9 +83,9 @@ export const customerRouter = createRouter({
         source: input.source,
         userId: ctx.user.id,
         createdByName: ctx.user.displayName || ctx.user.username,
-      });
+      }).run();
       return { success: true };
-    }),
+    })),
 
   // ── Update customer stage ───────────────────────
   updateStage: protectedQuery
@@ -98,40 +98,7 @@ export const customerRouter = createRouter({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-
-      // Get current stage
-      const customer = await db
-        .select()
-        .from(customers)
-        .where(eq(customers.id, input.customerId))
-        .limit(1);
-
-      if (customer.length === 0) {
-        throw new Error("客户不存在");
-      }
-      assertCanWriteCustomer(ctx.user, customer[0], "只能修改自己创建的客户的阶段");
-
-      const currentStageId = customer[0].stageId;
-
-      // Only record history if stage actually changes
-      if (currentStageId !== input.stageId) {
-        // Insert stage history
-        await db.insert(customerStageHistory).values({
-          customerId: input.customerId,
-          fromStageId: currentStageId,
-          toStageId: input.stageId,
-          changedBy: input.changedBy || null,
-          note: input.note || null,
-        });
-
-        // Update customer's current stage
-        await db
-          .update(customers)
-          .set({ stageId: input.stageId, updatedAt: new Date() })
-          .where(eq(customers.id, input.customerId));
-      }
-
+      changeCustomerStage(ctx.user, { customerId: input.customerId }, input);
       return { success: true };
     }),
 
@@ -160,27 +127,29 @@ export const customerRouter = createRouter({
         data: z.record(z.string(), z.unknown()).optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
       const { slug, ...updates } = input;
-      const found = await db
-        .select({ id: customers.id, userId: customers.userId })
+      const found = db
+        .select({ id: customers.id, groupId: customers.customerGroupId })
         .from(customers)
         .where(eq(customers.slug, slug))
-        .limit(1);
+        .limit(1).all();
       if (found.length === 0) {
         throw new Error("客户不存在");
       }
-      assertCanWriteCustomer(ctx.user, found[0], "只能编辑自己创建的客户");
+      requireCustomerWrite(db, ctx.user, found[0].id);
+      if (updates.name !== undefined && found[0].groupId == null) {
+        requireAssignedOwner(db, ctx.user, null, updates.name);
+      }
       const updateData: Record<string, unknown> = {};
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.industry !== undefined) updateData.industry = updates.industry;
       if (updates.summary !== undefined) updateData.summary = updates.summary;
       if (updates.data !== undefined)
         updateData.data = normalizeCustomerDataStakeholders(updates.data);
-      await db.update(customers).set(updateData).where(eq(customers.id, found[0].id));
+      db.update(customers).set(updateData).where(eq(customers.id, found[0].id)).run();
       return { success: true };
-    }),
+    })),
 
   // ── Delete customer (cascades to all related tables in one transaction) ──
   delete: adminQuery
@@ -261,81 +230,74 @@ export const customerRouter = createRouter({
 
   // ── Create customer from knowledge pack ─────────
   createFromPack: protectedQuery
-    .input(
-      packInput
-    )
-    .mutation(async ({ input, ctx }) => {
-      // 未来 visitAt 会篡改客户组“最新拜访”归属，进而长期锁定组写权限；
-      // 在任何写入前拒绝（保留历史补录）。
-      assertVisitAtNotFuture(input.visitAt);
-      const db = getDb();
+    .input(packInput)
+    .mutation(({ input, ctx }) => {
+      const saved = withCustomerMutation(db => {
+        // 未来 visitAt 会篡改客户组“最新拜访”归属，进而长期锁定组写权限；
+        // 在任何写入前拒绝（保留历史补录）。
+        assertVisitAtNotFuture(input.visitAt);
 
-      // Check slug uniqueness
-      const existing = await db
-        .select()
-        .from(customers)
-        .where(eq(customers.slug, input.slug))
-        .limit(1);
-      if (existing.length > 0) {
-        throw new Error("该客户标识已存在，请修改拜访信息后重试");
-      }
-
-      // 创建人必须来自已认证上下文；兼容字段 input.userId 不作为授权依据。
-
-
-      // v2.1：解析/创建客户分组（稳定客户身份）
-      let customerGroupId: number | null = input.customerGroupId ?? null;
-      if (!customerGroupId && input.newCustomerGroupName?.trim()) {
-        const groupName = input.newCustomerGroupName.trim();
-        const normalized = groupName
-          .toLowerCase()
-          .replace(/[\s\u3000]+/g, "")
-          .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
-          .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
-        const existingGroup = await db
+        // Check slug uniqueness
+        const existing = db
           .select()
-          .from(customerGroups)
-          .where(eq(customerGroups.normalizedName, normalized))
-          .limit(1);
-        if (existingGroup.length > 0) {
-          customerGroupId = existingGroup[0].id;
-        } else {
-          const g = await db
-            .insert(customerGroups)
-            .values({ name: groupName, normalizedName: normalized })
-            .returning({ id: customerGroups.id });
-          customerGroupId = g[0].id;
+          .from(customers)
+          .where(eq(customers.slug, input.slug))
+          .limit(1).all();
+        if (existing.length > 0) {
+          throw new Error("该客户标识已存在，请修改拜访信息后重试");
         }
-      }
-      // 未显式指定分组时，按客户名兜底匹配已有分组
-      if (!customerGroupId) {
-        const normalized = input.name
-          .trim()
-          .toLowerCase()
-          .replace(/[\s\u3000]+/g, "")
-          .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
-          .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
-        const matched = await db
-          .select()
-          .from(customerGroups)
-          .where(eq(customerGroups.normalizedName, normalized))
-          .limit(1);
-        if (matched.length > 0) customerGroupId = matched[0].id;
-      }
 
-      const { customerId, analysisTaskId } = saveLegacyVisit(ctx.user, input, customerGroupId);
+        // v2.1：解析/创建客户分组（稳定客户身份）
+        let customerGroupId: number | null = input.customerGroupId ?? null;
+        if (!customerGroupId && input.newCustomerGroupName?.trim()) {
+          const groupName = input.newCustomerGroupName.trim();
+          const normalized = groupName
+            .toLowerCase()
+            .replace(/[\s\u3000]+/g, "")
+            .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
+            .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+          const existingGroup = db
+            .select()
+            .from(customerGroups)
+            .where(eq(customerGroups.normalizedName, normalized))
+            .limit(1).all();
+          if (existingGroup.length > 0) {
+            customerGroupId = existingGroup[0].id;
+          } else {
+            const g = db
+              .insert(customerGroups)
+              .values({ name: groupName, normalizedName: normalized })
+              .returning({ id: customerGroups.id }).all();
+            customerGroupId = g[0].id;
+          }
+        }
+        // 未显式指定分组时，按客户名兜底匹配已有分组
+        if (!customerGroupId) {
+          const normalized = input.name
+            .trim()
+            .toLowerCase()
+            .replace(/[\s\u3000]+/g, "")
+            .replace(/[（）]/g, (m) => (m === "（" ? "(" : ")"))
+            .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+          const matched = db
+            .select()
+            .from(customerGroups)
+            .where(eq(customerGroups.normalizedName, normalized))
+            .limit(1).all();
+          if (matched.length > 0) customerGroupId = matched[0].id;
+        }
 
-      // 异步触发（不阻塞响应；进程崩溃由补偿扫描兜底）
-      if (analysisTaskId != null) {
-        enqueueAnalysis(analysisTaskId);
-      }
-
-      return {
-        success: true,
-        customerId,
-        slug: input.slug,
-        analysisTaskId,
-        analysisDisabled: !!input.transcriptText?.trim() && !env.visitAiAnalysisEnabled,
-      };
+        requireAssignedOwner(db, ctx.user, customerGroupId, input.name);
+        const { customerId, analysisTaskId } = insertVisit(db, ctx.user, input, customerGroupId, env.visitAiAnalysisEnabled);
+        return {
+          success: true,
+          customerId,
+          slug: input.slug,
+          analysisTaskId,
+          analysisDisabled: !!input.transcriptText?.trim() && !env.visitAiAnalysisEnabled,
+        };
+      });
+      if (saved.analysisTaskId != null) enqueueAnalysis(saved.analysisTaskId);
+      return saved;
     }),
 });
