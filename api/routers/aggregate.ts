@@ -20,6 +20,8 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import {
+  customerWriteFlags,
+  withCustomerMutation,
   requireCustomerChildWrite,
   requireCustomerWrite,
 } from "../services/customerPolicy";
@@ -44,14 +46,15 @@ export const aggregateRouter = createRouter({
         customerSlug: customers.slug,
         customerName: customers.name,
         industry: customers.industry,
-        ownerUserId: customers.userId,
+        creatorId: customers.userId, groupId: customers.customerGroupId,
       })
       .from(aiOpportunities)
       .innerJoin(customers, eq(aiOpportunities.customerId, customers.id))
       .orderBy(aiOpportunities.priority);
-    return results.map(({ ownerUserId, ...row }) => ({
+    const canEditVisit = customerWriteFlags(ctx.user);
+    return results.map(({ creatorId, groupId, ...row }) => ({
       ...row,
-      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+      canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
   }),
 
@@ -67,10 +70,9 @@ export const aggregateRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      await requireCustomerWrite(ctx.user, input.customerId);
-      await db.insert(aiOpportunities).values({
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      requireCustomerWrite(db, ctx.user, input.customerId);
+      db.insert(aiOpportunities).values({
         customerId: input.customerId,
         scenario: input.scenario,
         type: input.type || "explicit",
@@ -78,9 +80,9 @@ export const aggregateRouter = createRouter({
         value: input.value || null,
         difficulty: input.difficulty || null,
         risk: input.risk || null,
-      });
+      }).run();
       return { success: true };
-    }),
+    })),
 
   updateScenario: protectedQuery
     .input(
@@ -94,8 +96,7 @@ export const aggregateRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
       if (updates.scenario !== undefined) updateData.scenario = updates.scenario;
@@ -104,19 +105,18 @@ export const aggregateRouter = createRouter({
       if (updates.value !== undefined) updateData.value = updates.value;
       if (updates.difficulty !== undefined) updateData.difficulty = updates.difficulty;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
-      await requireCustomerChildWrite(ctx.user, aiOpportunities, id);
-      await db.update(aiOpportunities).set(updateData).where(eq(aiOpportunities.id, id));
+      requireCustomerChildWrite(db, ctx.user, aiOpportunities, id);
+      db.update(aiOpportunities).set(updateData).where(eq(aiOpportunities.id, id)).run();
       return { success: true };
-    }),
+    })),
 
   deleteScenario: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      await requireCustomerChildWrite(ctx.user, aiOpportunities, input.id);
-      await db.delete(aiOpportunities).where(eq(aiOpportunities.id, input.id));
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      requireCustomerChildWrite(db, ctx.user, aiOpportunities, input.id);
+      db.delete(aiOpportunities).where(eq(aiOpportunities.id, input.id)).run();
       return { success: true };
-    }),
+    })),
 
   // ── All Talk Tracks (cross-customer) ──
   listAllTalkTracks: protectedQuery.query(async ({ ctx }) => {
@@ -132,14 +132,15 @@ export const aggregateRouter = createRouter({
         customerId: customers.id,
         customerSlug: customers.slug,
         customerName: customers.name,
-        ownerUserId: customers.userId,
+        creatorId: customers.userId, groupId: customers.customerGroupId,
       })
       .from(talkTracks)
       .innerJoin(customers, eq(talkTracks.customerId, customers.id))
       .orderBy(talkTracks.id);
-    return results.map(({ ownerUserId, ...row }) => ({
+    const canEditVisit = customerWriteFlags(ctx.user);
+    return results.map(({ creatorId, groupId, ...row }) => ({
       ...row,
-      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+      canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
   }),
 
@@ -154,19 +155,18 @@ export const aggregateRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      await requireCustomerWrite(ctx.user, input.customerId);
-      await db.insert(talkTracks).values({
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      requireCustomerWrite(db, ctx.user, input.customerId);
+      db.insert(talkTracks).values({
         customerId: input.customerId,
         scene: input.scene || null,
         script: input.script,
         type: input.type || "value_guidance",
         intent: input.intent || null,
         risk: input.risk || null,
-      });
+      }).run();
       return { success: true };
-    }),
+    })),
 
   updateTalkTrack: protectedQuery
     .input(
@@ -179,8 +179,7 @@ export const aggregateRouter = createRouter({
         risk: z.string().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
       if (updates.scene !== undefined) updateData.scene = updates.scene;
@@ -188,19 +187,18 @@ export const aggregateRouter = createRouter({
       if (updates.type !== undefined) updateData.type = updates.type;
       if (updates.intent !== undefined) updateData.intent = updates.intent;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
-      await requireCustomerChildWrite(ctx.user, talkTracks, id);
-      await db.update(talkTracks).set(updateData).where(eq(talkTracks.id, id));
+      requireCustomerChildWrite(db, ctx.user, talkTracks, id);
+      db.update(talkTracks).set(updateData).where(eq(talkTracks.id, id)).run();
       return { success: true };
-    }),
+    })),
 
   deleteTalkTrack: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      await requireCustomerChildWrite(ctx.user, talkTracks, input.id);
-      await db.delete(talkTracks).where(eq(talkTracks.id, input.id));
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      requireCustomerChildWrite(db, ctx.user, talkTracks, input.id);
+      db.delete(talkTracks).where(eq(talkTracks.id, input.id)).run();
       return { success: true };
-    }),
+    })),
 
   // ── All FAQ Items (cross-customer) ──
   listAllFaqItems: protectedQuery.query(async ({ ctx }) => {
@@ -215,14 +213,15 @@ export const aggregateRouter = createRouter({
         customerId: customers.id,
         customerSlug: customers.slug,
         customerName: customers.name,
-        ownerUserId: customers.userId,
+        creatorId: customers.userId, groupId: customers.customerGroupId,
       })
       .from(faqItems)
       .innerJoin(customers, eq(faqItems.customerId, customers.id))
       .orderBy(faqItems.id);
-    return results.map(({ ownerUserId, ...row }) => ({
+    const canEditVisit = customerWriteFlags(ctx.user);
+    return results.map(({ creatorId, groupId, ...row }) => ({
       ...row,
-      canWrite: ctx.user.role === "admin" || ownerUserId === ctx.user.id,
+      canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
   }),
 
@@ -236,18 +235,17 @@ export const aggregateRouter = createRouter({
         needsInternalConfirmation: z.boolean().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      await requireCustomerWrite(ctx.user, input.customerId);
-      await db.insert(faqItems).values({
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      requireCustomerWrite(db, ctx.user, input.customerId);
+      db.insert(faqItems).values({
         customerId: input.customerId,
         question: input.question,
         answer: input.answer,
         risk: input.risk || "low",
         needsInternalConfirmation: input.needsInternalConfirmation ? 1 : 0,
-      });
+      }).run();
       return { success: true };
-    }),
+    })),
 
   updateFaqItem: protectedQuery
     .input(
@@ -259,8 +257,7 @@ export const aggregateRouter = createRouter({
         needsInternalConfirmation: z.boolean().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
       const { id, ...updates } = input;
       const updateData: Record<string, unknown> = {};
       if (updates.question !== undefined) updateData.question = updates.question;
@@ -268,19 +265,18 @@ export const aggregateRouter = createRouter({
       if (updates.risk !== undefined) updateData.risk = updates.risk;
       if (updates.needsInternalConfirmation !== undefined)
         updateData.needsInternalConfirmation = updates.needsInternalConfirmation ? 1 : 0;
-      await requireCustomerChildWrite(ctx.user, faqItems, id);
-      await db.update(faqItems).set(updateData).where(eq(faqItems.id, id));
+      requireCustomerChildWrite(db, ctx.user, faqItems, id);
+      db.update(faqItems).set(updateData).where(eq(faqItems.id, id)).run();
       return { success: true };
-    }),
+    })),
 
   deleteFaqItem: protectedQuery
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      await requireCustomerChildWrite(ctx.user, faqItems, input.id);
-      await db.delete(faqItems).where(eq(faqItems.id, input.id));
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      requireCustomerChildWrite(db, ctx.user, faqItems, input.id);
+      db.delete(faqItems).where(eq(faqItems.id, input.id)).run();
       return { success: true };
-    }),
+    })),
 
   // ── Active project progress (for Dashboard) ──
   listActiveProjectProgress: protectedQuery
@@ -327,6 +323,7 @@ export const aggregateRouter = createRouter({
           latestByGroup.set(key, customer);
         }
       }
+      const canEditVisit = customerWriteFlags(ctx.user);
       const allCustomers = [...latestByGroup.values()]
         .filter((customer) => {
           if (customer.customerGroupId == null) return input.businessType === "opportunity";
@@ -445,7 +442,7 @@ export const aggregateRouter = createRouter({
         return {
           customerId: c.id,
           customerGroupId: c.customerGroupId,
-          canWrite: ctx.user.role === "admin" || c.userId === ctx.user.id,
+          canWrite: canEditVisit(c.customerGroupId, c.name, c.userId),
           businessState: c.customerGroupId != null
             ? groupMap.get(c.customerGroupId)?.primaryBusinessState ?? "opportunity"
             : "opportunity",
