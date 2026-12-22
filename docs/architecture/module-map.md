@@ -85,3 +85,7 @@ M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../..
 ## 知识包客户选择（#84）
 
 新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源由 [masterRead 应用用例](../../api/application/customer/masterRead.ts) 组织，复用 [masterRead 仓储](../../db/repositories/customer/masterRead.ts) 和 [historicIndustry 规则](../../domain/customer/masterAccess.ts)，优先读取主档，缺值时回退有效历史行业。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。
+
+### #380 知识包采纳到项目
+
+[项目子契约](../../contracts/projectKnowledge.ts) → [同事务适配](../../api/application/project/projectKnowledge.ts) → [子项](../../api/application/project/knowledgeItems.ts) → [项目仓储](../../db/repositories/project/projectKnowledge.ts)。[需求关联规则](../../domain/project/projectKnowledge.ts)仅用于知识包。交接、回读及验证见[项目模块卡](modules/project.md#380-知识包联合采纳)。
