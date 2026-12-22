@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X, RotateCcw } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useConfirm } from "@/components/common/AppConfirm";
@@ -53,7 +53,9 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     setItems(old => old.filter(item => !settled.includes(item.key)));
     return true;
   }, [receiptKey]);
-  const query = useQuery({ queryKey: ["risk-images", userId, projectId, riskId],
+  const queryClient = useQueryClient();
+  const queryKey = ["risk-images", userId, projectId, riskId] as const;
+  const query = useQuery({ queryKey,
     queryFn: async ({ signal }) => {
       const snapshot = await riskImageRequest<Snapshot>(root, { signal });
       if (!signal.aborted) settleHistory([...snapshot.images.map(image => image.key),
@@ -81,6 +83,7 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     void reconcile();
   }, [history, root, refetch, settleHistory, isFetchedAfterMount]);
   const [message, setMessage] = useState("");
+  const [summary, setSummary] = useState<{ succeeded: number; keys: Set<string> } | null>(null);
   const [selectionError, setSelectionError] = useState("");
   const [view, setView] = useState<ServerRiskImage | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,9 +99,9 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
   }
   async function upload(batch: Item[]) {
     if (lock.current) return;
-    lock.current = true; setBusy(true); setMessage("");
+    lock.current = true; setBusy(true); setMessage(""); setSummary(null);
     let succeeded = 0;
-    let resolved = 0;
+    const resolved = new Set<string>();
     for (const item of batch) {
       if (transport.current.signal.aborted) break;
       if (item.file) checking.current.delete(item.key);
@@ -109,7 +112,7 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
         if (transport.current.signal.aborted) return;
         checking.current.delete(item.key);
         forgetImageUploads(receiptKey, [item.key]);
-        resolved++;
+        resolved.add(item.key);
         setItems(old => old.filter(entry => entry.key !== item.key));
         if (result.state === "active") succeeded++;
       } catch (error) {
@@ -121,15 +124,25 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
       }
     }
     if (transport.current.signal.aborted) return;
+    if (resolved.size) {
+      // Retire stale abandon actions before unlocking. A pre-upload read must not restore them.
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      if (transport.current.signal.aborted) return;
+      queryClient.setQueryData<Snapshot>(queryKey, current => {
+        if (!current) return;
+        const pending = current.pending.filter(item => item.state !== "failed" || !resolved.has(item.image.key));
+        return pending.length === current.pending.length ? undefined : { ...current, pending };
+      });
+    }
     // React Query may pause a refresh indefinitely while offline. The batch has already settled.
     void refetch();
     // Only unresolved operation IDs survive reloads; new selections are always independent.
     if (batch.every(item => !item.file)) {
-      if (resolved === batch.length) notify.success("已核对上传结果");
+      if (resolved.size === batch.length) notify.success("已核对上传结果");
     } else if (succeeded === batch.length) {
       notify.success(`已上传${succeeded}张图片`);
     } else if (batch.length > 1) {
-      setMessage(`已上传${succeeded}张，${batch.length - succeeded}张未完成，可重试`);
+      setSummary({ succeeded, keys: new Set(batch.map(item => item.key)) });
     }
     setBusy(false); lock.current = false;
     // Failed reservations/compensation can also advance the parent version.
@@ -189,6 +202,7 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     </label>;
   }
   const notices = items.filter(item => !item.dismissed && item.state !== "uploading");
+  const retryCount = editable && summary ? notices.filter(item => item.file && summary.keys.has(item.key)).length : 0;
   const uploading = items.filter(item => item.state === "uploading").length;
   return <div className="min-w-0 space-y-2" aria-label="服务端风险图片">
     <div className="flex flex-wrap gap-2">
@@ -253,6 +267,9 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
         {item.state === "failed" && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void remove(item.image)}>放弃本次上传</button>}
       </div>;
     })}
+    {summary && retryCount > 0 && <p role="status" className="break-words text-xs text-zinc-600">
+      已上传{summary.succeeded}张，{retryCount}张未完成，可重试
+    </p>}
     {message && <p role="status" className="break-words text-xs text-zinc-600">{message}</p>}
     <Dialog open={!!view} onOpenChange={open => { if (!open) setView(null); }}>
       <DialogContent className="max-w-3xl"><DialogTitle className="break-all">{view?.name}</DialogTitle>
