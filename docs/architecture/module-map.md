@@ -91,3 +91,5 @@ M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../..
 ### #380 知识包采纳到项目
 
 [项目子契约](../../contracts/projectKnowledge.ts) → [同事务适配](../../api/application/project/projectKnowledge.ts) → [子项](../../api/application/project/knowledgeItems.ts) → [项目仓储](../../db/repositories/project/projectKnowledge.ts)。[需求关联规则](../../domain/project/projectKnowledge.ts)仅用于知识包。交接、回读及验证见[项目模块卡](modules/project.md#380-知识包联合采纳)。
+
+选中原件时先走[项目原件准备](../../api/application/project/knowledgeOriginals.ts)，在原有事务内[登记资料并绑定来源](../../db/repositories/project/knowledgeOriginals.ts)。项目侧消费 #382 预留，受控材料来自 #381，最外层采纳由 #374 持有。
