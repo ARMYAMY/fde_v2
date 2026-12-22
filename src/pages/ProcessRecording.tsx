@@ -680,7 +680,7 @@ function NewVisitRecording() {
         </Link>
         <div>
           <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#18181b]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>知识包生成</h1>
-          <p className="text-sm text-[#71717a]">从一次沟通中整理客户和项目信息，核对后采纳。</p>
+          <p className="text-sm text-[#71717a]">{onlyProject ? "从本次资料整理项目变化，保留原有客户关系。" : projectMode ? "从一次沟通中整理客户和项目信息，核对后采纳。" : "将本次沟通资料整理成客户知识包，核对后保存；也可先保存资料，稍后处理。"}</p>
         </div>
       </div>
 
