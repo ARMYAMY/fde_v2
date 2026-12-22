@@ -21,7 +21,7 @@ export function textMaterial(text:string) {
 }
 
 type Operation = {operationId:string;name:string;position:number};
-type Transport = {
+export type Transport = {
   lookup:(id:string)=>Promise<MaterialRow|null>;
   stage:(operation:Operation,file:File)=>Promise<MaterialRow>;
 };
@@ -42,4 +42,40 @@ export async function resumeUpload(api:Transport,operation:Operation,file?:File)
   }
   if (!file || operation.name !== file.name) throw Error("未找到上传记录，请重新选择材料");
   return api.stage(operation,file);
+}
+
+type Uploaded = {
+  operationId:string; name:string; status:MaterialRow["status"];
+  ref?:Extract<import("@contracts/knowledgeMaterials").MaterialRef,{kind:"staged"}>;
+};
+type MaterialClient = {
+  lookup:{query:(input:{draftId:string;operationId:string})=>Promise<Uploaded|null>};
+  stage:{mutate:(input:Operation & {draftId:string;data:string})=>Promise<Uploaded>};
+  list:{query:(input:{draftId:string})=>Promise<Uploaded[]>};
+  retry:{mutate:(input:{draftId:string;operationId:string})=>Promise<Uploaded>};
+};
+
+export function draftTransport(client:MaterialClient,draftId:string,canArchive:boolean) {
+  function row(file:Uploaded):MaterialRow {
+    const base = {name:file.name,operationId:file.operationId,selected:false,canArchive};
+    if (file.status !== "ready") return {...base,status:file.status};
+    if (!file.ref) throw Error("已读取的材料缺少版本，请重新核对");
+    return {...base,status:"ready",ref:file.ref};
+  }
+  return {
+    async list() { return (await client.list.query({draftId})).map(row); },
+    async retry(operationId:string) { return row(await client.retry.mutate({draftId,operationId})); },
+    async lookup(operationId:string) {
+      const file = await client.lookup.query({draftId,operationId});
+      return file ? row(file) : null;
+    },
+    async stage(op:Operation,file:File) {
+      if (!file.size || file.size > 10*1024*1024) throw Error("文件为空或超出大小限制");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const chunks:string[] = [];
+      for (let i=0;i<bytes.length;i+=16384)
+        chunks.push(String.fromCharCode(...bytes.subarray(i,i+16384)));
+      return row(await client.stage.mutate({...op,draftId,data:btoa(chunks.join(""))}));
+    },
+  };
 }

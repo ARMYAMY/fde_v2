@@ -1,3 +1,5 @@
+import { draftTransport, resumeUpload } from "../../src/features/knowledge-pack/materialInput";
+import { createMaterialRouter } from "../../api/interfaces/knowledge-pack/materials";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -60,4 +62,30 @@ it("isolates a failed item and blocks expired references",async()=>{
   db.update(stagedSources).set({expiresAt:1}).run();
   expect(api.lookup(op.operationId)?.status).toBe("expired");
   await expect(api.retry(op.operationId)).rejects.toThrow("失效");
+});
+
+it("restores only authorized metadata via the protected router and never returns a path",async()=>{
+  const draftId = randomUUID();
+  const router = createMaterialRouter((user,id)=>materialStore(db,user,id,{
+    directory,expiresAt:Date.now()+60_000,allow:()=>id===draftId && user.id===1,
+  }));
+  const caller = () => router.createCaller({user:{...actor,username:"user1",displayName:null},
+    req:new Request("http://fixture.invalid"),resHeaders:new Headers()});
+  const op = {draftId,operationId:randomUUID()};
+  const staged = await caller().stage({...op,name:"说明.txt",position:0,data:Buffer.from("选中正文").toString("base64")});
+  expect(await caller().lookup(op)).toEqual(staged);
+  expect(JSON.stringify(await caller().list({draftId}))).not.toContain(directory);
+  await expect(caller().list({draftId:randomUUID()})).rejects.toThrow();
+  if (!("ref" in staged)) throw Error("missing reference");
+  const result = await caller().preview({draftId,visit:null,refs:[staged.ref]});
+  expect(result.content).toBe("选中正文");
+  expect(result.originals).toEqual([]);
+  const client = draftTransport({lookup:{query:caller().lookup},stage:{mutate:caller().stage},
+    retry:{mutate:caller().retry},list:{query:caller().list}},draftId,true);
+  const meta = {operationId:randomUUID(),position:1,name:"附注.md"};
+  const file = new File(["第二份正文"],meta.name);
+  const row = await resumeUpload(client,meta,file);
+  expect(await resumeUpload(client,meta)).toEqual(row);
+  await expect(resumeUpload(client,meta,new File(["变化"],meta.name))).rejects.toThrow("新版本");
+  expect(await client.list()).toHaveLength(2);
 });
