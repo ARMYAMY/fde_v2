@@ -1,3 +1,4 @@
+import { ScopePicker, ProjectPicker, ProjectReview, projectSuggestions, projectPayload, type Workspace } from "@/features/knowledge-pack/ProjectReview";
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Link, parsePath, useLocation } from 'react-router';
 import {
@@ -47,6 +48,7 @@ import { CustomerIdentityFields } from '@/features/customer/CustomerIdentityFiel
  type Mode = 'audio' | 'text';
 
 interface ProcessState {
+  workspace?: Workspace;
   step: Step;
   mode: Mode;
   file: File | null;
@@ -242,6 +244,13 @@ function NewVisitRecording() {
   const packSaveInFlight = useRef(false);
   const [reviewDraftSaveFailed, setReviewDraftSaveFailed] = useState(false);
   const utils = trpc.useUtils();
+  const workspace = state.workspace ?? {};
+  const projectMode = workspace.scope === "both" || workspace.scope === "project";
+  const onlyProject = workspace.scope === "project";
+  const projectReady = !projectMode || (!!workspace.projectName?.trim() &&
+    (!onlyProject || !!state.customerGroupId) && (!workspace.target || workspace.target.customerGroupId === state.customerGroupId));
+  const receipt = workspace.receipt;
+  const patchWorkspace = (patch: Workspace) => update({ workspace: { ...workspace, ...patch } });
   const { user } = useAuth();
 
   const createFromPack = trpc.customer.createFromPack.useMutation({
@@ -392,7 +401,7 @@ function NewVisitRecording() {
       return;
     }
     // 行业是保存时的必填项；在创建 AbortController、发出模型请求前拦截，避免生成后才要求补填。
-    if (!state.customerIndustry.trim()) {
+    if (!onlyProject && !state.customerIndustry.trim()) {
       update({ error: '请选择客户行业。' });
       return;
     }
@@ -404,6 +413,7 @@ function NewVisitRecording() {
 
     try {
       const response = await processTranscript(transcriptText, {
+        workspace: projectMode ? { projectName: workspace.projectName!, onlyProject, instruction: workspace.instruction } : undefined,
         customerName: state.customerName,
         customerIndustry: state.customerIndustry,
         participants: state.participants,
@@ -414,10 +424,16 @@ function NewVisitRecording() {
       });
 
       const json = extractJsonFromResponse(response);
+      const pack = reviewRecord(json) ? { ...json } : null;
+      if (projectMode && pack) delete pack.projectChanges;
       update({
+        workspace: projectMode && reviewRecord(json) ? {
+          ...workspace, requestId: createBusinessId(),
+          ...projectSuggestions(json.projectChanges, transcriptText, workspace.target),
+        } : workspace,
         step: 'review',
         rawResponse: response,
-        parsedJson: json,
+        parsedJson: projectMode && pack ? (onlyProject ? {} : pack) : json,
         reviewNumberDrafts: {},
         error: json ? '' : 'AI 返回的内容无法解析为有效 JSON，建议点击“重新处理”重试，或查看原始响应手动处理。',
       });
@@ -450,6 +466,44 @@ function NewVisitRecording() {
     const edited = { ...state, parsedJson, reviewNumberDrafts };
     setReviewDraftSaveFailed(!saveState(edited));
     setState(edited);
+  };
+
+  const handleAdopt = async () => {
+    if (packSaveInFlight.current || !workspace.requestId || !reviewRecord(state.parsedJson)) return;
+    const data = Object.fromEntries(Object.entries(state.parsedJson).filter(([k]) => !workspace.omitted?.includes(k)));
+    const project = projectPayload(workspace);
+    const saveVisit = !onlyProject && Object.keys(data).length > 0;
+    if (!saveVisit && !project) return update({ error: "请先选择要采纳的变化" });
+    if (project && Object.values(project.changes).some(v => !v?.trim()))
+      return update({ error: "请填写选中的项目字段，或取消勾选" });
+    const customerGroupId = state.customerGroupId ?? undefined;
+    if (!saveVisit && !customerGroupId) return update({ error: "新项目需要一并采纳新客户信息" });
+    packSaveInFlight.current = true;
+    setSaving(true);
+    try {
+      const result = await utils.client.knowledgePack.adopt.mutate({
+        requestId: workspace.requestId, customerGroupId, project,
+        visit: saveVisit ? {
+          slug: workspace.requestId, customerGroupId, name: state.customerName, industry: state.customerIndustry,
+          summary: typeof data.customer_summary === "string" ? data.customer_summary : "",
+          data, visitNumber: state.visitNumber, visitPurpose: state.visitPurpose,
+          visitAt: state.visitAt ? Math.floor(new Date(state.visitAt).getTime()/1000) : undefined,
+          transcriptText: state.mode === "audio" ? state.transcript?.text : state.textInput,
+          transcriptSource: state.mode === "audio" ? "upload" : "paste",
+        } : undefined,
+      });
+      update({ step: "saved", error: "", workspace: { ...workspace, receipt: {
+        slug: result.slug, projectId: result.projectId,
+        count: (saveVisit ? Object.keys(data).length : 0) + Object.keys(project?.changes ?? {}).length,
+      } } });
+      clearSavedState();
+      void utils.invalidate();
+    } catch (cause) {
+      update({ error: cause instanceof Error ? cause.message : "采纳失败，请核对后重试" });
+    } finally {
+      packSaveInFlight.current = false;
+      setSaving(false);
+    }
   };
 
   const handleSave = async () => {
@@ -597,10 +651,10 @@ function NewVisitRecording() {
     ? !!state.transcript?.text
     : !!state.textInput.trim())
     && !!state.customerName.trim()
-    && !!state.customerIndustry.trim()
+    && projectReady && (onlyProject || !!state.customerIndustry.trim())
     && state.visitNumber > 0;
 
-  const processDisabledReason = !hasTeamAi
+  const processDisabledReason = !projectReady ? '请选择关联客户并填写或选择项目。' : !hasTeamAi
     ? 'AI 服务暂不可用，请联系管理员后再生成。'
     : state.mode === 'audio' && !state.transcript?.text
       ? '请先上传录音并完成语音转写，再生成客户知识包。'
@@ -624,7 +678,7 @@ function NewVisitRecording() {
         </Link>
         <div>
           <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#18181b]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>知识包生成</h1>
-          <p className="text-sm text-[#71717a]">将本次沟通资料整理成客户知识包，核对后保存；也可先保存资料，稍后处理。</p>
+          <p className="text-sm text-[#71717a]">从一次沟通中整理客户和项目信息，核对后采纳。</p>
         </div>
       </div>
 
@@ -647,39 +701,16 @@ function NewVisitRecording() {
         </Card>
       )}
 
-      {/* Progress Steps */}
-      {state.step !== 'saved' && (
-        <div className="flex flex-wrap items-center gap-2" aria-label="知识包生成步骤">
-          {[
-            { key: 'upload', label: '添加资料' },
-            ...(state.mode === 'audio' ? [{ key: 'transcribing', label: '转写' }] : []),
-            { key: 'processing', label: '整理并预览' },
-            { key: 'review', label: '核对与保存' },
-          ].map((s, i, arr) => {
-            const stepOrder: Step[] = ['upload', 'transcribing', 'processing', 'review', 'saved'];
-            const currentIdx = stepOrder.indexOf(state.step);
-            const stepIdx = stepOrder.indexOf(s.key as Step);
-            const isActive = stepIdx === currentIdx;
-            const isDone = stepIdx < currentIdx;
-
-            return (
-              <div key={s.key} className="flex items-center gap-2">
-                <div
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${
-                    isActive || isDone
-                      ? 'bg-[#ed1c24] text-white'
-                      : 'bg-zinc-100 text-zinc-400'
-                  }`}
-                >
-                  {isDone ? <CheckCircle className="w-3.5 h-3.5" /> : <span>{i + 1}</span>}
-                  {s.label}
-                </div>
-                {i < arr.length - 1 && <div className={`w-4 h-px ${isDone ? 'bg-[#ed1c24]' : 'bg-zinc-200'}`} />}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <nav aria-label="知识包生成步骤" className="flex flex-wrap items-center justify-center gap-3 text-sm">
+        {["录入资料", "预览与核对", "完成"].map((label, i) => {
+          const step = state.step === "saved" ? 2 : state.step === "review" || state.step === "processing" ? 1 : 0;
+          return <span key={label} aria-current={i === step ? "step" : undefined}
+            className="flex items-center gap-2 text-zinc-500 aria-current:font-semibold aria-current:text-primary">
+            <span className={"grid size-6 place-items-center rounded-full text-xs " + (i <= step ? "bg-primary text-white" : "bg-zinc-100")}>{i+1}</span>
+            {label}{i < 2 && <span className="hidden h-px w-12 bg-zinc-200 sm:block"/>}</span>;
+        })}
+      </nav>
+      {state.step === "upload" && <ScopePicker value={workspace} update={patchWorkspace} disabled={saving}/>}
 
       {/* Error */}
       {state.error && (
@@ -720,7 +751,10 @@ function NewVisitRecording() {
             <CardContent className="p-5 space-y-4">
               <h2 className="text-sm font-semibold text-zinc-900">客户与本次拜访</h2>
               <div className="grid sm:grid-cols-2 gap-4">
-                <CustomerIdentityFields value={state} disabled={saving} onChange={update} />
+                <CustomerIdentityFields value={state} disabled={saving} onChange={patch => update({
+                  ...patch, ...(patch.customerGroupId !== undefined && patch.customerGroupId !== state.customerGroupId
+                    ? { workspace: { ...workspace, target: undefined, projectName: "" } } : {}),
+                })} />
                 <div>
                   <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
                     第几次拜访 <span className="text-red-500">*</span>
@@ -769,11 +803,17 @@ function NewVisitRecording() {
                   placeholder="例如：客户CTO、我方FDE"
                 />
               </div>
+              {projectMode && <>
+                <ProjectPicker groupId={state.customerGroupId} value={workspace} update={patchWorkspace} disabled={saving}/>
+                <label className="block text-sm">本轮分析要求（可选）
+                  <textarea className="mt-1 w-full rounded-md border p-2" value={workspace.instruction ?? ""} maxLength={1000}
+                    placeholder="如：重点整理新增需求，报价稍后讨论" onChange={e => patchWorkspace({ instruction: e.target.value })}/>
+                </label></>}
             </CardContent>
           </Card>
 
           <div className="min-w-0 space-y-5">
-            <div><h2 className="text-sm font-semibold text-zinc-900">添加拜访资料</h2><p className="mt-1 text-xs leading-5 text-zinc-500">当前一次处理一份正文；切换输入方式会保留客户与拜访信息，当前材料需重新选择或填写。同次补录与多批材料仍由后续入口接入。</p></div>
+            <div><h2 className="text-sm font-semibold text-zinc-900">添加拜访资料</h2><p className="mt-1 text-xs leading-5 text-zinc-500">可上传多份文字资料，或使用录音转写。切换输入方式前请保留原材料。</p></div>
           {/* Mode Switcher */}
           <Card>
             <CardContent className="p-5">
@@ -932,7 +972,7 @@ function NewVisitRecording() {
                   className={processCtaClass}
                 >
                   <Sparkles className="w-4 h-4" />
-                  使用 AI 生成客户知识包
+                  {projectMode ? "下一步：预览与核对" : "使用 AI 生成客户知识包"}
                 </button>
                 {(!canProcess || !hasTeamAi) && processDisabledReason && (
                   <p data-testid="process-cta-reason" className="text-center text-xs text-[#71717a]">
@@ -1025,6 +1065,7 @@ function NewVisitRecording() {
 
                 <button
                   type="button"
+                  hidden={projectMode}
                   onClick={handleSaveMaterials}
                   disabled={saving || state.textFileStatus === 'reading'}
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg border border-zinc-300 text-zinc-700 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50"
@@ -1039,7 +1080,7 @@ function NewVisitRecording() {
                   className={processCtaClass}
                 >
                   <Sparkles className="w-4 h-4" />
-                  使用 AI 生成客户知识包
+                  {projectMode ? "下一步：预览与核对" : "使用 AI 生成客户知识包"}
                 </button>
                 {(!canProcess || !hasTeamAi) && processDisabledReason && (
                   <p data-testid="process-cta-reason" className="text-center text-xs text-[#71717a]">
@@ -1132,7 +1173,9 @@ function NewVisitRecording() {
       {/* ═══════════════════════════════════════════ */}
       {state.step === 'review' && (
         <div className="space-y-4">
-          {reviewRecord(state.parsedJson) ? <KnowledgePackReview
+          {projectMode && reviewRecord(state.parsedJson) && <ProjectReview value={workspace} update={patchWorkspace}
+            customer={state.parsedJson} original={state.rawResponse} disabled={saving}/>}
+          {onlyProject && reviewRecord(state.parsedJson) ? null : reviewRecord(state.parsedJson) ? <KnowledgePackReview
             value={state.parsedJson} disabled={saving} numberDrafts={state.reviewNumberDrafts}
             draftSaved={!reviewDraftSaveFailed} onChange={handleReviewEdit}
           /> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法自动解析为 JSON 知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
@@ -1142,12 +1185,12 @@ function NewVisitRecording() {
 
           <div className="flex flex-wrap gap-3">
             <button
-              onClick={handleSave}
-              disabled={!reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || invalidReviewNumbers(state.reviewNumberDrafts) || saving}
+              onClick={projectMode ? handleAdopt : handleSave}
+              disabled={!reviewRecord(state.parsedJson) || (!projectMode && !Object.keys(state.parsedJson).length) || invalidReviewNumbers(state.reviewNumberDrafts) || saving}
               className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#ed1c24] text-white text-sm font-medium rounded-lg hover:bg-[#d00018] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              {saving ? '保存中...' : '保存到客户知识库'}
+              {saving ? '保存中...' : projectMode ? '采纳所选变化' : '保存到客户知识库'}
             </button>
             <button
               onClick={handleRetry}
@@ -1172,19 +1215,21 @@ function NewVisitRecording() {
             </div>
             <div>
               <p role="status" className="text-lg font-medium text-[#18181b]">
-                {registeredVisitSlug ? '已保存，待整理' : '客户知识包已保存'}
+                {receipt ? '已采纳 ' + receipt.count + ' 项变化' : registeredVisitSlug ? '已保存，待整理'  : '客户知识包已保存'}
               </p>
               <p className="text-sm text-[#71717a] mt-1">
-                {registeredVisitSlug ? `${state.customerName} 的拜访资料已保存到沟通记录` : `${state.customerName} 的知识包已添加到客户知识库`}
+                {receipt ? "可在对应详情中查看已保存的内容。" : registeredVisitSlug ? `${state.customerName} 的拜访资料已保存到沟通记录` : `${state.customerName} 的知识包已添加到客户知识库`}
               </p>
             </div>
             <div className="flex justify-center gap-3">
-              <Link
+              {receipt?.projectId && <Link className="rounded-lg bg-primary px-5 py-2.5 text-white" to={"/projects/" + receipt.projectId}>查看项目</Link>}
+              {receipt?.slug && <Link className="rounded-lg border px-5 py-2.5" to={"/customers/" + encodeURIComponent(receipt.slug)}>查看客户</Link>}
+              {!receipt && <Link
                 to={registeredVisitSlug ? `/customers/${encodeURIComponent(registeredVisitSlug)}` : '/customers'}
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#ed1c24] text-white text-sm rounded-lg hover:bg-[#d00018] transition-colors"
               >
                 {registeredVisitSlug ? '查看沟通记录' : '查看客户知识库'}
-              </Link>
+              </Link>}
               <button
                 onClick={handleReset}
                 className="inline-flex items-center gap-2 px-5 py-2.5 border border-[#e4e4e7] text-[#71717a] text-sm rounded-lg hover:bg-[#fafafa] transition-colors"

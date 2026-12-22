@@ -1,3 +1,4 @@
+import { knowledgePackRouter } from "./interfaces/knowledge-pack/router";
 import { accessRequestRouter } from "./interfaces/access/search";
 import { createRouter, publicQuery } from "./middleware";
 import { authRouter } from "./routers/auth";
@@ -75,6 +76,7 @@ export const appRouter = createRouter({
   visitBrief: visitBriefRouter,
   customerGroup: customerGroupRouter,
   knowledgeBase: knowledgeBaseRouter,
+  knowledgePack: knowledgePackRouter,
   candidate: candidateRouter,
   project: projectRouter,
   legacyRecords: legacyRecordsRouter,

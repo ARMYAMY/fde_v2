@@ -736,6 +736,7 @@ ${transcript}
 export async function processTranscript(
   transcript: string,
   metadata: {
+    workspace?: { projectName: string; onlyProject: boolean; instruction?: string };
     customerName: string;
     customerIndustry: string;
     participants: string;
@@ -756,10 +757,17 @@ export async function processTranscript(
     metadata.meetingContext
   );
 
+  const workspace = metadata.workspace;
+  const projectPrompt = workspace ? [
+    workspace.onlyProject ? "只返回项目建议 JSON，不生成客户字段。材料如下：" + transcript : prompt,
+    "本轮项目：" + workspace.projectName,
+    "在返回 JSON 根对象中增加 projectChanges 对象。只提取有原文证据的变化，缺失项省略。字段限 background 项目背景、objective 项目目标、scope 项目范围、acceptance 验收标准、currentSituation 当前进展。每项格式为 {\"value\":\"建议内容\",\"quote\":\"逐字摘录原文\"}，每项不超过500字。禁止编造。",
+    workspace.instruction ? "本轮分析重点：" + workspace.instruction : "",
+  ].join("\n") : prompt;
   const result = await chatCompletionStream([
     {
       role: 'user',
-      content: prompt,
+      content: projectPrompt,
     },
   ], {
     model: 'qwen3.8-27b',

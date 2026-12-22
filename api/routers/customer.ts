@@ -1,3 +1,5 @@
+import { packInput } from "@contracts/knowledgePack";
+import { saveLegacyVisit } from "../application/knowledge-pack/adopt";
 import { z } from "zod";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
@@ -260,23 +262,7 @@ export const customerRouter = createRouter({
   // ── Create customer from knowledge pack ─────────
   createFromPack: protectedQuery
     .input(
-      z.object({
-        slug: z.string().min(1).max(200),
-        name: z.string().min(1).max(200),
-        industry: z.string().max(100).optional(),
-        summary: z.string().optional(),
-        data: z.record(z.string(), z.unknown()),
-        userId: z.number().optional(),
-        meetingContext: z.string().optional(),
-        visitNumber: z.number().int().optional(),
-        visitPurpose: z.string().optional(),
-        // v2.1 新增（均为可选，保证旧前端兼容）
-        transcriptText: z.string().optional(),       // 拜访原稿（后端 AI 分析的原材料）
-        transcriptSource: z.enum(["upload", "paste"]).optional(),
-        customerGroupId: z.number().int().optional(), // 已有客户分组（下拉选择）
-        newCustomerGroupName: z.string().max(200).optional(), // 或新建分组
-        visitAt: z.number().int().optional(),         // 真实拜访时间（unix 秒）
-      })
+      packInput
     )
     .mutation(async ({ input, ctx }) => {
       // 未来 visitAt 会篡改客户组“最新拜访”归属，进而长期锁定组写权限；
@@ -295,7 +281,7 @@ export const customerRouter = createRouter({
       }
 
       // 创建人必须来自已认证上下文；兼容字段 input.userId 不作为授权依据。
-      const createdByName = ctx.user.displayName || ctx.user.username;
+
 
       // v2.1：解析/创建客户分组（稳定客户身份）
       let customerGroupId: number | null = input.customerGroupId ?? null;
@@ -337,200 +323,7 @@ export const customerRouter = createRouter({
         if (matched.length > 0) customerGroupId = matched[0].id;
       }
 
-      // Build meeting context from visit number + purpose
-      const meetingContextParts: string[] = [];
-      if (input.visitNumber) {
-        meetingContextParts.push(`第${input.visitNumber}次拜访`);
-      }
-      if (input.visitPurpose?.trim()) {
-        meetingContextParts.push(input.visitPurpose.trim());
-      }
-      const meetingContext = meetingContextParts.join(' - ') || input.meetingContext || null;
-
-      // 1. Insert customer
-      const result = await db.insert(customers).values({
-        slug: input.slug,
-        name: input.name,
-        industry: input.industry || "未知行业",
-        summary: input.summary || "",
-        data: input.data,
-        source: "upload",
-        userId: ctx.user.id,
-        createdByName: createdByName,
-        meetingContext: meetingContext,
-        visitNumber: input.visitNumber || null,
-        visitPurpose: input.visitPurpose || null,
-        visitAt: input.visitAt ? new Date(input.visitAt * 1000) : new Date(),
-        customerGroupId,
-      }).returning({ id: customers.id });
-
-      const customerId = result[0].id;
-      const d = input.data;
-
-      // Helper: extract string[] from data field
-      const strArr = (v: unknown): string[] => {
-        if (Array.isArray(v)) return v.filter((i): i is string => typeof i === "string");
-        return [];
-      };
-
-      // Helper: extract array of objects from data field
-      const objArr = (v: unknown): Array<Record<string, unknown>> => {
-        if (Array.isArray(v)) return v.filter((i): i is Record<string, unknown> => typeof i === "object" && i !== null);
-        return [];
-      };
-
-      // 2. Insert POC Scenarios
-      const pocList = objArr(d.priority_poc_scenarios);
-      if (pocList.length > 0) {
-        for (const poc of pocList) {
-          await db.insert(pocScenarios).values({
-            customerId,
-            name: String(poc.name || ""),
-            goal: poc.goal ? String(poc.goal) : null,
-            successCriteria: strArr(poc.success_criteria),
-            steps: strArr(poc.steps),
-            keyPoints: strArr(poc.key_points),
-            likelyQuestions: strArr(poc.likely_questions),
-          });
-        }
-      }
-
-      // 3. Insert Pain Points
-      const painList = objArr(d.business_pain_points);
-      if (painList.length > 0) {
-        for (const pain of painList) {
-          const evidence = pain.evidence as Record<string, unknown> | undefined;
-          await db.insert(painPoints).values({
-            customerId,
-            pain: String(pain.pain || ""),
-            impact: pain.impact ? String(pain.impact) : null,
-            urgency: String(pain.urgency || "medium"),
-            evidenceQuote: evidence?.quote ? String(evidence.quote) : null,
-            evidenceConclusion: evidence?.conclusion ? String(evidence.conclusion) : null,
-          });
-        }
-      }
-
-      // 4. Insert AI Opportunities
-      const oppList = objArr(d.ai_opportunities);
-      if (oppList.length > 0) {
-        for (const opp of oppList) {
-          await db.insert(aiOpportunities).values({
-            customerId,
-            scenario: String(opp.scenario || ""),
-            type: String(opp.type || "explicit"),
-            priority: String(opp.priority || "P1"),
-            value: opp.value ? String(opp.value) : null,
-            difficulty: opp.difficulty ? String(opp.difficulty) : null,
-            risk: opp.risk ? String(opp.risk) : null,
-          });
-        }
-      }
-
-      // 5. Insert Talk Tracks
-      const talkList = objArr(d.talk_tracks);
-      if (talkList.length > 0) {
-        for (const talk of talkList) {
-          await db.insert(talkTracks).values({
-            customerId,
-            scene: talk.scene ? String(talk.scene) : null,
-            script: String(talk.script || ""),
-            type: String(talk.type || "value_guidance"),
-            intent: talk.intent ? String(talk.intent) : null,
-            risk: talk.risk ? String(talk.risk) : null,
-          });
-        }
-      }
-
-      // 6. Insert FAQ Items
-      const faqList = objArr(d.faq);
-      if (faqList.length > 0) {
-        for (const faq of faqList) {
-          await db.insert(faqItems).values({
-            customerId,
-            question: String(faq.question || ""),
-            answer: String(faq.answer || ""),
-            risk: String(faq.risk || "low"),
-            needsInternalConfirmation: faq.needs_internal_confirmation === true ? 1 : 0,
-          });
-        }
-      }
-
-      // 7. Insert Risk Items
-      const riskList = objArr(d.risks);
-      if (riskList.length > 0) {
-        for (const risk of riskList) {
-          await db.insert(riskItems).values({
-            customerId,
-            risk: String(risk.risk || ""),
-            level: String(risk.level || "medium"),
-            category: String(risk.category || "general"),
-            mitigation: risk.mitigation ? String(risk.mitigation) : null,
-          });
-        }
-      }
-
-      // 8. Insert Stakeholders
-      const stkList = objArr(d.stakeholders);
-      if (stkList.length > 0) {
-        for (const stk of stkList) {
-          const evidence = stk.evidence as Record<string, unknown> | undefined;
-          await db.insert(stakeholders).values({
-            customerId,
-            role: String(stk.role || ""),
-            speaker: stk.speaker ? String(stk.speaker) : null,
-            influence: String(stk.influence || "medium"),
-            attitude: stk.attitude ? String(stk.attitude) : null,
-            concerns: strArr(stk.concerns),
-            evidenceQuote: evidence?.quote ? String(evidence.quote) : null,
-          });
-        }
-      }
-
-      // 9. Insert Open Questions
-      // Handle both string[] and {question, ...}[] formats
-      const rawQuestions = Array.isArray(d.open_questions) ? d.open_questions : [];
-      const questionsToInsert: string[] = [];
-      for (const q of rawQuestions) {
-        if (typeof q === "string") {
-          questionsToInsert.push(q);
-        } else if (typeof q === "object" && q !== null) {
-          const qObj = q as Record<string, unknown>;
-          if (typeof qObj.question === "string") {
-            questionsToInsert.push(qObj.question);
-          }
-        }
-      }
-      if (questionsToInsert.length > 0) {
-        for (const q of questionsToInsert) {
-          await db.insert(openQuestions).values({
-            customerId,
-            question: q,
-          });
-        }
-      }
-
-      // 10. v2.1：存储原稿并创建 AI 分析任务（同事务语义：全部成功后立即返回，AI 后台异步跑）
-      let analysisTaskId: number | null = null;
-      if (input.transcriptText?.trim()) {
-        await db.insert(transcripts).values({
-          customerId,
-          content: input.transcriptText,
-          source: input.transcriptSource || "upload",
-        });
-        if (env.visitAiAnalysisEnabled) {
-          const t = await db
-            .insert(analysisTasks)
-            .values({
-              type: "visit_analysis",
-              customerId,
-              status: "pending",
-              createdBy: ctx.user.id,
-            })
-            .returning({ id: analysisTasks.id });
-          analysisTaskId = t[0].id;
-        }
-      }
+      const { customerId, analysisTaskId } = saveLegacyVisit(ctx.user, input, customerGroupId);
 
       // 异步触发（不阻塞响应；进程崩溃由补偿扫描兜底）
       if (analysisTaskId != null) {
