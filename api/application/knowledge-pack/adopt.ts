@@ -1,8 +1,9 @@
 import { TRPCError } from "@trpc/server";
-import type { Adoption } from "@contracts/knowledgePack";
+import { insertVisit } from "@db/repositories/knowledge-pack/visit";
+import type { Adoption, PackInput } from "@contracts/knowledgePack";
 import { selectionError } from "../../../domain/knowledge-pack/selection";
 import { commitAdoption, projectOptions, type Actor } from "@db/repositories/knowledge-pack/adoption";
-import { assertVisitAtNotFuture } from "../../services/customerPolicy";
+import { assertVisitAtNotFuture, requireAssignedOwner, type CustomerWriteTransaction } from "../../services/customerPolicy";
 import { enqueueAnalysis } from "../../services/analysisWorker";
 import { env } from "../../lib/env";
 
@@ -17,4 +18,10 @@ export function adopt(actor: Actor, input: Adoption) {
 
 export function availableProjects(actor: Actor) {
   return projectOptions(actor);
+}
+
+// The legacy route has already resolved the group under #338's immediate write lock.
+export function saveLegacyVisitIn(tx: CustomerWriteTransaction, actor: Actor, input: PackInput, groupId: number | null) {
+  requireAssignedOwner(tx, actor, groupId, input.name);
+  return insertVisit(tx, actor, input, groupId, env.visitAiAnalysisEnabled);
 }

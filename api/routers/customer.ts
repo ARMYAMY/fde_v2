@@ -1,5 +1,5 @@
 import { packInput } from "@contracts/knowledgePack";
-import { insertVisit } from "@db/repositories/knowledge-pack/visit";
+import { saveLegacyVisitIn } from "../application/knowledge-pack/adopt";
 import { z } from "zod";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
@@ -287,8 +287,7 @@ export const customerRouter = createRouter({
           if (matched.length > 0) customerGroupId = matched[0].id;
         }
 
-        requireAssignedOwner(db, ctx.user, customerGroupId, input.name);
-        const { customerId, analysisTaskId } = insertVisit(db, ctx.user, input, customerGroupId, env.visitAiAnalysisEnabled);
+        const { customerId, analysisTaskId } = saveLegacyVisitIn(db, ctx.user, input, customerGroupId);
         return {
           success: true,
           customerId,
