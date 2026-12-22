@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Building2, BriefcaseBusiness, Layers3 } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
-import { projectFields, type Adoption } from "@contracts/knowledgePack";
-import { reviewLabel, reviewRecord } from "@/components/knowledge-pack/reviewFields";
+import { projectFields } from "@contracts/knowledgePack";
+import { reviewLabel } from "@/components/knowledge-pack/reviewFields";
 
 export type Scope = "customer" | "both" | "project";
 type Key = typeof projectFields[number];
@@ -59,30 +59,6 @@ export function ProjectPicker({ value, update, disabled, groupId }: Props & { gr
       onChange={event => update({ projectName: event.target.value })}/></label>}
     <p className="text-xs text-zinc-500">仅列出该客户下可管理的项目。新项目由你负责，初始访问级别为受限。</p>
   </fieldset>;
-}
-
-export function projectSuggestions(raw: unknown, source: string, target?: Option): Workspace {
-  const changes: Workspace["changes"] = {}, evidence: Workspace["evidence"] = {};
-  const selected: Key[] = [];
-  if (reviewRecord(raw)) for (const key of projectFields) {
-    const item = raw[key];
-    if (!reviewRecord(item) || typeof item.value !== "string" || !item.value.trim()) continue;
-    changes[key] = item.value.trim();
-    if (typeof item.quote === "string" && item.quote.trim() && source.includes(item.quote))
-      evidence[key] = item.quote.slice(0, 500);
-    if (!target?.[key] && evidence[key]) selected.push(key);
-  }
-  return { changes, evidence, selected, omitted: [] };
-}
-
-export function projectPayload(value: Workspace): Adoption["project"] {
-  if (!value.selected?.length) return undefined;
-  return {
-    target: value.target ? { kind: "existing", id: value.target.id, version: value.target.version }
-      : { kind: "new", name: value.projectName ?? "" },
-    changes: Object.fromEntries(value.selected.map(key => [key, value.changes?.[key]?.trim()])),
-    evidence: Object.fromEntries(value.selected.filter(key => value.evidence?.[key]).map(key => [key, value.evidence?.[key]])),
-  };
 }
 
 export function ProjectReview({ value, update, disabled, customer, original }: Props & {

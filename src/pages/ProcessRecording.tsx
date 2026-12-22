@@ -1,4 +1,5 @@
-import { ScopePicker, ProjectPicker, ProjectReview, projectSuggestions, projectPayload, type Workspace } from "@/features/knowledge-pack/ProjectReview";
+import { projectSuggestions, projectPayload } from "@/features/knowledge-pack/projectSuggestions";
+import { ScopePicker, ProjectPicker, ProjectReview, type Workspace } from "@/features/knowledge-pack/ProjectReview";
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Link, parsePath, useLocation } from 'react-router';
 import {
@@ -49,6 +50,7 @@ import { CustomerIdentityFields } from '@/features/customer/CustomerIdentityFiel
 
 interface ProcessState {
   workspace?: Workspace;
+  draftOwner?: number;
   step: Step;
   mode: Mode;
   file: File | null;
@@ -165,9 +167,9 @@ interface RestoredDraft {
 }
 
 /** 恢复草稿：忙状态说明前台请求已随刷新丢失，归一到输入页并提示，绝不自动重发模型请求。 */
-function restoreDraft(): RestoredDraft {
+function restoreDraft(owner?: number): RestoredDraft {
   const saved = loadSavedState();
-  if (!saved) return { state: initialState, interrupted: null };
+  if (!saved || (saved.draftOwner != null && saved.draftOwner !== owner)) return { state: initialState, interrupted: null };
 
   const merged = { ...initialState, ...saved } as ProcessState;
   // 老草稿仅保留单文件名和正文；作为一份已读取材料继续兼容。
@@ -229,7 +231,8 @@ function NewVisitRecording() {
   const back = returnDestination(navigationState?.knowledgePackFrom);
   const { available: hasTeamAi, isLoading: aiLoading, isError: aiStateError, refetch: refreshAi } = useAiServiceStatus();
   // Try to restore saved state on mount
-  const [bootState] = useState<RestoredDraft>(restoreDraft);
+  const { user } = useAuth();
+  const [bootState] = useState<RestoredDraft>(() => restoreDraft(user?.id));
   const [state, setState] = useState<ProcessState>(bootState.state);
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -251,7 +254,6 @@ function NewVisitRecording() {
     (!onlyProject || !!state.customerGroupId) && (!workspace.target || workspace.target.customerGroupId === state.customerGroupId));
   const receipt = workspace.receipt;
   const patchWorkspace = (patch: Workspace) => update({ workspace: { ...workspace, ...patch } });
-  const { user } = useAuth();
 
   const createFromPack = trpc.customer.createFromPack.useMutation({
     onSuccess: () => {
@@ -266,14 +268,14 @@ function NewVisitRecording() {
   // Auto-save state to localStorage on every change
   const update = useCallback((partial: Partial<ProcessState>) => {
     setState(prev => {
-      const next = { ...prev, ...partial };
+      const next = { ...prev, ...partial, draftOwner: user?.id };
       // Don't save if we're in saved state
       if (next.step !== 'saved') {
         saveState(next);
       }
       return next;
     });
-  }, []);
+  }, [user?.id]);
 
   const textFiles = useTextFiles(bootState.state, input => update({ ...input, file: null }));
 
