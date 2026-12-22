@@ -45,8 +45,21 @@ export function ScopePicker({ value, update, disabled }: Props) {
 
 export function ProjectPicker({ value, update, disabled, groupId }: Props & { groupId: number | null }) {
   const query = trpc.knowledgePack.projects.useQuery(undefined, { retry: false, staleTime: 0 });
+  const directory = trpc.customerGroup.directory.useQuery(undefined, {enabled: groupId != null, retry: false});
+  const group = directory.data?.find(entry => entry.id === groupId);
   const options = query.data?.filter(row => row.customerGroupId === groupId) ?? [];
   return <fieldset disabled={disabled} className="grid gap-4 text-sm min-w-0">
+    {groupId != null && (directory.isError
+      ? <p role="alert">客户信息读取失败。<button type="button" className="kp-link"
+          onClick={() => void directory.refetch()}>重新读取</button></p>
+      : group && <aside className="rounded-lg border p-3 text-sm" aria-label="关联客户主档">
+          <strong>{group.name}</strong> · {group.industry || "行业未填写"}
+          {group.visits && <p>已登记 {group.visits.length} 次拜访</p>}
+          {group.latestSummary && <details>
+            <summary>最近一次已整理拜访摘要（单次记录）</summary>
+            <p className="whitespace-pre-wrap break-words">{group.latestSummary}</p>
+          </details>}
+        </aside>)}
     <label>项目<select className="mt-1 block h-9 w-full rounded-md border bg-white px-2"
       value={value.target?.id ?? ""} onChange={event => {
         const target = options.find(row => row.id === Number(event.target.value));

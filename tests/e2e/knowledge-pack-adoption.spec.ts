@@ -51,6 +51,18 @@ for (const width of [1440, 390]) {
     expect(visits).toHaveLength(1);
     const visit = await api.customer.getBySlug.query({slug:visits[0].slug});
     expect(visit?.customerGroupId).toBe(project.customerGroupId);
+    const master = await api.customerGroup.getMaster.query({groupId: project.customerGroupId});
+    expect(master).toMatchObject({ name, industry:"制造业", canWrite:true });
+    expect(master?.ownerUserId).toBeTruthy();
+    expect(master?.visits.map(row => row.id)).toContain(visit?.id);
     expect(visit?.data).not.toHaveProperty("projectChanges");
+    await page.reload();
+    await page.getByRole("button", {name:/客户＋项目/}).click();
+    await page.locator("select").filter({has:page.locator('option[value="__new__"]')})
+      .selectOption(String(project.customerGroupId));
+    const context = page.getByRole("complementary", {name:"关联客户主档"});
+    await expect(context).toContainText(name);
+    await expect(context).toContainText("制造业");
+    await expect(context).toContainText("已登记 1 次拜访");
   });
 }

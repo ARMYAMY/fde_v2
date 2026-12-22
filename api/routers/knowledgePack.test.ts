@@ -106,11 +106,32 @@ describe("knowledge pack adoption", () => {
     await expect(api.adopt({...edit,requestId:randomUUID(), customerGroupId:row.customerGroupId+1})).rejects.toMatchObject({code:"FORBIDDEN"});
   });
 
+  it("binds the master and checks current ownership before replaying generated IDs", async () => {
+    const { api, input } = fixture();
+    const result = await api.adopt(input);
+    const owner = db.select().from(schema.users).get()!;
+    expect(db.select().from(schema.customerMasterProfiles).get()).toMatchObject({
+      customerGroupId: result.customerGroupId, initialFollowerUserId: owner.id,
+    });
+    const { faq, customer_summary } = input.visit.data;
+    expect(await api.adopt({...input, visit:{...input.visit, data:{faq, customer_summary}}}))
+      .toMatchObject({replay:true, visitId:result.visitId});
+    await expect(api.adopt({...input, visit:{...input.visit, data:{customer_summary:"改动"}}}))
+      .rejects.toMatchObject({code:"CONFLICT"});
+    const other = createUser("user", "next");
+    db.update(schema.customerMasterProfiles).set({initialFollowerUserId:other.id}).run();
+    await expect(api.adopt(input)).rejects.toMatchObject({code:"FORBIDDEN"});
+    db.update(schema.customerMasterProfiles).set({initialFollowerUserId:owner.id}).run();
+    db.update(schema.projects).set({ownerUserId:other.id}).run();
+    await expect(api.adopt(input)).rejects.toMatchObject({code:"FORBIDDEN"});
+    expect(db.select().from(schema.customers).all()).toHaveLength(1);
+  });
+
   it("rolls back the visit and group on a later project failure", async () => {
     const { api, input } = fixture();
     sqlite.exec("CREATE TRIGGER reject_project BEFORE INSERT ON projects BEGIN SELECT RAISE(ABORT, 'fixture'); END;");
     await expect(api.adopt(input)).rejects.toThrow();
-    for (const table of [schema.customers, schema.customerGroups, schema.transcripts, schema.faqItems])
+    for (const table of [schema.customers, schema.customerMasterProfiles, schema.customerGroups, schema.transcripts, schema.faqItems])
       expect(db.select().from(table).all()).toHaveLength(0);
   });
 });
