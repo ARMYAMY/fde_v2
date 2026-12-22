@@ -187,18 +187,19 @@ export default function CustomerDetail() {
     ?? confirmedVisit ?? sortedVisits[0];
   const isPendingVisit = customer?.source === PENDING_VISIT_MATERIALS;
 
-  // ── 写权限：本人拜访可写、他人拜访只读、管理员全量 ──
+  // 业务子项优先使用主档负责人；组职责与拜访整条删除另行判定。
   const groupId = customer?.customerGroupId ?? 0;
   const groupAccess = trpc.customerGroup.getBusinessState.useQuery(
     { groupId },
     { enabled: groupId > 0, retry: false }
   );
   const canWriteVisit = Boolean(
-    user && (isAdmin || (customer?.userId != null && customer.userId === user.id))
+    user && (isAdmin || (master?.ownerUserId != null ? master.ownerUserId === user.id : customer?.userId === user.id))
   );
   const canWriteGroup = Boolean(
     user && (isAdmin || groupAccess.data?.canWrite === true)
   );
+  const canEditGroupChild = master?.ownerUserId != null ? canWriteVisit : canWriteGroup;
   const canDeleteVisit = Boolean(isAdmin);
 
   // ── Data from selected visit ──
@@ -361,7 +362,7 @@ export default function CustomerDetail() {
           <p className="mt-1 text-sm text-zinc-500">{!(mainView === 'overview' && !meetingMode && master) && <><span>{industry}</span> · </>}查看客户资料、沟通记录与关联项目</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {master && confirmedVisit && <VisitBriefDrawer customerGroupId={master.id} customerName={name} canWrite={canWriteGroup} />}
+          {master && confirmedVisit && <VisitBriefDrawer customerGroupId={master.id} customerName={name} canWrite={canEditGroupChild} />}
           {master && user && master.canWrite && <CustomerMasterDialog master={master} trigger={
             <Button variant="outline" size="sm"><Pencil className="size-4" />编辑客户资料</Button>
           } />}
@@ -454,7 +455,7 @@ export default function CustomerDetail() {
             </div>
             <div className="flex flex-wrap gap-2">
               {!master && customer?.customerGroupId != null && confirmedVisit && (
-                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canWriteGroup} />
+                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canEditGroupChild} />
               )}
               {customer?.customerGroupId != null && (
                 <LegacyRecordsDrawer customerGroupId={customer.customerGroupId} />
@@ -840,7 +841,7 @@ export default function CustomerDetail() {
 
         {/* Milestones */}
         <TabsContent value="milestones" className="space-y-4">
-          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
+          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canEditGroupChild : canWriteVisit} />
         </TabsContent>
       </Tabs>
       </>}
