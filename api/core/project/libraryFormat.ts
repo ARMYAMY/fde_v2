@@ -52,6 +52,7 @@ const zipMarkers = [
   "PK\x05\x06",
   "PK\x06\x06",
   "PK\x06\x07",
+  "PK\x06\\x07", // Raw 06 followed by literal JS escape bytes 5c 78 30 37.
   "PK\x07\x08",
   "PK\x07\\b",
 ];

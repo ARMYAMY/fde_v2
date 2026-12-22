@@ -196,6 +196,8 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 多条本机提示默认只显示最新一条。关闭仅在当前浏览器的该条回执标记 `dismissed`，旧版没有该字段的记录仍可见。隐藏后重新进入仍会核对，服务端待处理项独立展示。服务端失败项与当前账号、项目和风险下隐藏的回执编号相同时，可重选原文件沿用该编号重试。正在上传的条目不可关闭，其他提示可离线关闭；存储读写失败时保留提示，不能用空列表覆盖原回执。回退前端不会更改服务端图片，旧版本可能重新显示隐藏的提示。见[回执测试](../../../tests/unit/riskImageUploads.test.ts)及[风险图片浏览器测试](../../../tests/e2e/risk-images.spec.ts)。
 
+上传或核对得到已保存或已删除的回执后，先取消该账号、项目和风险的旧列表读取，按已确认编号移除缓存中对应的失败项，再发起后台刷新并解锁。刷新未返回时不能再通过旧失败项放弃已成功的上传。批量汇总只计算本批仍有重试入口的本机提示，关闭最后一项后不再提示重试。
+
 ### 上传与存储
 
 交互实现现位于 [project/risk功能组件](../../../src/features/project/risk/RiskImages.tsx)，原fusion路径仅兼容转发。[上传协调](../../../src/features/project/risk/riskImageUploads.ts) 区分新文件选择与显式重试：新选择使用新UUID，原操作重试带文件时必须经服务端校验，丢响应仅在授权回执内容摘要一致时认定成功。成功/删除后清理持久回执；样例项目不挂载服务器请求，原本地图片保留只读。回归同时检查真实POST与同名文件的不同字节，不能只断言缩略图存在。
@@ -220,7 +222,7 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 上传表单沿用资料库入口，通过 [上传契约](../../../contracts/libraryUpload.ts) 将一个原件提交至现有 project-files 路由。[应用层](../../../api/application/project/libraryUpload.ts) 核对权限和参数，[格式校验](../../../api/core/project/libraryFormat.ts) 辨识内容，[原件存储](../../../api/core/project/storeLibraryOriginal.ts) 独占写入和同步文件，[资料仓储](../../../db/repositories/project/libraryUpload.ts) 在同一事务复核权限、去重、配额并登记审计。服务端每个文件最多 50 MiB，所有项目资料合计 100 GiB，写入后需保留 1 GiB 可用磁盘。跨请求的操作查询及多文件队列由 #275 接续。
 
-#365 沿用上述入口和存储事务。格式校验严格解码 UTF-8 或带 BOM 的 UTF-16，HTML 额外识别脚本块内的 ZIP 标记字符串，不执行脚本、不解压、不修改原字节。TXT 和 Markdown 不放宽控制字符规则。见[格式边界测试](../../../tests/unit/libraryFormat.test.ts)与[混合批次及跨账号下载](../../../tests/e2e/library-html-upload.spec.ts)。
+#365 沿用上述入口和存储事务。格式校验严格解码 UTF-8 或带 BOM 的 UTF-16，HTML 额外识别脚本块内的 ZIP 标记字符串，不执行脚本、不解压、不修改原字节。ZIP64 定位标记既可为 `50 4B 06 07`，也可为原始 06 字节后接字面文本 `\x07`（`50 4B 06 5C 78 30 37`）。两者仍须在完整脚本块内独立成串且引号匹配。TXT 和 Markdown 不放宽控制字符规则。见[格式边界测试](../../../tests/unit/libraryFormat.test.ts)与[混合批次及跨账号下载](../../../tests/e2e/library-html-upload.spec.ts)。
 
 每次尝试生成独立 storageKey。登记失败或重复内容会清理本次写入；清理失败时按日志 library_upload_cleanup_required 的项目、操作标识和 storageKey 排查。进程意外退出时，可在暂停写入后按项目目录与 source_documents.storage_key 核对未登记的文件。历史 SQL 和原文件保留。[存储与边界用例](../../../tests/integration/libraryOriginal.test.ts) 和 [跨成员原件验收](../../../tests/e2e/library-original.spec.ts) 由隔离 CI 运行。
 
