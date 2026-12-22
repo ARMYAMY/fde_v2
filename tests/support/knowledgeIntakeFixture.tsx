@@ -14,7 +14,7 @@ const initial: IntakeState = {
   file: null, transcript: null, error: "",
 };
 
-function Fixture() {
+export function Fixture() {
   const [state, setState] = useState(initial);
   const update = (patch: Partial<IntakeState>) => setState(prev => ({...prev,...patch}));
   const textFiles = useTextFiles(initial, input => update({ ...input, mode: "text" }));
