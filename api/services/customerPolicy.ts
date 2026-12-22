@@ -196,22 +196,17 @@ export async function canWriteCustomerGroup(
   return canWriteCustomerGroupIn(actor, groupId, getDb());
 }
 
-/** 客户组级写操作（改名/阶段/业务状态/转项目）统一守卫。 */
-export async function requireCustomerGroupWrite(
+/** 业务状态和阶段必须在同一写事务内核对当前归属，包括重复请求。 */
+export function requireCustomerGroupWrite(
+  tx: CustomerWriteTransaction,
   actor: CustomerActor,
   groupId: number,
   message = "只能修改自己负责的客户组"
-): Promise<void> {
-  if (await canWriteCustomerGroup(actor, groupId)) return;
-  const group = await getDb()
-    .select({ id: customerGroups.id })
-    .from(customerGroups)
-    .where(eq(customerGroups.id, groupId))
-    .limit(1);
-  if (!group[0]) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
-  }
-  throw new TRPCError({ code: "FORBIDDEN", message });
+) {
+  const group = tx.select().from(customerGroups).where(eq(customerGroups.id, groupId)).get();
+  if (!group) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
+  if (!canWriteCustomerGroupIn(actor, groupId, tx)) throw new TRPCError({ code: "FORBIDDEN", message });
+  return group;
 }
 
 // The newest visit carries the group's current stage. Check both entry points
@@ -236,11 +231,7 @@ export function changeCustomerStage(actor: CustomerActor, target: { groupId: num
     const groupId = "groupId" in target ? target.groupId : visit?.groupId;
     const latest = groupId == null ? null : latestVisitForGroup(groupId, tx);
     if (groupId != null && (!visit || latest?.id === visit.id)) {
-      const group = tx.select().from(customerGroups).where(eq(customerGroups.id, groupId)).get();
-      if (!group) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
-      if (!canWriteCustomerGroupIn(actor, groupId, tx)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "只能修改自己负责的客户组阶段" });
-      }
+      const group = requireCustomerGroupWrite(tx, actor, groupId, "只能修改自己负责的客户组阶段");
       const stage = tx.select().from(stages).where(eq(stages.id, input.stageId)).get();
       if (!stage) throw new TRPCError({ code: "NOT_FOUND", message: "阶段不存在" });
       if (stage.stageType !== group.primaryBusinessState) {

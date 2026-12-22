@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import * as relations from "@db/relations";
+import * as policy from "../services/customerPolicy";
 import * as scope from "@db/repositories/customer/writeScope";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 
@@ -693,7 +694,7 @@ describe("customer group explicit role assignments", () => {
     expect(history()).toHaveLength(previous.length + 1);
   });
 
-  it("serializes contact writes and handover across processes, then rejects the former owner", async () => {
+  it("serializes contact and group state writes with handover across processes, then rejects the former owner", async () => {
     const f = seed();
     const groupId = f.groupB.id;
     await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
@@ -719,6 +720,8 @@ describe("customer group explicit role assignments", () => {
     `, file, String(f.alice.id), String(groupId), String(f.bob.id)], { encoding: "utf8", timeout: 5000 });
     const lookup = scope.visitWriteTarget;
     const probe = vi.spyOn(scope, "visitWriteTarget");
+    const checkGroup = policy.requireCustomerGroupWrite;
+    const groupProbe = vi.spyOn(policy, "requireCustomerGroupWrite");
     try {
       client.pragma("journal_mode = WAL");
       vi.mocked(getDb).mockReturnValue(copy);
@@ -732,7 +735,35 @@ describe("customer group explicit role assignments", () => {
       const former = f.bobApi.stakeholder;
       await former.update({ id, role: "先写入" });
       expect(concurrent).toBe("SQLITE_BUSY");
+      copy.insert(schema.stages).values({ name: "项目启动", order: 2, stageType: "project" }).run();
+      const groupApi = f.bobApi.customerGroup;
+      const convert = () => groupApi.convertToProject({ groupId });
+      const setState = (primaryBusinessState: "opportunity" | "project") =>
+        groupApi.setBusinessState({ groupId, primaryBusinessState });
+      for (const change of [convert, () => setState("opportunity")]) {
+        concurrent = "";
+        groupProbe.mockImplementationOnce((...args) => {
+          const group = checkGroup(...args);
+          concurrent = transfer();
+          return group;
+        });
+        expect(await change()).toMatchObject({ changed: true });
+        expect(concurrent).toBe("SQLITE_BUSY");
+      }
+      const snapshot = () => ({
+        groups: copy.select().from(schema.customerGroups).all(),
+        visits: copy.select().from(schema.customers).all(),
+        business: copy.select().from(schema.businessStateHistory).all(),
+        stages: copy.select().from(schema.customerStageHistory).all(),
+      });
+      const before = snapshot();
+      expect(before.business).toHaveLength(2);
+      expect(before.stages).toHaveLength(2);
       expect(transfer()).toBe("1");
+      await expect(convert()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(setState("project")).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(setState("opportunity")).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(snapshot()).toEqual(before);
       const saved = copy.select().from(schema.stakeholders).get();
       expect(saved).toMatchObject({ id, role: "先写入" });
       await expect(former.update({ id, role: "越权" })).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -741,6 +772,7 @@ describe("customer group explicit role assignments", () => {
       await f.aliceApi.stakeholder.delete({ id });
       expect(copy.select().from(schema.stakeholders).all()).toHaveLength(0);
     } finally {
+      groupProbe.mockRestore();
       probe.mockRestore();
       vi.mocked(getDb).mockReturnValue(db);
       vi.mocked(getSqliteClient).mockReturnValue(sqlite);
