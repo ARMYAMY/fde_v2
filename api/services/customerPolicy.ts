@@ -225,7 +225,7 @@ export function changeCustomerStage(actor: CustomerActor, target: { groupId: num
         throw new TRPCError({ code: "BAD_REQUEST", message: "阶段类型与客户当前主要业务状态不匹配" });
       }
     } else if (visit) {
-      const resource = visitWriteTarget(visit.id);
+      const resource = visitWriteTarget(visit.id, tx);
       if (!resource) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
       assertCanWriteCustomer(actor, resource);
     }

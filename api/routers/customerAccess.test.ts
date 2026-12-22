@@ -19,7 +19,10 @@ vi.mock("../queries/connection", async importOriginal => {
 
 import { appRouter } from "../router";
 import { getDb, getSqliteClient } from "../queries/connection";
-import { isVisitAtInFuture } from "../services/customerPolicy";
+import { canWriteCustomer, canWriteCustomerGroupIn, isVisitAtInFuture } from "../services/customerPolicy";
+import { canReadVisitRawData, canReviewVisit } from "../services/visitAccessPolicy";
+import { visitWriteTarget, writeTarget } from "@db/repositories/customer/writeScope";
+import { canMaintainMaster } from "../../domain/customer/masterAccess";
 import { compensateMissingAnalyses } from "../services/analysisService";
 
 const db = getDb();
@@ -610,6 +613,54 @@ function assignGroupRole(
 }
 
 describe("customer group explicit role assignments", () => {
+  it("does not turn historical group maintenance into a right to edit a different creator's visit", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    const customerId = f.customerB.id;
+    assignGroupRole(groupId, "sales", f.alice.id, f.admin.id);
+    expect(await f.aliceApi.customerGroup.getMaster({ groupId })).toMatchObject({ canWrite: true });
+    expect(await canReadVisitRawData(f.alice, customerId)).toBe(true);
+    expect(await canReviewVisit(f.alice, customerId)).toBe(false);
+    await expect(f.aliceApi.stakeholder.create({ customerId, role: "不能代写" }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(db.select().from(schema.stakeholders).all()).toHaveLength(0);
+    await f.bobApi.stakeholder.create({ customerId, role: "原拜访人" });
+    expect((await f.bobApi.stakeholder.listByCustomer({ customerId }))[0].role).toBe("原拜访人");
+  });
+
+  it("rechecks master and visit ownership separately from source and review after handover", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    const visitId = f.customerB.id;
+    const permissions = (actor: TestUser) => db.transaction(tx => {
+      const group = writeTarget(groupId, "", tx)!;
+      const visit = visitWriteTarget(visitId, tx)!;
+      const groupWrite = canWriteCustomerGroupIn(actor, groupId, tx);
+      return {
+        master: canMaintainMaster(actor, group.ownerId, groupWrite),
+        visit: canWriteCustomer(actor, visit),
+        groupWrite,
+      };
+    });
+    await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
+    expect(permissions(f.bob)).toEqual({ master: true, visit: true, groupWrite: true });
+    await f.bobApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.bob.id, ownerUserId: f.alice.id });
+    expect(permissions(f.bob)).toEqual({ master: false, visit: false, groupWrite: false });
+    expect(permissions(f.alice)).toEqual({ master: true, visit: true, groupWrite: false });
+    expect(permissions(f.admin)).toEqual({ master: true, visit: true, groupWrite: true });
+    expect(await canReadVisitRawData(f.alice, visitId)).toBe(false);
+    expect(await canReviewVisit(f.alice, visitId)).toBe(false);
+    // The creator's independent source access is not authorization to adopt.
+    expect(await canReadVisitRawData(f.bob, visitId)).toBe(true);
+    await expect(f.bobApi.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.bobApi.stakeholder.create({ customerId: visitId, role: "原负责人" }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    assignGroupRole(groupId, "project_manager", f.alice.id, f.admin.id);
+    expect(await canReviewVisit(f.bob, visitId)).toBe(false);
+    expect(await canReviewVisit(f.alice, visitId)).toBe(true);
+    expect(permissions(f.alice).groupWrite).toBe(true);
+  });
+
   it("applies the same group and stage rules after transfer through both stage routes", async () => {
     const f = seed();
     const groupId = f.groupB.id;
