@@ -54,7 +54,7 @@ async function fixture() {
     return app.request("/api/project-files/upload",{method:"POST",headers:{Authorization:"Bearer "+token},body:form});
   };
   const query = (operationId = id) => app.request("/api/project-files/uploads/"+operationId+"?projectId="+project.id,{headers:{Authorization:"Bearer "+token}});
-  return {user,member,project,projects,id,time,post,query,version};
+  return {user,member,project,projects,id,time,post,query,version,token};
 }
 it("commits one record for concurrent same operations and returns a durable result after a lost response", async () => {
   const f=await fixture();
@@ -188,4 +188,35 @@ it.each(["writer revoked", "original replaced"])("rechecks %s before acknowledgi
   const response = await f.post();
   expect(response.status).toBe(change === "writer revoked" ? 403 : 409);
   expect(await response.json()).not.toHaveProperty("item");
+});
+
+it("distinguishes rejection before operation registration from a storage failure and safe retry", async () => {
+  const f = await fixture();
+  const auth = { Authorization: "Bearer " + f.token };
+  const url = "/api/project-files/upload";
+  const lookup = "/api/project-files/uploads/" + f.id + "?projectId=" + f.project.id;
+  const changed = { ...auth, "X-Upload-Actor": String(f.member.id) };
+  expect((await app.request(url, { method: "POST", headers: changed })).status).toBe(403);
+  expect((await app.request(lookup, { headers: changed })).status).toBe(403);
+  const malformed = await app.request(url, {
+    method: "POST", headers: { ...auth, "Content-Type": "multipart/form-data" }, body: "broken multipart",
+  });
+  expect(malformed.status).toBe(500);
+  expect((await (await f.query()).json()).operation).toBeNull();
+  expect((await f.post({}, "")).status).toBe(413);
+  expect((await (await f.query()).json()).operation).toBeNull();
+  const write = vi.spyOn(storage, "storeLibraryOriginal").mockImplementationOnce(async () => {
+    expect((await (await f.query()).json()).operation.state).toBe("pending");
+    throw Error("synthetic storage failure");
+  });
+  try {
+    expect((await f.post()).status).toBe(500);
+    expect(write).toHaveBeenCalledOnce();
+    expect((await (await f.query()).json()).operation.state).toBe("failed");
+    expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(0);
+  } finally { write.mockRestore(); }
+  expect((await f.post()).status).toBe(201);
+  expect((await (await f.query()).json()).operation.state).toBe("saved");
+  expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
+  expect(db.select().from(schema.projectEvents).where(eq(schema.projectEvents.actionType, "source.upload_operation")).all()).toHaveLength(1);
 });

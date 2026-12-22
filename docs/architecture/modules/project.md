@@ -1,5 +1,19 @@
 # 项目管理模块
 
+### #325 同一需求内的任务顺序
+
+需求卡片用 [拖动交互](../../../src/features/project/requirements/taskDrag.ts) 和 [保存队列](../../../src/features/project/requirements/useTaskOrder.ts) 调整展示顺序。约束见 [排序契约](../../../contracts/taskOrder.ts) 与 [纯规则](../../../domain/project/taskOrder.ts)。仅需求卡片读取 projectPlan.list 的 taskOrders，日历与甘特仍使用原计划顺序。
+
+projectPlan.reorderTasks 委托 [排序用例](../../../api/application/project/taskOrder.ts) 和 [仓储](../../../db/repositories/project-plan/taskOrder.ts)。在 IMMEDIATE 事务内核对账号、编辑权限、项目及需求范围、唯一归属、版本和完整排列，再由 writeMemoryChange 同步写入项目修订、审计、事件及 Outbox。每条需求最后一条 project_plan.tasks_reordered 事件记录有序关联 ID。关联删除后自动退出，新关联按任务 ID 追加。版本绑定事件及有效关联，重放校验操作者、操作 ID 和原请求内容。保留这些事件是恢复手动顺序的必要条件。
+
+拖动开始时固定预期操作者。服务端以登录态鉴权并比对发起人，重放还需比对原关联集合。队列逐笔保留已确认顺序，账号切换后停止后续提交。长列表以吸顶栏下缘为可见区域上界，顶栏不能接收落点。
+
+接纳排序回执前，若缓存仍为本次提交的起始版本，取消该项目仍在途的计划列表读取。再次核对账号和版本后更新对应需求，避免迟到的旧列表覆盖已确认的顺序，也保留已经读到的新版本。列表回读失败时提示刷新核对。项目版本单独回读，只有最新一轮能更新编辑保护。回读失败时可在需求页重试，确认前暂停排期编辑、新增任务等依赖版本的操作，仍可连续拖动。
+
+[编辑保护](../../../src/features/project/requirements/useTaskOrderGuard.ts)按账号和项目保存在当前会话的 QueryClient 内存中。切换页签时，需求页重建仍能读到在途保存次数、回读序号和版本未确认标记。原请求结束时只更新同一会话的保护状态，退出登录清空。这里不存放任务顺序。
+
+无数据库结构改动。无历史顺序的任务按 ID 展示，回退旧客户端仍可按 ID 查看。验证见 [集成测试](../../../tests/integration/taskOrder.test.ts) 与 [浏览器测试](../../../tests/e2e/task-order.spec.ts)。
+
 负责商机／项目列表与详情、成员、阶段、状态和基础信息；资料／AI、需求计划和交付属于关联子模块，修改时分别核对。主要维护人、替补检查人：待团队指定。
 
 ## 当前实现入口
@@ -176,6 +190,18 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 ## 风险图片（#256）
 
+### 历史上传提示（#363）
+
+进入风险卡片后，按账号、项目、风险读取本机最近 20 条上传回执。先由最新列表确认已保存和已删除的图片，再对剩余记录按原 UUID 只读查询。只有同一编号的已保存或已删除结果才能清理对应回执。未找到、未完成、查询失败或编号不符时保留重试路径。自动核对不能发起上传、恢复、清理或删除。显式重试优先于在途的旧查询，同名新选择仍使用新编号。
+
+多条本机提示默认只显示最新一条。关闭仅在当前浏览器的该条回执标记 `dismissed`，旧版没有该字段的记录仍可见。隐藏后重新进入仍会核对，服务端待处理项独立展示。服务端失败项与当前账号、项目和风险下隐藏的回执编号相同时，可重选原文件沿用该编号重试。正在上传的条目不可关闭，其他提示可离线关闭；存储读写失败时保留提示，不能用空列表覆盖原回执。回退前端不会更改服务端图片，旧版本可能重新显示隐藏的提示。见[回执测试](../../../tests/unit/riskImageUploads.test.ts)及[风险图片浏览器测试](../../../tests/e2e/risk-images.spec.ts)。
+
+每次上传或核对结束，在解锁前取消该账号、项目和风险的旧列表读取，按本批尝试过的编号撤下缓存中的旧失败项，再异步刷新。即使上传回包丢失且紧随的查询也失败，旧的放弃按钮都不可用。结果未确认时保留本机回执与重试能力，用户仍能离线关闭提示。只有新列表确认该编号仍为 `failed` 时才重新显示放弃操作。批量汇总只统计本批仍可重试的本机提示。
+
+[图片路由](../../../api/routes/projectRiskImages.ts)分开两种确认意图。`POST operations/:key/abandon` 仅放弃失败记录，`DELETE images/:key` 仅删除生效图片。[应用层](../../../api/application/project/riskImages.ts)复用同一 IMMEDIATE 事务核对编辑权限、项目、风险、编号和预期状态。状态冲突返回 409，不触发审计写入、版本更新或文件清理。已停用的编号可幂等重试，清理沿用原文件意向。上线时前后端须配套并刷新旧页面，旧客户端的放弃和删除使用同一 DELETE 请求，服务端无法识别其原意。
+
+### 上传与存储
+
 交互实现现位于 [project/risk功能组件](../../../src/features/project/risk/RiskImages.tsx)，原fusion路径仅兼容转发。[上传协调](../../../src/features/project/risk/riskImageUploads.ts) 区分新文件选择与显式重试：新选择使用新UUID，原操作重试带文件时必须经服务端校验，丢响应仅在授权回执内容摘要一致时认定成功。成功/删除后清理持久回执；样例项目不挂载服务器请求，原本地图片保留只读。回归同时检查真实POST与同名文件的不同字节，不能只断言缩略图存在。
 
 应用层只使用 `RiskImageStore` 的访问读取、关联写入、文件意向及审计操作，不接触Drizzle事务；仓储创建共用 `RiskAccessReader` 并保持IMMEDIATE事务内授权和写入。共享权限策略由#253维护，文件路径/解码/哈希仍为core技术能力，限额为共享契约。未新增空domain包装或存储表；风险创建和人员的迁层由#253/#254负责。三项联合权限与字段保留需在实际整合候选验收，本单绿色不能替代联合验证。
@@ -197,6 +223,8 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 ## 资料库单文件上传（#274）
 
 上传表单沿用资料库入口，通过 [上传契约](../../../contracts/libraryUpload.ts) 将一个原件提交至现有 project-files 路由。[应用层](../../../api/application/project/libraryUpload.ts) 核对权限和参数，[格式校验](../../../api/core/project/libraryFormat.ts) 辨识内容，[原件存储](../../../api/core/project/storeLibraryOriginal.ts) 独占写入和同步文件，[资料仓储](../../../db/repositories/project/libraryUpload.ts) 在同一事务复核权限、去重、配额并登记审计。服务端每个文件最多 50 MiB，所有项目资料合计 100 GiB，写入后需保留 1 GiB 可用磁盘。跨请求的操作查询及多文件队列由 #275 接续。
+
+#365 沿用上述入口和存储事务。格式校验严格解码 UTF-8 或带 BOM 的 UTF-16，HTML 额外识别脚本块内的 ZIP 标记字符串，不执行脚本、不解压、不修改原字节。ZIP 文件头和 ZIP64 定位标记保留原始形式。另接受两种固定的混合写法，文件头为 `50 4B 03 5C 78 30 34`，定位标记为 `50 4B 06 5C 78 30 37`。标记必须在完整脚本块内独立成串且引号匹配。TXT 和 Markdown 不放宽控制字符规则。见[格式边界测试](../../../tests/unit/libraryFormat.test.ts)与[混合批次及跨账号下载](../../../tests/e2e/library-html-upload.spec.ts)。
 
 每次尝试生成独立 storageKey。登记失败或重复内容会清理本次写入；清理失败时按日志 library_upload_cleanup_required 的项目、操作标识和 storageKey 排查。进程意外退出时，可在暂停写入后按项目目录与 source_documents.storage_key 核对未登记的文件。历史 SQL 和原文件保留。[存储与边界用例](../../../tests/integration/libraryOriginal.test.ts) 和 [跨成员原件验收](../../../tests/e2e/library-original.spec.ts) 由隔离 CI 运行。
 
@@ -257,3 +285,15 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 #304、#305 使用 requireExportInventory(actor,input) 的内部结果及[展示信息](../../../db/repositories/project/exportDisplay.ts)，文件读取后重新验证，变化时丢弃结果并刷新。快照绑定账号和全部展示范围，未选模块变化也可能要求重新确认。#306 仅在选择历史时纳入审核版本、批次和来源。待两个格式的服务端下载接入后移除 [下载调度](../../../src/features/project/export/download.ts) 的过渡调用。
 
 复用合成约定见 [HTTP 用例](../../../tests/integration/exportInventory.test.ts) 和[浏览器用例](../../../tests/e2e/export-inventory.spec.ts)。项目 A 设 owner、member、outsider，项目 B 无关。合成原件与纯文本分开计数，覆盖回收恢复、同数量变更、无效选择、权限撤销、双浏览器及失败重试。静态检查不替代隔离 CI。
+
+## 手动需求与直接新增任务（#321）
+
+[需求路由](../../../api/routers/requirement.ts) 保留参数、登录及功能开关检查。[需求用例](../../../api/application/project/requirements.ts) 编排列表、查重、手动创建与修改。[仓储](../../../db/repositories/project/requirements.ts) 在同步写事务中读取最新账号、项目和成员关系，复用项目编辑权限、版本校验与 writeMemoryChange。手动创建一次写入 confirmed，创建与确认使用同一真实操作者和时间，确认说明留空，创建事件记录 manual 来源与状态，无额外审批事件。
+
+列表与写入均按同项目、同对象、同创建人的 human 来源 requirement.created 事件及 v0 唯一键识别手动记录。服务端重新读取来源，[修改规则](../../../domain/project/manualRequirements.ts) 仅允许对手动正式需求的名称、阶段免填原因。修订仍记录操作者、时间和前后值，无原因用空串。其他正式字段、AI 接纳记录及来源不明的正式记录保留原管理权限及原因要求。保留原草稿确认和 AI 审核链路，不迁移历史数据。
+
+[新增任务交互](../../../src/features/project/requirements/useTaskCreation.ts) 复用 projectPlan.createTasks 和 #213 的单一归属、版本及操作回执。首次和后续均直接关联当前手动需求，按回执 ID 选中新任务名称。结果不明时重放同一操作。验证入口为 [HTTP 权限与回滚](../../../tests/integration/authHttp.test.ts)、[AI 接纳](../../../api/services/projectAiWorkflow.test.ts) 和 [任务归属浏览器回归](../../../tests/e2e/task-requirements.spec.ts)。回退代码时保留已确认需求、任务、事件、修订和审计记录。
+
+[任务卡片](../../../src/components/project/fusion/TaskCards.tsx) 自动或手动开始改名时固定初始名称、任务版本及项目版本。后台回读不更新编辑基线。名称去除首尾空白后未变则直接退出，不查重、不写入。实际改名按打开时的版本提交，冲突时显示当前名称并保留草稿。用户核对后可按当前版本继续编辑，再次提交时重新查重。[双账号回归](../../../tests/e2e/task-titles.spec.ts) 覆盖断线重连回读后两种入口的失焦行为和冲突恢复。
+
+[需求卡片](../../../src/components/project/fusion/RequirementCard.tsx) 通过 [useRequirementRename](../../../src/features/project/requirements/useRequirementRename.ts) 在打开编辑器时记录原名称、需求版本和项目版本。重连刷新不改变这三项。名称去除首尾空白后未变，只对当前显示的名称查重。改名按原版本提交，冲突后保留草稿并显示当前名称。点击「核对后继续编辑」只更新编辑基准，后续保存仍校验两个版本。[双账号回归](../../../tests/e2e/requirement-titles.spec.ts) 覆盖失焦零写入、同名提示、冲突保稿和核对后重试。

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { RiskDraftMark, RiskTextLimit } from "@/features/project/risk/RiskEditorFeedback";
 import { createBusinessId } from "@/lib/businessId";
 import {
   riskDescription,
@@ -31,6 +32,7 @@ export function RiskFieldEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+  const [compared, setCompared] = useState(false);
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState(false);
   const lock = useRef(false);
@@ -93,6 +95,7 @@ export function RiskFieldEditor({
     setBusy(true);
     try {
       setSnapshot(await reload());
+      setCompared(true);
       setConflict(false);
       setError("");
     } catch (e) {
@@ -115,6 +118,7 @@ export function RiskFieldEditor({
               setDraft(value);
               setEditing(true);
               setSaved(false);
+              setCompared(false);
               setError("");
             }}
           >
@@ -123,7 +127,7 @@ export function RiskFieldEditor({
         ) : (
           <span className="fr-text">{display}</span>
         )}
-        {saved && <small role="status">已保存</small>}
+        {saved && <span role="status" className="sr-only">已保存</span>}
       </div>
     );
   return (
@@ -169,27 +173,24 @@ export function RiskFieldEditor({
           }}
         />
       )}
-      {!levels && (
-        <small>
-          {draft.trim().length}/{RISK_TEXT_LIMIT} 字 ·{" "}
-          {busy ? "保存中" : "未保存草稿"}
-        </small>
+      {!levels && <RiskTextLimit value={draft} limit={RISK_TEXT_LIMIT} />}
+      {(error || compared) && (
+        <p className="break-all text-xs text-slate-500">
+          上次核对：{levels ? levels[snapshot.value] : snapshot.value}
+        </p>
       )}
-      <p className="break-all text-xs text-slate-500">
-        上次核对：{levels ? levels[snapshot.value] : snapshot.value}
-      </p>
       {error && (
         <p role="alert" className="break-all text-xs text-red-600">
           {error}
         </p>
       )}
-      <div className="flex flex-wrap gap-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <button
           type="button"
           disabled={busy || conflict || !editable}
           onClick={() => void commit()}
         >
-          {pending ? "重试原提交" : "保存"}
+          {busy ? "处理中…" : pending ? "重试原提交" : "保存"}
         </button>
         {conflict && (
           <button
@@ -211,6 +212,7 @@ export function RiskFieldEditor({
         >
           取消
         </button>
+        {!busy && !pending && draft.trim() !== snapshot.value && <RiskDraftMark />}
       </div>
     </div>
   );

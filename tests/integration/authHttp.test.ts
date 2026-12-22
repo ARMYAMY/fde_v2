@@ -815,6 +815,119 @@ function projectWriteState() {
   };
 }
 
+describe("manual requirements through real HTTP (#321)", () => {
+  it.each(["admin", "owner", "member"] as const)(
+    "lets %s submit, edit and create two linked tasks without additional confirmation",
+    async role => {
+      const f = projectFixture();
+      const projectId = f.project.id;
+      const actor = f[role];
+      const writer = api(await login(actor.username));
+      const reader = api(await login(f.viewer.username));
+      const input = { projectId, expectedProjectVersion: 0, title: "手动录入" };
+      const created = await writer.requirement.create.mutate(input);
+      expect(created).toMatchObject({
+        status: "confirmed", createdBy: actor.id, confirmedBy: actor.id,
+        confirmationNote: null, confirmedAt: expect.any(Date), version: 0,
+      });
+      expect(created.confirmedAt).toEqual(created.createdAt);
+      expect(db.select().from(schema.evidenceLinks).all()).toHaveLength(0);
+      expect(db.select().from(schema.projectEvents).get()).toMatchObject({
+        createdBy: actor.id, targetId: created.id, actionType: "requirement.created",
+        metadataJson: { origin: "manual", status: "confirmed" }, occurredAt: created.createdAt,
+      });
+      expect(db.select().from(schema.auditLogs).where(eq(schema.auditLogs.action, "requirement.created")).get())
+        .toMatchObject({ actorUserId: actor.id, source: "human",
+          afterJson: { status: "confirmed", origin: "manual", confirmedBy: actor.id } });
+      await expect(writer.requirement.create.mutate(input))
+        .rejects.toMatchObject({ data: { code: "CONFLICT" } });
+
+      const requirementId = created.id;
+      const edit = { requirementId, expectedVersion: 0, expectedProjectVersion: 1 };
+      await writer.requirement.update.mutate({ ...edit, title: "已改名" });
+      await writer.requirement.update.mutate({
+        requirementId, expectedVersion: 1, expectedProjectVersion: 2, stage: "软件测试",
+      });
+      const history = await reader.requirement.history.query({ requirementId });
+      expect(history).toMatchObject([
+        { revision: 2, changedBy: actor.id, createdAt: expect.any(Date), changeReason: "",
+          beforeJson: { stage: "产品定位" }, afterJson: { stage: "软件测试" } },
+        { revision: 1, changedBy: actor.id, createdAt: expect.any(Date), changeReason: "",
+          beforeJson: { title: "手动录入" }, afterJson: { title: "已改名" } },
+      ]);
+      const taskIds: number[] = [];
+      for (const expectedProjectVersion of [3, 4]) {
+        const request = { projectId, expectedProjectVersion, operationId: randomUUID(),
+          tasks: [{ title: "新任务", requirementIds: [requirementId] }] };
+        const [task] = await writer.projectPlan.createTasks.mutate(request);
+        taskIds.push(task.id);
+        expect(await writer.projectPlan.createTasks.mutate(request)).toMatchObject([{ id: task.id }]);
+      }
+      expect(new Set(taskIds).size).toBe(2);
+      expect(await reader.requirement.list.query({ projectId })).toMatchObject([
+        { id: requirementId, isManual: true, title: "已改名", stage: "软件测试", taskCount: 2 },
+      ]);
+      const plan = await reader.projectPlan.list.query({ projectId });
+      expect(plan.unassignedTasks.map(task => task.id).sort()).toEqual(taskIds.sort());
+      for (const task of plan.unassignedTasks) {
+        expect(task.requirements).toMatchObject([{ id: requirementId }]);
+        expect(task.title).toBe("新任务");
+      }
+      expect((await reader.project.get.query({ projectId })).project.version).toBe(5);
+    }
+  );
+
+  it("does not widen mixed edits, observer or revoked access, even with forged source data", async () => {
+    const f = projectFixture();
+    const projectId = f.project.id;
+    const owner = api(await login(f.owner.username));
+    const editor = api(await login(f.member.username));
+    const observer = api(await login(f.viewer.username));
+    db.insert(schema.projectMembers).values({
+      projectId, userId: f.viewer.id, role: "observer", createdBy: f.owner.id,
+    }).run();
+    const input = { projectId, expectedProjectVersion: 0, title: "仅手动" };
+    await expect(observer.requirement.create.mutate(input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    const req = await editor.requirement.create.mutate(input);
+    const edit = { requirementId: req.id, title: "尝试改名", expectedVersion: 0, expectedProjectVersion: 1 };
+    const before = projectWriteState();
+    await expect(observer.requirement.update.mutate(edit)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await expect(observer.projectPlan.createTasks.mutate({
+      projectId, expectedProjectVersion: 1, tasks: [{ title: "新任务", requirementIds: [req.id] }],
+    })).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    const mixed = { ...edit, priority: "high" as const, isManual: true };
+    await expect(editor.requirement.update.mutate({ ...mixed, changeReason: "无权变更优先级" }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await expect(owner.requirement.update.mutate(mixed)).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    expect(projectWriteState()).toEqual(before);
+
+    // Old manual creations lack metadata but have the same trusted event identity.
+    db.update(schema.projectEvents).set({ metadataJson: null }).run();
+    expect(await editor.requirement.list.query({ projectId })).toMatchObject([{ isManual: true }]);
+    db.update(schema.projectEvents).set({ actionType: "candidate.accepted" }).run();
+    const forged = { ...edit, isManual: true, origin: "manual" };
+    await expect(editor.requirement.update.mutate(forged)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    db.update(schema.projects).set({ accessLevel: "restricted" }).where(eq(schema.projects.id, projectId)).run();
+    db.update(schema.projectMembers).set({ leftAt: new Date() }).where(eq(schema.projectMembers.userId, f.member.id)).run();
+    await expect(editor.requirement.create.mutate({ ...input, expectedProjectVersion: 1 }))
+      .rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    await expect(editor.requirement.update.mutate(edit)).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    expect(db.select().from(schema.requirements).all()).toMatchObject([{ title: input.title, version: 0 }]);
+  });
+
+  it("rolls back the confirmed row, event, audit and version on outbox failure", async () => {
+    const f = projectFixture();
+    const writer = api(await login(f.member.username));
+    const before = projectWriteState();
+    sqlite.exec("CREATE TRIGGER fail_manual BEFORE INSERT ON domain_outbox BEGIN SELECT RAISE(ABORT, 'manual rollback'); END");
+    await expect(writer.requirement.create.mutate({
+      projectId: f.project.id, expectedProjectVersion: 0, title: "回滚验收",
+    })).rejects.toThrow();
+    expect(projectWriteState()).toEqual(before);
+    expect(db.select().from(schema.requirements).all()).toHaveLength(0);
+  });
+});
+
 describe("shared requirement stages through real HTTP", () => {
   it("defaults new requirements and shares all seven stages without changing other fields or records", async () => {
     const f = projectFixture();
@@ -849,9 +962,12 @@ describe("shared requirement stages through real HTTP", () => {
     const owner = api(await login(f.owner.username));
     const member = api(await login(f.member.username));
     const viewer = api(await login(f.viewer.username));
-    const requirement = await member.requirement.create.mutate({
-      projectId: f.project.id, title: "阶段待确认", expectedProjectVersion: 0,
-    });
+    // Legacy draft with no trusted manual creation event: retain the original
+    // confirmation, reason and revision checks even after manual creation changes.
+    const requirement = db.insert(schema.requirements).values({
+      projectId: f.project.id, code: "REQ-001", title: "阶段待确认", createdBy: f.member.id,
+    }).returning().get();
+    db.update(schema.projects).set({ version: 1 }).where(eq(schema.projects.id, f.project.id)).run();
     const input = {
       requirementId: requirement.id, expectedVersion: 0, expectedProjectVersion: 1, stage: "部署上线" as const,
     };

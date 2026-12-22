@@ -1,0 +1,294 @@
+// @vitest-environment happy-dom
+/** #55：正式页面交互；文件读取及模型边界受控，不请求真实模型或数据库。 */
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_VISIT_MATERIAL_LENGTH } from "../contracts/visitMaterials";
+
+const api = vi.hoisted(() => ({
+  processTranscript: vi.fn(),
+  extractRawText: vi.fn(),
+  saveMaterials: vi.fn(),
+  invalidate: vi.fn(),
+}));
+vi.mock("react-router", () => ({
+  useLocation: () => ({ state: null, search: "" }),
+  Link: ({ to, children, ...rest }: { to: string; children?: ReactNode }) => <a href={to} {...rest}>{children}</a>,
+}));
+vi.mock("mammoth", () => ({ default: { extractRawText: api.extractRawText } }));
+vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, username: "tester", role: "member" } }) }));
+vi.mock("../src/hooks/useAiServiceStatus", () => ({
+  useAiServiceStatus: () => ({ available: true, isLoading: false, isError: false, refetch: vi.fn() }),
+}));
+vi.mock("../src/lib/senseaudio", async importOriginal => {
+  const actual = await importOriginal<typeof import("../src/lib/senseaudio")>();
+  return { ...actual, processTranscript: api.processTranscript };
+});
+vi.mock("../src/providers/trpc", () => ({
+  trpc: {
+    useUtils: () => ({
+      client: { customer: { saveVisitMaterials: { mutate: api.saveMaterials } } },
+      customer: { list: { invalidate: api.invalidate }, listByName: { invalidate: api.invalidate } },
+      customerGroup: { list: { invalidate: api.invalidate }, getMaster: { invalidate: api.invalidate }, directory: { invalidate: api.invalidate } },
+    }),
+    customerGroup: {
+      list: { useQuery: () => ({ data: [], isLoading: false, error: null }) },
+      directory: { useQuery: () => ({ data: [], isLoading: false, error: null }) },
+    },
+    customer: { createFromPack: { useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }) } },
+  },
+}));
+
+import ProcessRecording from "../src/pages/ProcessRecording";
+import { AppProviders } from "./support/AppProviders";
+
+const STORAGE_KEY = "fde_generate_state";
+const draft = { mode: "text", step: "upload", customerName: "虚构多文件客户", customerIndustry: "制造业", visitNumber: 1 };
+let host: HTMLDivElement;
+let root: Root;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+function bytes(text: string): ArrayBuffer {
+  return new TextEncoder().encode(text).buffer as ArrayBuffer;
+}
+
+function file(name: string, text: string, read?: () => Promise<ArrayBuffer>) {
+  const result = new File([text], name);
+  Object.defineProperty(result, "arrayBuffer", { value: read ?? (() => Promise.resolve(bytes(text))) });
+  return result;
+}
+
+async function render(saved: Record<string, unknown> = {}) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...draft, ...saved }));
+  await act(async () => { root.render(<AppProviders><ProcessRecording /></AppProviders>); });
+}
+
+function button(text: string): HTMLButtonElement {
+  const found = Array.from(host.querySelectorAll("button")).find(item => item.textContent?.trim().startsWith(text));
+  if (!found) throw new Error(`Missing button: ${text}`);
+  return found;
+}
+
+function textarea(): HTMLTextAreaElement {
+  return host.querySelector('textarea[aria-label="拜访原文"]')!;
+}
+
+function selectedNames() {
+  return Array.from(host.querySelectorAll('ul[aria-label="已选文字文件"] li p:first-child')).map(item => item.textContent);
+}
+
+async function click(element: Element) {
+  await act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+}
+
+async function remove(name: string) {
+  const target = host.querySelector(`button[aria-label="移除 ${name}"]`);
+  if (!target) throw new Error(`Missing file removal: ${name}`);
+  await click(target);
+}
+
+async function fill(text: string) {
+  await act(async () => {
+    const target = textarea();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(target, text);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function upload(files: File[]) {
+  const input = host.querySelector('input[type="file"][multiple]')!;
+  Object.defineProperty(input, "files", { configurable: true, value: files });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  api.processTranscript.mockResolvedValue('{"customer_summary":"虚构摘要"}');
+  api.extractRawText.mockResolvedValue({ value: "虚构 DOCX 正文" });
+  api.saveMaterials.mockResolvedValue({ slug: "fictional-visit", customerName: draft.customerName });
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => { root.unmount(); });
+  host.remove();
+});
+
+describe("#55 首次生成的多份转写文字", () => {
+  it("一次多选 TXT/MD，后续 DOCX 先完成仍按选择顺序提交完整正文", async () => {
+    const first = deferred<ArrayBuffer>();
+    await render();
+    await upload([file("第一份.txt", "甲", () => first.promise), file("第二份.md", "乙")]);
+    await upload([file("第三份.docx", "synthetic docx")]);
+    expect(selectedNames()).toEqual(["第一份.txt", "第二份.md", "第三份.docx"]);
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
+    await act(async () => { first.resolve(bytes("甲")); });
+    expect(textarea().value).toBe("甲\n\n乙\n\n虚构 DOCX 正文");
+    expect(api.extractRawText).toHaveBeenCalledTimes(1);
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript).toHaveBeenCalledWith("甲\n\n乙\n\n虚构 DOCX 正文", expect.objectContaining({ customerName: draft.customerName }));
+  });
+
+  it("移除已读取和待读项后，迟到成功不能复活或进入生成正文", async () => {
+    const late = deferred<ArrayBuffer>();
+    await render();
+    await upload([file("保留.txt", "保留正文"), file("错选.md", "移除正文"), file("待读.txt", "", () => late.promise)]);
+    await remove("错选.md");
+    await remove("待读.txt");
+    await act(async () => { late.resolve(bytes("迟到正文")); });
+    expect(selectedNames()).toEqual(["保留.txt"]);
+    expect(textarea().value).toBe("保留正文");
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(false);
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript.mock.calls[0][0]).toBe("保留正文");
+  });
+
+  it("单份不可读阻止生成，移除失败项后可用文件仍可提交", async () => {
+    api.extractRawText.mockRejectedValueOnce(new Error("synthetic parser failure"));
+    await render();
+    await upload([file("可用.txt", "可用正文"), file("损坏.docx", "broken")]);
+    expect(selectedNames()).toEqual(["可用.txt", "损坏.docx"]);
+    expect(host.textContent).toContain("文件无法读取");
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
+    await click(button("先保存资料"));
+    expect(api.saveMaterials).not.toHaveBeenCalled();
+    expect(api.processTranscript).not.toHaveBeenCalled();
+    await remove("损坏.docx");
+    expect(textarea().value).toBe("可用正文");
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript.mock.calls[0][0]).toBe("可用正文");
+  });
+
+  it("重新选择替换失败项，同时保留之前成功的文件", async () => {
+    await render();
+    await upload([file("已有.txt", "已有正文"), file("坏.txt", "", async () => { throw new Error("unreadable"); })]);
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
+    await upload([file("追加.md", "追加正文")]);
+    expect(selectedNames()).toEqual(["已有.txt", "追加.md"]);
+    expect(textarea().value).toBe("已有正文\n\n追加正文");
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript.mock.calls[0][0]).toBe("已有正文\n\n追加正文");
+  });
+
+  it("手改后清空文件清单，迟到失败不得覆盖手工正文或恢复错误", async () => {
+    const late = deferred<ArrayBuffer>();
+    await render();
+    await upload([file("待读.txt", "", () => late.promise)]);
+    await fill("人工修正正文");
+    await act(async () => { late.reject(new Error("late failure")); });
+    expect(selectedNames()).toEqual([]);
+    expect(textarea().value).toBe("人工修正正文");
+    expect(host.textContent).not.toContain("文件无法读取");
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript.mock.calls[0][0]).toBe("人工修正正文");
+  });
+
+  it("切换方式后清空材料，旧读取完成不得回写到新的文字输入", async () => {
+    const late = deferred<ArrayBuffer>();
+    await render();
+    await upload([file("旧文件.txt", "", () => late.promise)]);
+    await click(button("上传录音文件"));
+    await click(button("上传转写文字"));
+    await fill("切换后的正文");
+    await act(async () => { late.resolve(bytes("旧文件正文")); });
+    expect(textarea().value).toBe("切换后的正文");
+    expect(selectedNames()).toEqual([]);
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript.mock.calls[0][0]).toBe("切换后的正文");
+  });
+
+  it("手工正文后移除坏文件和待读项仍保留手工正文，迟到结果不复活", async () => {
+    const late = deferred<ArrayBuffer>();
+    await render();
+    await fill("原有手工正文");
+    await upload([file("坏.txt", "", async () => { throw new Error("unreadable"); })]);
+    await remove("坏.txt");
+    expect(textarea().value).toBe("原有手工正文");
+    await upload([file("待读.txt", "", () => late.promise)]);
+    await remove("待读.txt");
+    await act(async () => { late.resolve(bytes("不能出现的正文")); });
+    expect(textarea().value).toBe("原有手工正文");
+    expect(selectedNames()).toEqual([]);
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript.mock.calls[0][0]).toBe("原有手工正文");
+  });
+
+  it("兼容旧单文件草稿，保存仍携带原文件名与原正文", async () => {
+    await render({ textInput: "旧单文件正文", textFileName: "旧纪要.txt", textFileStatus: null });
+    expect(selectedNames()).toEqual(["旧纪要.txt"]);
+    expect(textarea().value).toBe("旧单文件正文");
+    await click(button("先保存资料"));
+    expect(api.saveMaterials).toHaveBeenCalledWith(expect.objectContaining({ content: "旧单文件正文", fileName: "旧纪要.txt" }));
+  });
+
+  it("刷新遇到待读项仅提示中断，移除后可用正文继续生成且不自动请求", async () => {
+    await render({
+      textInput: "已读正文", textFileStatus: "reading", textFiles: [
+        { id: "ready", name: "已读.txt", size: 12, status: "ready", text: "已读正文" },
+        { id: "pending", name: "中断.txt", size: 12, status: "reading", text: "" },
+      ],
+    });
+    expect(host.textContent).toContain("文件读取中断");
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
+    expect(api.processTranscript).not.toHaveBeenCalled();
+    await remove("中断.txt");
+    expect(textarea().value).toBe("已读正文");
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript.mock.calls[0][0]).toBe("已读正文");
+  });
+
+  it("草稿只保存一份文件正文，重新打开恢复清单和联合输入后仍可移除", async () => {
+    await render();
+    await upload([file("第一份.txt", "首份正文"), file("第二份.md", "次份正文")]);
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+    expect(saved.textInput).toBe("");
+    expect(saved.textFiles.map((item: { text: string }) => item.text)).toEqual(["首份正文", "次份正文"]);
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await act(async () => { root.render(<AppProviders><ProcessRecording /></AppProviders>); });
+    expect(selectedNames()).toEqual(["第一份.txt", "第二份.md"]);
+    expect(textarea().value).toBe("首份正文\n\n次份正文");
+    expect(api.processTranscript).not.toHaveBeenCalled();
+    await remove("第一份.txt");
+    await click(button("使用 AI 生成客户知识包"));
+    expect(api.processTranscript.mock.calls[0][0]).toBe("次份正文");
+  });
+
+  it("超过单文件 5MB 在读取前拒绝，保留可用项且阻止提交", async () => {
+    const read = vi.fn(async () => bytes("不应读取"));
+    const large = file("超限.txt", "", read);
+    Object.defineProperty(large, "size", { value: 5 * 1024 * 1024 + 1 });
+    await render();
+    await upload([file("保留.md", "有效正文"), large]);
+    expect(read).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("文件大小超过 5MB");
+    expect(textarea().value).toBe("有效正文");
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
+    expect(api.processTranscript).not.toHaveBeenCalled();
+  });
+
+  it("单份正文恰好达到上限仍可用，追加后按合并总长阻止生成，移除后恢复", async () => {
+    const boundary = "A".repeat(MAX_VISIT_MATERIAL_LENGTH);
+    await render();
+    await upload([file("边界.txt", boundary)]);
+    expect(textarea().value.length).toBe(MAX_VISIT_MATERIAL_LENGTH);
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(false);
+    await upload([file("超出.md", "B")]);
+    expect(host.textContent).toContain("合并正文超过长度限制");
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
+    expect(api.processTranscript).not.toHaveBeenCalled();
+    await remove("超出.md");
+    expect(textarea().value.length).toBe(MAX_VISIT_MATERIAL_LENGTH);
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(false);
+  });
+});

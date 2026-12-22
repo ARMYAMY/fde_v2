@@ -41,11 +41,19 @@ function safeError(error: unknown) {
   return { status, message: value.message || "文件操作失败" };
 }
 
+// A tab may outlive its session. This optional precondition never supplies the actor.
+function uploadActorChanged(request: Request, actorId: number) {
+  const expected = request.headers.get("X-Upload-Actor");
+  return expected !== null && expected !== String(actorId);
+}
+
 export const projectFiles = new Hono();
 
 projectFiles.get("/uploads/:operationId", async c => {
   const user = await getSessionUserFromRequest(c.req.raw);
   if (!user) return c.json({ error: "请先登录" }, 401);
+  if (uploadActorChanged(c.req.raw, user.id))
+    return c.json({ error: "登录账号已变化，请切回原账号" }, 403);
   if (!env.featureProjectMemoryWrite) return c.json({ error: "项目记忆写入功能当前未启用" }, 412);
   const id = c.req.param("operationId").toLowerCase();
   const projectId = Number(c.req.query("projectId"));
@@ -62,6 +70,8 @@ projectFiles.get("/uploads/:operationId", async c => {
 projectFiles.post("/upload", async c => {
   const user = await getSessionUserFromRequest(c.req.raw);
   if (!user) return c.json({ error: "请先登录" }, 401);
+  if (uploadActorChanged(c.req.raw, user.id))
+    return c.json({ error: "登录账号已变化，请切回原账号" }, 403);
   if (!env.featureProjectMemoryWrite)
     return c.json({ error: "项目记忆写入功能当前未启用" }, 412);
   try {
