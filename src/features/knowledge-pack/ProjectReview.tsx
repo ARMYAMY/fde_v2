@@ -1,8 +1,9 @@
-import { useState } from "react";
+import "./workspace.css";
+import { useState, type ReactNode } from "react";
 import { Building2, BriefcaseBusiness, Layers3 } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { projectFields } from "@contracts/knowledgePack";
-import { reviewLabel } from "@/components/knowledge-pack/reviewFields";
+import { reviewLabel, reviewRecord } from "@/components/knowledge-pack/reviewFields";
 
 export type Scope = "customer" | "both" | "project";
 type Key = typeof projectFields[number];
@@ -12,6 +13,8 @@ export type Workspace = {
   target?: Option;
   projectName?: string;
   instruction?: string;
+  supplement?: string;
+  demo?: boolean;
   requestId?: string;
   changes?: Partial<Record<Key, string>>;
   evidence?: Partial<Record<Key, string>>;
@@ -28,14 +31,14 @@ const routes = [
 ] as const;
 
 export function ScopePicker({ value, update, disabled }: Props) {
-  return <fieldset disabled={disabled} className="mb-5 min-w-0">
-    <legend className="mb-2 text-sm font-semibold">生成范围</legend>
-    <div className="grid gap-2 sm:grid-cols-3">{routes.map(([key, title, hint, Icon]) =>
+  return <fieldset disabled={disabled} className="kp-routes">
+    <legend className="sr-only">生成范围</legend>
+    <div className="kp-choices">{routes.map(([key, title, hint, Icon]) =>
       <button key={key} type="button" aria-pressed={(value.scope ?? "customer") === key}
-        className="flex items-center gap-3 rounded-xl border bg-white p-4 text-left aria-pressed:border-[#ed1c24] aria-pressed:bg-red-50/60"
-        onClick={() => update({ scope: key, target: undefined, projectName: "", requestId: undefined })}>
-        <Icon className="size-5 shrink-0 text-primary"/><span><strong className="text-sm">{title}</strong>
-        <span className="block text-xs text-zinc-500">{hint}</span></span>
+        className="kp-choice"
+        onClick={() => { if (key !== (value.scope ?? "customer")) update({ scope: key, target: undefined, projectName: "", requestId: undefined, selected: [], omitted: [], changes: {}, evidence: {} }); }}>
+        <Icon size={21}/><span><strong>{title}</strong>
+        <small>{hint}</small></span><i aria-hidden="true"/>
       </button>)}</div>
   </fieldset>;
 }
@@ -43,7 +46,7 @@ export function ScopePicker({ value, update, disabled }: Props) {
 export function ProjectPicker({ value, update, disabled, groupId }: Props & { groupId: number | null }) {
   const query = trpc.knowledgePack.projects.useQuery(undefined, { retry: false, staleTime: 0 });
   const options = query.data?.filter(row => row.customerGroupId === groupId) ?? [];
-  return <fieldset disabled={disabled} className="grid gap-2 rounded-lg bg-zinc-50 p-3 text-sm">
+  return <fieldset disabled={disabled} className="grid gap-4 text-sm min-w-0">
     <label>项目<select className="mt-1 block h-9 w-full rounded-md border bg-white px-2"
       value={value.target?.id ?? ""} onChange={event => {
         const target = options.find(row => row.id === Number(event.target.value));
@@ -61,37 +64,102 @@ export function ProjectPicker({ value, update, disabled, groupId }: Props & { gr
   </fieldset>;
 }
 
-export function ProjectReview({ value, update, disabled, customer, original }: Props & {
-  customer: object; original: string;
+function AnalysisValue({ value }: { value: unknown }) {
+  if (Array.isArray(value)) return <ol>{value.map((item, index) =>
+    <li key={index}><AnalysisValue value={item}/></li>)}</ol>;
+  if (reviewRecord(value)) return <dl>{Object.entries(value).map(([key, item]) =>
+    <div key={key}><dt>{reviewLabel(key)}</dt><dd><AnalysisValue value={item}/></dd></div>)}</dl>;
+  return <span>{typeof value === "boolean" ? (value ? "是" : "否") : String(value ?? "—")}</span>;
+}
+
+function Analysis({ original, source }: { original: string; source: string }) {
+  let snapshot: unknown;
+  try {
+    snapshot = JSON.parse(original.slice(original.indexOf("{"), original.lastIndexOf("}") + 1));
+  } catch { snapshot = null; }
+  const pack = reviewRecord(snapshot) ? snapshot : {};
+  return <article className="kp-analysis kp-sheet">
+    <h2>本次资料分析</h2>
+    <p>以下是生成时的内容，不包含核对时的手工修改。</p>
+    {Object.entries(pack).map(([key,item]) => <details key={key} open={key === "customer_summary"}>
+      <summary>{key === "projectChanges" ? "项目建议" : reviewLabel(key)}</summary>
+      {key === "projectChanges" && reviewRecord(item)
+        ? projectFields.map(k => item[k] != null && <div key={k}><strong>{labels[k]}</strong><AnalysisValue value={item[k]}/></div>)
+        : <AnalysisValue value={item}/>}
+    </details>)}
+    {!Object.keys(pack).length && <p>无法分组显示，请查看原始 AI 响应。</p>}
+    {source && <details><summary>本次资料原文</summary><p className="whitespace-pre-wrap">{source}</p></details>}
+  </article>;
+}
+
+export function ProjectReview({ value, update, disabled, customer, original, source = "", children }: Props & {
+  customer: object; original: string; source?: string; children?: ReactNode;
 }) {
   const [analysis, setAnalysis] = useState(false);
   const [clean, setClean] = useState(false);
+  const [showCustomer, setShowCustomer] = useState(value.scope !== "both" && value.scope !== "project");
   const selected = value.selected ?? [], omitted = value.omitted ?? [];
   const keys = Object.keys(customer);
-  return <fieldset disabled={disabled} className="min-w-0 space-y-4 rounded-xl border bg-white p-5 text-sm">
-    <div className="flex flex-wrap items-center gap-4">
-      <button className="font-semibold aria-pressed:text-primary" aria-pressed={!analysis} onClick={() => setAnalysis(false)}>变更预览</button>
-      <button className="font-semibold aria-pressed:text-primary" aria-pressed={analysis} onClick={() => setAnalysis(true)}>本次资料分析</button>
-      <label className="ml-auto"><input type="checkbox" checked={clean} onChange={() => setClean(!clean)}/> 只看采纳后结果</label>
+  const chosen = keys.filter(k => !omitted.includes(k));
+  const available = projectFields.filter(k => value.changes?.[k]?.trim());
+  const count = selected.length + chosen.length;
+  const all = showCustomer ? chosen.length === keys.length : available.every(k => selected.includes(k));
+  const title = value.scope === "both" ? "变更预览" : showCustomer ? "客户变化" : "项目变化";
+  return <div className="kp-review">
+    <div className="kp-preview-tabs">
+      <button type="button" aria-pressed={!analysis} onClick={() => setAnalysis(false)}>{title}</button>
+      <button type="button" aria-pressed={analysis} onClick={() => setAnalysis(true)}>本次资料分析</button>
     </div>
-    {analysis ? <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words">{original}</pre> : <>
-      {keys.length > 0 && <div className="space-y-2"><h2 className="font-semibold">客户变化 · 选择要保存的内容</h2>
-        <div className="flex flex-wrap gap-3">{keys.filter(k => !clean || !omitted.includes(k)).map(k =>
-          <label key={k}><input type="checkbox" checked={!omitted.includes(k)} onChange={() =>
-            update({ omitted: omitted.includes(k) ? omitted.filter(v => v !== k) : [...omitted, k] })}/> {reviewLabel(k)}</label>)}</div></div>}
-      <h2 className="font-semibold">项目变化 · {value.projectName}</h2>
-      <p className="text-xs text-zinc-500">已有内容或缺少可核对原文的建议需手动勾选。未选择的项目字段保持原值。</p>
-      {projectFields.filter(k => !clean || selected.includes(k)).map(key =>
-        <div key={key} className="grid gap-2 border-t pt-3 sm:grid-cols-[8rem_1fr]">
-          <label className="font-medium"><input type="checkbox" checked={selected.includes(key)}
-            onChange={() => update({ selected: selected.includes(key) ? selected.filter(k => k !== key) : [...selected, key] })}/> {labels[key]}</label>
-          <div className="min-w-0 space-y-1">
-            {!clean && value.target?.[key] && <p className="whitespace-pre-wrap break-words text-zinc-500">当前值 · {value.target[key]}</p>}
-            <textarea aria-label={labels[key]} value={value.changes?.[key] ?? ""} placeholder="暂无建议，可手动补充"
-              className="w-full rounded-lg border bg-zinc-50 p-2" onChange={e => update({ changes: { ...value.changes, [key]: e.target.value } })}/>
-            {!clean && value.evidence?.[key] && <blockquote className="border-l-2 pl-2 text-xs text-zinc-500">原文 · {value.evidence[key]}</blockquote>}
-          </div>
-        </div>)}
+    {analysis ? <Analysis original={original} source={source}/> : <>
+      <fieldset className="kp-toolbar" disabled={disabled}>
+        {value.scope === "both" && <div className="kp-toggle">
+          <button type="button" aria-pressed={showCustomer} onClick={() => setShowCustomer(true)}>客户 {chosen.length}</button>
+          <button type="button" aria-pressed={!showCustomer} onClick={() => setShowCustomer(false)}>项目 {selected.length}</button>
+        </div>}
+        <span>已选 <strong>{count}</strong> 项</span>
+        <button type="button" className="kp-bulk" disabled={showCustomer ? !keys.length : !available.length}
+          onClick={() => update(showCustomer ? { omitted: all ? keys : [] } : { selected: all ? [] : available })}>
+          {all ? "取消全选" : "全选"}
+        </button>
+        <label><input type="checkbox" checked={clean} onChange={() => setClean(!clean)}/> 只看采纳后结果</label>
+      </fieldset>
+      {showCustomer ? <>
+        {!clean && keys.length > 0 && <fieldset className="kp-customer-fields" disabled={disabled}>
+          <legend>选择要写入本次拜访的内容</legend>
+          {keys.map(k => <label key={k}>
+            <input type="checkbox" checked={!omitted.includes(k)} onChange={() =>
+              update({ omitted: omitted.includes(k) ? omitted.filter(v => v !== k) : [...omitted, k] })}/>
+            {reviewLabel(k)}
+          </label>)}
+        </fieldset>}
+        {clean ? <article className="kp-analysis kp-sheet">
+          <h2>已选客户内容</h2>
+          {chosen.length ? <AnalysisValue value={Object.fromEntries(Object.entries(customer).filter(([k]) => chosen.includes(k)))}/> : <p>尚未选择客户内容。</p>}
+        </article> : children}
+      </> : <fieldset className="kp-sheet kp-project" disabled={disabled}>
+        <h2>项目概览 · {value.projectName}</h2>
+        {!clean && <p>核对当前值与原文后再勾选。未勾选的字段保留原值。</p>}
+        {projectFields.map(key => {
+          const current = value.target?.[key] ?? "";
+          const next = value.changes?.[key] ?? "";
+          const checked = selected.includes(key);
+          if (clean) return <div key={key}><strong>{labels[key]}</strong>
+            <p className="whitespace-pre-wrap">{(checked ? next : current) || "—"}</p></div>;
+          return <section key={key} data-selected={checked}>
+            <label><input type="checkbox" checked={checked} onChange={() =>
+              update({ selected: checked ? selected.filter(k => k !== key) : [...selected, key] })}/> {labels[key]}</label>
+            <div>
+              {current && <p>当前值 · {current}</p>}
+              <textarea aria-label={labels[key]} value={next} placeholder="暂无建议，可手动补充"
+                maxLength={key === "currentSituation" ? 5000 : 500}
+                onChange={e => update({ changes: { ...value.changes, [key]: e.target.value } })}/>
+              {value.evidence?.[key] && <blockquote>原文 · {value.evidence[key]}</blockquote>}
+              {next && current && next !== current && <button type="button" className="kp-link"
+                onClick={() => update({ selected: selected.filter(k => k !== key) })} disabled={!checked}>保留原值</button>}
+            </div>
+          </section>;
+        })}
+      </fieldset>}
     </>}
-  </fieldset>;
+  </div>;
 }

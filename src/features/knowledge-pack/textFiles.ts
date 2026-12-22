@@ -8,15 +8,16 @@ export interface TextFileEntry {
   status: 'reading' | 'ready' | 'invalid';
   text: string;
   error?: string;
+  excluded?: boolean;
 }
 
 export function textFileInput(files: TextFileEntry[]) {
-  const textInput = files.filter(file => file.status === 'ready').map(file => file.text).join('\n\n');
+  const textInput = files.filter(file => file.status === 'ready' && !file.excluded).map(file => file.text).join('\n\n');
   const tooLong = textInput.length > MAX_VISIT_MATERIAL_LENGTH;
   return {
     textFiles: files,
     textInput,
-    textFileName: files.length === 1 && files[0].status === 'ready' ? files[0].name : null,
+    textFileName: files.length === 1 && !files[0].excluded && files[0].status === 'ready' ? files[0].name : null,
     textFileStatus: files.some(file => file.status === 'reading') ? 'reading' as const
       : files.some(file => file.status === 'invalid') || tooLong ? 'invalid' as const : null,
     error: files.find(file => file.status === 'invalid')?.error
