@@ -80,7 +80,8 @@ it("accumulates selected facts, rejects stale edits and keeps the old version af
   expect(() => apply({...second,reviewId:"other"})).toThrow();
   const next = await read();
   expect(next.items.map(i => i.value)).toEqual(["保留旧值","二访"]);
-  const client = new QueryClient();
+  // This server render consumes the just-fetched request-scoped result without a second request.
+  const client = new QueryClient({defaultOptions:{queries:{refetchOnMount:false}}});
   const load = async ({customerGroupId}:{customerGroupId:number}) => router.createCaller({
     user:actor,req:new Request("http://fixture.invalid"),resHeaders:new Headers(),
   }).knowledgeSnapshot({customerGroupId});
