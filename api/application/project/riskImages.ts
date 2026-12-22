@@ -193,16 +193,24 @@ export async function recoverRiskImage(actor: ProjectActor, input: RiskImageInpu
   if (!complete) await cleanupRiskImage(actor, input);
   return riskImageOperation(actor, input)!;
 }
-export async function deleteRiskImage(actor: ProjectActor, input: RiskImageInput) {
+export function abandonRiskImageUpload(actor: ProjectActor, input: RiskImageInput) {
+  return retireRiskImage(actor, input, "failed");
+}
+export function deleteRiskImage(actor: ProjectActor, input: RiskImageInput) {
+  return retireRiskImage(actor, input, "active");
+}
+async function retireRiskImage(actor: ProjectActor, input: RiskImageInput, expected: "failed" | "active") {
   repo.riskImageTransaction(store => {
     authorize(store, actor, input, "edit");
     const row = store.find(input);
     if (!row) missing();
-    if (row.state === "uploading") conflict("图片正在上传，请等待结果后删除");
-    if (row.state !== "deleted") {
-      store.update(row.id, { state: "deleted" });
-      store.audit(actor.id, input.riskId, "image_delete", { key: input.key }, null);
+    if (row.state === "deleted") return;
+    // A retry can publish the same key while an old confirmation dialog is open.
+    if (row.state !== expected) {
+      conflict(expected === "failed" ? "上传状态已变化，不能放弃，请核对最新结果" : "图片尚未生效，请核对上传结果");
     }
+    store.update(row.id, { state: "deleted" });
+    store.audit(actor.id, input.riskId, "image_delete", { key: input.key, state: row.state }, null);
   });
   try { await cleanupRiskImage(actor, input); } catch { /* association is retired; report pending cleanup */ }
   return riskImageOperation(actor, input)!;
