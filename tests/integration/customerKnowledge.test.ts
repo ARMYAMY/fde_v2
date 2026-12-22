@@ -125,3 +125,21 @@ it("honors the current owner over legacy visit ownership and never truncates rev
   apply({...restored,reviewId:"a".repeat(128)});
   expect((await read()).items).toHaveLength(2);
 });
+
+it.each(["overview","profile"] as const)("refills deleted %s only from its current tombstone",async fieldKey => {
+  const input = await initial();
+  const first = apply({...input,items:[{fieldKey,operation:"create",candidateKey:"C",value:"原值"}]});
+  apply({...input,reviewId:"delete",expectedSnapshotVersion:first.snapshotVersion,
+    items:[{fieldKey,operation:"remove",candidateKey:"D",itemId:"main",expectedVersion:1}]});
+  const empty = await read();
+  expect(empty.items).toEqual([]);
+  expect(empty.deletedSlots).toEqual([{fieldKey,itemId:"main",revision:2}]);
+  const refill:KnowledgeChange = {...input,reviewId:"refill",expectedSnapshotVersion:empty.snapshotVersion,
+    items:[{fieldKey,operation:"update",candidateKey:"U",itemId:"main",expectedVersion:2,value:"重新确认"}]};
+  expect(() => apply({...refill,items:[{...refill.items[0],expectedVersion:1}]})).toThrow();
+  apply(refill);
+  expect((await read()).items).toMatchObject([{fieldKey,revision:3,value:"重新确认"}]);
+  expect(() => apply({...refill,reviewId:"stale"})).toThrow();
+  expect(db.select().from(revisions).orderBy(revisions.revision).all().map(r => r.value))
+    .toEqual(["原值",null,"重新确认"]);
+});

@@ -42,6 +42,9 @@ function readIn(tx:AppTransaction, actor:CustomerActor, groupId:number) {
     customerGroupId:groupId,
     snapshotVersion:createHash("sha256").update(JSON.stringify([groupId,group,
       rows.map(r => [r.field,r.itemId,r.revision])])).digest("hex"),
+    deletedSlots:rows.flatMap(r => r.value === null && (r.field === "overview" || r.field === "profile") &&
+      r.itemId === "main" && r.sources.length && r.sources.every(s => readable(s))
+      ? [{fieldKey:r.field,itemId:"main" as const,revision:r.revision}] : []),
     items:rows.flatMap(r => r.value !== null && r.sources.length && r.sources.every(s => readable(s))
       ? [{fieldKey:r.field,itemId:r.itemId,revision:r.revision,value:r.value,sourceRefs:r.sources}] : []),
   };
@@ -76,7 +79,9 @@ export function applyCustomerKnowledgeIn(tx:AppTransaction, actor:CustomerActor,
     if (tx.select({id:revisions.itemId}).from(revisions).where(and(eq(revisions.reviewId,reviewId),
         eq(revisions.candidateKey,candidateKey))).get()) conflict();
     const old = rows.find(r => r.field === field && r.itemId === itemId);
-    if (creating ? !!old : !old || old.value === null || old.revision !== item.expectedVersion) conflict();
+    // Refill a deleted singleton by updating its explicit tombstone revision.
+    if (creating ? !!old : !old || old.revision !== item.expectedVersion) conflict();
+    if (old && old.value === null && (!single || operation !== "update")) conflict();
     if (old && !old.sources.every(s => readable(s))) deny();
     const sources = operation === "addEvidence" && old ? [...old.sources] : [];
     if (sources.some(s => s.visitId === source.visitId && s.batchId === source.batchId &&

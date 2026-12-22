@@ -20,5 +20,6 @@ export type FactField = z.infer<typeof factField>;
 export type KnowledgeSnapshot = {
   customerGroupId:number;
   snapshotVersion:string;
+  deletedSlots?:Array<{fieldKey:"overview"|"profile";itemId:"main";revision:number}>;
   items:Array<{fieldKey:FactField; itemId:string; revision:number; value:string; sourceRefs:Source[]}>;
 };
