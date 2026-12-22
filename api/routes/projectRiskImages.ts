@@ -4,7 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { RiskImagesScope, RiskImageOperation } from "../../contracts/projectRiskImages";
 import { getSessionUserFromRequest } from "../context";
 import { listRiskImages, riskImageOperation, readRiskImage, uploadRiskImage, deleteRiskImage,
-  cleanupRiskImage, recoverRiskImage } from "../application/project/riskImages";
+  cleanupRiskImage, recoverRiskImage, abandonRiskImageUpload } from "../application/project/riskImages";
 
 export const projectRiskImages = new Hono();
 projectRiskImages.use("*", bodyLimit({ maxSize: 11 * 1024 * 1024 }));
@@ -46,6 +46,10 @@ projectRiskImages.post("/:projectId/:riskId/operations/:key/recover", async c =>
 projectRiskImages.post("/:projectId/:riskId/operations/:key/cleanup", async c => {
   const user = (await getSessionUserFromRequest(c.req.raw))!;
   return c.json(await cleanupRiskImage(user, RiskImageOperation.parse(c.req.param())));
+});
+projectRiskImages.post("/:projectId/:riskId/operations/:key/abandon", async c => {
+  const user = (await getSessionUserFromRequest(c.req.raw))!;
+  return c.json(await abandonRiskImageUpload(user, RiskImageOperation.parse(c.req.param())));
 });
 projectRiskImages.delete("/:projectId/:riskId/images/:key", async c => {
   const user = (await getSessionUserFromRequest(c.req.raw))!;
