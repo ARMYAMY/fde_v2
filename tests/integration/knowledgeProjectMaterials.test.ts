@@ -118,6 +118,52 @@ it("refuses inconsistent sequence state instead of guessing a project ID", () =>
   expect(reserveProjectId(db, second, allow)).toBeGreaterThan(id);
 });
 
+it.each([
+  ["rewound", "UPDATE sqlite_sequence SET seq=9 WHERE name='projects'"],
+  ["missing", "DELETE FROM sqlite_sequence WHERE name='projects'"],
+  ["duplicate", "INSERT INTO sqlite_sequence(name,seq) VALUES ('projects',10)"],
+  ["numeric text", "UPDATE sqlite_sequence SET seq='10' WHERE name='projects'"],
+  ["real", "UPDATE sqlite_sequence SET seq=10.0 WHERE name='projects'"],
+  ["null", "UPDATE sqlite_sequence SET seq=NULL WHERE name='projects'"],
+  ["unsafe", "UPDATE sqlite_sequence SET seq=9007199254740992 WHERE name='projects'"],
+])("blocks reuse and consumption with a %s sequence until restored", (_, damage) => {
+  db.transaction(tx => project(tx, 9));
+  const id = reserveProjectId(db, key, allow);
+  expect(id).toBe(10);
+  const sequence = sqlite.prepare("SELECT seq, typeof(seq) AS kind FROM sqlite_sequence WHERE name='projects'");
+  sqlite.exec(damage);
+  const before = sequence.all();
+  const insert = vi.fn((value: number) => value);
+  const conflict = expect.objectContaining({ code: "CONFLICT" });
+  expect(() => reserveProjectId(peer, key, allow)).toThrow(conflict);
+  expect(() => peer.transaction(tx => consumeProjectReservationIn(
+    tx, key, { projectId: id, customerGroupId: 1 }, insert
+  ))).toThrow(conflict);
+  expect(insert).not.toHaveBeenCalled();
+  expect(sequence.all()).toEqual(before);
+
+  sqlite.exec("DELETE FROM sqlite_sequence WHERE name='projects'; INSERT INTO sqlite_sequence(name,seq) VALUES ('projects',10)");
+  expect(reserveProjectId(peer, key, allow)).toBe(id);
+  expect(sequence.all()).toEqual([{ seq: id, kind: "integer" }]);
+  expect(sqlite.prepare("SELECT project_id,consumed_at FROM knowledge_project_reservations").all())
+    .toEqual([{ project_id: id, consumed_at: null }]);
+  expect(db.transaction(tx => project(tx))).toBe(id + 1);
+  expect(peer.transaction(tx => consume(tx, id))).toBe(id);
+});
+
+it("checks all reserved IDs, but needs no spare ID to resume at the safe integer limit", () => {
+  const first = reserveProjectId(db, key, allow);
+  sqlite.exec("UPDATE sqlite_sequence SET seq=9007199254740990 WHERE name='projects'");
+  const last = reserveProjectId(db, second, allow);
+  expect(last).toBe(Number.MAX_SAFE_INTEGER);
+  sqlite.exec("UPDATE sqlite_sequence SET seq=1 WHERE name='projects'");
+  expect(() => reserveProjectId(peer, key, allow)).toThrow(expect.objectContaining({ code: "CONFLICT" }));
+  sqlite.exec("UPDATE sqlite_sequence SET seq=9007199254740991 WHERE name='projects'");
+  expect(reserveProjectId(peer, key, allow)).toBe(first);
+  expect(reserveProjectId(peer, second, allow)).toBe(last);
+  expect(peer.transaction(tx => consume(tx, last, second))).toBe(last);
+});
+
 it("checks request identity and current access before returning or consuming a reservation", () => {
   expect(() => reserveProjectId(db, key, deny)).toThrow();
   expect(sqlite.prepare("SELECT 1 FROM knowledge_project_reservations").get()).toBeUndefined();

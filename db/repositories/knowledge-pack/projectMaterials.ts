@@ -42,6 +42,14 @@ function approvedActor(tx: AppTransaction, actorId: number) {
   return actor;
 }
 
+// A restored sequence must cover every issued ID before we prepare files or
+// consume a reservation. Only allocating a new ID needs room to increment.
+const validProjectSequence = sql`name = 'projects' AND typeof(seq) = 'integer'
+  AND seq BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
+  AND (SELECT count(*) FROM sqlite_sequence WHERE name = 'projects') = 1
+  AND NOT EXISTS (SELECT 1 FROM projects WHERE id > sqlite_sequence.seq)
+  AND NOT EXISTS (SELECT 1 FROM knowledge_project_reservations WHERE project_id > sqlite_sequence.seq)`;
+
 function pendingReservation(tx: AppTransaction, key: ProjectReservationKey) {
   if (!validRef(key.reviewId) || !validRef(key.requestId) || !validHash(key.requestHash))
     throw new TRPCError({ code: "BAD_REQUEST" });
@@ -51,7 +59,8 @@ function pendingReservation(tx: AppTransaction, key: ProjectReservationKey) {
     SELECT project_id AS id, review_id AS review, request_hash AS hash
     FROM knowledge_project_reservations WHERE actor_id = ${key.actorId} AND request_id = ${key.requestId}`);
   if (row && (row.review !== key.reviewId || row.hash !== key.requestHash ||
-    tx.get(sql`SELECT 1 FROM projects WHERE id = ${row.id}`))) conflict();
+    tx.get(sql`SELECT 1 FROM projects WHERE id = ${row.id}`) ||
+    !tx.get(sql`SELECT 1 FROM sqlite_sequence WHERE ${validProjectSequence}`))) conflict();
   return row?.id;
 }
 
@@ -69,10 +78,7 @@ export function reserveProjectId(db: AppDatabase, key: ProjectReservationKey, au
     tx.run(sql`INSERT INTO sqlite_sequence(name, seq)
       SELECT 'projects', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'projects')`);
     const next = tx.get<{ id: number }>(sql`UPDATE sqlite_sequence SET seq = seq + 1
-      WHERE name = 'projects' AND typeof(seq) = 'integer' AND seq BETWEEN 0 AND 9007199254740990
-        AND (SELECT count(*) FROM sqlite_sequence WHERE name = 'projects') = 1
-        AND NOT EXISTS (SELECT 1 FROM projects WHERE id > sqlite_sequence.seq)
-        AND NOT EXISTS (SELECT 1 FROM knowledge_project_reservations WHERE project_id > sqlite_sequence.seq)
+      WHERE ${validProjectSequence} AND seq < ${Number.MAX_SAFE_INTEGER}
       RETURNING seq AS id`);
     if (!next || !validId(next.id)) conflict();
     tx.run(sql`INSERT INTO knowledge_project_reservations
