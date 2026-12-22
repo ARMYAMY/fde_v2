@@ -20,7 +20,7 @@ function ReviewSession({source}:Props) {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const editingVersion = useRef<number|null>(null);
-  const pending = useRef<Submission|null>(null);
+  const [pending,setPending] = useState<Submission|null>(null);
   const lock = useRef(false);
   const review = query.data;
   async function submit() {
@@ -31,13 +31,13 @@ function ReviewSession({source}:Props) {
     try {
       if (!review) await client.knowledgePack.prepareReview.mutate(source);
       else {
-        const input = pending.current ?? {reviewId:review.reviewId,expectedReviewVersion:editingVersion.current ?? review.version,
+        const input = pending ?? {reviewId:review.reviewId,expectedReviewVersion:editingVersion.current ?? review.version,
           requestId:crypto.randomUUID(),decisions:Object.entries(choices).map(([candidateKey,decision])=>
             ({candidateKey,decision}))};
-        const prior = pending.current ? await client.knowledgePack.getReceipt.query({requestId:input.requestId}) : null;
-        pending.current = input;
+        const prior = pending ? await client.knowledgePack.getReceipt.query({requestId:input.requestId}) : null;
+        setPending(input);
         if (!prior) await client.knowledgePack.adopt.mutate(input);
-        pending.current = null;
+        setPending(null);
         editingVersion.current = null;
         setChoices({});
       }
@@ -56,7 +56,7 @@ function ReviewSession({source}:Props) {
     <h2>材料第 {source.version} 版 · 逐项核对</h2>
     {review?.stale && <p role="alert">来源已变化，请返回原拜访核对最新版本。</p>}
     {review && <p>已采纳和已拒绝的条目不能重复处理。暂缓项可下次继续核对。</p>}
-    <fieldset disabled={busy || !!pending.current || review?.stale} className="grid gap-3">
+    <fieldset disabled={busy || !!pending || review?.stale} className="grid gap-3">
       {review?.candidates.map(c=><article key={c.candidateKey} className="border-t py-3">
         <p className="whitespace-pre-wrap break-words">{c.content}</p>
         {c.evidence && <blockquote className="text-sm text-zinc-600">原文 · {c.evidence.quote}</blockquote>}
@@ -78,10 +78,10 @@ function ReviewSession({source}:Props) {
     {error && <p role="alert">{error}</p>}
     <div className="kp-actions">
       <button type="button" disabled={busy} onClick={()=>{
-        setChoices({}); editingVersion.current=null; pending.current=null; setError(""); void query.refetch();
+        setChoices({}); editingVersion.current=null; setPending(null); setError(""); void query.refetch();
       }}>重新读取</button>
       <button type="button" disabled={busy || review?.stale || (!!review && !Object.keys(choices).length)}
-        onClick={()=>void submit()}>{pending.current ? "查回执并重试" : review ? "保存核对决定" : "开始核对"}</button>
+        onClick={()=>void submit()}>{pending ? "查回执并重试" : review ? "保存核对决定" : "开始核对"}</button>
     </div>
   </section>;
 }
