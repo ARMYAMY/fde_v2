@@ -861,8 +861,8 @@ function CustomerMasterSummary({ master, onOpenVisits }: {
         <div><dt className="sr-only">所属行业</dt><dd className="rounded-md bg-slate-100 px-2.5 py-1.5">{master.industry ?? '行业未记录'}</dd></div>
         <div className="flex gap-1"><dt>重点方向阶段 ·</dt><dd>{master.focusStageName || '待明确'}</dd></div>
         <div className="flex gap-1"><dt><span className="sr-only">客户负责人</span><span aria-hidden="true">跟进人</span></dt><dd>{master.initialFollowerName || '未指定'}</dd></div>
-        <div><dt className="sr-only">最近拜访</dt><dd><button type="button" onClick={onOpenVisits} className="text-left hover:text-[#ed1c24]">
-          最近拜访 {master.lastVisitAt ? overviewVisitDate({ visitAt: master.lastVisitAt }).replace('拜访 ', '') : '暂无'} →
+        <div className="flex gap-1"><dt>最近拜访</dt><dd><button type="button" onClick={onOpenVisits} className="text-left hover:text-[#ed1c24]">
+          {master.lastVisitAt ? overviewVisitDate({ visitAt: master.lastVisitAt }).replace('拜访 ', '') : '—'}
         </button></dd></div>
         <div><dt className="sr-only">拜访数</dt><dd>{master.visits.length} 次拜访</dd></div>
       </dl>
