@@ -23,32 +23,49 @@ function readIn(tx:AppTransaction, actor:CustomerActor, groupId:number) {
   if (!account || account.status !== "approved" || account.role !== actor.role || !group ||
       !canEditGroupChild(actor,groupId,tx)) deny();
   const rows = currentFacts(tx,groupId);
-  const allowed = new Map<string,boolean>();
-  function readable(source:Source, review = false) {
+  type Access = "missing" | "denied" | "allowed";
+  const access = new Map<string,Access>();
+  function sourceAccess(source:Source, review = false):Access {
     const key = JSON.stringify([source.visitId,source.batchId,source.version,review]);
-    if (!allowed.has(key)) {
+    if (!access.has(key)) {
       const {visit,assignments} = readVisitMaterialAccess(tx,source.visitId);
-      allowed.set(key,!!visit && visit.source !== "deleted" && visit.customerGroupId === groupId &&
+      // This lookup is unfiltered. Only an absent visit qualifies for recovery.
+      if (!visit) {
+        access.set(key,"missing");
+        return "missing";
+      }
+      const allowed = visit.source !== "deleted" && visit.customerGroupId === groupId &&
         !!fixedVisit(tx,groupId,source) && canReadRawDataFor(actor,{
           creatorUserId:visit.creatorUserId, assignedUserIds:assignments.map(a => a.userId),
         }) && (!review || canReviewVisitFor(actor,{
           creatorUserId:visit.creatorUserId,
           projectManagerUserIds:assignments.filter(a => a.role === "project_manager").map(a => a.userId),
-        })));
+        }));
+      access.set(key,allowed ? "allowed" : "denied");
     }
-    return allowed.get(key);
+    return access.get(key)!;
   }
+  const readable = (s:Source, review = false) => sourceAccess(s,review) === "allowed";
+  // Never expose the previous value or its references. A surviving inaccessible
+  // source blocks recovery even when another visit was physically deleted.
+  const recoverable = new Set(rows.filter(r => {
+    if (r.itemId !== "main" || (r.field !== "overview" && r.field !== "profile")) return false;
+    const states = r.sources.map(s => sourceAccess(s));
+    return states.includes("missing") && !states.includes("denied");
+  }));
   const snapshot:KnowledgeSnapshot = {
     customerGroupId:groupId,
     snapshotVersion:createHash("sha256").update(JSON.stringify([groupId,group,
-      rows.map(r => [r.field,r.itemId,r.revision])])).digest("hex"),
-    deletedSlots:rows.flatMap(r => r.value === null && (r.field === "overview" || r.field === "profile") &&
-      r.itemId === "main" && r.sources.length && r.sources.every(s => readable(s))
+      rows.map(r => recoverable.has(r) ? [r.field,r.itemId,r.revision,"missing"] :
+        [r.field,r.itemId,r.revision])])).digest("hex"),
+    deletedSlots:rows.flatMap(r => (r.field === "overview" || r.field === "profile") &&
+      r.itemId === "main" && (recoverable.has(r) ||
+        (r.value === null && r.sources.length && r.sources.every(s => readable(s))))
       ? [{fieldKey:r.field,itemId:"main" as const,revision:r.revision}] : []),
     items:rows.flatMap(r => r.value !== null && r.sources.length && r.sources.every(s => readable(s))
       ? [{fieldKey:r.field,itemId:r.itemId,revision:r.revision,value:r.value,sourceRefs:r.sources}] : []),
   };
-  return {snapshot,rows,readable};
+  return {snapshot,rows,readable,recoverable};
 }
 
 export function knowledgeSnapshot(actor:CustomerActor, groupId:number) {
@@ -59,7 +76,7 @@ export function knowledgeSnapshot(actor:CustomerActor, groupId:number) {
 export function applyCustomerKnowledgeIn(tx:AppTransaction, actor:CustomerActor, raw:KnowledgeChange) {
   const input = knowledgeChange.parse(raw);
   const {customerGroupId:groupId,reviewId,source} = input;
-  const {snapshot,rows,readable} = readIn(tx,actor,groupId);
+  const {snapshot,rows,readable,recoverable} = readIn(tx,actor,groupId);
   if (!readable(source,true)) deny();
   if (input.expectedSnapshotVersion !== snapshot.snapshotVersion) conflict();
   const touched = new Set<string>();
@@ -82,7 +99,8 @@ export function applyCustomerKnowledgeIn(tx:AppTransaction, actor:CustomerActor,
     // Refill a deleted singleton by updating its explicit tombstone revision.
     if (creating ? !!old : !old || old.revision !== item.expectedVersion) conflict();
     if (old && old.value === null && (!single || operation !== "update")) conflict();
-    if (old && !old.sources.every(s => readable(s))) deny();
+    if (old && !(operation === "update" && recoverable.has(old)) &&
+        !old.sources.every(s => readable(s))) deny();
     const sources = operation === "addEvidence" && old ? [...old.sources] : [];
     if (sources.some(s => s.visitId === source.visitId && s.batchId === source.batchId &&
         s.version === source.version)) conflict();

@@ -11,9 +11,12 @@ import { visitMaterials, visitMaterialBatches, visitMaterialVersions } from "@db
 import { applyCustomerKnowledgeIn } from "../../api/application/customer/knowledgeSnapshot";
 import { knowledgeSnapshotProcedure } from "../../api/interfaces/customer/knowledgeSnapshot";
 import { createRouter } from "../../api/middleware";
+import { customerRouter } from "../../api/routers/customer";
+import { eq } from "drizzle-orm";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import type { KnowledgeChange } from "@contracts/customerKnowledge";
 
+vi.mock("../../api/services/analysisWorker", () => ({enqueueAnalysis:vi.fn()}));
 vi.mock("../../api/queries/connection", async original => {
   const actual = await original<typeof import("../../api/queries/connection")>();
   const { default: Database } = await import("better-sqlite3");
@@ -47,7 +50,7 @@ beforeEach(() => {
     passwordHash:"test",status:"approved",role:"user",tokenVersion:0}).run();
   db.insert(schema.customerGroups).values({id:1,name:"测试",normalizedName:"测试"}).run();
   db.insert(schema.customerMasterProfiles).values({customerGroupId:1,initialFollowerUserId:1}).run();
-  for (const visitId of [1,2]) {
+  for (const visitId of [1,2,3]) {
     db.insert(schema.customers).values({id:visitId,customerGroupId:1,userId:1,
       name:"测试",slug:"visit"+visitId,data:{customer_summary:"未确认稿"}}).run();
     db.insert(visitMaterials).values({visitId,version:1,content:"测试",requestHash:"demo"}).run();
@@ -142,4 +145,62 @@ it.each(["overview","profile"] as const)("refills deleted %s only from its curre
   expect(() => apply({...refill,reviewId:"stale"})).toThrow();
   expect(db.select().from(revisions).orderBy(revisions.revision).all().map(r => r.value))
     .toEqual(["原值",null,"重新确认"]);
+});
+
+async function deleteVisitA() {
+  db.update(schema.users).set({role:"admin"}).where(eq(schema.users.id,2)).run();
+  const admin = customerRouter.createCaller({
+    user:{...actor,id:2,role:"admin"},req:new Request("http://fixture.invalid"),resHeaders:new Headers(),
+  });
+  await admin.delete({slug:"visit1"});
+  expect(db.select().from(visitMaterialVersions).where(eq(visitMaterialVersions.visitId,1)).all()).toEqual([]);
+}
+
+it.each(["overview","profile"] as const)("recovers %s from B only after physical deletion of A",async fieldKey => {
+  const input = await initial();
+  const first = apply({...input,items:[{fieldKey,operation:"create",candidateKey:"A",value:"原值"}]});
+  const refill:KnowledgeChange = {...input,reviewId:"from-B",source:{visitId:2,batchId:2,version:1},
+    expectedSnapshotVersion:first.snapshotVersion,
+    items:[{fieldKey,operation:"update",candidateKey:"B",itemId:"main",expectedVersion:1,value:"新值"}]};
+  // Lose access to A while retaining edit rights to the group and review rights to B.
+  db.update(schema.customers).set({userId:2}).where(eq(schema.customers.id,1)).run();
+  expect(await read()).toMatchObject({items:[],deletedSlots:[]});
+  expect(() => apply(refill)).toThrow(/无法访问/);
+  db.update(schema.customers).set({userId:1}).where(eq(schema.customers.id,1)).run();
+  expect((await read()).items[0].value).toBe("原值");
+
+  await deleteVisitA();
+  const empty = await read();
+  expect(empty.items).toEqual([]);
+  expect(empty.deletedSlots).toEqual([{fieldKey,itemId:"main",revision:1}]);
+  expect(() => apply(refill)).toThrow(/重新核对/);
+  const retry = {...refill,expectedSnapshotVersion:empty.snapshotVersion};
+  const item = retry.items[0];
+  expect(() => apply({...retry,items:[{...item,expectedVersion:2}]})).toThrow(/重新核对/);
+  expect(() => apply({...retry,source:input.source})).toThrow(/无法访问/);
+  expect(() => apply({...retry,items:[{...item,operation:"addEvidence",value:undefined}]})).toThrow(/无法访问/);
+  expect(() => db.transaction(tx => {
+    applyCustomerKnowledgeIn(tx,actor,retry);
+    throw Error("late");
+  })).toThrow("late");
+  expect(await read()).toEqual(empty);
+  apply(retry);
+  expect((await read()).items).toEqual([{fieldKey,itemId:"main",revision:2,value:"新值",sourceRefs:[retry.source]}]);
+  expect(db.select().from(revisions).orderBy(revisions.revision).all().map(r => r.value)).toEqual(["原值","新值"]);
+  expect(() => apply({...retry,reviewId:"stale"})).toThrow(/重新核对/);
+});
+
+it("does not recover over a surviving inaccessible source",async () => {
+  const input = await initial();
+  const first = apply({...input,items:[input.items[1]]});
+  const slot = {fieldKey:"overview",itemId:"main",candidateKey:"second"} as const;
+  apply({...input,reviewId:"evidence",expectedSnapshotVersion:first.snapshotVersion,
+    source:{visitId:2,batchId:2,version:1},items:[{...slot,operation:"addEvidence",expectedVersion:1}]});
+  await deleteVisitA();
+  db.update(schema.customers).set({userId:2}).where(eq(schema.customers.id,2)).run();
+  const hidden = await read();
+  expect(hidden).toMatchObject({items:[],deletedSlots:[]});
+  expect(() => apply({...input,reviewId:"blocked",expectedSnapshotVersion:hidden.snapshotVersion,
+    source:{visitId:3,batchId:3,version:1},items:[{...slot,operation:"update",expectedVersion:2,value:"覆盖"}]}))
+    .toThrow(/无法访问/);
 });
