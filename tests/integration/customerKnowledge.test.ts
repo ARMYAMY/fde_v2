@@ -113,3 +113,15 @@ it("rejects mismatched sources, hides deleted sources and rechecks ownership",as
   await expect(read()).rejects.toMatchObject({code:"FORBIDDEN"});
   expect(() => apply(input)).toThrow();
 });
+
+it("honors the current owner over legacy visit ownership and never truncates review IDs",async () => {
+  const input = await initial();
+  expect(() => apply({...input,reviewId:"a".repeat(129)})).toThrow();
+  db.update(schema.customerMasterProfiles).set({initialFollowerUserId:2}).run();
+  await expect(read()).rejects.toMatchObject({code:"FORBIDDEN"});
+  expect(() => apply(input)).toThrow();
+  db.update(schema.customerMasterProfiles).set({initialFollowerUserId:null}).run();
+  const restored = await initial();
+  apply({...restored,reviewId:"a".repeat(128)});
+  expect((await read()).items).toHaveLength(2);
+});

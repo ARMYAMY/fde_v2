@@ -3,11 +3,10 @@ import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 import { knowledgeChange, type KnowledgeChange, type KnowledgeSnapshot, type Source } from "@contracts/customerKnowledge";
 import { currentFacts, fixedVisit, knowledgeAccess, revisions } from "@db/repositories/customer/knowledgeRevisions";
-import { canMaintainMaster } from "../../../domain/customer/masterAccess";
 import { getDb, type AppTransaction } from "../../queries/connection";
 import { readVisitMaterialAccess } from "@db/repositories/customer/visitMaterialRuns";
 import { canReadRawDataFor, canReviewVisitFor } from "../../services/visitAccessPolicy";
-import { canWriteCustomerGroupIn, type CustomerActor } from "../../services/customerPolicy";
+import { canEditGroupChild, type CustomerActor } from "../../services/customerPolicy";
 
 function deny():never {
   throw new TRPCError({code:"FORBIDDEN",message:"当前账号无法访问该客户或材料版本"});
@@ -22,7 +21,7 @@ function invalid():never {
 function readIn(tx:AppTransaction, actor:CustomerActor, groupId:number) {
   const {account,group} = knowledgeAccess(tx,groupId,actor.id);
   if (!account || account.status !== "approved" || account.role !== actor.role || !group ||
-      !canMaintainMaster(actor,group.owner,group.owner == null && canWriteCustomerGroupIn(actor,groupId,tx))) deny();
+      !canEditGroupChild(actor,groupId,tx)) deny();
   const rows = currentFacts(tx,groupId);
   const allowed = new Map<string,boolean>();
   function readable(source:Source, review = false) {

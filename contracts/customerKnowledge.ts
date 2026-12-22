@@ -11,7 +11,7 @@ const item = z.object({
 }).strict();
 
 export const knowledgeChange = knowledgeGroup.extend({
-  expectedSnapshotVersion:key, reviewId:key, source:knowledgeSource,
+  expectedSnapshotVersion:key, reviewId:key.max(128), source:knowledgeSource,
   items:z.array(item).min(1).max(100),
 });
 export type KnowledgeChange = z.infer<typeof knowledgeChange>;
