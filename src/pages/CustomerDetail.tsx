@@ -218,7 +218,9 @@ export default function CustomerDetail() {
   const customerUpdate = useCustomerUpdate();
   const moduleVisitId = mainView === 'overview' && !meetingMode ? confirmedVisit?.id : numericId;
   const {
-    isLoading: modulesLoading,
+    isOverviewLoading: modulesLoading,
+    isOverviewError: modulesError,
+    reloadOverview,
     pocScenarios, painPoints, aiOpportunities,
     talkTracks: talkTracksList, faqItems, riskItems,
     openQuestions,
@@ -390,7 +392,13 @@ export default function CustomerDetail() {
       </nav>
 
       {mainView === 'overview' && !meetingMode && (modulesLoading ?
-        <p role="status" className="py-8 text-sm text-slate-500">正在读取客户业务资料…</p> : <CustomerOverview
+        <p role="status" className="py-8 text-sm text-slate-500">正在读取客户业务资料…</p> : modulesError ?
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
+          <p>客户业务资料读取失败，请重试。</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => { void reloadOverview(); }}>
+            重新读取业务资料
+          </Button>
+        </div> : <CustomerOverview
         model={customerOverviewModel(confirmedVisit, { pocScenarios, painPoints })}
         onOpenMeeting={confirmedVisit ? () => changeView('overview', { meeting: true, visit: confirmedVisit.slug }) : undefined}
         onOpenMaterials={confirmedVisit ? () => changeView('visits', { visit: confirmedVisit.slug }) : undefined}

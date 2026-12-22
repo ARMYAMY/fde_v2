@@ -100,6 +100,69 @@ for (const width of [1440, 1024, 390, 375]) {
   });
 }
 
+for (const procedure of ["pocScenario.listByCustomer", "painPoint.listByCustomer"] as const) {
+  test(`overview retries ${procedure} without displaying an empty result or deleting saved modules`, async ({ page }) => {
+    await loginProjectUser(page);
+    const api = projectApi(page);
+    const name = `虚构概览读取重试 ${procedure} ${Date.now()}`;
+    const master = await api.customerGroup.createMaster.mutate({ name });
+    const saved = await api.customer.createFromPack.mutate({
+      name,
+      slug: `fixture-overview-retry-${randomUUID()}`,
+      customerGroupId: master.id,
+      summary: "虚构客户的已整理拜访资料",
+      data: {},
+    });
+    await api.pocScenario.create.mutate({
+      customerId: saved.customerId,
+      name: "虚构正式场景｜读取重试",
+      goal: "失败重读后保留人工维护的验证目标",
+    });
+    await api.painPoint.create.mutate({
+      customerId: saved.customerId,
+      pain: "虚构正式痛点｜读取重试",
+      impact: "失败重读后保留原模块内容",
+    });
+    const beforePocs = await api.pocScenario.listByCustomer.query({ customerId: saved.customerId });
+    const beforePains = await api.painPoint.listByCustomer.query({ customerId: saved.customerId });
+
+    // Keep other procedures in the same tRPC batch backed by their real responses.
+    await page.route(`**/api/trpc/*${procedure}*`, async route => {
+      expect(route.request().method()).toBe("GET");
+      const response = await route.fetch();
+      const results = await response.json();
+      const paths = decodeURIComponent(new URL(route.request().url()).pathname)
+        .split("/").pop()!.split(",");
+      const index = paths.indexOf(procedure);
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(results[index].error).toBeUndefined();
+      results[index] = {
+        error: { json: {
+          message: "虚构客户模块读取失败",
+          code: -32603,
+          data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503, path: procedure },
+        } },
+      };
+      await route.fulfill({ response, json: results });
+    }, { times: 1 });
+
+    await page.goto(`/#/customers/profile?groupId=${master.id}`);
+    const alert = page.getByRole("alert").filter({ hasText: "客户业务资料读取失败" });
+    await expect(alert).toBeVisible();
+    await expect(page.getByText("暂无已记录的 POC 场景", { exact: true })).toHaveCount(0);
+    expect(await api.pocScenario.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePocs);
+    expect(await api.painPoint.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePains);
+
+    await page.getByRole("button", { name: "重新读取业务资料", exact: true }).click();
+    await expect(alert).toHaveCount(0);
+    const overview = page.locator(".customer-overview");
+    await expect(overview.getByText("虚构正式场景｜读取重试", { exact: true })).toBeVisible();
+    await expect(overview.getByText("虚构正式痛点｜读取重试", { exact: true })).toBeVisible();
+    expect(await api.pocScenario.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePocs);
+    expect(await api.painPoint.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePains);
+  });
+}
+
 test("material read failure can be retried and another customer's visit cannot select its source", async ({ page }) => {
   await loginProjectUser(page, "fixture-admin");
   const api = projectApi(page);
