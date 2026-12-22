@@ -24,6 +24,16 @@ it("recognizes raw ZIP constants in inline libraries, including a mixed JS backs
   ).toBe("text/html");
 });
 
+it("accepts the exact mixed ZIP local header only in HTML script strings", () => {
+  const marker = "PK\x03\\x04";
+  expect(Buffer.from(marker).toString("hex")).toBe("504b035c783034");
+  const source = script('const local="' + marker + '";');
+  for (const ext of ["txt", "md"]) {
+    expect(verifiedLibraryMime(ext, Buffer.from(source))).toBeUndefined();
+  }
+  expect(html(source)).toBe("text/html");
+});
+
 it("accepts a ZIP64 locator with a raw 06 byte followed by literal backslash-x07", () => {
   const marker = "PK\x06\\x07";
   expect(Buffer.from(marker).toString("hex")).toBe("504b065c783037");
@@ -50,6 +60,14 @@ it("keeps literal escape sequences and ordinary text formats compatible", () => 
 });
 
 it.each([
+  ["mixed header outside script", '<html><p>"PK\x03\\x04"</p></html>'],
+  ["unclosed script with mixed header", '<html><script>"PK\x03\\x04"'],
+  ["unquoted mixed header", script("PK\x03\\x04")],
+  ["mismatched quotes around mixed header", script("\"PK\x03\\x04'")],
+  ["wrong header escape", script('"PK\x03\\x05"')],
+  ["truncated header escape", script('"PK\x03\\x0"')],
+  ["extra byte in mixed header", script('"PK\x03\\x040"')],
+  ["control after mixed header", script('"PK\x03\\x04";\x00')],
   ["mixed locator outside script", '<html><p>"PK\x06\\x07"</p></html>'],
   ["unquoted mixed locator", script("PK\x06\\x07")],
   ["truncated locator escape", script('"PK\x06\\x0"')],
