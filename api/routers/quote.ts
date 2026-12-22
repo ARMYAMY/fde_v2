@@ -1,3 +1,4 @@
+import { issuableScopes } from "@contracts/agentScopes";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { StartQuoteAiTaskSchema } from "@contracts/quoteAiTask";
@@ -102,7 +103,10 @@ export const quoteRouter = createRouter({
   /** PAT 明文只返回一次，列表与撤销只作用于当前账号。 */
   agentTokens: createRouter({
     list: protectedQuery.query(({ ctx }) => listAgentTokens(ctx.user.id)),
-    create: protectedQuery.input(z.object({ name: z.string().trim().min(1, "请填写令牌用途").max(60) })).mutation(({ ctx, input }) => issueAgentToken(ctx.user.id, input.name)),
+    create: protectedQuery.input(z.object({
+      name: z.string().trim().min(1, "请填写令牌用途").max(60),
+      scopes: z.array(z.enum(issuableScopes)).min(1).max(issuableScopes.length).optional(),
+    }).strict()).mutation(({ ctx, input }) => issueAgentToken(ctx.user.id, input.name, input.scopes)),
     revoke: protectedQuery.input(z.object({ id: z.number().int().positive() })).mutation(({ ctx, input }) => ({ revoked: revokeAgentToken(ctx.user.id, input.id) })),
     /** 只清理当前账号下 status=已撤销（revoked_at 非空）的记录，生效中令牌不受影响。 */
     clearRevoked: protectedQuery.mutation(({ ctx }) => ({ deleted: clearRevokedAgentTokens(ctx.user.id) })),
