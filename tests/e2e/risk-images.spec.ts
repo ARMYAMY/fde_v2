@@ -504,6 +504,103 @@ test("original-key retry retires the stale abandon action before the list refres
   expect(errors).toEqual([]);
 });
 
+for (const [width, committed] of [[1440, true], [390, true], [390, false]] as const) {
+  test(`lost retry response and lookup block abandon until the list confirms ${committed ? "saved" : "failed"} at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const { root, original, component, close, receipts, open, riskId } = await recoveryFixture(page,
+      `重试丢响应-${width}-${committed ? "已保存" : "仍失败"}`);
+    const failed = { state: "failed", image: { ...original, size: png.length, mimeType: "image/png" }, cleanupPending: false };
+    const lookup = root + "/operations/" + original.key;
+    const uploads = root + "/uploads";
+    const writes: string[] = [];
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+      if (message.type() !== "error") return;
+      // Only the two intentionally aborted requests may report a transport error.
+      if (message.text().includes("net::ERR_FAILED") && [uploads, lookup].some(path => message.location().url.endsWith(path))) return;
+      errors.push(message.text());
+    });
+    let retried = false, lookupLost = false, abandoned = false;
+    let release!: () => void;
+    const holdList = new Promise<void>(resolve => { release = resolve; });
+    await page.route(url => url.pathname === root || url.pathname.startsWith(root + "/"), async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== "GET") writes.push(request.method() + " " + path);
+      if (path === uploads) {
+        if (committed) {
+          const saved = await route.fetch();
+          expect(saved.status()).toBe(200);
+          expect(await saved.json()).toMatchObject({ state: "active", image: original });
+        }
+        retried = true;
+        return route.abort("failed");
+      }
+      if (path === lookup && retried && !lookupLost) {
+        lookupLost = true;
+        return route.abort("failed");
+      }
+      if (path === root && retried) await holdList;
+      if (!retried || !committed) {
+        if (path === root) return route.fulfill({ json: { images: [], pending: abandoned ? [] : [failed] } });
+        if (path === lookup) return route.fulfill({ json: failed });
+        if (path === lookup + "/abandon") {
+          abandoned = true;
+          return route.fulfill({ json: { ...failed, state: "deleted" } });
+        }
+      }
+      return route.continue();
+    });
+
+    await open();
+    const abandon = component.getByRole("button", { name: "放弃本次上传" });
+    await expect(abandon).toBeEnabled();
+    await close.click();
+    const refreshing = page.waitForRequest(request => retried && request.url().endsWith(root));
+    try {
+      await component.getByLabel("重新选择原文件重试 original.png").setInputFiles(file(original.name));
+      await refreshing;
+      expect(lookupLost).toBe(true);
+      await expect(component.getByLabel("添加风险图片 " + riskId, { exact: true })).toBeEnabled();
+      await expect(abandon).toHaveCount(0);
+      await expect(component).toContainText("上传结果尚未确认");
+      await expect.poll(receipts).toEqual([{ ...original, retry: "uncertain" }]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await info.attach("unconfirmed-retry-" + width, { body: await component.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await close.click();
+      await expect(close).toHaveCount(0);
+      await expect(abandon).toHaveCount(0);
+      await expect.poll(receipts).toEqual([{ ...original, retry: "uncertain", dismissed: true }]);
+      expect(writes).toEqual(["POST " + uploads]);
+    } finally { release(); }
+
+    if (committed) {
+      const saved = component.getByRole("button", { name: "放大 original.png" });
+      await expect(saved).toHaveCount(1);
+      await expect(abandon).toHaveCount(0);
+      await page.reload();
+      await expect(saved).toHaveCount(1);
+      await expect.poll(receipts).toEqual([]);
+      const snapshot = await (await page.request.get(root)).json();
+      expect(snapshot).toMatchObject({ images: [original], pending: [] });
+      expect(await (await page.request.get(root + "/images/" + original.key)).body()).toEqual(png);
+      expect(writes).toEqual(["POST " + uploads]);
+    } else {
+      await expect(abandon).toBeEnabled();
+      await abandon.click();
+      await page.getByRole("button", { name: "取消", exact: true }).click();
+      expect(writes).toEqual(["POST " + uploads]);
+      await abandon.click();
+      await page.getByRole("button", { name: "确认放弃", exact: true }).click();
+      await expect(abandon).toHaveCount(0);
+      await expect.poll(receipts).toEqual([]);
+      expect(writes).toEqual(["POST " + uploads, "POST " + lookup + "/abandon"]);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const keepFailure of [false, true]) {
   test(`dismissing A while B uploads leaves ${keepFailure ? "only C" : "nothing"} to retry`, async ({ page }, info) => {
     const { root, component, close, open, riskId, receipts, original } = await recoveryFixture(page,

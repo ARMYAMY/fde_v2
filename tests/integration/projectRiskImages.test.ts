@@ -248,6 +248,64 @@ it("keeps success from a partial batch and retries only the failed file", async 
   expect(rows()).toHaveLength(2);
 });
 
+function riskImageState() {
+  return {
+    images: rows(), files: db.select().from(files).all(),
+    risk: db.select().from(schema.projectRisks).where(eq(schema.projectRisks.id, 1)).get(),
+    audit: db.select().from(schema.auditLogs).all(),
+  };
+}
+
+it("rejects a stale abandon both during and after a same-key retry without touching the image", async () => {
+  const write = storage.storePrivateProjectImage;
+  const key = randomUUID();
+  const abandon = () => request(root + "/operations/" + key + "/abandon", "POST");
+  let duringRetry: number | undefined;
+  vi.spyOn(storage, "storePrivateProjectImage")
+    .mockRejectedValueOnce(Error("synthetic write failure"))
+    .mockImplementationOnce(async (storageKey, bytes) => {
+      duringRetry = (await abandon()).status;
+      return write(storageKey, bytes);
+    });
+  expect((await upload(key)).response.status).toBe(400);
+  expect((await (await request(root)).json()).pending).toMatchObject([{ state: "failed", image: { key } }]);
+  expect((await upload(key)).response.status).toBe(200);
+  expect(duringRetry).toBe(409);
+  const saved = riskImageState();
+  expect(saved.images).toMatchObject([{ key, state: "active" }]);
+  const unlink = vi.spyOn(storage, "removeStagedArchitectureImage");
+  expect((await abandon()).status).toBe(409);
+  expect(unlink).not.toHaveBeenCalled();
+  expect(riskImageState()).toEqual(saved);
+  expect(Buffer.from(await (await image(key, 3)).arrayBuffer())).toEqual(png);
+});
+
+it("abandons only an authorized failed upload, rolling back audit errors and accepting repeated confirmation", async () => {
+  vi.spyOn(storage, "storePrivateProjectImage").mockRejectedValueOnce(Error("synthetic write failure"));
+  const { key, response } = await upload();
+  expect(response.status).toBe(400);
+  const url = root + "/operations/" + key + "/abandon";
+  const failed = riskImageState();
+  expect(failed.images).toMatchObject([{ key, state: "failed" }]);
+  expect((await request(url, "POST", 0)).status).toBe(401);
+  expect((await request(url, "POST", 5)).status).toBe(403);
+  expect((await request(`/api/project-risk-images/2/1/operations/${key}/abandon`, "POST")).status).toBe(404);
+  expect((await request(root + "/images/" + key, "DELETE")).status).toBe(409);
+  sqlite.exec("CREATE TRIGGER abandon_audit_failure BEFORE INSERT ON audit_logs WHEN NEW.action='image_delete' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END;");
+  expect((await request(url, "POST")).status).toBe(400);
+  sqlite.exec("DROP TRIGGER abandon_audit_failure");
+  expect(riskImageState()).toEqual(failed);
+
+  expect(await (await request(url, "POST")).json()).toMatchObject({ state: "deleted", image: { key }, cleanupPending: false });
+  const retired = riskImageState();
+  expect(retired.audit.filter(entry => entry.action === "image_delete"))
+    .toMatchObject([{ beforeJson: { key, state: "failed" } }]);
+  expect((await request(url, "POST")).status).toBe(200);
+  expect(riskImageState()).toEqual(retired);
+  expect(await (await request(root)).json()).toEqual({ images: [], pending: [] });
+  expect((await upload(key)).response.status).toBe(409);
+});
+
 it("deletion checks authority, reports pending physical cleanup and cannot resurrect a tombstone", async () => {
   const { key } = await upload();
   expect((await request(root + "/images/" + key, "DELETE", 5)).status).toBe(403);
