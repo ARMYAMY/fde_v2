@@ -56,10 +56,12 @@
 .kp-meta input[type=datetime-local] { font-size: 14px; }
 .kp-identity label span:not(.text-red-500) { display: block; font-size: 11px; }
 .kp-identity label { min-height: 40px; }
-.kp-identity > div:first-child { display: contents; }
+.kp-identity > div { display: contents; }
 .kp-identity > div:first-child label { grid-area: 1/1; }
 .kp-identity > div:first-child select { grid-area: 2/1; margin-top: 0; }
-.kp-identity > div:last-child { grid-area: 1/2/3/3; }
+.kp-identity > div:last-child label { grid-area: 1/2; }
+.kp-identity > div:last-child select { grid-area: 2/2; margin-top: 0; }
+.kp-identity > div:last-child p { grid-area: 3/2; margin: 0; }
 .kp-identity > div:first-child :is(p,input) { grid-column: 1/-1; }
 .kp-identity { row-gap: 7px; }
 .kp-identity > div:first-child input { margin-top: 6px; }

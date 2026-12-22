@@ -37,6 +37,10 @@ test("knowledge intake layout and read-only sample at four widths", async ({ pag
     };
     await page.getByRole("button",{name:/客户＋项目/}).click();
     await expect(page.getByPlaceholder("填写新项目名称")).toBeVisible();
+    const tops = await box.locator(".kp-identity select").evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().top));
+    expect(tops).toHaveLength(2);
+    expect(Math.abs(tops[0] - tops[1])).toBeLessThan(1);
     await capture("entry");
     await page.getByRole("button",{name:"加载内置样例"}).click();
     await page.getByRole("button",{name:"预览样例"}).click();

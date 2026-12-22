@@ -134,11 +134,11 @@ export function KnowledgeIntake({
         <div className="kp-pair">
           <label>{onlyProject ? "本次主题" : "拜访目的"}（可选）
             <Input disabled={saving} value={state.visitPurpose} onChange={e => update({ visitPurpose: e.target.value })}
-              placeholder={onlyProject ? "如：项目复盘" : "例如：技术交流、首次破冰、Demo演示..."}/>
+              placeholder={onlyProject ? "如：项目复盘" : "如：技术交流"}/>
           </label>
           <label>参会角色（可选）
             <Input disabled={saving} value={state.participants} onChange={e => update({ participants: e.target.value })}
-              placeholder="例如：客户CTO、我方FDE"/>
+              placeholder="如：客户 CTO"/>
           </label>
         </div>
       </section>
