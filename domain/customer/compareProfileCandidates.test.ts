@@ -244,4 +244,39 @@ describe("compareProfileCandidates", () => {
     ]);
     expect(compareProfileCandidates(scope, [row], null).items[0]?.reason).toBe("archive_unavailable");
   });
+
+  it.each(["2026-02-30", "2026-12-10 ", " 2026-12-10", "", "   "])("keeps raw invalid date %j for review even without an old value", dueDate => {
+    const input = candidate("commitment:us:0", "发送部署清单", dueDate);
+    for (const archive of [[], [old(1, input.value.content, "2026-12-10")]]) {
+      const before = structuredClone({ input, archive });
+      const result = compareProfileCandidates(scope, [input], archive);
+      expect(result.items[0]).toMatchObject({
+        status: "needs_review", reason: "unclear_due_date", targetKey: null,
+        newValue: { dueDate }, oldValues: archive.map(item => ({ targetId: item.id })),
+      });
+      expect({ input, archive }).toEqual(before);
+    }
+  });
+
+  it.each(["2026-02-30", "2026-12-10 ", ""])("does not hide an invalid confirmed date %j", dueDate => {
+    const input = candidate("commitment:us:0", "发送部署清单", null);
+    expect(compareProfileCandidates(scope, [input], [old(1, input.value.content, dueDate)]).items[0])
+      .toMatchObject({ status: "needs_review", reason: "unclear_due_date", targetKey: null, oldValues: [{ value: { dueDate } }] });
+  });
+
+  it.each([null, 8])("retains a related confirmed record with an unknown owner and hint %s", existingItemId => {
+    const input = { ...candidate("commitment:us:0", "发送部署清单", null), existingItemId };
+    const unknown = { ...old(8, input.value.content, null), value: { ...input.value, owner: "legacy-team" } };
+    const before = structuredClone(unknown);
+    expect(compareProfileCandidates(scope, [input], [unknown]).items[0]).toMatchObject({
+      status: "needs_review", reason: "unclear_owner", targetKey: null,
+      oldValues: [{ targetId: 8, value: { owner: "legacy-team", content: input.value.content } }],
+    });
+    expect(unknown).toEqual(before);
+    expect(compareProfileCandidates(scope, [input], [old(1, input.value.content, null), unknown]).items[0])
+      .toMatchObject({ status: "needs_review", reason: "multiple_old_values", targetKey: null, oldValues: [{ targetId: 1 }, { targetId: 8 }] });
+    const independent = { ...input, existingItemId: null, value: { ...input.value, content: "独立新承诺" } };
+    expect(compareProfileCandidates(scope, [independent], [unknown]).items[0])
+      .toMatchObject({ status: "supplement", reason: "no_old_value", oldValues: [] });
+  });
 });

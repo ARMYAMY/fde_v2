@@ -495,6 +495,27 @@ test("compares then adopts fixed commitment decisions and reads cumulative sourc
   expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
   expect(await api.candidate.inbox.query({ customerGroupId: visit.customerGroupId, sourceVisitId: visit.visitId, status: "pending", limit: 50 })).toEqual(pendingReview);
   expect((await (await page.request.get("/__test__/material-model-calls")).json()).calls).toBe(callsBeforeRefresh);
+  // #224: a malformed date on an independent new commitment must never look like a safe supplement.
+  await page.getByRole("tab", { name: "沟通与行动", exact: true }).click();
+  const newDate = page.getByRole("textbox", { name: "拜访承诺 / 客户承诺 / 第 4 项 / 截止日期", exact: true });
+  await newDate.fill("2026-02-30");
+  const invalidRow = candidates.locator('[data-candidate-id="commitment:customer:3"]');
+  for (const width of [1440, 1024, 390, 375]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await ensureMobileSidebarClosed(page);
+    await expect(invalidRow.getByText("待核对", { exact: true })).toBeVisible();
+    await expect(invalidRow).toContainText("到期日需要人工核对");
+    await expect(invalidRow.getByText("无旧值", { exact: true })).toHaveCount(0);
+    await expect(invalidRow.locator("dl dd").first()).toContainText("2026-02-30");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await info.attach(`commitment-invalid-date-${width}`, {
+      body: await invalidRow.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+    });
+  }
+  expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
+  await newDate.fill("");
+  await expect(invalidRow.getByText("无旧值", { exact: true })).toBeVisible();
   // Reuse this exact two-round fixture for the #352 formal adoption path.
   await page.getByRole("tab", { name: "沟通与行动", exact: true }).click();
   const finalContent = "准备部署手册与验收说明";
