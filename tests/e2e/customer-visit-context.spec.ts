@@ -420,6 +420,101 @@ test("archive rollback and a later local-state failure retain one recoverable au
   await expect(page.getByText("虚构配额恢复转写", { exact: true })).toBeVisible();
 });
 
+test("an embedded-file archive survives interrupted migration and then reuses its original reference", async ({ page }) => {
+  await loginProjectUser(page, "fixture-admin");
+  const api = projectApi(page);
+  const a = await api.customerGroup.createMaster.mutate({ name: `虚构旧归档甲-${randomUUID()}` });
+  const b = await api.customerGroup.createMaster.mutate({ name: `虚构旧归档乙-${randomUUID()}` });
+  await openVisit(page, a.id);
+  await expect(customerField(page)).toBeEnabled();
+  await openVisit(page, b.id);
+  await page.getByRole("dialog", { name: "切换拜访草稿？", exact: true })
+    .getByRole("button", { name: "归档并切换", exact: true }).click();
+  await expect(customerField(page)).toHaveValue(String(b.id));
+  const archiveId = `fixture-embedded-archive-${randomUUID()}`;
+  const original = "虚构旧归档原字节，保留  双空格与𠮷字。";
+  await page.evaluate(async ({ archiveId, group, original }) => {
+    const state = JSON.parse(localStorage.getItem("fde_generate_state:1")!);
+    const file = new File([original], "旧内嵌原件.txt", { type: "text/plain", lastModified: 100 });
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const transaction = database.transaction("drafts", "readwrite");
+        transaction.objectStore("drafts").add({ id: archiveId, userId: 1, savedAt: Date.now() + 1000,
+          state: { ...state, customerGroupId: group.id, customerName: group.name, mode: "text", textInput: original,
+            textFiles: [{ id: "legacy-original", name: file.name, size: file.size, status: "ready", text: original, originalFile: file }],
+          },
+        });
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+        transaction.oncomplete = () => { database.close(); resolve(); };
+      };
+    });
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args: Parameters<IDBObjectStore["put"]>) {
+      if (this.name === "drafts" && sessionStorage.getItem("interruptLegacyMigration") === "1") {
+        throw new DOMException("Synthetic legacy migration abort", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+    sessionStorage.setItem("interruptLegacyMigration", "1");
+  }, { archiveId, group: a, original });
+  await page.getByRole("button", { name: "已归档草稿", exact: true }).click();
+  await page.getByRole("article", { name: a.name, exact: true }).first().getByRole("button", { name: "恢复草稿", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Synthetic legacy migration abort" })).toBeVisible();
+  await expect(customerField(page)).toHaveValue(String(b.id));
+  const interrupted = await page.evaluate(async archiveId => {
+    return new Promise<{ embedded: boolean; files: number }>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const transaction = database.transaction(["drafts", "draftFiles"], "readonly");
+        const archive = transaction.objectStore("drafts").get(archiveId);
+        const files = transaction.objectStore("draftFiles").count();
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+        transaction.oncomplete = () => {
+          database.close(); resolve({ embedded: archive.result.state.textFiles[0].originalFile instanceof File, files: files.result });
+        };
+      };
+    });
+  }, archiveId);
+  expect(interrupted).toEqual({ embedded: true, files: 0 });
+  await page.evaluate(() => sessionStorage.removeItem("interruptLegacyMigration"));
+  await restoreCustomer(page, a.name);
+  await expect(customerField(page)).toHaveValue(String(a.id));
+  const text = page.getByRole("textbox", { name: "拜访原文", exact: true });
+  await expect(text).toHaveValue(original);
+  const migrated = await originalStorage(page);
+  expect(migrated.ids).toHaveLength(1);
+  expect(migrated.textIds).toEqual(migrated.ids);
+  expect(migrated.embedded).toBe(false);
+  const storedBytes = await page.evaluate(async ({ archiveId, fileId }) => {
+    const saved = await new Promise<{ id: string; state: { textFiles: { fileStorageId: string }[] }; file: File }>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const transaction = database.transaction(["drafts", "draftFiles"], "readonly");
+        const archive = transaction.objectStore("drafts").get(archiveId);
+        const file = transaction.objectStore("draftFiles").get(fileId);
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+        transaction.oncomplete = () => { database.close(); resolve({ ...archive.result, file: file.result.file }); };
+      };
+    });
+    return { id: saved.id, fileId: saved.state.textFiles[0].fileStorageId,
+      bytes: Array.from(new Uint8Array(await saved.file.arrayBuffer())) };
+  }, { archiveId, fileId: migrated.ids[0] });
+  expect(storedBytes).toEqual({ id: archiveId, fileId: migrated.ids[0], bytes: Array.from(Buffer.from(original)) });
+  await restoreCustomer(page, a.name);
+  await expect(text).toHaveValue(original);
+  expect(await originalStorage(page)).toEqual(migrated);
+  await page.reload();
+  await expect(text).toHaveValue(original);
+  expect(await originalStorage(page)).toEqual(migrated);
+});
+
 test("renamed customers with history start a fresh visit from their current master identity", async ({ page }) => {
   await loginProjectUser(page, "fixture-admin");
   await configureAi(page);
