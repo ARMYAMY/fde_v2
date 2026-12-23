@@ -1,13 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { listArchivedDrafts, readArchivedDraft } from './draftArchive';
+import { listArchivedDrafts } from './draftArchive';
 import type { ArchivedDraft } from './draftArchive';
-import type { RecordingDraft } from './recordingDraft';
 
 interface Props {
   userId: number;
   disabled: boolean;
-  onRestore: (draft: RecordingDraft) => Promise<void>;
+  onRestore: (id: string) => Promise<void>;
 }
 
 export function DraftArchiveControls(props: Props) {
@@ -48,10 +47,7 @@ function DraftArchiveList({ userId, disabled, onRestore }: Props) {
     locked.current = true;
     setRestoring(id); setError('');
     try {
-      const saved = await readArchivedDraft(userId, id);
-      if (!mounted.current) return;
-      if (!saved) throw Error('未找到此草稿，请重新加载归档清单。');
-      await onRestore(saved.state);
+      await onRestore(id);
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : '恢复失败，当前草稿已保留。');
     } finally {

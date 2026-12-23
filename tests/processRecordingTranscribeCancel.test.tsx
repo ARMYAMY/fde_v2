@@ -6,11 +6,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
-import { CancelledError, transcribeAudio, type TranscriptionResult } from "../src/lib/senseaudio";
+import { initialState, type RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
+import type { ArchivedDraft } from "../src/features/knowledge-pack/draftArchive";
+import { CancelledError, processTranscript, transcribeAudio, type TranscriptionResult } from "../src/lib/senseaudio";
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
-import { hydrateDraft, readDraftFile, storeDraftFile } from "../src/features/knowledge-pack/draftArchive";
+import { hydrateDraft, listArchivedDrafts, readArchivedDraft, readDraftFile, storeDraftFile } from "../src/features/knowledge-pack/draftArchive";
 
 const route = vi.hoisted(() => ({ key: "initial", search: "" }));
 const storedFiles = vi.hoisted(() => new Map<string, { userId: number; file: File }>());
@@ -59,6 +60,7 @@ vi.mock("../src/lib/senseaudio", async () => {
   );
   return {
     ...actual,
+    processTranscript: vi.fn(async () => '{"customer_summary":"不应在恢复读取期间生成"}'),
     transcribeAudio: vi.fn(
       (_file: File, options?: { signal?: AbortSignal }) =>
         new Promise((_resolve, reject) => {
@@ -81,6 +83,9 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   Object.assign(route, { key: "initial", search: "" });
   storedFiles.clear();
+  vi.mocked(listArchivedDrafts).mockReset().mockResolvedValue([]);
+  vi.mocked(readArchivedDraft).mockReset().mockResolvedValue(null);
+  vi.mocked(processTranscript).mockClear();
   storeFileMock.mockReset().mockImplementation(async (userId, file, id = `fixture-file-${storedFiles.size}`) => {
     storedFiles.set(id, { userId, file });
     return id;
@@ -161,6 +166,35 @@ async function clickByText(text: string) {
     button!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
 }
+
+describe('归档读取与页面请求互斥', () => {
+  it.each(['audio', 'text'] as const)('blocks %s requests during archive reading before restoring another customer', async mode => {
+    const boot = savedDraft();
+    localStorage.setItem('fde_generate_state:1', JSON.stringify({ ...boot, mode, textInput: mode === 'text' ? '甲的现稿正文' : '' }));
+    await renderRecording();
+    if (mode === 'audio') await chooseAudio(new File(['original-audio'], '客户甲.wav', { type: 'audio/wav' }));
+    const selected: ArchivedDraft = { id: 'archive-b', userId: 1, savedAt: 1,
+      state: { ...initialState, mode: 'text', customerGroupId: 2, customerName: '客户乙', customerIndustry: '制造业', textInput: '乙的归档正文' },
+    };
+    vi.mocked(listArchivedDrafts).mockResolvedValue([selected]);
+    const read = deferred<ArchivedDraft | null>();
+    vi.mocked(readArchivedDraft).mockReturnValueOnce(read.promise);
+    await clickByText('已归档草稿');
+    await clickByText('恢复草稿');
+    const fields = container.querySelector<HTMLFieldSetElement>('fieldset[aria-label="拜访资料录入"]')!;
+    expect(fields.disabled).toBe(true);
+    // 用事件派发同时核对命令守卫，不能只依赖 fieldset 的禁用样式。
+    await clickByText(mode === 'audio' ? '开始语音转写' : '使用 AI 生成客户知识包');
+    expect(transcribeMock).not.toHaveBeenCalled();
+    expect(processTranscript).not.toHaveBeenCalled();
+    await act(async () => read.resolve(selected));
+    await clickByText('归档并恢复');
+    expect(fields.disabled).toBe(false);
+    expect(savedDraft()).toMatchObject({ customerGroupId: 2, customerName: '客户乙', textInput: '乙的归档正文' });
+    expect(transcribeMock).not.toHaveBeenCalled();
+    expect(processTranscript).not.toHaveBeenCalled();
+  });
+});
 
 describe("知识包生成页的转写取消", () => {
   it("取消转写后回到输入态并保留录音文件", async () => {

@@ -368,6 +368,48 @@ describe('customer context draft transitions', () => {
     expect(currentText()).toBe('保留现稿正文');
   });
 
+  it('locks the entire transition before reading an archived draft and holds the lock through confirmation', async () => {
+    const current = draft({ customerGroupId: 1, customerName: '客户甲', textInput: '甲的现稿' });
+    const selected = draft({ customerGroupId: 2, customerName: '客户乙', textInput: '乙的归档正文' });
+    await mount(current);
+    await showArchived(selected);
+    const read = deferred<ArchivedDraft | null>();
+    const decision = deferred<boolean>();
+    api.read.mockReturnValueOnce(read.promise);
+    api.confirm.mockReturnValueOnce(decision.promise);
+    api.busy.mockClear();
+    await click('恢复草稿');
+    expect(api.busy.mock.lastCall?.[0]).toBe(true);
+    expect(api.busy.mock.invocationCallOrder[0]).toBeLessThan(api.read.mock.invocationCallOrder[0]);
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(button('恢复草稿').disabled).toBe(true);
+    await act(async () => read.resolve(archived(selected)));
+    expect(api.busy.mock.lastCall?.[0]).toBe(true);
+    expect(api.replace).not.toHaveBeenCalled();
+    await act(async () => decision.resolve(true));
+    expect(api.replace).toHaveBeenCalledWith(expect.objectContaining({ customerGroupId: 2, textInput: '乙的归档正文' }));
+    expect(api.busy.mock.lastCall?.[0]).toBe(false);
+  });
+
+  it('releases the full transition lock after an archive read fails without replacing the current draft', async () => {
+    const current = draft({ customerGroupId: 1, customerName: '客户甲', textInput: '甲的现稿' });
+    await mount(current);
+    await showArchived(draft({ customerGroupId: 2, customerName: '客户乙' }));
+    const read = deferred<ArchivedDraft | null>();
+    api.read.mockReturnValueOnce(read.promise);
+    api.busy.mockClear();
+    await click('恢复草稿');
+    expect(api.busy.mock.lastCall?.[0]).toBe(true);
+    // 读取失败后的界面仍允许重试，不替换当前客户和正文。
+    await act(async () => read.resolve(null));
+    expect(api.busy.mock.lastCall?.[0]).toBe(false);
+    expect(button('恢复草稿').disabled).toBe(false);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('未找到此草稿');
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(currentText()).toBe('甲的现稿');
+  });
+
   it('protects the current draft before restoring an explicitly selected archive', async () => {
     const current = draft({ customerGroupId: 1, customerName: '客户甲', textInput: '甲的现稿' });
     const selected = draft({ customerGroupId: 2, customerName: '客户乙归档名', textInput: '乙的归档原文', parsedJson: { checked: true } });

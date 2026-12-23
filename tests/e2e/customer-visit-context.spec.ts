@@ -343,6 +343,54 @@ test("an archived audio file retains its real upload bytes after restoration and
     transcriptions++;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ text: "虚构音频恢复后的转写", duration: 1 }) });
   });
+  // 在原件已恢复的真实页面延迟下一次归档读取，核对整个主表单已先被锁住。
+  const toggle = page.getByRole("button", { name: "已归档草稿", exact: true });
+  if (await toggle.getAttribute("aria-expanded") === "true") {
+    await page.getByRole("button", { name: "重新加载归档", exact: true }).click();
+  } else await toggle.click();
+  await expect(page.getByRole("button", { name: "重新加载归档", exact: true })).toBeEnabled();
+  await page.evaluate(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    const success = Object.getOwnPropertyDescriptor(IDBRequest.prototype, "onsuccess")?.set;
+    if (!success) throw Error("The browser does not expose IndexedDB success events");
+    const control = window as Window & { resumeArchiveRead?: () => void };
+    indexedDB.open = (...args: Parameters<IDBFactory["open"]>) => {
+      const request = open(...args);
+      if (args[0] === "fde-recording-drafts" && sessionStorage.getItem("pauseArchiveRead") === "1") {
+        sessionStorage.removeItem("pauseArchiveRead");
+        Object.defineProperty(request, "onsuccess", { configurable: true,
+          set(handler: IDBRequest["onsuccess"]) {
+            success.call(request, (event: Event) => {
+              control.resumeArchiveRead = () => { handler?.call(request, event); };
+              sessionStorage.setItem("archiveReadPaused", "1");
+            });
+          },
+        });
+      }
+      return request;
+    };
+    sessionStorage.setItem("pauseArchiveRead", "1");
+  });
+  await page.getByRole("article", { name: b.name, exact: true }).first().getByRole("button", { name: "恢复草稿", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("archiveReadPaused"))).toBe("1");
+  const transcribe = page.getByRole("button", { name: "开始语音转写", exact: true });
+  await expect(transcribe).toBeDisabled();
+  await transcribe.evaluate(button => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  expect(transcriptions).toBe(0);
+  await page.evaluate(() => {
+    const control = window as Window & { resumeArchiveRead?: () => void };
+    const resume = control.resumeArchiveRead!;
+    delete control.resumeArchiveRead;
+    resume();
+  });
+  await page.getByRole("dialog", { name: "恢复拜访草稿？", exact: true })
+    .getByRole("button", { name: "归档并恢复", exact: true }).click();
+  await expect(customerField(page)).toHaveValue(String(b.id));
+  await expect(page.getByText("真实合成音频.wav", { exact: true })).toHaveCount(0);
+  expect(transcriptions).toBe(0);
+  await restoreCustomer(page, a.name);
+  await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
+  expect(await originalStorage(page)).toEqual(originals);
   await page.getByRole("button", { name: "开始语音转写", exact: true }).click();
   await expect(page.getByText("虚构音频恢复后的转写", { exact: true })).toBeVisible();
   expect(transcriptions).toBe(1);
