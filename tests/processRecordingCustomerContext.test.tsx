@@ -378,12 +378,13 @@ describe('customer context draft transitions', () => {
     api.read.mockReturnValueOnce(read.promise);
     api.confirm.mockReturnValueOnce(decision.promise);
     api.busy.mockClear();
+    const restoreButton = button('恢复草稿');
     await click('恢复草稿');
     expect(api.busy.mock.lastCall?.[0]).toBe(true);
     expect(api.busy.mock.invocationCallOrder[0]).toBeLessThan(api.read.mock.invocationCallOrder[0]);
     expect(api.confirm).not.toHaveBeenCalled();
     expect(api.replace).not.toHaveBeenCalled();
-    expect(button('恢复草稿').disabled).toBe(true);
+    expect(restoreButton.disabled).toBe(true);
     await act(async () => read.resolve(archived(selected)));
     expect(api.busy.mock.lastCall?.[0]).toBe(true);
     expect(api.replace).not.toHaveBeenCalled();
