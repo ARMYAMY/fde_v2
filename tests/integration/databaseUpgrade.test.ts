@@ -140,6 +140,62 @@ it("rolls back a failed access-request upgrade, then preserves the exact ninetee
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
 });
 
+it("rolls back a failed project attachment upgrade and preserves the twenty-step project, originals and pending requests on retry", () => {
+  const filename = fixture(), current = bundle();
+  // Reconstruct the exact access-request baseline shipped at 3d9d92bf.
+  const manifest = { ...current.manifest, baselineId: "fde-core-20261215-access-requests-v1",
+    steps: current.manifest.steps.slice(0, 20), upgradeOrigins: current.manifest.upgradeOrigins!.filter(item => item.stepCount < 20) };
+  const manifestSha256 = hash(JSON.stringify(manifest, null, 2) + "\n");
+  expect(manifestSha256).toBe("08fe821c17a63b34eb3fdae656541ed72de92e2f67a5c73f6cbcf3c595c5afed");
+  expect(current.manifest.upgradeOrigins).toContainEqual({ baselineId: manifest.baselineId, manifestSha256, stepCount: 20 });
+  expect(current.steps[20]).toMatchObject({ id: "20261222-knowledge-project-attachments-v1", file: "knowledge-project-attachments.sql" });
+  const historical = { manifest, manifestSha256, steps: current.steps.slice(0, 20) };
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  open(filename, db => db.exec(`
+    INSERT INTO customer_groups(id,name,normalized_name) VALUES(771,'Project fixture','project fixture');
+    INSERT INTO projects(id,code,name,customer_group_id,owner_user_id) VALUES(772,'OLD','Existing project',771,1);
+    INSERT INTO source_documents(id,project_id,customer_group_id,source_type,title,storage_key,file_sha256,created_by,occurred_at)
+      VALUES(773,772,771,'manual','Original document','synthetic/old.txt','${hash("original")}',1,1000);
+    INSERT INTO access_requests(object_type,object_id,applicant_id,reason) VALUES('project',772,1,'Synthetic access');
+  `));
+  const snapshot = () => open(filename, db => ({
+    projects: db.prepare("SELECT * FROM projects").all(),
+    sequence: db.prepare("SELECT seq FROM sqlite_sequence WHERE name='projects'").pluck().get(),
+    documents: db.prepare("SELECT * FROM source_documents").all(),
+    requests: db.prepare("SELECT * FROM access_requests").all(),
+    receipts: db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all(),
+  }));
+  const before = snapshot(), marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  const fingerprint = open(filename, structureFingerprint);
+  expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+
+  // The empty schema reference has no original. Only the real migration hits the duplicate link.
+  const link = `INSERT INTO knowledge_project_sources(project_id,source_id,source_version,digest,source_document_id,actor_id)
+    SELECT project_id,'original',1,file_sha256,id,created_by FROM source_documents WHERE id=773;`;
+  const broken = structuredClone(current);
+  broken.steps[20].sql += `\n${link}\n${link}`;
+  expect(() => upgradeDatabase(filename, broken)).toThrow("UNIQUE constraint failed: knowledge_project_sources");
+  expect(open(filename, structureFingerprint)).toBe(fingerprint);
+  expect(snapshot()).toEqual(before);
+  expect(verifyDatabase(filename, historical).status).toBe("verified");
+
+  expect(upgradeDatabase(filename, current).status).toBe("upgraded");
+  const after = snapshot();
+  expect({ ...after, receipts: after.receipts.slice(0, 20) }).toEqual(before);
+  expect(after.receipts[20]).toMatchObject({ sequence: 20, id: current.steps[20].id, sha256: current.steps[20].sha256 });
+  open(filename, db => {
+    expect(db.prepare("SELECT COUNT(*) FROM knowledge_project_reservations").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT COUNT(*) FROM knowledge_project_sources").pluck().get()).toBe(0);
+    db.exec(link);
+  });
+  expect(upgradeDatabase(filename, current).status).toBe("verified");
+  expect(snapshot()).toEqual(after);
+  expect(open(filename, db => db.prepare("SELECT project_id,source_document_id FROM knowledge_project_sources").all()))
+    .toEqual([{ project_id: 772, source_document_id: 773 }]);
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+});
+
 it("refuses mismatched known tables and unexplained objects before any migration write", () => {
   for (const sql of ["CREATE TABLE quote_contracts(id INTEGER PRIMARY KEY, wrong TEXT)", "CREATE TABLE unexplained(value TEXT)"]) {
     const filename = fixture(); legacy(filename); open(filename, db => db.exec(sql));
@@ -347,7 +403,7 @@ it.each([
   fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
   expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
   expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
-  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261207-access-requests-v1" });
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261222-knowledge-project-attachments-v1" });
   expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
   if (stepCount === 16) {
