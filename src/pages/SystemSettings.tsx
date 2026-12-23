@@ -1,3 +1,4 @@
+import { AgentAccessCard } from "@/components/settings/AgentAccessCard";
 import { lazyPage } from "@/lib/lazyPage";
 import { Suspense } from "react";
 import { Link, Navigate, useLocation } from "react-router";
@@ -36,9 +37,11 @@ export default function SystemSettings() {
             {isAdmin && <ToolLink to="/staff" icon={Users} title="人员资源库" description="查看和维护已有人员资料" />}
             <ToolLink to="/system-settings/icons" icon={BookOpen} title="图标库" description="查看工作台使用的图标素材" />
           </div>
-          : <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 p-5">
+          : <div className="space-y-4"><div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 p-5">
             <div className="flex min-w-0 items-center gap-3"><UserRound className="h-8 w-8 shrink-0 text-red-500" /><div className="min-w-0"><h2 className="truncate font-medium text-zinc-800">{user?.displayName || user?.username}</h2><p className="mt-1 text-sm text-zinc-500">个人资料和登录密码</p></div></div>
             <Link to="/account" className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50"><KeyRound className="h-4 w-4" />打开个人中心</Link>
+          </div>
+            {user && <AgentAccessCard key={user.id} />}
           </div>}
       </Suspense>
     </div>

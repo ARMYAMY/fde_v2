@@ -13,7 +13,7 @@ vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, userna
 vi.mock("../src/hooks/useAiServiceStatus", () => ({ useAiServiceStatus: () => ({ available: true, isLoading: false, isError: false }) }));
 vi.mock("../src/providers/trpc", () => ({ trpc: {
   useUtils: () => ({ customer: { list: { invalidate: api.invalidate } } }),
-  customerGroup: { list: { useQuery: () => ({ data: [{ id: 42, name: "虚构已有企业", visitCount: 1 }], isLoading: false, error: null }) } },
+  customerGroup: { directory: { useQuery: () => ({ data: [{ id: 42, name: "虚构已有企业", industry: "制造业", visits: [{}] }], isLoading: false, error: null }) } },
   customer: { createFromPack: { useMutation: () => ({ mutateAsync: api.save, isPending: false }) } },
 } }));
 

@@ -30,7 +30,7 @@ vi.mock("../src/lib/senseaudio", async importOriginal => {
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
     useUtils: () => ({ customer: { list: { invalidate: api.invalidate } } }),
-    customerGroup: { list: { useQuery: () => ({ data: [], isLoading: false, error: null }) } },
+    customerGroup: { directory: { useQuery: () => ({ data: [], isLoading: false, error: null }) } },
     customer: { createFromPack: { useMutation: () => ({ mutateAsync: api.createFromPack, isPending: false }) } },
   },
 }));

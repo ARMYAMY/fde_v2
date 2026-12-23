@@ -10,8 +10,7 @@ async function setup(page: Page) {
   await api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: await version() });
   const req = await api.requirement.create.mutate({ projectId, title: "状态备注合成需求",
     priority: "medium", expectedProjectVersion: await version() });
-  await api.requirement.confirm.mutate({ requirementId: req.id, expectedVersion: req.version,
-    expectedProjectVersion: await version(), confirmationNote: "合成验收" });
+  expect(req.status).toBe("confirmed");
   const day = new Date().toISOString().slice(0, 10);
   const [task] = await api.projectPlan.createTasks.mutate({ projectId, expectedProjectVersion: await version(),
     tasks: [{ title: "状态备注合成任务", priority: "medium", requirementIds: [req.id], ownerUserId: 2,

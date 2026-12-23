@@ -6,33 +6,35 @@ import { analysisTasks, customerGroups, visitBriefs } from "@db/schema";
 import { enqueueAnalysis } from "../services/analysisWorker";
 import { retryFailedTask } from "../services/analysisTaskLifecycle";
 import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
-import { requireGroupChildWrite } from "../services/customerPolicy";
+import { withCustomerMutation, requireGroupChildWrite } from "../services/customerPolicy";
 
 export const visitBriefRouter = createRouter({
   // ── 生成简报（异步任务）──
   generate: protectedQuery
     .input(z.object({ customerGroupId: z.number().int() }))
-    .mutation(async ({ input, ctx }) => {
-      assertVisitAiAnalysisEnabled();
-      await requireGroupChildWrite(ctx.user, input.customerGroupId, "只能为自己负责的客户生成简报");
-      const db = getDb();
-      const group = await db
-        .select({ id: customerGroups.id })
-        .from(customerGroups)
-        .where(eq(customerGroups.id, input.customerGroupId))
-        .limit(1);
-      if (group.length === 0) throw new Error("客户分组不存在");
-      const t = await db
-        .insert(analysisTasks)
-        .values({
-          type: "visit_brief",
-          customerGroupId: input.customerGroupId,
-          status: "pending",
-          createdBy: ctx.user.id,
-        })
-        .returning({ id: analysisTasks.id });
-      enqueueAnalysis(t[0].id);
-      return { taskId: t[0].id };
+    .mutation(({ input, ctx }) => {
+      const taskId = withCustomerMutation(db => {
+        assertVisitAiAnalysisEnabled();
+        requireGroupChildWrite(db, ctx.user, input.customerGroupId, "只能为自己负责的客户生成简报");
+        const group = db
+          .select({ id: customerGroups.id })
+          .from(customerGroups)
+          .where(eq(customerGroups.id, input.customerGroupId))
+          .limit(1).all();
+        if (group.length === 0) throw new Error("客户分组不存在");
+        const t = db
+          .insert(analysisTasks)
+          .values({
+            type: "visit_brief",
+            customerGroupId: input.customerGroupId,
+            status: "pending",
+            createdBy: ctx.user.id,
+          })
+          .returning({ id: analysisTasks.id }).all();
+        return t[0].id;
+      });
+      enqueueAnalysis(taskId);
+      return { taskId };
     }),
 
   // ── 管理员人工重试最终失败任务 ──
@@ -87,16 +89,15 @@ export const visitBriefRouter = createRouter({
   // ── 人工备注 ──
   saveNotes: protectedQuery
     .input(z.object({ briefId: z.number().int(), notes: z.string() }))
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      const rows = await db
+    .mutation(({ input, ctx }) => withCustomerMutation(db => {
+      const rows = db
         .select({ customerGroupId: visitBriefs.customerGroupId })
         .from(visitBriefs)
         .where(eq(visitBriefs.id, input.briefId))
-        .limit(1);
+        .limit(1).all();
       if (!rows[0]) throw new Error("简报不存在");
-      await requireGroupChildWrite(ctx.user, rows[0].customerGroupId, "只能修改自己负责的客户简报");
-      await db.update(visitBriefs).set({ notes: input.notes }).where(eq(visitBriefs.id, input.briefId));
+      requireGroupChildWrite(db, ctx.user, rows[0].customerGroupId, "只能修改自己负责的客户简报");
+      db.update(visitBriefs).set({ notes: input.notes }).where(eq(visitBriefs.id, input.briefId)).run();
       return { success: true };
-    }),
+    })),
 });
