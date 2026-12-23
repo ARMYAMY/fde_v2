@@ -92,13 +92,15 @@ function ArchiveReviewRound({ groups, onDecisionsChange }: {
   onDecisionsChange?: (decisions: ArchiveDecisions) => void;
 }) {
   const [decisions, setDecisions] = useState<ArchiveDecisions>(() => new Map());
+  const [previousGroups, setPreviousGroups] = useState(groups);
   const [previewOpen, setPreviewOpen] = useState(false);
   const notifiedDecisions = useRef<ArchiveDecisions | null>(null);
   const previewId = useId();
   const { changes, deferred } = previewCustomerArchive(groups, decisions);
   const evidenceCount = changes.filter(change => change.evidence).length;
 
-  useEffect(() => {
+  if (groups !== previousGroups) {
+    setPreviousGroups(groups);
     const allowed = new Map<string, readonly ArchiveDecision[]>();
     for (const group of groups) {
       for (const candidate of group.candidates) allowed.set(candidate.id, archiveDecisionOptions(candidate));
@@ -107,15 +109,15 @@ function ArchiveReviewRound({ groups, onDecisionsChange }: {
     for (const [id, decision] of decisions) {
       if (!allowed.get(id)?.includes(decision)) next.delete(id);
     }
-    if (next.size !== decisions.size) {
-      setDecisions(next);
-      return;
-    }
+    if (next.size !== decisions.size) setDecisions(next);
+  }
+
+  useEffect(() => {
     if (onDecisionsChange && notifiedDecisions.current !== decisions) {
       notifiedDecisions.current = decisions;
       onDecisionsChange(decisions);
     }
-  }, [groups, decisions, onDecisionsChange]);
+  }, [decisions, onDecisionsChange]);
 
   if (groups.length === 0) return null;
 

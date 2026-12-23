@@ -377,6 +377,10 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
 
   it("requires current review and customer write rights, including after owner transfer", async () => {
     const f = await completed();
+    db.insert(schema.customerMasterProfiles).values({
+      customerGroupId: f.visit.customerGroupId, initialFollowerUserId: f.owner.user.id,
+    }).onConflictDoUpdate({ target: schema.customerMasterProfiles.customerGroupId,
+      set: { initialFollowerUserId: f.owner.user.id } }).run();
     const input = await intent(f);
     const before = protectedRecords();
     await expect(api().candidate.reviewCommitments.mutate(input)).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
@@ -385,8 +389,9 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     await expect(f.owner.client.candidate.reviewCommitments.mutate({ ...input, customerGroupId: input.customerGroupId + 100 }))
       .rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
     expect(protectedRecords()).toEqual(before);
-    db.update(schema.customerMasterProfiles).set({ initialFollowerUserId: f.observer.user.id })
-      .where(eq(schema.customerMasterProfiles.customerGroupId, f.visit.customerGroupId)).run();
+    const profile = db.update(schema.customerMasterProfiles).set({ initialFollowerUserId: f.observer.user.id })
+      .where(eq(schema.customerMasterProfiles.customerGroupId, f.visit.customerGroupId)).returning().get();
+    expect(profile?.initialFollowerUserId).toBe(f.observer.user.id);
     const transferred = protectedRecords();
     await expect(f.owner.client.candidate.reviewCommitments.mutate(input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
     expect(protectedRecords()).toEqual(transferred);

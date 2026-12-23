@@ -166,7 +166,11 @@ it("reads a clicked authorized fixed source and rechecks it on every reopening",
   expect(document.querySelector("pre")?.textContent).toContain(generatedText);
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toBe("承诺采用来源");
-  expect(dialog.getAttribute("aria-modal")).toBe("true");
+  const trigger = button("查看材料版本 3 来源");
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(trigger.getAttribute("aria-controls")).toBe(dialog.id);
+  expect(host.getAttribute("aria-hidden")).toBe("true");
+  expect(dialog.contains(document.activeElement)).toBe(true);
   const link = Array.from(document.querySelectorAll("a")).find(item => item.textContent === "打开固定分析核对页")!;
   expect(link.getAttribute("href")).toContain("taskId=11");
   expect(link.getAttribute("href")).toContain("resultId=12");
