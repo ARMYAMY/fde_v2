@@ -403,6 +403,7 @@ test("archive rollback and a later local-state failure retain one recoverable au
   const a = await api.customerGroup.createMaster.mutate({ name: `虚构原件保护甲-${randomUUID()}` });
   const b = await api.customerGroup.createMaster.mutate({ name: `虚构原件保护乙-${randomUUID()}` });
   await openVisit(page, a.id);
+  await expect(customerField(page)).toHaveValue(String(a.id));
   await expect(customerField(page)).toBeEnabled();
   await openVisit(page, b.id);
   await page.getByRole("dialog", { name: "切换拜访草稿？", exact: true })
@@ -474,6 +475,7 @@ test("an embedded-file archive survives interrupted migration and then reuses it
   const a = await api.customerGroup.createMaster.mutate({ name: `虚构旧归档甲-${randomUUID()}` });
   const b = await api.customerGroup.createMaster.mutate({ name: `虚构旧归档乙-${randomUUID()}` });
   await openVisit(page, a.id);
+  await expect(customerField(page)).toHaveValue(String(a.id));
   await expect(customerField(page)).toBeEnabled();
   await openVisit(page, b.id);
   await page.getByRole("dialog", { name: "切换拜访草稿？", exact: true })
@@ -811,6 +813,7 @@ test("an interrupted text read retries from the persisted original after refresh
   const api = projectApi(page);
   const master = await api.customerGroup.createMaster.mutate({ name: `虚构中断重读-${randomUUID()}` });
   await openVisit(page, master.id);
+  await expect(customerField(page)).toHaveValue(String(master.id));
   await expect(customerField(page)).toBeEnabled();
   let failContext = true;
   await page.route(/\/api\/trpc\/[^?]*customerGroup\.getMaster/, async route => {
