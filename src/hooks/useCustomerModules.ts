@@ -90,6 +90,13 @@ export function useCustomerModules(
   const usingLocal = pocQuery.isError || painQuery.isError || oppQuery.isError;
   const isLoading = anyLoading && !usingLocal && enabled;
 
+  const isOverviewLoading = enabled && (pocQuery.isLoading || painQuery.isLoading);
+  const isOverviewError = enabled && (pocQuery.isError || painQuery.isError);
+
+  async function reloadOverview() {
+    await Promise.all([pocQuery.refetch(), painQuery.refetch()]);
+  }
+
   const invalidateAll = useCallback(async () => {
     if (!customerId) return;
     await Promise.all([
@@ -106,6 +113,9 @@ export function useCustomerModules(
 
   return {
     isLoading,
+    isOverviewLoading,
+    isOverviewError,
+    reloadOverview,
     pocScenarios,
     painPoints,
     aiOpportunities,
