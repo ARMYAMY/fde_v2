@@ -19,11 +19,11 @@ function ReviewSession({source}:Props) {
   const [choices,setChoices] = useState<Record<string,Choice>>({});
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
-  const editingVersion = useRef<number|null>(null);
+  const [editingVersion,setEditingVersion] = useState<number|null>(null);
   const [pending,setPending] = useState<Submission|null>(null);
   const lock = useRef(false);
   const review = query.data;
-  const changed = editingVersion.current !== null && editingVersion.current !== review?.version;
+  const changed = editingVersion !== null && editingVersion !== review?.version;
   const blocked = !pending && (changed || review?.stale || (!!review && !Object.keys(choices).length));
   async function submit() {
     if (lock.current || blocked) return;
@@ -51,7 +51,7 @@ function ReviewSession({source}:Props) {
         setPending(input);
         if (!prior) await client.knowledgePack.adopt.mutate(input);
         setPending(null);
-        editingVersion.current = null;
+        setEditingVersion(null);
         setChoices({});
       }
       await query.refetch();
@@ -80,7 +80,7 @@ function ReviewSession({source}:Props) {
               const next = {...choices};
               if (e.target.value) next[c.candidateKey] = e.target.value as Choice;
               else delete next[c.candidateKey];
-              editingVersion.current = Object.keys(next).length ? editingVersion.current ?? review.version : null;
+              setEditingVersion(Object.keys(next).length ? editingVersion ?? review.version : null);
               setChoices(next);
             }}>
             <option value="">{c.status==="defer" ? "保持暂缓" : "暂不处理"}</option>
@@ -92,7 +92,7 @@ function ReviewSession({source}:Props) {
     {error && <p role="alert">{error}</p>}
     <div className="kp-actions">
       <button type="button" disabled={busy} onClick={()=>{
-        setChoices({}); editingVersion.current=null; setPending(null); setError(""); void query.refetch();
+        setChoices({}); setEditingVersion(null); setPending(null); setError(""); void query.refetch();
       }}>重新读取</button>
       <button type="button" disabled={busy || blocked}
         onClick={()=>void submit()}>{pending ? "查回执并重试" : review ? "保存核对决定" : "开始核对"}</button>
