@@ -55,6 +55,29 @@ def archive(data=PNG, name="./shot-0001.png", kind=tarfile.REGTYPE):
 
 
 class SplitBrowserReport(unittest.TestCase):
+    def test_shards_require_matching_plan_and_material_only_once(self):
+        def collect(shard, material=0, **change):
+            root = fixture()
+            stats = dict(expected=2 + material, unexpected=0, skipped=0, flaky=0)
+            plan = dict(scope="library", shard=shard, selected=5, assigned=2)
+            value = {"stats": stats, "fdePlan": {**plan, **change}}
+            if material:
+                value["fdeMaterialRun"] = {"stats": dict(stats, expected=material)}
+            source = b"FDE_LANE_PASSED browser\nFDE_REPORT browser-results.json "
+            (root / "fde-checks.log").write_bytes(source + base64.b64encode(json.dumps(value).encode()) + b"\n")
+            env = dict(os.environ, RUNNER_TEMP=str(root), FDE_CI_LANE="browser",
+                       FDE_BROWSER_SCOPE="library", FDE_BROWSER_SHARD=shard, GITHUB_STEP_SUMMARY=str(root / "summary.md"))
+            return subprocess.run([sys.executable, str(HERE / "collect-reports.py")],
+                                  env=env, capture_output=True, timeout=10).returncode
+
+        self.assertEqual(collect("1", 4), 0)
+        self.assertEqual(collect("2"), 0)
+        self.assertNotEqual(collect("1"), 0)
+        self.assertNotEqual(collect("2", 4), 0)
+        self.assertNotEqual(collect("2", assigned=1), 0)
+        self.assertNotEqual(collect("2", scope="risk"), 0)
+        self.assertNotEqual(collect("3"), 0)
+
     def split(self, original, root=None):
         root = root or fixture()
         source = root / "browser-results.json"
