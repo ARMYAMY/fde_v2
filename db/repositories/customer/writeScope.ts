@@ -3,21 +3,23 @@ import { getDb, type AppDatabase } from "../../../api/queries/connection";
 import { normalizeCustomerGroupName } from "../../customerGroupIdentity";
 import { customerGroups, customerMasterProfiles, customers } from "../../schema";
 
+type Reader = Pick<AppDatabase, "select">;
+
 // Old uploads can have a name but no link yet. A real group ID always wins over its display name.
-export function writeTarget(groupId: number | null, name: string, reader: Pick<AppDatabase, "select"> = getDb()) {
-  return reader.select({ id: customerGroups.id, ownerId: customerMasterProfiles.initialFollowerUserId })
+export function writeTarget(groupId: number | null, name: string, db: Reader = getDb()) {
+  return db.select({ id: customerGroups.id, ownerId: customerMasterProfiles.initialFollowerUserId })
     .from(customerGroups)
     .leftJoin(customerMasterProfiles, eq(customerMasterProfiles.customerGroupId, customerGroups.id))
     .where(groupId == null ? eq(customerGroups.normalizedName, normalizeCustomerGroupName(name))
       : eq(customerGroups.id, groupId)).get();
 }
 
-export function visitWriteTarget(id: number) {
-  const visit = getDb().select({ id: customers.id, name: customers.name,
+export function visitWriteTarget(id: number, db: Reader = getDb()) {
+  const visit = db.select({ id: customers.id, name: customers.name,
     userId: customers.userId, groupId: customers.customerGroupId })
     .from(customers).where(eq(customers.id, id)).get();
   if (!visit) return;
-  const target = writeTarget(visit.groupId, visit.name);
+  const target = writeTarget(visit.groupId, visit.name, db);
   if (visit.groupId != null && !target) return;
   return { id, userId: visit.userId, ownerId: target?.ownerId ?? null };
 }

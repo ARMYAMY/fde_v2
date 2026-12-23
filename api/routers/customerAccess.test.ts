@@ -2,7 +2,15 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import * as relations from "@db/relations";
+import * as policy from "../services/customerPolicy";
+import * as scope from "@db/repositories/customer/writeScope";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 
 vi.mock("../queries/connection", async importOriginal => {
@@ -14,12 +22,15 @@ vi.mock("../queries/connection", async importOriginal => {
   const sqlite = new Database(":memory:");
   sqlite.pragma("foreign_keys = ON");
   const db = drizzle(sqlite, { schema: { ...tables, ...relations } });
-  return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
+  return { ...actual, getDb: vi.fn(() => db), getSqliteClient: vi.fn(() => sqlite) };
 });
 
 import { appRouter } from "../router";
 import { getDb, getSqliteClient } from "../queries/connection";
-import { isVisitAtInFuture } from "../services/customerPolicy";
+import { canWriteCustomer, canWriteCustomerGroupIn, isVisitAtInFuture } from "../services/customerPolicy";
+import { canReadVisitRawData, canReviewVisit } from "../services/visitAccessPolicy";
+import { visitWriteTarget, writeTarget } from "@db/repositories/customer/writeScope";
+import { canMaintainMaster } from "../../domain/customer/masterAccess";
 import { compensateMissingAnalyses } from "../services/analysisService";
 
 const db = getDb();
@@ -610,6 +621,166 @@ function assignGroupRole(
 }
 
 describe("customer group explicit role assignments", () => {
+  it("does not turn historical group maintenance into a right to edit a different creator's visit", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    const customerId = f.customerB.id;
+    assignGroupRole(groupId, "sales", f.alice.id, f.admin.id);
+    expect(await f.aliceApi.customerGroup.getMaster({ groupId })).toMatchObject({ canWrite: true });
+    expect(await canReadVisitRawData(f.alice, customerId)).toBe(true);
+    expect(await canReviewVisit(f.alice, customerId)).toBe(false);
+    await expect(f.aliceApi.stakeholder.create({ customerId, role: "不能代写" }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(db.select().from(schema.stakeholders).all()).toHaveLength(0);
+    await f.bobApi.stakeholder.create({ customerId, role: "原拜访人" });
+    expect((await f.bobApi.stakeholder.listByCustomer({ customerId }))[0].role).toBe("原拜访人");
+  });
+
+  it("rechecks master and visit ownership separately from source and review after handover", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    const visitId = f.customerB.id;
+    const permissions = (actor: TestUser) => db.transaction(tx => {
+      const group = writeTarget(groupId, "", tx)!;
+      const visit = visitWriteTarget(visitId, tx)!;
+      const groupWrite = canWriteCustomerGroupIn(actor, groupId, tx);
+      return {
+        master: canMaintainMaster(actor, group.ownerId, groupWrite),
+        visit: canWriteCustomer(actor, visit),
+        groupWrite,
+      };
+    });
+    await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
+    expect(permissions(f.bob)).toEqual({ master: true, visit: true, groupWrite: true });
+    await f.bobApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: f.bob.id, ownerUserId: f.alice.id });
+    expect(permissions(f.bob)).toEqual({ master: false, visit: false, groupWrite: false });
+    expect(permissions(f.alice)).toEqual({ master: true, visit: true, groupWrite: false });
+    expect(permissions(f.admin)).toEqual({ master: true, visit: true, groupWrite: true });
+    expect(await canReadVisitRawData(f.alice, visitId)).toBe(false);
+    expect(await canReviewVisit(f.alice, visitId)).toBe(false);
+    // The creator's independent source access is not authorization to adopt.
+    expect(await canReadVisitRawData(f.bob, visitId)).toBe(true);
+    await expect(f.bobApi.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(f.bobApi.stakeholder.create({ customerId: visitId, role: "原负责人" }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    assignGroupRole(groupId, "project_manager", f.alice.id, f.admin.id);
+    expect(await canReviewVisit(f.bob, visitId)).toBe(false);
+    expect(await canReviewVisit(f.alice, visitId)).toBe(true);
+    expect(permissions(f.alice).groupWrite).toBe(true);
+  });
+
+  it("validates a matching master before the directory has linked its first visit", async () => {
+    const f = seed();
+    const api = f.aliceApi;
+    const master = await api.customerGroup.createMaster({ name: "试点A" });
+    const slug = "pending-directory-link";
+    await api.customer.create({ slug, name: "试点 Ａ", data: {} });
+    const row = () => db.select().from(schema.customers).all().find(r => r.slug === slug)!;
+    const before = row();
+    expect(before.customerGroupId).toBeNull();
+    const history = () => db.select().from(schema.customerStageHistory).all();
+    const previous = history();
+    const wrong = db.insert(schema.stages).values({ name: "项目", order: 2, stageType: "project" }).returning().get();
+    const change = (stageId: number) => api.customer.updateStage({ customerId: before.id, stageId });
+    await expect(change(wrong.id)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(row()).toEqual(before);
+    await api.customerGroup.directory();
+    expect(row().customerGroupId).toBe(master.id);
+    const state = () => api.customerGroup.getBusinessState({ groupId: master.id });
+    expect((await state()).currentStageId).toBe(before.stageId);
+    expect(history()).toEqual(previous);
+    await change(f.opportunityStage.id);
+    expect((await state()).currentStageId).toBe(f.opportunityStage.id);
+    expect(history()).toHaveLength(previous.length + 1);
+  });
+
+  it("serializes contact and group state writes with handover across processes, then rejects the former owner", async () => {
+    const f = seed();
+    const groupId = f.groupB.id;
+    await f.adminApi.customerGroup.transferOwner({ groupId, expectedOwnerUserId: null, ownerUserId: f.bob.id });
+    await f.bobApi.stakeholder.create({ customerId: f.customerB.id, role: "测试联系人" });
+    const { id } = db.select().from(schema.stakeholders).get()!;
+    // A private copy of the synthetic fixture gives the second process its own SQLite connection.
+    const file = join(tmpdir(), "customer-write-" + randomUUID() + ".sqlite");
+    writeFileSync(file, sqlite.serialize(), { flag: "wx", mode: 0o600 });
+    const client = new Database(file);
+    const copy = drizzle(client, { schema: { ...schema, ...relations } });
+    const transfer = () => execFileSync(process.execPath, ["-e", `
+      const peer = require("better-sqlite3")(process.argv[1], { timeout: 0, fileMustExist: true });
+      const [next, group, prior] = process.argv.slice(2).map(Number);
+      try {
+        const result = peer.transaction(() => peer.prepare(
+          "UPDATE customer_master_profiles SET initial_follower_user_id=? WHERE customer_group_id=? AND initial_follower_user_id=?"
+        ).run(next, group, prior)).immediate();
+        process.stdout.write(String(result.changes));
+      } catch (error) {
+        if (error.code !== "SQLITE_BUSY") throw error;
+        process.stdout.write(error.code);
+      } finally { peer.close(); }
+    `, file, String(f.alice.id), String(groupId), String(f.bob.id)], { encoding: "utf8", timeout: 5000 });
+    const lookup = scope.visitWriteTarget;
+    const probe = vi.spyOn(scope, "visitWriteTarget");
+    const checkGroup = policy.requireCustomerGroupWrite;
+    const groupProbe = vi.spyOn(policy, "requireCustomerGroupWrite");
+    try {
+      client.pragma("journal_mode = WAL");
+      vi.mocked(getDb).mockReturnValue(copy);
+      vi.mocked(getSqliteClient).mockReturnValue(client);
+      let concurrent = "";
+      probe.mockImplementationOnce((...args) => {
+        const target = lookup(...args);
+        concurrent = transfer(); // Between the owner read and the actual UPDATE.
+        return target;
+      });
+      const former = f.bobApi.stakeholder;
+      await former.update({ id, role: "先写入" });
+      expect(concurrent).toBe("SQLITE_BUSY");
+      copy.insert(schema.stages).values({ name: "项目启动", order: 2, stageType: "project" }).run();
+      const groupApi = f.bobApi.customerGroup;
+      const convert = () => groupApi.convertToProject({ groupId });
+      const setState = (primaryBusinessState: "opportunity" | "project") =>
+        groupApi.setBusinessState({ groupId, primaryBusinessState });
+      for (const change of [convert, () => setState("opportunity")]) {
+        concurrent = "";
+        groupProbe.mockImplementationOnce((...args) => {
+          const group = checkGroup(...args);
+          concurrent = transfer();
+          return group;
+        });
+        expect(await change()).toMatchObject({ changed: true });
+        expect(concurrent).toBe("SQLITE_BUSY");
+      }
+      const snapshot = () => ({
+        groups: copy.select().from(schema.customerGroups).all(),
+        visits: copy.select().from(schema.customers).all(),
+        business: copy.select().from(schema.businessStateHistory).all(),
+        stages: copy.select().from(schema.customerStageHistory).all(),
+      });
+      const before = snapshot();
+      expect(before.business).toHaveLength(2);
+      expect(before.stages).toHaveLength(2);
+      expect(transfer()).toBe("1");
+      await expect(convert()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(setState("project")).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(setState("opportunity")).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(snapshot()).toEqual(before);
+      const saved = copy.select().from(schema.stakeholders).get();
+      expect(saved).toMatchObject({ id, role: "先写入" });
+      await expect(former.update({ id, role: "越权" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(former.delete({ id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(copy.select().from(schema.stakeholders).get()).toEqual(saved);
+      await f.aliceApi.stakeholder.delete({ id });
+      expect(copy.select().from(schema.stakeholders).all()).toHaveLength(0);
+    } finally {
+      groupProbe.mockRestore();
+      probe.mockRestore();
+      vi.mocked(getDb).mockReturnValue(db);
+      vi.mocked(getSqliteClient).mockReturnValue(sqlite);
+      client.close();
+      unlinkSync(file);
+    }
+  }, 20_000);
+
   it("applies the same group and stage rules after transfer through both stage routes", async () => {
     const f = seed();
     const groupId = f.groupB.id;

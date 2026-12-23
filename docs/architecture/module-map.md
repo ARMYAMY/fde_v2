@@ -28,7 +28,7 @@
 | M13 知识检索、问答与客户范围 | [src/pages/GlobalSearch.tsx](../../src/pages/GlobalSearch.tsx)、[api/routers/knowledgeBase.ts](../../api/routers/knowledgeBase.ts) | [api/services/knowledgePolicy.test.ts](../../api/services/knowledgePolicy.test.ts)、[api/services/knowledgeCustomerScope.test.ts](../../api/services/knowledgeCustomerScope.test.ts) |
 | M14 AI 配置、供应商调用与调用资源控制 | [src/components/settings/SenseTimeSettingsCard.tsx](../../src/components/settings/SenseTimeSettingsCard.tsx)、[api/services/aiServiceConfig.ts](../../api/services/aiServiceConfig.ts) | [api/services/aiEndpointsChain.test.ts](../../api/services/aiEndpointsChain.test.ts)、[api/lib/llmFailures.test.ts](../../api/lib/llmFailures.test.ts) |
 | M15 AI 中台智能体、工作流、数据目录和知识同步 | [src/pages/AiMiddle.tsx](../../src/pages/AiMiddle.tsx)、[api/routers/openjiuwen.ts](../../api/routers/openjiuwen.ts) | [api/integrations/openjiuwen.test.ts](../../api/integrations/openjiuwen.test.ts)、[api/services/openjiuwenKbSync.test.ts](../../api/services/openjiuwenKbSync.test.ts) |
-| M16 GitHub 项目同步、Agent 接口和外部资产入口 | [src/components/project/ProjectGithubPanel.tsx](../../src/components/project/ProjectGithubPanel.tsx)、[api/routers/githubIntegration.ts](../../api/routers/githubIntegration.ts) | [api/integrations/github.test.ts](../../api/integrations/github.test.ts)、[api/routes/mcp.test.ts](../../api/routes/mcp.test.ts) |
+| M16 GitHub 项目同步、Agent 接口和外部资产入口 | [MCP 入口](../../api/routes/mcp.ts)、[工具契约](../../api/application/mcp/tool.ts)、[个人令牌](../../api/services/quoteAgentService.ts)、[Codex 接入](../mcp-access.md)、[src/components/project/ProjectGithubPanel.tsx](../../src/components/project/ProjectGithubPanel.tsx)、[api/routers/githubIntegration.ts](../../api/routers/githubIntegration.ts) | [api/integrations/github.test.ts](../../api/integrations/github.test.ts)、[api/routes/mcp.test.ts](../../api/routes/mcp.test.ts) |
 | M17 周报、待办、里程碑、看板和拜访简报 | [src/pages/WeeklyReport.tsx](../../src/pages/WeeklyReport.tsx)、[api/routers/weeklyReport.ts](../../api/routers/weeklyReport.ts) | [api/routers/weeklyReport.test.ts](../../api/routers/weeklyReport.test.ts)、[tests/weeklyReportPrint.test.tsx](../../tests/weeklyReportPrint.test.tsx) |
 | M18 人员资源库、FAQ、话术和场景 | [src/pages/StaffList.tsx](../../src/pages/StaffList.tsx)、[api/routers/staff.ts](../../api/routers/staff.ts) | [api/routers/staffAccess.test.ts](../../api/routers/staffAccess.test.ts)、[tests/faqRiskFilter.test.tsx](../../tests/faqRiskFilter.test.tsx) |
 | M19 数据库、附件恢复、队列、Outbox 与运行配置 | [api/queries/connection.ts](../../api/queries/connection.ts)、[db/schema.ts](../../db/schema.ts) | [api/queries/connection.test.ts](../../api/queries/connection.test.ts)、[tests/integration/migrations.test.ts](../../tests/integration/migrations.test.ts) |
@@ -74,6 +74,8 @@ M08 风险状态/应对与统计（#255）：[状态用例](../../api/applicatio
 
 M08 单条风险删除（#257）：交互 `src/features/project/risk/DeleteRiskButton.tsx` / `RiskDeletionCleanup.tsx`，接口 `projectRiskDeletionProcedures`，应用 `deleteRisk`，数据 `db/repositories/project-risk/riskDeletion.ts`；有效过滤接 #255 riskQueries，同批迁移事实搜索SQL到 project仓储。人员/图片/AI历史和升级边界见[任务记录](../tasks/257-risk-deletion.md)。
 
+M06/M12 知识包新建项目与原件关联（#382）先接[编号预留和来源仓储](../../db/repositories/knowledge-pack/projectMaterials.ts)、[升级与接口交接](../deployment/database-bootstrap.md)及[隔离验证](../../tests/integration/knowledgeProjectMaterials.test.ts)。页面采纳、受控暂存和项目资料登记分别由 #374、#381、#380 接入。
+
 M08 资料库仓库信息（#270）：[项目模块卡](modules/project.md#资料库代码仓库270)、[应用用例](../../api/application/project/libraryRepositories.ts)、[事务仓储](../../db/repositories/project/libraryRepositories.ts)、[HTTP 验证](../../tests/integration/libraryRepositories.test.ts)。
 
 M06 批量上传（#275）：[批次组件](../../src/features/project/library/BatchUploadDocuments.tsx)、[操作结果](../../api/application/project/libraryUploadOperation.ts)、[回执仓储](../../db/repositories/project/libraryUploadOperation.ts)；范围与验证见[任务记录](../tasks/275-library-batch.md)。
@@ -92,7 +94,11 @@ M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../..
 
 ## 知识包客户选择（#84）
 
-新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源仍由 [customerMaster](../../api/services/customerMaster.ts) 的既有主档优先、有效历史回退规则提供，本批未迁移其 SQL 或改变权限。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。
+新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源由 [masterRead 应用用例](../../api/application/customer/masterRead.ts) 组织，复用 [masterRead 仓储](../../db/repositories/customer/masterRead.ts) 和 [historicIndustry 规则](../../domain/customer/masterAccess.ts)，优先读取主档，缺值时回退有效历史行业。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。
+
+### #380 知识包采纳到项目
+
+[项目子契约](../../contracts/projectKnowledge.ts) → [同事务适配](../../api/application/project/projectKnowledge.ts) → [子项](../../api/application/project/knowledgeItems.ts) → [项目仓储](../../db/repositories/project/projectKnowledge.ts)。[需求关联规则](../../domain/project/projectKnowledge.ts)仅用于知识包。交接、回读及验证见[项目模块卡](modules/project.md#380-知识包联合采纳)。
 
 ## 客户详情新拜访与可恢复草稿（#351）
 
