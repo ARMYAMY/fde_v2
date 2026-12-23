@@ -1,4 +1,5 @@
 import { draftTransport, resumeUpload } from "../../src/features/knowledge-pack/materialInput";
+import { selectedMaterials } from "../../src/features/knowledge-pack/selectedMaterials";
 import { createMaterialRouter } from "../../api/interfaces/knowledge-pack/materials";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -105,12 +106,15 @@ it("restores only authorized metadata via the protected router and never returns
   const result = await caller().preview({draftId,visit:null,refs:[staged.ref]});
   expect(result.content).toBe("选中正文");
   expect(result.originals).toEqual([]);
-  const client = draftTransport({lookup:{query:caller().lookup},stage:{mutate:caller().stage},
-    retry:{mutate:caller().retry},list:{query:caller().list}},draftId,true);
-  const meta = {operationId:randomUUID(),position:1,name:"附注.md"};
+  const endpoints = {lookup:{query:caller().lookup},stage:{mutate:caller().stage},
+    preview:{mutate:caller().preview},confirm:{mutate:caller().confirm},
+    retry:{mutate:caller().retry},list:{query:caller().list}};
+  const client = draftTransport(endpoints,draftId,true);
+  const meta = {operationId:randomUUID(),position:1,name:" 附注.md "};
   const file = new File(["第二份正文"],meta.name);
   const row = await resumeUpload(client,meta,file);
   expect(await resumeUpload(client,meta)).toEqual(row);
+  expect(await resumeUpload(client,meta,file)).toEqual(row);
   await expect(resumeUpload(client,meta,new File(["变化"],meta.name))).rejects.toThrow("新版本");
   expect(await client.list()).toHaveLength(2);
   await expect(resumeUpload(client,{...meta,position:0})).rejects.toThrow("不一致");
@@ -118,13 +122,30 @@ it("restores only authorized metadata via the protected router and never returns
   if (row.status !== "ready" || row.ref.kind !== "staged") throw Error("missing upload");
   const saved = [{...row.ref,archiveOriginal:true},staged.ref];
   const restored = await client.list(saved);
-  expect(restored.map(r=>[r.name,r.selected])).toEqual([[meta.name,true],["说明.txt",true]]);
+  expect(restored.map(r=>[r.name,r.selected])).toEqual([["附注.md",true],["说明.txt",true]]);
   expect(restored[0]).toMatchObject({ref:saved[0]});
   await expect(client.list([row.ref,row.ref])).rejects.toThrow("重新核对");
   await expect(client.list([{...row.ref,version:2}])).rejects.toThrow("重新核对");
-  const restricted = draftTransport({lookup:{query:caller().lookup},stage:{mutate:caller().stage},
-    retry:{mutate:caller().retry},list:{query:caller().list}},draftId,false);
+  const restricted = draftTransport(endpoints,draftId,false);
   await expect(restricted.list(saved)).rejects.toThrow("重新核对");
+  const store = materialStore(db,actor,draftId,{directory,expiresAt:Date.now()+60_000,allow:()=>true});
+  const filter = eq(stagedSources.operationId,meta.operationId);
+  db.update(stagedSources).set({status:"failed"}).where(filter).run();
+  await writeFile(join(directory,row.ref.sourceId+".md"),"残缺");
+  expect(await resumeUpload(client,meta,file)).toEqual(row);
+  db.update(stagedSources).set({reviewRequired:true}).where(filter).run();
+  expect(selectedMaterials(await client.list(saved))).toBeNull();
+  const ref = row.ref;
+  expect(()=>store.resolve(actor,ref,"analyze")).toThrow("核对");
+  expect(()=>store.resolve(actor,ref,"adopt")).toThrow("核对");
+  const preview = await client.inspect(meta.operationId,ref);
+  expect(preview.content).toBe("第二份正文");
+  db.update(stagedSources).set({content:"不同正文"}).where(filter).run();
+  await expect(preview.confirm()).rejects.toThrow("变化");
+  db.update(stagedSources).set({content:preview.content}).where(filter).run();
+  expect(await preview.confirm()).toMatchObject({reviewRequired:false});
+  expect(store.resolve(actor,ref,"analyze")?.content).toBe(preview.content);
+  expect(selectedMaterials(await client.list(saved))).toEqual(saved);
   db.update(stagedSources).set({expiresAt:1}).run();
   await expect(client.list(saved)).rejects.toThrow("重新核对");
 });

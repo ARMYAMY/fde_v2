@@ -1,7 +1,7 @@
 import { transcribeAudio } from "@/lib/senseaudio";
 import { MAX_VISIT_MATERIAL_LENGTH } from "@contracts/visitMaterials";
 import { restoreSelection, type MaterialRow } from "./selectedMaterials";
-import type { OriginalRef } from "@contracts/knowledgeMaterials";
+import { uploadName, type OriginalRef } from "@contracts/knowledgeMaterials";
 
 // Called on an explicit user action. Only the corrected text may enter the text pipeline.
 // The audio file itself is not advertised as an archived original.
@@ -29,10 +29,12 @@ export type Transport = {
 
 // Retry uses the saved operation number. Changed inputs must be given a new number.
 export async function resumeUpload(api:Transport,operation:Operation,file?:File) {
+  const name = uploadName.parse(operation.name);
+  if (file && uploadName.parse(file.name) !== name) throw Error("材料与原上传记录不一致");
   const known = await api.lookup(operation.operationId);
   if (known) {
-    if (known.operationId !== operation.operationId || known.name !== operation.name ||
-      known.position !== operation.position || (file && file.name !== operation.name))
+    if (known.operationId !== operation.operationId || known.name !== name ||
+      known.position !== operation.position)
       throw Error("材料与原上传记录不一致");
     if (known.status === "expired") throw Error("材料已过期，请重新选择并核对");
     if (file && known.status !== "ready") return api.stage(operation,file);
@@ -43,15 +45,17 @@ export async function resumeUpload(api:Transport,operation:Operation,file?:File)
     }
     return known;
   }
-  if (!file || operation.name !== file.name) throw Error("未找到上传记录，请重新选择材料");
+  if (!file) throw Error("未找到上传记录，请重新选择材料");
   return api.stage(operation,file);
 }
 
 type Uploaded = {
-  operationId:string; name:string; position:number; status:MaterialRow["status"];
+  operationId:string; name:string; position:number; status:MaterialRow["status"]; reviewRequired?:boolean;
   ref?:Extract<import("@contracts/knowledgeMaterials").MaterialRef,{kind:"staged"}>;
 };
 type MaterialClient = {
+  preview:{mutate:(input:{draftId:string;visit:null;refs:OriginalRef[]})=>Promise<{content:string;contentDigest:string}>};
+  confirm:{mutate:(input:{draftId:string;operationId:string;sourceId:string;version:number;digest:string;contentDigest:string})=>Promise<Uploaded>};
   lookup:{query:(input:{draftId:string;operationId:string})=>Promise<Uploaded|null>};
   stage:{mutate:(input:Operation & {draftId:string;data:string})=>Promise<Uploaded>};
   list:{query:(input:{draftId:string})=>Promise<Uploaded[]>};
@@ -63,9 +67,16 @@ export function draftTransport(client:MaterialClient,draftId:string,canArchive:b
     const base = {name:file.name,operationId:file.operationId,position:file.position,selected:false,canArchive};
     if (file.status !== "ready") return {...base,status:file.status};
     if (!file.ref) throw Error("已读取的材料缺少版本，请重新核对");
-    return {...base,status:"ready",ref:file.ref};
+    return {...base,status:"ready",ref:file.ref,reviewRequired:file.reviewRequired};
   }
   return {
+    async inspect(operationId:string,ref:OriginalRef) {
+      const {sourceId,version,digest} = ref;
+      const {content,contentDigest} = await client.preview.mutate({draftId,visit:null,refs:[{...ref,archiveOriginal:false}]});
+      return {content,confirm:async()=>row(await client.confirm.mutate({
+        draftId,operationId,sourceId,version,digest,contentDigest,
+      }))};
+    },
     async list(saved:OriginalRef[] = []) {
       return restoreSelection((await client.list.query({draftId})).map(row),saved);
     },

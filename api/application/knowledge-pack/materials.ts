@@ -21,7 +21,7 @@ export function visitSource(actor:CustomerActor,ref:VisitMaterialReference) {
 type Purpose = "preview"|"analyze"|"adopt";
 type Resolve = (actor:CustomerActor,ref:OriginalRef,purpose:Purpose) => {
   sourceId:string; version:number; digest:string; content:string; expiresAt:number;
-  canArchive:boolean; status:"ready"|"failed"|"pending";
+  canArchive:boolean; status:"ready"|"failed"|"pending"; reviewRequired?:boolean;
 } | null;
 
 function unavailable():never {
@@ -51,7 +51,8 @@ export function assembleMaterials(actor:CustomerActor,raw:MaterialRef[],purpose:
       text = source.content;
     } else {
       const current = resolve(actor,ref,purpose);
-      if (!current || current.sourceId !== ref.sourceId || current.version !== ref.version ||
+      if (!current || (current.reviewRequired && purpose !== "preview") ||
+        current.sourceId !== ref.sourceId || current.version !== ref.version ||
         current.digest !== ref.digest || !Number.isFinite(current.expiresAt) || current.expiresAt <= Date.now() ||
         current.status !== "ready" || (ref.archiveOriginal && !current.canArchive)) unavailable();
       if (ref.archiveOriginal) originals.push(ref);

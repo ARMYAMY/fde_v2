@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import type { OriginalRef } from "@contracts/knowledgeMaterials";
+import { confirmText, uploadName, type OriginalRef } from "@contracts/knowledgeMaterials";
 import { MAX_VISIT_MATERIAL_LENGTH } from "@contracts/visitMaterials";
 import { users } from "@db/schema";
 import { draftSources, finishUpload, stagedSources, uploadOperation,
@@ -15,7 +15,7 @@ import { materialDigest } from "./materials";
 import { parseMaterial } from "./parseMaterial";
 
 const upload = z.object({
-  operationId:z.string().uuid(),name:z.string().trim().min(1).max(255).regex(/^[^/\\]+$/),
+  operationId:z.string().uuid(),name:uploadName,
   position:z.number().int().min(0).max(29),
 }).strict();
 type Purpose = "upload"|"parse"|"preview"|"analyze"|"adopt"|"archive";
@@ -60,6 +60,7 @@ export function materialStore(db:AppDatabase,actor:CustomerActor,draftId:string,
     const row = check(tx.select().from(t).where(and(eq(t.actorId,actor.id),eq(t.sourceId,ref.sourceId),
       eq(t.version,ref.version))).get(),draftId);
     if (row.digest !== ref.digest || row.status !== "ready" || !row.content) throw Error("材料需要重新核对");
+    if (row.reviewRequired && purpose !== "preview") throw Error("请先核对识别正文");
     if (ref.archiveOriginal) authorize(tx,"archive");
     return {...ref,content:row.content,expiresAt:row.expiresAt,status:"ready" as const,
       canArchive:policy.allow(tx,actor,draftId,"archive") === true,locators:row.locators,
@@ -168,6 +169,21 @@ export function materialStore(db:AppDatabase,actor:CustomerActor,draftId:string,
       },{behavior:"immediate"});
       if (!row) throw Error("材料已就绪或正在处理，请刷新");
       return processSource(row);
+    },
+    confirm(raw:z.infer<typeof confirmText>) {
+      const input = confirmText.parse(raw);
+      return db.transaction(tx=>{
+        authorize(tx,"preview");
+        authorize(tx,"upload");
+        const row = check(uploadOperation(tx,actor.id,input.operationId),draftId);
+        if (row.status !== "ready" || !row.content || row.sourceId !== input.sourceId ||
+          row.version !== input.version || row.digest !== input.digest ||
+          materialDigest(row.content) !== input.contentDigest) throw Error("识别正文已变化，请重新核对");
+        if (!row.reviewRequired) return publicRow(row);
+        const t = stagedSources;
+        return publicRow(tx.update(t).set({reviewRequired:false})
+          .where(and(eq(t.actorId,actor.id),eq(t.operationId,row.operationId))).returning().get());
+      },{behavior:"immediate"});
     },
     resolveIn,
     resolve:(user:CustomerActor,ref:OriginalRef,purpose:"preview"|"analyze"|"adopt")=>{

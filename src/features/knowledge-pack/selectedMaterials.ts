@@ -1,14 +1,14 @@
 import { materialKey, materialSelection, type MaterialRef } from "@contracts/knowledgeMaterials";
 
 export type MaterialRow = {
-  operationId:string; name:string; selected:boolean; canArchive:boolean; position?:number;
+  operationId:string; name:string; selected:boolean; canArchive:boolean; position?:number; reviewRequired?:boolean;
 } & ({status:"ready";ref:MaterialRef}|{status:"pending"|"failed"|"expired"});
 
 export function selectedMaterials(rows:MaterialRow[]) {
   const refs:MaterialRef[] = [];
   for (const row of rows) {
     if (!row.selected) continue;
-    if (row.status !== "ready" ||
+    if (row.status !== "ready" || row.reviewRequired ||
       (row.ref.kind === "staged" && row.ref.archiveOriginal && !row.canArchive)) return null;
     refs.push(row.ref);
   }

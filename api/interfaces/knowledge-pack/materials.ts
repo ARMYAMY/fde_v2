@@ -3,18 +3,22 @@ import { createRouter, protectedQuery } from "../../middleware";
 import type { CustomerActor } from "../../services/customerPolicy";
 import type { materialStore } from "../../application/knowledge-pack/stage";
 import { assembleMaterials } from "../../application/knowledge-pack/materials";
-import { materialSelection } from "@contracts/knowledgeMaterials";
+import { confirmText, materialSelection, uploadName } from "@contracts/knowledgeMaterials";
 import { visitMaterialVisitInput } from "@contracts/visitMaterialOrganization";
 
 const draft = z.object({draftId:z.string().uuid()}).strict();
 const operation = draft.extend({operationId:z.string().uuid()});
-const file = operation.extend({name:z.string().min(1).max(255),position:z.number().int().min(0).max(29),
+const file = operation.extend({name:uploadName,position:z.number().int().min(0).max(29),
   data:z.string().min(4).max(13_981_016)});
 type Store = ReturnType<typeof materialStore>;
 
 // The shared router provides a server-owned draft resolver, never an expiry or path from the client.
 export function createMaterialRouter(open:(actor:CustomerActor,draftId:string)=>Store) {
   return createRouter({
+    confirm:protectedQuery.input(draft.merge(confirmText)).mutation(({ctx,input})=>{
+      const {draftId,...confirmation} = input;
+      return open(ctx.user,draftId).confirm(confirmation);
+    }),
     list:protectedQuery.input(draft).query(({ctx,input})=>open(ctx.user,input.draftId).list()),
     lookup:protectedQuery.input(operation).query(({ctx,input})=>
       open(ctx.user,input.draftId).lookup(input.operationId)),
