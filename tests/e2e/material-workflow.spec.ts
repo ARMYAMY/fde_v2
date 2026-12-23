@@ -508,24 +508,45 @@ test("compares then adopts fixed commitment decisions and reads cumulative sourc
   await expect(preview).toContainText(finalContent);
   await expect(preview).toContainText("2026-12-26");
   const submissions: unknown[] = [];
-  await page.route(/\/api\/trpc\/candidate\.reviewCommitments(?:\?|$)/u, async route => {
-    const body = commitmentReviewInput.parse(route.request().postDataJSON()[0].json);
-    submissions.push(body);
-    const response = await route.fetch();
-    expect(response.ok()).toBe(true);
-    if (submissions.length === 1) await route.abort("failed");
-    else await route.fulfill({ response });
-  });
-  expectedNetworkFailure = true;
-  await page.getByRole("button", { name: "确认采用并保存", exact: true }).click();
-  await expect(page.getByRole("button", { name: "核对原采用请求", exact: true })).toBeVisible();
-  await page.reload();
-  await page.getByRole("button", { name: "核对原采用请求", exact: true }).click();
+  const responses: { ordinal: number; status: number; body: unknown }[] = [];
   const adopted = page.getByRole("status").filter({ hasText: "已采用 3 项，暂缓 1 项" });
-  await expect(adopted).toBeVisible();
-  expect(submissions).toHaveLength(2);
-  expect(submissions[1]).toEqual(submissions[0]);
-  expectedNetworkFailure = false;
+  try {
+    await page.route(/\/api\/trpc\/candidate\.reviewCommitments(?:\?|$)/u, async route => {
+      const body = commitmentReviewInput.parse(route.request().postDataJSON()[0].json);
+      const ordinal = submissions.push(body);
+      const response = await route.fetch();
+      const payload: unknown = await response.json();
+      responses.push({ ordinal, status: response.status(), body: payload });
+      expect(response.ok()).toBe(true);
+      expect(payload).toMatchObject([{ result: { data: { json: {
+        success: true, summaryId: reviewRef.summaryId, decisions: expect.any(Array),
+      } } } }]);
+      if (ordinal === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+    expectedNetworkFailure = true;
+    await page.getByRole("button", { name: "确认采用并保存", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "原采用请求和核对草稿已保留" })).toBeVisible();
+    const retry = page.getByRole("button", { name: "核对原采用请求", exact: true });
+    await expect(retry).toBeVisible();
+    await expect(retry).toBeEnabled();
+    expect(submissions).toHaveLength(1);
+    await page.reload();
+    await retry.click();
+    await expect(adopted).toBeVisible();
+    expect(submissions).toHaveLength(2);
+    expect(submissions[1]).toEqual(submissions[0]);
+    expectedNetworkFailure = false;
+  } catch (failure) {
+    console.error("commitment adoption diagnostic", JSON.stringify({ requestCount: submissions.length,
+      responses: responses.slice(0, 3), alerts: (await page.getByRole("alert").allTextContents()).slice(0, 5),
+      statuses: (await page.getByRole("status").allTextContents()).slice(0, 5),
+    }).slice(0, 12000));
+    await info.attach("commitment-adoption-failure", {
+      body: await page.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+    });
+    throw failure;
+  }
   const formal = await api.actionItem.list.query({ customerGroupId: visit.customerGroupId });
   expect(formal).toHaveLength(4);
   expect(formal.find(item => item.content === "提供联调计划")?.dueDate).toBe("2026-12-26");
