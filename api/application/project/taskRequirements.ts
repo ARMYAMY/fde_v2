@@ -1,3 +1,7 @@
+import { insertTask, lastTaskOrder, nextCode, type NewTask } from "@db/repositories/project-plan/createTask";
+import { assertTaskTitleApproved } from "./taskTitles";
+import { prepareTaskPeople } from "./taskPeople";
+import { validatedPlanDates } from "./planDates";
 import { TRPCError } from "@trpc/server";
 import { eq, sql } from "drizzle-orm";
 import {
@@ -18,6 +22,23 @@ import {
   writeMemoryChange,
 } from "../../services/projectMemoryAccess";
 import { beginTaskOperation } from "./taskOperations";
+
+export function nextPhaseCode(tx: AppTransaction, projectId: number) {
+  return nextCode(tx, projectId, "phase");
+}
+
+// Assignment rights and phase scope were checked by the caller. Record one batch change afterwards.
+export function insertTasksIn(tx: AppTransaction, actorId: number,
+  input: { projectId: number; phaseId?: number | null; tasks: NewTask[] }) {
+  const maxOrder = lastTaskOrder(tx, input);
+  return input.tasks.map((task, index) => {
+    assertTaskTitleApproved(tx, input.projectId, task.title, task.duplicateTitleConfirmation);
+    prepareTaskPeople(tx, input.projectId, task.ownerUserId ?? null, []);
+    const row = insertTask(tx, actorId, input, { ...task, ...validatedPlanDates(task) }, maxOrder + (index + 1) * 10);
+    recordCreatedTask(tx, row, task.requirementIds, actorId);
+    return row;
+  });
+}
 
 export function recordCreatedTask(
   tx: AppTransaction,
