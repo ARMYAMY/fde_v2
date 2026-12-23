@@ -3,7 +3,8 @@ import { createMaterialRouter } from "../../api/interfaces/knowledge-pack/materi
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { eq } from "drizzle-orm";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
@@ -52,6 +53,30 @@ it("reopens immutable bytes by operation, isolates users and separates originals
   allowed = true;
   await writeFile(join(directory,ref.sourceId+".md"),"替换");
   await expect(reopened.original(ref)).rejects.toThrow("变更");
+});
+
+it.each(["missing","partial"])("repairs a %s write once under the same upload number",async(mode)=>{
+  await mkdir(directory,{recursive:true});
+  const blocked = join(directory,randomUUID());
+  await writeFile(blocked,"not a directory");
+  const draft = randomUUID();
+  const policy = {directory:blocked,expiresAt:Date.now()+60_000,allow:()=>true};
+  const op = {operationId:randomUUID(),position:0,name:"修复.md"};
+  const bytes = Buffer.from("完整正文");
+  const failed = await materialStore(db,actor,draft,policy).stage(op,bytes);
+  expect(failed.status).toBe("failed");
+  if (!("ref" in failed)) throw Error("missing reference");
+  const api = materialStore(db,actor,draft,{...policy,directory});
+  if (mode==="partial") {
+    await writeFile(join(directory,failed.ref.sourceId+".md"),"半截");
+    db.update(stagedSources).set({status:"pending",startedAt:0})
+      .where(eq(stagedSources.operationId,op.operationId)).run();
+  }
+  await expect(api.stage(op,Buffer.from("不同"))).rejects.toThrow("不同内容");
+  const replies = await Promise.all([api.stage(op,bytes),api.stage(op,bytes)]);
+  expect(replies.some(r=>r.status==="ready")).toBe(true);
+  expect(api.list()).toMatchObject([{status:"ready",ref:failed.ref}]);
+  expect(await api.original({...failed.ref,archiveOriginal:true})).toEqual(bytes);
 });
 
 it("isolates a failed item and blocks expired references",async()=>{

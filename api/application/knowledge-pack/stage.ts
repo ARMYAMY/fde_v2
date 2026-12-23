@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -38,6 +38,11 @@ function check(row:StagedRow|undefined,draftId:string) {
   return row;
 }
 
+function retryable(row:StagedRow) {
+  return row.status === "failed" || (row.status === "pending" &&
+    Date.now()-row.startedAt >= DOCUMENT_PARSE_TIMEOUT_MS+60_000);
+}
+
 export function materialStore(db:AppDatabase,actor:CustomerActor,draftId:string,policy:Policy) {
   z.string().uuid().parse(draftId);
   if (!isAbsolute(policy.directory) || !Number.isSafeInteger(policy.expiresAt)) throw Error("暂存策略未配置");
@@ -71,7 +76,11 @@ export function materialStore(db:AppDatabase,actor:CustomerActor,draftId:string,
       const path = await open();
       if (bytes) {
         await mkdir(policy.directory,{recursive:true,mode:0o700});
-        await writeFile(path,bytes,{flag:"wx",mode:0o600});
+        // Publish only complete bytes. A late attempt may never truncate the live file.
+        const temporary = path+"."+row.attempt+".part";
+        await writeFile(temporary,bytes,{flag:"wx",mode:0o600});
+        await open();
+        await rename(temporary,path);
       }
       const parsed = await parseMaterial(actor,reference(row),open);
       return db.transaction(tx=>{
@@ -85,6 +94,12 @@ export function materialStore(db:AppDatabase,actor:CustomerActor,draftId:string,
         return publicRow(finishUpload(tx,row,null));
       },{behavior:"immediate"});
     }
+  }
+  function claim(tx:AppTransaction,prior:StagedRow) {
+    const t = stagedSources;
+    return tx.update(t).set({attempt:randomUUID(),startedAt:Date.now(),status:"pending"})
+      .where(and(eq(t.actorId,actor.id),eq(t.operationId,prior.operationId),
+        eq(t.attempt,prior.attempt))).returning().get();
   }
   return {
     async stage(raw:z.infer<typeof upload>,input:Uint8Array) {
@@ -104,6 +119,7 @@ export function materialStore(db:AppDatabase,actor:CustomerActor,draftId:string,
           check(prior,draftId);
           if (prior.name !== metadata.name || prior.position !== metadata.position || prior.digest !== digest)
             throw Error("上传编号已用于不同内容");
+          if (retryable(prior)) authorize(tx,"parse");
           return {row:prior,replay:true};
         }
         if (policy.expiresAt <= Date.now()) throw Error("暂存期限已过");
@@ -113,7 +129,27 @@ export function materialStore(db:AppDatabase,actor:CustomerActor,draftId:string,
           attempt:randomUUID(),startedAt:Date.now()}).returning().get();
         return {row,replay:false};
       },{behavior:"immediate"});
-      return result.replay ? publicRow(result.row) : processSource(result.row,bytes);
+      if (!result.replay) return processSource(result.row,bytes);
+      const prior = result.row;
+      if (!retryable(prior)) return publicRow(prior);
+      // A parser failure on intact bytes still requires an explicit parse retry.
+      let intact = false;
+      try {
+        intact = materialDigest(await readFile(file(prior))) === digest;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      const repair = db.transaction(tx=>{
+        authorize(tx,"upload");
+        const current = check(uploadOperation(tx,actor.id,metadata.operationId),draftId);
+        if (current.attempt !== prior.attempt || !retryable(current) ||
+          (intact && current.status === "failed")) return {row:current,start:false};
+        authorize(tx,"parse");
+        const row = claim(tx,current);
+        if (!row) throw Error("材料处理状态已变化，请刷新");
+        return {row,start:true};
+      },{behavior:"immediate"});
+      return repair.start ? processSource(repair.row,intact ? undefined : bytes) : publicRow(repair.row);
     },
     list:()=>db.transaction(tx=>{
       authorize(tx,"preview");
@@ -128,11 +164,7 @@ export function materialStore(db:AppDatabase,actor:CustomerActor,draftId:string,
       const row = db.transaction(tx=>{
         authorize(tx,"parse");
         const prior = check(uploadOperation(tx,actor.id,operationId),draftId);
-        if (prior.status === "ready" || (prior.status === "pending" &&
-          Date.now()-prior.startedAt < DOCUMENT_PARSE_TIMEOUT_MS+60_000)) return null;
-        const t = stagedSources;
-        return tx.update(t).set({attempt:randomUUID(),startedAt:Date.now(),status:"pending"})
-          .where(and(eq(t.actorId,actor.id),eq(t.operationId,operationId))).returning().get();
+        return retryable(prior) ? claim(tx,prior) : null;
       },{behavior:"immediate"});
       if (!row) throw Error("材料已就绪或正在处理，请刷新");
       return processSource(row);

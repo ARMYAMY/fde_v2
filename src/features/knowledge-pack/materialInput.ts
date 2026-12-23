@@ -35,6 +35,7 @@ export async function resumeUpload(api:Transport,operation:Operation,file?:File)
       known.position !== operation.position || (file && file.name !== operation.name))
       throw Error("材料与原上传记录不一致");
     if (known.status === "expired") throw Error("材料已过期，请重新选择并核对");
+    if (file && known.status !== "ready") return api.stage(operation,file);
     if (file && known.status === "ready") {
       const bytes = await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
       const digest = Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
