@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 
 function prototype(index: number) {
-  // Nine actual control bytes, not a string containing the characters "\x03".
+  // The ZIP64 locator contains one raw control byte and four literal escape characters.
   const html = [
     "\uFEFF<!doctype html><html><head><meta charset=utf-8>",
     "<style>body{color:#222}</style></head><body>",
@@ -10,17 +10,31 @@ function prototype(index: number) {
     "<script>document.title='unexpected-execution'</script>",
     "<!--" + "x".repeat(1024 * 1024 + index * 256 * 1024) + "-->",
     '<script type="text/javascript">',
-    'const zip=["PK\x03\x04","PK\x01\x02","PK\x05\x06","PK\x06\x07","PK\x07\\b"];',
+    'const zip=["PK\x03\x04","PK\x01\x02","PK\x05\x06","PK\x06\x06","PK\x06\\x07","PK\\x07\\b"];',
     "</script></body></html>\r\n",
   ].join("");
+  const buffer = Buffer.from(html);
+  expect(buffer.includes(Buffer.from("504b065c783037", "hex"))).toBe(true);
+  expect(
+    buffer.filter(byte => byte < 32 && byte !== 10 && byte !== 13)
+  ).toHaveLength(9);
   return {
     name: "prototype-" + index + ".html",
     mimeType: "text/html",
-    buffer: Buffer.from(html),
+    buffer,
   };
 }
 
-test("five interactive HTML prototypes survive mixed batch retry and second-member download", async ({
+// Independent of the five ZIP64 fixtures: only this local header mixes raw and escaped bytes.
+function mixedHeaderPrototype() {
+  const buffer = Buffer.from(
+    '<!doctype html><html><script>const local="PK\x03\\x04";</script></html>'
+  );
+  expect(buffer.includes(Buffer.from("22504b035c78303422", "hex"))).toBe(true);
+  return { name: "mixed-header.html", mimeType: "text/html", buffer };
+}
+
+test("five ZIP64 prototypes and a mixed ZIP header survive batch retry and second-member download", async ({
   page,
   browser,
 }) => {
@@ -48,7 +62,8 @@ test("five interactive HTML prototypes survive mixed batch retry and second-memb
     .click();
   const dialog = page.getByRole("dialog", { name: "上传项目资料" });
   await dialog.getByLabel("所属阶段").selectOption("原型设计");
-  const files = Array.from({ length: 5 }, (_, i) => prototype(i));
+  const header = mixedHeaderPrototype();
+  const files = [...Array.from({ length: 5 }, (_, i) => prototype(i)), header];
   const invalid = {
     name: "broken.html",
     mimeType: "text/html",
@@ -65,7 +80,9 @@ test("five interactive HTML prototypes survive mixed batch retry and second-memb
       statuses.push(response.status());
   });
   await dialog.getByRole("button", { name: "保存到资料库" }).click();
-  await expect(dialog.getByText("已保存 5 · 失败 1 · 上传中 0")).toBeVisible({
+  await expect.poll(() => statuses.length, { timeout: 30000 }).toBe(7);
+  expect(statuses).toEqual([201, 415, 201, 201, 201, 201, 201]);
+  await expect(dialog.getByText("已保存 6 · 失败 1 · 上传中 0")).toBeVisible({
     timeout: 30000,
   });
   const failed = dialog.getByLabel("上传项 broken.html");
@@ -74,15 +91,18 @@ test("five interactive HTML prototypes survive mixed batch retry and second-memb
   await retry.click();
   await expect
     .poll(() => statuses)
-    .toEqual([201, 415, 201, 201, 201, 201, 415]);
+    .toEqual([201, 415, 201, 201, 201, 201, 201, 415]);
   await expect(retry).toBeEnabled();
   await page.reload();
+  await expect(
+    page.getByRole("button", { name: header.name, exact: true })
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: files[0].name, exact: true })
   ).toBeVisible();
   expect(
     (await api.projectMemory.listSources.query({ projectId })).items
-  ).toHaveLength(5);
+  ).toHaveLength(6);
 
   const context = await browser.newContext({
     baseURL: new URL(page.url()).origin,
@@ -92,10 +112,13 @@ test("five interactive HTML prototypes survive mixed batch retry and second-memb
     await loginProjectUser(member, "fixture-member");
     await member.goto(url);
     await member.reload();
+    await expect(
+      member.getByRole("button", { name: header.name, exact: true })
+    ).toBeVisible();
     const records = (
       await projectApi(member).projectMemory.listSources.query({ projectId })
     ).items;
-    expect(records).toHaveLength(5);
+    expect(records).toHaveLength(6);
     for (const file of files) {
       const row = records.find(item => item.originalFileName === file.name);
       expect(row).toMatchObject({

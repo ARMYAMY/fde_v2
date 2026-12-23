@@ -48,10 +48,12 @@ const mime: Record<string, string> = {
 // descriptor. Minifiers can preserve the last byte as a JS backspace escape.
 const zipMarkers = [
   "PK\x03\x04",
+  "PK\x03\\x04", // Raw 03 followed by literal JS escape bytes 5c 78 30 34.
   "PK\x01\x02",
   "PK\x05\x06",
   "PK\x06\x06",
   "PK\x06\x07",
+  "PK\x06\\x07", // Raw 06 followed by literal JS escape bytes 5c 78 30 37.
   "PK\x07\x08",
   "PK\x07\\b",
 ];

@@ -1,10 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { issuableScopes, scopeLabels, type IssuableScope } from "@contracts/agentScopes";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, KeyRound, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { useConfirm } from "@/components/common/AppConfirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { quoteAgentSetup, type QuoteAgentClient } from "@/lib/quoteAgentConfig";
+import { quoteAgentSetup, verifyAgentConnection, type QuoteAgentClient } from "@/lib/quoteAgentConfig";
 import { formatDateTime } from "@/lib/quote";
 
 const SKILL_MD = `---
@@ -16,15 +17,6 @@ description: 分析客户需求文档、架构图或代码库后，查询公司�
 3. 按工作块组装 items，调用 simulate_quote_margin 试算含税总价与税额。返回 REVIEW_REQUIRED 时，在 Web 页面核对内部成本和毛利；Agent 不获得成本相关的判断结果。
 4. 调用 create_quote_draft 把最终方案与风险点推送到公共报价系统，输出 preview_url 给商务继续审批与导出。
 5. 需要解释调价时调用 get_quote_diff；客户反馈与成交结果用 add_quote_memory 写入团队共享记忆。`;
-
-const AGENT_TOOLS = [
-  { name: "list_quote_baselines", description: "读取公开价目与工时基线" },
-  { name: "simulate_quote_margin", description: "试算含税总价与税额" },
-  { name: "create_quote_draft", description: "推送结构化报价草稿" },
-  { name: "get_quote_diff", description: "对比两个版本的差额" },
-  { name: "search_quote_memory", description: "检索团队共享报价记忆" },
-  { name: "add_quote_memory", description: "写入客户反馈与成交结果" },
-] as const;
 
 type CodeBlockProps = {
   label: string;
@@ -76,23 +68,24 @@ function FoldCard({ title, subtitle, children }: { title: string; subtitle?: str
   );
 }
 
-/**
- * AI 中台「Agent 接入」Tab：个人访问令牌 + MCP/REST 接入配置。
- * 从原「报价 → Agent 接入」整页迁入，再独立成一个 Tab。
- */
+/** Shared by personal settings and the existing administrator tab. */
 export function AgentAccessCard() {
   const utils = trpc.useUtils();
   const confirmDialog = useConfirm();
   const tokens = trpc.quote.agentTokens.list.useQuery(undefined, { retry: false });
   const createToken = trpc.quote.agentTokens.create.useMutation({
     onSuccess: async result => {
+      resetProbe();
       setIssued(result.token);
       setNewName("");
       await utils.quote.agentTokens.list.invalidate();
     },
   });
   const revokeToken = trpc.quote.agentTokens.revoke.useMutation({
-    onSuccess: async () => { await utils.quote.agentTokens.list.invalidate(); },
+    onSuccess: async (_, input) => {
+      if (input.id === createToken.data?.id) hideToken();
+      await utils.quote.agentTokens.list.invalidate();
+    },
   });
   const clearRevoked = trpc.quote.agentTokens.clearRevoked.useMutation({
     onSuccess: async () => { setShowRevoked(false); await utils.quote.agentTokens.list.invalidate(); },
@@ -103,13 +96,46 @@ export function AgentAccessCard() {
   const [copied, setCopied] = useState("");
   const [copyError, setCopyError] = useState("");
   const [showRevoked, setShowRevoked] = useState(false);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const [scopes, setScopes] = useState<IssuableScope[]>(["project:read"]);
+  const [probe, setProbe] = useState("");
+  const [checking, setChecking] = useState(false);
+  const sequence = useRef(0);
+
+  function resetProbe() {
+    sequence.current++;
+    setChecking(false);
+    setProbe("");
+  }
+
+  function hideToken() {
+    resetProbe();
+    setIssued(null);
+    createToken.reset();
+  }
+
+  async function checkConnection() {
+    if (!issued) return;
+    const current = ++sequence.current;
+    setChecking(true);
+    setProbe("");
+    try {
+      const names = await verifyAgentConnection(issued);
+      if (current === sequence.current) setProbe(names.length
+        ? `工作台连接成功，可用工具 ${names.length} 个：${names.join("、")}`
+        : "工作台连接成功，当前授权范围还没有已接入的工具。");
+    } catch {
+      if (current === sequence.current) setProbe("验证失败，请检查网络和令牌有效性，必要时重新生成。");
+    } finally {
+      if (current === sequence.current) setChecking(false);
+    }
+  }
 
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const mcpUrl = `${origin}/api/mcp/rpc`;
   const config = quoteAgentSetup(client, origin, issued ?? "");
-  const curlBaselines = `curl -s ${origin}/api/mcp/baselines \\\n  -H "Authorization: Bearer ${issued ?? "<你的访问令牌>"}"`;
-  const tokenNote = issued ? undefined : <span className="text-[11px] text-zinc-400">请先在上方生成令牌以自动填充</span>;
+  const curlBaselines = `curl -s ${origin}/api/mcp/baselines -H "Authorization: Bearer $FDE_QUOTE_TOKEN"`;
+  const tokenNote = issued || client === "codex" ? undefined : <span className="text-[11px] text-zinc-400">生成令牌后自动填充</span>;
 
   // 主列表只保留生效中的令牌，已撤销历史默认折叠在底部。
   const activeTokens = useMemo(() => (tokens.data ?? []).filter(token => !token.revokedAt), [tokens.data]);
@@ -157,12 +183,12 @@ export function AgentAccessCard() {
             </span>
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-zinc-900">Agent 接入 · 外部客户端</h2>
-              <p className="text-[11px] leading-4 text-zinc-500">Codex / Hermes / Claude Code 通过 MCP 读取公开价目表并创建报价草稿；导出与审批仍回 Web 端。</p>
+              <p className="text-[11px] leading-4 text-zinc-500">为自己的 Codex 等客户端创建个人令牌，按需授权并验证连接。</p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-600 ring-1 ring-red-100">
-              <ShieldCheck className="size-3.5" aria-hidden />仅限公开基线与草稿
+              <ShieldCheck className="size-3.5" aria-hidden />仅限本人权限
             </span>
             <span aria-hidden className="text-xs text-zinc-400">{expanded ? "收起 ▴" : "展开 ▾"}</span>
           </div>
@@ -174,11 +200,21 @@ export function AgentAccessCard() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
               <div>
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-900"><KeyRound className="size-4 text-zinc-400" />1. 创建个人访问令牌</h3>
-                <p className="mt-0.5 text-xs text-zinc-500">这是 FDE 个人访问令牌（PAT），不是模型 API Key。令牌绑定你的账号，明文只显示一次。</p>
+                <p className="mt-0.5 text-xs text-zinc-500">令牌绑定当前账号，明文仅显示一次。历史令牌仅具有报价权限。</p>
               </div>
-              <div className="flex items-end gap-2">
+              <fieldset className="flex w-full flex-wrap gap-3 text-xs text-zinc-700">
+                <legend className="mb-2 font-medium">授权范围（至少一项）</legend>
+                {issuableScopes.map(scope => <label key={scope} className="flex items-center gap-1.5">
+                  <input type="checkbox" className="accent-red-600" checked={scopes.includes(scope)}
+                    onChange={event => setScopes(event.target.checked ? [...scopes, scope] : scopes.filter(item => item !== scope))} />
+                  {scopeLabels[scope]}
+                </label>)}
+                <label className="flex items-center gap-1.5 text-zinc-400"><input type="checkbox" disabled />{scopeLabels["project:write"]}</label>
+                <p className="w-full leading-5 text-zinc-500">项目查询仅限本人可读的项目，工具以验证结果为准。报价管理允许试算、创建草稿和读写团队报价记忆。</p>
+              </fieldset>
+              <div className="flex w-full flex-wrap items-end gap-2">
                 <Input value={newName} onChange={event => setNewName(event.target.value)} maxLength={60} aria-label="令牌用途" placeholder="例如：Codex / Hermes" className="h-9 w-44" />
-                <Button className="h-9 rounded-lg" onClick={() => createToken.mutate({ name: newName })} disabled={!newName.trim() || createToken.isPending}>
+                <Button className="h-9 rounded-lg" onClick={() => createToken.mutate({ name: newName, scopes })} disabled={!scopes.length || !newName.trim() || createToken.isPending}>
                   {createToken.isPending ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />}生成令牌
                 </Button>
               </div>
@@ -188,11 +224,16 @@ export function AgentAccessCard() {
 
             {issued && (
               <div className="border-b border-zinc-100 bg-red-50/60 px-5 py-4">
-                <p className="text-xs font-medium text-red-800">令牌只显示这一次，已自动填入下方配置。切换 Tab 会丢失，请立即复制并妥善保存。</p>
+                <p className="text-xs font-medium text-red-800">请立即保存到个人安全存储。Codex 通过环境变量读取令牌，请勿发给他人。</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <code className="min-w-0 flex-1 break-all rounded-lg border border-red-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800">{issued}</code>
                   <Button size="sm" variant="outline" onClick={() => copy(issued, "token")}>{copied === "token" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}复制</Button>
                 </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={checking} onClick={checkConnection}>{checking ? "正在验证…" : "验证连接"}</Button>
+                  <Button size="sm" variant="ghost" onClick={hideToken}>隐藏令牌</Button>
+                </div>
+                <p role="status" className="mt-2 break-all text-xs leading-5">{probe}</p>
               </div>
             )}
 
@@ -202,17 +243,17 @@ export function AgentAccessCard() {
               ) : tokens.isError ? (
                 <p role="alert" className="px-5 py-3 text-[11px] text-red-600">读取令牌失败：{tokens.error.message}</p>
               ) : activeTokens.length === 0 ? (
-                <p className="px-5 py-3 text-[11px] text-zinc-400">当前没有生效中的令牌。生成一个后即可在自己的 Agent 中连接报价系统。</p>
+                <p className="px-5 py-3 text-[11px] text-zinc-400">当前没有生效中的令牌。生成一个后即可在自己的 Agent 中连接知行汇。</p>
               ) : activeTokens.map(token => (
                 <div key={token.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-zinc-800">{token.name}</p>
-                    <p className="mt-0.5 text-[11px] text-zinc-400"><span className="font-mono">{token.prefix}</span> · 生效中 · 创建 {formatDateTime(token.createdAt)} · {token.lastUsedAt ? `最近使用 ${formatDateTime(token.lastUsedAt)}` : "未使用"}</p>
+                    <p className="mt-0.5 text-[11px] text-zinc-400"><span className="font-mono">{token.prefix}</span> · {token.scopes.map(scope => scopeLabels[scope]).join("、")} · 生效中 · 创建 {formatDateTime(token.createdAt)} · {token.lastUsedAt ? `最近使用 ${formatDateTime(token.lastUsedAt)}` : "未使用"}</p>
                   </div>
                   <Button size="sm" variant="ghost" className="text-zinc-400 hover:bg-red-50 hover:text-red-600" disabled={revokeToken.isPending} onClick={async () => {
                     const confirmed = await confirmDialog({
                       title: "撤销访问令牌？",
-                      description: `令牌「${token.name}」使用后将立即失效，使用它的 Agent 需要重新配置。`,
+                      description: `令牌「${token.name}」撤销后将立即失效，使用它的 Agent 需要重新配置。`,
                       confirmLabel: "确认撤销",
                       tone: "danger",
                     });
@@ -259,7 +300,7 @@ export function AgentAccessCard() {
           <section className="rounded-2xl border border-zinc-200 bg-white">
             <div className="px-5 pt-5">
               <h3 className="text-sm font-semibold text-zinc-900">2. 连接你的 Agent</h3>
-              <p className="mt-0.5 text-xs leading-5 text-zinc-500">服务端地址：<code>{mcpUrl}</code>。使用 MCP Streamable HTTP 和个人访问令牌。</p>
+              <p className="mt-0.5 text-xs leading-5 text-zinc-500">服务端地址：<code className="break-all">{mcpUrl}</code>。使用 MCP Streamable HTTP 和个人访问令牌。</p>
             </div>
             <div className="mt-4 border-y border-zinc-100 bg-white px-5 py-2.5">
               <div className="flex flex-wrap gap-2" role="group" aria-label="选择 Agent 客户端">
@@ -272,24 +313,18 @@ export function AgentAccessCard() {
               <p className="mt-2 text-[11px] leading-5 text-zinc-500">{config.hint}</p>
             </div>
 
-            <div className="border-t border-zinc-100 px-5 py-4">
-              <p className="text-[11px] font-medium text-zinc-600">连接后 Agent 会看到 6 个工具</p>
-              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {AGENT_TOOLS.map(tool => (
-                  <div key={tool.name} className="min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2">
-                    <p className="truncate font-mono text-[11px] text-zinc-700">{tool.name}</p>
-                    <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{tool.description}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
+            {client === "codex" && <div className="space-y-2 border-t border-zinc-100 px-5 py-4 text-xs leading-5 text-zinc-600">
+              <p>在启动 Codex CLI 的同一终端中运行下方命令，按提示粘贴令牌。图形客户端需让启动进程也能读取该变量。</p>
+              <pre className="whitespace-pre-wrap break-all rounded-lg bg-zinc-50 p-3">{"# Bash / Zsh\nprintf 'PAT: '; read -rs FDE_QUOTE_TOKEN; export FDE_QUOTE_TOKEN; printf '\\n'\n# PowerShell\n$env:FDE_QUOTE_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'PAT' -AsSecureString)).Password"}</pre>
+              <p>页面验证仅检查工作台握手和工具列表。请在 Codex 中再次核对可用工具，无需发送令牌。</p>
+            </div>}
           </section>
 
-          <FoldCard title="3. 给 Agent 的 SKILL" subtitle="复制到 Codex / Hermes / Claude 的 skill 或直接贴进对话">
+          <FoldCard title="3. 报价管理专用 SKILL" subtitle="复制到 Codex / Hermes / Claude 的 skill 或直接贴进对话">
             <CodeBlock label="SKILL.md" code={SKILL_MD} copied={copied === "skill"} onCopy={() => copy(SKILL_MD, "skill")} />
           </FoldCard>
 
-          <FoldCard title="4. 不用 MCP？直接调用 REST API" subtitle="脚本、Python 或自建 Agent 均可">
+          <FoldCard title="4. 报价管理 REST API" subtitle="脚本、Python 或自建 Agent 均可">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead><tr className="border-b border-zinc-200 text-zinc-500"><th className="py-2 pr-3 font-medium">方法</th><th className="py-2 px-3 font-medium">路径</th><th className="py-2 pl-3 font-medium">用途</th></tr></thead>
@@ -300,7 +335,7 @@ export function AgentAccessCard() {
             </div>
             <div className="mt-4 space-y-2">
               <p className="text-xs font-medium text-zinc-700">示例：读取基线</p>
-              <CodeBlock label="curl" code={curlBaselines} copied={copied === "curl"} onCopy={() => copy(curlBaselines, "curl")} note={tokenNote} />
+              <CodeBlock label="curl" code={curlBaselines} copied={copied === "curl"} onCopy={() => copy(curlBaselines, "curl")} />
             </div>
           </FoldCard>
         </div>

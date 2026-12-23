@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X, RotateCcw } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useConfirm } from "@/components/common/AppConfirm";
@@ -53,7 +53,9 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     setItems(old => old.filter(item => !settled.includes(item.key)));
     return true;
   }, [receiptKey]);
-  const query = useQuery({ queryKey: ["risk-images", userId, projectId, riskId],
+  const queryClient = useQueryClient();
+  const queryKey = ["risk-images", userId, projectId, riskId] as const;
+  const query = useQuery({ queryKey,
     queryFn: async ({ signal }) => {
       const snapshot = await riskImageRequest<Snapshot>(root, { signal });
       if (!signal.aborted) settleHistory([...snapshot.images.map(image => image.key),
@@ -81,6 +83,7 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     void reconcile();
   }, [history, root, refetch, settleHistory, isFetchedAfterMount]);
   const [message, setMessage] = useState("");
+  const [summary, setSummary] = useState<{ succeeded: number; keys: Set<string> } | null>(null);
   const [selectionError, setSelectionError] = useState("");
   const [view, setView] = useState<ServerRiskImage | null>(null);
   const [busy, setBusy] = useState(false);
@@ -94,11 +97,22 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     update(key, { dismissed: true, file: undefined });
     setMessage("");
   }
+  async function discardStaleFailures(keys: ReadonlySet<string>) {
+    // A list started before the retry must not restore an outdated abandon action.
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    if (transport.current.signal.aborted) return;
+    queryClient.setQueryData<Snapshot>(queryKey, current => {
+      if (!current) return;
+      const pending = current.pending.filter(item => item.state !== "failed" || !keys.has(item.image.key));
+      return pending.length === current.pending.length ? undefined : { ...current, pending };
+    });
+  }
   async function upload(batch: Item[]) {
     if (lock.current) return;
-    lock.current = true; setBusy(true); setMessage("");
+    lock.current = true; setBusy(true); setMessage(""); setSummary(null);
     let succeeded = 0;
     let resolved = 0;
+    const attempted = new Set(batch.map(item => item.key));
     for (const item of batch) {
       if (transport.current.signal.aborted) break;
       if (item.file) checking.current.delete(item.key);
@@ -113,13 +127,19 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
         setItems(old => old.filter(entry => entry.key !== item.key));
         if (result.state === "active") succeeded++;
       } catch (error) {
+        const rejected = error instanceof RiskImageHttpError && error.rejectedUpload;
         if (item.file && !transport.current.signal.aborted) {
-          markImageRetry(receiptKey, item.key, error instanceof RiskImageHttpError && error.rejectedUpload ? "rejected" : "uncertain");
+          markImageRetry(receiptKey, item.key, rejected ? "rejected" : "uncertain");
         }
         const detail = error instanceof Error ? error.message : "上传失败";
-        update(item.key, { state: "failed", error: item.file ? detail : `上传结果尚未确认，${detail}` });
+        update(item.key, rejected ? { state: "failed", error: detail }
+          : { state: "unconfirmed", error: `上传结果尚未确认，${detail}` });
       }
     }
+    if (transport.current.signal.aborted) return;
+    // Even a lost response followed by a failed lookup may hide a committed upload.
+    // Keep its local receipt, but only a new list can authorize another abandon action.
+    await discardStaleFailures(attempted);
     if (transport.current.signal.aborted) return;
     // React Query may pause a refresh indefinitely while offline. The batch has already settled.
     void refetch();
@@ -129,31 +149,46 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     } else if (succeeded === batch.length) {
       notify.success(`已上传${succeeded}张图片`);
     } else if (batch.length > 1) {
-      setMessage(`已上传${succeeded}张，${batch.length - succeeded}张未完成，可重试`);
+      setSummary({ succeeded, keys: attempted });
     }
     setBusy(false); lock.current = false;
     // Failed reservations/compensation can also advance the parent version.
     onChanged?.();
   }
-  async function remove(image: ServerRiskImage) {
-    if (lock.current || !(await confirm({ title: "删除这张风险图片？", description: image.name,
-      confirmLabel: "删除图片", tone: "danger" }))) return;
+  async function remove(image: ServerRiskImage, action: "abandon" | "delete") {
+    const abandon = action === "abandon";
+    if (lock.current || !(await confirm({ title: abandon ? "放弃本次上传？" : "删除这张风险图片？",
+      description: image.name, confirmLabel: abandon ? "确认放弃" : "删除图片", tone: "danger", signal: transport.current.signal }))) return;
+    if (lock.current || transport.current.signal.aborted) return;
+    if (abandon && !queryClient.getQueryData<Snapshot>(queryKey)?.pending.some(
+      item => item.state === "failed" && item.image.key === image.key)) return;
     lock.current = true; setBusy(true);
     try {
       let result: RiskImageResult | null;
-      try { result = await request<RiskImageResult>(imageUrl(image.key), { method: "DELETE" }); }
-      catch (error) {
-        result = await request<RiskImageResult | null>(`${root}/operations/${image.key}`);
+      try {
+        result = abandon
+          ? await request<RiskImageResult>(`${root}/operations/${encodeURIComponent(image.key)}/abandon`, { method: "POST" })
+          : await request<RiskImageResult>(imageUrl(image.key), { method: "DELETE" });
+        if (result?.state !== "deleted" || result.image?.key !== image.key) throw Error("图片操作结果尚未确认");
+      } catch (error) {
+        result = await readRiskImageOperation(root, image.key, transport.current.signal).catch(() => null);
         if (result?.state !== "deleted") throw error;
       }
-      if (result?.cleanupPending) setMessage("已解除图片关联，文件清理未完成，可重试清理");
-      else { setMessage(""); notify.success("图片已删除"); }
+      if (result.cleanupPending) setMessage("已解除图片关联，文件清理未完成，可重试清理");
+      else { setMessage(""); notify.success(abandon ? "已放弃本次上传" : "图片已删除"); }
       if (view?.key === image.key) setView(null);
       setItems(old => old.filter(item => item.key !== image.key));
       forgetImageUploads(receiptKey, [image.key]);
-      await query.refetch(); onChanged?.();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "删除失败，图片已保留"); }
-    finally { setBusy(false); lock.current = false; }
+      if (!abandon) await refetch();
+      onChanged?.();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "图片操作失败，请核对结果"); }
+    finally {
+      if (abandon && !transport.current.signal.aborted) {
+        await discardStaleFailures(new Set([image.key]));
+        if (!transport.current.signal.aborted) void refetch();
+      }
+      setBusy(false); lock.current = false;
+    }
   }
   async function recover(result: RiskImageResult) {
     if (lock.current) return;
@@ -189,6 +224,7 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
     </label>;
   }
   const notices = items.filter(item => !item.dismissed && item.state !== "uploading");
+  const retryCount = editable && summary ? notices.filter(item => item.file && summary.keys.has(item.key)).length : 0;
   const uploading = items.filter(item => item.state === "uploading").length;
   return <div className="min-w-0 space-y-2" aria-label="服务端风险图片">
     <div className="flex flex-wrap gap-2">
@@ -197,7 +233,7 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
           <img src={imageUrl(image.key)} alt={image.name} className="h-full w-full rounded object-cover" />
         </button>
         {editable && <button type="button" disabled={busy} className="absolute -right-1 -top-1 rounded bg-white p-0.5 text-red-600 shadow"
-          aria-label={`删除图片 ${image.name}`} onClick={() => void remove(image)}><X size={14} /></button>}
+          aria-label={`删除图片 ${image.name}`} onClick={() => void remove(image, "delete")}><X size={14} /></button>}
       </div>)}
       {editable && <Tooltip><label className="fr-add"><Plus size={20} /><TooltipTrigger asChild><input type="file" multiple
         accept="image/png,image/jpeg,image/webp" disabled={busy} aria-label={`添加风险图片 ${riskId}`} onChange={event => {
@@ -250,9 +286,13 @@ function RiskImageCard({ projectId, riskId, editable, onChanged, userId, receipt
         <button disabled={busy} className="ml-2 inline-flex items-center gap-1 text-red-600" onClick={() => void recover(item)}>
           <RotateCcw size={12} />{item.cleanupPending ? "重试清理" : "核对结果"}</button>
         {hidden && retryPicker(hidden)}
-        {item.state === "failed" && <button disabled={busy} className="ml-2 text-red-600" onClick={() => void remove(item.image)}>放弃本次上传</button>}
+        {item.state === "failed" && isFetchedAfterMount && query.isSuccess &&
+          <button type="button" disabled={busy} className="ml-2 text-red-600" onClick={() => void remove(item.image, "abandon")}>放弃本次上传</button>}
       </div>;
     })}
+    {summary && retryCount > 0 && <p role="status" className="break-words text-xs text-zinc-600">
+      已上传{summary.succeeded}张，{retryCount}张未完成，可重试
+    </p>}
     {message && <p role="status" className="break-words text-xs text-zinc-600">{message}</p>}
     <Dialog open={!!view} onOpenChange={open => { if (!open) setView(null); }}>
       <DialogContent className="max-w-3xl"><DialogTitle className="break-all">{view?.name}</DialogTitle>
