@@ -26,6 +26,34 @@ async function restoreCustomer(page: Page, name: string) {
   const dialog = page.getByRole("dialog", { name: "恢复拜访草稿？", exact: true });
   await dialog.getByRole("button", { name: "归档并恢复", exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(toggle).toBeEnabled();
+}
+
+async function originalStorage(page: Page) {
+  return page.evaluate(async () => {
+    const active = JSON.parse(localStorage.getItem("fde_generate_state:1") || "null");
+    const snapshot = await new Promise<{ ids: string[]; embedded: boolean }>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const transaction = database.transaction(["drafts", "draftFiles"], "readonly");
+        const files = transaction.objectStore("draftFiles").getAll();
+        const drafts = transaction.objectStore("drafts").getAll();
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+        transaction.oncomplete = () => {
+          database.close();
+          resolve({ ids: files.result.filter(entry => entry.userId === 1).map(entry => entry.id).sort(),
+            embedded: drafts.result.filter(entry => entry.userId === 1).some(entry => entry.state.file instanceof File
+              || entry.state.textFiles.some((file: { originalFile?: File }) => file.originalFile instanceof File)),
+          });
+        };
+      };
+    });
+    return { ...snapshot, audioId: active?.audioStorageId ?? null,
+      textIds: (active?.textFiles ?? []).map((entry: { fileStorageId?: string }) => entry.fileStorageId),
+    };
+  });
 }
 
 async function configureAi(page: Page) {
@@ -38,6 +66,16 @@ async function configureAi(page: Page) {
     else expect(procedures).toEqual(["aiSettings.status"]);
     await route.fulfill({ response: upstream, json: Array.isArray(body) ? body : configured });
   });
+}
+
+async function expectForbiddenSave(page: Page, procedure: "saveVisitMaterials" | "createFromPack", label: string) {
+  const response = page.waitForResponse(reply => reply.url().includes(`/api/trpc/customer.${procedure}`)
+    && reply.request().method() === "POST");
+  await page.getByRole("button", { name: label, exact: true }).click();
+  const denied = await response;
+  expect(denied.status()).toBe(403);
+  const body = await denied.json();
+  expect(Array.isArray(body) ? body[0] : body).toMatchObject({ error: { json: { data: { code: "FORBIDDEN" } } } });
 }
 
 // Login, directory authorization, draft persistence and material registration use the real isolated application.
@@ -110,6 +148,50 @@ for (const { width, view } of [
   });
 }
 
+test("a zero-visit owner retains a denied registration draft before saving a generated pack", async ({ page }) => {
+  await loginProjectUser(page);
+  await configureAi(page);
+  const api = projectApi(page);
+  const master = await api.customerGroup.createMaster.mutate({ name: `虚构零拜访权限-${randomUUID()}`, industry: "制造业" });
+  const original = "虚构零拜访负责人的原始材料，登记拒绝后仍应保留。";
+  const reviewed = "虚构零拜访负责人核对后的摘要";
+  await page.route("**/api/ai/chat", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ customer_summary: "虚构零拜访生成摘要" }) } }],
+    }),
+  }));
+  await openVisit(page, master.id);
+  await expect(customerField(page)).toHaveValue(String(master.id));
+  await page.getByRole("button", { name: /上传转写文字/ }).click();
+  const text = page.getByRole("textbox", { name: "拜访原文", exact: true });
+  await text.fill(original);
+  expect((await api.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
+
+  await expectForbiddenSave(page, "saveVisitMaterials", "先保存资料");
+  await expect(page.getByRole("alert").filter({ hasText: "只能为自己负责的客户登记拜访资料" })).toBeVisible();
+  await expect(text).toHaveValue(original);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+    customerGroupId: master.id, customerName: master.name, textInput: original, step: "upload",
+  });
+  await page.reload();
+  await expect(customerField(page)).toHaveValue(String(master.id));
+  await expect(text).toHaveValue(original);
+  expect((await api.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
+
+  await page.getByRole("button", { name: "使用 AI 生成客户知识包", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "核对本次知识包", exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "客户摘要", exact: true }).fill(reviewed);
+  await page.getByRole("button", { name: "保存到客户知识库", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "客户知识包已保存" })).toBeVisible();
+  const saved = await api.customerGroup.getMaster.query({ groupId: master.id });
+  expect(saved).toMatchObject({ id: master.id, name: master.name, visits: [expect.objectContaining({
+    customerGroupId: master.id, name: master.name, summary: reviewed, data: { customer_summary: reviewed },
+  })] });
+  expect(saved!.visits).toHaveLength(1);
+  expect(await api.visitAnalysis.transcript.query({ customerId: saved!.visits[0].id }))
+    .toMatchObject({ found: true, content: original });
+});
+
 test("switching and restoring archives preserves both customers' complete text materials", async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 844 });
   await loginProjectUser(page, "fixture-admin");
@@ -131,6 +213,9 @@ test("switching and restoring archives preserves both customers' complete text m
   await page.locator('input[type="file"]').setInputFiles([file("甲第一份.txt", first), file("甲第二份.md", second)]);
   const text = page.getByRole("textbox", { name: "拜访原文", exact: true });
   await expect(text).toHaveValue(`${first}\n\n${second}`);
+  const originals = await originalStorage(page);
+  expect(originals.ids).toHaveLength(2);
+  expect(originals.textIds).toEqual(expect.arrayContaining(originals.ids));
   await industryField(page).selectOption("金融业");
   await page.getByPlaceholder("例如：技术交流、首次破冰、Demo演示...").fill("甲的目的");
   await page.getByPlaceholder("例如：客户CTO、我方FDE").fill("甲的参与人");
@@ -142,29 +227,34 @@ test("switching and restoring archives preserves both customers' complete text m
   await expect(switchDialog).toHaveCount(0);
   await expect(customerField(page)).toHaveValue(String(a.id));
   await expect(text).toHaveValue(`${first}\n\n${second}`);
+  await expect(customerField(page)).toBeEnabled();
+  expect(await originalStorage(page)).toEqual(originals);
   await openVisit(page, b.id);
   await switchDialog.getByRole("button", { name: "归档并切换", exact: true }).click();
   await expect(customerField(page)).toHaveValue(String(b.id));
   const archivedFiles = await page.evaluate(async groupId => {
-    const saved = await new Promise<{ state: { customerGroupId: number; textFiles: { name: string; originalFile?: File }[] } }[]>((resolve, reject) => {
+    type Saved = { state: { customerGroupId: number; textFiles: { name: string; fileStorageId: string; originalFile?: File }[] } };
+    const saved = await new Promise<{ drafts: Saved[]; files: { id: string; file: File }[] }>((resolve, reject) => {
       const open = indexedDB.open("fde-recording-drafts", 1);
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const database = open.result;
-        const read = database.transaction("drafts", "readonly").objectStore("drafts").getAll();
-        read.onerror = () => { database.close(); reject(read.error); };
-        read.onsuccess = () => { database.close(); resolve(read.result); };
+        const transaction = database.transaction(["drafts", "draftFiles"], "readonly");
+        const drafts = transaction.objectStore("drafts").getAll();
+        const files = transaction.objectStore("draftFiles").getAll();
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+        transaction.oncomplete = () => { database.close(); resolve({ drafts: drafts.result, files: files.result }); };
       };
     });
-    const archived = saved.find(draft => draft.state.customerGroupId === groupId)!;
+    const archived = saved.drafts.find(draft => draft.state.customerGroupId === groupId)!;
     return Promise.all(archived.state.textFiles.map(async entry => ({
-      name: entry.name,
-      bytes: entry.originalFile instanceof File ? Array.from(new Uint8Array(await entry.originalFile.arrayBuffer())) : null,
+      name: entry.name, embedded: entry.originalFile instanceof File,
+      bytes: Array.from(new Uint8Array(await saved.files.find(file => file.id === entry.fileStorageId)!.file.arrayBuffer())),
     })));
   }, a.id);
   expect(archivedFiles).toEqual([
-    { name: "甲第一份.txt", bytes: Array.from(Buffer.from(first)) },
-    { name: "甲第二份.md", bytes: Array.from(Buffer.from(second)) },
+    { name: "甲第一份.txt", embedded: false, bytes: Array.from(Buffer.from(first)) },
+    { name: "甲第二份.md", embedded: false, bytes: Array.from(Buffer.from(second)) },
   ]);
   await expect(text).toHaveCount(0);
   await expect(page.getByPlaceholder("例如：技术交流、首次破冰、Demo演示...")).toHaveValue("");
@@ -180,6 +270,7 @@ test("switching and restoring archives preserves both customers' complete text m
   await expect(page.locator('input[type="datetime-local"]')).toHaveValue("2026-12-01T09:00");
   const list = page.getByRole("list", { name: "已选文字文件", exact: true });
   await expect(list.getByRole("listitem")).toHaveCount(2);
+  expect(await originalStorage(page)).toEqual(originals);
   expect(await list.getByRole("button", { name: /^移除 / }).evaluateAll(buttons =>
     buttons.map(button => button.getAttribute("aria-label")))).toEqual(["移除 甲第一份.txt", "移除 甲第二份.md"]);
   await page.reload();
@@ -189,6 +280,10 @@ test("switching and restoring archives preserves both customers' complete text m
   await expect(page).toHaveURL(`/#${sourceA}`);
   await page.getByRole("link", { name: "记录拜访", exact: true }).click();
   await expect(text).toHaveValue(`${first}\n\n${second}`);
+  expect(await originalStorage(page)).toEqual(originals);
+  await restoreCustomer(page, a.name);
+  await expect(text).toHaveValue(`${first}\n\n${second}`);
+  expect(await originalStorage(page)).toEqual(originals);
   await restoreCustomer(page, b.name);
   await expect(customerField(page)).toHaveValue(String(b.id));
   await expect(text).toHaveValue("虚构乙独立正文");
@@ -216,6 +311,19 @@ test("an archived audio file retains its real upload bytes after restoration and
   await expect(customerField(page)).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({ name: "真实合成音频.wav", mimeType: "audio/wav", buffer: bytes });
   await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
+  await expect.poll(async () => (await originalStorage(page)).ids.length).toBe(1);
+  const originals = await originalStorage(page);
+  expect(originals.ids).toEqual([originals.audioId]);
+  await openVisit(page, a.id);
+  await expect(customerField(page)).toBeEnabled();
+  await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
+  expect(await originalStorage(page)).toEqual(originals);
+  await openVisit(page, b.id);
+  await page.getByRole("dialog", { name: "切换拜访草稿？", exact: true })
+    .getByRole("button", { name: "继续原草稿", exact: true }).click();
+  await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
+  await expect(customerField(page)).toBeEnabled();
+  expect(await originalStorage(page)).toEqual(originals);
   await openVisit(page, b.id);
   await page.getByRole("dialog", { name: "切换拜访草稿？", exact: true })
     .getByRole("button", { name: "归档并切换", exact: true }).click();
@@ -225,15 +333,236 @@ test("an archived audio file retains its real upload bytes after restoration and
   await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
+  expect(await originalStorage(page)).toEqual(originals);
+  await restoreCustomer(page, a.name);
+  await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
+  expect(await originalStorage(page)).toEqual(originals);
   let transcriptions = 0;
   await page.route("**/api/ai/transcribe", async route => {
     expect(route.request().postDataBuffer()!.includes(bytes)).toBe(true);
     transcriptions++;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ text: "虚构音频恢复后的转写", duration: 1 }) });
   });
+  // 在原件已恢复的真实页面延迟下一次归档读取，核对整个主表单已先被锁住。
+  const toggle = page.getByRole("button", { name: "已归档草稿", exact: true });
+  if (await toggle.getAttribute("aria-expanded") === "true") {
+    await page.getByRole("button", { name: "重新加载归档", exact: true }).click();
+  } else await toggle.click();
+  await expect(page.getByRole("button", { name: "重新加载归档", exact: true })).toBeEnabled();
+  await page.evaluate(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    const success = Object.getOwnPropertyDescriptor(IDBRequest.prototype, "onsuccess")?.set;
+    if (!success) throw Error("The browser does not expose IndexedDB success events");
+    const control = window as Window & { resumeArchiveRead?: () => void };
+    indexedDB.open = (...args: Parameters<IDBFactory["open"]>) => {
+      const request = open(...args);
+      if (args[0] === "fde-recording-drafts" && sessionStorage.getItem("pauseArchiveRead") === "1") {
+        sessionStorage.removeItem("pauseArchiveRead");
+        Object.defineProperty(request, "onsuccess", { configurable: true,
+          set(handler: IDBRequest["onsuccess"]) {
+            success.call(request, (event: Event) => {
+              control.resumeArchiveRead = () => { handler?.call(request, event); };
+              sessionStorage.setItem("archiveReadPaused", "1");
+            });
+          },
+        });
+      }
+      return request;
+    };
+    sessionStorage.setItem("pauseArchiveRead", "1");
+  });
+  await page.getByRole("article", { name: b.name, exact: true }).first().getByRole("button", { name: "恢复草稿", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("archiveReadPaused"))).toBe("1");
+  const transcribe = page.getByRole("button", { name: "开始语音转写", exact: true });
+  await expect(transcribe).toBeDisabled();
+  await transcribe.evaluate(button => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  expect(transcriptions).toBe(0);
+  await page.evaluate(() => {
+    const control = window as Window & { resumeArchiveRead?: () => void };
+    const resume = control.resumeArchiveRead!;
+    delete control.resumeArchiveRead;
+    resume();
+  });
+  await page.getByRole("dialog", { name: "恢复拜访草稿？", exact: true })
+    .getByRole("button", { name: "归档并恢复", exact: true }).click();
+  await expect(customerField(page)).toHaveValue(String(b.id));
+  await expect(page.getByText("真实合成音频.wav", { exact: true })).toHaveCount(0);
+  expect(transcriptions).toBe(0);
+  await restoreCustomer(page, a.name);
+  await expect(page.getByText("真实合成音频.wav", { exact: true })).toBeVisible();
+  expect(await originalStorage(page)).toEqual(originals);
   await page.getByRole("button", { name: "开始语音转写", exact: true }).click();
   await expect(page.getByText("虚构音频恢复后的转写", { exact: true })).toBeVisible();
   expect(transcriptions).toBe(1);
+});
+
+test("archive rollback and a later local-state failure retain one recoverable audio original", async ({ page }) => {
+  await loginProjectUser(page, "fixture-admin");
+  await configureAi(page);
+  const api = projectApi(page);
+  const a = await api.customerGroup.createMaster.mutate({ name: `虚构原件保护甲-${randomUUID()}` });
+  const b = await api.customerGroup.createMaster.mutate({ name: `虚构原件保护乙-${randomUUID()}` });
+  await openVisit(page, a.id);
+  await expect(customerField(page)).toHaveValue(String(a.id));
+  await expect(customerField(page)).toBeEnabled();
+  await openVisit(page, b.id);
+  await page.getByRole("dialog", { name: "切换拜访草稿？", exact: true })
+    .getByRole("button", { name: "归档并切换", exact: true }).click();
+  await expect(customerField(page)).toHaveValue(String(b.id));
+  await restoreCustomer(page, a.name);
+  await expect(customerField(page)).toHaveValue(String(a.id));
+  await page.evaluate(targetId => {
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (...args: Parameters<IDBFactory["open"]>) => {
+      if (sessionStorage.getItem("failOriginalSelection") === "1") throw new DOMException("Synthetic original quota", "QuotaExceededError");
+      return open(...args);
+    };
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args: Parameters<IDBObjectStore["add"]>) {
+      if (this.name === "drafts" && sessionStorage.getItem("failArchiveWrite") === "1") throw new DOMException("Synthetic archive quota", "QuotaExceededError");
+      return add.apply(this, args);
+    };
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === "fde_generate_state:1" && sessionStorage.getItem("failTargetState") === "1"
+        && JSON.parse(value).customerGroupId === targetId) throw new DOMException("Synthetic active quota", "QuotaExceededError");
+      return setItem.call(this, key, value);
+    };
+    sessionStorage.setItem("failOriginalSelection", "1");
+  }, b.id);
+  const bytes = Buffer.from("524946462c00000057415645666d74201000000001000100401f0000401f00000100080064617461080000000020406080a0c0ff", "hex");
+  await page.locator('input[type="file"]').setInputFiles({ name: "配额失败后保留.wav", mimeType: "audio/wav", buffer: bytes });
+  await expect(page.getByText(/未能持久保存音频/)).toBeVisible();
+  await page.evaluate(() => {
+    sessionStorage.removeItem("failOriginalSelection");
+    sessionStorage.setItem("failArchiveWrite", "1");
+  });
+  await restoreCustomer(page, b.name);
+  await expect(page.getByRole("alert").filter({ hasText: "Synthetic archive quota" })).toBeVisible();
+  await expect(customerField(page)).toHaveValue(String(a.id));
+  await expect(page.getByText("配额失败后保留.wav", { exact: true })).toBeVisible();
+  expect((await originalStorage(page)).ids).toHaveLength(0);
+  await page.evaluate(() => {
+    sessionStorage.removeItem("failArchiveWrite");
+    sessionStorage.setItem("failTargetState", "1");
+  });
+  await restoreCustomer(page, b.name);
+  await expect(page.getByRole("alert").filter({ hasText: "浏览器无法保存切换后的草稿" })).toBeVisible();
+  await expect(customerField(page)).toHaveValue(String(a.id));
+  const protectedOriginals = await originalStorage(page);
+  expect(protectedOriginals.ids).toHaveLength(1);
+  expect(protectedOriginals.embedded).toBe(false);
+  await page.evaluate(() => sessionStorage.removeItem("failTargetState"));
+  await restoreCustomer(page, b.name);
+  await expect(customerField(page)).toHaveValue(String(b.id));
+  expect((await originalStorage(page)).ids).toEqual(protectedOriginals.ids);
+  await restoreCustomer(page, a.name);
+  await expect(page.getByText("配额失败后保留.wav", { exact: true })).toBeVisible();
+  const recovered = await originalStorage(page);
+  expect(recovered.ids).toEqual(protectedOriginals.ids);
+  expect(recovered.audioId).toBe(protectedOriginals.ids[0]);
+  await page.route("**/api/ai/transcribe", async route => {
+    expect(route.request().postDataBuffer()!.includes(bytes)).toBe(true);
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ text: "虚构配额恢复转写", duration: 1 }) });
+  });
+  await page.getByRole("button", { name: "开始语音转写", exact: true }).click();
+  await expect(page.getByText("虚构配额恢复转写", { exact: true })).toBeVisible();
+});
+
+test("an embedded-file archive survives interrupted migration and then reuses its original reference", async ({ page }) => {
+  await loginProjectUser(page, "fixture-admin");
+  const api = projectApi(page);
+  const a = await api.customerGroup.createMaster.mutate({ name: `虚构旧归档甲-${randomUUID()}` });
+  const b = await api.customerGroup.createMaster.mutate({ name: `虚构旧归档乙-${randomUUID()}` });
+  await openVisit(page, a.id);
+  await expect(customerField(page)).toHaveValue(String(a.id));
+  await expect(customerField(page)).toBeEnabled();
+  await openVisit(page, b.id);
+  await page.getByRole("dialog", { name: "切换拜访草稿？", exact: true })
+    .getByRole("button", { name: "归档并切换", exact: true }).click();
+  await expect(customerField(page)).toHaveValue(String(b.id));
+  const archiveId = `fixture-embedded-archive-${randomUUID()}`;
+  const original = "虚构旧归档原字节，保留  双空格与𠮷字。";
+  await page.evaluate(async ({ archiveId, group, original }) => {
+    const state = JSON.parse(localStorage.getItem("fde_generate_state:1")!);
+    const file = new File([original], "旧内嵌原件.txt", { type: "text/plain", lastModified: 100 });
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const transaction = database.transaction("drafts", "readwrite");
+        transaction.objectStore("drafts").add({ id: archiveId, userId: 1, savedAt: Date.now() + 1000,
+          state: { ...state, customerGroupId: group.id, customerName: group.name, mode: "text", textInput: original,
+            textFiles: [{ id: "legacy-original", name: file.name, size: file.size, status: "ready", text: original, originalFile: file }],
+          },
+        });
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+        transaction.oncomplete = () => { database.close(); resolve(); };
+      };
+    });
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args: Parameters<IDBObjectStore["put"]>) {
+      if (this.name === "drafts" && sessionStorage.getItem("interruptLegacyMigration") === "1") {
+        throw new DOMException("Synthetic legacy migration abort", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+    sessionStorage.setItem("interruptLegacyMigration", "1");
+  }, { archiveId, group: a, original });
+  await page.getByRole("button", { name: "已归档草稿", exact: true }).click();
+  await page.getByRole("article", { name: a.name, exact: true }).first().getByRole("button", { name: "恢复草稿", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Synthetic legacy migration abort" })).toBeVisible();
+  await expect(customerField(page)).toHaveValue(String(b.id));
+  const interrupted = await page.evaluate(async archiveId => {
+    return new Promise<{ embedded: boolean; files: number }>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const transaction = database.transaction(["drafts", "draftFiles"], "readonly");
+        const archive = transaction.objectStore("drafts").get(archiveId);
+        const files = transaction.objectStore("draftFiles").count();
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+        transaction.oncomplete = () => {
+          database.close(); resolve({ embedded: archive.result.state.textFiles[0].originalFile instanceof File, files: files.result });
+        };
+      };
+    });
+  }, archiveId);
+  expect(interrupted).toEqual({ embedded: true, files: 0 });
+  await page.evaluate(() => sessionStorage.removeItem("interruptLegacyMigration"));
+  await restoreCustomer(page, a.name);
+  await expect(customerField(page)).toHaveValue(String(a.id));
+  const text = page.getByRole("textbox", { name: "拜访原文", exact: true });
+  await expect(text).toHaveValue(original);
+  const migrated = await originalStorage(page);
+  expect(migrated.ids).toHaveLength(1);
+  expect(migrated.textIds).toEqual(migrated.ids);
+  expect(migrated.embedded).toBe(false);
+  const storedBytes = await page.evaluate(async ({ archiveId, fileId }) => {
+    const saved = await new Promise<{ id: string; state: { textFiles: { fileStorageId: string }[] }; file: File }>((resolve, reject) => {
+      const open = indexedDB.open("fde-recording-drafts", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const transaction = database.transaction(["drafts", "draftFiles"], "readonly");
+        const archive = transaction.objectStore("drafts").get(archiveId);
+        const file = transaction.objectStore("draftFiles").get(fileId);
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+        transaction.oncomplete = () => { database.close(); resolve({ ...archive.result, file: file.result.file }); };
+      };
+    });
+    return { id: saved.id, fileId: saved.state.textFiles[0].fileStorageId,
+      bytes: Array.from(new Uint8Array(await saved.file.arrayBuffer())) };
+  }, { archiveId, fileId: migrated.ids[0] });
+  expect(storedBytes).toEqual({ id: archiveId, fileId: migrated.ids[0], bytes: Array.from(Buffer.from(original)) });
+  await restoreCustomer(page, a.name);
+  await expect(text).toHaveValue(original);
+  expect(await originalStorage(page)).toEqual(migrated);
+  await page.reload();
+  await expect(text).toHaveValue(original);
+  expect(await originalStorage(page)).toEqual(migrated);
 });
 
 test("renamed customers with history start a fresh visit from their current master identity", async ({ page }) => {
@@ -382,8 +711,15 @@ test("another account on the same browser cannot load or restore the previous ac
 
 test("revoked access and forged context identifiers preserve the original draft without creating visits", async ({ page, browser }) => {
   await loginProjectUser(page);
+  await configureAi(page);
   const api = projectApi(page);
-  const master = await api.customerGroup.createMaster.mutate({ name: `虚构撤权-${randomUUID()}` });
+  const master = await api.customerGroup.createMaster.mutate({ name: `虚构撤权-${randomUUID()}`, industry: "制造业" });
+  const reviewed = "虚构撤权后仍需保留的人工核对摘要";
+  await page.route("**/api/ai/chat", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ customer_summary: "虚构撤权保存前生成摘要" }) } }],
+    }),
+  }));
   await openVisit(page, master.id);
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   const original = "虚构撤权前已填材料不能丢失";
@@ -397,10 +733,38 @@ test("revoked access and forged context identifiers preserve the original draft 
     await page.reload();
     await expect(page.getByRole("alert").filter({ hasText: /权限|无权|不可用/ })).toBeVisible();
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!).textInput)).toBe(original);
+    await expectForbiddenSave(page, "saveVisitMaterials", "先保存资料");
+    await expect(page.getByRole("alert").filter({ hasText: "只能为自己负责的客户登记拜访资料" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "拜访原文", exact: true })).toHaveValue(original);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+      customerGroupId: master.id, textInput: original, step: "upload",
+    });
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "拜访原文", exact: true })).toHaveValue(original);
+    expect((await admin.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
+
+    await page.getByRole("button", { name: "使用 AI 生成客户知识包", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "核对本次知识包", exact: true })).toBeVisible();
+    const summary = page.getByRole("textbox", { name: "客户摘要", exact: true });
+    await summary.fill(reviewed);
+    await expectForbiddenSave(page, "createFromPack", "保存到客户知识库");
+    await expect(page.getByRole("alert").filter({ hasText: "保存到数据库失败" })).toBeVisible();
+    await expect(summary).toHaveValue(reviewed);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+      customerGroupId: master.id, textInput: original, step: "review", parsedJson: { customer_summary: reviewed },
+    });
+    await page.reload();
+    await expect(summary).toHaveValue(reviewed);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+      customerGroupId: master.id, textInput: original, step: "review", parsedJson: { customer_summary: reviewed },
+    });
+    expect((await admin.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
     for (const id of ["-1", "1.5", "9007199254740992", "999999999"]) {
       await page.goto(`/#/process-recording?newVisitCustomerGroupId=${id}&returnTo=%2Fcustomers`);
-      await expect(page.getByRole("alert")).toBeVisible();
-      expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!).textInput)).toBe(original);
+      await expect(page.getByRole("alert").filter({ hasText: /新拜访客户引用无效|客户不存在/ })).toBeVisible();
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:2")!))).toMatchObject({
+        customerGroupId: master.id, textInput: original, parsedJson: { customer_summary: reviewed },
+      });
     }
     expect((await admin.customerGroup.getMaster.query({ groupId: master.id }))!.visits).toHaveLength(0);
   } finally {
@@ -449,6 +813,22 @@ test("an interrupted text read retries from the persisted original after refresh
   const api = projectApi(page);
   const master = await api.customerGroup.createMaster.mutate({ name: `虚构中断重读-${randomUUID()}` });
   await openVisit(page, master.id);
+  await expect(customerField(page)).toHaveValue(String(master.id));
+  await expect(customerField(page)).toBeEnabled();
+  let failContext = true;
+  await page.route(/\/api\/trpc\/[^?]*customerGroup\.getMaster/, async route => {
+    const response = await route.fetch();
+    if (!failContext) { await route.fulfill({ response }); return; }
+    const procedures = decodeURIComponent(new URL(route.request().url()).pathname).split("/").at(-1)!.split(",");
+    const body = await response.json();
+    const failed = { error: { json: { message: "合成客户上下文暂时不可读", code: -32603,
+      data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503, path: "customerGroup.getMaster" },
+    } } };
+    if (Array.isArray(body)) body[procedures.indexOf("customerGroup.getMaster")] = failed;
+    await route.fulfill({ response, json: Array.isArray(body) ? body : failed });
+  });
+  await page.reload();
+  await expect(page.getByRole("alert").filter({ hasText: "合成客户上下文暂时不可读" })).toBeVisible();
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   const name = "读取中断原件.txt";
   const original = "虚构读取中断原文\n恢复后保留  双空格、𠮷字与全部字节。";
@@ -480,6 +860,13 @@ test("an interrupted text read retries from the persisted original after refresh
     const buffer = await Blob.prototype.arrayBuffer.call(stored.file);
     return { status: entry.status, fileStorageId: entry.fileStorageId, bytes: Array.from(new Uint8Array(buffer)) };
   })).toEqual({ status: "reading", fileStorageId: expect.any(String), bytes: Array.from(Buffer.from(original)) });
+  const originals = await originalStorage(page);
+  expect(originals.ids).toHaveLength(1);
+  const continueDraft = page.getByRole("button", { name: "继续当前草稿", exact: true });
+  await expect(continueDraft).toBeDisabled();
+  await expect(page.getByRole("button", { name: "重新读取客户", exact: true })).toBeDisabled();
+  await continueDraft.evaluate(button => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!).textFileStatus)).toBe("reading");
   await page.reload();
   await expect(list.getByRole("listitem")).toContainText("文件读取中断");
   await page.getByRole("button", { name: `重新读取 ${name}`, exact: true }).click();
@@ -487,6 +874,14 @@ test("an interrupted text read retries from the persisted original after refresh
   await expect(text).toHaveValue(original);
   await expect(list.getByRole("listitem")).toHaveCount(1);
   await expect(list.getByRole("listitem")).toContainText("已读取");
+  expect(await originalStorage(page)).toEqual(originals);
+  await expect(continueDraft).toBeEnabled();
+  failContext = false;
+  await continueDraft.click();
+  await expect(page.getByRole("button", { name: "已归档草稿", exact: true })).toBeEnabled();
+  await expect(continueDraft).toHaveCount(0);
+  await expect(text).toHaveValue(original);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!).textFileStatus)).toBeNull();
   await page.reload();
   await expect(text).toHaveValue(original);
   await expect(list.getByRole("listitem")).toContainText(name);

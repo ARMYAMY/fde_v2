@@ -17,6 +17,7 @@ const archives = vi.hoisted(() => ({
 vi.mock("mammoth", () => ({ default: { extractRawText: vi.fn() } }));
 vi.mock("../src/features/knowledge-pack/draftArchive", () => ({
   archiveDraft: archives.protect, listArchivedDrafts: archives.list, readArchivedDraft: archives.read,
+  commitDraftFiles: vi.fn(async (_userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => accept(state) ? state : null),
   hydrateDraft: vi.fn(async (_userId: number, state: RecordingDraft) => state),
   storeDraftFile: vi.fn(async () => "fixture-file"), readDraftFile: vi.fn(async () => null),
 }));

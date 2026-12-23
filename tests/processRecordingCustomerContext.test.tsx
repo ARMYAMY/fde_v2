@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
   list: vi.fn(async (_userId: number): Promise<ArchivedDraft[]> => []),
   read: vi.fn(async (_userId: number, _id: string): Promise<ArchivedDraft | null> => null),
   readFile: vi.fn(async (_userId: number, _id: string): Promise<File | null> => null),
-  storeFile: vi.fn(async (_userId: number, _file: File) => 'stored-file'),
+  storeFile: vi.fn(async (_userId: number, _file: File, id?: string) => id ?? 'stored-file'),
   replace: vi.fn((_draft: RecordingDraft) => {}),
   busy: vi.fn((_busy: boolean) => {}),
 }));
@@ -31,6 +31,17 @@ vi.mock('../src/components/common/AppConfirm', async importOriginal => ({
 vi.mock('../src/features/knowledge-pack/draftArchive', () => ({
   archiveDraft: api.archive, listArchivedDrafts: api.list, readArchivedDraft: api.read,
   readDraftFile: api.readFile, storeDraftFile: api.storeFile,
+  commitDraftFiles: async (userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => {
+    const persist = async (file: File, id?: string | null) => id && await api.readFile(userId, id)
+      ? id : api.storeFile(userId, file, id ?? undefined);
+    const next = { ...state,
+      audioStorageId: state.file ? await persist(state.file, state.audioStorageId) : state.audioStorageId,
+      textFiles: await Promise.all(state.textFiles.map(async entry => ({ ...entry,
+        fileStorageId: entry.originalFile ? await persist(entry.originalFile, entry.fileStorageId) : entry.fileStorageId,
+      }))),
+    };
+    return accept(next) ? next : null;
+  },
   hydrateDraft: async (userId: number, state: RecordingDraft) => {
     const file = state.file ?? (state.audioStorageId ? await api.readFile(userId, state.audioStorageId) : null);
     if (state.audioStorageId && !file) throw Error('草稿音频暂时无法读取');
@@ -121,7 +132,7 @@ beforeEach(() => {
   api.list.mockResolvedValue([]);
   api.read.mockResolvedValue(null);
   api.readFile.mockResolvedValue(null);
-  api.storeFile.mockResolvedValue('stored-file');
+  api.storeFile.mockImplementation(async (_userId, _file, id) => id ?? 'stored-file');
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -211,6 +222,24 @@ describe('customer context draft transitions', () => {
     expect(currentCustomer()).toBe('已决定继续的客户甲');
     expect(currentText()).toBe('保留已填写正文');
     expect(host.querySelector('[aria-label="当前草稿行业"]')?.textContent).toBe('手改行业');
+  });
+
+  it('restores the original audio when cancelling a switch to another customer', async () => {
+    const file = new File(['original-audio'], '原客户音频.wav', { type: 'audio/wav' });
+    const current = draft({
+      customerGroupId: 1, customerName: '客户甲', audioStorageId: 'saved-audio',
+      audioFileInfo: { name: file.name, size: file.size, lastModified: file.lastModified },
+    });
+    api.readFile.mockResolvedValue(file);
+    api.confirm.mockResolvedValue(false);
+    await mount(current, newVisitPath(2, source));
+    expect(api.archive).not.toHaveBeenCalled();
+    expect(api.replace).toHaveBeenCalledWith(expect.objectContaining({
+      customerGroupId: 1, customerName: '客户甲', file, audioStorageId: 'saved-audio',
+    }));
+    expect(api.storeFile).not.toHaveBeenCalled();
+    expect(loadSavedState(7)).toMatchObject({ customerGroupId: 1, audioStorageId: 'saved-audio', audioFileInfo: { name: file.name } });
+    expect(currentCustomer()).toBe('客户甲');
   });
 
   it('reports revoked access on a handled context without discarding its draft', async () => {
@@ -337,6 +366,49 @@ describe('customer context draft transitions', () => {
     expect(api.storeFile).not.toHaveBeenCalled();
     expect(api.replace).not.toHaveBeenCalled();
     expect(currentText()).toBe('保留现稿正文');
+  });
+
+  it('locks the entire transition before reading an archived draft and holds the lock through confirmation', async () => {
+    const current = draft({ customerGroupId: 1, customerName: '客户甲', textInput: '甲的现稿' });
+    const selected = draft({ customerGroupId: 2, customerName: '客户乙', textInput: '乙的归档正文' });
+    await mount(current);
+    await showArchived(selected);
+    const read = deferred<ArchivedDraft | null>();
+    const decision = deferred<boolean>();
+    api.read.mockReturnValueOnce(read.promise);
+    api.confirm.mockReturnValueOnce(decision.promise);
+    api.busy.mockClear();
+    const restoreButton = button('恢复草稿');
+    await click('恢复草稿');
+    expect(api.busy.mock.lastCall?.[0]).toBe(true);
+    expect(api.busy.mock.invocationCallOrder[0]).toBeLessThan(api.read.mock.invocationCallOrder[0]);
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(restoreButton.disabled).toBe(true);
+    await act(async () => read.resolve(archived(selected)));
+    expect(api.busy.mock.lastCall?.[0]).toBe(true);
+    expect(api.replace).not.toHaveBeenCalled();
+    await act(async () => decision.resolve(true));
+    expect(api.replace).toHaveBeenCalledWith(expect.objectContaining({ customerGroupId: 2, textInput: '乙的归档正文' }));
+    expect(api.busy.mock.lastCall?.[0]).toBe(false);
+  });
+
+  it('releases the full transition lock after an archive read fails without replacing the current draft', async () => {
+    const current = draft({ customerGroupId: 1, customerName: '客户甲', textInput: '甲的现稿' });
+    await mount(current);
+    await showArchived(draft({ customerGroupId: 2, customerName: '客户乙' }));
+    const read = deferred<ArchivedDraft | null>();
+    api.read.mockReturnValueOnce(read.promise);
+    api.busy.mockClear();
+    await click('恢复草稿');
+    expect(api.busy.mock.lastCall?.[0]).toBe(true);
+    // 读取失败后的界面仍允许重试，不替换当前客户和正文。
+    await act(async () => read.resolve(null));
+    expect(api.busy.mock.lastCall?.[0]).toBe(false);
+    expect(button('恢复草稿').disabled).toBe(false);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('未找到此草稿');
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(currentText()).toBe('甲的现稿');
   });
 
   it('protects the current draft before restoring an explicitly selected archive', async () => {

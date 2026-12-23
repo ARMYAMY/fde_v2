@@ -6,11 +6,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
-import { CancelledError, transcribeAudio, type TranscriptionResult } from "../src/lib/senseaudio";
+import { initialState, type RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
+import type { ArchivedDraft } from "../src/features/knowledge-pack/draftArchive";
+import { CancelledError, processTranscript, transcribeAudio, type TranscriptionResult } from "../src/lib/senseaudio";
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
-import { hydrateDraft, readDraftFile, storeDraftFile } from "../src/features/knowledge-pack/draftArchive";
+import { hydrateDraft, listArchivedDrafts, readArchivedDraft, readDraftFile, storeDraftFile } from "../src/features/knowledge-pack/draftArchive";
 
 const route = vi.hoisted(() => ({ key: "initial", search: "" }));
 const storedFiles = vi.hoisted(() => new Map<string, { userId: number; file: File }>());
@@ -36,6 +37,7 @@ vi.mock("../src/providers/trpc", () => ({
 vi.mock("../src/features/knowledge-pack/draftArchive", () => ({
   storeDraftFile: vi.fn(async (_userId: number, _file: File, id?: string) => id ?? "fixture-file"),
   readDraftFile: vi.fn(async () => null),
+  commitDraftFiles: vi.fn(async (_userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => accept(state) ? state : null),
   hydrateDraft: vi.fn(async (_userId: number, state: RecordingDraft) => state),
   archiveDraft: vi.fn(async () => undefined),
   listArchivedDrafts: vi.fn(async () => []),
@@ -58,6 +60,7 @@ vi.mock("../src/lib/senseaudio", async () => {
   );
   return {
     ...actual,
+    processTranscript: vi.fn(async () => '{"customer_summary":"不应在恢复读取期间生成"}'),
     transcribeAudio: vi.fn(
       (_file: File, options?: { signal?: AbortSignal }) =>
         new Promise((_resolve, reject) => {
@@ -80,6 +83,9 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   Object.assign(route, { key: "initial", search: "" });
   storedFiles.clear();
+  vi.mocked(listArchivedDrafts).mockReset().mockResolvedValue([]);
+  vi.mocked(readArchivedDraft).mockReset().mockResolvedValue(null);
+  vi.mocked(processTranscript).mockClear();
   storeFileMock.mockReset().mockImplementation(async (userId, file, id = `fixture-file-${storedFiles.size}`) => {
     storedFiles.set(id, { userId, file });
     return id;
@@ -161,6 +167,38 @@ async function clickByText(text: string) {
   });
 }
 
+describe('归档读取与页面请求互斥', () => {
+  it.each(['audio', 'text'] as const)('blocks %s requests during archive reading before restoring another customer', async mode => {
+    const boot = savedDraft();
+    localStorage.setItem('fde_generate_state:1', JSON.stringify({ ...boot, mode, textInput: mode === 'text' ? '甲的现稿正文' : '' }));
+    await renderRecording();
+    if (mode === 'audio') await chooseAudio(new File(['original-audio'], '客户甲.wav', { type: 'audio/wav' }));
+    const selected: ArchivedDraft = { id: 'archive-b', userId: 1, savedAt: 1,
+      state: { ...initialState, mode: 'text', customerGroupId: 2, customerName: '客户乙', customerIndustry: '制造业', textInput: '乙的归档正文' },
+    };
+    vi.mocked(listArchivedDrafts).mockResolvedValue([selected]);
+    const read = deferred<ArchivedDraft | null>();
+    vi.mocked(readArchivedDraft).mockReturnValueOnce(read.promise);
+    await clickByText('已归档草稿');
+    await clickByText('恢复草稿');
+    const fields = container.querySelector<HTMLFieldSetElement>('fieldset[aria-label="拜访资料录入"]')!;
+    expect(fields.disabled).toBe(true);
+    // 用事件派发同时核对命令守卫，不能只依赖 fieldset 的禁用样式。
+    await clickByText(mode === 'audio' ? '开始语音转写' : '使用 AI 生成客户知识包');
+    expect(transcribeMock).not.toHaveBeenCalled();
+    expect(processTranscript).not.toHaveBeenCalled();
+    await act(async () => read.resolve(selected));
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find(button => button.textContent?.trim() === '归档并恢复');
+    expect(confirm).toBeDefined();
+    await act(async () => confirm!.click());
+    expect(fields.disabled).toBe(false);
+    expect(savedDraft()).toMatchObject({ customerGroupId: 2, customerName: '客户乙', textInput: '乙的归档正文' });
+    expect(transcribeMock).not.toHaveBeenCalled();
+    expect(processTranscript).not.toHaveBeenCalled();
+  });
+});
+
 describe("知识包生成页的转写取消", () => {
   it("取消转写后回到输入态并保留录音文件", async () => {
     await act(async () => root.render(<AppProviders><ProcessRecording /></AppProviders>));
@@ -236,6 +274,48 @@ describe("知识包生成页的转写取消", () => {
 });
 
 describe("音频选件持久化与移除", () => {
+  it.each(["before", "after"])("同客户重新进入时保留音频，初始恢复在上下文替换%s完成", async order => {
+    const file = new File(["original-audio"], "保留音频.wav", { type: "audio/wav" });
+    storedFiles.set("saved-audio", { userId: 1, file });
+    localStorage.setItem("fde_generate_state:1", JSON.stringify({
+      customerGroupId: 2, customerName: "客户乙", customerIndustry: "制造业", mode: "audio", step: "upload",
+      file: null, audioStorageId: "saved-audio", audioFileInfo: { name: file.name, size: file.size, lastModified: file.lastModified },
+      handledContextKey: "previous-entry",
+    }));
+    Object.assign(route, { key: "same-customer-entry", search: "?newVisitCustomerGroupId=2" });
+    const boot = deferred<void>();
+    if (order === "after") {
+      hydrateMock.mockImplementationOnce(async (_userId, state) => {
+        await boot.promise;
+        return { ...state, file };
+      });
+    }
+    await renderRecording();
+    expect(container.textContent).toContain(file.name);
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="移除音频"]')?.disabled).toBe(false);
+    expect(container.textContent).toContain("开始语音转写");
+    if (order === "after") await act(async () => boot.resolve());
+    expect(container.textContent).toContain(file.name);
+    await clickByText("开始语音转写");
+    expect(transcribeMock.mock.calls[0]?.[0]).toBe(file);
+    expect(savedDraft()).toMatchObject({ customerGroupId: 2, audioFileInfo: { name: file.name } });
+    await clickByText("取消转写");
+  });
+
+  it("同客户重新进入时保留未持久保存音频的重选提示", async () => {
+    localStorage.setItem("fde_generate_state:1", JSON.stringify({
+      customerGroupId: 2, customerName: "客户乙", mode: "audio", step: "upload", file: null,
+      audioStorageId: null, audioFileInfo: { name: "需重选音频.wav", size: 12, lastModified: 100 },
+      handledContextKey: "previous-entry",
+    }));
+    Object.assign(route, { key: "same-customer-entry", search: "?newVisitCustomerGroupId=2" });
+    await renderRecording();
+    expect(container.textContent).toContain("需重选音频.wav");
+    expect(container.textContent).toContain("请重新选择原音频");
+    expect(container.textContent).not.toContain("开始语音转写");
+    expect(savedDraft().audioFileInfo?.name).toBe("需重选音频.wav");
+  });
+
   it("新音频持久化失败后直接刷新保留新选件元信息，旧音频不能复活", async () => {
     await renderRecording();
     const first = new File(["first-audio"], "旧选择A.wav", { type: "audio/wav", lastModified: 100 });
