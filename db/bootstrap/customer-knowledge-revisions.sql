@@ -1,5 +1,5 @@
 -- #379 / #382: append only facts explicitly accepted by a reviewer. No legacy backfill.
--- BostadenGit #384, 986c1df1a5db601fdb2d4c77e882ed5e4112d54b.
+-- BostadenGit #384, d087da07bcaffbb1c2ef8e7095864692086b0aca.
 -- The application checks the previous revision, authorizations and fixed visit
 -- versions inside the adoption transaction. The database guards the stored shape.
 CREATE TABLE customer_knowledge_revisions (
@@ -13,7 +13,7 @@ CREATE TABLE customer_knowledge_revisions (
     THEN json_type(sources) = 'array' AND json_array_length(sources) > 0 ELSE 0 END),
   actor_id INTEGER NOT NULL REFERENCES users(id),
   confirmed_at INTEGER NOT NULL CHECK (typeof(confirmed_at) = 'integer' AND confirmed_at > 0),
-  review_id TEXT NOT NULL CHECK (length(trim(review_id)) BETWEEN 1 AND 160),
+  review_id TEXT NOT NULL CHECK (length(review_id) BETWEEN 1 AND 128 AND length(trim(review_id)) > 0),
   candidate_key TEXT NOT NULL CHECK (length(trim(candidate_key)) BETWEEN 1 AND 160),
   PRIMARY KEY (customer_group_id, field_key, item_id, revision),
   CHECK ((field_key IN ('overview','profile')) = (item_id = 'main')),

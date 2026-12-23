@@ -196,6 +196,70 @@ it("rolls back a failed project attachment upgrade and preserves the twenty-step
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
 });
 
+it("upgrades the exact 21-step database without adopting old material or losing prior records on failure or retry", () => {
+  const filename = fixture(), current = bundle();
+  const manifest = { ...current.manifest, baselineId: "fde-core-20261222-knowledge-project-attachments-v1",
+    steps: current.manifest.steps.slice(0, 21), upgradeOrigins: current.manifest.upgradeOrigins!.filter(item => item.stepCount < 21) };
+  const manifestSha256 = hash(JSON.stringify(manifest, null, 2) + "\n");
+  expect(manifestSha256).toBe("aaac8f203cafaa454ddf057e50fd3e4280c14bb0a5fab1b0403dfd881e60339f");
+  expect(current.manifest.upgradeOrigins).toContainEqual({ baselineId: manifest.baselineId, manifestSha256, stepCount: 21 });
+  expect(current.steps[21]).toMatchObject({ id: "20261223-customer-knowledge-revisions-v1", file: "customer-knowledge-revisions.sql" });
+  const historical = { manifest, manifestSha256, steps: current.steps.slice(0, 21) };
+  initializeDatabase({ databasePath: filename, bundle: historical,
+    adminUsername: "upgrade-admin", adminPassword: "Synthetic-Upgrade-2026!" });
+  open(filename, db => db.exec(`
+    INSERT INTO customer_groups(id,name,normalized_name) VALUES(71,'Synthetic group','synthetic group');
+    INSERT INTO customer_master_profiles(customer_group_id,industry,initial_follower_user_id) VALUES(71,'Test',1);
+    INSERT INTO customers(id,slug,name,data,user_id,customer_group_id,visit_number)
+      VALUES(72,'visit-72','Synthetic visit','{"overview":"Unconfirmed AI draft"}',1,71,1);
+    INSERT INTO customer_visit_materials(visit_id,version,content,request_hash) VALUES(72,1,'Original','a'),(72,2,'Supplement','b');
+    INSERT INTO customer_visit_material_batches(id,visit_id,submission_id,request_hash,created_by)
+      VALUES(73,72,'batch-1','a',1),(74,72,'batch-2','b',1);
+    INSERT INTO customer_visit_material_versions(visit_id,material_version,batch_id) VALUES(72,1,73),(72,2,74);
+    INSERT INTO action_items(customer_group_id,source_visit_id,fingerprint,content,owner)
+      VALUES(71,72,'commitment-72','Prior commitment','Synthetic owner');
+    INSERT INTO access_requests(object_type,object_id,applicant_id,reason) VALUES('customer',71,1,'Synthetic request');
+    INSERT INTO knowledge_project_reservations(project_id,actor_id,review_id,request_id,request_hash)
+      VALUES(75,1,'pending','request-75','${hash("pending")}');
+  `));
+  const snapshot = () => open(filename, db => [
+    "customer_groups", "customer_master_profiles", "customers", "customer_visit_materials", "customer_visit_material_batches",
+    "customer_visit_material_versions", "action_items", "access_requests", "knowledge_project_reservations",
+  ].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY 1,2`).all()));
+  const history = () => open(filename, db => db.prepare("SELECT * FROM fde_bootstrap_steps ORDER BY sequence").all());
+  const before = snapshot(), prior = history(), marker = fs.readFileSync(`${filename}.fde-bootstrap.json`);
+  expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
+
+  // Only the populated legacy copy hits the duplicate candidate, after the new table and index exist.
+  const accept = `INSERT INTO customer_knowledge_revisions
+    (customer_group_id,field_key,item_id,revision,operation,value,sources,actor_id,confirmed_at,review_id,candidate_key)
+    SELECT customer_group_id,'overview','main',1,'create','Confirmed','[{"visitId":72,"batchId":74,"version":2}]',
+      user_id,1800000000000,'review-1','candidate-1' FROM customers WHERE id=72;`;
+  const broken = structuredClone(current);
+  broken.steps[21].sql += `\n${accept}\n${accept.replace("'overview'", "'profile'")}`;
+  expect(() => upgradeDatabase(filename, broken)).toThrow("UNIQUE constraint failed: customer_knowledge_revisions.review_id");
+  expect(open(filename, db => db.prepare("SELECT name FROM sqlite_master WHERE tbl_name='customer_knowledge_revisions'").all())).toEqual([]);
+  expect(history()).toEqual(prior);
+  expect(snapshot()).toEqual(before);
+  expect(verifyDatabase(filename, historical).status).toBe("verified");
+
+  expect(upgradeDatabase(filename, current).status).toBe("upgraded");
+  const after = history();
+  expect(after.slice(0, 21)).toEqual(prior);
+  expect(after[21]).toMatchObject({ sequence: 21, id: current.steps[21].id, sha256: current.steps[21].sha256 });
+  open(filename, db => {
+    expect(db.prepare("SELECT COUNT(*) FROM customer_knowledge_revisions").pluck().get()).toBe(0);
+    db.exec(accept);
+  });
+  expect(upgradeDatabase(filename, current).status).toBe("verified");
+  expect(verifyDatabase(filename, current).status).toBe("verified");
+  expect(open(filename, db => db.prepare("SELECT value,sources FROM customer_knowledge_revisions").all()))
+    .toEqual([{ value: "Confirmed", sources: '[{"visitId":72,"batchId":74,"version":2}]' }]);
+  expect(history()).toEqual(after);
+  expect(snapshot()).toEqual(before);
+  expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
+});
+
 it("refuses mismatched known tables and unexplained objects before any migration write", () => {
   for (const sql of ["CREATE TABLE quote_contracts(id INTEGER PRIMARY KEY, wrong TEXT)", "CREATE TABLE unexplained(value TEXT)"]) {
     const filename = fixture(); legacy(filename); open(filename, db => db.exec(sql));
@@ -403,7 +467,7 @@ it.each([
   fs.copyFileSync(`${filename}.fde-bootstrap.json`, `${checkpoint}.fde-bootstrap.json`);
   expect(verifyDatabase(checkpoint, historical).status).toBe("verified");
   expect(() => verifyDatabase(filename, current)).toThrow("BOOTSTRAP_UPGRADE_REQUIRED");
-  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261222-knowledge-project-attachments-v1" });
+  expect(upgradeDatabase(filename, current)).toMatchObject({ status: "upgraded", version: "20261223-customer-knowledge-revisions-v1" });
   expect(open(filename, db => db.prepare("SELECT * FROM users").all())).toEqual(users);
   expect(fs.readFileSync(`${filename}.fde-bootstrap.json`)).toEqual(marker);
   if (stepCount === 16) {

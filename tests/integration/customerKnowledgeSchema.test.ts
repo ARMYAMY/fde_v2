@@ -41,6 +41,28 @@ it("binds customers and actors, and enforces both the fact revision and the glob
   append({ field_key: "need", item_id: "9358e6f0-6bab-4717-a03f-06940bc31605", candidate_key: "another-need" });
 });
 
+it("shares the project review ID limit without truncating longer candidate keys", () => {
+  const review_id = "r".repeat(128), candidate_key = "c".repeat(160);
+  expect(() => append({ review_id: review_id + "x" })).toThrow("CHECK constraint failed");
+  expect(() => append({ candidate_key: candidate_key + "x" })).toThrow("CHECK constraint failed");
+  append({ review_id, candidate_key });
+  expect(db.prepare("SELECT review_id,candidate_key FROM customer_knowledge_revisions").get())
+    .toEqual({ review_id, candidate_key });
+});
+
+it.each(["overview", "profile"])("retains the removed %s revision when a later visit supplies a replacement", field_key => {
+  const sources = JSON.stringify([{ visitId: 52, batchId: 72, version: 1 }]);
+  append({ field_key });
+  append({ field_key, revision: 2, operation: "remove", value: null, review_id: "review-2" });
+  append({ field_key, revision: 3, operation: "update", value: "Later fact", sources, review_id: "review-3" });
+  expect(db.prepare("SELECT revision,value,sources FROM customer_knowledge_revisions ORDER BY revision").all())
+    .toEqual([
+      { revision: 1, value: first.value, sources: first.sources },
+      { revision: 2, value: null, sources: first.sources },
+      { revision: 3, value: "Later fact", sources },
+    ]);
+});
+
 it("rejects invalid revisions, operations, values, item identities and source containers", () => {
   const invalid: Partial<typeof first>[] = [
     { revision: 0, operation: "update" }, { revision: 1.5, operation: "update" },
