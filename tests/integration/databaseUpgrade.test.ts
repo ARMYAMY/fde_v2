@@ -3,8 +3,12 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fork, spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
 import { build } from "esbuild";
 import { beforeAll, expect, it } from "vitest";
+import * as relations from "@db/relations";
+import * as schema from "@db/schema";
+import { reserveProjectId } from "@db/repositories/knowledge-pack/projectMaterials";
 import { initializeDatabase, readBootstrapBundle, structureFingerprint, upgradeDatabase, verifyDatabase } from "../../db/bootstrap/initialize";
 import { migrateQuoteWrites } from "../../db/quote-write-schema";
 import { migrateQuoteContractSchema, migrateSignedContractSnapshots, migrateFinalizedContractSnapshots } from "../../api/services/quoteContractSchema";
@@ -219,9 +223,28 @@ it("upgrades the exact 21-step database without adopting old material or losing 
     INSERT INTO action_items(customer_group_id,source_visit_id,fingerprint,content,owner)
       VALUES(71,72,'commitment-72','Prior commitment','Synthetic owner');
     INSERT INTO access_requests(object_type,object_id,applicant_id,reason) VALUES('customer',71,1,'Synthetic request');
-    INSERT INTO knowledge_project_reservations(project_id,actor_id,review_id,request_id,request_hash)
-      VALUES(75,1,'pending','request-75','${hash("pending")}');
+    INSERT INTO users(id,username,password_hash,status) VALUES(2,'reviewer','synthetic','approved');
   `));
+  const key = { actorId: 2, reviewId: "pending", requestId: "request-75", requestHash: hash("pending") };
+  const reserve = (db: Database.Database) =>
+    reserveProjectId(drizzle(db, { schema: { ...schema, ...relations } }), key, () => true);
+  const reservedId = open(filename, reserve);
+  const checkReservation = () => open(filename, db => {
+    const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='projects'").pluck();
+    expect(sequence.all()).toEqual([reservedId]);
+    expect(reserve(db)).toBe(reservedId);
+    expect(sequence.all()).toEqual([reservedId]);
+    // Undo the probe so an ordinary insert cannot repair a damaged sequence before the next check.
+    db.exec("BEGIN");
+    try {
+      const ordinary = db.prepare("INSERT INTO projects(code,name,customer_group_id,owner_user_id) VALUES('PROBE','Ordinary',71,2)")
+        .run().lastInsertRowid;
+      expect(Number(ordinary)).toBeGreaterThan(reservedId);
+    } finally {
+      db.exec("ROLLBACK");
+    }
+  });
+  checkReservation();
   const snapshot = () => open(filename, db => [
     "customer_groups", "customer_master_profiles", "customers", "customer_visit_materials", "customer_visit_material_batches",
     "customer_visit_material_versions", "action_items", "access_requests", "knowledge_project_reservations",
@@ -242,8 +265,10 @@ it("upgrades the exact 21-step database without adopting old material or losing 
   expect(history()).toEqual(prior);
   expect(snapshot()).toEqual(before);
   expect(verifyDatabase(filename, historical).status).toBe("verified");
+  checkReservation();
 
   expect(upgradeDatabase(filename, current).status).toBe("upgraded");
+  checkReservation();
   const after = history();
   expect(after.slice(0, 21)).toEqual(prior);
   expect(after[21]).toMatchObject({ sequence: 21, id: current.steps[21].id, sha256: current.steps[21].sha256 });
@@ -253,6 +278,7 @@ it("upgrades the exact 21-step database without adopting old material or losing 
   });
   expect(upgradeDatabase(filename, current).status).toBe("verified");
   expect(verifyDatabase(filename, current).status).toBe("verified");
+  checkReservation();
   expect(open(filename, db => db.prepare("SELECT value,sources FROM customer_knowledge_revisions").all()))
     .toEqual([{ value: "Confirmed", sources: '[{"visitId":72,"batchId":74,"version":2}]' }]);
   expect(history()).toEqual(after);
