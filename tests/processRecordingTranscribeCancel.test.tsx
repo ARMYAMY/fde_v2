@@ -188,7 +188,10 @@ describe('归档读取与页面请求互斥', () => {
     expect(transcribeMock).not.toHaveBeenCalled();
     expect(processTranscript).not.toHaveBeenCalled();
     await act(async () => read.resolve(selected));
-    await clickByText('归档并恢复');
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find(button => button.textContent?.trim() === '归档并恢复');
+    expect(confirm).toBeDefined();
+    await act(async () => confirm!.click());
     expect(fields.disabled).toBe(false);
     expect(savedDraft()).toMatchObject({ customerGroupId: 2, customerName: '客户乙', textInput: '乙的归档正文' });
     expect(transcribeMock).not.toHaveBeenCalled();
