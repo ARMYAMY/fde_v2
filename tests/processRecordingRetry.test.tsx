@@ -38,7 +38,7 @@ vi.mock("../src/providers/trpc", () => ({
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
 
-const STORAGE_KEY = "fde_generate_state";
+const STORAGE_KEY = "fde_generate_state:1";
 
 let host: HTMLDivElement;
 let root: Root;

@@ -20,7 +20,7 @@ vi.mock("../src/providers/trpc", () => ({ trpc: {
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
 
-const key = "fde_generate_state";
+const key = "fde_generate_state:1";
 const pack = {
   customer_summary: "初始摘要", customer_profile: { name: "虚构客户", regions: ["区域甲"] },
   risks: [{ risk: "待核对", level: "high", evidence: { quote: "原始证据" } }],

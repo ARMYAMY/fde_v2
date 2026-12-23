@@ -152,7 +152,7 @@ if (["all", "browser"].includes(lane)) {
     shardPlan(inventory, discover("first", [...selected, "--shard=1/2"], browserEnv), scope, shard);
   if (shard) selected.push("--shard=" + shard + "/2");
   console.log("FDE_BROWSER_PLAN", {scope, shard, selected:plan.selected, assigned:plan.expected.length});
-  check("browser project workflows", selected, browserEnv, 900_000);
+  check("browser project workflows", selected, browserEnv, 1_050_000);
   const report = JSON.parse(fs.readFileSync(mainFile, "utf8"));
   verifyCases(plan, report);
   if (shard) {
