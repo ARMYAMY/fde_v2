@@ -5,6 +5,7 @@ import type { CustomerCommitmentValue } from "@contracts/customerProfileComparis
 import type { CommitmentReviewDraft, CustomerCommitmentRecord } from "@contracts/customerConfirmedCommitments";
 import type { VisitSummary } from "@contracts/visitAnalysis";
 import { compareProfileCandidates } from "../../../domain/customer/compareProfileCandidates";
+import { matchesCommitmentUpdateTarget, validCommitmentDate } from "../../../domain/customer/commitmentAcceptance";
 import { adaptArchiveComparison, commitmentReviewDrafts } from "../../../domain/customer/archiveComparisonPreview";
 import type { ArchiveDecisions, ArchiveEvidenceAddition } from "../../../domain/customer/archivePreview";
 import { CustomerProfileComparison } from "@/components/customer/CustomerProfileComparison";
@@ -94,10 +95,29 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
         incoming: typeof candidate.incoming === "string" ? candidate.incoming : candidate.incoming.join("\n"),
         notice: "此候选缺少唯一存储映射，本轮可暂缓核实。" };
     }
+    const binding = candidateBindings.find(entry => entry.candidateId === candidate.source.candidateId);
+    const row = rows.find(entry => entry.candidate.id === candidate.source.candidateId);
+    const currentValue = row?.current.status === "available" && row.current.value.category === "commitment" ? row.current.value : null;
+    if (currentValue && !validCommitmentDate(currentValue.dueDate)) {
+      return { ...candidate, kind: "unresolved" as const, before: null,
+        incoming: typeof candidate.incoming === "string" ? candidate.incoming : candidate.incoming.join("\n"),
+        notice: "最终承诺日期尚待核实，本轮可暂缓后重新核对。" };
+    }
+    if (candidate.kind === "new" && (binding?.operation !== "create" || binding.targetEntityId !== null)) {
+      return { ...candidate, kind: "unresolved" as const, before: null,
+        notice: "此候选尚未核实独立新增资格，本轮可暂缓后重新核对。" };
+    }
     const target = snapshot.items.find(item => item.id === candidate.source.oldValues[0]?.targetId);
-    return candidate.kind === "single" && !target?.canUpdate
-      ? { ...candidate, kind: "unresolved" as const, before: null, notice: "当前账号可以查看该承诺，覆盖操作需要对应修改权限。" }
-      : candidate;
+    if (candidate.kind === "single" && !target?.canUpdate) {
+      return { ...candidate, kind: "unresolved" as const, before: null, notice: "当前账号可以查看该承诺，覆盖操作需要对应修改权限。" };
+    }
+    if (candidate.kind === "single" && target && currentValue
+      && !matchesCommitmentUpdateTarget({ id: target.id, content: target.value.content }, currentValue.content,
+        binding?.targetEntityId ?? null, row?.existingItemId)) {
+      return { ...candidate, kind: "unresolved" as const, before: null,
+        notice: "当前承诺与更新目标的关联尚待核实，本轮可暂缓后重新核对。" };
+    }
+    return candidate;
   }) })) : [];
   const context = snapshot?.canWrite && snapshot.canReview && !disabled
     ? { archiveSnapshotVersion: snapshot.archiveSnapshotVersion, reviewKey: round.reviewKey } : null;

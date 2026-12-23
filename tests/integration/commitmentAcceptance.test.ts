@@ -747,6 +747,65 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     expect(db.select().from(schema.actionItemEvents).all()).toEqual(before.events);
   });
 
+  it("keeps a fingerprint-bound evidence candidate out of creation after its final content is edited to a new commitment", async () => {
+    const f = await completed();
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(f));
+    const target = db.select().from(schema.actionItems).get()!;
+    const next = await nextAnalysis(f, modelSummary([firstContent]));
+    const candidate = candidateRow(next, 0);
+    expect(next.result.generatedSummary.commitments.byCustomer[0].existingItemId).toBeNull();
+    expect(candidate).toMatchObject({ operation: "attach_evidence", targetEntityId: target.id });
+    const projection = await f.owner.client.candidate.materialCandidates.query(next.ref);
+    expect(projection.items).toMatchObject([{
+      extractionCandidateId: candidate.id, operation: "attach_evidence", targetEntityId: target.id, hasFixedBinding: true,
+    }]);
+    const edited = structuredClone(next.result.summary);
+    edited.commitments.byCustomer[0].content = "客户另行确认一个全新验收安排";
+    const before = protectedRecords();
+    await expect(f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [decision(next, 0)], edited)))
+      .rejects.toMatchObject({ data: { code: "PRECONDITION_FAILED" } });
+    expect(protectedRecords()).toEqual(before);
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [decision(next, 0, "defer")], edited));
+    expect(candidateRow(next, 0)).toMatchObject({ operation: "attach_evidence", targetEntityId: target.id,
+      status: "pending", reviewReason: "deferred", version: candidate.version + 1 });
+    expect(db.select().from(schema.actionItems).all()).toEqual(before.items);
+    expect(db.select().from(schema.actionItemEvents).all()).toEqual(before.events);
+  });
+
+  it("does not establish an update target from Unicode display equivalence without the authoritative content match", async () => {
+    const f = await completed();
+    const first = structuredClone(f.result.summary);
+    first.commitments.byCustomer[0].content = "Café 交付";
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(f, [decision(f, 0)], first));
+    const target = db.select().from(schema.actionItems).get()!;
+    const next = await nextAnalysis(f, modelSummary(["Cafe\u0301 交付"], "2027-08-15"));
+    const candidate = candidateRow(next, 0);
+    expect(next.result.generatedSummary.commitments.byCustomer[0].existingItemId).toBeNull();
+    expect(candidate).toMatchObject({ operation: "create", targetEntityId: null });
+    const update: CommitmentReviewDecision = { ...decision(next, 0), operation: "update",
+      targetId: target.id, targetVersion: target.version, fields: { dueDate: "2027-08-15" } };
+    const before = protectedRecords();
+    await expect(f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [update])))
+      .rejects.toMatchObject({ data: { code: "PRECONDITION_FAILED" } });
+    expect(protectedRecords()).toEqual(before);
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [decision(next, 0, "defer")]));
+    expect(db.select().from(schema.actionItems).all()).toEqual(before.items);
+    expect(db.select().from(schema.actionItemEvents).all()).toEqual(before.events);
+  });
+
+  it("validates the original final date rather than trimming it into an adoptable value", async () => {
+    const f = await completed();
+    const edited = structuredClone(f.result.summary);
+    edited.commitments.byCustomer[0].dueDate = " 2027-08-20 ";
+    const before = protectedRecords();
+    await expect(f.owner.client.candidate.reviewCommitments.mutate(await intent(f, [decision(f, 0)], edited)))
+      .rejects.toMatchObject({ data: { code: "PRECONDITION_FAILED" } });
+    expect(protectedRecords()).toEqual(before);
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(f, [decision(f, 0, "defer")], edited));
+    expect(db.select().from(schema.actionItems).all()).toEqual(before.items);
+    expect(db.select().from(schema.actionItemEvents).all()).toEqual(before.events);
+  });
+
   it("allows independent creation beside a same-owner same-content milestone with its source fingerprint", async () => {
     const f = await completed();
     const milestone = addLegacy(f, firstContent, { owner: "customer", sourceType: "milestone", sourceRefId: 23,

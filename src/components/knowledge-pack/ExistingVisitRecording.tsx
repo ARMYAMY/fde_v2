@@ -277,6 +277,11 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
           const candidate = projection.items.find(item => item.candidateId === draft.candidateId);
           if (candidate?.status === "pending" && candidate.version != null
             && (draft.operation === "defer" || candidate.hasFixedBinding === true)) {
+            if ((draft.operation === "create" && (candidate.operation !== "create" || candidate.targetEntityId !== null))
+              || (draft.operation === "attach_evidence"
+                && (candidate.operation !== "attach_evidence" || candidate.targetEntityId !== draft.targetId))) {
+              setPrepared(null); return;
+            }
             decisions.push({ ...draft, expectedCandidateVersion: candidate.version });
           } else if (draft.operation === "defer" && candidate?.status === "unmapped") {
             decisions.push(draft);

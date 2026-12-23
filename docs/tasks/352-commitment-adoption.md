@@ -35,6 +35,15 @@ Refs #352、#374、#375、#382。负责人 Leoooolily；2026-12-23 接续原第�
 
 `materialCandidates.items[].hasFixedBinding` 单独表示同事务严格绑定有效，不表示权限已授予。旧兼容映射可保留非空 `version`、原 `status` 和来源读取，但该标志为 false；正式宿主按此限制为暂缓，并在准备提交时再次拒绝无固定绑定的采用草案。服务端采用仍自行重验严格绑定。旧无绑定暂缓可以携带兼容行版本，但不据此改动该数字行；只记原固定结果的暂缓决定。
 
+界面决定同时服从原操作及当前比对，最终编辑不能改写候选原操作。权限、版本和引文仍在提交事务内复核：
+
+| 界面决定 | 必要原身份及比对条件 |
+| --- | --- |
+| 追加 / create | 有严格固定绑定，原操作 create、原目标 null，当前比对为可新增 |
+| 补证据 / attach_evidence | 有严格固定绑定，原操作 attach_evidence、原目标与比对目标 ID 相同，来源可核实 |
+| 覆盖 / update | 有严格固定绑定，真实已确认目标同承诺方、可更新，当前支持的到期日差异；服务端复核原目标/原 existingItemId/规范内容关联。数字候选不生成 update 操作 |
+| 暂缓 / defer | 原固定候选仍在；无严格绑定时仅记受控暂缓，不创建正式承诺或补造绑定 |
+
 ## 同一外层事务的调用
 
 公开内部接口（不新增路由）：
@@ -128,4 +137,10 @@ const receipt = db.transaction(tx => {
 
 继续处理 [旧快照兼容映射 P2](https://github.com/ARMYAMY/fde_v2/pull/394#discussion_r5029259439)：新增上述 `hasFixedBinding`，防止仅凭兼容候选版本开放追加。正式宿主回归覆盖无固定绑定时不能准备采用、可提交暂缓；HTTP 回归验证兼容版本不变、严格采用拒绝且无写入、暂缓后原候选不变。未改变历史累计/原来源读取，也不补造旧绑定。
 
+处理 [原补证据候选编辑为新正文 P2](https://github.com/ARMYAMY/fde_v2/pull/394#discussion_r5029330113)：比对为新增时仍须原 create/null 绑定，否则仅可暂缓；正式宿主准备 create/attach 请求时同样核对原操作与目标。HTTP 回归使用真正按 fingerprint 命中既有承诺、但生成摘要 existingItemId 为 null 的候选，验证最终编辑新正文后不能 create，暂缓保留原 attach_evidence 绑定且不新增承诺/事件；组件覆盖同一显示场景。
+
+[处置资格补充范围](https://github.com/ARMYAMY/fde_v2/issues/352#issuecomment-7984437689)同时核对只读比对与正式写规则：既有 `normalizeActionItemContent` 原样移入上述纯业务文件，`api/services/candidateDedupe.ts` 保留原名兼容重导出，指纹与旧数据语义不变。应用与界面共用 `matchesCommitmentUpdateTarget`，日期使用原有 `validCommitmentDate` 校验原值，不按展示用 NFC 或 trim 放行。无关联的 Unicode 等价正文及带空白日期仅可暂缓；明确原目标的合法日期覆盖保留。专属组件及 HTTP 回归验证拒绝无写入和暂缓无新增承诺/事件；只读比较与预览适配器未改。
+
 最新基线 #395 已由正常 merge 同步，保留主控浏览器分片及实际用例清单校验，CI 文件对该目标无净差异。材料专项仅在第一路执行一次；最终证据需核对两路完整计划及材料专项，旧单路中止结果不替代当前候选。
+
+`ed2e319` 的两路浏览器及材料专项已真实通过，但切换到移动宽度后立即截图会捕获侧栏滑出动画中间帧，部分截图还未滚到成功回执。专属 E2E 改为使用真实关闭控件并只读等待侧栏完全移出视口，再滚到成功回执/累计区截图；不隐藏 DOM、修改 CSS、增加固定延时或放宽原断言。新候选的结果与截图另由对应隔离 CI 核验。

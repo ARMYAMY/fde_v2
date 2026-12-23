@@ -5,6 +5,15 @@ import { organizeVisitMaterialInput } from "../../contracts/visitMaterialOrganiz
 import { commitmentReviewInput } from "../../contracts/customerConfirmedCommitments";
 import { reviewCommitmentFixture, seedCommitmentFixture } from "../support/customerCommitmentFixtures";
 
+async function ensureMobileSidebarClosed(page: Page) {
+  if ((page.viewportSize()?.width ?? 1440) >= 1024) return;
+  const sidebar = page.locator("aside").filter({ has: page.getByRole("navigation", { name: "主导航", exact: true }) });
+  if (await page.getByRole("button", { name: "关闭侧边栏", exact: true }).count() > 1) {
+    await sidebar.getByRole("button", { name: "关闭侧边栏", exact: true }).click();
+  }
+  await expect.poll(() => sidebar.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+}
+
 async function verifyCandidateSources(page: Page, version: number, quotes: { needQuote: string; commitmentQuote: string }, info?: TestInfo) {
   const candidates = page.getByRole("region", { name: "固定分析候选", exact: true });
   for (const [id, quote] of [["need:0", quotes.needQuote], ["commitment:customer:0", quotes.commitmentQuote]]) {
@@ -437,6 +446,7 @@ test("compares then adopts fixed commitment decisions and reads cumulative sourc
 
   for (const width of [1440, 1024, 390, 375]) {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await ensureMobileSidebarClosed(page);
     for (const [index, label, oldDate] of [
       [0, "重复", "2026-12-20"],
       [1, "补充", "未记录"],
@@ -528,6 +538,9 @@ test("compares then adopts fixed commitment decisions and reads cumulative sourc
   expect(decisions.items.filter(item => item.decision === "defer")).toHaveLength(1);
   for (const width of [1440, 1024, 390, 375]) {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await ensureMobileSidebarClosed(page);
+    await adopted.scrollIntoViewIfNeeded();
+    await expect(adopted).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await info.attach(`commitment-adopted-${width}`, {
       body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg",
@@ -542,6 +555,9 @@ test("compares then adopts fixed commitment decisions and reads cumulative sourc
   await expect(cumulative).toContainText(finalContent);
   for (const width of [1440, 1024, 390, 375]) {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await ensureMobileSidebarClosed(page);
+    await cumulative.scrollIntoViewIfNeeded();
+    await expect(cumulative).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await info.attach(`commitment-cumulative-${width}`, {
       body: await cumulative.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",

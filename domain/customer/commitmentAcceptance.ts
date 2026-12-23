@@ -1,6 +1,16 @@
 import type { VisitSummary, ActionItemCandidatePayload } from "../../contracts/visitAnalysis";
 import type { VisitAnalysisCandidate } from "../../contracts/visitAnalysisHistory";
 
+export function normalizeActionItemContent(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s ，。,.、；;：:]/gu, "");
+}
+
+export function matchesCommitmentUpdateTarget(target: { id: number; content: string }, content: string,
+  boundTargetId: number | null, originalTargetId: number | null | undefined): boolean {
+  return boundTargetId === target.id || originalTargetId === target.id
+    || normalizeActionItemContent(target.content) === normalizeActionItemContent(content);
+}
+
 /** Scalar edits preserve the generated slots and all evidence identities. */
 export function preservesReviewSources(original: unknown, edited: unknown, key = ""): boolean {
   if (key === "evidence" || key === "existingItemId") return JSON.stringify(original) === JSON.stringify(edited);

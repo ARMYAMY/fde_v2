@@ -11,7 +11,7 @@ import { canManageTask } from "../../services/actionItemPolicy";
 import { makeActionItemFingerprint, normalizeActionItemContent } from "../../services/candidateDedupe";
 import { commitmentReviewDigest } from "../../core/customer/materialIdentity";
 import { locateVisitAnalysisCitation } from "../../../domain/customer/visitAnalysisHistory";
-import { commitmentPayload, commitmentSlot, matchesOriginalCommitment,
+import { commitmentPayload, commitmentSlot, matchesCommitmentUpdateTarget, matchesOriginalCommitment,
   preservesReviewSources, validCommitmentDate } from "../../../domain/customer/commitmentAcceptance";
 import {
   acceptanceReceiptIn, actionItemByIdIn, attachCommitmentEvidenceIn, candidateByIdIn, commitmentEventIn,
@@ -285,9 +285,8 @@ export function reviewCommitmentsIn(tx: AppTransaction, actor: CustomerActor, ra
       }
       const confirmed = snapshot.items.find(item => item.id === target.id);
       const originalTarget = commitmentSlot(current.originalSummary, decision.candidateId)?.entry.existingItemId;
-      const sameContent = normalizeActionItemContent(target.content) === normalizeActionItemContent(payload.content);
       if (confirmed?.confirmation !== "accepted" || !confirmed.canUpdate || target.owner !== payload.owner
-        || (row.targetEntityId !== target.id && originalTarget !== target.id && !sameContent)) {
+        || !matchesCommitmentUpdateTarget(target, payload.content, row.targetEntityId, originalTarget)) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "该目标尚不适用承诺覆盖" });
       }
       if ((decision.fields.content !== undefined && decision.fields.content !== payload.content)

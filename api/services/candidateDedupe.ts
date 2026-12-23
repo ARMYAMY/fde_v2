@@ -1,5 +1,7 @@
 import { createHash } from "crypto";
 import type { ActionItemCandidatePayload } from "@contracts/visitAnalysis";
+import { normalizeActionItemContent } from "../../domain/customer/commitmentAcceptance";
+export { normalizeActionItemContent } from "../../domain/customer/commitmentAcceptance";
 
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -24,10 +26,6 @@ function stableValue(value: unknown): unknown {
 
 export function canonicalizeCandidatePayload(payload: ActionItemCandidatePayload): string {
   return JSON.stringify(stableValue(payload));
-}
-
-export function normalizeActionItemContent(value: string): string {
-  return value.trim().toLowerCase().replace(/[\s ，。,.、；;：:]/gu, "");
 }
 
 export function makeActionItemFingerprint(input: {

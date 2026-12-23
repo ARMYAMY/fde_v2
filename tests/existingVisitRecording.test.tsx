@@ -287,6 +287,36 @@ it("R3 keeps a legacy candidate with a readable version out of adoption while pr
   expect(api.save).not.toHaveBeenCalled();
 });
 
+it.each([
+  { name: "create from attach", operation: "attach_evidence", targetEntityId: 90, draftOperation: "create" },
+  { name: "create with target", operation: "create", targetEntityId: 90, draftOperation: "create" },
+  { name: "attach from create", operation: "create", targetEntityId: null, draftOperation: "attach_evidence" },
+  { name: "attach to another target", operation: "attach_evidence", targetEntityId: 91, draftOperation: "attach_evidence" },
+] as const)("R3 refuses $name drafts before enabling adoption and still permits deferral", async ({ operation, targetEntityId, draftOperation }) => {
+  prepareAcceptance();
+  api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
+    version: 7, status: "pending", decision: null, acceptedEntityId: null, reason: null,
+    operation, targetEntityId, hasFixedBinding: true }] });
+  api.drafts = draftOperation === "create"
+    ? [{ candidateId: "commitment:customer:0", candidateVersion: server.analysisVersion, operation: "create" }]
+    : [{ candidateId: "commitment:customer:0", candidateVersion: server.analysisVersion,
+      operation: "attach_evidence", targetId: 90, targetVersion: 2 }];
+  await mount();
+  await click(button("选择合成承诺处置"));
+  expect(button("确认采用并保存").disabled).toBe(true);
+  await click(button("确认采用并保存"));
+  expect(api.accept).not.toHaveBeenCalled();
+  expect(localStorage.getItem(acceptanceKey)).toBeNull();
+  api.drafts = [{ candidateId: "commitment:customer:0", candidateVersion: server.analysisVersion, operation: "defer" }];
+  await click(button("选择合成承诺处置"));
+  expect(button("确认采用并保存").disabled).toBe(false);
+  await click(button("确认采用并保存"));
+  expect(api.accept).toHaveBeenCalledOnce();
+  expect(api.accept.mock.calls[0][0].decisions).toEqual([
+    { candidateId: "commitment:customer:0", candidateVersion: 2, operation: "defer", expectedCandidateVersion: 7 },
+  ]);
+});
+
 it("R3 restores the complete lost-response request after refresh and retries its original versions", async () => {
   prepareAcceptance();
   api.accept.mockRejectedValueOnce(Error("合成采用响应丢失"));

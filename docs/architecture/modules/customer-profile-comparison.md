@@ -32,3 +32,5 @@
 ## #352 承诺采用接口
 
 正式核对已由 ExistingVisitRecording 调用同一承诺采用核心，累计回读与来源分别走 confirmedArchive/commitmentSource。联合调用使用同步 `reviewCommitmentsIn` 和严格 `readMaterialCandidatesIn`，原独立入口兼容；新写入只认固定 candidateBindings，旧无绑定历史仅兼容读取或暂缓。类型、输入输出、跨入口已采用识别、事务回滚、净依赖及共享文件交接见 [#352 交接](../../tasks/352-commitment-adoption.md)。#375 统一业务账与最终联合挂接仍待对应负责人接入，当前不宣称组合验收完成。
+
+正式处置按原候选操作、目标和严格绑定资格提供选项。纯业务 `domain/customer/commitmentAcceptance.ts` 持有原有行动项内容规范化、覆盖目标关联及原始日期校验，由界面与应用复用；技术侧 `candidateDedupe` 继续生成指纹并兼容重导出旧函数名。只读比对的展示等价不授予采用资格，最终值仍由服务端事务复核。
