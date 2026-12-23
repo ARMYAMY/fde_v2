@@ -33,7 +33,7 @@ jobs:
       business_only: ${{ inputs.business_only || false }}
 
   business:
-    name: business-${{ matrix.lane }}
+    name: business-${{ matrix.lane }}${{ matrix.shard }}
     needs: scope
     if: needs.scope.outputs.business == 'true'
     runs-on: ubuntu-24.04
@@ -42,9 +42,11 @@ jobs:
       fail-fast: false
       matrix:
         # Free standard hosted runners: parallelize only after the repo is public.
-        lane: ${{ fromJSON(github.event.repository.private == false && github.event.repository.visibility == 'public' && '["backend","quality","browser"]' || '["all"]') }}
+        include: ${{ fromJSON(github.event.repository.private == false && github.event.repository.visibility == 'public' && '[{"lane":"backend"},{"lane":"quality"},{"lane":"browser","shard":"1"},{"lane":"browser","shard":"2"}]' || '[{"lane":"all"}]') }}
     env:
       FDE_CI_LANE: ${{ matrix.lane }}
+      FDE_BROWSER_SHARD: ${{ matrix.shard }}
+      FDE_BROWSER_SCOPE: ${{ matrix.lane == 'browser' && needs.scope.outputs.browser_scope || 'full' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -71,7 +73,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: isolated-test-reports-${{ matrix.lane }}
+          name: isolated-test-reports-${{ matrix.lane }}${{ matrix.shard }}
           path: ${{ runner.temp }}/fde-test-reports/*.json
           if-no-files-found: error
           retention-days: 1
@@ -80,7 +82,7 @@ jobs:
         if: always() && (matrix.lane == 'browser' || matrix.lane == 'all')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: isolated-browser-screenshots-${{ matrix.lane }}
+          name: isolated-browser-screenshots-${{ matrix.lane }}${{ matrix.shard }}
           path: ${{ runner.temp }}/fde-test-reports/screenshots/*
           if-no-files-found: warn
           retention-days: 1

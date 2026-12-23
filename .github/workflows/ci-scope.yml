@@ -13,6 +13,8 @@ on:
         value: ${{ jobs.scope.outputs.valid }}
       business:
         value: ${{ jobs.scope.outputs.business }}
+      browser_scope:
+        value: ${{ jobs.scope.outputs.browser_scope }}
       legacy_vm:
         value: ${{ jobs.scope.outputs.legacy_vm }}
       package:
@@ -28,6 +30,7 @@ jobs:
     outputs:
       valid: ${{ steps.scope.outputs.valid }}
       business: ${{ steps.scope.outputs.business }}
+      browser_scope: ${{ steps.scope.outputs.browser_scope }}
       legacy_vm: ${{ steps.scope.outputs.legacy_vm }}
       package: ${{ steps.scope.outputs.package }}
       package_vm: ${{ steps.scope.outputs.package_vm }}
@@ -39,8 +42,8 @@ jobs:
           fetch-depth: 0
       - name: Test scope, failure gate and log transport
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
-      - name: Test native dependency cache identity rules
-        run: node --test scripts/ci/native-cache.test.mjs
+      - name: Test native dependency cache identity and browser selection rules
+        run: node --test scripts/ci/native-cache.test.mjs scripts/ci/browser-plan.test.mjs
       - name: Inspect complete diff and documentation links
         id: scope
         env:
