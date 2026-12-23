@@ -23,6 +23,7 @@ vi.mock("mammoth", () => ({ default: { extractRawText: vi.fn(async () => ({ valu
 vi.mock("../src/features/knowledge-pack/draftArchive", () => ({
   storeDraftFile: vi.fn(async (_userId: number, _file: File, id?: string) => id ?? "fixture-file"),
   readDraftFile: vi.fn(async () => null),
+  commitDraftFiles: vi.fn(async (_userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => accept(state) ? state : null),
   hydrateDraft: vi.fn(async (_userId: number, state: RecordingDraft) => state),
   archiveDraft: vi.fn(async () => undefined),
   listArchivedDrafts: vi.fn(async () => []),

@@ -44,6 +44,68 @@ const mime: Record<string, string> = {
   mp3: "audio/mpeg",
 };
 
+// ZIP local header, central directory, end, ZIP64 end/locator and data
+// descriptor. Minifiers can preserve the last byte as a JS backspace escape.
+const zipMarkers = [
+  "PK\x03\x04",
+  "PK\x03\\x04", // Raw 03 followed by literal JS escape bytes 5c 78 30 34.
+  "PK\x01\x02",
+  "PK\x05\x06",
+  "PK\x06\x06",
+  "PK\x06\x07",
+  "PK\x06\\x07", // Raw 06 followed by literal JS escape bytes 5c 78 30 37.
+  "PK\x07\x08",
+  "PK\x07\\b",
+];
+
+// Return the matching closing quote. Never interpret or rewrite the script.
+function zipMarkerEnd(text: string, start: number) {
+  const quote = text[start];
+  if (quote !== '"' && quote !== "'" && quote !== "`") return -1;
+  for (const marker of zipMarkers) {
+    const end = start + 1 + marker.length;
+    if (text.startsWith(marker, start + 1) && text[end] === quote) return end;
+  }
+  return -1;
+}
+
+function validText(text: string, html: boolean): boolean {
+  if (
+    html &&
+    !/<(?:!doctype\s+html|html|head|body|div|p|article)(?:\s|>)/i.test(text)
+  )
+    return false;
+
+  const open = /<script(?=[\s>])[^<>]*>/gi;
+  const close = /<\/script\s*>/gi;
+  let bodyStart = 0;
+  let bodyEnd = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 32 || code === 9 || code === 10 || code === 12 || code === 13)
+      continue;
+    if (!html) return false;
+
+    // The first control must follow a quote and PK, inside a complete script.
+    const start = i - 3;
+    const end = zipMarkerEnd(text, start);
+    if (end < 0) return false;
+    // Search only on encountering a marker, never rescan previous blocks.
+    while (i >= bodyEnd) {
+      if (!open.test(text) || open.lastIndex > start) return false;
+      bodyStart = open.lastIndex;
+      close.lastIndex = bodyStart;
+      const closingTag = close.exec(text);
+      if (!closingTag) return false;
+      bodyEnd = closingTag.index;
+      open.lastIndex = close.lastIndex;
+    }
+    if (start < bodyStart || end >= bodyEnd) return false;
+    i = end;
+  }
+  return true;
+}
+
 export function verifiedLibraryMime(
   ext: string,
   b: Buffer
@@ -135,26 +197,7 @@ export function verifiedLibraryMime(
           : "utf-8";
       try {
         const text = new TextDecoder(encoding, { fatal: true }).decode(b);
-        let binary = false;
-        for (let i = 0; i < text.length; i++) {
-          const code = text.charCodeAt(i);
-          if (
-            code < 32 &&
-            code !== 9 &&
-            code !== 10 &&
-            code !== 12 &&
-            code !== 13
-          ) {
-            binary = true;
-            break;
-          }
-        }
-        valid =
-          !binary &&
-          (ext !== "html" ||
-            /<(?:!doctype\s+html|html|head|body|div|p|article)(?:\s|>)/i.test(
-              text
-            ));
+        valid = validText(text, ext === "html");
       } catch {
         return;
       }

@@ -133,6 +133,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     setTransitionBusy(busy);
   }, []);
   const audioSelection = useRef(0);
+  const draftGeneration = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
   const [registeredVisitSlug, setRegisteredVisitSlug] = useState<string | null>(null);
@@ -177,9 +178,14 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
 
   const textFiles = useTextFiles(bootState.state, input => update({ ...input, file: null, audioStorageId: null, audioFileInfo: null }), userId);
   const replaceDraft = (draft: ProcessState) => {
+    draftGeneration.current++;
+    transcribeAbortRef.current?.abort();
+    abortRef.current?.abort();
     audioSelection.current++;
     textFiles.replace(draft.textFiles, draft.textInput);
-    setRegisteredVisitSlug(null); setSavedVisitSlug(null); setStreamText(''); setCancelNotice('');
+    setRegisteredVisitSlug(null); setSavedVisitSlug(null); setStreamText('');
+    setCancelNotice(draft.audioFileInfo && !draft.audioStorageId && !draft.file
+      ? `上次选中的音频${draft.audioFileInfo.name}尚未持久保存，请重新选择原音频。` : '');
     setReviewDraftSaveFailed(false); setState(draft);
   };
   useEffect(() => {
@@ -297,6 +303,9 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     update({ step: 'transcribing', error: '' });
     const controller = new AbortController();
     transcribeAbortRef.current = controller;
+    const generation = draftGeneration.current;
+    const currentRequest = () => mounted.current && generation === draftGeneration.current
+      && transcribeAbortRef.current === controller;
 
     try {
       const result = await transcribeAudio(state.file, {
@@ -305,8 +314,9 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         responseFormat: 'verbose_json',
         signal: controller.signal,
       });
-      update({ step: 'upload', transcript: result, textInput: result.text });
+      if (currentRequest()) update({ step: 'upload', transcript: result, textInput: result.text });
     } catch (err: unknown) {
+      if (!currentRequest()) return;
       if (isCancelledError(err)) {
         update({ step: 'upload', error: '' });
         setCancelNotice('已取消转写：录音文件仍保留，可重新开始。');
@@ -315,7 +325,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         update({ step: 'upload', error: msg });
       }
     } finally {
-      transcribeAbortRef.current = null;
+      if (transcribeAbortRef.current === controller) transcribeAbortRef.current = null;
     }
   };
 
@@ -361,6 +371,9 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     setCancelNotice('');
     const controller = new AbortController();
     abortRef.current = controller;
+    const generation = draftGeneration.current;
+    const currentRequest = () => mounted.current && generation === draftGeneration.current
+      && abortRef.current === controller;
     update({ step: 'processing', error: '' });
 
     try {
@@ -370,10 +383,11 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         participants: state.participants,
         visitNumber: state.visitNumber,
         visitPurpose: state.visitPurpose,
-        onProgress: (accumulated) => setStreamText(accumulated),
+        onProgress: (accumulated) => { if (currentRequest()) setStreamText(accumulated); },
         signal: controller.signal,
       });
 
+      if (!currentRequest()) return;
       const json = extractJsonFromResponse(response);
       update({
         step: 'review',
@@ -383,6 +397,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         error: json ? '' : 'AI 返回的内容无法解析为有效 JSON，建议点击“重新处理”重试，或查看原始响应手动处理。',
       });
     } catch (err: unknown) {
+      if (!currentRequest()) return;
       if (isCancelledError(err)) {
         const generated = streamText.length;
         update({ step: 'upload', error: '' });
@@ -396,8 +411,8 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         update({ step: 'upload', error: msg });
       }
     } finally {
-      abortRef.current = null;
-      setStreamText('');
+      if (currentRequest()) setStreamText('');
+      if (abortRef.current === controller) abortRef.current = null;
     }
   };
 

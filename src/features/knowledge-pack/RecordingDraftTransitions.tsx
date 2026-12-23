@@ -3,12 +3,12 @@ import { trpc } from '@/providers/trpc';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { Button } from '@/components/ui/button';
 import { DraftArchiveControls } from './DraftArchiveControls';
-import { archiveDraft, hydrateDraft, storeDraftFile } from './draftArchive';
+import { archiveDraft, commitDraftFiles, hydrateDraft, readArchivedDraft } from './draftArchive';
 import { hasDraftContent, initialState, LEGACY_DRAFT_KEY, normalizeDraft, readDraft, saveState } from './recordingDraft';
 import type { RecordingDraft } from './recordingDraft';
 import type { NewVisitContext } from './newVisitContext';
 
-export function RecordingDraftTransitions({ userId, state, context, contextKey, blocked, onReplace, onBusy }: {
+export function RecordingDraftTransitions({ userId, state, context, contextKey, blocked: parentBlocked, onReplace, onBusy }: {
   userId: number;
   state: RecordingDraft;
   context: NewVisitContext | null;
@@ -17,6 +17,7 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
   onReplace: (draft: RecordingDraft) => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const blocked = parentBlocked || state.textFileStatus === 'reading';
   const utils = trpc.useUtils();
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
@@ -41,14 +42,15 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
 
   async function commit(next: RecordingDraft) {
     if (!mounted.current) return false;
-    const draft = { ...next };
-    if (draft.file) draft.audioStorageId = await storeDraftFile(userId, draft.file);
-    draft.textFiles = await Promise.all(draft.textFiles.map(async entry => ({
-      ...entry, fileStorageId: entry.originalFile ? await storeDraftFile(userId, entry.originalFile) : entry.fileStorageId,
-    })));
+    const draft = await hydrateDraft(userId, next);
     if (!mounted.current) return false;
-    if (!saveState(userId, draft)) throw Error('浏览器无法保存切换后的草稿，当前草稿和材料已保留，请释放存储空间后重试。');
-    onReplace(draft);
+    const saved = await commitDraftFiles(userId, draft, next => {
+      if (!mounted.current) return false;
+      if (!saveState(userId, next)) throw Error('浏览器无法保存切换后的草稿，当前草稿和材料已保留，请释放存储空间后重试。');
+      return true;
+    });
+    if (!saved) return false;
+    onReplace(saved);
     return true;
   }
 
@@ -59,11 +61,17 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
     }
   }
 
-  async function restore(draft: RecordingDraft) {
+  async function restore(draft: RecordingDraft | string) {
     if (lock.current || busy || blocked) return false;
     lock.current = true;
     setBusy(true); onBusy(true); setError('');
     try {
+      if (typeof draft === 'string') {
+        const saved = await readArchivedDraft(userId, draft);
+        if (!mounted.current) return false;
+        if (!saved) throw Error('未找到此草稿，请重新加载归档清单。');
+        draft = saved.state;
+      }
       const accepted = await confirm({ title: '恢复拜访草稿？',
         description: '先归档保留当前草稿，再恢复所选草稿的客户、材料和已有核对结果。',
         confirmLabel: '归档并恢复', cancelLabel: '继续当前草稿' });
@@ -157,6 +165,6 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
       <p>此浏览器有一份归属未知的旧草稿。仅在确认属于当前账号时导入。旧版仅保存提取正文和已有结果，原音频及原文件需重新选择。</p>
       <Button className="mt-2" size="sm" variant="outline" disabled={busy || blocked} onClick={() => void importLegacy()}>导入此浏览器旧草稿</Button>
     </div>}
-    <DraftArchiveControls userId={userId} disabled={busy || blocked} onRestore={async draft => { await restore(draft); }} />
+    <DraftArchiveControls userId={userId} disabled={busy || blocked} onRestore={async id => { await restore(id); }} />
   </section>;
 }

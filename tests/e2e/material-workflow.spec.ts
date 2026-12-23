@@ -2,7 +2,17 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
 import { materialReviewPath } from "../../src/components/knowledge-pack/materialContext";
 import { organizeVisitMaterialInput } from "../../contracts/visitMaterialOrganization";
+import { commitmentReviewInput } from "../../contracts/customerConfirmedCommitments";
 import { reviewCommitmentFixture, seedCommitmentFixture } from "../support/customerCommitmentFixtures";
+
+async function ensureMobileSidebarClosed(page: Page) {
+  if ((page.viewportSize()?.width ?? 1440) >= 1024) return;
+  const sidebar = page.locator("aside").filter({ has: page.getByRole("navigation", { name: "主导航", exact: true }) });
+  if (await page.getByRole("button", { name: "关闭侧边栏", exact: true }).count() > 1) {
+    await sidebar.getByRole("button", { name: "关闭侧边栏", exact: true }).click();
+  }
+  await expect.poll(() => sidebar.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+}
 
 async function verifyCandidateSources(page: Page, version: number, quotes: { needQuote: string; commitmentQuote: string }, info?: TestInfo) {
   const candidates = page.getByRole("region", { name: "固定分析候选", exact: true });
@@ -131,7 +141,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
   await expect(snapshot.getByRole("textbox", { name: "客户现状摘要", exact: true })).toBeVisible();
   await snapshot.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill("人工核对：保存到原拜访。");
   await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("已保存到原拜访");
+  await expect(page.getByRole("status").filter({ hasText: "已保存到原拜访" })).toContainText("已保存到原拜访");
   await page.reload();
   await expect(page.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue("人工核对：保存到原拜访。");
   const beforeReview = await models();
@@ -144,7 +154,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
     await page.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill("A尚未保存的草稿");
     await reviewer.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill("B已保存的修改");
     await reviewer.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
-    await expect(reviewer.getByRole("status")).toContainText("已保存到原拜访");
+    await expect(reviewer.getByRole("status").filter({ hasText: "已保存到原拜访" })).toContainText("已保存到原拜访");
     await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "核对结果已由其他操作修改" })).toBeVisible();
     await page.reload();
@@ -160,7 +170,7 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
     await page.reload();
     await expect(page.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue("已明确合并A和B的核对结果");
     await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("已保存到原拜访");
+    await expect(page.getByRole("status").filter({ hasText: "已保存到原拜访" })).toContainText("已保存到原拜访");
     await reviewer.reload();
     await expect(reviewer.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue("已明确合并A和B的核对结果");
   } finally { await reviewerContext.close(); }
@@ -322,7 +332,7 @@ for (const width of [1440, 390]) test(`retries the persisted failed material tas
     const reviewed = `人工核对：${width}px原任务失败恢复成功。`;
     await page.getByRole("textbox", { name: "客户现状摘要", exact: true }).fill(reviewed);
     await page.getByRole("button", { name: "确认并保存到原拜访", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("已保存到原拜访");
+    await expect(page.getByRole("status").filter({ hasText: "已保存到原拜访" })).toContainText("已保存到原拜访");
     await page.reload();
     await expect(page.getByRole("textbox", { name: "客户现状摘要", exact: true })).toHaveValue(reviewed);
     expect(await api.customer.listByName.query({ name })).toHaveLength(1);
@@ -339,10 +349,15 @@ for (const width of [1440, 390]) test(`retries the persisted failed material tas
   }
 });
 
-test("compares fixed commitment candidates with accepted customer facts without writing at four viewport widths", async ({ page }, info) => {
+test("compares then adopts fixed commitment decisions and reads cumulative sources at four viewport widths", async ({ page, browser }, info) => {
   const errors: string[] = [];
+  let expectedNetworkFailure = false;
   page.on("pageerror", error => errors.push(error.message));
-  page.on("console", event => { if (event.type() === "error") errors.push(event.text()); });
+  page.on("console", event => {
+    if (event.type() === "error" && !(expectedNetworkFailure && /ERR_FAILED|Failed to fetch|NetworkError/u.test(event.text()))) {
+      errors.push(event.text());
+    }
+  });
   await loginProjectUser(page);
   const api = projectApi(page);
   const name = `合成承诺比对客户-${crypto.randomUUID()}`;
@@ -360,8 +375,20 @@ test("compares fixed commitment candidates with accepted customer facts without 
   expect(pendingSeed.items).toHaveLength(3);
   for (const candidate of pendingSeed.items) {
     expect(candidate).toMatchObject({ sourceSummaryId: seedRef.summaryId, operation: "create" });
-    await api.candidate.accept.mutate({ candidateId: candidate.id, expectedVersion: candidate.version });
   }
+  const seedAnalysis = await api.visitAnalysis.materialResult.query(seedRef);
+  const seedArchive = await api.visitAnalysis.confirmedCommitments.query(seedRef);
+  const seedProjection = await api.candidate.materialCandidates.query(seedRef);
+  await api.candidate.reviewCommitments.mutate({
+    ...seedRef, analysisVersion: seedAnalysis.analysisVersion, expectedTaskVersion: seedAnalysis.taskVersion,
+    expectedReviewToken: seedAnalysis.reviewToken, archiveSnapshotVersion: seedArchive.archiveSnapshotVersion,
+    summary: seedAnalysis.summary, decisions: seedProjection.items.map(item => {
+      expect(item.extractionCandidateId).not.toBeNull();
+      expect(item.version).not.toBeNull();
+      return { candidateId: item.candidateId, candidateVersion: seedAnalysis.analysisVersion,
+        expectedCandidateVersion: item.version!, operation: "create" as const };
+    }),
+  });
   const snapshotBefore = await api.visitAnalysis.confirmedCommitments.query(seedRef);
   expect(snapshotBefore.items).toHaveLength(3);
   expect(snapshotBefore.items.every(item => item.confirmation === "accepted")).toBe(true);
@@ -384,9 +411,42 @@ test("compares fixed commitment candidates with accepted customer facts without 
   expect(pendingReview.items).toHaveLength(4);
   const candidates = page.getByRole("region", { name: "固定分析候选", exact: true });
   await expect(candidates.locator("[data-candidate-id]")).toHaveCount(4);
+  const disposition = page.getByRole("group", { name: "承诺候选处置", exact: true });
+  const plan = disposition.getByRole("combobox", { name: /提供联调计划.*到期日/ });
+  const training = disposition.getByRole("combobox", { name: /安排培训.*到期日/ });
+  const addition = disposition.getByRole("combobox", { name: /新增承诺/ });
+  const evidence = disposition.getByRole("combobox", { name: /发送验收清单.*补充证据/ });
+  await disposition.getByRole("button", { name: "覆盖（2 项）", exact: true }).click();
+  await expect(plan).toHaveValue("replace");
+  await expect(training).toHaveValue("replace");
+  await training.selectOption("defer");
+  await addition.selectOption("append");
+  await evidence.selectOption("attach_evidence");
+  await disposition.getByRole("button", { name: "预览档案变更", exact: true }).click();
+  const preview = disposition.getByRole("region", { name: "累计档案预览", exact: true });
+  await expect(preview).toBeVisible();
+  await expect(disposition.getByRole("status")).toHaveText("2 项拟变更 · 1 项证据补充 · 1 项暂缓");
+  await expect(preview).toContainText("2026-12-25");
+  await expect(preview).toContainText("准备部署手册");
+  await expect(preview.getByRole("heading", { name: "暂缓项", exact: true })).toBeVisible();
+  await expect(preview).toContainText("安排培训");
+  await expect(preview).toContainText("新增来源");
+  await expect(preview).toContainText(reviewCommitmentFixture.commitments[0].quote);
+  await expect(preview).toContainText("拟补充分配建议");
+  const evidenceChange = preview.locator("li").filter({ has: page.getByRole("heading", { name: "发送验收清单 · 补充证据", exact: true }) });
+  await expect(evidenceChange.getByText("正式承诺", { exact: true })).toBeVisible();
+  await expect(evidenceChange.getByText("预览后承诺", { exact: true })).toBeVisible();
+  await expect(evidenceChange.locator("dd").filter({ hasText: "2026-12-20" })).toHaveCount(2);
+  await plan.selectOption("");
+  await expect(disposition.getByRole("status")).toHaveText("1 项拟变更 · 1 项证据补充 · 1 项暂缓");
+  await expect(preview.getByRole("heading", { name: "提供联调计划 · 到期日", exact: true })).toHaveCount(0);
+  expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
+  await plan.selectOption("replace");
+  await expect(disposition.getByRole("status")).toHaveText("2 项拟变更 · 1 项证据补充 · 1 项暂缓");
 
   for (const width of [1440, 1024, 390, 375]) {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await ensureMobileSidebarClosed(page);
     for (const [index, label, oldDate] of [
       [0, "重复", "2026-12-20"],
       [1, "补充", "未记录"],
@@ -408,8 +468,18 @@ test("compares fixed commitment candidates with accepted customer facts without 
     await info.attach(`commitment-comparison-${width}`, {
       body: await candidates.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
     });
+    await expect(preview).toBeVisible();
+    await info.attach(`commitment-archive-preview-${width}`, {
+      body: await preview.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+    });
   }
 
+  await disposition.getByRole("button", { name: "退出预览", exact: true }).click();
+  await expect(preview).toBeHidden();
+  await expect(plan).toHaveValue("replace");
+  await expect(training).toHaveValue("defer");
+  await expect(addition).toHaveValue("append");
+  await expect(evidence).toHaveValue("attach_evidence");
   const snapshotAfter = await api.visitAnalysis.confirmedCommitments.query(reviewRef);
   expect(snapshotAfter.items).toEqual(snapshotBefore.items);
   expect(snapshotAfter.archiveSnapshotVersion).toBe(snapshotBefore.archiveSnapshotVersion);
@@ -418,10 +488,129 @@ test("compares fixed commitment candidates with accepted customer facts without 
   await page.reload();
   await expect(candidates.locator('[data-candidate-id="commitment:customer:0"]').getByText("重复", { exact: true })).toBeVisible();
   await expect(candidates.locator('[data-candidate-id="commitment:customer:3"]').getByText("无旧值", { exact: true })).toBeVisible();
+  await expect(disposition.getByRole("combobox")).toHaveCount(4);
+  for (const control of [plan, training, addition, evidence]) await expect(control).toHaveValue("");
+  await expect(preview).toBeHidden();
   expect((await api.visitAnalysis.confirmedCommitments.query(reviewRef)).items).toEqual(snapshotBefore.items);
   expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
   expect(await api.candidate.inbox.query({ customerGroupId: visit.customerGroupId, sourceVisitId: visit.visitId, status: "pending", limit: 50 })).toEqual(pendingReview);
   expect((await (await page.request.get("/__test__/material-model-calls")).json()).calls).toBe(callsBeforeRefresh);
+  // Reuse this exact two-round fixture for the #352 formal adoption path.
+  await page.getByRole("tab", { name: "沟通与行动", exact: true }).click();
+  const finalContent = "准备部署手册与验收说明";
+  await page.getByRole("textbox", { name: "拜访承诺 / 客户承诺 / 第 4 项 / 内容", exact: true }).fill(finalContent);
+  await page.getByRole("textbox", { name: "拜访承诺 / 客户承诺 / 第 2 项 / 截止日期", exact: true }).fill("2026-12-26");
+  await plan.selectOption("replace");
+  await training.selectOption("defer");
+  await addition.selectOption("append");
+  await evidence.selectOption("attach_evidence");
+  await disposition.getByRole("button", { name: "预览档案变更", exact: true }).click();
+  await expect(preview).toContainText(finalContent);
+  await expect(preview).toContainText("2026-12-26");
+  const submissions: unknown[] = [];
+  const responses: { ordinal: number; status: number; body: unknown }[] = [];
+  const adopted = page.getByRole("status").filter({ hasText: "已采用 3 项，暂缓 1 项" });
+  try {
+    await page.route(/\/api\/trpc\/candidate\.reviewCommitments(?:\?|$)/u, async route => {
+      const body = commitmentReviewInput.parse(route.request().postDataJSON()[0].json);
+      const ordinal = submissions.push(body);
+      const response = await route.fetch();
+      const payload: unknown = await response.json();
+      responses.push({ ordinal, status: response.status(), body: payload });
+      expect(response.ok()).toBe(true);
+      expect(payload).toMatchObject([{ result: { data: { json: {
+        success: true, summaryId: reviewRef.summaryId, decisions: expect.any(Array),
+      } } } }]);
+      if (ordinal === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+    expectedNetworkFailure = true;
+    await page.getByRole("button", { name: "确认采用并保存", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "原采用请求和核对草稿已保留" })).toBeVisible();
+    const retry = page.getByRole("button", { name: "核对原采用请求", exact: true });
+    await expect(retry).toBeVisible();
+    await expect(retry).toBeEnabled();
+    expect(submissions).toHaveLength(1);
+    await page.reload();
+    await retry.click();
+    await expect(adopted).toBeVisible();
+    expect(submissions).toHaveLength(2);
+    expect(submissions[1]).toEqual(submissions[0]);
+    expectedNetworkFailure = false;
+  } catch (failure) {
+    console.error("commitment adoption diagnostic", JSON.stringify({ requestCount: submissions.length,
+      responses: responses.slice(0, 3), alerts: (await page.getByRole("alert").allTextContents()).slice(0, 5),
+      statuses: (await page.getByRole("status").allTextContents()).slice(0, 5),
+    }).slice(0, 12000));
+    await info.attach("commitment-adoption-failure", {
+      body: await page.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+    });
+    throw failure;
+  }
+  const formal = await api.actionItem.list.query({ customerGroupId: visit.customerGroupId });
+  expect(formal).toHaveLength(4);
+  expect(formal.find(item => item.content === "提供联调计划")?.dueDate).toBe("2026-12-26");
+  expect(formal.find(item => item.content === "安排培训")?.dueDate).toBe("2026-12-21");
+  expect(formal.find(item => item.content === "发送验收清单")?.dueDate).toBe("2026-12-20");
+  expect(formal.some(item => item.content === finalContent)).toBe(true);
+  expect(formal.some(item => item.content === "准备部署手册")).toBe(false);
+  const decisions = await api.candidate.materialCandidates.query(reviewRef);
+  expect(decisions.items.filter(item => item.status === "accepted")).toHaveLength(3);
+  expect(decisions.items.filter(item => item.decision === "defer")).toHaveLength(1);
+  for (const width of [1440, 1024, 390, 375]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await ensureMobileSidebarClosed(page);
+    await adopted.scrollIntoViewIfNeeded();
+    await expect(adopted).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach(`commitment-adopted-${width}`, {
+      body: await page.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg",
+    });
+  }
+  const cumulativePath = `/#/customers/${encodeURIComponent(name)}?${new URLSearchParams({ groupId: String(saved.customerGroupId), view: "overview" })}`;
+  await page.goto(cumulativePath);
+  const cumulative = page.getByRole("region", { name: "客户累计承诺", exact: true });
+  await expect(cumulative).toContainText(finalContent);
+  await expect(cumulative.locator("article")).toHaveCount(4);
+  await page.reload();
+  await expect(cumulative).toContainText(finalContent);
+  for (const width of [1440, 1024, 390, 375]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await ensureMobileSidebarClosed(page);
+    await cumulative.scrollIntoViewIfNeeded();
+    await expect(cumulative).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach(`commitment-cumulative-${width}`, {
+      body: await cumulative.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+    });
+  }
+  const another = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const otherPage = await another.newPage();
+    await loginProjectUser(otherPage);
+    await otherPage.goto(cumulativePath);
+    await expect(otherPage.getByRole("region", { name: "客户累计承诺", exact: true })).toContainText(finalContent);
+    expect(await projectApi(otherPage).actionItem.confirmedArchive.query({ groupId: visit.customerGroupId }))
+      .toEqual(await api.actionItem.confirmedArchive.query({ groupId: visit.customerGroupId }));
+  } finally { await another.close(); }
+  const third = await api.visitAnalysis.appendVisitMaterials.mutate({
+    ...visit, submissionId: crypto.randomUUID(), content: "第三批合成材料，原承诺仍引用第二批。",
+  });
+  expect(third.version).toBeGreaterThan(reviewRef.version);
+  const addedItem = cumulative.locator("article").filter({ has: page.getByText(finalContent, { exact: true }) });
+  await addedItem.getByRole("button", { name: `查看材料版本 ${reviewRef.version} 来源`, exact: true }).click();
+  const sourceDialog = page.getByRole("dialog", { name: "承诺采用来源", exact: true });
+  await expect(sourceDialog.locator("mark")).toHaveText(reviewCommitmentFixture.commitments[3].quote);
+  await expect(sourceDialog).toContainText(`材料版本 ${reviewRef.version}`);
+  await sourceDialog.locator("summary").filter({ hasText: "查看当时分析原结果" }).click();
+  await expect(sourceDialog.locator("pre")).toContainText("准备部署手册");
+  await info.attach("commitment-fixed-source-after-append", {
+    body: await sourceDialog.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+  });
+  await page.keyboard.press("Escape");
+  expect(await api.customer.listByName.query({ name })).toHaveLength(1);
+  expect((await (await page.request.get("/__test__/material-model-calls")).json()).calls).toBe(callsBeforeRefresh);
+
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });

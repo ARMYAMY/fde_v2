@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createCanvas } from "@napi-rs/canvas";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
+import { riskImageEvidence } from "../support/riskImageEvidence";
 
 const canvas = createCanvas(4, 4);
 canvas.getContext("2d").fillRect(0, 0, 4, 4);
@@ -232,6 +233,126 @@ test("same-name selection after success and refresh uploads new bytes, while exp
   await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]").length, receiptKey)).toBe(0);
 });
 
+test("historical risk image notices reconcile by key and close locally across reloads", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name: "历史上传提示", businessType: "project" });
+  const { project } = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: project.version,
+    description: "旧上传结果核对", impact: "medium", likelihood: "medium", ownerUserId: 2 });
+  const root = `/api/project-risk-images/${projectId}/${risk.id}`;
+  const storage = `fde:risk-image-uploads:2:${projectId}:${risk.id}`;
+  const component = page.getByLabel("服务端风险图片");
+  const receipts = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]"), storage);
+  const old = { key: crypto.randomUUID(), name: "同名.png" };
+  const missing = { ...old, key: crypto.randomUUID(), retry: "uncertain" };
+  const pending = { key: crypto.randomUUID(), name: "处理中.png" };
+  const deleted = { key: crypto.randomUUID(), name: "已删除.png" };
+  const seed = [deleted, old, missing];
+  await page.evaluate(({ storage, seed }) => localStorage.setItem(storage, JSON.stringify(seed)), { storage, seed });
+  const checked: string[] = [];
+  const writes: string[] = [];
+  const operation = { state: "uploading", image: pending, cleanupPending: false };
+  let settled = false;
+  await page.route(url => url.pathname === root || url.pathname.startsWith(root + "/"), async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET") {
+      writes.push(path);
+      return route.abort();
+    }
+    if (path === root) return route.fulfill({ json: { images: [], pending: [operation] } });
+    const key = path.split("/").pop()!;
+    checked.push(key);
+    if (key === deleted.key || (key === missing.key && settled)) {
+      return route.fulfill({ json: { state: "deleted", image: { key }, cleanupPending: false } });
+    }
+    if (key === old.key) return route.fulfill({ status: 503, body: "unavailable" });
+    return route.fulfill({ contentType: "application/json", body: "null" });
+  });
+  await page.goto(`/#/projects/${projectId}?tab=risks`);
+  await expect.poll(() => checked).toContain(missing.key);
+  await expect.poll(receipts).toEqual([old, missing]);
+  const close = component.getByRole("button", { name: "关闭上传提示 同名.png" });
+  await expect(close).toHaveCount(1);
+  await component.getByRole("button", { name: "查看其他 1 条上传提示" }).click();
+  await expect(close).toHaveCount(2);
+  await close.last().click();
+  await expect.poll(receipts).toEqual([old, { ...missing, dismissed: true }]);
+  await expect(close).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await close.click();
+  await expect(close).toHaveCount(0);
+  await expect(component.getByText(/处理中.png：上传未完成/)).toBeVisible();
+  checked.length = 0;
+  settled = true;
+  await page.reload();
+  await expect.poll(() => checked).toContain(missing.key);
+  await expect.poll(receipts).toEqual([{ ...old, dismissed: true }]);
+  await expect(component.getByRole("button", { name: "核对结果" })).toBeVisible();
+  await expect(component).not.toContainText("同名.png");
+  await expect(component.getByRole("button", { name: "核对上传结果" })).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test("a late history lookup cannot erase an explicit retry or delete a new same-name image", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name: "核对与重试", businessType: "project" });
+  const { project } = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: project.version,
+    description: "合成迟到回执", impact: "medium", likelihood: "medium", ownerUserId: 2 });
+  const root = `/api/project-risk-images/${projectId}/${risk.id}`;
+  const storage = `fde:risk-image-uploads:2:${projectId}:${risk.id}`;
+  const old = { key: crypto.randomUUID(), name: "迟到.png" };
+  await page.evaluate(({ storage, old }) => localStorage.setItem(storage, JSON.stringify([old])), { storage, old });
+  let retrying = false;
+  let markStarted!: () => void;
+  const started = new Promise<void>(resolve => { markStarted = resolve; });
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const lookup = root + "/operations/" + old.key;
+  await page.route(`**${lookup}`, async route => {
+    if (retrying) return route.continue();
+    markStarted();
+    await hold;
+    return route.fulfill({ json: { state: "active", image: old } });
+  });
+  await page.goto(`/#/projects/${projectId}?tab=risks`);
+  await started;
+  const component = page.getByLabel("服务端风险图片");
+  await page.route(`**${root}/uploads`, route => route.fulfill({ status: 500, body: "proxy error" }));
+  retrying = true;
+  try {
+    await component.getByLabel("重新选择原文件重试 迟到.png").setInputFiles(file(old.name));
+    await expect(component.getByRole("button", { name: "重试上传" })).toBeEnabled();
+  } finally {
+    const late = page.waitForResponse(response => response.url().endsWith(lookup));
+    release();
+    await (await late).finished();
+  }
+  await page.unroute(`**${root}/uploads`);
+  await component.getByLabel(`添加风险图片 ${risk.id}`, { exact: true }).setInputFiles(file(old.name));
+  const saved = component.getByRole("button", { name: "放大 迟到.png" });
+  await expect(saved).toBeVisible();
+  await expect(component.getByRole("button", { name: "重试上传" })).toBeVisible();
+  await component.getByRole("button", { name: "关闭上传提示 迟到.png" }).click();
+  await expect(component).not.toContainText("HTTP 500");
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), storage))
+    .toEqual([{ ...old, retry: "uncertain", dismissed: true }]);
+  await page.unroute(`**${lookup}`);
+  await page.reload();
+  await expect(saved).toBeVisible();
+  await expect(component.getByRole("button", { name: "关闭上传提示 迟到.png" })).toHaveCount(0);
+  const { images } = await (await page.request.get(root)).json();
+  expect(images).toHaveLength(1);
+  expect(images[0].key).not.toBe(old.key);
+  expect(await (await page.request.get(`${root}/images/${images[0].key}`)).body()).toEqual(png);
+});
+
 test("risk text, personnel and images remain consistent when ownership changes across accounts", async ({ page, browser }) => {
   await loginProjectUser(page);
   const api = projectApi(page);
@@ -284,4 +405,342 @@ test("risk text, personnel and images remain consistent when ownership changes a
     expect(saved).toMatchObject({ description: "联合验收已编辑描述", ownerUserId: 4 });
     expect((await api.projectRisk.people.query({ projectId })).risks[0].collaborators.map(person => person.userId)).toEqual([3]);
   } finally { await context.close(); }
+});
+
+async function recoveryFixture(page: import("@playwright/test").Page, name: string) {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const { id: projectId } = await api.project.create.mutate({ customerGroupId: 1, ownerUserId: 2,
+    name, businessType: "project" });
+  const { project } = await api.project.get.query({ projectId });
+  const risk = await api.projectRisk.create.mutate({ projectId, expectedProjectVersion: project.version,
+    description: name, impact: "medium", likelihood: "medium", ownerUserId: 2 });
+  const root = `/api/project-risk-images/${projectId}/${risk.id}`;
+  const storage = `fde:risk-image-uploads:2:${projectId}:${risk.id}`;
+  const component = page.getByLabel("服务端风险图片");
+  const original = { key: crypto.randomUUID(), name: "original.png" };
+  await page.evaluate(({ storage, original }) => localStorage.setItem(storage, JSON.stringify([original])), { storage, original });
+  const close = component.getByRole("button", { name: "关闭上传提示 original.png" });
+  const receipts = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) || "[]"), storage);
+  const open = async () => {
+    const checked = page.waitForResponse(response => response.url().endsWith(root + "/operations/" + original.key));
+    await page.goto(`/#/projects/${projectId}?tab=risks`);
+    await checked;
+    await expect(close).toBeVisible();
+  };
+  return { root, storage, original, component, close, receipts, open, riskId: risk.id };
+}
+
+test("risk image evidence clears a hover boundary without changing the card or upload receipt", async ({ page }, info) => {
+  const { root, original, component, close, receipts, open } = await recoveryFixture(page, "截图悬停边界");
+  const failed = { state: "failed", image: { ...original, size: png.length, mimeType: "image/png" }, cleanupPending: false };
+  await page.route(url => url.pathname === root || url.pathname.startsWith(root + "/"), route =>
+    route.fulfill({ json: new URL(route.request().url()).pathname === root
+      ? { images: [], pending: [failed] } : failed }));
+  await open();
+  const card = page.getByRole("article", { name: "风险卡片 截图悬停边界", exact: true });
+  await page.mouse.move(0, 0);
+  await card.scrollIntoViewIfNeeded();
+  const box = await card.boundingBox();
+  expect(box).not.toBeNull();
+  // Exercise real desktop hover motion before taking the neutral evidence.
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height - 3);
+  await expect.poll(() => card.evaluate(element =>
+    new DOMMatrixReadOnly(getComputedStyle(element).transform).m42)).toBe(-6);
+  const sample = () => card.evaluate(element => new Promise<Array<{ y: number; transform: string; hovered: boolean }>>(resolve => {
+    const frames: Array<{ y: number; transform: string; hovered: boolean }> = [];
+    const tick = () => {
+      frames.push({ y: element.getBoundingClientRect().y,
+        transform: getComputedStyle(element).transform, hovered: element.matches(":hover") });
+      if (frames.length === 60) resolve(frames);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  const before = await sample();
+  const beforeReceipt = await receipts();
+  const beforeText = await component.innerText();
+  const evidence = await riskImageEvidence(component);
+  const after = await sample();
+  await info.attach("risk-hover-boundary-diagnostics", {
+    body: Buffer.from(JSON.stringify({ before, after }, null, 2)),
+    contentType: "application/json",
+  });
+  await info.attach("risk-hover-boundary-stable", { body: evidence, contentType: "image/png" });
+  expect(before.every(frame => frame.hovered)).toBe(true);
+  expect(after.every(frame => !frame.hovered)).toBe(true);
+  expect(new Set(after.map(frame => frame.y)).size).toBe(1);
+  expect(after[0].y - before.at(-1)!.y).toBeCloseTo(6, 3);
+  await expect(close).toBeVisible();
+  await expect(component.getByRole("button", { name: "放弃本次上传", exact: true })).toBeVisible();
+  expect(await receipts()).toEqual(beforeReceipt);
+  expect(await component.innerText()).toBe(beforeText);
+});
+
+test("original-key retry retires the stale abandon action before the list refresh completes", async ({ page }, info) => {
+  const { root, original, component, close, receipts, open, riskId } = await recoveryFixture(page, "隐藏后原编号重试");
+  const failed = { state: "failed", image: { ...original, size: png.length, mimeType: "image/png" }, cleanupPending: false };
+  const writes: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  // Simulate the failed reservation only. The retry POST, subsequent list and image reads use the real API.
+  let retrying = false;
+  let releaseList!: () => void;
+  const holdList = new Promise<void>(resolve => { releaseList = resolve; });
+  await page.route(url => url.pathname === root || url.pathname.startsWith(root + "/"), async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET") writes.push(path);
+    if (path === root + "/uploads") retrying = true;
+    if (retrying && path === root) await holdList;
+    if (!retrying) {
+      if (path === root) return route.fulfill({ json: { images: [], pending: [failed] } });
+      if (path === root + "/operations/" + original.key || path === root + "/operations/" + original.key + "/cleanup")
+        return route.fulfill({ json: failed });
+    }
+    return route.continue();
+  });
+  await open();
+  await info.attach("risk-retry-before-dismiss", { body: await riskImageEvidence(component), contentType: "image/png" });
+  await close.click();
+  await expect.poll(receipts).toEqual([{ ...original, dismissed: true }]);
+  await page.reload();
+  const check = component.getByRole("button", { name: "核对结果", exact: true });
+  await expect(check).toBeVisible();
+  await expect(close).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await check.click();
+  await expect(component.getByText("上传未完成，请原上传者选择原文件重试")).toBeVisible();
+  const picker = component.getByLabel("重新选择原文件重试 original.png");
+  await expect(picker).toBeEnabled();
+  for (const width of [1440, 1024, 390, 375]) {
+    await page.setViewportSize({ width, height: width < 400 ? 844 : 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach("risk-retry-" + width, { body: await riskImageEvidence(component), contentType: "image/png" });
+  }
+  const abandon = component.getByRole("button", { name: "放弃本次上传" });
+  await expect(abandon).toBeEnabled();
+  const posted = page.waitForResponse(response => response.url().endsWith(root + "/uploads"));
+  const refreshing = page.waitForRequest(request => retrying && request.url().endsWith(root));
+  try {
+    await picker.setInputFiles(file(original.name));
+    const result = await posted;
+    expect(result.status()).toBe(200);
+    expect((await result.json()).image.key).toBe(original.key);
+    await refreshing;
+    await expect(component.getByLabel("添加风险图片 " + riskId, { exact: true })).toBeEnabled();
+    await expect(abandon).toHaveCount(0);
+    await expect(component).not.toContainText("上传未完成");
+    expect(writes).toEqual([root + "/operations/" + original.key + "/cleanup", root + "/uploads"]);
+  } finally { releaseList(); }
+  const refreshed = await (await refreshing).response();
+  expect(await refreshed?.json()).toMatchObject({ images: [original], pending: [] });
+  await expect(component.getByRole("button", { name: "放大 original.png" })).toHaveCount(1);
+  await expect(component).not.toContainText("上传未完成");
+  await expect(picker).toHaveCount(0);
+  await expect.poll(receipts).toEqual([]);
+  expect(writes).toEqual([root + "/operations/" + original.key + "/cleanup", root + "/uploads"]);
+  await page.reload();
+  await expect(component.getByRole("button", { name: "放大 original.png" })).toBeVisible();
+  await expect(close).toHaveCount(0);
+  const snapshot = await (await page.request.get(root)).json();
+  expect(snapshot.images).toMatchObject([original]);
+  expect(snapshot.pending).toEqual([]);
+  expect(await (await page.request.get(root + "/images/" + original.key)).body()).toEqual(png);
+  expect(errors).toEqual([]);
+});
+
+for (const [width, committed] of [[1440, true], [390, true], [390, false]] as const) {
+  test(`lost retry response and lookup block abandon until the list confirms ${committed ? "saved" : "failed"} at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const { root, original, component, close, receipts, open, riskId } = await recoveryFixture(page,
+      `重试丢响应-${width}-${committed ? "已保存" : "仍失败"}`);
+    const failed = { state: "failed", image: { ...original, size: png.length, mimeType: "image/png" }, cleanupPending: false };
+    const lookup = root + "/operations/" + original.key;
+    const uploads = root + "/uploads";
+    const writes: string[] = [];
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+      if (message.type() !== "error") return;
+      // Only the two intentionally aborted requests may report a transport error.
+      if (message.text().includes("net::ERR_FAILED") && [uploads, lookup].some(path => message.location().url.endsWith(path))) return;
+      errors.push(message.text());
+    });
+    let retried = false, lookupLost = false, abandoned = false;
+    let release!: () => void;
+    const holdList = new Promise<void>(resolve => { release = resolve; });
+    await page.route(url => url.pathname === root || url.pathname.startsWith(root + "/"), async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== "GET") writes.push(request.method() + " " + path);
+      if (path === uploads) {
+        if (committed) {
+          const saved = await route.fetch();
+          expect(saved.status()).toBe(200);
+          expect(await saved.json()).toMatchObject({ state: "active", image: original });
+        }
+        retried = true;
+        return route.abort("failed");
+      }
+      if (path === lookup && retried && !lookupLost) {
+        lookupLost = true;
+        return route.abort("failed");
+      }
+      if (path === root && retried) await holdList;
+      if (!retried || !committed) {
+        if (path === root) return route.fulfill({ json: { images: [], pending: abandoned ? [] : [failed] } });
+        if (path === lookup) return route.fulfill({ json: failed });
+        if (path === lookup + "/abandon") {
+          abandoned = true;
+          return route.fulfill({ json: { ...failed, state: "deleted" } });
+        }
+      }
+      return route.continue();
+    });
+
+    await open();
+    const abandon = component.getByRole("button", { name: "放弃本次上传" });
+    await expect(abandon).toBeEnabled();
+    await close.click();
+    const refreshing = page.waitForRequest(request => retried && request.url().endsWith(root));
+    try {
+      await component.getByLabel("重新选择原文件重试 original.png").setInputFiles(file(original.name));
+      await refreshing;
+      expect(lookupLost).toBe(true);
+      await expect(component.getByLabel("添加风险图片 " + riskId, { exact: true })).toBeEnabled();
+      await expect(abandon).toHaveCount(0);
+      await expect(component).toContainText("上传结果尚未确认");
+      await expect.poll(receipts).toEqual([{ ...original, retry: "uncertain" }]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await info.attach("unconfirmed-retry-" + width, { body: await component.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await close.click();
+      await expect(close).toHaveCount(0);
+      await expect(abandon).toHaveCount(0);
+      await expect.poll(receipts).toEqual([{ ...original, retry: "uncertain", dismissed: true }]);
+      expect(writes).toEqual(["POST " + uploads]);
+    } finally { release(); }
+
+    if (committed) {
+      const saved = component.getByRole("button", { name: "放大 original.png" });
+      await expect(saved).toHaveCount(1);
+      await expect(abandon).toHaveCount(0);
+      await page.reload();
+      await expect(saved).toHaveCount(1);
+      await expect.poll(receipts).toEqual([]);
+      const snapshot = await (await page.request.get(root)).json();
+      expect(snapshot).toMatchObject({ images: [original], pending: [] });
+      expect(await (await page.request.get(root + "/images/" + original.key)).body()).toEqual(png);
+      expect(writes).toEqual(["POST " + uploads]);
+    } else {
+      await expect(abandon).toBeEnabled();
+      await abandon.click();
+      await page.getByRole("button", { name: "取消", exact: true }).click();
+      expect(writes).toEqual(["POST " + uploads]);
+      await abandon.click();
+      await page.getByRole("button", { name: "确认放弃", exact: true }).click();
+      await expect(abandon).toHaveCount(0);
+      await expect.poll(receipts).toEqual([]);
+      expect(writes).toEqual(["POST " + uploads, "POST " + lookup + "/abandon"]);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const keepFailure of [false, true]) {
+  test(`dismissing A while B uploads leaves ${keepFailure ? "only C" : "nothing"} to retry`, async ({ page }, info) => {
+    const { root, component, close, open, riskId, receipts, original } = await recoveryFixture(page,
+      keepFailure ? "批量上传保留未关闭项" : "批量上传关闭唯一失败项");
+    await open();
+    await close.click();
+    let posts = 0;
+    let releaseB!: () => void;
+    const holdB = new Promise<void>(resolve => { releaseB = resolve; });
+    await page.route(`**${root}/uploads`, async route => {
+      posts++;
+      if (posts === 1 || posts === 3) return route.fulfill({ status: 400, json: { error: "登记前失败" } });
+      if (posts === 2) {
+        const response = await route.fetch();
+        await holdB;
+        return route.fulfill({ response });
+      }
+      return route.continue();
+    });
+    const add = component.getByLabel("添加风险图片 " + riskId, { exact: true });
+    const closeA = component.getByRole("button", { name: "关闭上传提示 A.png" });
+    const retry = component.getByRole("button", { name: "重试上传" });
+    try {
+      await add.setInputFiles(keepFailure ? [file("A.png"), file("B.png"), file("C.png")] : [file("A.png"), file("B.png")]);
+      await expect.poll(() => posts).toBe(2);
+      await expect(add).toBeDisabled();
+      await closeA.click();
+      await expect(closeA).toHaveCount(0);
+    } finally { releaseB(); }
+    await expect(add).toBeEnabled();
+    await expect(component.getByRole("button", { name: "放大 B.png" })).toBeVisible();
+    await expect(closeA).toHaveCount(0);
+    await info.attach("risk-batch-result", { body: await component.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    if (keepFailure) {
+      await expect(component.getByText("已上传1张，1张未完成，可重试", { exact: true })).toBeVisible();
+      await expect(component.getByRole("button", { name: "关闭上传提示 C.png" })).toBeVisible();
+      await retry.click();
+      await expect(component.getByRole("button", { name: "放大 C.png" })).toBeVisible();
+    }
+    await expect(component).not.toContainText("未完成，可重试");
+    await expect(retry).toHaveCount(0);
+    expect(posts).toBe(keepFailure ? 4 : 2);
+    expect(await receipts()).toMatchObject([{ ...original, dismissed: true }, { name: "A.png", dismissed: true }]);
+    const snapshot = await (await page.request.get(root)).json();
+    expect(snapshot.images.map((image: { name: string }) => image.name).sort()).toEqual(keepFailure ? ["B.png", "C.png"] : ["B.png"]);
+  });
+}
+
+test("offline failure is dismissible while list refresh is paused and other receipts remain usable", async ({ page, context }) => {
+  const { component, close, original, receipts, open, riskId } = await recoveryFixture(page, "断网关闭失败提示");
+  await open();
+  const offlineClose = component.getByRole("button", { name: "关闭上传提示 offline.png" });
+  await context.setOffline(true);
+  try {
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+    await component.getByLabel("添加风险图片 " + riskId, { exact: true }).setInputFiles(file("offline.png"));
+    await expect(offlineClose).toBeEnabled();
+    await component.getByRole("button", { name: "查看其他 1 条上传提示" }).click();
+    await expect(close).toBeEnabled();
+    await offlineClose.click();
+    await expect(offlineClose).toHaveCount(0);
+    expect(await receipts()).toMatchObject([original, { name: "offline.png", dismissed: true }]);
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+  } finally { await context.setOffline(false); }
+  await page.reload();
+  await expect(close).toBeEnabled();
+  await expect(offlineClose).toHaveCount(0);
+  await close.click();
+  await expect(close).toHaveCount(0);
+});
+
+test("a failed browser receipt read keeps the notice until dismissal can be persisted", async ({ page }) => {
+  const { component, storage, close, original, receipts, open } = await recoveryFixture(page, "回执暂不可读");
+  await open();
+  await page.evaluate(storage => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function(key) {
+      if (key === storage) {
+        Storage.prototype.getItem = read;
+        throw new DOMException("Synthetic unavailable storage", "SecurityError");
+      }
+      return read.call(this, key);
+    };
+  }, storage);
+  await close.click();
+  await expect(component.getByText("无法关闭提示，请检查浏览器存储后重试")).toBeVisible();
+  await expect(close).toBeEnabled();
+  expect(await receipts()).toEqual([original]);
+  await close.click();
+  await expect(close).toHaveCount(0);
+  expect(await receipts()).toEqual([{ ...original, dismissed: true }]);
+  const checked = page.waitForResponse(response => response.url().endsWith("/operations/" + original.key));
+  await page.reload();
+  await checked;
+  await expect(close).toHaveCount(0);
 });

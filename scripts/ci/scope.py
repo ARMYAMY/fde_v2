@@ -65,6 +65,55 @@ def complete_diff(event, event_name, candidate):
     raise ValueError("Unsupported automatic event")
 
 
+# Opt in individual UI files, never a whole directory. In particular, customer
+# access, shared project state, uploads and the browser tests themselves stay full.
+BROWSER_FILES = {
+    "customer": {
+        "src/pages/CustomerList.tsx",
+        "src/components/customer/CustomerMasterDialog.tsx",
+        "src/components/customer/MethodologyEditForm.tsx",
+        "src/components/customer/ProfileEditForm.tsx",
+        "src/components/customer/StakeholderCard.tsx",
+    },
+    "risk": {
+        "src/components/project/fusion/RiskFieldEditor.tsx",
+        "src/features/project/risk/RiskEditorFeedback.tsx",
+    },
+    "plan": {
+        "src/components/project/fusion/PlanCalendar.tsx",
+        "src/components/project/fusion/PlanGrabPan.ts",
+        "src/components/project/fusion/PlanScroll.ts",
+        "src/components/project/fusion/PlanToday.ts",
+        "src/components/project/fusion/RequirementGantt.tsx",
+        "src/features/project/requirements/taskDrag.ts",
+        "tests/publicProjectPlanning.test.tsx",
+    },
+    "library": {
+        "src/features/project/library/LibraryPdfPreview.tsx",
+        "src/features/project/library/previewFormat.ts",
+        "tests/libraryPreviewFormat.test.tsx",
+    },
+}
+
+
+def browser_scope(pr, paths, comparisons):
+    base, head = pr.get("base", {}), pr.get("head", {})
+    repo = (base.get("repo") or {}).get("id")
+    if (base.get("ref") != "dev-architecture" or not (head.get("ref") or "").startswith("codex/")
+            or not repo or (head.get("repo") or {}).get("id") != repo):
+        return "full"
+    selected = [name for name, files in BROWSER_FILES.items() if paths and files.issuperset(paths)]
+    if len(selected) != 1:
+        return "full"
+    # Check both PR ranges. A name-only union hides additions, renames and
+    # executable/symlink changes. With no rename detection, renames become D+A.
+    for before, after in comparisons:
+        rows = git("diff", "--raw", "--no-renames", before, after, "--").splitlines()
+        if not rows or any(not re.fullmatch(rb":100644 100644 [0-9a-f]+ [0-9a-f]+ M\t[^\t]+", row) for row in rows):
+            return "full"
+    return selected[0]
+
+
 def read_blob(ref, name):
     mode = git("--literal-pathspecs", "ls-tree", ref, "--", name).decode()
     if not mode:
@@ -143,7 +192,7 @@ def classify(paths, reader):
         if ordinary_doc(name, contents):
             reasons.append(f"Ordinary documentation: {name}")
             continue
-        flags["business"] = True  # no module selection in the first release
+        flags["business"] = True  # only the browser suite can be narrowed
         if name in ("api/boot.ts", "api/lib/env.ts", "api/lib/vite.ts"):
             # The browser harness creates its own server instead of executing
             # production boot. Retain real startup/rejection and package checks.
@@ -159,7 +208,7 @@ def classify(paths, reader):
         else:
             # CI/shared config/dependencies/operational docs/new paths are not proven safe.
             flags = dict.fromkeys(flags, True)
-        reasons.append(f"Full business regression; deployment lanes according to path: {name}")
+        reasons.append(f"Business checks; deployment lanes according to path: {name}")
     return {**flags, "reasons": reasons}
 
 
@@ -185,12 +234,12 @@ def check_doc_links(paths, ref):
 def plan(event, event_name, candidate, rollback_only=False, business_only=False):
     if event_name == "workflow_dispatch":
         if business_only and rollback_only:
-            return dict(valid=False, business=True, legacy_vm=True, package=True, package_vm=True,
+            return dict(valid=False, business=True, browser_scope="full", legacy_vm=True, package=True, package_vm=True,
                         candidate=candidate, paths=[], reasons=["Conflicting manual scopes; final gate must fail"])
         if business_only:
-            return dict(valid=True, business=True, legacy_vm=False, package=False, package_vm=False,
+            return dict(valid=True, business=True, browser_scope="full", legacy_vm=False, package=False, package_vm=False,
                         candidate=candidate, paths=[], reasons=["Manual complete-business benchmark only; package/VM/release NOT validated; not full CI acceptance"])
-        return dict(valid=True, business=not rollback_only, legacy_vm=True, package=not rollback_only, package_vm=not rollback_only,
+        return dict(valid=True, business=not rollback_only, browser_scope="full", legacy_vm=True, package=not rollback_only, package_vm=not rollback_only,
                     candidate=candidate, reasons=["Manual dispatch: full applicable validation"], paths=[])
     try:
         paths, common, base, head = complete_diff(event, event_name, candidate)
@@ -202,10 +251,13 @@ def plan(event, event_name, candidate, rollback_only=False, business_only=False)
         git("diff", "--check", common, head, "--")
         git("diff", "--check", base, candidate, "--")
         check_doc_links(paths, candidate)
-        return dict(result, valid=True, candidate=candidate, base=base, head=head, merge_base=common, paths=paths)
+        selected = "full"
+        if event_name == "pull_request":
+            selected = browser_scope(event["pull_request"], paths, [(common, head), (base, candidate)])
+        return dict(result, valid=True, browser_scope=selected, candidate=candidate, base=base, head=head, merge_base=common, paths=paths)
     except (ValueError, KeyError, UnicodeError, subprocess.SubprocessError) as error:
         # Select all expensive lanes AND keep the final gate red. No silent green fallback.
-        return dict(valid=False, business=True, legacy_vm=True, package=True, package_vm=True,
+        return dict(valid=False, business=True, browser_scope="full", legacy_vm=True, package=True, package_vm=True,
                     candidate=candidate, paths=[], reasons=[f"Scope failed: {type(error).__name__}; full fallback; final gate must fail"])
 
 
@@ -216,7 +268,7 @@ if __name__ == "__main__":
     print(json.dumps(result, ensure_ascii=False, indent=2))
     Path("ci-scope.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        for name in ("valid", "business", "legacy_vm", "package", "package_vm"):
+        for name in ("valid", "business", "legacy_vm", "package", "package_vm", "browser_scope"):
             output.write(f"{name}={str(result[name]).lower()}\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("## CI 范围判断\n\n```json\n" + json.dumps(result, ensure_ascii=False, indent=2) + "\n```\n")

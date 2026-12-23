@@ -55,6 +55,20 @@ if log.exists():
         stats = browser["stats"]
         count = retain_screenshots(browser, output)
         browser_failed = stats["expected"] <= 0 or any(stats[key] != 0 for key in ("unexpected", "skipped", "flaky"))
+        shard = os.environ.get("FDE_BROWSER_SHARD")
+        if shard:
+            plan = browser.get("fdePlan", {})
+            material = browser.get("fdeMaterialRun", {}).get("stats", {})
+            material_count = material.get("expected", 0)
+            if (shard not in ("1", "2") or lane != "browser" or plan.get("shard") != shard
+                    or plan.get("scope") != os.environ["FDE_BROWSER_SCOPE"]
+                    or not 0 < plan.get("assigned", 0) < plan.get("selected", 0)
+                    or stats["expected"] != plan.get("assigned") + material_count
+                    or (shard == "1" and (material_count <= 0 or any(
+                        material.get(key) != 0 for key in ("unexpected", "skipped", "flaky"))))
+                    or (shard == "2" and "fdeMaterialRun" in browser)):
+                browser_failed = True
+            summary += ["", f"范围 {plan.get('scope')}，第 {shard}/2 路，主套件 {plan.get('assigned')}/{plan.get('selected')} 项，材料 {material_count} 项。"]
         summary += ["", f"浏览器：通过 **{stats['expected']}**，失败 **{stats['unexpected']}**，跳过 **{stats['skipped']}**，重试后通过 **{stats['flaky']}**。"]
         summary += ["", f"截图：**{count}** 张，独立附件保存；JSON仅含结果和图片路径。"]
     type_file = output / "frontend-type-report.json"
@@ -67,6 +81,6 @@ if log.exists():
     if not all_passed or retained != required:
         raise ValueError("Missing lane completion marker or required reports")
     if browser_failed:
-        raise ValueError("Browser run has zero tests, failures, skips or flaky results")
+        raise ValueError("Incomplete browser plan or zero, failed, skipped or flaky tests")
 else:
     raise ValueError("Required container log is missing")
