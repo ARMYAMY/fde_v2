@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { ActionItemCandidatePayloadSchema } from "@contracts/visitAnalysis";
 import type { ActionItemCandidatePayload } from "@contracts/visitAnalysis";
+import { commitmentReviewInput } from "@contracts/customerConfirmedCommitments";
 import type { CommitmentReviewInput, CommitmentReviewDecision } from "@contracts/customerConfirmedCommitments";
 import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
 import type { AppTransaction } from "../../queries/connection";
@@ -26,9 +27,9 @@ import { readConfirmedCommitmentsIn } from "./confirmedCommitments";
 import { updateActionItemDetailsIn } from "./actionItemDetails";
 
 type FixedResult = ReturnType<typeof readMaterialResultIn>["result"];
-type DecisionResult = { candidateId: string; operation: CommitmentReviewDecision["operation"];
+export type DecisionResult = { candidateId: string; operation: CommitmentReviewDecision["operation"];
   extractionCandidateId: number | null; version: number | null; actionItemId: number | null };
-type ReviewReceipt = { success: true; summaryId: number; reviewToken: string; decisions: DecisionResult[] };
+export type ReviewReceipt = { success: true; summaryId: number; reviewToken: string; decisions: DecisionResult[] };
 
 function conflict(message: string): never {
   throw new TRPCError({ code: "CONFLICT", message });
@@ -46,14 +47,17 @@ function requireWrite(tx: AppTransaction, actor: CustomerActor, groupId: number)
   }
 }
 
-function matchingBindings(tx: AppTransaction, ref: VisitMaterialResultReference, result: FixedResult, rows: ExtractionCandidate[]) {
+function matchingBindings(tx: AppTransaction, ref: VisitMaterialResultReference, result: FixedResult, rows: ExtractionCandidate[], allowLegacy = false) {
   const bindings = new Map<string, ExtractionCandidate | null>();
   const recorded = recordedCandidateBindingsIn(tx, ref);
   for (const candidate of result.candidates.filter(item => item.category === "commitment")) {
     const explicit = result.candidateBindings?.[candidate.id];
     let matches: ExtractionCandidate[];
-    if (result.candidateBindings && Object.hasOwn(result.candidateBindings, candidate.id)) {
-      matches = explicit == null ? [] : rows.filter(row => row.id === explicit);
+    if (result.candidateBindings || !allowLegacy) {
+      matches = explicit == null || Object.values(result.candidateBindings ?? {}).filter(id => id === explicit).length !== 1
+        ? [] : rows.filter(row => row.id === explicit
+        && !!candidate.evidence && row.evidenceQuote === candidate.evidence.quote
+        && row.evidenceStart === candidate.evidence.start && row.evidenceEnd === candidate.evidence.end);
     } else {
       const original = commitmentPayload(result.generatedSummary, candidate.id);
       const associations = recorded.filter(row => row.binding?.snapshotCandidateId === candidate.id);
@@ -67,24 +71,49 @@ function matchingBindings(tx: AppTransaction, ref: VisitMaterialResultReference,
     }
     bindings.set(candidate.id, matches.length === 1 ? matches[0] : null);
   }
+  if (!allowLegacy) {
+    for (const [id, row] of bindings) {
+      if (row?.status === "accepted" && (row.acceptedEntityType !== "action_item" || row.acceptedEntityId == null
+        || actionItemByIdIn(tx, row.acceptedEntityId)?.customerGroupId !== ref.customerGroupId)) bindings.set(id, null);
+    }
+  }
   const counts = new Map<number, number>();
   for (const row of bindings.values()) if (row) counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
   for (const [id, row] of bindings) if (row && counts.get(row.id) !== 1) bindings.set(id, null);
   return bindings;
 }
 
+function bindingReason(result: FixedResult, candidateId: string, row: ExtractionCandidate | null) {
+  const explicit = result.candidateBindings?.[candidateId];
+  if (explicit == null) return "candidate_binding_missing" as const;
+  if (Object.values(result.candidateBindings ?? {}).filter(id => id === explicit).length !== 1) {
+    return "candidate_binding_ambiguous" as const;
+  }
+  return row ? null : "candidate_binding_invalid" as const;
+}
+
+// Read inside the caller's synchronous transaction. Only explicit fixed identities
+// are returned by default, so a joint adopter never guesses an already adopted row.
+function materialCandidatesIn(tx: AppTransaction, actor: CustomerActor,
+  ref: VisitMaterialResultReference, allowLegacy = false) {
+  const currentActor = activeActor(tx, actor);
+  const { result } = readMaterialResultIn(tx, currentActor, ref);
+  const bindings = matchingBindings(tx, ref, result, fixedCandidatesIn(tx, ref), allowLegacy);
+  const deferred = new Set(deferredUnmappedIn(tx, ref.summaryId).map(row => row.decision?.candidateId));
+  return { items: [...bindings].map(([candidateId, row]) => ({
+    candidateId, extractionCandidateId: row?.id ?? null, version: row?.version ?? null,
+    status: row?.status ?? "unmapped", decision: row?.reviewReason === "deferred" || (!row && deferred.has(candidateId)) ? "defer" : null,
+    acceptedEntityId: row?.acceptedEntityId ?? null, reason: allowLegacy && !result.candidateBindings && row ? null : bindingReason(result, candidateId, row),
+  })) };
+}
+
+export function readMaterialCandidatesIn(tx: AppTransaction, actor: CustomerActor, ref: VisitMaterialResultReference) {
+  return materialCandidatesIn(tx, actor, ref);
+}
+
 export function readMaterialCandidates(actor: CustomerActor, ref: VisitMaterialResultReference) {
-  return withVisitMaterialTransaction(tx => {
-    const currentActor = activeActor(tx, actor);
-    const { result } = readMaterialResultIn(tx, currentActor, ref);
-    const bindings = matchingBindings(tx, ref, result, fixedCandidatesIn(tx, ref));
-    const deferred = new Set(deferredUnmappedIn(tx, ref.summaryId).map(row => row.decision?.candidateId));
-    return { items: [...bindings].map(([candidateId, row]) => ({
-      candidateId, extractionCandidateId: row?.id ?? null, version: row?.version ?? null,
-      status: row?.status ?? "unmapped", decision: row?.reviewReason === "deferred" || (!row && deferred.has(candidateId)) ? "defer" : null,
-      acceptedEntityId: row?.acceptedEntityId ?? null, reason: row ? null : "candidate_mapping_unavailable",
-    })) };
-  });
+  // Historical reads retain their compatibility projection. This does not grant write identity.
+  return withVisitMaterialTransaction(tx => materialCandidatesIn(tx, actor, ref, true));
 }
 
 export function candidateReviewNavigation(actor: CustomerActor, candidateId: number): {
@@ -165,7 +194,10 @@ export function reviewCommitments(actor: CustomerActor, input: CommitmentReviewI
   return withVisitMaterialTransaction(tx => reviewCommitmentsIn(tx, actor, input));
 }
 
-function reviewCommitmentsIn(tx: AppTransaction, actor: CustomerActor, input: CommitmentReviewInput): ReviewReceipt {
+// Internal composition entry: never starts or commits a transaction. The outer
+// caller owns rollback and its review/request ledger; throws must propagate.
+export function reviewCommitmentsIn(tx: AppTransaction, actor: CustomerActor, raw: CommitmentReviewInput): ReviewReceipt {
+  const input = commitmentReviewInput.parse(raw);
   const currentActor = activeActor(tx, actor);
   const current = readMaterialResultIn(tx, currentActor, input);
   requireWrite(tx, currentActor, input.customerGroupId);
@@ -206,7 +238,13 @@ function reviewCommitmentsIn(tx: AppTransaction, actor: CustomerActor, input: Co
     }
     const row = bindings.get(decision.candidateId) ?? null;
     if (!row) {
-      if (decision.operation !== "defer") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "候选缺少唯一存储映射，只能暂缓核实" });
+      if (decision.operation !== "defer") {
+        const reason = bindingReason(current.result, decision.candidateId, row);
+        const message = reason === "candidate_binding_ambiguous" ? "候选绑定存在歧义，只能暂缓核实"
+          : reason === "candidate_binding_invalid" ? "候选绑定已失效，只能暂缓核实"
+            : "候选缺少固定身份绑定，只能暂缓核实";
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message });
+      }
       return { decision, row, payload, target: null };
     }
     if (seenRows.has(row.id)) throw new TRPCError({ code: "BAD_REQUEST", message: "多个决定映射到同一候选" });

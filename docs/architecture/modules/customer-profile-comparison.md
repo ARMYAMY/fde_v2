@@ -28,3 +28,7 @@
 来源待核实仅使相关候选依赖旧值的比较和覆盖进入待核对。独立新承诺仍可追加预览，正式采用时由第八阶段重新检查实际指纹、唯一约束、当前权限和版本。决定契约位于 [customerConfirmedCommitments](../../../contracts/customerConfirmedCommitments.ts)，区分固定 `candidateVersion = analysisVersion` 与可推进的 `expectedCandidateVersion`，操作为 create、update、attach_evidence 和 defer。覆盖字段限于 content、dueDate。承诺方覆盖、合并及其他类别继续保留原 Issue 待办。
 
 正式宿主接线及隔离 CI 验证继续按第六、七阶段顺序推进。专属集成测试覆盖固定引用、主档与原文权限、来源证明、快照变化、存储指纹和读取前后未归组记录、正式值、版本、关联及审计保持一致。测试定义的实际结果绑定后续 CI 提交记录。
+
+## #352 承诺采用接口
+
+正式核对已由 ExistingVisitRecording 调用同一承诺采用核心，累计回读与来源分别走 confirmedArchive/commitmentSource。联合调用使用同步 `reviewCommitmentsIn` 和严格 `readMaterialCandidatesIn`，原独立入口兼容；新写入只认固定 candidateBindings，旧无绑定历史仅兼容读取或暂缓。类型、输入输出、跨入口已采用识别、事务回滚、净依赖及共享文件交接见 [#352 交接](../../tasks/352-commitment-adoption.md)。#375 统一业务账与最终联合挂接仍待对应负责人接入，当前不宣称组合验收完成。

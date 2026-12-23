@@ -36,6 +36,7 @@ import { claimAnalysisTask } from "../../api/services/analysisTaskStore";
 import { runVisitAnalysis } from "../../api/services/analysisService";
 import { enqueueAnalysis } from "../../api/services/analysisWorker";
 import { makeActionItemFingerprint } from "../../api/services/candidateDedupe";
+import { readMaterialCandidatesIn, reviewCommitmentsIn } from "../../api/application/customer/commitmentAcceptance";
 import * as llm from "../../api/lib/llm";
 import * as resources from "../../api/services/aiResources";
 
@@ -287,6 +288,62 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     expect(protectedRecords()).toEqual(committed);
   });
 
+  it("rolls adoption and its receipt back when the caller's final transaction write fails", async () => {
+    const f = await completed();
+    const summary = structuredClone(f.result.summary);
+    summary.commitments.byCustomer[0].content = "联合操作的最终确认值必须整笔回滚";
+    const input = await intent(f, [decision(f, 0), decision(f, 1, "defer")], summary);
+    const before = protectedRecords();
+    sqlite.exec(`CREATE TRIGGER outer_adoption_receipt_failure BEFORE INSERT ON audit_logs
+      WHEN NEW.action = 'synthetic.outer_adoption_receipt'
+      BEGIN SELECT RAISE(ABORT, 'synthetic outer transaction write failure'); END`);
+    expect(() => db.transaction(tx => {
+      const receipt = reviewCommitmentsIn(tx, f.owner.user, input);
+      expect(receipt.decisions).toMatchObject([{ operation: "create", actionItemId: expect.any(Number) }, { operation: "defer" }]);
+      expect(tx.select().from(schema.actionItems).all()).toHaveLength(1);
+      tx.insert(schema.auditLogs).values({ actorUserId: f.owner.user.id, entityType: "visit_summary",
+        entityId: input.summaryId, action: "synthetic.outer_adoption_receipt", source: "human" }).run();
+    }, { behavior: "immediate" })).toThrow("synthetic outer transaction write failure");
+    expect(protectedRecords()).toEqual(before);
+    sqlite.exec("DROP TRIGGER outer_adoption_receipt_failure");
+    await f.owner.client.candidate.reviewCommitments.mutate(input);
+    expect(candidateRow(f, 0).status).toBe("accepted");
+    expect(db.select().from(schema.actionItems).get()?.content).toBe(summary.commitments.byCustomer[0].content);
+  });
+
+  it("replays an outer transaction's committed adoption through both existing HTTP entry points", async () => {
+    const f = await completed();
+    const candidate = candidateRow(f, 0);
+    const input = await intent(f, [decision(f, 0), decision(f, 1, "defer")]);
+    const receipt = db.transaction(tx => reviewCommitmentsIn(tx, f.owner.user, input), { behavior: "immediate" });
+    const committed = protectedRecords();
+    expect(await api(f.owner.token).candidate.reviewCommitments.mutate(input)).toEqual(receipt);
+    expect(await api(f.owner.token).candidate.accept.mutate({
+      candidateId: candidate.id, expectedVersion: candidate.version, fixedReview: input,
+    })).toEqual({ success: true, actionItemId: receipt.decisions[0].actionItemId });
+    expect(protectedRecords()).toEqual(committed);
+  });
+
+  it("identifies an existing HTTP adoption inside the caller's transaction without repeating writes", async () => {
+    const f = await completed();
+    const candidate = candidateRow(f, 0);
+    const input = await intent(f);
+    const accepted = await f.owner.client.candidate.accept.mutate({
+      candidateId: candidate.id, expectedVersion: candidate.version, fixedReview: input,
+    });
+    const committed = protectedRecords();
+    const projection = db.transaction(tx => {
+      const current = readMaterialCandidatesIn(tx, f.owner.user, f.ref);
+      expect(reviewCommitmentsIn(tx, f.owner.user, input).decisions[0].actionItemId).toBe(accepted.actionItemId);
+      return current;
+    }, { behavior: "immediate" });
+    expect(projection.items.find(item => item.candidateId === input.decisions[0].candidateId)).toMatchObject({
+      extractionCandidateId: candidate.id, status: "accepted", acceptedEntityId: accepted.actionItemId,
+      version: candidate.version + 1, reason: null,
+    });
+    expect(protectedRecords()).toEqual(committed);
+  });
+
   it.each(["review", "task", "analysis", "archive", "candidate"] as const)("rejects a stale %s version without partial writes", async stale => {
     const f = await completed();
     const input = await intent(f);
@@ -413,12 +470,12 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
   it("recovers an adopted edited candidate and fixed source from a legacy snapshot without stored bindings", async () => {
     const f = await completed();
     const candidate = candidateRow(f, 0);
-    sqlite.prepare("UPDATE customer_visit_analysis_history SET snapshot_json=json_remove(snapshot_json, '$.candidateBindings') WHERE summary_id=?")
-      .run(f.ref.summaryId);
     const summary = structuredClone(f.result.summary);
     summary.commitments.byCustomer[0].content = "旧分析最终确认的清单范围";
     summary.commitments.byCustomer[0].dueDate = "2027-04-16";
     await f.owner.client.candidate.reviewCommitments.mutate(await intent(f, [decision(f, 0)], summary));
+    sqlite.prepare("UPDATE customer_visit_analysis_history SET snapshot_json=json_remove(snapshot_json, '$.candidateBindings') WHERE summary_id=?")
+      .run(f.ref.summaryId);
     const projection = await api(f.owner.token).candidate.materialCandidates.query(f.ref);
     expect(projection.items.find(item => item.candidateId === "commitment:customer:0")).toMatchObject({
       extractionCandidateId: candidate.id, status: "accepted", version: candidate.version + 1,
@@ -433,6 +490,33 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     });
     expect(source).toMatchObject({ status: "available", ref: f.ref, citation: { quote: firstContent } });
     expect(item).toMatchObject({ content: summary.commitments.byCustomer[0].content, dueDate: "2027-04-16" });
+  });
+
+  it.each(["absent", "missing_key", "ambiguous", "invalid"] as const)("refuses a new adoption with %s fixed bindings instead of guessing by text or position", async change => {
+    const f = await completed();
+    const first = candidateRow(f, 0);
+    const second = candidateRow(f, 1);
+    if (change === "absent") {
+      sqlite.prepare("UPDATE customer_visit_analysis_history SET snapshot_json=json_remove(snapshot_json, '$.candidateBindings') WHERE summary_id=?")
+        .run(f.ref.summaryId);
+    } else {
+      const bindings = change === "missing_key" ? { "commitment:customer:1": second.id }
+        : change === "ambiguous" ? { "commitment:customer:0": first.id, "commitment:customer:1": first.id }
+        : { "commitment:customer:0": second.id, "commitment:customer:1": first.id };
+      sqlite.prepare("UPDATE customer_visit_analysis_history SET snapshot_json=json_set(snapshot_json, '$.candidateBindings', json(?)) WHERE summary_id=?")
+        .run(JSON.stringify(bindings), f.ref.summaryId);
+    }
+    const input = await intent(f);
+    const before = protectedRecords();
+    const projection = db.transaction(tx => readMaterialCandidatesIn(tx, f.owner.user, f.ref), { behavior: "immediate" });
+    const reason = change === "ambiguous" ? "candidate_binding_ambiguous"
+      : change === "invalid" ? "candidate_binding_invalid" : "candidate_binding_missing";
+    expect(projection.items.find(item => item.candidateId === "commitment:customer:0")).toMatchObject({
+      extractionCandidateId: null, version: null, status: "unmapped", acceptedEntityId: null, reason,
+    });
+    await expect(f.owner.client.candidate.reviewCommitments.mutate(input))
+      .rejects.toMatchObject({ data: { code: "PRECONDITION_FAILED" } });
+    expect(protectedRecords()).toEqual(before);
   });
 
   it("keeps a missing versioned snapshot from falling back to the legacy acceptance path", async () => {

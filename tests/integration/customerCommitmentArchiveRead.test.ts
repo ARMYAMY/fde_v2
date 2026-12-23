@@ -226,6 +226,72 @@ describe("#352 real HTTP authorized commitment archive reads", () => {
     await expect(f.reader.api.actionItem.commitmentSource.query(f.input)).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
   });
 
+  it("authorizes each source independently when one adopted commitment cites visits with different creators", async () => {
+    const f = await fixture();
+    const readableVisit = db.insert(schema.customers).values({
+      name: "合成另一次拜访", slug: "archive-mixed-source-352", customerGroupId: f.groupId,
+      userId: f.reader.user.id, data: {}, source: "upload",
+    }).returning().get();
+    const readable = source(f.groupId, readableVisit.id, f.reader.user.id, 2, f.item.id);
+    const archive = await f.reader.api.actionItem.confirmedArchive.query({ groupId: f.groupId });
+    expect(archive.items[0].sources).toEqual([
+      { candidateId: f.original.candidate.id, status: "unavailable", reason: "forbidden" },
+      expect.objectContaining({ candidateId: readable.candidate.id, status: "available", ref: readable.ref }),
+    ]);
+    const denied = await f.reader.api.actionItem.commitmentSource.query(f.input);
+    expect(denied).toEqual({ candidateId: f.original.candidate.id, status: "unavailable", reason: "forbidden" });
+    const readableInput = { ...f.input, candidateId: readable.candidate.id };
+    const allowed = await f.reader.api.actionItem.commitmentSource.query(readableInput);
+    expect(allowed).toMatchObject({ status: "available", ref: readable.ref,
+      citation: { quote: readable.quote }, material: { content: readable.content } });
+    for (const secret of [f.original.quote, f.original.generatedContent, "PRIVATE-FILE-352-1.txt"]) {
+      expect(JSON.stringify({ archive, denied, allowed })).not.toContain(secret);
+    }
+    db.update(schema.customers).set({ userId: f.owner.user.id }).where(eq(schema.customers.id, readableVisit.id)).run();
+    expect(await f.reader.api.actionItem.commitmentSource.query(readableInput))
+      .toEqual({ candidateId: readable.candidate.id, status: "unavailable", reason: "forbidden" });
+    const withdrawn = await f.reader.api.actionItem.confirmedArchive.query({ groupId: f.groupId });
+    expect(withdrawn.items[0].sources).toEqual([
+      { candidateId: f.original.candidate.id, status: "unavailable", reason: "forbidden" },
+      { candidateId: readable.candidate.id, status: "unavailable", reason: "forbidden" },
+    ]);
+    expect(JSON.stringify(withdrawn)).not.toContain(readable.quote);
+    expect(JSON.stringify(withdrawn)).not.toContain(readable.generatedContent);
+  });
+
+  it("rejects mixed valid item and source identities from two real customers even when the actor can read both", async () => {
+    const f = await fixture();
+    const otherGroup = db.insert(schema.customerGroups).values({
+      name: "合成第二客户", normalizedName: "合成第二客户",
+    }).returning().get();
+    db.insert(schema.customerMasterProfiles).values({ customerGroupId: otherGroup.id, initialFollowerUserId: f.owner.user.id }).run();
+    const otherVisit = db.insert(schema.customers).values({
+      name: otherGroup.name, slug: "archive-other-customer-352", customerGroupId: otherGroup.id,
+      userId: f.owner.user.id, data: {}, source: "upload",
+    }).returning().get();
+    const otherSource = source(otherGroup.id, otherVisit.id, f.owner.user.id, 2);
+    const otherItem = db.insert(schema.actionItems).values({
+      customerGroupId: otherGroup.id, sourceVisitId: otherVisit.id, sourceSummaryId: otherSource.summaryId,
+      sourceType: "accepted_ai_candidate", sourceRefId: otherSource.candidate.id, fingerprint: "accepted-other-customer-352",
+      content: "第二客户的已确认承诺", owner: "customer", statusSource: "human", confirmedBy: f.owner.user.id,
+    }).returning().get();
+    db.update(schema.extractionCandidates).set({ acceptedEntityId: otherItem.id })
+      .where(eq(schema.extractionCandidates.id, otherSource.candidate.id)).run();
+    const otherInput = { groupId: otherGroup.id, itemId: otherItem.id, candidateId: otherSource.candidate.id };
+    expect(await f.owner.api.actionItem.commitmentSource.query(f.input)).toMatchObject({ status: "available" });
+    expect(await f.owner.api.actionItem.commitmentSource.query(otherInput)).toMatchObject({ status: "available" });
+    for (const mixed of [
+      { ...f.input, groupId: otherGroup.id }, { ...f.input, itemId: otherItem.id },
+      { ...f.input, candidateId: otherSource.candidate.id }, { ...otherInput, candidateId: f.original.candidate.id },
+      { ...otherInput, groupId: f.groupId },
+    ]) {
+      await expect(f.owner.api.actionItem.commitmentSource.query(mixed))
+        .rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+    }
+    expect((await f.owner.api.actionItem.confirmedArchive.query({ groupId: f.groupId })).items.map(item => item.id)).toEqual([f.item.id]);
+    expect((await f.owner.api.actionItem.confirmedArchive.query({ groupId: otherGroup.id })).items.map(item => item.id)).toEqual([otherItem.id]);
+  });
+
   it("resolves every accepted source to its original material and analysis after a newer version", async () => {
     const f = await fixture();
     const added = source(f.groupId, f.visitId, f.owner.user.id, 2, f.item.id);

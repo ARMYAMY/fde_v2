@@ -1,0 +1,119 @@
+# #352 固定承诺采用与联合事务交接
+
+Refs #352、#374、#375、#382。负责人 Leoooolily；2026-12-23 接续原第八阶段，原作者、贡献和建议 8 分保留。最新同步目标为 `a7c751afac61141e01f5b61cfef2b5140cbf5c9a`。本轮功能开发需持续按《功能开发随同架构重构-Codex执行要求.md》整理架构，本地原文路径为 `/Users/liulixia1/Downloads/功能开发随同架构重构-Codex执行要求.md`，后续交接继续传递。
+
+## 正式链路与职责
+
+- 交互：原拜访 `ExistingVisitRecording` 已提交 `candidate.reviewCommitments`，保存原请求、丢响应后原参重放及最终编辑值。`CustomerCommitmentReview` 负责比对与决定出口。客户详情已有 `CustomerCommitmentArchive` 累计挂载，本轮未修改共同宿主。
+- 应用：`api/application/customer/commitmentAcceptance.ts` 统一权限、固定材料、版本、计划、采用、审计和事件。旧 `candidate.accept` 固定核对转入同一核心；没有材料/历史绑定的真正旧入口保持原行为。
+- 业务：`domain/customer/commitmentAcceptance.ts` 校验最终值、原槽位、来源保全和日期；不是通过槽位位置查找数据库候选。
+- 技术：`api/core/customer/materialIdentity.ts` 生成核对 token 和审计回执摘要。它们不是 #382 的业务核对号或提交号。
+- 数据：`db/repositories/customer/commitmentAcceptance.ts` 持有 SQL/CAS/事件/审计写入；沿现有 `AppTransaction` 同步事务。累计读取及来源验证分别归 `commitmentArchiveRead` 应用和仓储。
+- 基础设施：沿现有 GitHub 隔离 CI；本轮没有新增依赖、初始化步骤、公共注册或 CI 改动。
+
+## 固定绑定示例（合成）
+
+```json
+{
+  "customerGroupId": 31, "visitId": 51, "batchId": 71,
+  "version": 2, "taskId": 81, "summaryId": 701,
+  "analysisVersion": 1,
+  "candidateBindings": {"commitment:customer:0": 901, "commitment:customer:1": 902}
+}
+```
+
+`summaryId=701 + commitment:customer:0` 是不可变分析中的字符串身份。生成事务将它显式绑定数字候选 `901`；数字候选当前 `version=0`，来源客户/拜访/summary 必须一致，原引文及 UTF-16 区间必须相同。人工最终修改写在 `input.summary` 的原槽位，来源仍指向生成时的分析和材料第 2 版。采用后候选为 `status=accepted, version=1, acceptedEntityType=action_item, acceptedEntityId=1201`，正式值与前后值、操作者、原固定引用保留。槽位尾部的 `0` 不能用于猜测数据库排序。
+
+| 状态 | 同事务严格查询 reason | 新采用反馈 |
+| --- | --- | --- |
+| 没有 candidateBindings、缺 key 或明确 null | candidate_binding_missing | PRECONDITION_FAILED：缺少固定身份绑定，只能暂缓核实 |
+| 多个字符串 ID 绑定同一数字 ID | candidate_binding_ambiguous | PRECONDITION_FAILED：绑定存在歧义，只能暂缓核实 |
+| 数字行消失、跨结果/跨客户、引文不符，或已采用目标失效 | candidate_binding_invalid | PRECONDITION_FAILED：绑定已失效，只能暂缓核实 |
+| 显式身份有效但候选/核对/目标版本已变化 | null | CONFLICT：重新读取并比对 |
+
+历史 HTTP `materialCandidates` 和原文读取仍保留旧无绑定资料的兼容投影；该读取不授予新写入身份。新结果即使部分 key 缺失也不退回文字、载荷或引文猜配。旧无绑定待办可暂缓，不能自动补绑采用；已有正式记录及固定来源仍可按历史规则读取。
+
+## 同一外层事务的调用
+
+公开内部接口（不新增路由）：
+
+```ts
+reviewCommitmentsIn(tx: AppTransaction, actor: CustomerActor, input: CommitmentReviewInput): ReviewReceipt
+readMaterialCandidatesIn(tx: AppTransaction, actor: CustomerActor, ref: VisitMaterialResultReference)
+```
+
+`ReviewReceipt`、`DecisionResult` 已导出。input 沿 `contracts/customerConfirmedCommitments.ts`：六项固定引用、`analysisVersion`、`expectedTaskVersion`、`expectedReviewToken`、`archiveSnapshotVersion`、最终 `summary` 及 `decisions[]`。`candidateVersion` 指不可变分析版本，`expectedCandidateVersion` 是数字候选的 CAS 版本；update/attach_evidence 还需真实目标 ID 和版本，update 字段必须与最终 summary 相同。
+
+```ts
+// 由 #375 持有唯一外层 SQLite immediate 写事务；所有调用必须同步。
+const receipt = db.transaction(tx => {
+  const existing = readMaterialCandidatesIn(tx, actor, fixedRef);
+  // 先核对 existing 的已采用项，不能再将其送入 newDecisions。
+  const adopted = reviewCommitmentsIn(tx, actor, {
+    ...fixedRef,
+    analysisVersion: 1,
+    expectedTaskVersion: taskVersion,
+    expectedReviewToken: reviewToken,
+    archiveSnapshotVersion,
+    summary: finalEditedSummary,
+    decisions: [
+      {candidateId: "commitment:customer:0", candidateVersion: 1,
+       expectedCandidateVersion: 0, operation: "create"},
+      {candidateId: "commitment:customer:1", candidateVersion: 1,
+       expectedCandidateVersion: 0, operation: "defer"},
+    ],
+  });
+  // 在同一 tx 调客户/项目 writer 并写统一回执、决定和版本。
+  // 任一末端抛错必须传出，不能捕获后提交部分结果。
+  return adopted;
+}, {behavior: "immediate"});
+```
+
+合成回执：
+
+```json
+{"success":true,"summaryId":701,"reviewToken":"更新后的核对摘要",
+ "decisions":[
+   {"candidateId":"commitment:customer:0","operation":"create","extractionCandidateId":901,"version":1,"actionItemId":1201},
+   {"candidateId":"commitment:customer:1","operation":"defer","extractionCandidateId":902,"version":1,"actionItemId":null}
+ ]}
+```
+
+回执 `version` 是候选版本，不是 action_items 版本。正式承诺当前版本由累计读取返回。核心不会自开事务或调用模型/网络，不得串调自行提交的 HTTP 入口代替联合事务。核心仍会在传入事务中重验账号、原文与核对权、客户写权、原槽位、固定材料/引文、核对/档案/候选/目标版本。失败整笔回滚包括暂缓、summary 编辑、承诺、候选、事件及审计。
+
+### 重放、跨入口与拒绝
+
+同一操作者原参重放先重验当前资格和来源/客户权限，再按审计 digest 返回原回执，早于旧版本拒绝；不再写记录或事件。异参和新的过期决定按版本冲突处理。
+
+#375 必须在自己的事务里用严格 `readMaterialCandidatesIn` 查询相同固定引用。返回 `status=accepted`、`acceptedEntityId` 时，已校验类型为 action_item 且正式项仍属于同客户；将其作为已有结果反映给用户及业务账，不再调用采用核心。不能因为换 reviewId/requestId 或改变文字而重采。直接对已采用候选送新决定将 CONFLICT；不同操作者即使参数相同也不能冒领原操作者的 digest 回执。
+
+#375 负责统一 `reviewId/requestId/expectedReviewVersion`、规范摘要、同号异参冲突、余项及终结决定。reject/未选不传给承诺核心，不建承诺；reject/defer 仅存外层进度时由其决定账负责，不重复调用本单 defer。只有使用旧独立核对链时由本单保留 defer 审计。不要为凑枚举复制拒绝规则或新增承诺表。承诺能力无需新增结构；统一账本结构由 #382 协调整合。
+
+## 净依赖和共享交接
+
+| 来源 | 已继承/可依赖提交 | 净能力及接续点 |
+| --- | --- | --- |
+| #233 / #222 | 8083860、b28515d、753ce1b | #290/#291 已复用快照基础；余项为历史列表、详情、路由与专测，不再次引入一套快照 |
+| #232 / #223 | cc7262b、5e21c63、62d90d5、02ebfdb | CandidateSource、固定候选行、精确原引文与宿主来源挂接 |
+| #231 / #224 | 162ca8f、3bd6644、d4fd230、a60277e、5f60cac、3b2a86b | 同事务已确认快照、当前最终值投影、比较及宿主夹具 |
+| #234 / #225 | 38fc7b8、99f8112、9632977、94ae614 | 决定/预览输出；材料合成夹具额度修正 |
+| #352 | a0d94d3、fe4850e、f3e4031、eab6d78、e39d42c | 采用核心、累计/来源读取、旧入口导航、宿主提交与响应恢复；本轮提交另见 PR |
+
+当前原分支完整 PR 仍继承前置历史。#375 应按上表消费净能力或等待依赖合入后同步，不能把整串旧分支倒灌。`ProcessRecording.tsx` 由 #357 唯一收口，再交 #375；`CustomerDetail.tsx` 依 #338→#355→#357→#378 后交 #379。本单保留已有挂载，未抢改共同宿主。
+
+权限继承 #339 的 access/quote/project 只读适配，以及公共 `api/router.ts` 历史路由注册、历史快照 SQL/初始化测试/部署文档、两处 CI 预算差异均为原分支历史，不在本轮新增。权限文件同步保留最新 #338 的 canEditGroupChild 规则，旧名字仅别名。前置 #339 最新事务 reader 修正 10fe269 尚待权限负责人整合；#357 新版草稿修复也由原作者交接后组合。公共文件归 ARMYAMY，不自行删回原历史补丁或扩展权限。本轮新接口不依赖额外 DDL。
+
+#375 当前 `1c151e0424edb0c2191a6d60fed209cc23587766` 尚未绑定承诺 writer，决定契约也未传承诺 operation/最终值/目标版本。本单不是联合入口完成证明；最终映射、统一账本和联合客户/项目末端失败验收归其接续，公共注册/结构归 #382。
+
+## 验证与回退
+
+本机仅源码和静态检查，无正式测试、构建、运行应用或连接业务库。测试定义包括：
+
+- HTTP/合成 SQLite：最终值、采用/暂缓、五类旧版本、同进程双 HTTP 会话竞争、成功丢响应重放、撤权/跨客户、末端回执失败。
+- 本轮补外层真实 tx 末端失败整笔回滚、两个兼容 HTTP 入口重放、跨入口已采用识别、四类严格绑定拒写、两个真实客户有效 ID 互换和混合逐源授权。
+- 组件：请求/回执恢复、版本变化重选、存储满保留原请求、累计来源读取。
+- 材料浏览器：四宽正式入口采用、模拟丢响应后刷新原参重放、累计档案/另一浏览器、追加材料后原版本来源。模型为替身，截图与实际结果绑定后续 CI。
+
+GitHub 当前候选测试及截图结果记录于 PR；测试定义不等于通过。未覆盖真实模型质量、双进程采用竞争、#375 全域组合及真实业务验收。高风险共享接口/继承权限须非作者专项复核。未合并、未晋级、未部署。
+
+回退用反向提交/PR，保留正式记录、事件、审计和原材料。代码回退不删除已确认值；若改用旧应用，先由维护者核对读取兼容，真实库恢复另行授权。
