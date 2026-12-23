@@ -33,6 +33,8 @@
 | M20 CI、构建、测试与发布工具 | [.github/workflows/test-foundation.yml](../../.github/workflows/test-foundation.yml)、[scripts/ci/build-release.mjs](../../scripts/ci/build-release.mjs) | [tests/unit/frontendTypePolicy.test.ts](../../tests/unit/frontendTypePolicy.test.ts)、[tests/unit/environment.test.ts](../../tests/unit/environment.test.ts) |
 | M21 原型、设计素材、内置资料和旧部署入口 | [src/prototype/README.md](../../src/prototype/README.md) | 先确认用途和调用，不预先标记可删 |
 
+M16 项目只读 MCP（#383）从[工具定义](../../api/application/project/projectMcpTools.ts)进入[工作台概况](../../api/application/project/readProject.ts)和[分页读取](../../db/repositories/project/projectMcp.ts)。[项目模块卡](modules/project.md#项目只读-mcp383)记录公共授权边界和字段口径，[专项测试](../../tests/integration/projectMcpTools.test.ts)覆盖 RPC 调用及跨账号隔离。
+
 M12 首次上传多份转写文字（#55）：页面继续调用现有生成和保存入口；[读取与校验](../../src/features/knowledge-pack/textFiles.ts) 复用原格式解析，[清单与读取代次](../../src/features/knowledge-pack/useTextFiles.ts) 管理有序追加、移除及迟到隔离。多文件保存为一份合并正文，不分别持久化原文件；已保存拜访补录仍由 #78/#209 承接。验证入口为 [组件回归](../../tests/processRecordingMultipleFiles.test.tsx) 和 [浏览器联合生成](../../tests/e2e/multiple-transcripts.spec.ts)。
 
 ## 公共影响与维护规则
@@ -93,3 +95,9 @@ M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../..
 ### #380 知识包采纳到项目
 
 [项目子契约](../../contracts/projectKnowledge.ts) → [同事务适配](../../api/application/project/projectKnowledge.ts) → [子项](../../api/application/project/knowledgeItems.ts) → [项目仓储](../../db/repositories/project/projectKnowledge.ts)。[需求关联规则](../../domain/project/projectKnowledge.ts)仅用于知识包。交接、回读及验证见[项目模块卡](modules/project.md#380-知识包联合采纳)。
+
+## 客户详情新拜访与可恢复草稿（#351）
+
+客户详情的记录拜访入口使用 `newVisitCustomerGroupId` 与完整 `returnTo`，由 `src/features/knowledge-pack/newVisitContext.ts` 校验，与原拜访固定材料协议独立。`RecordingDraftTransitions` 通过既有主档授权与公开目录按稳定 ID 读取当前名称行业，组织确认、归档、恢复及历史稿显式导入；读取所选归档前即持有整个切换锁，主表单不能在读取期间发起转写或生成，页面异步结果按草稿代次及请求身份回写。文字文件解析结束前，继续当前草稿、重读客户及归档转换共用禁用门禁，保留在途解析代次和完成结果。`recordingDraft.ts` 保留旧单文件与忙状态恢复，活动草稿改为账号键。`draftArchive.ts` 用 IndexedDB 持久化账号归档及原始 File；归档和首次原件共用事务，归档只保存经账号核对的稳定原件引用，旧内嵌 File 归档在读取时原子迁移。恢复、重入和文字重读复用原件编号，活动稿未接纳时仅回收本次尚未发布的随机新副本，事务完成后才替换活动稿。历史无引用副本的全量清理待单独协调，不扫描删除其他标签页可能仍持有的原件。`DraftArchiveControls` 提供当前账号的找回入口，文字读取代次继续由 `useTextFiles` 隔离。
+
+保存复用原 `createFromPack` 与 `saveVisitMaterials` 及 #338 的同一负责人规则，两操作按各自既有资格校验。旧全局稿归属未知，确认导入并校验当前客户访问后迁入账号稿，旧版未留存的原件需重选。定向回归为 `tests/processRecordingCustomerContext.test.tsx`、`tests/processRecordingDraftArchive.test.tsx` 与 `tests/e2e/customer-visit-context.spec.ts`，实际结果绑定本单组合 CI。
