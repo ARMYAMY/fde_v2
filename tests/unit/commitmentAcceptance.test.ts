@@ -26,7 +26,7 @@ function summary(): VisitSummary {
   };
 }
 
-function originalCandidate(): VisitAnalysisCandidate {
+function originalCandidate(): Extract<VisitAnalysisCandidate, { category: "commitment" }> {
   return {
     id: "commitment:customer:0", category: "commitment", content: "提供验收清单", owner: "customer", dueDate: "2028-02-29",
     evidence: { materialVersion: 3, quote: "客户承诺提供验收清单", start: 4, end: 15 },

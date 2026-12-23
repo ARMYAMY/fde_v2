@@ -87,7 +87,9 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
   });
   const groups = snapshot ? round.groups.map(group => ({ ...group, candidates: group.candidates.map(candidate => {
     if (unavailableCandidateIds.includes(candidate.source.candidateId)) {
-      return { ...candidate, kind: "unresolved" as const, before: null, notice: "此候选缺少唯一存储映射，本轮可暂缓核实。" };
+      return { ...candidate, kind: "unresolved" as const, before: null,
+        incoming: typeof candidate.incoming === "string" ? candidate.incoming : candidate.incoming.join("\n"),
+        notice: "此候选缺少唯一存储映射，本轮可暂缓核实。" };
     }
     const target = snapshot.items.find(item => item.id === candidate.source.oldValues[0]?.targetId);
     return candidate.kind === "single" && !target?.canUpdate

@@ -144,13 +144,15 @@ function candidateRow(f: Analysis, index: number) {
   expect(rows).toHaveLength(1);
   return rows[0];
 }
-function decision(f: Analysis, index: number, operation: "create" | "defer" = "create"): CommitmentReviewDecision {
+function decision(f: Analysis, index: number, operation?: "create"): Extract<CommitmentReviewDecision, { operation: "create" }>;
+function decision(f: Analysis, index: number, operation: "defer"): Extract<CommitmentReviewDecision, { operation: "defer" }> & { expectedCandidateVersion: number };
+function decision(f: Analysis, index: number, operation: "create" | "defer" = "create") {
   return {
     candidateId: `commitment:customer:${index}`, candidateVersion: f.result.analysisVersion,
     expectedCandidateVersion: candidateRow(f, index).version, operation,
   };
 }
-async function intent(f: Analysis, decisions = [decision(f, 0)], summary?: VisitSummary): Promise<CommitmentReviewInput> {
+async function intent(f: Analysis, decisions: CommitmentReviewDecision[] = [decision(f, 0)], summary?: VisitSummary): Promise<CommitmentReviewInput> {
   const current = await f.owner.client.visitAnalysis.materialResult.query(f.ref);
   const archive = await f.owner.client.visitAnalysis.confirmedCommitments.query(f.ref);
   return {
@@ -492,6 +494,31 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     expect(item).toMatchObject({ content: summary.commitments.byCustomer[0].content, dueDate: "2027-04-16" });
   });
 
+  it("reads a legacy unbound deferral across HTTP sessions without changing its compatible candidate row", async () => {
+    const f = await completed();
+    const candidate = candidateRow(f, 0);
+    const candidatesBefore = db.select().from(schema.extractionCandidates).all();
+    sqlite.prepare("UPDATE customer_visit_analysis_history SET snapshot_json=json_remove(snapshot_json, '$.candidateBindings') WHERE summary_id=?")
+      .run(f.ref.summaryId);
+    const deferred: CommitmentReviewDecision = {
+      candidateId: "commitment:customer:0", candidateVersion: f.result.analysisVersion, operation: "defer",
+    };
+    const receipt = await f.owner.client.candidate.reviewCommitments.mutate(await intent(f, [deferred]));
+    expect(receipt.decisions).toEqual([{ candidateId: deferred.candidateId, operation: "defer",
+      extractionCandidateId: null, version: null, actionItemId: null }]);
+    const projection = await api(f.owner.token).candidate.materialCandidates.query(f.ref);
+    expect(projection.items.find(item => item.candidateId === deferred.candidateId)).toMatchObject({
+      extractionCandidateId: candidate.id, version: candidate.version, status: "pending", decision: "defer", acceptedEntityId: null,
+    });
+    expect(db.select().from(schema.extractionCandidates).all()).toEqual(candidatesBefore);
+    expect(db.select().from(schema.actionItems).all()).toHaveLength(0);
+    expect(db.select().from(schema.actionItemEvents).all()).toHaveLength(0);
+    expect(db.select().from(schema.auditLogs).all()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "commitment.deferred_unmapped", entityId: f.ref.summaryId,
+        afterJson: expect.objectContaining({ candidateId: deferred.candidateId, decision: "defer" }) }),
+    ]));
+  });
+
   it.each(["absent", "missing_key", "ambiguous", "invalid"] as const)("refuses a new adoption with %s fixed bindings instead of guessing by text or position", async change => {
     const f = await completed();
     const first = candidateRow(f, 0);
@@ -579,7 +606,7 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
       { content: firstContent, dueDate: "2027-06-01" },
       { content: firstContent, dueDate: "2027-06-02" },
     ]);
-    const updates: CommitmentReviewDecision[] = [0, 1].map(index => ({
+    const updates: Extract<CommitmentReviewDecision, { operation: "update" }>[] = [0, 1].map(index => ({
       ...decision(next, index), operation: "update", targetId: target.id, targetVersion: target.version,
       fields: { dueDate: next.result.summary.commitments.byCustomer[index].dueDate },
     }));
@@ -740,7 +767,7 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     await f.owner.client.candidate.reviewCommitments.mutate(await intent(f));
     const target = db.select().from(schema.actionItems).get()!;
     const next = await nextAnalysis(f, modelSummary([firstContent], "2027-02-20", "再次确认："));
-    const update: CommitmentReviewDecision = {
+    const update: Extract<CommitmentReviewDecision, { operation: "update" }> = {
       ...decision(next, 0), operation: "update", targetId: target.id, targetVersion: target.version,
       fields: { dueDate: "2027-02-20" },
     };

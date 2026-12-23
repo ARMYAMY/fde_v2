@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
-  CommitmentSourceInput, CommitmentSourceResult, CommitmentSourceUnavailableReason, CustomerCommitmentArchive,
+  CommitmentSourceInput, CommitmentSourceResult, CommitmentSourceUnavailableReason, CustomerCommitmentArchive as CustomerCommitmentArchiveData,
 } from "@contracts/customerCommitmentArchive";
 
 const api = vi.hoisted(() => ({
@@ -37,7 +37,7 @@ const privateQuote = "仅原资料授权可读的完整引文";
 const privateFileName = "受限原始会议纪要.txt";
 const generatedText = "模型生成时保存的原始分析摘要";
 
-function archiveData(groupId = 1): CustomerCommitmentArchive {
+function archiveData(groupId = 1): CustomerCommitmentArchiveData {
   return {
     groupId, unverifiedCount: 2, systemCount: 1,
     items: [{
@@ -50,7 +50,7 @@ function archiveData(groupId = 1): CustomerCommitmentArchive {
     }],
   };
 }
-function unavailableArchive(reason: CommitmentSourceUnavailableReason): CustomerCommitmentArchive {
+function unavailableArchive(reason: CommitmentSourceUnavailableReason): CustomerCommitmentArchiveData {
   const archive = archiveData();
   archive.items[0].sources = [{ candidateId: 99, status: "unavailable", reason }];
   return archive;
@@ -226,7 +226,7 @@ it("unmounts a source whose archive permission becomes unavailable and ignores i
 });
 
 it("clears the old user's dialog and rejects its delayed data when the same customer is opened by another user", async () => {
-  const old = deferred<CommitmentSourceResult>(), newArchive = deferred<CustomerCommitmentArchive>();
+  const old = deferred<CommitmentSourceResult>(), newArchive = deferred<CustomerCommitmentArchiveData>();
   api.source.mockReturnValueOnce(old.promise).mockResolvedValue(sourceData("新账号重新授权的引文", "新账号.txt"));
   await render(); await waitForText(adoptedContent);
   await click("查看材料版本 3 来源");

@@ -342,4 +342,25 @@ describe("CustomerCommitmentReview", () => {
     expect(preview?.textContent?.match(/2027-01-20/g)).toHaveLength(2);
     expect(original.value.dueDate).toBe("2027-01-20");
   });
+
+  it("keeps an unmapped commitment visible and offers only deferral with its fixed identity", async () => {
+    const current = row();
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await act(async () => root.render(<CustomerCommitmentReview refValue={refValue} rows={[current]}
+      readSource={readSource} unavailableCandidateIds={[current.candidate.id]}
+      onReviewChange={drafts => { notifications.push(drafts); }} />));
+
+    expect(host.textContent).toContain("此候选缺少唯一存储映射，本轮可暂缓核实。");
+    expect(Array.from(decisionControl("新增承诺").options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose("新增承诺", "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+    await click("预览档案变更");
+    const preview = host.querySelector('[aria-label="累计档案预览"]:not([hidden])');
+    expect(preview?.textContent).toContain("暂无拟变更");
+    expect(preview?.textContent).toContain("暂缓项");
+    expect(preview?.textContent).toContain(editedContent);
+    expect(preview?.textContent).toContain("2027-01-20");
+  });
 });
