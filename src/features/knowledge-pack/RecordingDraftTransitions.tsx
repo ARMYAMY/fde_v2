@@ -3,7 +3,7 @@ import { trpc } from '@/providers/trpc';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { Button } from '@/components/ui/button';
 import { DraftArchiveControls } from './DraftArchiveControls';
-import { archiveDraft, hydrateDraft, storeDraftFile } from './draftArchive';
+import { archiveDraft, commitDraftFiles, hydrateDraft } from './draftArchive';
 import { hasDraftContent, initialState, LEGACY_DRAFT_KEY, normalizeDraft, readDraft, saveState } from './recordingDraft';
 import type { RecordingDraft } from './recordingDraft';
 import type { NewVisitContext } from './newVisitContext';
@@ -43,13 +43,13 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
     if (!mounted.current) return false;
     const draft = await hydrateDraft(userId, next);
     if (!mounted.current) return false;
-    if (draft.file) draft.audioStorageId = await storeDraftFile(userId, draft.file);
-    draft.textFiles = await Promise.all(draft.textFiles.map(async entry => ({
-      ...entry, fileStorageId: entry.originalFile ? await storeDraftFile(userId, entry.originalFile) : entry.fileStorageId,
-    })));
-    if (!mounted.current) return false;
-    if (!saveState(userId, draft)) throw Error('浏览器无法保存切换后的草稿，当前草稿和材料已保留，请释放存储空间后重试。');
-    onReplace(draft);
+    const saved = await commitDraftFiles(userId, draft, next => {
+      if (!mounted.current) return false;
+      if (!saveState(userId, next)) throw Error('浏览器无法保存切换后的草稿，当前草稿和材料已保留，请释放存储空间后重试。');
+      return true;
+    });
+    if (!saved) return false;
+    onReplace(saved);
     return true;
   }
 

@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
   list: vi.fn(async (_userId: number): Promise<ArchivedDraft[]> => []),
   read: vi.fn(async (_userId: number, _id: string): Promise<ArchivedDraft | null> => null),
   readFile: vi.fn(async (_userId: number, _id: string): Promise<File | null> => null),
-  storeFile: vi.fn(async (_userId: number, _file: File) => 'stored-file'),
+  storeFile: vi.fn(async (_userId: number, _file: File, id?: string) => id ?? 'stored-file'),
   replace: vi.fn((_draft: RecordingDraft) => {}),
   busy: vi.fn((_busy: boolean) => {}),
 }));
@@ -31,6 +31,17 @@ vi.mock('../src/components/common/AppConfirm', async importOriginal => ({
 vi.mock('../src/features/knowledge-pack/draftArchive', () => ({
   archiveDraft: api.archive, listArchivedDrafts: api.list, readArchivedDraft: api.read,
   readDraftFile: api.readFile, storeDraftFile: api.storeFile,
+  commitDraftFiles: async (userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => {
+    const persist = async (file: File, id?: string | null) => id && await api.readFile(userId, id)
+      ? id : api.storeFile(userId, file, id ?? undefined);
+    const next = { ...state,
+      audioStorageId: state.file ? await persist(state.file, state.audioStorageId) : state.audioStorageId,
+      textFiles: await Promise.all(state.textFiles.map(async entry => ({ ...entry,
+        fileStorageId: entry.originalFile ? await persist(entry.originalFile, entry.fileStorageId) : entry.fileStorageId,
+      }))),
+    };
+    return accept(next) ? next : null;
+  },
   hydrateDraft: async (userId: number, state: RecordingDraft) => {
     const file = state.file ?? (state.audioStorageId ? await api.readFile(userId, state.audioStorageId) : null);
     if (state.audioStorageId && !file) throw Error('草稿音频暂时无法读取');
@@ -121,7 +132,7 @@ beforeEach(() => {
   api.list.mockResolvedValue([]);
   api.read.mockResolvedValue(null);
   api.readFile.mockResolvedValue(null);
-  api.storeFile.mockResolvedValue('stored-file');
+  api.storeFile.mockImplementation(async (_userId, _file, id) => id ?? 'stored-file');
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -224,9 +235,10 @@ describe('customer context draft transitions', () => {
     await mount(current, newVisitPath(2, source));
     expect(api.archive).not.toHaveBeenCalled();
     expect(api.replace).toHaveBeenCalledWith(expect.objectContaining({
-      customerGroupId: 1, customerName: '客户甲', file, audioStorageId: 'stored-file',
+      customerGroupId: 1, customerName: '客户甲', file, audioStorageId: 'saved-audio',
     }));
-    expect(loadSavedState(7)).toMatchObject({ customerGroupId: 1, audioFileInfo: { name: file.name } });
+    expect(api.storeFile).not.toHaveBeenCalled();
+    expect(loadSavedState(7)).toMatchObject({ customerGroupId: 1, audioStorageId: 'saved-audio', audioFileInfo: { name: file.name } });
     expect(currentCustomer()).toBe('客户甲');
   });
 

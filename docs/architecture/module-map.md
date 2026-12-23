@@ -92,6 +92,6 @@ M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../..
 
 ## 客户详情新拜访与可恢复草稿（#351）
 
-客户详情的记录拜访入口使用 `newVisitCustomerGroupId` 与完整 `returnTo`，由 `src/features/knowledge-pack/newVisitContext.ts` 校验，与原拜访固定材料协议独立。`RecordingDraftTransitions` 通过既有主档授权与公开目录按稳定 ID 读取当前名称行业，组织确认、归档、恢复及历史稿显式导入。`recordingDraft.ts` 保留旧单文件与忙状态恢复，活动草稿改为账号键。`draftArchive.ts` 用 IndexedDB 持久化账号归档及原始 File，事务完成后才替换活动稿。`DraftArchiveControls` 提供当前账号的找回入口，文字读取代次继续由 `useTextFiles` 隔离。
+客户详情的记录拜访入口使用 `newVisitCustomerGroupId` 与完整 `returnTo`，由 `src/features/knowledge-pack/newVisitContext.ts` 校验，与原拜访固定材料协议独立。`RecordingDraftTransitions` 通过既有主档授权与公开目录按稳定 ID 读取当前名称行业，组织确认、归档、恢复及历史稿显式导入。`recordingDraft.ts` 保留旧单文件与忙状态恢复，活动草稿改为账号键。`draftArchive.ts` 用 IndexedDB 持久化账号归档及原始 File；归档和首次原件共用事务，归档只保存经账号核对的稳定原件引用，旧内嵌 File 归档在读取时原子迁移。恢复、重入和文字重读复用原件编号，活动稿未接纳时仅回收本次尚未发布的随机新副本，事务完成后才替换活动稿。历史无引用副本的全量清理待单独协调，不扫描删除其他标签页可能仍持有的原件。`DraftArchiveControls` 提供当前账号的找回入口，文字读取代次继续由 `useTextFiles` 隔离。
 
 保存复用原 `createFromPack` 与 `saveVisitMaterials` 及 #338 的同一负责人规则，两操作按各自既有资格校验。旧全局稿归属未知，确认导入并校验当前客户访问后迁入账号稿，旧版未留存的原件需重选。定向回归为 `tests/processRecordingCustomerContext.test.tsx`、`tests/processRecordingDraftArchive.test.tsx` 与 `tests/e2e/customer-visit-context.spec.ts`，实际结果绑定本单组合 CI。

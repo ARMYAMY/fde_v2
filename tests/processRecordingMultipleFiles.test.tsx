@@ -32,6 +32,7 @@ vi.mock("../src/features/knowledge-pack/draftArchive", () => {
       const saved = files.get(id);
       return saved?.userId === userId ? saved.file : null;
     }),
+    commitDraftFiles: vi.fn(async (_userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => accept(state) ? state : null),
     hydrateDraft: vi.fn(async (userId: number, state: RecordingDraft) => {
       const read = (id: string) => {
         const saved = files.get(id);
