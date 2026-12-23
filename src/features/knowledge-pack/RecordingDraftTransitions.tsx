@@ -8,7 +8,7 @@ import { hasDraftContent, initialState, LEGACY_DRAFT_KEY, normalizeDraft, readDr
 import type { RecordingDraft } from './recordingDraft';
 import type { NewVisitContext } from './newVisitContext';
 
-export function RecordingDraftTransitions({ userId, state, context, contextKey, blocked, onReplace, onBusy }: {
+export function RecordingDraftTransitions({ userId, state, context, contextKey, blocked: parentBlocked, onReplace, onBusy }: {
   userId: number;
   state: RecordingDraft;
   context: NewVisitContext | null;
@@ -17,6 +17,7 @@ export function RecordingDraftTransitions({ userId, state, context, contextKey, 
   onReplace: (draft: RecordingDraft) => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const blocked = parentBlocked || state.textFileStatus === 'reading';
   const utils = trpc.useUtils();
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);

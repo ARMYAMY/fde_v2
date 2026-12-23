@@ -811,6 +811,21 @@ test("an interrupted text read retries from the persisted original after refresh
   const api = projectApi(page);
   const master = await api.customerGroup.createMaster.mutate({ name: `虚构中断重读-${randomUUID()}` });
   await openVisit(page, master.id);
+  await expect(customerField(page)).toBeEnabled();
+  let failContext = true;
+  await page.route(/\/api\/trpc\/[^?]*customerGroup\.getMaster/, async route => {
+    const response = await route.fetch();
+    if (!failContext) { await route.fulfill({ response }); return; }
+    const procedures = decodeURIComponent(new URL(route.request().url()).pathname).split("/").at(-1)!.split(",");
+    const body = await response.json();
+    const failed = { error: { json: { message: "合成客户上下文暂时不可读", code: -32603,
+      data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503, path: "customerGroup.getMaster" },
+    } } };
+    if (Array.isArray(body)) body[procedures.indexOf("customerGroup.getMaster")] = failed;
+    await route.fulfill({ response, json: Array.isArray(body) ? body : failed });
+  });
+  await page.reload();
+  await expect(page.getByRole("alert").filter({ hasText: "合成客户上下文暂时不可读" })).toBeVisible();
   await page.getByRole("button", { name: /上传转写文字/ }).click();
   const name = "读取中断原件.txt";
   const original = "虚构读取中断原文\n恢复后保留  双空格、𠮷字与全部字节。";
@@ -844,6 +859,11 @@ test("an interrupted text read retries from the persisted original after refresh
   })).toEqual({ status: "reading", fileStorageId: expect.any(String), bytes: Array.from(Buffer.from(original)) });
   const originals = await originalStorage(page);
   expect(originals.ids).toHaveLength(1);
+  const continueDraft = page.getByRole("button", { name: "继续当前草稿", exact: true });
+  await expect(continueDraft).toBeDisabled();
+  await expect(page.getByRole("button", { name: "重新读取客户", exact: true })).toBeDisabled();
+  await continueDraft.evaluate(button => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!).textFileStatus)).toBe("reading");
   await page.reload();
   await expect(list.getByRole("listitem")).toContainText("文件读取中断");
   await page.getByRole("button", { name: `重新读取 ${name}`, exact: true }).click();
@@ -852,6 +872,13 @@ test("an interrupted text read retries from the persisted original after refresh
   await expect(list.getByRole("listitem")).toHaveCount(1);
   await expect(list.getByRole("listitem")).toContainText("已读取");
   expect(await originalStorage(page)).toEqual(originals);
+  await expect(continueDraft).toBeEnabled();
+  failContext = false;
+  await continueDraft.click();
+  await expect(page.getByRole("button", { name: "已归档草稿", exact: true })).toBeEnabled();
+  await expect(continueDraft).toHaveCount(0);
+  await expect(text).toHaveValue(original);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fde_generate_state:1")!).textFileStatus)).toBeNull();
   await page.reload();
   await expect(text).toHaveValue(original);
   await expect(list.getByRole("listitem")).toContainText(name);
