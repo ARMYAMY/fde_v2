@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CustomerCommitmentSnapshot } from "../contracts/customerConfirmedCommitments";
 import type { MaterialContext } from "../src/components/knowledge-pack/materialContext";
 import type { VisitSummary } from "@contracts/visitAnalysis";
 import type { VisitAnalysisCandidate } from "@contracts/visitAnalysisHistory";
@@ -12,6 +13,7 @@ const api = vi.hoisted(() => ({
   result: vi.fn(), readLatest: vi.fn(), save: vi.fn(), append: vi.fn(), organize: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(),
   projection: vi.fn(), readProjection: vi.fn(), accept: vi.fn(), raw: vi.fn(),
   drafts: [] as CommitmentReviewDraft[], reviewContext: null as CommitmentReviewContext | null,
+  commitments: vi.fn(),
 }));
 vi.mock("react-router", () => ({
   useLocation: () => ({ pathname: "/process-recording", search: "" }), useNavigate: () => api.navigate,
@@ -37,8 +39,8 @@ vi.mock("../src/providers/trpc", () => ({ trpc: {
     getMaterialBatch: { useQuery: () => ({ data: { status: "done", taskId: 5, resultId: 6, content: "合成原文", canOrganize: true,
       visit: { name: "合成客户", slug: "visit-fixture" } }, isLoading: false }) },
     materialResult: { useQuery: () => ({ data: api.result(), isLoading: false, refetch: api.readLatest }) },
+    confirmedCommitments: { useQuery: api.commitments },
     reviewMaterialResult: { useMutation: () => ({ mutateAsync: api.save }) },
-    confirmedCommitments: { useQuery: () => ({ data: null, isFetching: false }) },
     listMaterialBatches: { useQuery: () => ({ data: { canOrganize: true, visit: { name: "合成客户", slug: "visit-fixture" } }, isLoading: false }) },
     appendVisitMaterials: { useMutation: () => ({ mutateAsync: api.append }) },
     organizeMaterialBatch: { useMutation: () => ({ mutateAsync: api.organize }) },
@@ -62,7 +64,7 @@ const appendKey = "fde-material-append:2:1:2";
 const acceptanceKey = `fde-material-acceptance:2:${JSON.stringify(ref)}`;
 const summary = (text: string): VisitSummary => ({ customerSnapshot: text, stageSuggestion: "需求分析", newNeeds: [], attitudeChanges: [],
   commitments: { byCustomer: [], byUs: [] }, riskSignals: [] });
-const result = (text: string, token: string) => ({ ...ref, analysisVersion: 2, summary: summary(text), generatedSummary: summary("原始生成值"),
+const result = (text: string, token: string) => ({ ...ref, materialVersion: ref.version, analysisVersion: 2, summary: summary(text), generatedSummary: summary("原始生成值"),
   candidates: [] as VisitAnalysisCandidate[], delta: null, canReview: true, taskVersion: 10, reviewToken: token });
 let server = result("初始服务端结果", "token-0");
 let host: HTMLDivElement, root: Root;
@@ -111,6 +113,11 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   server = result("初始服务端结果", "token-0");
   api.result.mockImplementation(() => server);
+  const commitments: CustomerCommitmentSnapshot = {
+    ...ref, analysisVersion: server.analysisVersion, archiveSnapshotVersion: "a".repeat(64),
+    canReview: true, canWrite: true, items: [], relatedHistory: [],
+  };
+  api.commitments.mockReturnValue({ data: commitments, error: null, isFetching: false, refetch: vi.fn() });
   api.readLatest.mockImplementation(async () => ({ data: server }));
   api.save.mockImplementation(async (input: { summary: ReturnType<typeof summary> }) => ({ ...server, summary: input.summary, reviewToken: "token-saved" }));
   api.append.mockResolvedValue({ ...appendContext.ref, batchId: 7, version: 2 });
