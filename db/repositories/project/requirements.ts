@@ -84,7 +84,7 @@ function nextCode(
   return `REQ-${String(Number.isFinite(n) ? n : 1).padStart(3, "0")}`;
 }
 
-function operations(tx: AppTransaction) {
+export function requirementOperations(tx: AppTransaction) {
   return {
     access: createRiskAccessReader(tx),
     find: (id: number) => tx.select({ requirement: requirements, isManual })
@@ -110,8 +110,8 @@ function operations(tx: AppTransaction) {
   };
 }
 
-export type RequirementStore = ReturnType<typeof operations>;
+export type RequirementStore = ReturnType<typeof requirementOperations>;
 
 export function writeRequirements<T>(work: (store: RequirementStore) => T) {
-  return getDb().transaction(tx => work(operations(tx)), { behavior: "immediate" });
+  return getDb().transaction(tx => work(requirementOperations(tx)), { behavior: "immediate" });
 }

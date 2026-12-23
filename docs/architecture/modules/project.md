@@ -297,3 +297,11 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 [任务卡片](../../../src/components/project/fusion/TaskCards.tsx) 自动或手动开始改名时固定初始名称、任务版本及项目版本。后台回读不更新编辑基线。名称去除首尾空白后未变则直接退出，不查重、不写入。实际改名按打开时的版本提交，冲突时显示当前名称并保留草稿。用户核对后可按当前版本继续编辑，再次提交时重新查重。[双账号回归](../../../tests/e2e/task-titles.spec.ts) 覆盖断线重连回读后两种入口的失焦行为和冲突恢复。
 
 [需求卡片](../../../src/components/project/fusion/RequirementCard.tsx) 通过 [useRequirementRename](../../../src/features/project/requirements/useRequirementRename.ts) 在打开编辑器时记录原名称、需求版本和项目版本。重连刷新不改变这三项。名称去除首尾空白后未变，只对当前显示的名称查重。改名按原版本提交，冲突后保留草稿并显示当前名称。点击「核对后继续编辑」只更新编辑基准，后续保存仍校验两个版本。[双账号回归](../../../tests/e2e/requirement-titles.spec.ts) 覆盖失焦零写入、同名提示、冲突保稿和核对后重试。
+
+### #380 知识包联合采纳
+
+调用方先按登录账号和请求号回查已授权回执，再在同一 SQLite 写事务中核定来源、决定和真实客户。将明确采纳的字段及子项传入 [applyProjectKnowledgeIn](../../../api/application/project/projectKnowledge.ts)，返回真实 ID 和事务内版本。外层持久化决定、目标、回执和余项，任何异常必须传播到事务边界。项目侧同批次再次直接调用会报冲突，原回执由 #374 返回。只有暂缓或拒绝时跳过本接口。
+
+新增项目复用 [insertProject](../../../db/repositories/project/insertProject.ts)。概览实际差异只记录一次，需求先确认，任务关联只允许同项目未删除且已确认或进行中的一项。任务创建复用 [insertTasksIn](../../../api/application/project/taskRequirements.ts)，风险复用原有人员、状态与版本约束。调用方按返回编号刷新 project.get、project.getOverview、requirement.list、projectPlan.list、projectRisk.list 和时间线。[隔离回归](../../../tests/integration/projectKnowledge.test.ts)覆盖联合回滚、第二账号及旧版本。
+
+回退时关闭知识包项目采纳入口，保留原项目、修订、审计、回执和草稿。不得串调独立事务或向公共路由暴露内部项目适配。
