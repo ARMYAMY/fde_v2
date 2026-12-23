@@ -26,6 +26,7 @@ case "${FDE_CI_LANE:-}" in
 all|backend|quality|browser)
   env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/scratch/home TMPDIR=/scratch/tmp \
     FDE_CI_LANE="$FDE_CI_LANE" \
+    FDE_BROWSER_SHARD="${FDE_BROWSER_SHARD:-}" FDE_BROWSER_SCOPE="${FDE_BROWSER_SCOPE:-full}" \
     node scripts/ci/run-foundation.mjs
   ;;
 deployment)
