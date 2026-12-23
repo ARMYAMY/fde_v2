@@ -499,4 +499,60 @@ describe("CustomerCommitmentReview", () => {
     }]);
     expect(edited.current).toMatchObject({ value: { dueDate } });
   });
+
+  it("keeps an explicit confirmed target comparison but defers date updates linked to unverified history", async () => {
+    const current = row();
+    current.existingItemId = 8;
+    const quote = "本次固定材料再次确认承诺";
+    current.candidate = { ...current.candidate, evidence: {
+      materialVersion: refValue.version, quote, start: 0, end: quote.length,
+    } };
+    const confirmed = record(8, "accepted", editedContent);
+    confirmed.value = { ...confirmed.value, dueDate: "2027-01-10" };
+    confirmed.evidenceSource = { candidateId: 48, sourceVisitId: 7, sourceSummaryId: 18 };
+    const history = record(9, "unverified", editedContent);
+    const saved = snapshot([confirmed, history]);
+    saved.relatedHistory = [{ candidateId: current.candidate.id, itemIds: [history.id], fingerprintCollisionIds: [] }];
+    api.useQuery.mockReturnValue(query(saved));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([current], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: current.candidate.id, operation: "attach_evidence", targetEntityId: confirmed.id }],
+    });
+    expect(candidate().textContent).toContain("冲突");
+    expect(candidate().textContent).toContain("2027-01-10");
+    expect(host.textContent).toContain("该候选关联的历史承诺尚待核实");
+    expect(Array.from(decisionControl(`${editedContent} · 到期日`).options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose(`${editedContent} · 到期日`, "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+  });
+
+  it("still attaches evidence to an explicit confirmed duplicate beside unverified history", async () => {
+    const current = row();
+    current.existingItemId = 8;
+    const quote = "本次固定材料再次确认承诺";
+    current.candidate = { ...current.candidate, evidence: {
+      materialVersion: refValue.version, quote, start: 0, end: quote.length,
+    } };
+    const confirmed = record(8, "accepted", editedContent);
+    confirmed.evidenceSource = { candidateId: 48, sourceVisitId: 7, sourceSummaryId: 18 };
+    const history = record(9, "unverified", editedContent);
+    const saved = snapshot([confirmed, history]);
+    saved.relatedHistory = [{ candidateId: current.candidate.id, itemIds: [history.id], fingerprintCollisionIds: [] }];
+    api.useQuery.mockReturnValue(query(saved));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([current], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: current.candidate.id, operation: "attach_evidence", targetEntityId: confirmed.id }],
+    });
+    expect(candidate().textContent).toContain("重复");
+    expect(Array.from(decisionControl(`${editedContent} · 补充证据`).options).map(option => option.value)).toEqual(["", "attach_evidence", "defer"]);
+    await choose(`${editedContent} · 补充证据`, "attach_evidence");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "attach_evidence",
+      targetId: confirmed.id, targetVersion: confirmed.version,
+    }]);
+    await click("预览档案变更");
+    expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')?.textContent).toContain("新增来源");
+  });
 });

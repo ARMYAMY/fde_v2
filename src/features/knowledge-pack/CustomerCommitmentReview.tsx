@@ -108,6 +108,11 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
         notice: "此候选尚未核实独立新增资格，本轮可暂缓后重新核对。" };
     }
     const target = snapshot.items.find(item => item.id === candidate.source.oldValues[0]?.targetId);
+    const history = snapshot.relatedHistory.find(item => item.candidateId === candidate.source.candidateId);
+    if (candidate.kind === "single" && history?.itemIds.length) {
+      return { ...candidate, kind: "unresolved" as const, before: null,
+        notice: "该候选关联的历史承诺尚待核实，本轮可暂缓后重新核对。" };
+    }
     if (candidate.kind === "single" && !target?.canUpdate) {
       return { ...candidate, kind: "unresolved" as const, before: null, notice: "当前账号可以查看该承诺，覆盖操作需要对应修改权限。" };
     }

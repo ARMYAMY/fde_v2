@@ -806,6 +806,42 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     expect(db.select().from(schema.actionItemEvents).all()).toEqual(before.events);
   });
 
+  it("defers a date update to an explicit accepted target while related same-content history remains unverified", async () => {
+    const { f, target, next } = await sameTargetRound([{ content: firstContent, dueDate: "2027-09-10" }]);
+    const legacy = addLegacy(f, firstContent, { owner: "us", sourceType: "visit_commitment" });
+    const snapshot = await f.owner.client.visitAnalysis.confirmedCommitments.query(next.ref);
+    expect(next.result.generatedSummary.commitments.byCustomer[0].existingItemId).toBe(target.id);
+    expect(snapshot.items.find(item => item.id === target.id)).toMatchObject({ confirmation: "accepted", canUpdate: true });
+    expect(snapshot.items.find(item => item.id === legacy.id)).toMatchObject({ confirmation: "unverified" });
+    expect(snapshot.relatedHistory.find(item => item.candidateId === "commitment:customer:0")?.itemIds).toContain(legacy.id);
+    const update: CommitmentReviewDecision = { ...decision(next, 0), operation: "update",
+      targetId: target.id, targetVersion: target.version, fields: { dueDate: "2027-09-10" } };
+    const before = protectedRecords();
+    await expect(f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [update])))
+      .rejects.toMatchObject({ data: { code: "PRECONDITION_FAILED" } });
+    expect(protectedRecords()).toEqual(before);
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [decision(next, 0, "defer")]));
+    expect(candidateRow(next, 0)).toMatchObject({ status: "pending", reviewReason: "deferred", targetEntityId: target.id });
+    expect(db.select().from(schema.actionItems).all()).toEqual(before.items);
+    expect(db.select().from(schema.actionItemEvents).all()).toEqual(before.events);
+  });
+
+  it("still attaches evidence to an explicit accepted target without adopting related unverified history", async () => {
+    const { f, target, next } = await sameTargetRound([{ content: firstContent, dueDate: null }]);
+    const legacy = addLegacy(f, firstContent, { owner: "us", sourceType: "visit_commitment" });
+    const snapshot = await f.owner.client.visitAnalysis.confirmedCommitments.query(next.ref);
+    expect(snapshot.relatedHistory.find(item => item.candidateId === "commitment:customer:0")?.itemIds).toContain(legacy.id);
+    const attachment: CommitmentReviewDecision = { ...decision(next, 0), operation: "attach_evidence",
+      targetId: target.id, targetVersion: target.version };
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [attachment]));
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, target.id)).get()).toMatchObject({
+      content: target.content, dueDate: target.dueDate, version: target.version + 1,
+    });
+    expect(db.select().from(schema.actionItems).where(eq(schema.actionItems.id, legacy.id)).get()).toEqual(legacy);
+    expect(candidateRow(next, 0)).toMatchObject({ status: "accepted", acceptedEntityId: target.id });
+    expect(db.select().from(schema.actionItemEvents).all().filter(event => event.eventType === "candidate_evidence_attached")).toHaveLength(1);
+  });
+
   it("allows independent creation beside a same-owner same-content milestone with its source fingerprint", async () => {
     const f = await completed();
     const milestone = addLegacy(f, firstContent, { owner: "customer", sourceType: "milestone", sourceRefId: 23,
