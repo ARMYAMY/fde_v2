@@ -37,6 +37,8 @@ M12 首次上传多份转写文字（#55）：页面继续调用现有生成和�
 
 ## 公共影响与维护规则
 
+M05 客户沟通日期排序（#350）由 [CustomerDetail](../../src/pages/CustomerDetail.tsx) 使用 [纯日期规则](../../domain/customer/visitOrder.ts)，沿用读取仓储的实际拜访时间、登记时间、ID 降序。缺失或非法拜访时间置于有效日期后，显示回退到登记时间或时间未记录。显式 visit 选择和最近已整理过滤保留原入口。回归见 [日期边界](../../domain/customer/visitOrder.test.ts) 与 [正式页面](../../tests/e2e/customer-visit-order.spec.ts)。客户权限、读取编排及其他页面逻辑沿原位置继续迁移。
+
 M08 风险人员保存（#254）：[人员用例](../../api/application/project/riskPeople.ts) 组织权限、版本及事务内操作；[纯人员规则](../../domain/project/riskPeople.ts) 处理去重、角色互斥及历史资格；[人员仓储](../../db/repositories/project-risk/riskPeople.ts) 持有 SQL、同步事务及旧 owner 入口适配。验证入口为 [真实 HTTP/SQLite](../../tests/integration/riskPeople.test.ts) 和 [浏览器](../../tests/e2e/risk-people.spec.ts)，与 #253/#256 的共享整合及未验项见 [本单记录](../team/feature-254-risk-people.md)。
 
 M08 风险新增与内容/程度编辑（#253）：[应用编排](../../api/application/project/riskOperations.ts)与[共享权限](../../api/application/project/riskAccess.ts)通过最小操作接口调用[事务仓储](../../db/repositories/project-risk/riskEditingRepository.ts)及[权限读取适配](../../db/repositories/project-risk/riskAccessRepository.ts)；[纯计算](../../domain/project/riskEditing.ts)、[回执哈希](../../api/core/project/riskOperationKey.ts)各归职责层。原路由/页面入口兼容，状态及 AI 接纳链路尚未随本单迁移；边界与联合验收见[任务记录](../tasks/253-risk-editing.md)。
@@ -65,6 +67,8 @@ M08 风险状态/应对与统计（#255）：[状态用例](../../api/applicatio
 风险图片由 [RiskImages功能组件](../../src/features/project/risk/RiskImages.tsx) 和 [上传回执协调](../../src/features/project/risk/riskImageUploads.ts) 经 [projectRiskImages HTTP路由](../../api/routes/projectRiskImages.ts) 调用 [riskImages应用服务](../../api/application/project/riskImages.ts) 与 [riskImagesRepository](../../db/repositories/project/riskImagesRepository.ts)。原fusion组件路径仅兼容转发；应用通过最小操作接口调用仓储，SQL与真实事务留在仓储。复用风险权限及附件底座；关联表、操作回执和文件意向位于 [独立schema](../../db/project-risk-images-schema.ts)。测试及生命周期边界见[项目模块卡](modules/project.md#风险图片256)。
 
 M08 单条风险删除（#257）：交互 `src/features/project/risk/DeleteRiskButton.tsx` / `RiskDeletionCleanup.tsx`，接口 `projectRiskDeletionProcedures`，应用 `deleteRisk`，数据 `db/repositories/project-risk/riskDeletion.ts`；有效过滤接 #255 riskQueries，同批迁移事实搜索SQL到 project仓储。人员/图片/AI历史和升级边界见[任务记录](../tasks/257-risk-deletion.md)。
+
+M06/M12 知识包新建项目与原件关联（#382）先接[编号预留和来源仓储](../../db/repositories/knowledge-pack/projectMaterials.ts)、[升级与接口交接](../deployment/database-bootstrap.md)及[隔离验证](../../tests/integration/knowledgeProjectMaterials.test.ts)。页面采纳、受控暂存和项目资料登记分别由 #374、#381、#380 接入。
 
 M08 资料库仓库信息（#270）：[项目模块卡](modules/project.md#资料库代码仓库270)、[应用用例](../../api/application/project/libraryRepositories.ts)、[事务仓储](../../db/repositories/project/libraryRepositories.ts)、[HTTP 验证](../../tests/integration/libraryRepositories.test.ts)。
 
