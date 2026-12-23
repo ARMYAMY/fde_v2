@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createCanvas } from "@napi-rs/canvas";
 import { loginProjectUser, projectApi } from "../support/projectBrowser";
+import { riskImageEvidence } from "../support/riskImageEvidence";
 
 const canvas = createCanvas(4, 4);
 canvas.getContext("2d").fillRect(0, 0, 4, 4);
@@ -430,6 +431,52 @@ async function recoveryFixture(page: import("@playwright/test").Page, name: stri
   return { root, storage, original, component, close, receipts, open, riskId: risk.id };
 }
 
+test("risk image evidence clears a hover boundary without changing the card or upload receipt", async ({ page }, info) => {
+  const { root, original, component, close, receipts, open } = await recoveryFixture(page, "截图悬停边界");
+  const failed = { state: "failed", image: { ...original, size: png.length, mimeType: "image/png" }, cleanupPending: false };
+  await page.route(url => url.pathname === root || url.pathname.startsWith(root + "/"), route =>
+    route.fulfill({ json: new URL(route.request().url()).pathname === root
+      ? { images: [], pending: [failed] } : failed }));
+  await open();
+  const card = page.getByRole("article", { name: "风险卡片 截图悬停边界", exact: true });
+  await page.mouse.move(0, 0);
+  await card.scrollIntoViewIfNeeded();
+  const box = await card.boundingBox();
+  expect(box).not.toBeNull();
+  // Exercise real desktop hover motion before taking the neutral evidence.
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height - 3);
+  await expect.poll(() => card.evaluate(element =>
+    new DOMMatrixReadOnly(getComputedStyle(element).transform).m42)).toBe(-6);
+  const sample = () => card.evaluate(element => new Promise<Array<{ y: number; transform: string; hovered: boolean }>>(resolve => {
+    const frames: Array<{ y: number; transform: string; hovered: boolean }> = [];
+    const tick = () => {
+      frames.push({ y: element.getBoundingClientRect().y,
+        transform: getComputedStyle(element).transform, hovered: element.matches(":hover") });
+      if (frames.length === 60) resolve(frames);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  const before = await sample();
+  const beforeReceipt = await receipts();
+  const beforeText = await component.innerText();
+  const evidence = await riskImageEvidence(component);
+  const after = await sample();
+  await info.attach("risk-hover-boundary-diagnostics", {
+    body: Buffer.from(JSON.stringify({ before, after }, null, 2)),
+    contentType: "application/json",
+  });
+  await info.attach("risk-hover-boundary-stable", { body: evidence, contentType: "image/png" });
+  expect(before.every(frame => frame.hovered)).toBe(true);
+  expect(after.every(frame => !frame.hovered)).toBe(true);
+  expect(new Set(after.map(frame => frame.y)).size).toBe(1);
+  expect(after[0].y - before.at(-1)!.y).toBeCloseTo(6, 3);
+  await expect(close).toBeVisible();
+  await expect(component.getByRole("button", { name: "放弃本次上传", exact: true })).toBeVisible();
+  expect(await receipts()).toEqual(beforeReceipt);
+  expect(await component.innerText()).toBe(beforeText);
+});
+
 test("original-key retry retires the stale abandon action before the list refresh completes", async ({ page }, info) => {
   const { root, original, component, close, receipts, open, riskId } = await recoveryFixture(page, "隐藏后原编号重试");
   const failed = { state: "failed", image: { ...original, size: png.length, mimeType: "image/png" }, cleanupPending: false };
@@ -455,7 +502,7 @@ test("original-key retry retires the stale abandon action before the list refres
     return route.continue();
   });
   await open();
-  await info.attach("risk-retry-before-dismiss", { body: await component.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await info.attach("risk-retry-before-dismiss", { body: await riskImageEvidence(component), contentType: "image/png" });
   await close.click();
   await expect.poll(receipts).toEqual([{ ...original, dismissed: true }]);
   await page.reload();
@@ -470,7 +517,7 @@ test("original-key retry retires the stale abandon action before the list refres
   for (const width of [1440, 1024, 390, 375]) {
     await page.setViewportSize({ width, height: width < 400 ? 844 : 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await info.attach("risk-retry-" + width, { body: await component.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await info.attach("risk-retry-" + width, { body: await riskImageEvidence(component), contentType: "image/png" });
   }
   const abandon = component.getByRole("button", { name: "放弃本次上传" });
   await expect(abandon).toBeEnabled();
