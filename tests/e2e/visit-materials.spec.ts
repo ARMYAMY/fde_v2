@@ -141,7 +141,11 @@ test("adds first pending materials to a cached standalone master without losing 
   await expect(page.getByText("暂无拜访记录", { exact: true })).toBeVisible();
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "知识包生成", exact: true }).click();
   await page.getByRole("button", { name: /上传转写文字/ }).click();
-  await page.locator("select").filter({ has: page.locator(`option[value="${master.id}"]`) }).selectOption(String(master.id));
+  // A fresh shard can assign an ID that is also a visit number.
+  const customer = page.getByRole("combobox", { name: /^客户名称/ });
+  await expect(customer.locator(`option[value="${master.id}"]`)).toHaveText(name);
+  await customer.selectOption(String(master.id));
+  await expect(customer).toHaveValue(String(master.id));
   await page.getByRole("textbox", { name: "拜访原文" }).fill("虚构主档第一次资料，应保留原行业及身份。");
   await page.getByRole("button", { name: "先保存资料" }).click();
   await page.getByRole("link", { name: "查看沟通记录" }).click();

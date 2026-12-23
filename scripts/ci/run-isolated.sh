@@ -28,6 +28,7 @@ docker run --name fde-checks --init --network none --read-only \
   --tmpfs /scratch:rw,exec,nosuid,nodev,size=3g,mode=1777 \
   --mount "type=bind,src=${source_dir},dst=/source,readonly" \
   --env FDE_CI_LANE --env FDE_VM_ROLLBACK_ONLY --volume /vm-fixture \
+  --env FDE_BROWSER_SHARD --env FDE_BROWSER_SCOPE \
   --mount "type=bind,src=${rollback_dir},dst=/rollback-src,readonly" \
   --tmpfs /release-output:rw,nosuid,nodev,size=96m,mode=1777 \
   --env FDE_RELEASE_COMMIT="$GITHUB_SHA" --env FDE_SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')" \
