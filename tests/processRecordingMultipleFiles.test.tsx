@@ -3,6 +3,8 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storeDraftFile } from "../src/features/knowledge-pack/draftArchive";
+import type { RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
 import { MAX_VISIT_MATERIAL_LENGTH } from "../contracts/visitMaterials";
 
 const api = vi.hoisted(() => ({
@@ -10,12 +12,44 @@ const api = vi.hoisted(() => ({
   extractRawText: vi.fn(),
   saveMaterials: vi.fn(),
   invalidate: vi.fn(),
+  location: { key: "direct", search: "" },
+  master: vi.fn(), directory: vi.fn(), archive: vi.fn(),
 }));
 vi.mock("react-router", () => ({
-  useLocation: () => ({ state: null, search: "" }),
+  useLocation: () => ({ state: null, ...api.location }),
   Link: ({ to, children, ...rest }: { to: string; children?: ReactNode }) => <a href={to} {...rest}>{children}</a>,
 }));
 vi.mock("mammoth", () => ({ default: { extractRawText: api.extractRawText } }));
+vi.mock("../src/features/knowledge-pack/draftArchive", () => {
+  const files = new Map<string, { userId: number; file: File }>();
+  return {
+    storeDraftFile: vi.fn(async (userId: number, file: File, requestedId?: string) => {
+      const id = requestedId ?? `fixture-file-${files.size + 1}`;
+      files.set(id, { userId, file });
+      return id;
+    }),
+    readDraftFile: vi.fn(async (userId: number, id: string) => {
+      const saved = files.get(id);
+      return saved?.userId === userId ? saved.file : null;
+    }),
+    commitDraftFiles: vi.fn(async (_userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => accept(state) ? state : null),
+    hydrateDraft: vi.fn(async (userId: number, state: RecordingDraft) => {
+      const read = (id: string) => {
+        const saved = files.get(id);
+        return saved?.userId === userId ? saved.file : null;
+      };
+      return { ...state,
+        file: state.file ?? (state.audioStorageId ? read(state.audioStorageId) : null),
+        textFiles: state.textFiles.map(entry => ({ ...entry,
+          originalFile: entry.originalFile ?? (entry.fileStorageId ? read(entry.fileStorageId) ?? undefined : undefined),
+        })),
+      };
+    }),
+    archiveDraft: api.archive,
+    listArchivedDrafts: vi.fn(async () => []),
+    readArchivedDraft: vi.fn(async () => null),
+  };
+});
 vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, username: "tester", role: "member" } }) }));
 vi.mock("../src/hooks/useAiServiceStatus", () => ({
   useAiServiceStatus: () => ({ available: true, isLoading: false, isError: false, refetch: vi.fn() }),
@@ -27,7 +61,10 @@ vi.mock("../src/lib/senseaudio", async importOriginal => {
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
     useUtils: () => ({
-      client: { customer: { saveVisitMaterials: { mutate: api.saveMaterials } } },
+      client: {
+        customer: { saveVisitMaterials: { mutate: api.saveMaterials } },
+        customerGroup: { getMaster: { query: api.master }, directory: { query: api.directory } },
+      },
       customer: { list: { invalidate: api.invalidate }, listByName: { invalidate: api.invalidate } },
       customerGroup: { list: { invalidate: api.invalidate }, getMaster: { invalidate: api.invalidate }, directory: { invalidate: api.invalidate } },
     }),
@@ -42,7 +79,7 @@ vi.mock("../src/providers/trpc", () => ({
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
 
-const STORAGE_KEY = "fde_generate_state";
+const STORAGE_KEY = "fde_generate_state:1";
 const draft = { mode: "text", step: "upload", customerName: "虚构多文件客户", customerIndustry: "制造业", visitNumber: 1 };
 let host: HTMLDivElement;
 let root: Root;
@@ -107,9 +144,26 @@ async function upload(files: File[]) {
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
 }
 
+async function drop(files: File[]) {
+  const event = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { files } });
+  await act(async () => { textarea().parentElement!.dispatchEvent(event); });
+  expect(event.defaultPrevented).toBe(true);
+}
+
+async function confirmAction(label: string) {
+  const target = Array.from(document.body.querySelectorAll("button")).find(item => item.textContent?.trim() === label);
+  expect(target, label).toBeDefined();
+  await act(async () => { target!.click(); });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  Object.assign(api.location, { key: "direct", search: "" });
+  api.master.mockResolvedValue({ id: 2 });
+  api.directory.mockResolvedValue([{ id: 2, name: "虚构客户乙", industry: "制造业" }]);
+  api.archive.mockResolvedValue(undefined);
   api.processTranscript.mockResolvedValue('{"customer_summary":"虚构摘要"}');
   api.extractRawText.mockResolvedValue({ value: "虚构 DOCX 正文" });
   api.saveMaterials.mockResolvedValue({ slug: "fictional-visit", customerName: draft.customerName });
@@ -122,6 +176,37 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => { root.unmount(); });
   host.remove();
+});
+
+describe('客户读取失败后的在途文字解析', () => {
+  it('waits for the active file read before continuing the same draft without dropping its parsed text', async () => {
+    Object.assign(api.location, { key: 'context-failed', search: '?newVisitCustomerGroupId=2' });
+    api.master.mockRejectedValueOnce(Error('客户上下文读取失败'));
+    await render();
+    expect(host.textContent).toContain('客户上下文读取失败');
+    const read = deferred<ArrayBuffer>();
+    const original = '仍在解析的原始正文';
+    await upload([file('待读原件.txt', original, () => read.promise)]);
+    const continueDraft = button('继续当前草稿');
+    expect(continueDraft.disabled).toBe(true);
+    expect(button('重新读取客户').disabled).toBe(true);
+    expect(button('已归档草稿').disabled).toBe(true);
+    await click(button('重新读取客户'));
+    expect(api.master).toHaveBeenCalledOnce();
+    await click(continueDraft);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).textFileStatus).toBe('reading');
+    await act(async () => read.resolve(bytes(original)));
+    expect(textarea().value).toBe(original);
+    expect(continueDraft.disabled).toBe(false);
+    await click(continueDraft);
+    expect(textarea().value).toBe(original);
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+    expect(saved.textFileStatus).toBeNull();
+    expect(saved.textFiles).toMatchObject([{ name: '待读原件.txt', status: 'ready', text: original }]);
+    expect(button('使用 AI 生成客户知识包').disabled).toBe(false);
+    await click(button('使用 AI 生成客户知识包'));
+    expect(api.processTranscript.mock.calls[0][0]).toBe(original);
+  });
 });
 
 describe("#55 首次生成的多份转写文字", () => {
@@ -207,6 +292,54 @@ describe("#55 首次生成的多份转写文字", () => {
     expect(api.processTranscript.mock.calls[0][0]).toBe("切换后的正文");
   });
 
+  it("读取目标客户期间的拖放不能写入或改动原草稿", async () => {
+    const identity = deferred<{ id: number }>();
+    api.master.mockReturnValueOnce(identity.promise);
+    Object.assign(api.location, { key: "target-customer", search: "?newVisitCustomerGroupId=2" });
+    await render({ customerGroupId: 1, textInput: "原稿正文", textFiles: [
+      { id: "original", name: "原稿.txt", size: 12, status: "ready", text: "原稿正文" },
+    ] });
+    expect(api.master).toHaveBeenCalledWith({ groupId: 2 });
+    expect(host.querySelector<HTMLFieldSetElement>("fieldset")?.disabled).toBe(true);
+    const before = localStorage.getItem(STORAGE_KEY);
+    await drop([file("等待期间错投.txt", "不能归入原稿")]);
+    expect(storeDraftFile).not.toHaveBeenCalled();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
+    expect(selectedNames()).toEqual(["原稿.txt"]);
+    expect(textarea().value).toBe("原稿正文");
+    await act(async () => identity.resolve({ id: 2 }));
+    await confirmAction("继续原草稿");
+    expect(api.archive).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({ customerGroupId: 1, textInput: "" });
+    expect(textarea().value).toBe("原稿正文");
+  });
+
+  it("归档等待期间的拖放不能改变已保护的完整材料", async () => {
+    await render({ customerGroupId: 1 });
+    const original = file("原稿.txt", "原稿正文");
+    await upload([original]);
+    const protection = deferred<void>();
+    api.archive.mockReturnValueOnce(protection.promise);
+    Object.assign(api.location, { key: "archive-target", search: "?newVisitCustomerGroupId=2" });
+    await act(async () => root.render(<AppProviders><ProcessRecording /></AppProviders>));
+    await confirmAction("归档并切换");
+    expect(api.archive).toHaveBeenCalledTimes(1);
+    expect(host.querySelector<HTMLFieldSetElement>("fieldset")?.disabled).toBe(true);
+    const before = localStorage.getItem(STORAGE_KEY);
+    const storedFiles = vi.mocked(storeDraftFile).mock.calls.length;
+    await drop([file("归档期间错投.md", "不能混入待保护材料")]);
+    expect(vi.mocked(storeDraftFile).mock.calls).toHaveLength(storedFiles);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
+    expect(selectedNames()).toEqual(["原稿.txt"]);
+    const protectedDraft = api.archive.mock.calls[0][1] as RecordingDraft;
+    expect(protectedDraft).toMatchObject({ customerGroupId: 1, textInput: "原稿正文" });
+    expect(protectedDraft.textFiles).toHaveLength(1);
+    expect(protectedDraft.textFiles[0]).toMatchObject({ name: "原稿.txt", text: "原稿正文" });
+    expect(protectedDraft.textFiles[0].originalFile).toBe(original);
+    await act(async () => protection.resolve(undefined));
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({ customerGroupId: 2, textInput: "", textFiles: [] });
+  });
+
   it("手工正文后移除坏文件和待读项仍保留手工正文，迟到结果不复活", async () => {
     const late = deferred<ArrayBuffer>();
     await render();
@@ -271,8 +404,22 @@ describe("#55 首次生成的多份转写文字", () => {
     await render();
     await upload([file("保留.md", "有效正文"), large]);
     expect(read).not.toHaveBeenCalled();
+    expect(vi.mocked(storeDraftFile).mock.calls.map(([, stored]) => stored.name)).toEqual(["保留.md"]);
     expect(host.textContent).toContain("文件大小超过 5MB");
     expect(textarea().value).toBe("有效正文");
+    expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
+    expect(api.processTranscript).not.toHaveBeenCalled();
+  });
+
+  it("不支持的格式在持久保存前拒绝，保留手工正文", async () => {
+    const read = vi.fn(async () => bytes("不应读取"));
+    await render();
+    await fill("已有手工正文");
+    await upload([file("不支持.pdf", "", read)]);
+    expect(read).not.toHaveBeenCalled();
+    expect(storeDraftFile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("不支持的文件格式");
+    expect(textarea().value).toBe("已有手工正文");
     expect(button("使用 AI 生成客户知识包").disabled).toBe(true);
     expect(api.processTranscript).not.toHaveBeenCalled();
   });

@@ -1,5 +1,6 @@
+import { insertProject } from "@db/repositories/project/insertProject";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, like, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   customerGroups,
   projectMembers,
@@ -24,28 +25,10 @@ import {
 import { enqueueDomainEvent } from "./domainOutbox";
 import { conflict, editableProject, notFound } from "../application/project/writeAccess";
 import { writeAudit, writeStateHistory } from "../repositories/projectWriteRepository";
-import type { ProjectWriteTransaction } from "../repositories/projectWriteRepository";
 
 export { updateProject } from "../application/project/updateProject";
 
 type ProjectRow = typeof projects.$inferSelect;
-type ProjectTx = ProjectWriteTransaction;
-
-function projectCode(tx: ProjectTx) {
-  const year = new Date().getFullYear();
-  const prefix = `FDE-${year}-`;
-  const latest = tx
-    .select({ code: projects.code })
-    .from(projects)
-    .where(like(projects.code, `${prefix}%`))
-    .orderBy(desc(projects.code))
-    .limit(1)
-    .get();
-  const sequence = latest
-    ? Number.parseInt(latest.code.slice(prefix.length), 10) + 1
-    : 1;
-  return `${prefix}${String(Number.isFinite(sequence) ? sequence : 1).padStart(4, "0")}`;
-}
 
 async function approvedUserOrThrow(userId: number) {
   const row = await getDb()
@@ -110,59 +93,7 @@ export async function createProject(
   if (!group[0])
     throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
 
-  return getDb().transaction(tx => {
-    const code = projectCode(tx);
-    const created = tx
-      .insert(projects)
-      .values({
-        code,
-        customerGroupId: input.customerGroupId,
-        name: input.name,
-        businessType: input.businessType,
-        stageId: input.stageId ?? null,
-        accessLevel: input.accessLevel,
-        objective: input.objective ?? null,
-        ownerUserId: input.ownerUserId,
-        riskLevel: input.riskLevel,
-        startAt: input.startAt ?? null,
-        dueAt: input.dueAt ?? null,
-      })
-      .returning()
-      .get();
-    tx.insert(projectMembers)
-      .values({
-        projectId: created.id,
-        userId: input.ownerUserId,
-        // 负责人身份由 projects.owner_user_id 决定；成员角色记录实际工作职责。
-        role: input.ownerMemberRole ?? "fde",
-        canViewConfidential: 1,
-        createdBy: actor.id,
-      })
-      .run();
-    writeStateHistory(tx, created.id, "created", actor.id, null, {
-      businessType: created.businessType,
-      status: created.status,
-      stageId: created.stageId,
-      ownerUserId: created.ownerUserId,
-      accessLevel: created.accessLevel,
-    });
-    writeAudit(tx, actor.id, "project", created.id, "project.created", null, {
-      code: created.code,
-      customerGroupId: created.customerGroupId,
-      ownerUserId: created.ownerUserId,
-    });
-    enqueueDomainEvent(tx, {
-      eventType: "project.created",
-      aggregateType: "project",
-      aggregateId: created.id,
-      aggregateVersion: created.version,
-      payload: {
-        projectId: created.id,
-        customerGroupId: created.customerGroupId,
-      },
-    });
-    return created;
-  });
+  return getDb().transaction(tx => insertProject(tx, actor, input));
 }
 
 export async function changeProjectStage(

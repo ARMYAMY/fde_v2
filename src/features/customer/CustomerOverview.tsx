@@ -7,10 +7,11 @@ type CustomerOverviewProps = {
   model: CustomerOverviewModel;
   onOpenMeeting?: () => void;
   onOpenMaterials?: () => void;
+  moduleStatus?: ReactNode;
   archive?: ReactNode;
 };
 
-export default function CustomerOverview({ model, onOpenMeeting, onOpenMaterials, archive }: CustomerOverviewProps) {
+export default function CustomerOverview({ model, onOpenMeeting, onOpenMaterials, moduleStatus, archive }: CustomerOverviewProps) {
   const statements = model.contacts.filter(contact => contact.attitude.trim());
 
   return (
@@ -55,7 +56,7 @@ export default function CustomerOverview({ model, onOpenMeeting, onOpenMaterials
                   <dt>当前推进</dt>
                   <dd>{model.workflow || <span className="customer-overview__empty">{onOpenMeeting ? '推进情况请在单次会议中查看' : '整理拜访后可查看推进情况'}</span>}</dd>
                 </div>
-                {model.businessPains.length > 0 && (
+                {!moduleStatus && model.businessPains.length > 0 && (
                   <div className="customer-overview__row">
                     <dt>已记录痛点</dt>
                     <dd>{model.businessPains.map((pain, index) => <p key={index}>{pain}</p>)}</dd>
@@ -69,8 +70,9 @@ export default function CustomerOverview({ model, onOpenMeeting, onOpenMaterials
             <section className="customer-overview__block">
               <h2 className="customer-overview__title">
                 <Lightbulb aria-hidden="true" />痛点与潜在 POC 场景
-                {model.scenes.length > 0 && <span className="customer-overview__count">{model.scenes.length}</span>}
+                {!moduleStatus && model.scenes.length > 0 && <span className="customer-overview__count">{model.scenes.length}</span>}
               </h2>
+              {moduleStatus ?? <>
               {model.scenes.length === 0 && <p className="customer-overview__empty">暂无已记录的 POC 场景</p>}
               {model.scenes.map((scene, index) => (
                 <details className="customer-overview__scene" key={`${scene.name}:${index}`} open={index === 0}>
@@ -89,6 +91,7 @@ export default function CustomerOverview({ model, onOpenMeeting, onOpenMaterials
                   </dl>
                 </details>
               ))}
+              </>}
             </section>
             <details className="customer-overview__block customer-overview__fold">
               <summary>

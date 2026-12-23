@@ -182,4 +182,23 @@ describe('客户概览布局', () => {
     await act(async () => button('查看累计依据').click());
     expect(openArchive).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['status', 'alert'])('模块读取%s保留摘要、联系人和独立累计档案', async role => {
+    const model = sampleModel();
+    const openArchive = vi.fn();
+    await render(<CustomerOverview
+      model={model}
+      moduleStatus={<p role={role}>业务模块正在等待重读</p>}
+      archive={<button type="button" onClick={openArchive}>读取累计资料</button>}
+    />);
+
+    expect(host.querySelector(`[role="${role}"]`)?.textContent).toBe('业务模块正在等待重读');
+    expect(host.textContent).toContain(model.summary);
+    expect(host.textContent).toContain(model.contacts[0].name);
+    expect(host.textContent).not.toContain(model.businessPains[0]);
+    expect(host.textContent).not.toContain(model.scenes[0].name);
+    expect(host.textContent).not.toContain('暂无已记录的 POC 场景');
+    await act(async () => button('读取累计资料').click());
+    expect(openArchive).toHaveBeenCalledTimes(1);
+  });
 });

@@ -149,6 +149,8 @@ for (const procedure of ["pocScenario.listByCustomer", "painPoint.listByCustomer
     await page.goto(`/#/customers/profile?groupId=${master.id}`);
     const alert = page.getByRole("alert").filter({ hasText: "客户业务资料读取失败" });
     await expect(alert).toBeVisible();
+    await expect(page.getByText("虚构客户的已整理拜访资料", { exact: true })).toBeVisible();
+    await expect(page.getByText("客户累积档案尚未接通", { exact: false })).toBeVisible();
     await expect(page.getByText("暂无已记录的 POC 场景", { exact: true })).toHaveCount(0);
     expect(await api.pocScenario.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePocs);
     expect(await api.painPoint.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePains);
@@ -160,6 +162,79 @@ for (const procedure of ["pocScenario.listByCustomer", "painPoint.listByCustomer
     await expect(overview.getByText("虚构正式痛点｜读取重试", { exact: true })).toBeVisible();
     expect(await api.pocScenario.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePocs);
     expect(await api.painPoint.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePains);
+  });
+}
+
+test("the header opens the latest visit and clears the older material selection", async ({ page }) => {
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const name = `虚构最近拜访跳转 ${randomUUID()}`;
+  const master = await api.customerGroup.createMaster.mutate({ name });
+  const recentAt = Math.floor(Date.now() / 1000) - 60;
+  const earlier = await api.customer.saveVisitMaterials.mutate({
+    submissionId: randomUUID(), customerGroupId: master.id, visitNumber: 1,
+    visitAt: recentAt - 86400, content: "较早一次拜访的原文",
+  });
+  const recent = await api.customer.saveVisitMaterials.mutate({
+    submissionId: randomUUID(), customerGroupId: master.id, visitNumber: 2,
+    visitAt: recentAt, content: "最近一次拜访的原文",
+  });
+  await page.goto(`/#/customers/profile?groupId=${master.id}&view=visits&visit=${earlier.slug}&materialBatch=1&materialVersion=1`);
+  await expect(page.getByRole("button", { name: /第1次拜访/, pressed: true })).toBeVisible();
+  await page.getByRole("button", { name: "查看最近拜访", exact: true }).click();
+  await expect(page.getByRole("button", { name: /第2次拜访/, pressed: true })).toBeVisible();
+  const params = new URLSearchParams(new URL(page.url()).hash.split("?")[1]);
+  expect(params.get("groupId")).toBe(String(master.id));
+  expect(params.get("visit")).toBe(recent.slug);
+  expect(params.has("materialBatch")).toBe(false);
+  expect(params.has("materialVersion")).toBe(false);
+  await page.getByText("查看原文", { exact: true }).click();
+  await expect(page.getByText("最近一次拜访的原文", { exact: true })).toBeVisible();
+  await expect(page.getByText("较早一次拜访的原文", { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /第2次拜访/, pressed: true })).toBeVisible();
+});
+
+for (const width of [390, 375]) {
+  test(`long master fields remain visible inside the header at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await loginProjectUser(page);
+    const api = projectApi(page);
+    const industry = "Industry".repeat(12);
+    const follower = "Follower".repeat(12);
+    const master = await api.customerGroup.createMaster.mutate({
+      name: `虚构长字段客户 ${randomUUID()}`, industry,
+    });
+    // Exercise long display text without changing shared fixture users or authorization fields.
+    await page.route("**/api/trpc/*customerGroup.getMaster*", async route => {
+      const response = await route.fetch();
+      const results = await response.json();
+      const paths = decodeURIComponent(new URL(route.request().url()).pathname).split("/").pop()!.split(",");
+      const index = paths.indexOf("customerGroup.getMaster");
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(results[index].result.data.json.industry).toBe(industry);
+      results[index].result.data.json.initialFollowerName = follower;
+      await route.fulfill({ response, json: results });
+    });
+    await page.goto(`/#/customers/profile?groupId=${master.id}`);
+    const header = page.locator('[aria-label="客户主档"]');
+    for (const text of [industry, follower]) {
+      const field = header.getByText(text, { exact: true });
+      await expect(field).toBeVisible();
+      expect(await field.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return element.scrollWidth <= element.clientWidth + 1 &&
+          Array.from(range.getClientRects()).every(rect =>
+            rect.left >= box.left - 1 && rect.right <= box.right + 1 &&
+            rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1 &&
+            rect.left >= 0 && rect.right <= window.innerWidth);
+      })).toBe(true);
+    }
+    await testInfo.attach(`customer-header-long-fields-${width}`, {
+      body: await header.screenshot(), contentType: "image/png",
+    });
   });
 }
 

@@ -1,5 +1,6 @@
 import { useState, useMemo, type ComponentProps } from 'react';
 import { useParams, Link, useNavigate, useSearchParams, useLocation, createPath } from 'react-router';
+import { newVisitPath } from '@/features/knowledge-pack/newVisitContext';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
 import VisitMaterialBatches from '@/components/customer/VisitMaterialBatches';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { trpc, type RouterOutputs } from '@/providers/trpc';
 import { PENDING_VISIT_MATERIALS } from '@contracts/visitMaterials';
+import { compareVisitsByDate, validDate } from '../../domain/customer/visitOrder';
 import { useConfirm } from '@/components/common/AppConfirm';
 import { useAuth } from '@/hooks/useAuth';
 import { useNotify } from '@/components/common/AppNotifications';
@@ -46,7 +48,7 @@ import StakeholderCard from '@/components/customer/StakeholderCard';
 import CustomerOwnerDialog from '@/components/customer/CustomerOwnerDialog';
 import CustomerMasterDialog from '@/components/customer/CustomerMasterDialog';
 import CustomerOverview from '@/features/customer/CustomerOverview';
-import { customerOverviewModel, overviewVisitDate } from '@/features/customer/customerOverviewModel';
+import { customerOverviewModel } from '@/features/customer/customerOverviewModel';
 import type {
   PainPoint, AiOpportunity, TalkTrack,
   FaqItem, RiskItem, PocScenario,
@@ -91,6 +93,13 @@ const asArr = <T,>(v: unknown, fallback: T[] = []): T[] => {
   if (Array.isArray(v)) return v as T[];
   return fallback;
 };
+
+function formatVisitTime(visit: { visitAt: Date | null; createdAt: Date | null }): string {
+  const visitAt = validDate(visit.visitAt);
+  if (visitAt) return `拜访时间 ${visitAt.toLocaleString('zh-CN')}`;
+  const createdAt = validDate(visit.createdAt);
+  return createdAt ? `登记时间 ${createdAt.toLocaleString('zh-CN')}` : '时间未记录';
+}
 
 export default function CustomerDetail() {
   const location = useLocation();
@@ -168,14 +177,9 @@ export default function CustomerDetail() {
     (!!fallbackName && fallbackVisitsQuery.isLoading);
   const customerName = fallbackName || routeName;
 
-  // Sort visits by createdAt desc (newest first)
   const sortedVisits = useMemo(() => {
     if (!allVisits) return [];
-    return [...allVisits].sort((a, b) => {
-      const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return tB - tA;
-    });
+    return [...allVisits].sort(compareVisitsByDate);
   }, [allVisits]);
 
   const confirmedVisit = sortedVisits.find(visit => visit.source !== PENDING_VISIT_MATERIALS);
@@ -186,18 +190,19 @@ export default function CustomerDetail() {
     ?? confirmedVisit ?? sortedVisits[0];
   const isPendingVisit = customer?.source === PENDING_VISIT_MATERIALS;
 
-  // ── 写权限：本人拜访可写、他人拜访只读、管理员全量 ──
+  // 业务子项优先使用主档负责人；组职责与拜访整条删除另行判定。
   const groupId = customer?.customerGroupId ?? 0;
   const groupAccess = trpc.customerGroup.getBusinessState.useQuery(
     { groupId },
     { enabled: groupId > 0, retry: false }
   );
   const canWriteVisit = Boolean(
-    user && (isAdmin || (customer?.userId != null && customer.userId === user.id))
+    user && (isAdmin || (master?.ownerUserId != null ? master.ownerUserId === user.id : customer?.userId === user.id))
   );
   const canWriteGroup = Boolean(
     user && (isAdmin || groupAccess.data?.canWrite === true)
   );
+  const canEditGroupChild = master?.ownerUserId != null ? canWriteVisit : canWriteGroup;
   const canDeleteVisit = Boolean(isAdmin);
 
   // ── Data from selected visit ──
@@ -367,15 +372,15 @@ export default function CustomerDetail() {
             <Users className="mt-1 size-7 shrink-0 text-[#ed1c24]" aria-hidden="true" />
             <span className="min-w-0 break-all">{name}</span>
           </h1>
-          {master ? <CustomerMasterSummary master={master} onOpenVisits={() => changeView('visits')} /> :
+          {master ? <CustomerMasterSummary master={master} onOpenVisits={() => changeView('visits', { visit: sortedVisits[0]?.slug })} /> :
             <p className="mt-3 text-sm text-slate-500">{industry}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          {master && confirmedVisit && <VisitBriefDrawer customerGroupId={master.id} customerName={name} canWrite={canWriteGroup} />}
+          {master && confirmedVisit && <VisitBriefDrawer customerGroupId={master.id} customerName={name} canWrite={canEditGroupChild} />}
           {master && user && master.canWrite && <CustomerMasterDialog master={master} trigger={
             <Button variant="outline" size="sm"><Pencil className="size-4" />编辑客户资料</Button>
           } />}
-          <Button asChild size="sm"><Link to="/process-recording" state={{ knowledgePackFrom: createPath(location) }}><Plus className="size-4" />记录拜访</Link></Button>
+          <Button asChild size="sm"><Link to={master?.id ? newVisitPath(master.id, createPath(location)) : '/process-recording'} state={{ knowledgePackFrom: createPath(location) }}><Plus className="size-4" />记录拜访</Link></Button>
         </div>
       </header>
 
@@ -391,23 +396,24 @@ export default function CustomerDetail() {
         })}
       </nav>
 
-      {mainView === 'overview' && !meetingMode && (modulesLoading ?
-        <p role="status" className="py-8 text-sm text-slate-500">正在读取客户业务资料…</p> : modulesError ?
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
-          <p>客户业务资料读取失败，请重试。</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={() => { void reloadOverview(); }}>
-            重新读取业务资料
-          </Button>
-        </div> : <CustomerOverview
+      {mainView === 'overview' && !meetingMode && <CustomerOverview
         model={customerOverviewModel(confirmedVisit, { pocScenarios, painPoints })}
         onOpenMeeting={confirmedVisit ? () => changeView('overview', { meeting: true, visit: confirmedVisit.slug }) : undefined}
         onOpenMaterials={confirmedVisit ? () => changeView('visits', { visit: confirmedVisit.slug }) : undefined}
+        moduleStatus={modulesLoading ?
+          <p role="status" className="py-8 text-sm text-slate-500">正在读取客户业务资料…</p> : modulesError ?
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
+            <p>客户业务资料读取失败，请重试。</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => { void reloadOverview(); }}>
+              重新读取业务资料
+            </Button>
+          </div> : undefined}
         archive={
         <SectionCard title="累积判断">
           <p className="text-sm text-zinc-500">客户累积档案尚未接通，当前可查看客户主档和各次沟通资料。</p>
         </SectionCard>
         }
-      />)}
+      />}
 
       {mainView === 'projects' && (master ? <CustomerRelatedProjects groupId={master.id} /> :
         <SectionCard title="关联项目"><p className="text-sm text-zinc-500">该历史客户尚未关联客户主档，暂无可汇总的项目。</p></SectionCard>)}
@@ -420,7 +426,7 @@ export default function CustomerDetail() {
               onClick={() => changeView('visits', { visit: visit.slug })}
               className={`min-w-0 rounded-lg border p-4 text-left ${customer?.slug === visit.slug ? 'border-red-600 bg-red-50/40' : 'border-zinc-200 hover:border-zinc-400'}`}>
               <span className="block break-words text-sm font-medium">{visit.visitNumber ? `第${visit.visitNumber}次拜访` : visit.meetingContext || `拜访 #${sortedVisits.length - index}`}{visit.visitPurpose ? ` · ${visit.visitPurpose}` : ''}</span>
-              <span className="mt-2 block text-xs text-zinc-500">{visit.visitAt ? `拜访时间 ${new Date(visit.visitAt).toLocaleString('zh-CN')}` : visit.createdAt ? `登记时间 ${new Date(visit.createdAt).toLocaleString('zh-CN')}` : '时间未记录'}</span>
+              <span className="mt-2 block text-xs text-zinc-500">{formatVisitTime(visit)}</span>
               <span className="mt-2 block text-xs text-zinc-600">{visit.source === PENDING_VISIT_MATERIALS ? '已保存，待整理' : '已有沟通资料'}</span>
             </button>)}
           </div>
@@ -464,7 +470,7 @@ export default function CustomerDetail() {
             </div>
             <div className="flex flex-wrap gap-2">
               {!master && customer?.customerGroupId != null && confirmedVisit && (
-                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canWriteGroup} />
+                <VisitBriefDrawer customerGroupId={customer.customerGroupId} customerName={name} canWrite={canEditGroupChild} />
               )}
               {customer?.customerGroupId != null && (
                 <LegacyRecordsDrawer customerGroupId={customer.customerGroupId} />
@@ -512,8 +518,8 @@ export default function CustomerDetail() {
                     {v.visitNumber ? `第${v.visitNumber}次拜访${v.visitPurpose ? ` - ${v.visitPurpose}` : ''}` : (v.meetingContext || `拜访 #${sortedVisits.length - i}`)}
                     {v.source === PENDING_VISIT_MATERIALS ? (
                       <span className="ml-2">已保存，待整理</span>
-                    ) : v.createdAt && (
-                      <span className="ml-1 opacity-60">{new Date(v.createdAt).toLocaleDateString('zh-CN')}</span>
+                    ) : (
+                      <span className="ml-1 opacity-60">{validDate(v.visitAt)?.toLocaleDateString('zh-CN') ?? formatVisitTime(v)}</span>
                     )}
                   </button>
                 ))}
@@ -850,7 +856,7 @@ export default function CustomerDetail() {
 
         {/* Milestones */}
         <TabsContent value="milestones" className="space-y-4">
-          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canWriteGroup : canWriteVisit} />
+          <CustomerMilestones customerId={numericId || 0} customerGroupId={customer?.customerGroupId} canWrite={customer?.customerGroupId != null ? canEditGroupChild : canWriteVisit} />
         </TabsContent>
       </Tabs>
       </>}
@@ -864,14 +870,14 @@ function CustomerMasterSummary({ master, onOpenVisits }: {
   onOpenVisits: () => void;
 }) {
   return (
-    <div aria-label="客户主档" className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm text-slate-500">
-      <dl className="flex flex-wrap items-center gap-x-5 gap-y-3">
-        <div><dt className="sr-only">所属行业</dt><dd className="rounded-md bg-slate-100 px-2.5 py-1.5">{master.industry ?? '行业未记录'}</dd></div>
-        <div className="flex gap-1"><dt>重点方向阶段 ·</dt><dd>{master.focusStageName || '待明确'}</dd></div>
-        <div className="flex gap-1"><dt><span className="sr-only">客户负责人</span><span aria-hidden="true">跟进人</span></dt><dd>{master.initialFollowerName || '未指定'}</dd></div>
-        <div className="flex gap-1"><dt>最近拜访</dt><dd><button type="button" onClick={onOpenVisits} className="text-left hover:text-[#ed1c24]">
-          {master.lastVisitAt ? overviewVisitDate({ visitAt: master.lastVisitAt }).replace('拜访 ', '') : '—'}
-        </button></dd></div>
+    <div aria-label="客户主档" className="mt-3 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3 text-sm text-slate-500">
+      <dl className="flex min-w-0 max-w-full flex-wrap items-center gap-x-5 gap-y-3">
+        <div className="min-w-0 max-w-full"><dt className="sr-only">所属行业</dt><dd className="break-all rounded-md bg-slate-100 px-2.5 py-1.5">{master.industry ?? '行业未记录'}</dd></div>
+        <div className="flex min-w-0 max-w-full gap-1"><dt className="shrink-0">重点方向阶段 ·</dt><dd className="min-w-0 break-all">{master.focusStageName || '待明确'}</dd></div>
+        <div className="flex min-w-0 max-w-full gap-1"><dt className="shrink-0"><span className="sr-only">客户负责人</span><span aria-hidden="true">跟进人</span></dt><dd className="min-w-0 break-all">{master.initialFollowerName || '未指定'}</dd></div>
+        <div className="flex gap-1"><dt>最近拜访</dt><dd>{master.visits.length > 0 ? <button type="button" onClick={onOpenVisits} aria-label="查看最近拜访" className="text-left hover:text-[#ed1c24]">
+          {validDate(master.lastVisitAt)?.toLocaleDateString('zh-CN') ?? '—'}
+        </button> : '—'}</dd></div>
         <div><dt className="sr-only">拜访数</dt><dd>{master.visits.length} 次拜访</dd></div>
       </dl>
       {master.canTransferOwner && <CustomerOwnerDialog key={master.id + ':' + master.ownerUserId} master={master} />}
@@ -917,7 +923,7 @@ function PendingVisitMaterials({ visitId, customerGroupId, isRegisteredVisit = f
   return (<>
     <SectionCard title="拜访资料">
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        <div><dt className="text-zinc-500">拜访时间</dt><dd>{visitAt ? new Date(visitAt).toLocaleString('zh-CN') : '—'}</dd></div>
+        <div><dt className="text-zinc-500">拜访时间</dt><dd>{validDate(visitAt)?.toLocaleString('zh-CN') ?? '—'}</dd></div>
         <div><dt className="text-zinc-500">拜访目的</dt><dd>{purpose || '—'}</dd></div>
         {materials.data && <>
           <div><dt className="text-zinc-500">参与人</dt><dd>{materials.data.participants || '—'}</dd></div>
