@@ -269,13 +269,14 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
       summary={parsedSummary.success ? parsedSummary.data : null} disabled={busy || !!pending || !projection || !value.canReview || token !== value.reviewToken}
       candidateBindings={projection?.items}
       processedCandidateIds={projection?.items.filter(item => item.status === "accepted" || item.status === "rejected").map(item => item.candidateId)}
-      unavailableCandidateIds={projection?.items.filter(item => item.version == null).map(item => item.candidateId)}
+      unavailableCandidateIds={projection?.items.filter(item => item.version == null || !item.hasFixedBinding).map(item => item.candidateId)}
       onReviewChange={(drafts, context) => {
         if (!context || !projection || !parsedSummary.success || drafts.length === 0) { setPrepared(null); return; }
         const decisions: CommitmentReviewDecision[] = [];
         for (const draft of drafts) {
           const candidate = projection.items.find(item => item.candidateId === draft.candidateId);
-          if (candidate?.status === "pending" && candidate.version != null) {
+          if (candidate?.status === "pending" && candidate.version != null
+            && (draft.operation === "defer" || candidate.hasFixedBinding === true)) {
             decisions.push({ ...draft, expectedCandidateVersion: candidate.version });
           } else if (draft.operation === "defer" && candidate?.status === "unmapped") {
             decisions.push(draft);

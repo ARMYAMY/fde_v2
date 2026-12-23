@@ -98,11 +98,14 @@ function materialCandidatesIn(tx: AppTransaction, actor: CustomerActor,
   ref: VisitMaterialResultReference, allowLegacy = false) {
   const currentActor = activeActor(tx, actor);
   const { result } = readMaterialResultIn(tx, currentActor, ref);
-  const bindings = matchingBindings(tx, ref, result, fixedCandidatesIn(tx, ref), allowLegacy);
+  const rows = fixedCandidatesIn(tx, ref);
+  const fixedBindings = matchingBindings(tx, ref, result, rows);
+  const bindings = allowLegacy ? matchingBindings(tx, ref, result, rows, true) : fixedBindings;
   const deferred = new Set(deferredUnmappedIn(tx, ref.summaryId).map(row => row.decision?.candidateId));
   return { items: [...bindings].map(([candidateId, row]) => ({
     candidateId, extractionCandidateId: row?.id ?? null, version: row?.version ?? null,
     operation: row?.operation ?? null, targetEntityId: row?.targetEntityId ?? null,
+    hasFixedBinding: row !== null && fixedBindings.get(candidateId)?.id === row.id,
     status: row?.status ?? "unmapped", decision: row?.reviewReason === "deferred" || ((!row || row.status === "pending") && deferred.has(candidateId)) ? "defer" : null,
     acceptedEntityId: row?.acceptedEntityId ?? null, reason: allowLegacy && !result.candidateBindings && row ? null : bindingReason(result, candidateId, row),
   })) };

@@ -11,7 +11,7 @@ import type { CommitmentReviewContext } from "../src/features/knowledge-pack/Cus
 
 const api = vi.hoisted(() => ({
   result: vi.fn(), readLatest: vi.fn(), save: vi.fn(), append: vi.fn(), organize: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(),
-  projection: vi.fn(), readProjection: vi.fn(), accept: vi.fn(), raw: vi.fn(), reviewBindings: vi.fn(),
+  projection: vi.fn(), readProjection: vi.fn(), accept: vi.fn(), raw: vi.fn(), reviewBindings: vi.fn(), reviewUnavailable: vi.fn(),
   drafts: [] as CommitmentReviewDraft[], reviewContext: null as CommitmentReviewContext | null,
   commitments: vi.fn(),
 }));
@@ -47,12 +47,14 @@ vi.mock("../src/providers/trpc", () => ({ trpc: {
   },
 } }));
 vi.mock("../src/features/knowledge-pack/CustomerCommitmentReview", () => ({
-  CustomerCommitmentReview: ({ onReviewChange, disabled, candidateBindings }: {
+  CustomerCommitmentReview: ({ onReviewChange, disabled, candidateBindings, unavailableCandidateIds }: {
     onReviewChange?: (drafts: readonly CommitmentReviewDraft[], context: CommitmentReviewContext | null) => void;
     disabled?: boolean;
     candidateBindings?: readonly { candidateId: string; operation: string | null; targetEntityId: number | null }[];
+    unavailableCandidateIds?: readonly string[];
   }) => {
     api.reviewBindings(candidateBindings);
+    api.reviewUnavailable(unavailableCandidateIds);
     return <button type="button" disabled={disabled} onClick={() => onReviewChange?.(api.drafts, api.reviewContext)}>选择合成承诺处置</button>;
   },
 }));
@@ -232,7 +234,8 @@ function prepareAcceptance() {
   server.candidates = [{ id: "commitment:customer:0", category: "commitment", content: entry.content, owner: "customer", dueDate: null,
     evidence: { materialVersion: ref.version, quote: entry.evidence.quote, start: 0, end: entry.evidence.quote.length } }];
   api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
-    version: 7, status: "pending", decision: null, acceptedEntityId: null, reason: null, operation: "create", targetEntityId: null }] });
+    version: 7, status: "pending", decision: null, acceptedEntityId: null, reason: null,
+    operation: "create", targetEntityId: null, hasFixedBinding: true }] });
   api.drafts = [{ candidateId: "commitment:customer:0", candidateVersion: server.analysisVersion, operation: "create" }];
   api.reviewContext = { archiveSnapshotVersion: "b".repeat(64), reviewKey: "fixed-archive-round" };
 }
@@ -259,6 +262,31 @@ it("R3 binds the selected fixed analysis, archive and actual candidate version i
   expect(api.save).not.toHaveBeenCalled();
 });
 
+it("R3 keeps a legacy candidate with a readable version out of adoption while preserving its deferral", async () => {
+  prepareAcceptance();
+  api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
+    version: 7, status: "pending", decision: null, acceptedEntityId: null, reason: null,
+    operation: "create", targetEntityId: null, hasFixedBinding: false }] });
+  await mount();
+  expect(api.reviewUnavailable).toHaveBeenLastCalledWith(["commitment:customer:0"]);
+  await click(button("选择合成承诺处置"));
+  expect(button("确认采用并保存").disabled).toBe(true);
+  await click(button("确认采用并保存"));
+  expect(api.accept).not.toHaveBeenCalled();
+  expect(localStorage.getItem(acceptanceKey)).toBeNull();
+
+  api.drafts = [{ candidateId: "commitment:customer:0", candidateVersion: server.analysisVersion, operation: "defer" }];
+  await click(button("选择合成承诺处置"));
+  expect(button("确认采用并保存").disabled).toBe(false);
+  await click(button("确认采用并保存"));
+  expect(api.accept).toHaveBeenCalledOnce();
+  expect(api.accept.mock.calls[0][0].decisions).toEqual([
+    { candidateId: "commitment:customer:0", candidateVersion: 2, operation: "defer", expectedCandidateVersion: 7 },
+  ]);
+  expect(host.textContent).toContain("已采用 0 项，暂缓 1 项");
+  expect(api.save).not.toHaveBeenCalled();
+});
+
 it("R3 restores the complete lost-response request after refresh and retries its original versions", async () => {
   prepareAcceptance();
   api.accept.mockRejectedValueOnce(Error("合成采用响应丢失"));
@@ -268,7 +296,8 @@ it("R3 restores the complete lost-response request after refresh and retries its
   expect(host.textContent).toContain("原采用请求和核对草稿已保留");
   server = { ...server, reviewToken: "d".repeat(64), taskVersion: 11 };
   api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
-    version: 12, status: "accepted", decision: null, acceptedEntityId: 90, reason: null }] });
+    version: 12, status: "accepted", decision: null, acceptedEntityId: 90, reason: null,
+    operation: "create", targetEntityId: null, hasFixedBinding: true }] });
   await refresh();
   expect(button("确认采用并保存").disabled).toBe(true);
   expect(button("选择合成承诺处置").disabled).toBe(true);
@@ -285,7 +314,8 @@ it("R3 invalidates an old selection when the server candidate version changes an
   await mount(); await click(button("选择合成承诺处置"));
   expect(button("确认采用并保存").disabled).toBe(false);
   api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
-    version: 8, status: "pending", decision: "defer", acceptedEntityId: null, reason: null }] });
+    version: 8, status: "pending", decision: "defer", acceptedEntityId: null, reason: null,
+    operation: "create", targetEntityId: null, hasFixedBinding: true }] });
   await act(async () => root.render(<ExistingVisitRecording context={context} />));
   expect(button("确认采用并保存").disabled).toBe(true);
   await click(button("确认采用并保存"));

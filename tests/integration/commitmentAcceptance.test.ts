@@ -485,7 +485,7 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
       .run(f.ref.summaryId);
     const projection = await api(f.owner.token).candidate.materialCandidates.query(f.ref);
     expect(projection.items.find(item => item.candidateId === "commitment:customer:0")).toMatchObject({
-      extractionCandidateId: candidate.id, status: "accepted", version: candidate.version + 1,
+      extractionCandidateId: candidate.id, status: "accepted", version: candidate.version + 1, hasFixedBinding: false,
     });
     const item = db.select().from(schema.actionItems).get()!;
     const archive = await f.owner.client.actionItem.confirmedArchive.query({ groupId: f.visit.customerGroupId });
@@ -503,17 +503,27 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     const f = await completed();
     const candidate = candidateRow(f, 0);
     const candidatesBefore = db.select().from(schema.extractionCandidates).all();
+    const fixed = await f.owner.client.candidate.materialCandidates.query(f.ref);
+    expect(fixed.items.find(item => item.candidateId === "commitment:customer:0"))
+      .toMatchObject({ extractionCandidateId: candidate.id, version: candidate.version, hasFixedBinding: true });
     sqlite.prepare("UPDATE customer_visit_analysis_history SET snapshot_json=json_remove(snapshot_json, '$.candidateBindings') WHERE summary_id=?")
       .run(f.ref.summaryId);
-    const deferred: CommitmentReviewDecision = {
-      candidateId: "commitment:customer:0", candidateVersion: f.result.analysisVersion, operation: "defer",
-    };
+    const compatible = await f.owner.client.candidate.materialCandidates.query(f.ref);
+    expect(compatible.items.find(item => item.candidateId === "commitment:customer:0")).toMatchObject({
+      extractionCandidateId: candidate.id, version: candidate.version, status: "pending", hasFixedBinding: false,
+    });
+    const before = protectedRecords();
+    await expect(f.owner.client.candidate.reviewCommitments.mutate(await intent(f)))
+      .rejects.toMatchObject({ data: { code: "PRECONDITION_FAILED" } });
+    expect(protectedRecords()).toEqual(before);
+    const deferred = decision(f, 0, "defer");
     const receipt = await f.owner.client.candidate.reviewCommitments.mutate(await intent(f, [deferred]));
     expect(receipt.decisions).toEqual([{ candidateId: deferred.candidateId, operation: "defer",
       extractionCandidateId: null, version: null, actionItemId: null }]);
     const projection = await api(f.owner.token).candidate.materialCandidates.query(f.ref);
     expect(projection.items.find(item => item.candidateId === deferred.candidateId)).toMatchObject({
       extractionCandidateId: candidate.id, version: candidate.version, status: "pending", decision: "defer", acceptedEntityId: null,
+      hasFixedBinding: false,
     });
     expect(db.select().from(schema.extractionCandidates).all()).toEqual(candidatesBefore);
     expect(db.select().from(schema.actionItems).all()).toHaveLength(0);
@@ -544,7 +554,7 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
     const reason = change === "ambiguous" ? "candidate_binding_ambiguous"
       : change === "invalid" ? "candidate_binding_invalid" : "candidate_binding_missing";
     expect(projection.items.find(item => item.candidateId === "commitment:customer:0")).toMatchObject({
-      extractionCandidateId: null, version: null, status: "unmapped", acceptedEntityId: null, reason,
+      extractionCandidateId: null, version: null, status: "unmapped", acceptedEntityId: null, reason, hasFixedBinding: false,
     });
     await expect(f.owner.client.candidate.reviewCommitments.mutate(input))
       .rejects.toMatchObject({ data: { code: "PRECONDITION_FAILED" } });
