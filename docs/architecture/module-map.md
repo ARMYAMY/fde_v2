@@ -37,6 +37,8 @@ M12 首次上传多份转写文字（#55）：页面继续调用现有生成和�
 
 ## 公共影响与维护规则
 
+M05 客户沟通日期排序（#350）由 [CustomerDetail](../../src/pages/CustomerDetail.tsx) 使用 [纯日期规则](../../domain/customer/visitOrder.ts)，沿用读取仓储的实际拜访时间、登记时间、ID 降序。缺失或非法拜访时间置于有效日期后，显示回退到登记时间或时间未记录。显式 visit 选择和最近已整理过滤保留原入口。回归见 [日期边界](../../domain/customer/visitOrder.test.ts) 与 [正式页面](../../tests/e2e/customer-visit-order.spec.ts)。客户权限、读取编排及其他页面逻辑沿原位置继续迁移。
+
 M08 风险人员保存（#254）：[人员用例](../../api/application/project/riskPeople.ts) 组织权限、版本及事务内操作；[纯人员规则](../../domain/project/riskPeople.ts) 处理去重、角色互斥及历史资格；[人员仓储](../../db/repositories/project-risk/riskPeople.ts) 持有 SQL、同步事务及旧 owner 入口适配。验证入口为 [真实 HTTP/SQLite](../../tests/integration/riskPeople.test.ts) 和 [浏览器](../../tests/e2e/risk-people.spec.ts)，与 #253/#256 的共享整合及未验项见 [本单记录](../team/feature-254-risk-people.md)。
 
 M08 风险新增与内容/程度编辑（#253）：[应用编排](../../api/application/project/riskOperations.ts)与[共享权限](../../api/application/project/riskAccess.ts)通过最小操作接口调用[事务仓储](../../db/repositories/project-risk/riskEditingRepository.ts)及[权限读取适配](../../db/repositories/project-risk/riskAccessRepository.ts)；[纯计算](../../domain/project/riskEditing.ts)、[回执哈希](../../api/core/project/riskOperationKey.ts)各归职责层。原路由/页面入口兼容，状态及 AI 接纳链路尚未随本单迁移；边界与联合验收见[任务记录](../tasks/253-risk-editing.md)。
@@ -66,6 +68,8 @@ M08 风险状态/应对与统计（#255）：[状态用例](../../api/applicatio
 
 M08 单条风险删除（#257）：交互 `src/features/project/risk/DeleteRiskButton.tsx` / `RiskDeletionCleanup.tsx`，接口 `projectRiskDeletionProcedures`，应用 `deleteRisk`，数据 `db/repositories/project-risk/riskDeletion.ts`；有效过滤接 #255 riskQueries，同批迁移事实搜索SQL到 project仓储。人员/图片/AI历史和升级边界见[任务记录](../tasks/257-risk-deletion.md)。
 
+M06/M12 知识包新建项目与原件关联（#382）先接[编号预留和来源仓储](../../db/repositories/knowledge-pack/projectMaterials.ts)、[升级与接口交接](../deployment/database-bootstrap.md)及[隔离验证](../../tests/integration/knowledgeProjectMaterials.test.ts)。页面采纳、受控暂存和项目资料登记分别由 #374、#381、#380 接入。
+
 M08 资料库仓库信息（#270）：[项目模块卡](modules/project.md#资料库代码仓库270)、[应用用例](../../api/application/project/libraryRepositories.ts)、[事务仓储](../../db/repositories/project/libraryRepositories.ts)、[HTTP 验证](../../tests/integration/libraryRepositories.test.ts)。
 
 M06 批量上传（#275）：[批次组件](../../src/features/project/library/BatchUploadDocuments.tsx)、[操作结果](../../api/application/project/libraryUploadOperation.ts)、[回执仓储](../../db/repositories/project/libraryUploadOperation.ts)；范围与验证见[任务记录](../tasks/275-library-batch.md)。
@@ -85,3 +89,7 @@ M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../..
 ## 知识包客户选择（#84）
 
 新拜访入口 `/#/process-recording` 的客户名称与行业交互位于 [CustomerIdentityFields](../../src/features/customer/CustomerIdentityFields.tsx)，页面继续持有并保存草稿。仅用户选择客户时使用既有 `customerGroup.directory` 的名称与行业，切换新客户清空这两项；目录刷新不重置手改值，不带入历史拜访目的、日期或参与人。行业数据源由 [masterRead 应用用例](../../api/application/customer/masterRead.ts) 组织，复用 [masterRead 仓储](../../db/repositories/customer/masterRead.ts) 和 [historicIndustry 规则](../../domain/customer/masterAccess.ts)，优先读取主档，缺值时回退有效历史行业。原拜访材料参数仍由 `ExistingVisitRecording` 宿主处理。专属回归见 [组件测试](../../tests/processRecordingExistingCustomer.test.tsx) 和 [浏览器测试](../../tests/e2e/existing-customer-prefill.spec.ts)。
+
+### #380 知识包采纳到项目
+
+[项目子契约](../../contracts/projectKnowledge.ts) → [同事务适配](../../api/application/project/projectKnowledge.ts) → [子项](../../api/application/project/knowledgeItems.ts) → [项目仓储](../../db/repositories/project/projectKnowledge.ts)。[需求关联规则](../../domain/project/projectKnowledge.ts)仅用于知识包。交接、回读及验证见[项目模块卡](modules/project.md#380-知识包联合采纳)。
