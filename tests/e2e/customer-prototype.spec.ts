@@ -169,22 +169,21 @@ test("the header opens the latest visit and clears the older material selection"
   await loginProjectUser(page);
   const api = projectApi(page);
   const name = `虚构最近拜访跳转 ${randomUUID()}`;
-  const master = await api.customerGroup.createMaster.mutate({ name });
   const recentAt = Math.floor(Date.now() / 1000) - 60;
   const earlier = await api.customer.saveVisitMaterials.mutate({
-    submissionId: randomUUID(), customerGroupId: master.id, visitNumber: 1,
+    submissionId: randomUUID(), newCustomerName: name, visitNumber: 1,
     visitAt: recentAt - 86400, content: "较早一次拜访的原文",
   });
   const recent = await api.customer.saveVisitMaterials.mutate({
-    submissionId: randomUUID(), customerGroupId: master.id, visitNumber: 2,
+    submissionId: randomUUID(), customerGroupId: earlier.customerGroupId, visitNumber: 2,
     visitAt: recentAt, content: "最近一次拜访的原文",
   });
-  await page.goto(`/#/customers/profile?groupId=${master.id}&view=visits&visit=${earlier.slug}&materialBatch=1&materialVersion=1`);
+  await page.goto(`/#/customers/profile?groupId=${earlier.customerGroupId}&view=visits&visit=${earlier.slug}&materialBatch=1&materialVersion=1`);
   await expect(page.getByRole("button", { name: /第1次拜访/, pressed: true })).toBeVisible();
   await page.getByRole("button", { name: "查看最近拜访", exact: true }).click();
   await expect(page.getByRole("button", { name: /第2次拜访/, pressed: true })).toBeVisible();
   const params = new URLSearchParams(new URL(page.url()).hash.split("?")[1]);
-  expect(params.get("groupId")).toBe(String(master.id));
+  expect(params.get("groupId")).toBe(String(earlier.customerGroupId));
   expect(params.get("visit")).toBe(recent.slug);
   expect(params.has("materialBatch")).toBe(false);
   expect(params.has("materialVersion")).toBe(false);
