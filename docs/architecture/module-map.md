@@ -37,6 +37,8 @@ M12 首次上传多份转写文字（#55）：页面继续调用现有生成和�
 
 ## 公共影响与维护规则
 
+M05 客户沟通日期排序（#350）由 [CustomerDetail](../../src/pages/CustomerDetail.tsx) 使用 [纯日期规则](../../domain/customer/visitOrder.ts)，沿用读取仓储的实际拜访时间、登记时间、ID 降序。缺失或非法拜访时间置于有效日期后，显示回退到登记时间或时间未记录。显式 visit 选择和最近已整理过滤保留原入口。回归见 [日期边界](../../domain/customer/visitOrder.test.ts) 与 [正式页面](../../tests/e2e/customer-visit-order.spec.ts)。客户权限、读取编排及其他页面逻辑沿原位置继续迁移。
+
 M08 风险人员保存（#254）：[人员用例](../../api/application/project/riskPeople.ts) 组织权限、版本及事务内操作；[纯人员规则](../../domain/project/riskPeople.ts) 处理去重、角色互斥及历史资格；[人员仓储](../../db/repositories/project-risk/riskPeople.ts) 持有 SQL、同步事务及旧 owner 入口适配。验证入口为 [真实 HTTP/SQLite](../../tests/integration/riskPeople.test.ts) 和 [浏览器](../../tests/e2e/risk-people.spec.ts)，与 #253/#256 的共享整合及未验项见 [本单记录](../team/feature-254-risk-people.md)。
 
 M08 风险新增与内容/程度编辑（#253）：[应用编排](../../api/application/project/riskOperations.ts)与[共享权限](../../api/application/project/riskAccess.ts)通过最小操作接口调用[事务仓储](../../db/repositories/project-risk/riskEditingRepository.ts)及[权限读取适配](../../db/repositories/project-risk/riskAccessRepository.ts)；[纯计算](../../domain/project/riskEditing.ts)、[回执哈希](../../api/core/project/riskOperationKey.ts)各归职责层。原路由/页面入口兼容，状态及 AI 接纳链路尚未随本单迁移；边界与联合验收见[任务记录](../tasks/253-risk-editing.md)。
