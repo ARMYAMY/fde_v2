@@ -1,6 +1,7 @@
 import { transcribeAudio } from "@/lib/senseaudio";
 import { MAX_VISIT_MATERIAL_LENGTH } from "@contracts/visitMaterials";
-import type { MaterialRow } from "./selectedMaterials";
+import { restoreSelection, type MaterialRow } from "./selectedMaterials";
+import type { OriginalRef } from "@contracts/knowledgeMaterials";
 
 // Called on an explicit user action. Only the corrected text may enter the text pipeline.
 // The audio file itself is not advertised as an archived original.
@@ -30,7 +31,8 @@ export type Transport = {
 export async function resumeUpload(api:Transport,operation:Operation,file?:File) {
   const known = await api.lookup(operation.operationId);
   if (known) {
-    if (known.operationId !== operation.operationId || known.name !== operation.name)
+    if (known.operationId !== operation.operationId || known.name !== operation.name ||
+      known.position !== operation.position || (file && file.name !== operation.name))
       throw Error("材料与原上传记录不一致");
     if (known.status === "expired") throw Error("材料已过期，请重新选择并核对");
     if (file && known.status === "ready") {
@@ -45,7 +47,7 @@ export async function resumeUpload(api:Transport,operation:Operation,file?:File)
 }
 
 type Uploaded = {
-  operationId:string; name:string; status:MaterialRow["status"];
+  operationId:string; name:string; position:number; status:MaterialRow["status"];
   ref?:Extract<import("@contracts/knowledgeMaterials").MaterialRef,{kind:"staged"}>;
 };
 type MaterialClient = {
@@ -57,13 +59,15 @@ type MaterialClient = {
 
 export function draftTransport(client:MaterialClient,draftId:string,canArchive:boolean) {
   function row(file:Uploaded):MaterialRow {
-    const base = {name:file.name,operationId:file.operationId,selected:false,canArchive};
+    const base = {name:file.name,operationId:file.operationId,position:file.position,selected:false,canArchive};
     if (file.status !== "ready") return {...base,status:file.status};
     if (!file.ref) throw Error("已读取的材料缺少版本，请重新核对");
     return {...base,status:"ready",ref:file.ref};
   }
   return {
-    async list() { return (await client.list.query({draftId})).map(row); },
+    async list(saved:OriginalRef[] = []) {
+      return restoreSelection((await client.list.query({draftId})).map(row),saved);
+    },
     async retry(operationId:string) { return row(await client.retry.mutate({draftId,operationId})); },
     async lookup(operationId:string) {
       const file = await client.lookup.query({draftId,operationId});

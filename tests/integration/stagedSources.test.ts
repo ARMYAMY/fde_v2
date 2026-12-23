@@ -88,4 +88,18 @@ it("restores only authorized metadata via the protected router and never returns
   expect(await resumeUpload(client,meta)).toEqual(row);
   await expect(resumeUpload(client,meta,new File(["变化"],meta.name))).rejects.toThrow("新版本");
   expect(await client.list()).toHaveLength(2);
+  await expect(resumeUpload(client,{...meta,position:0})).rejects.toThrow("不一致");
+  await expect(resumeUpload(client,meta,new File(["第二份正文"],"改名.md"))).rejects.toThrow("不一致");
+  if (row.status !== "ready" || row.ref.kind !== "staged") throw Error("missing upload");
+  const saved = [{...row.ref,archiveOriginal:true},staged.ref];
+  const restored = await client.list(saved);
+  expect(restored.map(r=>[r.name,r.selected])).toEqual([[meta.name,true],["说明.txt",true]]);
+  expect(restored[0]).toMatchObject({ref:saved[0]});
+  await expect(client.list([row.ref,row.ref])).rejects.toThrow("重新核对");
+  await expect(client.list([{...row.ref,version:2}])).rejects.toThrow("重新核对");
+  const restricted = draftTransport({lookup:{query:caller().lookup},stage:{mutate:caller().stage},
+    retry:{mutate:caller().retry},list:{query:caller().list}},draftId,false);
+  await expect(restricted.list(saved)).rejects.toThrow("重新核对");
+  db.update(stagedSources).set({expiresAt:1}).run();
+  await expect(client.list(saved)).rejects.toThrow("重新核对");
 });
