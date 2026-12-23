@@ -42,7 +42,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(detailNavigation(page).getByRole("link")).toHaveText(["客户概览", "沟通记录", "关联项目", "沟通话术"]);
     await expect(page.getByText("旧会议的独立摘要", { exact: true })).toBeVisible();
-    await expect(page.getByText("客户累积档案尚未接通", { exact: false })).toBeVisible();
+    await expect(page.getByRole("region", { name: "客户累计承诺", exact: true })).toHaveText("暂无已采用承诺。");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
     await detailNavigation(page).getByRole("link", { name: "沟通记录", exact: true }).click();
