@@ -20,7 +20,7 @@ function comparableValue(item: CustomerCommitmentRecord): CustomerCommitmentValu
 export type CommitmentReviewContext = { archiveSnapshotVersion: string; reviewKey: string };
 
 export function CustomerCommitmentReview({ refValue, rows, readSource, summary, onReviewChange,
-  processedCandidateIds = [], unavailableCandidateIds = [], disabled = false }: {
+  processedCandidateIds = [], unavailableCandidateIds = [], candidateBindings = [], disabled = false }: {
   refValue: VisitMaterialResultReference;
   rows: readonly CandidateReviewRow[];
   readSource: ComponentProps<typeof FixedAnalysisCandidates>["readSource"];
@@ -28,6 +28,7 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
   onReviewChange?: (drafts: readonly CommitmentReviewDraft[], context: CommitmentReviewContext | null) => void;
   processedCandidateIds?: readonly string[];
   unavailableCandidateIds?: readonly string[];
+  candidateBindings?: readonly { candidateId: string; operation: string | null; targetEntityId: number | null }[];
   disabled?: boolean;
 }) {
   const [selection, setSelection] = useState<{ key: string; decisions: ArchiveDecisions }>(() => ({ key: "", decisions: new Map() }));
@@ -68,8 +69,10 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
   for (const row of rows) {
     const item = items.get(row.candidate.id);
     const target = snapshot?.items.find(old => old.id === item?.oldValues[0]?.targetId);
+    const binding = candidateBindings.find(entry => entry.candidateId === row.candidate.id);
     if (row.current.status !== "available" || !row.candidate.evidence || !target?.evidenceSource
-      || target.evidenceSource.sourceSummaryId === refValue.summaryId) continue;
+      || target.evidenceSource.sourceSummaryId === refValue.summaryId
+      || binding?.operation !== "attach_evidence" || binding.targetEntityId !== target.id) continue;
     const [section, party, index] = row.current.path;
     const entry = summary && section === "commitments" && (party === "byCustomer" || party === "byUs") && typeof index === "number"
       ? summary.commitments[party][index] : undefined;

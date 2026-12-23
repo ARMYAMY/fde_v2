@@ -267,6 +267,7 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
     {projectionQuery.error && <Failure message={projectionQuery.error.message} retry={() => void projectionQuery.refetch()} />}
     <CustomerCommitmentReview key={selectionIdentity} refValue={refValue} rows={candidateRows} readSource={readSource}
       summary={parsedSummary.success ? parsedSummary.data : null} disabled={busy || !!pending || !projection || !value.canReview || token !== value.reviewToken}
+      candidateBindings={projection?.items}
       processedCandidateIds={projection?.items.filter(item => item.status === "accepted" || item.status === "rejected").map(item => item.candidateId)}
       unavailableCandidateIds={projection?.items.filter(item => item.version == null).map(item => item.candidateId)}
       onReviewChange={(drafts, context) => {

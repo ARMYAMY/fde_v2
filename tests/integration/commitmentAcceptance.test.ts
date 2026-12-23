@@ -683,6 +683,9 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
       { content: firstContent, dueDate: "2027-06-20" }, { content: firstContent, dueDate: "2027-06-21" },
     ]);
     const second = candidateRow(next, 1);
+    const projection = await f.owner.client.candidate.materialCandidates.query(next.ref);
+    expect(projection.items).toHaveLength(2);
+    for (const item of projection.items) expect(item).toMatchObject({ operation: "attach_evidence", targetEntityId: target.id });
     const attachments: CommitmentReviewDecision[] = [0, 1].map(index => ({
       ...decision(next, index), operation: "attach_evidence", targetId: target.id, targetVersion: target.version,
     }));
@@ -702,6 +705,36 @@ describe("#352 fixed commitment acceptance over HTTP and SQLite", () => {
       expect(source).toMatchObject({ status: "available", ref: next.ref, citation: { quote: candidate.evidenceQuote } });
     }
     expect(db.select().from(schema.actionItemEvents).all().filter(event => event.eventType === "candidate_evidence_attached")).toHaveLength(2);
+  });
+
+  it("preserves a create binding when final edits match an existing commitment and permits deferral instead of attaching it", async () => {
+    const f = await completed();
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(f));
+    const target = db.select().from(schema.actionItems).get()!;
+    const next = await nextAnalysis(f, modelSummary(["客户确认另一项独立承诺"], "2027-07-20"));
+    const candidate = candidateRow(next, 0);
+    const edited = structuredClone(next.result.summary);
+    edited.commitments.byCustomer[0].content = target.content;
+    edited.commitments.byCustomer[0].dueDate = target.dueDate;
+    const projection = await f.owner.client.candidate.materialCandidates.query(next.ref);
+    expect(projection.items).toMatchObject([{
+      candidateId: "commitment:customer:0", extractionCandidateId: candidate.id,
+      operation: "create", targetEntityId: null, status: "pending", version: candidate.version,
+    }]);
+    const snapshot = await f.owner.client.visitAnalysis.confirmedCommitments.query(next.ref);
+    expect(snapshot.items.find(item => item.id === target.id)?.evidenceSource?.sourceSummaryId).toBe(f.ref.summaryId);
+    const attach: Extract<CommitmentReviewDecision, { operation: "attach_evidence" }> = {
+      ...decision(next, 0), operation: "attach_evidence", targetId: target.id, targetVersion: target.version,
+    };
+    const before = protectedRecords();
+    await expect(f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [attach], edited)))
+      .rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
+    expect(protectedRecords()).toEqual(before);
+    await f.owner.client.candidate.reviewCommitments.mutate(await intent(next, [decision(next, 0, "defer")], edited));
+    expect(candidateRow(next, 0)).toMatchObject({ operation: "create", targetEntityId: null,
+      status: "pending", reviewReason: "deferred", version: candidate.version + 1 });
+    expect(db.select().from(schema.actionItems).all()).toEqual(before.items);
+    expect(db.select().from(schema.actionItemEvents).all()).toEqual(before.events);
   });
 
   it("allows independent creation beside a same-owner same-content milestone with its source fingerprint", async () => {

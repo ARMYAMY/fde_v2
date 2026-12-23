@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,8 +63,9 @@ function query(data: CustomerCommitmentSnapshot | undefined = snapshot()) {
 let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient | undefined;
-async function render(rows: CandidateReviewRow[] = [row()], onReviewChange?: (drafts: readonly CommitmentReviewDraft[]) => void) {
-  await act(async () => root.render(<CustomerCommitmentReview refValue={refValue} rows={rows} readSource={readSource} onReviewChange={onReviewChange} />));
+async function render(rows: CandidateReviewRow[] = [row()], onReviewChange?: (drafts: readonly CommitmentReviewDraft[]) => void,
+  options: Pick<ComponentProps<typeof CustomerCommitmentReview>, "candidateBindings"> = {}) {
+  await act(async () => root.render(<CustomerCommitmentReview refValue={refValue} rows={rows} readSource={readSource} onReviewChange={onReviewChange} {...options} />));
 }
 function candidate(index = 0) {
   return host.querySelector(`[data-candidate-id="commitment:customer:${index}"]`)!;
@@ -325,7 +326,9 @@ describe("CustomerCommitmentReview", () => {
     lockedDate.value = { ...lockedDate.value, dueDate: "2027-01-10" };
     api.useQuery.mockReturnValue(query(snapshot([original, lockedDate])));
     const notifications: (readonly CommitmentReviewDraft[])[] = [];
-    await render([duplicate, date], drafts => { notifications.push(drafts); });
+    await render([duplicate, date], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: duplicate.candidate.id, operation: "attach_evidence", targetEntityId: original.id }],
+    });
 
     expect(Array.from(decisionControl(`${editedContent} · 补充证据`).options).map(option => option.value)).toEqual(["", "attach_evidence", "defer"]);
     expect(Array.from(decisionControl("安排验收会议 · 到期日").options).map(option => option.value)).toEqual(["", "defer"]);
@@ -341,6 +344,39 @@ describe("CustomerCommitmentReview", () => {
     expect(preview?.textContent).toContain("新材料再次确认验收清单");
     expect(preview?.textContent?.match(/2027-01-20/g)).toHaveLength(2);
     expect(original.value.dueDate).toBe("2027-01-20");
+  });
+
+  it.each([
+    { name: "create operation", binding: { operation: "create", targetEntityId: null } },
+    { name: "another target", binding: { operation: "attach_evidence", targetEntityId: 9 } },
+    { name: "missing metadata", binding: null },
+  ])("withholds evidence adoption for $name even when the edited value matches a confirmed commitment", async ({ binding }) => {
+    const edited = row();
+    const quote = "原候选的独立依据";
+    edited.candidate = { ...edited.candidate, evidence: {
+      materialVersion: refValue.version, quote, start: 0, end: quote.length,
+    } };
+    const original = record(8, "accepted", editedContent);
+    original.evidenceSource = { candidateId: 48, sourceVisitId: 7, sourceSummaryId: 18 };
+    api.useQuery.mockReturnValue(query(snapshot([original])));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([edited], drafts => { notifications.push(drafts); }, {
+      candidateBindings: binding ? [{ ...binding, candidateId: edited.candidate.id }] : undefined,
+    });
+
+    expect(candidate().textContent).toContain("重复");
+    expect(candidate().textContent).toContain("原生成承诺0");
+    expect(host.querySelector('option[value="attach_evidence"]')).toBeNull();
+    expect(Array.from(decisionControl("待核对候选").options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose("待核对候选", "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: edited.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+    await click("预览档案变更");
+    const preview = host.querySelector('[aria-label="累计档案预览"]:not([hidden])');
+    expect(preview?.textContent).toContain("暂无拟变更");
+    expect(preview?.textContent).toContain(editedContent);
+    expect(preview?.textContent).not.toContain("新增来源");
   });
 
   it("keeps an unmapped commitment visible and offers only deferral with its fixed identity", async () => {

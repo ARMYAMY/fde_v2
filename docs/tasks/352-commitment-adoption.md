@@ -121,3 +121,5 @@ const receipt = db.transaction(tx => {
 ## 本次继续修复授权
 
 用户核对红灯后明确要求继续修复。本轮直接适配 `tests/e2e/customer-prototype.spec.ts:45`：未采用的合成客户检查真实累计承诺空态，四宽和全部导航/来源/无AI/无写入/错误/溢出断言保留；其余共享文件分工不变。正常 merge 最新 #387 基线后不新增业务逻辑，正式结果以本次 PR 自动隔离 CI 为准，材料采用专项实际执行后再记录通过及截图。
+
+随后处理 [P2 评审](https://github.com/ARMYAMY/fde_v2/pull/394#discussion_r5029150380)：`materialCandidates` 兼容投影及同事务严格投影均附带数字候选原有 `operation` / `targetEntityId`；正式宿主透传给处置组件。只有原操作为 `attach_evidence` 且目标 ID 与当前比对目标一致时才展示补证据。把 `create` 候选最终编辑成已有承诺的相同内容，不改变原绑定操作，界面只可暂缓；缺元数据、目标不符也不猜配。服务端仍核验原操作和固定目标，未放宽写规则。新增组件及 HTTP 合成 SQLite 回归，同时保留合法补证据回归；实际通过结果待修复提交的隔离 CI。

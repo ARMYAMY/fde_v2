@@ -11,7 +11,7 @@ import type { CommitmentReviewContext } from "../src/features/knowledge-pack/Cus
 
 const api = vi.hoisted(() => ({
   result: vi.fn(), readLatest: vi.fn(), save: vi.fn(), append: vi.fn(), organize: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(),
-  projection: vi.fn(), readProjection: vi.fn(), accept: vi.fn(), raw: vi.fn(),
+  projection: vi.fn(), readProjection: vi.fn(), accept: vi.fn(), raw: vi.fn(), reviewBindings: vi.fn(),
   drafts: [] as CommitmentReviewDraft[], reviewContext: null as CommitmentReviewContext | null,
   commitments: vi.fn(),
 }));
@@ -47,10 +47,14 @@ vi.mock("../src/providers/trpc", () => ({ trpc: {
   },
 } }));
 vi.mock("../src/features/knowledge-pack/CustomerCommitmentReview", () => ({
-  CustomerCommitmentReview: ({ onReviewChange, disabled }: {
+  CustomerCommitmentReview: ({ onReviewChange, disabled, candidateBindings }: {
     onReviewChange?: (drafts: readonly CommitmentReviewDraft[], context: CommitmentReviewContext | null) => void;
     disabled?: boolean;
-  }) => <button type="button" disabled={disabled} onClick={() => onReviewChange?.(api.drafts, api.reviewContext)}>选择合成承诺处置</button>,
+    candidateBindings?: readonly { candidateId: string; operation: string | null; targetEntityId: number | null }[];
+  }) => {
+    api.reviewBindings(candidateBindings);
+    return <button type="button" disabled={disabled} onClick={() => onReviewChange?.(api.drafts, api.reviewContext)}>选择合成承诺处置</button>;
+  },
 }));
 
 import { ExistingVisitRecording } from "../src/components/knowledge-pack/ExistingVisitRecording";
@@ -228,7 +232,7 @@ function prepareAcceptance() {
   server.candidates = [{ id: "commitment:customer:0", category: "commitment", content: entry.content, owner: "customer", dueDate: null,
     evidence: { materialVersion: ref.version, quote: entry.evidence.quote, start: 0, end: entry.evidence.quote.length } }];
   api.projection.mockReturnValue({ items: [{ candidateId: "commitment:customer:0", extractionCandidateId: 77,
-    version: 7, status: "pending", decision: null, acceptedEntityId: null, reason: null }] });
+    version: 7, status: "pending", decision: null, acceptedEntityId: null, reason: null, operation: "create", targetEntityId: null }] });
   api.drafts = [{ candidateId: "commitment:customer:0", candidateVersion: server.analysisVersion, operation: "create" }];
   api.reviewContext = { archiveSnapshotVersion: "b".repeat(64), reviewKey: "fixed-archive-round" };
 }
@@ -236,6 +240,10 @@ function prepareAcceptance() {
 it("R3 binds the selected fixed analysis, archive and actual candidate version into the acceptance request", async () => {
   prepareAcceptance();
   await mount();
+  expect(api.reviewBindings).toHaveBeenLastCalledWith(api.projection().items);
+  expect(api.reviewBindings.mock.lastCall?.[0]).toMatchObject([
+    { candidateId: "commitment:customer:0", operation: "create", targetEntityId: null },
+  ]);
   expect(button("确认采用并保存").disabled).toBe(true);
   await click(button("选择合成承诺处置"));
   expect(button("确认采用并保存").disabled).toBe(false);
