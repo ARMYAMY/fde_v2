@@ -1,5 +1,6 @@
 import { useState, useMemo, type ComponentProps } from 'react';
 import { useParams, Link, useNavigate, useSearchParams, useLocation, createPath } from 'react-router';
+import { newVisitPath } from '@/features/knowledge-pack/newVisitContext';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
 import VisitMaterialBatches from '@/components/customer/VisitMaterialBatches';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
@@ -366,7 +367,7 @@ export default function CustomerDetail() {
           {master && user && master.canWrite && <CustomerMasterDialog master={master} trigger={
             <Button variant="outline" size="sm"><Pencil className="size-4" />编辑客户资料</Button>
           } />}
-          <Button asChild size="sm"><Link to="/process-recording" state={{ knowledgePackFrom: createPath(location) }}><Plus className="size-4" />记录拜访</Link></Button>
+          <Button asChild size="sm"><Link to={master?.id ? newVisitPath(master.id, createPath(location)) : '/process-recording'} state={{ knowledgePackFrom: createPath(location) }}><Plus className="size-4" />记录拜访</Link></Button>
         </div>
       </header>
 
