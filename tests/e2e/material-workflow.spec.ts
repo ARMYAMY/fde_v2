@@ -514,7 +514,7 @@ test("compares then adopts fixed commitment decisions and reads cumulative sourc
     });
   }
   expect(await api.actionItem.list.query({ customerGroupId: visit.customerGroupId })).toEqual(actionsBefore);
-  await newDate.fill("");
+  await newDate.fill(reviewCommitmentFixture.commitments[3].dueDate!);
   await expect(invalidRow.getByText("无旧值", { exact: true })).toBeVisible();
   // Reuse this exact two-round fixture for the #352 formal adoption path.
   await page.getByRole("tab", { name: "沟通与行动", exact: true }).click();
@@ -573,7 +573,7 @@ test("compares then adopts fixed commitment decisions and reads cumulative sourc
   expect(formal.find(item => item.content === "提供联调计划")?.dueDate).toBe("2026-12-26");
   expect(formal.find(item => item.content === "安排培训")?.dueDate).toBe("2026-12-21");
   expect(formal.find(item => item.content === "发送验收清单")?.dueDate).toBe("2026-12-20");
-  expect(formal.some(item => item.content === finalContent)).toBe(true);
+  expect(formal.find(item => item.content === finalContent)?.dueDate).toBe(reviewCommitmentFixture.commitments[3].dueDate);
   expect(formal.some(item => item.content === "准备部署手册")).toBe(false);
   const decisions = await api.candidate.materialCandidates.query(reviewRef);
   expect(decisions.items.filter(item => item.status === "accepted")).toHaveLength(3);
