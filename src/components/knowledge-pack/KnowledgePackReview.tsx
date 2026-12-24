@@ -75,7 +75,7 @@ export function KnowledgePackReview({ value, disabled, numberDrafts, draftSaved,
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"><FileCheck2 className="size-5" /></span>
       <div className="min-w-0"><h2 className="text-base font-semibold text-zinc-900">核对本次知识包</h2>
         <p className="mt-1 text-xs leading-5 text-zinc-500">按分类查看并修改内容，确认后保存本次拜访知识包。来源依据保留原值。</p>
-        <p className="mt-1 text-xs leading-5 text-zinc-500">客户累积档案的比对和逐项入档尚未开放。</p></div>
+      </div>
     </header>
     <div role="tablist" aria-label="知识包内容分类" className="flex flex-wrap gap-2 border-b border-zinc-100 bg-zinc-50/70 p-3 sm:px-5">
       {sections.map(section => <button key={section.id} id={`${id}-tab-${section.id}`} type="button" role="tab"
