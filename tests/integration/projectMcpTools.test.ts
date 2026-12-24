@@ -27,12 +27,6 @@ vi.mock("../../api/queries/connection", async importOriginal => {
   return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
 });
 
-// #367 owns the static registration. Exercise the real project tools through
-// the public registry, authentication, scope checks and RPC transport here.
-vi.mock("../../api/application/mcp/projectTools", async () => ({
-  projectTools: (await import("../../api/application/project/projectMcpTools")).projectMcpTools,
-}));
-
 const db = getDb();
 const sqlite = getSqliteClient();
 const app = createApp();
@@ -148,6 +142,9 @@ describe("project:read via MCP", () => {
     const { token } = await reader.issue();
     const tools = await discover(token);
     expect(tools.map(tool => tool.name)).toEqual(names);
+    const rest = await app.request("/api/mcp/tools", { headers: { Authorization: "Bearer " + token } });
+    expect(rest.status).toBe(200);
+    expect(await rest.json()).toEqual({ tools });
     for (const tool of tools) {
       expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
       if (tool.name !== "list_projects") expect(tool.inputSchema).toMatchObject({ required: ["projectId"] });
@@ -159,6 +156,21 @@ describe("project:read via MCP", () => {
     const both = await reader.issue(["project:read", "quote"]);
     expect((await invoke(both.token, "list_quote_baselines")).isError).toBe(false);
     expect(await query(both.token, "get_project", { projectId })).toMatchObject({ id: projectId });
+  });
+
+  it("attributes real project calls to the authenticated member and PAT without logging results", async () => {
+    const { reader, restricted: projectId } = fixture();
+    const { token, id } = await reader.issue();
+    await query(token, "get_project", { projectId });
+    await denied(token, "list_quote_baselines");
+    const events = sqlite.prepare(`SELECT id, after_json FROM audit_logs
+      WHERE actor_user_id=? AND entity_id=? AND action='mcp.operation' ORDER BY id`)
+      .all(reader.id, id) as { id: number; after_json: string }[];
+    expect(events.map(event => JSON.parse(event.after_json))).toEqual([
+      { transport: "rpc", tool: "get_project", outcome: "started" },
+      { transport: "rpc", tool: "get_project", outcome: "success", operationId: events[0]?.id },
+      { transport: "rpc", tool: "list_quote_baselines", outcome: "denied" },
+    ]);
   });
 
   it("matches name or code literally, applies participation and access before pagination", async () => {

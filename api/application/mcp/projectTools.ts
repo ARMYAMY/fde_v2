@@ -1,5 +1,8 @@
+import { projectMcpTools } from "../project/projectMcpTools";
 import type { McpTool } from "./tool";
 
-// Integration point for the project team's projectMcpTools export (#367).
-// No project business tools are advertised until that implementation is linked.
-export const projectTools: readonly McpTool[] = [];
+// New project operations need explicit public registration, even for the same scope.
+const enabledQueries = new Set(["list_projects", "get_project", "list_project_tasks"]);
+export const projectTools: readonly McpTool[] = projectMcpTools.filter(
+  tool => tool.requiredScope === "project:read" && enabledQueries.has(tool.name),
+);
