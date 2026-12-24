@@ -6,13 +6,14 @@ import { commitAdoption, projectOptions, type Actor } from "@db/repositories/kno
 import { assertVisitAtNotFuture, requireAssignedOwner, type CustomerWriteTransaction } from "../../services/customerPolicy";
 import { enqueueAnalysis } from "../../services/analysisWorker";
 import { env } from "../../lib/env";
+import { writeVisitFacts } from "./customerAdoption";
 import { writeProjectSelection } from "./projectAdoption";
 
 export function adopt(actor: Actor, input: Adoption) {
   const message = selectionError(input);
   if (message) throw new TRPCError({ code: "BAD_REQUEST", message });
   if (input.visit) assertVisitAtNotFuture(input.visit.visitAt);
-  const result = commitAdoption(actor, input, env.visitAiAnalysisEnabled, writeProjectSelection);
+  const result = commitAdoption(actor, input, env.visitAiAnalysisEnabled, writeProjectSelection, writeVisitFacts);
   if (!result.replay && result.analysisTaskId != null) enqueueAnalysis(result.analysisTaskId);
   return result;
 }

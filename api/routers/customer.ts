@@ -232,6 +232,7 @@ export const customerRouter = createRouter({
   createFromPack: protectedQuery
     .input(compatiblePack)
     .mutation(({ input, ctx }) => {
+      if (input.archive && !input.requestId) throw new Error("累计入档需要提交号");
       if (input.requestId) {
         const {requestId, ...visit} = input;
         const saved = adopt(ctx.user,{requestId,customerGroupId:visit.customerGroupId,visit});

@@ -2,6 +2,12 @@ import { z } from "zod";
 import { ProjectUpdateSchema } from "./project";
 import { MAX_VISIT_MATERIAL_LENGTH } from "./visitMaterials";
 
+export const archiveSelection=z.object({
+  expectedSnapshotVersion:z.string().min(1).max(160).optional(),
+  choices:z.array(z.object({key:z.string().max(64),value:z.string().trim().min(1).max(5000)}).strict()).min(1).max(100),
+}).strict();
+export type ArchiveSelection=z.infer<typeof archiveSelection>;
+
 export const packInput = z.object({
         slug: z.string().min(1).max(200),
         name: z.string().min(1).max(200),
@@ -9,6 +15,7 @@ export const packInput = z.object({
         summary: z.string().optional(),
         data: z.record(z.string(), z.unknown()),
         userId: z.number().optional(),
+        archive:archiveSelection.optional(),
         participants: z.string().trim().max(500).optional(),
         meetingContext: z.string().optional(),
         visitNumber: z.number().int().optional(),

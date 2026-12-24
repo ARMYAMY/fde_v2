@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { revisions } from "@db/repositories/customer/knowledgeRevisions";
 import { reviews,receipts,decisions } from "@db/repositories/knowledge-pack/reviews";
+import { knowledgeSnapshot } from "../../api/application/customer/knowledgeSnapshot";
 import { commitRound } from "../../api/application/knowledge-pack/review";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
@@ -102,6 +103,51 @@ async function completed() {
   const result = await f.owner.caller.visitAnalysis.materialResult(ref);
   return { ...f, ref, result, chat };
 }
+
+it("persists a new visit receipt, checks ownership on resume and rolls back failed receipts",async()=>{
+  const owner=actor("owner"), other=actor("other");
+  const input={requestId:randomUUID(),visit:{slug:"ignored",name:"合成回执",industry:"制造业",
+    data:{customer_summary:"核对后"},transcriptText:original}};
+  const api=owner.caller.knowledgePack;
+  sqlite.exec("CREATE TRIGGER stop_new_receipt BEFORE INSERT ON knowledge_adoption_receipts BEGIN SELECT RAISE(ABORT,'late failure'); END;");
+  await expect(api.adopt(input)).rejects.toThrow();
+  expect(db.select().from(schema.customers).all()).toHaveLength(0);
+  expect(db.select().from(materialTables.visitMaterials).all()).toHaveLength(0);
+  sqlite.exec("DROP TRIGGER stop_new_receipt");
+  const saved=await api.adopt(input);
+  const next=appRouter.createCaller({user:owner.user,req:new Request("http://fixture.invalid"),resHeaders:new Headers()}).knowledgePack;
+  const key={requestId:input.requestId};
+  expect(await next.getReceipt(key)).toMatchObject({submission:true,slug:saved.slug,visitId:saved.visitId,fields:["customer_summary"]});
+  expect(await next.adopt(input)).toMatchObject({replay:true,visitId:saved.visitId});
+  expect(db.select().from(decisions).all()).toHaveLength(1);
+  expect(await other.caller.knowledgePack.getReceipt(key)).toBeNull();
+  db.update(schema.customerMasterProfiles).set({initialFollowerUserId:other.user.id}).run();
+  await expect(next.getReceipt(key)).rejects.toMatchObject({code:"FORBIDDEN"});
+  await expect(next.adopt(input)).rejects.toMatchObject({code:"FORBIDDEN"});
+});
+
+it("updates only reviewed archive fields against the exact prior snapshot and visit version",async()=>{
+  const owner=actor("archive-owner");
+  const api=owner.caller.knowledgePack;
+  const visit={name:"合成累计",slug:"ignored",transcriptText:original,
+    data:{customer_summary:"首轮",business_pain_points:[{pain:"交付周期"}],talk_tracks:[{script:"未选话术"}]},
+    archive:{choices:[{key:"fact-overview-0",value:"首轮"},{key:"fact-pain-0",value:"交付周期"}]}};
+  const first=await api.adopt({requestId:randomUUID(),visit});
+  const customerGroupId=first.customerGroupId;
+  const snapshot=knowledgeSnapshot(owner.user,customerGroupId);
+  expect(snapshot.items.map(i=>i.value).sort()).toEqual(["交付周期","首轮"]);
+  expect(snapshot.items.every(i=>i.sourceRefs[0].visitId===first.visitId)).toBe(true);
+  const next={requestId:randomUUID(),customerGroupId,visit:{...visit,customerGroupId,
+    data:{customer_summary:"复访"},archive:{expectedSnapshotVersion:snapshot.snapshotVersion,
+      choices:[{key:"fact-overview-0",value:"复访"}]}}};
+  await expect(api.adopt({...next,visit:{...next.visit,data:{customer_summary:"被改写"}}})).rejects.toMatchObject({code:"CONFLICT"});
+  const second=await api.adopt(next);
+  await expect(api.adopt({...next,requestId:randomUUID()})).rejects.toMatchObject({code:"CONFLICT"});
+  const rows=knowledgeSnapshot(owner.user,customerGroupId).items;
+  expect(rows.find(i=>i.fieldKey==="pain")).toMatchObject({revision:1,value:"交付周期"});
+  expect(rows.find(i=>i.fieldKey==="overview")).toMatchObject({revision:2,value:"复访",sourceRefs:[{visitId:second.visitId}]});
+  expect(db.select().from(schema.customers).all()).toHaveLength(2);
+});
 
 it("uses one transaction for selected fixed needs and commitments, including a lost response",async()=>{
   const {owner,ref}=await completed();

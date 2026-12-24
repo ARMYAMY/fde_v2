@@ -16,6 +16,7 @@ import { canReadRawDataFor, canReviewVisitFor } from "../../services/visitAccess
 import { candidateKey } from "../../core/knowledge-pack/candidate";
 import { materialReviewToken } from "../../core/customer/materialIdentity";
 import { fingerprint } from "../../core/knowledge-pack/request";
+import { authorizeSubmission } from "@db/repositories/knowledge-pack/adoption";
 import { adoptionContext, writeCustomerSelection } from "./customerAdoption";
 
 function deny():never {
@@ -116,6 +117,10 @@ export function getReceipt(actor:CustomerActor,requestId:string) {
     ready(tx,actor);
     const prior = receiptBy(tx,actor.id,requestId);
     if (!prior) return null;
+    if ("submission" in prior.result) {
+      authorizeSubmission(tx,actor,prior.result);
+      return prior.result;
+    }
     authorized(tx,actor,prior.reviewId);
     return prior.result;
   });
@@ -132,6 +137,7 @@ export function commitRound(actor:CustomerActor,raw:Round,write?:Writer) {
     ready(tx,actor);
     const prior = receiptBy(tx,actor.id,input.requestId);
     if (prior) {
+      if ("submission" in prior.result) stale();
       authorized(tx,actor,prior.reviewId);
       if (prior.requestHash !== requestHash) stale();
       return {...prior.result,replay:true};

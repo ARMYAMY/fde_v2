@@ -1,14 +1,16 @@
 // @vitest-environment happy-dom
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
+import { VisitArchive } from "../src/features/knowledge-pack/VisitArchive";
 import { FixedReview } from "../src/features/knowledge-pack/FixedReview";
 
 const api = vi.hoisted(()=>({
-  submit:vi.fn(),receipt:vi.fn(),refetch:vi.fn(),prepare:vi.fn(),version:1,
+  availability:vi.fn(), snapshot:vi.fn(),submit:vi.fn(),receipt:vi.fn(),refetch:vi.fn(),prepare:vi.fn(),version:1,
 }));
 vi.mock("../src/providers/trpc",()=>({
   trpc:{
-    useUtils:()=>({client:{knowledgePack:{
+    useUtils:()=>({client:{customerGroup:{knowledgeSnapshot:{query:api.snapshot}},knowledgePack:{
+      availability:{query:api.availability},
       prepareReview:{mutate:api.prepare},adopt:{mutate:api.submit},getReceipt:{query:api.receipt},
     }}}),
     knowledgePack:{getReview:{useQuery:()=>({
@@ -56,4 +58,34 @@ it.each(["matched","missing","wrong visit"])("checks a lost receipt after a para
   } finally {
     root.unmount();
   }
+});
+
+it("only offers current facts for explicit confirmation after the shared store is available",async()=>{
+  const host=document.createElement("div");
+  const root=createRoot(host);
+  const change=vi.fn();
+  api.availability.mockResolvedValueOnce({snapshot:false,review:true})
+    .mockResolvedValueOnce({snapshot:true,review:true});
+  api.snapshot.mockResolvedValue({customerGroupId:3,snapshotVersion:"v1",items:[
+    {fieldKey:"overview",value:"旧总览"},{fieldKey:"pain",value:"重复痛点"},
+  ]});
+  try {
+    root.render(<VisitArchive groupId={3} disabled={false} change={change}
+      data={{customer_summary:"新总览",business_pain_points:[{pain:"重复痛点"}],unknown:"忽略"}}/>);
+    await vi.waitFor(()=>expect(host.querySelector("button")).toBeTruthy());
+    host.querySelector("button")!.click();
+    await vi.waitFor(()=>expect(host.textContent).toContain("尚未启用"));
+    expect(api.snapshot).not.toHaveBeenCalled();
+    host.querySelector("button")!.click();
+    await vi.waitFor(()=>expect(host.textContent).toContain("旧总览"));
+    const boxes=host.querySelectorAll("input");
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0].checked).toBe(false);
+    expect(boxes[1].disabled).toBe(true);
+    expect(change).not.toHaveBeenCalled();
+    boxes[0].click();
+    await vi.waitFor(()=>expect(change).toHaveBeenCalledWith({
+      expectedSnapshotVersion:"v1",choices:[{key:"fact-overview-0",value:"新总览"}],
+    }));
+  } finally {root.unmount();}
 });

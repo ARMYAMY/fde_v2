@@ -12,6 +12,7 @@ type Key = typeof projectFields[number];
 type Option = RouterOutputs["knowledgePack"]["projects"][number];
 export type Workspace = {
   scope?: Scope;
+  archive?:import("@contracts/knowledgePack").ArchiveSelection;
   target?: Option;
   projectName?: string;
   instruction?: string;
@@ -23,7 +24,7 @@ export type Workspace = {
   selected?: Key[];
   omitted?: string[];
   items?: (ProposedProjectItem & { selected:boolean })[];
-  receipt?: { projectId: number | null; slug: string | null; customerCount: number; projectCount:number };
+  receipt?: { projectId: number | null; slug: string | null; customerCount: number; archiveCount?:number; projectCount:number };
 };
 type Props = { value: Workspace; update: (patch: Workspace) => void; disabled: boolean };
 const labels = { background: "项目背景", objective: "项目目标", scope: "项目范围", acceptance: "验收标准", currentSituation: "当前推进" };
@@ -133,7 +134,7 @@ export function ProjectReview({ value, update, disabled, customer, original, sou
           <button type="button" aria-pressed={showCustomer} onClick={() => setShowCustomer(true)}>客户 {chosen.length}</button>
           <button type="button" aria-pressed={!showCustomer} onClick={() => setShowCustomer(false)}>项目 {selected.length + childCount}</button>
         </div>}
-        <span>已选 <strong>{count}</strong> 项</span>
+        <span>已选 <strong>{count}</strong> 项{value.archive && " · 同步累计档案 "+value.archive.choices.length+" 项"}</span>
         <button type="button" className="kp-bulk" disabled={showCustomer ? !keys.length : !available.length}
           onClick={() => update(showCustomer ? { omitted: all ? keys : [] } : { selected: all ? [] : available })}>
           {all ? "取消全选" : "全选"}{!showCustomer && !!value.items?.length && "概览"}
@@ -152,6 +153,7 @@ export function ProjectReview({ value, update, disabled, customer, original, sou
         {clean ? <article className="kp-analysis kp-sheet">
           <h2>已选客户内容</h2>
           {chosen.length ? <AnalysisValue value={Object.fromEntries(Object.entries(customer).filter(([k]) => chosen.includes(k)))}/> : <p>尚未选择客户内容。</p>}
+          {value.archive && <section><h3>同步到累计档案</h3>{value.archive.choices.map(c=><p key={c.key}>{c.value}</p>)}</section>}
         </article> : children}
       </> : <fieldset className="kp-sheet kp-project" disabled={disabled}>
         <h2>项目概览 · {value.projectName}</h2>

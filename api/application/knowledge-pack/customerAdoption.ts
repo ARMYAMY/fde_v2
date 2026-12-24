@@ -1,3 +1,6 @@
+import { visitFacts } from "../../../domain/knowledge-pack/facts";
+import type { PackInput } from "@contracts/knowledgePack";
+import { findVisitMaterialSubmission } from "@db/repositories/customer/visitMaterials";
 import { TRPCError } from "@trpc/server";
 import { hasCustomerFacts, type FrozenReview, type ItemRef } from "@db/repositories/knowledge-pack/reviews";
 import type { AppTransaction } from "../../queries/connection";
@@ -30,6 +33,7 @@ export function adoptionContext(tx:AppTransaction, actor:CustomerActor, review:F
         available.set(key,{kind:"need",content:candidate.content,candidateId:id,version:result.analysisVersion});
       const binding = bindings.find(row=>row.candidateId===id);
       if (candidate.category==="commitment" && commitments.canWrite && commitments.canReview &&
+        !commitments.relatedHistory.some(row=>row.candidateId===id && row.itemIds.length) &&
         binding?.hasFixedBinding && binding.operation==="create" && binding.status==="pending" &&
         binding.version!=null && binding.targetEntityId===null)
         available.set(key,{kind:"commitment",content:candidate.content,candidateId:id,version:binding.version});
@@ -82,4 +86,34 @@ export function writeCustomerSelection(tx:AppTransaction,actor:CustomerActor,rev
     }
   }
   return {refs,reviewToken};
+}
+
+export function writeVisitFacts(tx:AppTransaction,actor:CustomerActor,visit:PackInput,customerGroupId:number,
+  visitId:number,slug:string,reviewId:string) {
+  const selection=visit.archive;
+  if (!selection) return [];
+  if (!hasCustomerFacts(tx)) stale();
+  const batch=findVisitMaterialSubmission(tx,visitId,slug);
+  if (!batch || batch.version!==1) stale();
+  const snapshot=knowledgeSnapshotIn(tx,actor,customerGroupId);
+  if (visit.customerGroupId ? snapshot.snapshotVersion!==selection.expectedSnapshotVersion
+    : selection.expectedSnapshotVersion!==undefined) stale();
+  const options=visitFacts(visit.data);
+  const seen=new Set<string>();
+  const items=selection.choices.map(({key,value})=>{
+    const item=options.find(f=>f.key===key && f.value===value);
+    if (!item) stale();
+    const fieldKey=item.field;
+    const match=fieldKey+"-"+value;
+    if (seen.has(match) || snapshot.items.some(i=>i.fieldKey===fieldKey && i.value===value)) stale();
+    seen.add(match);
+    // Only singletons have a deterministic update target. Other matches require separate review.
+    const old=(fieldKey==="overview" || fieldKey==="profile")
+      ? snapshot.items.find(i=>i.fieldKey===fieldKey) : undefined;
+    return {fieldKey,value,candidateKey:key,...(old ?
+      {operation:"update" as const,itemId:old.itemId,expectedVersion:old.revision} :
+      {operation:"create" as const})};
+  });
+  return applyCustomerKnowledgeIn(tx,actor,{reviewId,customerGroupId,items,
+    source:{visitId,batchId:batch.batchId,version:1},expectedSnapshotVersion:snapshot.snapshotVersion}).itemRefs;
 }

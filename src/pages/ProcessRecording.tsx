@@ -1,3 +1,4 @@
+import { VisitArchive } from "@/features/knowledge-pack/VisitArchive";
 import { projectSuggestions, projectPayload } from "@/features/knowledge-pack/projectSuggestions";
 import { ScopePicker, ProjectReview, type Workspace } from "@/features/knowledge-pack/ProjectReview";
 import { useState, useRef, useCallback, useEffect } from 'react';
@@ -430,9 +431,9 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       if (projectMode && pack) { delete pack.projectChanges; delete pack.projectItems; }
       update({
         workspace: projectMode && reviewRecord(json) ? {
-          ...workspace, requestId: createBusinessId(),
+          ...workspace, requestId: createBusinessId(), archive:undefined,
           ...projectSuggestions(json.projectChanges, transcriptText, workspace.target,json.projectItems),
-        } : { ...workspace, requestId:createBusinessId(), omitted:[] },
+        } : { ...workspace, requestId:createBusinessId(), omitted:[], archive:undefined },
         step: 'review',
         rawResponse: response,
         parsedJson: projectMode && pack ? (onlyProject ? {} : pack) : json,
@@ -466,9 +467,37 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   // ── Step 3: Save ────────────────────────────────────────
 
   const handleReviewEdit = (parsedJson: object, reviewNumberDrafts: Record<string, string>) => {
-    const edited = { ...state, parsedJson, reviewNumberDrafts };
+    const edited = { ...state, parsedJson, reviewNumberDrafts, workspace:{...workspace,archive:undefined} };
     setReviewDraftSaveFailed(!saveState(edited));
     setState(edited);
+  };
+
+  const lookupSubmission = async () => {
+    const requestId=workspace.requestId;
+    if (!requestId || state.materialSubmissionId!==requestId || transitionLock.current || packSaveInFlight.current) return;
+    packSaveInFlight.current=true;
+    setSaving(true);
+    try {
+      const available=await utils.client.knowledgePack.availability.query();
+      if (!available.review) return update({error:"独立回执尚未启用。可保留当前内容，用原提交号重试保存。"});
+      const saved=await utils.client.knowledgePack.getReceipt.query({requestId});
+      if (!saved) return update({error:"未查到本次提交的回执，请核对后用原提交号重试。"});
+      if (!("submission" in saved) || saved.requestId!==requestId ||
+        (state.customerGroupId!=null && state.customerGroupId!==saved.customerGroupId) ||
+        (workspace.target && saved.projectId!==null && workspace.target.id!==saved.projectId))
+        return update({error:"回执与当前客户或项目不一致，未更改草稿。"});
+      update({step:"saved",error:"",workspace:{...workspace,receipt:{
+        slug:saved.slug,projectId:saved.projectId,customerCount:saved.fields.length,
+        projectCount:saved.itemRefs.length,archiveCount:saved.facts.length,
+      }}});
+      clearSavedState(requestId);
+      void utils.invalidate();
+    } catch {
+      update({error:"暂时无法读取回执，请核对账号和访问权限后重试。"});
+    } finally {
+      packSaveInFlight.current=false;
+      setSaving(false);
+    }
   };
 
   const handleAdopt = async () => {
@@ -496,12 +525,13 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
           summary: typeof data.customer_summary === "string" ? data.customer_summary : "",
           data, visitNumber: state.visitNumber, visitPurpose: state.visitPurpose,
           visitAt: state.visitAt ? Math.floor(new Date(state.visitAt).getTime()/1000) : undefined,
-          participants:state.participants, transcriptText: materialText,
+          archive:workspace.archive, participants:state.participants, transcriptText: materialText,
           transcriptSource: state.mode === "audio" ? "upload" : "paste",
         } : undefined,
       });
       update({ step: "saved", error: "", workspace: { ...workspace, receipt: {
         slug: result.slug, projectId: result.projectId,
+        archiveCount:saveVisit ? workspace.archive?.choices.length : undefined,
         customerCount: saveVisit ? Object.keys(data).length : 0,
         projectCount: Object.keys(project?.changes ?? {}).length + (project?.items?.length ?? 0),
       } } });
@@ -543,7 +573,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
 
     try {
       const result = await createFromPack.mutateAsync({
-        slug:saveId, requestId:saveId,
+        slug:saveId, requestId:saveId, archive:workspace.archive,
         name: state.customerName,
         industry: state.customerIndustry || '未知行业',
         summary,
@@ -1199,16 +1229,24 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       {/* ═══════════════════════════════════════════ */}
       {state.step === 'review' && (
         <div className="space-y-4">
-          {reviewRecord(state.parsedJson) ? <ProjectReview value={workspace} update={patchWorkspace}
+          {reviewRecord(state.parsedJson) ? <ProjectReview value={workspace} update={patch=>patchWorkspace(patch.omitted ? {...patch,archive:undefined} : patch)}
             customer={state.parsedJson} original={state.rawResponse} source={materialText} disabled={saving}>
             {!onlyProject && <KnowledgePackReview
             value={state.parsedJson} disabled={saving} numberDrafts={state.reviewNumberDrafts}
             draftSaved={!reviewDraftSaveFailed} onChange={handleReviewEdit}
-          />}</ProjectReview> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法自动解析为 JSON 知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
+          />}
+          {!onlyProject && <VisitArchive groupId={state.customerGroupId} disabled={saving} value={workspace.archive}
+            data={Object.fromEntries(Object.entries(state.parsedJson).filter(([key])=>!workspace.omitted?.includes(key)))}
+            change={archive=>patchWorkspace({archive})}/>}
+          </ProjectReview> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法自动解析为 JSON 知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
           {reviewDraftSaveFailed && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">浏览器无法保存当前修改草稿，内容仍在本页。关闭页面前请先保存知识包。</p>}
           {invalidReviewNumbers(state.reviewNumberDrafts) && <p role="alert" className="text-sm text-red-600">有数字字段尚未填写正确，请修正标红字段后保存。</p>}
           <details className="min-w-0 rounded-lg border border-zinc-200 bg-white p-4"><summary className="cursor-pointer text-xs font-medium text-zinc-500">查看原始 AI 响应（只读）</summary><pre className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap break-all text-xs leading-6 text-zinc-600">{state.rawResponse || JSON.stringify(state.parsedJson, null, 2)}</pre></details>
 
+          {workspace.requestId && workspace.requestId===state.materialSubmissionId &&
+            <button type="button" className="kp-link" disabled={saving} onClick={()=>void lookupSubmission()}>
+              查询上次提交回执
+            </button>}
           <div className="flex flex-wrap gap-3">
             <button
               onClick={projectMode ? handleAdopt : handleSave}
@@ -1244,6 +1282,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
               <p role="status" className="text-lg font-medium text-[#18181b]">
                 {registeredVisitSlug ? '已保存，待整理'  : '客户知识包已保存'}
               </p>
+              {!registeredVisitSlug && workspace.archive && <p>已同步到累计档案 {workspace.archive.choices.length} 项</p>}
               <p className="text-sm text-[#71717a] mt-1">
                 {registeredVisitSlug ? `${state.customerName} 的拜访资料已保存到沟通记录` : `${state.customerName} 的知识包已添加到客户知识库`}
               </p>
