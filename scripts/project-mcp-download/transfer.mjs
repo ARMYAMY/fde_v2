@@ -8,6 +8,7 @@ const messages = {
   INPUT: "请提供有效的项目编号和资料编号。",
   AUTH: "身份验证失败，请检查个人令牌。",
   DENIED: "申请或取件未获准，请核对资料和访问权限后重新申请。",
+  REQUEST_FAILED: "下载申请未完成，请核对资料和权限后稍后重试。",
   CONFLICT: "资料版本或完整性已变化，请核对最新资料后重新申请。",
   BUSY: "下载服务繁忙，请稍后重新申请。",
   PROTOCOL: "下载响应不符合约定，已停止取件。",
@@ -76,7 +77,8 @@ async function rpcResult(response, id, touch) {
 }
 
 function parseGrant(result, input) {
-  if (result.isError === true) fail("DENIED");
+  // RPC deliberately redacts business errors, including quota and service failures.
+  if (result.isError === true) fail("REQUEST_FAILED");
   const blocks = result.content;
   if (result.isError !== false || !Array.isArray(blocks) || blocks.length !== 1 ||
       blocks[0]?.type !== "text" || typeof blocks[0].text !== "string") fail();

@@ -81,6 +81,29 @@ it("does not invent a default directory, accept a second call or use a cancelled
   expect(transfer).not.toHaveBeenCalled();
 });
 
+it("explains a collision instead of reporting user cancellation on a client without forms", async () => {
+  const { receive, latest } = await client(async args => {
+    expect(await args.onConflict({ fileName: "说明.txt", suggestedName: saved.fileName }, args.signal!))
+      .toBe("cancel");
+    throw new TransferError("CANCELLED");
+  }, folder, false);
+  await receive(call());
+  expect(latest()).toMatchObject({ result: { isError: true,
+    content: [{ text: expect.stringContaining("已有同名文件") }] } });
+});
+
+it("aborts pending forms and never writes a late response after stdio disconnects", async () => {
+  const transfer = vi.fn<typeof transferOriginal>();
+  const { receive, latest, close, messages, answer } = await client(transfer);
+  const first = receive(call());
+  const form = latest();
+  close();
+  await first;
+  await answer({ directory: folder }, form.id);
+  expect(messages.at(-1)).toBe(form);
+  expect(transfer).not.toHaveBeenCalled();
+});
+
 it("keeps private failure details out of stdio even with a configured directory", async () => {
   const transfer = vi.fn<typeof transferOriginal>()
     .mockRejectedValueOnce(new Error("internal secret"))

@@ -14,8 +14,9 @@ const tool = {
 
 // Elicitation belongs to the local client. No model arguments or remote response
 // can supply an origin, a credential, a directory or an overwrite decision.
-export function createAssistant({ origin, token, directory }, send, transfer = transferOriginal) {
-  let initialized = false, forms = false, active, pending, serial = 0;
+export function createAssistant({ origin, token, directory }, write, transfer = transferOriginal) {
+  let initialized = false, forms = false, active, pending, serial = 0, closed = false;
+  const send = message => { if (!closed) write(message); };
   const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
   const fail = (id, code, message) => send({ jsonrpc: "2.0", id, error: { code, message } });
   const result = (id, text, isError = true) => reply(id, { content: [{ type: "text", text }], isError });
@@ -55,7 +56,10 @@ export function createAssistant({ origin, token, directory }, send, transfer = t
     const saved = await transfer({
       origin, token, input, directory: folder, signal,
       async onConflict({ suggestedName }, transferSignal) {
-        if (!forms) return "cancel";
+        if (!forms) {
+          active.conflictWithoutForm = true;
+          return "cancel";
+        }
         const answer = await ask("已有同名文件，是否保留原文件并另存为「" + suggestedName + "」？",
           "rename", { type: "boolean", title: "确认另存", default: false }, transferSignal);
         return answer?.rename === true ? "rename" : "cancel";
@@ -67,6 +71,7 @@ export function createAssistant({ origin, token, directory }, send, transfer = t
   }
 
   async function receive(message) {
+    if (closed) return;
     if (message?.jsonrpc !== "2.0" || Array.isArray(message)) return fail(null, -32600, "Invalid Request");
     const { id, method, params } = message;
     if (method === undefined) {
@@ -103,11 +108,17 @@ export function createAssistant({ origin, token, directory }, send, transfer = t
     try {
       await download(id, input, controller.signal);
     } catch (error) {
-      result(id, error instanceof TransferError ? error.message : "下载未完成，请核对后重新申请。");
+      if (active.conflictWithoutForm && error instanceof TransferError && error.code === "CANCELLED")
+        result(id, "已有同名文件，已保留原文件。请改选目录或使用支持表单的客户端确认另存。");
+      else result(id, error instanceof TransferError ? error.message : "下载未完成，请核对后重新申请。");
     } finally {
       active = undefined;
     }
   }
 
-  return { receive, close: () => active?.controller.abort() };
+  function close() {
+    closed = true;
+    active?.controller.abort();
+  }
+  return { receive, close };
 }

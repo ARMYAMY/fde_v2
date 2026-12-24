@@ -48,9 +48,9 @@ function safeError(error: unknown) {
       case "UNAUTHORIZED": return new TRPCError({ code: "UNAUTHORIZED", message: "请重新认证" });
       case "CONFLICT": return changed();
       case "TOO_MANY_REQUESTS": return busy();
-      case "PRECONDITION_FAILED":
-      case "CLIENT_CLOSED_REQUEST":
-      case "SERVICE_UNAVAILABLE": return error;
+      case "PRECONDITION_FAILED": return new TRPCError({ code: error.code, message: "项目空间功能当前未启用" });
+      case "CLIENT_CLOSED_REQUEST": return new TRPCError({ code: error.code, message: "下载已取消" });
+      case "SERVICE_UNAVAILABLE": return new TRPCError({ code: error.code, message: "原件下载暂不可用" });
     }
   }
   return new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "原件下载暂不可用" });
@@ -80,7 +80,7 @@ async function snapshot(user: User, input: DownloadInput, ctx: DownloadContext,
       !file.storageKey || !isLibraryOriginalKey(file.storageKey) ||
       !file.storageKey.startsWith(input.projectId + "/")) throw unavailable();
   const metadata = verifiedMetadata(file);
-  if (!metadata) throw changed();
+  if (!metadata || !Number.isSafeInteger(file.version) || file.version < 0) throw changed();
   return {
     projectId: file.projectId, sourceDocumentId: file.id, version: file.version,
     membershipId: access.membership?.id ?? null, projectVersion: access.project.version,

@@ -2,7 +2,7 @@ import type { DownloadInput } from "../../contracts/projectMcpDownload";
 import type { SaveOptions, saveOriginal } from "./save.mjs";
 
 type TransferCode =
-  | "CONFIG" | "INPUT" | "AUTH" | "DENIED" | "CONFLICT" | "BUSY"
+  | "CONFIG" | "INPUT" | "AUTH" | "DENIED" | "CONFLICT" | "BUSY" | "REQUEST_FAILED"
   | "PROTOCOL" | "TIMEOUT" | "CANCELLED" | "TRANSFER" | "SAVE" | "CLEANUP";
 
 export declare class TransferError extends Error {

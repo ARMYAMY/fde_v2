@@ -131,6 +131,12 @@ it("rejects redirects, partial or changed versions, sizes, encodings and digests
 it("never passes raw replies, errors or credentials to stdio", async () => {
   const opts = await options();
   const sensitive = token + grant.ticket + source + opts.directory;
+  const rejected = endpoint(binary(), Response.json({ jsonrpc: "2.0", id: 2,
+    result: { isError: true, content: [{ type: "text", text: sensitive }] } }));
+  const failure = await transferOriginal(opts, rejected).catch(error => error);
+  expect(failure.code).toBe("REQUEST_FAILED");
+  expect(failure.message).not.toContain(token);
+  expect(rejected).toHaveBeenCalledTimes(3);
   const fail = async () => { throw new Error(sensitive); };
   for (const fetch of [fail, endpoint(new Response(sensitive, { status: 403 }))]) {
     const error = await transferOriginal(opts, fetch).catch(e => e);

@@ -1,13 +1,22 @@
 // Launch with Node 20+ as a local MCP stdio server, never on the remote FDE host.
 import { createAssistant } from "./assistant.mjs";
 
-const send = message => process.stdout.write(JSON.stringify(message) + "\n");
+const send = message => {
+  if (process.stdout.writable) process.stdout.write(JSON.stringify(message) + "\n");
+};
 const assistant = createAssistant({
   origin: process.env.FDE_MCP_ORIGIN,
   token: process.env.FDE_QUOTE_TOKEN,
   directory: process.env.FDE_MCP_DOWNLOAD_DIR,
 }, send);
 
+function disconnect() {
+  assistant.close();
+  process.stdin.destroy();
+}
+
+process.stdout.once("error", disconnect);
+process.stdout.once("close", disconnect);
 process.stdin.setEncoding("utf8");
 let frame = "";
 let oversized = false;
@@ -20,7 +29,7 @@ for await (const chunk of process.stdin) {
     try {
       if (oversized) throw new Error();
       // Do not block cancellation or a form response while the request is active.
-      if (frame.trim()) void assistant.receive(JSON.parse(frame));
+      if (frame.trim()) void assistant.receive(JSON.parse(frame)).catch(disconnect);
     } catch {
       send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
     }

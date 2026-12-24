@@ -262,6 +262,14 @@ it("keeps internal project visibility separate from raw access and checks docume
 
 it("rejects unverifiable legacy metadata but accepts a valid uppercase registered digest", async () => {
   const f = await originalFile();
+  for (const originalFileName of ["CON.txt", "报价?.pdf", "LPT1.txt", "... .txt", "x|y.md"]) {
+    f.change({ originalFileName });
+    await expect(f.issue()).rejects.toMatchObject({ code: "CONFLICT" });
+  }
+  f.change({ originalFileName: f.row.originalFileName, version: -1 });
+  await expect(f.issue()).rejects.toMatchObject({ code: "CONFLICT" });
+  f.change({ version: f.row.version });
+  expect(audit()).toEqual([]);
   for (const patch of [{ originalFileName: null }, { originalFileName: "../wrong.md" },
     { originalFileName: "file.exe" }, { fileSize: null }, { fileSha256: null }, { fileSha256: "bad" }]) {
     f.change({ originalFileName: f.row.originalFileName, fileSize: f.row.fileSize, fileSha256: f.row.fileSha256, ...patch });

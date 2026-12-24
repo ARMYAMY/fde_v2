@@ -11,6 +11,10 @@ export type OriginalBinding = Readonly<DownloadInput & {
   fileSha256: string;
 }>;
 
+// Reject unusable names before allocating a ticket. The separately distributed
+// helper validates again at the local filesystem boundary.
+const deviceName = /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i;
+
 // No title, MIME or storage-key fallback for unverified legacy originals.
 export function verifiedMetadata(item: {
   originalFileName: string | null;
@@ -18,12 +22,13 @@ export function verifiedMetadata(item: {
   fileSha256: string | null;
 }) {
   const { originalFileName: name, fileSize, fileSha256 } = item;
-  if (!name || /[\\/:\u202a-\u202e\u2066-\u2069]/u.test(name) ||
-      Array.from(name).some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127) ||
+  if (!name || name.length > 255 || deviceName.test(name.trimStart()) ||
+      /[<>:"/\\|?*\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(name) ||
       fileSize === null || !Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > libraryFileLimit ||
       !fileSha256 || !/^[a-f0-9]{64}$/i.test(fileSha256)) return null;
-  const suffix = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
-  if (name.lastIndexOf(".") <= 0 || !libraryExtensions.some(ext => ext === suffix)) return null;
+  const dot = name.lastIndexOf(".");
+  const suffix = name.slice(dot + 1).toLowerCase();
+  if (dot <= 0 || !/[^. ]/.test(name.slice(0, dot)) || !libraryExtensions.some(ext => ext === suffix)) return null;
   return { fileName: name, fileSize, fileSha256 };
 }
 
