@@ -54,7 +54,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await expect(overview.getByText('虚构业务联系人', { exact: true })).toBeVisible();
     await expect(overview.getByText('已维护的正式场景', { exact: true })).toBeVisible();
     await expect(overview.getByText('原始场景名称', { exact: true })).toHaveCount(0);
-    await expect(page.getByText("客户累积档案尚未接通", { exact: false })).toBeVisible();
+    await expect(page.getByRole("region", { name: "客户累计承诺", exact: true })).toHaveText("暂无已采用承诺。");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await testInfo.attach(`customer-overview-${width}`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
@@ -150,7 +150,7 @@ for (const procedure of ["pocScenario.listByCustomer", "painPoint.listByCustomer
     const alert = page.getByRole("alert").filter({ hasText: "客户业务资料读取失败" });
     await expect(alert).toBeVisible();
     await expect(page.getByText("虚构客户的已整理拜访资料", { exact: true })).toBeVisible();
-    await expect(page.getByText("客户累积档案尚未接通", { exact: false })).toBeVisible();
+    await expect(page.getByRole("region", { name: "客户累计承诺", exact: true })).toHaveText("暂无已采用承诺。");
     await expect(page.getByText("暂无已记录的 POC 场景", { exact: true })).toHaveCount(0);
     expect(await api.pocScenario.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePocs);
     expect(await api.painPoint.listByCustomer.query({ customerId: saved.customerId })).toEqual(beforePains);

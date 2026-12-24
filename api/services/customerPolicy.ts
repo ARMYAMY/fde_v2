@@ -188,6 +188,8 @@ export function canEditGroupChild(actor: CustomerActor, groupId: number, db: Pic
     group.ownerId == null && canWriteCustomerGroupIn(actor, groupId, db));
 }
 
+export { canEditGroupChild as canEditGroupChildIn };
+
 export function requireGroupChildWrite(tx: CustomerWriteTransaction, actor: CustomerActor, groupId: number, message: string) {
   if (!canEditGroupChild(actor, groupId, tx)) {
     if (!writeTarget(groupId, "", tx)) throw new TRPCError({ code: "NOT_FOUND", message: "客户组不存在" });
