@@ -1,9 +1,10 @@
+import { approvedCustomers } from "../../../db/repositories/access/grants";
 import { TRPCError } from "@trpc/server";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
-import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
+import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, readMasterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
 import { canWriteCustomerGroupIn, CUSTOMER_GROUP_WRITABLE_ROLES } from "../../services/customerPolicy";
-import { getDb } from "../../queries/connection";
+import { getDb, type AppDatabase } from "../../queries/connection";
 
 function denyMaster(): never {
   throw new TRPCError({ code: "FORBIDDEN", message: "暂无该客户主档的查看权限" });
@@ -15,13 +16,19 @@ export function requireMasterRead(actor: CustomerReader, groupId: number) {
   return authorize(actor, header);
 }
 
+export function requireMasterReadIn(actor: CustomerReader, groupId: number, reader: Pick<AppDatabase, "select">) {
+  const header = readMasterHeader({ groupId }, reader);
+  if (!header) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+  return authorize(actor, header);
+}
+
 type MasterHeader = NonNullable<ReturnType<typeof masterHeader>>;
 
 function masterAccess(actor: CustomerReader, header: MasterHeader) {
   const { group, profile } = header;
   const follower = profile?.initialFollowerUserId;
   const canWrite = canMaintainMaster(actor, follower, follower == null && canWriteCustomerGroupIn(actor, group.id, getDb()));
-  return { canWrite, canRead: canReadMaster(group.id, canWrite) };
+  return { canWrite, canRead: canReadMaster(group.id, canWrite, canWrite ? undefined : approvedCustomers(actor.id, group.id)) };
 }
 
 function authorize(actor: CustomerReader, header: MasterHeader) {
@@ -59,6 +66,7 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
 export function directoryAccess(actor: CustomerReader) {
   if (actor.role === "admin") return () => true;
   const { assignments, profiles, recent } = masterOwners(actor.id, CUSTOMER_GROUP_WRITABLE_ROLES);
+  const approved = approvedCustomers(actor.id);
   const assigned = new Set(assignments.map(row => row.groupId));
   const followers = new Map(profiles.map(row => [row.groupId, row.follower]));
   const latest = new Map<number, number | null>();
@@ -66,7 +74,7 @@ export function directoryAccess(actor: CustomerReader) {
     if (visit.groupId !== null && !latest.has(visit.groupId)) latest.set(visit.groupId, visit.userId);
   }
   return (id: number) => canReadMaster(id, canMaintainMaster(actor, followers.get(id),
-    assigned.has(id) || latest.get(id) === actor.id));
+    assigned.has(id) || latest.get(id) === actor.id), approved);
 }
 
 export function listCustomerDirectory(actor: CustomerReader) {

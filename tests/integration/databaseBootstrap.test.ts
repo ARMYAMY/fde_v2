@@ -355,8 +355,8 @@ it("initializes a fresh AI-ready database with customer profiles, deletion marke
       );
     }
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
-      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_master_profiles', 'project_task_collaborators', 'project_risk_collaborators', 'project_risk_images', 'project_risk_image_files', 'customer_visit_materials')) ORDER BY name`).pluck().all();
-    expect(tables).toEqual(["customer_master_profiles", "customer_visit_materials", "project_architecture_collections", "project_architecture_drafts",
+      AND (name GLOB 'project_architecture_*' OR name GLOB 'project_tech_stack*' OR name IN ('quote_estimate_jobs', 'customer_visit_analysis_history', 'customer_master_profiles', 'project_task_collaborators', 'project_risk_collaborators', 'project_risk_images', 'project_risk_image_files', 'customer_visit_materials')) ORDER BY name`).pluck().all();
+    expect(tables).toEqual(["customer_master_profiles", "customer_visit_analysis_history", "customer_visit_materials", "project_architecture_collections", "project_architecture_drafts",
       "project_architecture_files", "project_architecture_revisions",
       "project_risk_collaborators", "project_risk_image_files", "project_risk_images",
       "project_task_collaborators", "project_tech_stack_operations", "project_tech_stacks", "quote_estimate_jobs"]);

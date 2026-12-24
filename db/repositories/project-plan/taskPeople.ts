@@ -1,14 +1,21 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { projectMembers, projectTaskCollaborators, users } from "../../schema";
 import type { AppDatabase, AppTransaction } from "../../../api/queries/connection";
 
-export function readTaskCollaborators(db: AppDatabase | AppTransaction, projectId: number) {
+export function readTaskCollaborators(
+  db: AppDatabase | AppTransaction,
+  projectId: number,
+  taskIds?: number[]
+) {
   return db.select({ taskId: projectTaskCollaborators.taskId, userId: users.id,
     username: users.username, displayName: users.displayName })
     .from(projectTaskCollaborators)
     .innerJoin(users, eq(users.id, projectTaskCollaborators.userId))
-    .where(eq(projectTaskCollaborators.projectId, projectId))
+    .where(and(
+      eq(projectTaskCollaborators.projectId, projectId),
+      taskIds === undefined ? undefined : inArray(projectTaskCollaborators.taskId, taskIds)
+    ))
     .orderBy(projectTaskCollaborators.taskId, projectTaskCollaborators.userId).all();
 }
 

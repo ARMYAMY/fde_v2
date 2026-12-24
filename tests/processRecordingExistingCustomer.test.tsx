@@ -27,7 +27,7 @@ vi.mock("../src/providers/trpc", () => ({ trpc: {
 import ProcessRecording from "../src/pages/ProcessRecording";
 import { AppProviders } from "./support/AppProviders";
 
-const key = "fde_generate_state";
+const key = "fde_generate_state:1";
 const groups = [
   { id: 10, name: "虚构制造客户", industry: "制造业", visits: [{ visitPurpose: "旧拜访目的", visitAt: "2020-01-01", meetingContext: "旧参与人" }] },
   { id: 20, name: "虚构无行业客户", industry: null, visits: [] },

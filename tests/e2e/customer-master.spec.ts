@@ -89,6 +89,84 @@ test("a separate session sees only the directory card and cannot read or save a 
   }
 });
 
+for (const width of [1440, 1024, 390, 375]) {
+  test(`an approved customer reader retains read-only access after login at ${width}px`, async ({ browser, page }, testInfo) => {
+    await loginProjectUser(page);
+    const owner = projectApi(page);
+    const name = `合成获批只读客户 ${width} ${Date.now()}`;
+    const master = await owner.customerGroup.createMaster.mutate({ name, industry: "软件服务" });
+    const transcript = "合成受保护原稿，仅主档只读授权不能读取。";
+    const original = await owner.customer.createFromPack.mutate({
+      name, slug: `approved-readonly-${master.id}`, customerGroupId: master.id,
+      summary: "可供获批成员查看的拜访摘要", data: {}, transcriptText: transcript,
+    });
+    const content = "合成受保护登记材料，原文读取单独判权。";
+    const saved = await owner.customer.saveVisitMaterials.mutate({
+      submissionId: crypto.randomUUID(), customerGroupId: master.id, content,
+    });
+    const visit = { customerGroupId: master.id, visitId: saved.visitId };
+    const material = (await owner.visitAnalysis.listMaterialBatches.query(visit)).batches[0].versions[0];
+    const reference = { ...visit, batchId: material.batchId, version: material.version };
+    expect(await owner.visitAnalysis.getMaterialBatch.query(reference)).toMatchObject({ content });
+    expect(await owner.visitAnalysis.transcript.query({ customerId: original.customerId }))
+      .toMatchObject({ found: true, content: transcript });
+    const before = await owner.customerGroup.getMaster.query({ groupId: master.id });
+
+    const context = await browser.newContext({
+      baseURL: new URL(page.url()).origin, viewport: { width, height: width < 500 ? 844 : 900 },
+    });
+    try {
+      const separate = await context.newPage();
+      const errors: string[] = [];
+      separate.on("pageerror", error => errors.push(error.message));
+      await loginProjectUser(separate, "fixture-viewer");
+      const reader = projectApi(separate);
+      await expect(reader.customerGroup.getMaster.query({ groupId: master.id }))
+        .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      const request = await reader.accessRequest.submit.mutate({
+        objectType: "customer", objectId: master.id, reason: "核对合成客户主档",
+      });
+      expect(request).toMatchObject({ status: "pending", created: true });
+      if (request.status !== "pending") throw new Error("Expected a pending customer access request");
+      await owner.accessRequest.decide.mutate({ requestId: request.requestId, decision: "approved", note: "已核对合成主档查阅范围" });
+      await loginProjectUser(separate, "fixture-viewer");
+      expect(await reader.customerGroup.getMaster.query({ groupId: master.id }))
+        .toMatchObject({ id: master.id, name, industry: "软件服务", canWrite: false, canTransferOwner: false });
+      await separate.goto("/#/customers");
+      await separate.getByRole("link", { name: new RegExp(name) }).click();
+      await expect(separate).toHaveURL(new RegExp(`groupId=${master.id}(?:&|$)`));
+      await expect(separate.getByRole("heading", { name, exact: true })).toBeVisible();
+      await expect(separate.getByRole("button", { name: "编辑客户资料" })).toHaveCount(0);
+      await expect(separate.getByRole("button", { name: /^(指定|移交)负责人$/ })).toHaveCount(0);
+      await separate.reload();
+      await expect(separate.getByRole("heading", { name, exact: true })).toBeVisible();
+      await expect(reader.customerGroup.updateMaster.mutate({ groupId: master.id, name: "越权修改", industry: "越权行业" }))
+        .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      await expect(reader.customerGroup.rename.mutate({ id: master.id, name: "旧入口越权改名" }))
+        .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      await expect(reader.customerGroup.transferOwner.mutate({
+        groupId: master.id, expectedOwnerUserId: before!.ownerUserId, ownerUserId: 3,
+      })).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      await expect(reader.customer.getVisitMaterials.query({ visitId: saved.visitId }))
+        .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      await expect(reader.visitAnalysis.getMaterialBatch.query(reference))
+        .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      await expect(reader.visitAnalysis.transcript.query({ customerId: original.customerId }))
+        .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      expect(await owner.customerGroup.getMaster.query({ groupId: master.id })).toEqual(before);
+      await expect(separate.getByText(transcript, { exact: true })).toHaveCount(0);
+      await expect(separate.getByText(content, { exact: true })).toHaveCount(0);
+      await testInfo.attach(`customer-master-approved-readonly-${width}`, {
+        body: await separate.screenshot({ type: "jpeg", quality: 50 }), contentType: "image/jpeg",
+      });
+      expect(await separate.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 test("only one admin request can fill a vacant binding and a stale page cannot overwrite it", async ({ page }) => {
   await loginProjectUser(page, "fixture-admin");
   const admin = projectApi(page);

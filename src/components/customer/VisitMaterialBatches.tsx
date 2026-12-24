@@ -5,6 +5,7 @@ import { trpc } from '@/providers/trpc';
 import SectionCard from '@/components/common/SectionCard';
 import { createBusinessId } from '@/lib/businessId';
 import type { VisitMaterialReference, VisitMaterialVisit } from '@contracts/visitMaterialOrganization';
+import { VisitAnalysisHistory } from '@/features/knowledge-pack/VisitAnalysisHistory';
 
 const labels = { pending: '已保存，待整理', organizing: '整理中', failed: '整理失败', done: '已整理' };
 
@@ -67,6 +68,7 @@ function RegisteredMaterialBatches(ref: VisitMaterialVisit) {
     </div>
     {selected && <MaterialVersion key={`${selected.batchId}:${selected.version}`} {...ref} batchId={selected.batchId} version={selected.version} />}
     {!selected && (params.has('materialBatch') || params.has('materialVersion')) && <p role="alert" className="mt-3 text-sm text-zinc-600">当前拜访下未找到这个材料版本，请重新选择。</p>}
+    <VisitAnalysisHistory visitId={ref.visitId} />
   </SectionCard>;
 }
 
