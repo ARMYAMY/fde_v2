@@ -7,6 +7,8 @@ import type {
   CustomerProfileOldValue,
 } from "../../contracts/customerProfileComparison";
 
+import { validCommitmentDate } from "./commitmentAcceptance";
+
 type AnalysisCandidate = Readonly<{
   id: string;
   version: number;
@@ -25,16 +27,16 @@ type ProfileActionItem = Readonly<{
   customerGroupId: number;
   sourceVisitId: number;
   confirmed: boolean;
-  value: CustomerCommitmentValue;
+  value: CustomerProfileOldValue["value"];
 }>;
 
 function contentKey(text: string): string {
   return text.normalize("NFC").trim().replace(/\s+/gu, " ").replace(/[.。]$/u, "").trimEnd();
 }
 
-function commitmentSnapshot(
-  { category, content, owner, dueDate }: CustomerCommitmentValue,
-): CustomerCommitmentValue {
+function commitmentSnapshot<Owner extends string>(
+  { category, content, owner, dueDate }: Omit<CustomerCommitmentValue, "owner"> & { owner: Owner },
+) {
   return { category, content, owner, dueDate };
 }
 
@@ -46,26 +48,20 @@ function candidateSnapshot(value: CustomerProfileComparisonValue): CustomerProfi
   return { category: value.category, content: value.content };
 }
 
-function isCalendarDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(value);
-}
-
 function compareValues(
   candidate: CustomerCommitmentValue,
-  old: CustomerCommitmentValue,
+  old: CustomerProfileOldValue["value"],
 ): Pick<CustomerProfileComparisonItem, "status" | "reason"> {
   if (contentKey(candidate.content) !== contentKey(old.content)) {
     return { status: "needs_review", reason: "different_content" };
   }
-  if (candidate.owner !== old.owner) return { status: "conflict", reason: "different_owners" };
-
-  const newDate = candidate.dueDate?.trim() || null;
-  const oldDate = old.dueDate?.trim() || null;
-  if ((newDate && !isCalendarDate(newDate)) || (oldDate && !isCalendarDate(oldDate))) {
+  if (!validCommitmentDate(old.dueDate)) {
     return { status: "needs_review", reason: "unclear_due_date" };
   }
+  if (candidate.owner !== old.owner) return { status: "conflict", reason: "different_owners" };
+
+  const newDate = candidate.dueDate;
+  const oldDate = old.dueDate;
   if (newDate && newDate !== oldDate) {
     return oldDate
       ? { status: "conflict", reason: "different_due_dates" }
@@ -119,7 +115,8 @@ export function compareProfileCandidates(
       // The model's same-action hint can locate older wording. It cannot prove
       // that a change in free text conveys identical facts.
       const related = confirmed.find((item) => item.id === candidate.existingItemId);
-      const matches = related && !exact.includes(related) ? [...exact, related] : exact;
+      const uncertainOwners = sameContent.filter(({ value }) => value.owner !== "customer" && value.owner !== "us");
+      const matches = [...new Set([...exact, ...uncertainOwners, ...(related ? [related] : [])])];
       const foundOnlyOtherOwners = !matches.length && sameContent.length > 0;
       const oldValues = (foundOnlyOtherOwners ? sameContent : matches).map((item): CustomerProfileOldValue => ({
         targetKey: `action_item:${item.id}`,
@@ -128,6 +125,9 @@ export function compareProfileCandidates(
         sourceVisitId: item.sourceVisitId,
         value: commitmentSnapshot(item.value),
       }));
+      if (!validCommitmentDate(newValue.dueDate)) {
+        return { ...base, oldValues, targetKey: null, status: "needs_review", reason: "unclear_due_date" };
+      }
       if (!related && unverified.some((item) => item.id === candidate.existingItemId || contentKey(item.value.content) === key)) {
         return { ...base, oldValues, targetKey: null, status: "needs_review", reason: "unverified_old_value" };
       }
@@ -138,11 +138,14 @@ export function compareProfileCandidates(
       if (oldValues.length > 1) {
         return { ...base, oldValues, targetKey: null, status: "needs_review", reason: "multiple_old_values" };
       }
+      if (old.value.owner !== "customer" && old.value.owner !== "us") {
+        return { ...base, oldValues, targetKey: null, status: "needs_review", reason: "unclear_owner" };
+      }
       if (foundOnlyOtherOwners) {
         return { ...base, oldValues, targetKey: null, status: "needs_review", reason: "owner_match_uncertain" };
       }
       const outcome = compareValues(newValue, old.value);
-      const targetKey = outcome.reason === "different_content" ? null : old.targetKey;
+      const targetKey = outcome.status === "needs_review" ? null : old.targetKey;
       return { ...base, oldValues, targetKey, ...outcome };
     });
 

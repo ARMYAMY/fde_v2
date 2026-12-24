@@ -10,7 +10,7 @@ const reviewCommitments = [
   { content: "发送验收清单", dueDate: "2026-12-20", quote: "第二次讨论确认客户仍在十二月二十日发送验收清单。" },
   { content: "提供联调计划", dueDate: "2026-12-25", quote: "第二次讨论明确客户将在十二月二十五日提供联调计划。" },
   { content: "安排培训", dueDate: "2026-12-28", quote: "第二次讨论将客户安排培训的日期改为十二月二十八日。" },
-  { content: "准备部署手册", dueDate: null, quote: "第二次讨论新增客户准备部署手册的承诺，尚未约定日期。" },
+  { content: "准备部署手册", dueDate: "2026-12-30", quote: "第二次讨论新增客户十二月三十日准备部署手册的承诺。" },
 ];
 
 export const seedCommitmentFixture = {

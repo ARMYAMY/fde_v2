@@ -31,6 +31,7 @@ import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { claimAnalysisTask } from "../../api/services/analysisTaskStore";
 import { runVisitAnalysis } from "../../api/services/analysisService";
 import { enqueueAnalysis } from "../../api/services/analysisWorker";
+import { compareProfileCandidates } from "../../domain/customer/compareProfileCandidates";
 import { makeActionItemFingerprint } from "../../api/services/candidateDedupe";
 import * as llm from "../../api/lib/llm";
 import * as resources from "../../api/services/aiResources";
@@ -202,6 +203,25 @@ describe("#224 authorized confirmed commitment snapshots", () => {
     expect(protectedRecords()).toEqual(before);
     expect(db.select().from(schema.customers).where(eq(schema.customers.id, unlinked.id)).get()?.customerGroupId).toBeNull();
     expect(f.chat).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a proven legacy owner for read-only manual comparison instead of inventing no old value", async () => {
+    const f = await accepted();
+    db.update(schema.actionItems).set({ owner: "legacy-team" }).where(eq(schema.actionItems.id, f.item.id)).run();
+    const before = protectedRecords();
+    const snapshot = await f.owner.caller.visitAnalysis.confirmedCommitments(f.ref);
+    const profile = snapshot.items.map(item => ({ ...item, confirmed: item.confirmation === "accepted" }));
+    const result = compareProfileCandidates(f.ref, [{
+      id: f.result.candidates[0].id, version: f.result.analysisVersion,
+      customerGroupId: f.visit.customerGroupId, sourceVisitId: f.visit.visitId, sourceSummaryId: f.ref.summaryId,
+      value: { category: "commitment", content: commitment, owner: "customer", dueDate: null },
+    }], profile);
+    expect(result.items[0]).toMatchObject({
+      status: "needs_review", reason: "unclear_owner", targetKey: null,
+      oldValues: [{ targetId: f.item.id, value: { content: commitment, owner: "legacy-team" } }],
+    });
+    expect(await f.owner.caller.visitAnalysis.confirmedCommitments(f.ref)).toEqual(snapshot);
+    expect(protectedRecords()).toEqual(before);
   });
 
   it("keeps current human-edited values accepted and invalidates on archive additions, edits and deletion", async () => {
