@@ -16,23 +16,25 @@ export function requireMasterRead(actor: CustomerReader, groupId: number) {
   return authorize(actor, header);
 }
 
-export function requireMasterReadIn(actor: CustomerReader, groupId: number, reader: Pick<AppDatabase, "select">) {
+type MasterReader = Pick<AppDatabase, "select" | "get" | "all">;
+
+export function requireMasterReadIn(actor: CustomerReader, groupId: number, reader: MasterReader) {
   const header = readMasterHeader({ groupId }, reader);
   if (!header) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
-  return authorize(actor, header);
+  return authorize(actor, header, reader);
 }
 
 type MasterHeader = NonNullable<ReturnType<typeof masterHeader>>;
 
-function masterAccess(actor: CustomerReader, header: MasterHeader) {
+function masterAccess(actor: CustomerReader, header: MasterHeader, db: MasterReader = getDb()) {
   const { group, profile } = header;
   const follower = profile?.initialFollowerUserId;
-  const canWrite = canMaintainMaster(actor, follower, follower == null && canWriteCustomerGroupIn(actor, group.id, getDb()));
-  return { canWrite, canRead: canReadMaster(group.id, canWrite, canWrite ? undefined : approvedCustomers(actor.id, group.id)) };
+  const canWrite = canMaintainMaster(actor, follower, follower == null && canWriteCustomerGroupIn(actor, group.id, db));
+  return { canWrite, canRead: canReadMaster(group.id, canWrite, canWrite ? undefined : approvedCustomers(actor.id, group.id, db)) };
 }
 
-function authorize(actor: CustomerReader, header: MasterHeader) {
-  const { canWrite, canRead } = masterAccess(actor, header);
+function authorize(actor: CustomerReader, header: MasterHeader, db: MasterReader = getDb()) {
+  const { canWrite, canRead } = masterAccess(actor, header, db);
   if (!canRead) denyMaster();
   return canWrite;
 }

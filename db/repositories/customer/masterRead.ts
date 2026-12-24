@@ -57,14 +57,14 @@ export function masterHeader(key: { groupId: number } | { name: string }) {
 
 export function readMasterHeader(
   key: { groupId: number } | { name: string },
-  db: Pick<AppDatabase, "select"> = getDb(),
+  db: Pick<AppDatabase, "select" | "get"> = getDb(),
 ) {
   // 名称入口历史上定位拜访。即使旧名被另一个主档采用，仍先沿原拜访关联读取。
   const legacyVisit = "name" in key ? db.select({ groupId: customers.customerGroupId })
     .from(customers).where(eq(customers.name, key.name)).orderBy(...byVisitDate).get() : null;
   const groupId = "groupId" in key ? key.groupId : legacyVisit?.groupId ?? null;
   const group = db.select({ id: customerGroups.id, name: customerGroups.name })
-    .from(customerGroups).where(and(availableObject("customer", customerGroups.id), groupId !== null
+    .from(customerGroups).where(and(availableObject("customer", customerGroups.id, db), groupId !== null
       ? eq(customerGroups.id, groupId)
       : eq(customerGroups.normalizedName, normalizeCustomerGroupName("name" in key ? key.name : "")))).get();
   if (!group) return null;

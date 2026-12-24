@@ -122,22 +122,30 @@ describe("accessLifecycle", () => {
     }
     const read = () => reader.customerGroup.getMaster({ groupId });
     expect(await read()).toMatchObject({ canWrite: false });
+    const archive = () => reader.actionItem.confirmedArchive({ groupId });
+    expect(await archive()).toMatchObject({ groupId, items: [] });
     const revoke = { requestId: revokedId, action: "revoke" as const };
     await expect(other.accessLifecycle.reviewGrant(revoke)).rejects.toMatchObject({ code: "NOT_FOUND" });
     await reviewer.accessLifecycle.reviewGrant(revoke);
     await expect(revoked.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(revoked.actionItem.confirmedArchive({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(reviewer.accessLifecycle.reviewGrant(revoke)).rejects.toMatchObject({ code: "CONFLICT" });
     const before = sqlite.prepare("SELECT * FROM access_requests WHERE id=?").get(requestId);
     const deletion = recordObjectChange(owner.id, key, "deleted", null);
     expect(await read()).toBeNull();
+    await expect(archive()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await reader.customerGroup.list()).some(g => g.id === groupId)).toBe(false);
     expect((await reader.customerGroup.directory()).some(g => g.id === groupId)).toBe(false);
     await expect(other.accessRequest.submit(input)).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(reviewer.accessRequest.decide({ requestId: pendingId, decision: "approved" })).rejects.toThrow();
     recordObjectChange(owner.id, key, "restored", deletion.eventId);
+    expect((await reader.customerGroup.list()).find(g => g.id === groupId)).toEqual({ id: groupId, name: "恢复客户" });
+    await expect(archive()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(read()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(reviewer.accessLifecycle.reviewGrant({ requestId: revokedId, action: "reinstate" }))
       .rejects.toMatchObject({ code: "CONFLICT" });
     await reviewer.accessLifecycle.reviewGrant({ requestId, action: "reinstate" });
+    expect(await archive()).toMatchObject({ groupId, items: [] });
     expect(await read()).toMatchObject({ canWrite: false });
     expect(sqlite.prepare("SELECT * FROM access_requests WHERE id=?").get(requestId)).toEqual(before);
     expect(sqlite.prepare("SELECT status FROM access_requests WHERE id=?").pluck().get(pendingId)).toBe("cancelled");
