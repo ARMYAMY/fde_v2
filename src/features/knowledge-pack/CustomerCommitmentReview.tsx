@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { trpc } from "@/providers/trpc";
 import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
-import type { CustomerCommitmentValue } from "@contracts/customerProfileComparison";
-import type { CommitmentReviewDraft, CustomerCommitmentRecord } from "@contracts/customerConfirmedCommitments";
+import type { CommitmentReviewDraft } from "@contracts/customerConfirmedCommitments";
 import type { VisitSummary } from "@contracts/visitAnalysis";
 import { compareProfileCandidates } from "../../../domain/customer/compareProfileCandidates";
 import { matchesCommitmentUpdateTarget, validCommitmentDate } from "../../../domain/customer/commitmentAcceptance";
@@ -12,11 +11,6 @@ import { CustomerProfileComparison } from "@/components/customer/CustomerProfile
 import CustomerArchiveReview from "@/components/customer/CustomerArchiveReview";
 import { FixedAnalysisCandidates } from "./FixedAnalysisCandidates";
 import type { CandidateReviewRow } from "./candidateRows";
-
-function comparableValue(item: CustomerCommitmentRecord): CustomerCommitmentValue | null {
-  const { owner } = item.value;
-  return owner === "customer" || owner === "us" ? { ...item.value, owner } : null;
-}
 
 export type CommitmentReviewContext = { archiveSnapshotVersion: string; reviewKey: string };
 
@@ -41,10 +35,7 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
     retry: false, staleTime: 0, gcTime: 0,
   });
   const snapshot = query.error || query.isFetching ? undefined : query.data;
-  const profile = snapshot?.items.flatMap(item => {
-    const value = comparableValue(item);
-    return value ? [{ ...item, value, confirmed: item.confirmation === "accepted" }] : [];
-  });
+  const profile = snapshot?.items.map(item => ({ ...item, confirmed: item.confirmation === "accepted" }));
   const candidates = rows.flatMap(row => {
     if (row.current.status !== "available") return [];
     const collisions = snapshot?.relatedHistory.find(entry => entry.candidateId === row.candidate.id)?.fingerprintCollisionIds ?? [];

@@ -3,7 +3,7 @@ import type { CommitmentReviewDraft } from "../../contracts/customerConfirmedCom
 import { archiveDecisionOptions } from "./archivePreview";
 import type { ArchiveDecisions, ArchiveEvidenceAddition, ArchiveReviewCandidate } from "./archivePreview";
 
-type CommitmentDetails = Pick<ActionItemCandidatePayload, "owner" | "dueDate">;
+type CommitmentDetails = Pick<ActionItemCandidatePayload, "dueDate"> & { owner: string };
 type ComparisonValue = Readonly<{ category: string; content: string; person?: string } & Partial<CommitmentDetails>>;
 
 const groupLabels = {
@@ -47,7 +47,7 @@ export type ArchiveComparisonOptions = {
 };
 
 function ownerLabel(owner: CommitmentDetails["owner"]): string {
-  return owner === "customer" ? "客户方" : "我方";
+  return owner === "customer" ? "客户方" : owner === "us" ? "我方" : "承诺方待核实";
 }
 
 function previewText(value: ComparisonValue): string {
@@ -78,6 +78,9 @@ function toReviewCandidate(item: ComparisonItem, options?: ArchiveComparisonOpti
     }
 
     const [old] = oldValues;
+    if (old?.value.owner && old.value.owner !== "customer" && old.value.owner !== "us") {
+      return { ...unresolved, notice: "旧承诺方尚未核实，本轮可暂缓。" };
+    }
     if (targetKey && oldValues.length === 1 && old.targetKey === targetKey
         && old.value.category === "commitment" && old.value.owner) {
       if (options?.commitmentMode) {
