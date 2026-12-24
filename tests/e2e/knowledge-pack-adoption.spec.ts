@@ -18,6 +18,11 @@ for (const width of [1440, 390]) {
     });
     const pack = {
       customer_summary: "联合核对",
+      projectItems: [
+        {kind:"requirement",text:"验收需求",quote:"验证入档"},
+        {kind:"task",text:"执行验证",quote:"本次目标"},
+        {kind:"risk",text:"无依据风险",quote:"原文不存在"},
+      ],
       projectChanges: {
         objective: { value: "验证入档", quote: "验证入档" },
         background: { value: "不采纳的内容", quote: "原文不存在" },
@@ -37,7 +42,12 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("checkbox", {name:"项目背景"})).not.toBeChecked();
     await expect(page.getByRole("checkbox", {name:"项目目标"})).toBeChecked();
     await page.getByRole("textbox", {name:"项目目标"}).fill("人工核对目标");
+    await expect(page.getByRole("checkbox",{name:"新增风险"})).toHaveCount(0);
+    await page.getByRole("checkbox",{name:"新增需求"}).check();
+    await page.getByRole("checkbox",{name:"新增任务"}).check();
+    await page.getByRole("combobox",{name:/关联需求/}).selectOption({label:"本次 · 验收需求"});
     await page.reload();
+    await expect(page.getByRole("combobox",{name:/关联需求/})).toHaveValue("proposal-0");
     await expect(page.getByRole("textbox", {name:"项目目标"})).toHaveValue("人工核对目标");
     await page.getByRole("button", {name:"采纳所选变化"}).click();
     const link = page.getByRole("link", {name:"查看项目",exact:true});
@@ -47,6 +57,8 @@ for (const width of [1440, 390]) {
     const { project } = await api.project.get.query({projectId});
     expect(project.objective).toBe("人工核对目标");
     expect(project.background).toBeNull();
+    const requirements = await api.requirement.list.query({projectId});
+    expect(requirements.map(row=>row.title)).toEqual(["验收需求"]);
     const visits = await api.customer.listByName.query({name});
     expect(visits).toHaveLength(1);
     const visit = await api.customer.getBySlug.query({slug:visits[0].slug});
@@ -56,6 +68,7 @@ for (const width of [1440, 390]) {
     expect(master?.ownerUserId).toBeTruthy();
     expect(master?.visits.map(row => row.id)).toContain(visit?.id);
     expect(visit?.data).not.toHaveProperty("projectChanges");
+    expect(visit?.data).not.toHaveProperty("projectItems");
     await page.reload();
     await page.getByRole("button", {name:/客户＋项目/}).click();
     await page.locator("select").filter({has:page.locator('option[value="__new__"]')})

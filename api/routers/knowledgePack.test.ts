@@ -86,6 +86,21 @@ describe("knowledge pack adoption", () => {
     return { api, input };
   }
 
+  it("uses a single receipt for customer-only saves and keeps the historical entry available",async()=>{
+    const customer=callerFor(createUser("user","bridge")).customer;
+    const visit={slug:"legacy",name:"合成客户",industry:"制造业",data:{customer_summary:"摘要"},transcriptText:"正文"};
+    const request={...visit,requestId:randomUUID()};
+    const saved=await customer.createFromPack(request);
+    expect(await customer.createFromPack(request)).toMatchObject({customerId:saved.customerId,slug:saved.slug});
+    await expect(customer.createFromPack({...request,requestId:randomUUID()})).rejects.toMatchObject({code:"CONFLICT"});
+    expect(db.select().from(schema.customers).all()).toHaveLength(1);
+    expect(sqlite.prepare("SELECT visit_id,version,content FROM customer_visit_materials").all())
+      .toEqual([{visit_id:saved.customerId,version:1,content:"正文"}]);
+    const master=db.select().from(schema.customerMasterProfiles).get()!;
+    expect(master.industry).toBe("制造业");
+    expect(await customer.createFromPack({...visit,customerGroupId:master.customerGroupId})).toMatchObject({slug:"legacy"});
+  });
+
   it("writes both or neither, replays a lost response and protects the project version", async () => {
     const { api, input } = fixture();
     const first = await api.adopt(input);
@@ -122,6 +137,8 @@ describe("knowledge pack adoption", () => {
     const other = createUser("user", "next");
     db.update(schema.customerMasterProfiles).set({initialFollowerUserId:other.id}).run();
     await expect(api.adopt(input)).rejects.toMatchObject({code:"FORBIDDEN"});
+    await expect(api.adopt({requestId:randomUUID(),customerGroupId:result.customerGroupId,
+      project:{...input.project,target:{kind:"new",name:"撤权后新建"}}})).rejects.toMatchObject({code:"FORBIDDEN"});
     db.update(schema.customerMasterProfiles).set({initialFollowerUserId:owner.id}).run();
     db.update(schema.projects).set({ownerUserId:other.id}).run();
     await expect(api.adopt(input)).rejects.toMatchObject({code:"FORBIDDEN"});

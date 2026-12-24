@@ -413,7 +413,8 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
 
     try {
       const response = await processTranscript(transcriptText, {
-        workspace: projectMode ? { projectName: workspace.projectName!, onlyProject, instruction: workspace.instruction } : undefined,
+        instruction:workspace.instruction?.trim(),
+        workspace: projectMode ? { projectName: workspace.projectName!, onlyProject } : undefined,
         customerName: state.customerName,
         customerIndustry: state.customerIndustry,
         participants: state.participants,
@@ -431,7 +432,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         workspace: projectMode && reviewRecord(json) ? {
           ...workspace, requestId: createBusinessId(),
           ...projectSuggestions(json.projectChanges, transcriptText, workspace.target,json.projectItems),
-        } : workspace,
+        } : { ...workspace, requestId:createBusinessId(), omitted:[] },
         step: 'review',
         rawResponse: response,
         parsedJson: projectMode && pack ? (onlyProject ? {} : pack) : json,
@@ -495,7 +496,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
           summary: typeof data.customer_summary === "string" ? data.customer_summary : "",
           data, visitNumber: state.visitNumber, visitPurpose: state.visitPurpose,
           visitAt: state.visitAt ? Math.floor(new Date(state.visitAt).getTime()/1000) : undefined,
-          transcriptText: materialText,
+          participants:state.participants, transcriptText: materialText,
           transcriptSource: state.mode === "audio" ? "upload" : "paste",
         } : undefined,
       });
@@ -527,17 +528,10 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     }
     const chosen = Object.fromEntries(Object.entries(state.parsedJson).filter(([key])=>!workspace.omitted?.includes(key)));
     if (!Object.keys(chosen).length) return update({error:"请先选择要采纳的变化"});
-    const saveId = state.materialSubmissionId ?? createBusinessId();
+    const saveId = workspace.requestId ?? state.materialSubmissionId ?? createBusinessId();
     update({ materialSubmissionId: saveId });
     packSaveInFlight.current = true;
     setSaving(true);
-
-    // slug = name-normalized + visitNumber，确保同一客户不同次拜访有不同记录
-    const nameSlug = state.customerName
-      .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-')
-      .replace(/^-|-$/g, '');
-    const slug = `${nameSlug}-visit-${state.visitNumber}`;
 
     const summary = typeof chosen.customer_summary==="string" ? chosen.customer_summary : "";
 
@@ -545,11 +539,11 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     const transcriptText = materialText;
     const visitAtSec = state.visitAt
       ? Math.floor(new Date(state.visitAt).getTime() / 1000)
-      : Math.floor(Date.now() / 1000);
+      : undefined;
 
     try {
       const result = await createFromPack.mutateAsync({
-        slug,
+        slug:saveId, requestId:saveId,
         name: state.customerName,
         industry: state.customerIndustry || '未知行业',
         summary,
@@ -557,13 +551,13 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         userId: user?.id,
         visitNumber: state.visitNumber,
         visitPurpose: state.visitPurpose,
-        transcriptText: transcriptText.trim() || undefined,
+        participants:state.participants, transcriptText: transcriptText.trim() || undefined,
         transcriptSource: state.mode === 'audio' ? 'upload' : 'paste',
         customerGroupId: state.customerGroupId ?? undefined,
         newCustomerGroupName: state.customerGroupId == null ? state.customerName.trim() : undefined,
         visitAt: visitAtSec,
       });
-      setSavedVisitSlug(slug);
+      setSavedVisitSlug(result.slug);
       update({ step: 'saved', error: '' });
       clearSavedState(saveId);
       if (result.analysisTaskId) {
@@ -675,7 +669,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         ? '请先粘贴或上传转写文字，再生成客户知识包。'
         : !state.customerName.trim()
           ? '请填写客户名称。'
-          : !state.customerIndustry.trim()
+          : !onlyProject && !state.customerIndustry.trim()
             ? '请选择客户行业。'
             : '';
 
@@ -1114,6 +1108,14 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
               </CardContent>
             </Card>
           )}
+          <div className="kp-sheet kp-prompt">
+            <label>补充说明（可选）
+              <input className="block mt-2 w-full rounded-md border p-2" type="text" maxLength={1000}
+                placeholder="如：重点整理客户本次新增的需求" disabled={saving}
+                value={workspace.instruction ?? ""} onChange={e=>patchWorkspace({instruction:e.target.value})}/>
+            </label>
+            <p>仅用于本轮分析，不会写入拜访原文。</p>
+          </div>
           </div>
         </div>
       )}

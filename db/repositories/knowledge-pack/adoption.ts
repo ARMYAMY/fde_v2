@@ -6,10 +6,12 @@ import { auditLogs, customerGroups, customers, customerMasterProfiles, projects,
 import { normalizeCustomerGroupName } from "@db/customerGroupIdentity";
 import { getDb, type AppTransaction } from "../../../api/queries/connection";
 import { linkLegacyCustomerVisits } from "../customer/masterRead";
-import { canEditGroupChild, requireCustomerWrite } from "../../../api/services/customerPolicy";
+import { customerAssociationIn } from "../../../api/application/knowledge-pack/customerAssociation";
+import { requireCustomerWrite } from "../../../api/services/customerPolicy";
 import { canManageProject } from "../../../domain/project/access";
 import { writeAudit } from "../../../api/repositories/projectWriteRepository";
 import { requestFingerprint } from "../../../api/core/knowledge-pack/request";
+import { insertInitialVisitMaterials } from "../customer/visitMaterials";
 import { insertVisit } from "./visit";
 
 export type Actor = { id: number; role: string; username: string; displayName?: string | null };
@@ -38,6 +40,7 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
   const action = "knowledge.adopt." + input.requestId;
   const { project, visit } = input;
   return getDb().transaction(tx => {
+    const canAssociate = customerAssociationIn(tx);
     const account = tx.select().from(users).where(eq(users.id, actor.id)).get();
     if (!account || account.status !== "approved" || account.role !== actor.role) forbidden();
     // The immediate transaction serializes receipt lookup and all writes, even across processes.
@@ -51,7 +54,7 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
       const savedVisit = slug ? tx.select().from(customers).where(eq(customers.slug, slug)).get() : null;
       if (!groupId || (!slug && !projectId)) forbidden();
       if (slug && (!savedVisit || savedVisit.customerGroupId !== groupId ||
-        !canEditGroupChild(actor, groupId, tx))) forbidden();
+        !canAssociate(actor, groupId))) forbidden();
       if (savedVisit) requireCustomerWrite(tx, actor, savedVisit.id);
       if (projectId) {
         const savedProject = tx.select().from(projects).where(eq(projects.id, projectId)).get();
@@ -70,7 +73,7 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
     let groupId = input.customerGroupId;
     if (groupId != null) {
       const group = tx.select().from(customerGroups).where(eq(customerGroups.id, groupId)).get();
-      if (!group || ((visit || !existing) && !canEditGroupChild(actor, groupId, tx))) forbidden();
+      if (!group || ((visit || !existing) && !canAssociate(actor, groupId))) forbidden();
       if (visit && group.name !== visit.name) conflict("客户名称已更新，请重新选择");
     }
     if (existing && target?.kind === "existing" && existing.version !== target.version)
@@ -89,6 +92,12 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
     if (!groupId) forbidden();
     const slug = visit ? "pack-" + actor.id + "-" + input.requestId : null;
     const saved = visit && slug ? insertVisit(tx, actor, { ...visit, slug }, groupId, analyze) : null;
+    if (saved && visit?.transcriptText) {
+      insertInitialVisitMaterials(tx,{
+        visitId:saved.customerId,content:visit.transcriptText,participants:visit.participants || null,
+        requestHash:hash,
+      });
+    }
     const applied = project ? writeProject(tx,actor,input,groupId) : null;
     const projectId = applied?.projectId ?? null;
     const projectVersion = applied?.version ?? null;

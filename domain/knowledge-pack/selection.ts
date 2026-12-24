@@ -1,10 +1,13 @@
 import { projectFields, type Adoption } from "../../contracts/knowledgePack";
 
+import { MAX_VISIT_MATERIAL_LENGTH } from "../../contracts/visitMaterials";
+
 export function selectionError(input: Adoption) {
   const { visit, project, customerGroupId } = input;
   if (!project && !visit) return "至少选择一项变化";
   if (visit && (!visit.name.trim() || !Object.keys(visit.data).length || !visit.transcriptText?.trim()))
     return "请核对客户、资料与采纳内容";
+  if (visit?.transcriptText && visit.transcriptText.length > MAX_VISIT_MATERIAL_LENGTH) return "原文超出材料长度上限";
   if (visit && visit.customerGroupId !== customerGroupId) return "客户引用不一致";
   if (project) {
     if (!customerGroupId && (!visit || project.target.kind !== "new"))

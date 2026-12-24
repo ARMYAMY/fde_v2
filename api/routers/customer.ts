@@ -1,5 +1,5 @@
-import { packInput } from "@contracts/knowledgePack";
-import { saveLegacyVisitIn } from "../application/knowledge-pack/adopt";
+import { compatiblePack } from "@contracts/knowledgePack";
+import { adopt, saveLegacyVisitIn } from "../application/knowledge-pack/adopt";
 import { z } from "zod";
 import { adminQuery, createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
@@ -230,8 +230,14 @@ export const customerRouter = createRouter({
 
   // ── Create customer from knowledge pack ─────────
   createFromPack: protectedQuery
-    .input(packInput)
+    .input(compatiblePack)
     .mutation(({ input, ctx }) => {
+      if (input.requestId) {
+        const {requestId, ...visit} = input;
+        const saved = adopt(ctx.user,{requestId,customerGroupId:visit.customerGroupId,visit});
+        return {success:true,customerId:saved.visitId!,slug:saved.slug!,analysisTaskId:saved.analysisTaskId,
+          analysisDisabled:!env.visitAiAnalysisEnabled};
+      }
       const saved = withCustomerMutation(db => {
         // 未来 visitAt 会篡改客户组“最新拜访”归属，进而长期锁定组写权限；
         // 在任何写入前拒绝（保留历史补录）。

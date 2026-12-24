@@ -9,6 +9,7 @@ export const packInput = z.object({
         summary: z.string().optional(),
         data: z.record(z.string(), z.unknown()),
         userId: z.number().optional(),
+        participants: z.string().trim().max(500).optional(),
         meetingContext: z.string().optional(),
         visitNumber: z.number().int().optional(),
         visitPurpose: z.string().optional(),
@@ -31,8 +32,10 @@ export const proposedProjectItem = z.object({
   requirement: z.union([candidate,z.number().int().positive()]).optional(),
 }).strict();
 export type ProposedProjectItem = z.infer<typeof proposedProjectItem>;
+const requestId = z.string().min(8).max(100).regex(/^[a-zA-Z0-9_-]+$/);
+export const compatiblePack = packInput.extend({requestId:requestId.optional()});
 export const adoptionInput = z.object({
-  requestId: z.string().min(8).max(100).regex(/^[a-zA-Z0-9_-]+$/),
+  requestId,
   customerGroupId: z.number().int().positive().optional(),
   visit: packInput.optional(),
   project: z.object({

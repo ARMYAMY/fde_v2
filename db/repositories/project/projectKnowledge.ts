@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AppTransaction } from "../../../api/queries/connection";
-import { canEditGroupChild } from "../../../api/services/customerPolicy";
+import { customerAssociationIn } from "../../../api/application/knowledge-pack/customerAssociation";
 import { writeMemoryChange } from "../../../api/services/projectMemoryAccess";
 import { assertTaskTitleApproved } from "../../../api/application/project/taskTitles";
 import { prepareTaskPeople } from "../../../api/application/project/taskPeople";
@@ -47,7 +47,7 @@ export function projectKnowledgeStore(tx: AppTransaction) {
   return {
     access: risks.access, risks,
     requirements: requirementOperations(tx),
-    canAssociate: (actor: ProjectActor, groupId: number) => canEditGroupChild(actor, groupId, tx),
+    canAssociate: customerAssociationIn(tx),
     hasName: (groupId: number, name: string) => !!tx.select({ id: projects.id }).from(projects)
       .where(and(eq(projects.customerGroupId, groupId), eq(projects.name, name))).get(),
     create: (actor: ProjectActor, customerGroupId: number, name: string) =>
