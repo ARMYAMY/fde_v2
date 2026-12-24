@@ -541,13 +541,22 @@ describe("accessRequest.inbox", () => {
     expect(await one.inbox({ view: "mine" })).toMatchObject({ total: 1, items: [{ id: last.items[0].id }] });
     expect(await two.inbox({ view: "mine" })).toMatchObject({ total: 2, pendingCount: 0 });
     await a.accessRequest.decide({ requestId: first.items[0].id, decision: "rejected", note: "范围不符" });
+    expect(await a.accessRequest.pendingCount()).toEqual({ pendingCount: 1 });
+    expect(await a.accessRequest.inbox(pending)).toMatchObject({
+      total: 1, pendingCount: 1, items: [{ id: last.items[0].id }],
+    });
+    expect(await b.accessRequest.pendingCount()).toEqual({ pendingCount: 1 });
     await a.customerGroup.transferOwner({ groupId: c1.id, expectedOwnerUserId: alice.id, ownerUserId: bob.id });
     expect(await a.accessRequest.pendingCount()).toEqual({ pendingCount: 0 });
+    expect(await a.accessRequest.inbox(pending)).toMatchObject({ total: 0, pendingCount: 0, items: [] });
+    expect(await b.accessRequest.pendingCount()).toEqual({ pendingCount: 2 });
     expect(await a.accessRequest.inbox({ view: "processed" })).toMatchObject({
       total: 1, items: [{ status: "rejected", note: "范围不符", processor: "alice" }],
     });
     expect(await b.accessRequest.inbox({ view: "processed" })).toMatchObject({ total: 0, items: [] });
-    expect(await b.accessRequest.inbox(pending)).toMatchObject({ total: 2, pendingCount: 2 });
+    expect(await b.accessRequest.inbox(pending)).toMatchObject({
+      total: 2, pendingCount: 2, items: [{ name: "乙" }, { id: last.items[0].id, name: "甲" }],
+    });
     await b.accessRequest.decide({ requestId: last.items[0].id, decision: "approved" });
     expect(await b.accessRequest.pendingCount()).toEqual({ pendingCount: 1 });
     expect(await one.inbox({ view: "mine" })).toMatchObject({ items: [{ status: "approved", processor: "bob" }] });
