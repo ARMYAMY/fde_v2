@@ -1,3 +1,4 @@
+import { stagedSelection } from "./knowledgeMaterials";
 import { z } from "zod";
 import { ProjectUpdateSchema } from "./project";
 import { MAX_VISIT_MATERIAL_LENGTH } from "./visitMaterials";
@@ -43,6 +44,7 @@ const requestId = z.string().min(8).max(100).regex(/^[a-zA-Z0-9_-]+$/);
 export const compatiblePack = packInput.extend({requestId:requestId.optional()});
 export const adoptionInput = z.object({
   requestId,
+  materials:stagedSelection.extend({contentDigest:z.string().regex(/^[a-f0-9]{64}$/)}).optional(),
   customerGroupId: z.number().int().positive().optional(),
   visit: packInput.optional(),
   project: z.object({

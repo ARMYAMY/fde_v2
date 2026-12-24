@@ -51,7 +51,7 @@ export function authorizeSubmission(tx:AppTransaction,actor:Pick<Actor,"id"|"rol
 }
 
 function recordSubmission(tx:AppTransaction,actorId:number,requestId:string,requestHash:string,
-  reviewId:string,saved:Pick<SubmittedReceipt,"customerGroupId"|"slug"|"projectId"|"visitId"|"projectVersion"|"itemRefs"|"fields"|"facts">,
+  reviewId:string,materials:Adoption["materials"],saved:Pick<SubmittedReceipt,"customerGroupId"|"slug"|"projectId"|"visitId"|"projectVersion"|"itemRefs"|"fields"|"facts">,
   source:{sourceId:string;version:number;digest:string}|null) {
   const receiptId=randomUUID(), createdAt=Date.now();
   const {customerGroupId,visitId,projectId,fields,itemRefs}=saved;
@@ -60,7 +60,7 @@ function recordSubmission(tx:AppTransaction,actorId:number,requestId:string,requ
   const result:SubmittedReceipt={submission:true,...saved,requestId,reviewId,reviewVersion:2,receiptId};
   tx.insert(reviews).values({id:reviewId,actorId,version:2,createdAt,
     sourceKey:fingerprint({actorId,requestId,kind:"submission"}),
-    frozen:{submission:true,reviewId,customerGroupId,visitId,projectId,digest:requestHash,source,candidateKeys}}).run();
+    frozen:{submission:true,reviewId,customerGroupId,visitId,projectId,digest:requestHash,materials,source,candidateKeys}}).run();
   tx.insert(receipts).values({id:receiptId,reviewId,actorId,requestId,requestHash,result,createdAt}).run();
   for (const candidateKey of candidateKeys) tx.insert(decisions).values({
     reviewId,receiptId,candidateKey,decision:"adopt",revision:2,
@@ -71,7 +71,8 @@ function recordSubmission(tx:AppTransaction,actorId:number,requestId:string,requ
 export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
   writeProject: (tx:AppTransaction, actor:Actor, input:Adoption, groupId:number)=>ProjectKnowledgeResult & {
     source:{sourceId:string;version:number;digest:string};
-  },writeFacts:typeof import("../../../api/application/knowledge-pack/customerAdoption").writeVisitFacts) {
+  },writeFacts:typeof import("../../../api/application/knowledge-pack/customerAdoption").writeVisitFacts,
+  binding?:{reviewId:string;validate:(tx:AppTransaction)=>void}) {
   const hash = requestFingerprint(input);
   const action = "knowledge.adopt." + input.requestId;
   const { project, visit } = input;
@@ -102,6 +103,10 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
         conflict("这次提交已保存，请先核对原结果");
       return { replay: true, customerGroupId: groupId, visitId: savedVisit?.id ?? null,
         projectId, slug, projectVersion:prior.projectVersion ?? null, itemRefs:prior.itemRefs ?? [], analysisTaskId: null };
+    }
+    if (input.materials) {
+      if (!durable || !binding) conflict("受保护材料需要核对存储和有效授权");
+      binding.validate(tx);
     }
     const target = project?.target;
     const existing = target?.kind === "existing"
@@ -140,12 +145,12 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
     const projectId = applied?.projectId ?? null;
     const projectVersion = applied?.version ?? null;
     const itemRefs = applied?.itemRefs ?? [];
-    const reviewId=randomUUID();
+    const reviewId=binding?.reviewId ?? randomUUID();
     if (visit?.archive && !durable) conflict("累计入档尚未启用，请取消累计选择后重试");
     const facts=saved && visit?.archive && slug ? writeFacts(tx,actor,visit,groupId,saved.customerId,slug,reviewId) : [];
     const targetResult={facts,customerGroupId:groupId,visitId:saved?.customerId ?? null,
       projectId,slug,projectVersion,itemRefs,fields:Object.keys(visit?.data ?? {})};
-    if (durable) recordSubmission(tx,actor.id,input.requestId,hash,reviewId,targetResult,applied?.source ?? null);
+    if (durable) recordSubmission(tx,actor.id,input.requestId,hash,reviewId,input.materials,targetResult,applied?.source ?? null);
     writeAudit(tx, actor.id, "knowledge_pack", saved?.customerId ?? projectId!, action, null,
       { hash, groupId, projectId, slug, fields: Object.keys(project?.changes ?? {}),
         projectVersion, itemRefs, source:applied?.source ?? null });

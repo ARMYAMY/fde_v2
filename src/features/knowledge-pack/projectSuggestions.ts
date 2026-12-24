@@ -27,7 +27,7 @@ export function projectSuggestions(raw: unknown, source: string, target?: Option
 export function projectPayload(value: Workspace, sourceText?:string): Adoption["project"] {
   const items = value.items?.filter(row=>row.selected).map(({key,kind,text,quote,requirement})=>
     ({key,kind,text,quote,requirement}));
-  if (!value.selected?.length && !items?.length) return undefined;
+  if (!value.selected?.length && !items?.length && !value.materials?.refs.some(ref=>ref.archiveOriginal)) return undefined;
   const selected = value.selected ?? [];
   return {
     target: value.target ? { kind: "existing", id: value.target.id, version: value.target.version }

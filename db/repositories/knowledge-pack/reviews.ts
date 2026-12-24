@@ -24,7 +24,7 @@ export type SubmittedReceipt = {
 };
 type SubmittedReview = {
   submission:true;reviewId:string;customerGroupId:number;visitId:number|null;projectId:number|null;
-  digest:string;source:{sourceId:string;version:number;digest:string}|null;candidateKeys:string[];
+  digest:string;materials?:import("@contracts/knowledgePack").Adoption["materials"];source:{sourceId:string;version:number;digest:string}|null;candidateKeys:string[];
 };
 
 // Metadata only. The coordinated migration belongs to #382.

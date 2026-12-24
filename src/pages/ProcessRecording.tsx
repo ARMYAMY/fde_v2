@@ -388,9 +388,9 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       update({ error: '正文超过长度限制，请缩短后再生成。' });
       return;
     }
-    const transcriptText = materialText;
+    let transcriptText = materialText;
     if (!projectReady) return update({error:"请核对项目和客户的关联。"});
-    if (!transcriptText.trim()) {
+    if (!workspace.materials && !transcriptText.trim()) {
       update({ error: state.mode === 'audio' ? '请先完成语音转写。' : '请输入或上传转写文字内容。' });
       return;
     }
@@ -413,6 +413,14 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     update({ step: 'processing', error: '' });
 
     try {
+      if (workspace.materials) {
+        const {draftId,refs,contentDigest}=workspace.materials;
+        const verified=await utils.client.knowledgePack.materials.analyze.mutate({draftId,refs});
+        if (!currentRequest()) return;
+        controller.signal.throwIfAborted();
+        if (verified.contentDigest!==contentDigest) throw Error("材料已变化，请重新核对");
+        transcriptText=verified.content;
+      }
       const response = await processTranscript(transcriptText, {
         instruction:workspace.instruction?.trim(),
         workspace: projectMode ? { projectName: workspace.projectName!, onlyProject } : undefined,
@@ -518,14 +526,22 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     packSaveInFlight.current = true;
     setSaving(true);
     try {
+      let text=materialText;
+      if (workspace.materials) {
+        const {draftId,refs,contentDigest}=workspace.materials;
+        const verified=await utils.client.knowledgePack.materials.preview.mutate({draftId,refs,visit:null});
+        if (verified.contentDigest!==contentDigest) throw Error("材料已变化，请重新核对");
+        text=verified.content;
+      }
       const result = await utils.client.knowledgePack.adopt.mutate({
-        requestId: workspace.requestId, customerGroupId, project,
+        requestId:workspace.requestId,customerGroupId,materials:workspace.materials,
+        project:project ? {...project,sourceText:text} : undefined,
         visit: saveVisit ? {
           slug: workspace.requestId, customerGroupId, name: state.customerName, industry: state.customerIndustry,
           summary: typeof data.customer_summary === "string" ? data.customer_summary : "",
           data, visitNumber: state.visitNumber, visitPurpose: state.visitPurpose,
           visitAt: state.visitAt ? Math.floor(new Date(state.visitAt).getTime()/1000) : undefined,
-          archive:workspace.archive, participants:state.participants, transcriptText: materialText,
+          archive:workspace.archive, participants:state.participants, transcriptText:text,
           transcriptSource: state.mode === "audio" ? "upload" : "paste",
         } : undefined,
       });
@@ -533,7 +549,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         slug: result.slug, projectId: result.projectId,
         archiveCount:saveVisit ? workspace.archive?.choices.length : undefined,
         customerCount: saveVisit ? Object.keys(data).length : 0,
-        projectCount: Object.keys(project?.changes ?? {}).length + (project?.items?.length ?? 0),
+        projectCount: result.itemRefs.length,
       } } });
       clearSavedState(requestId);
       void utils.invalidate();
@@ -684,18 +700,18 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     setCancelNotice('已保留客户信息与材料，可直接重新生成客户知识包。');
   };
 
-  const canProcess = (state.mode === 'audio'
+  const canProcess = (!!workspace.materials || (state.mode === 'audio'
     ? !!state.transcript?.text
-    : !!materialText.trim())
+    : !!materialText.trim()))
     && !!state.customerName.trim()
     && projectReady && (onlyProject || !!state.customerIndustry.trim())
     && state.visitNumber > 0 && materialText.length <= MAX_VISIT_MATERIAL_LENGTH;
 
   const processDisabledReason = materialText.length > MAX_VISIT_MATERIAL_LENGTH ? "正文超过长度限制，请缩短后再生成。" : !projectReady ? '请选择关联客户并填写或选择项目。' : !hasTeamAi
     ? 'AI 服务暂不可用，请联系管理员后再生成。'
-    : state.mode === 'audio' && !state.transcript?.text
+    : !workspace.materials && state.mode === 'audio' && !state.transcript?.text
       ? '请先上传录音并完成语音转写，再生成客户知识包。'
-      : state.mode === 'text' && !materialText.trim()
+      : !workspace.materials && state.mode === 'text' && !materialText.trim()
         ? '请先粘贴或上传转写文字，再生成客户知识包。'
         : !state.customerName.trim()
           ? '请填写客户名称。'

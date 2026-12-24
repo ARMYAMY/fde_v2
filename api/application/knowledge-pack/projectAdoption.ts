@@ -1,19 +1,27 @@
 import type { Adoption } from "@contracts/knowledgePack";
-import type { KnowledgeItem, OverviewField } from "@contracts/projectKnowledge";
+import type { PreparedOriginals } from "../project/knowledgeOriginals";
+import type { OriginalSelection, KnowledgeItem, OverviewField } from "@contracts/projectKnowledge";
 import type { AppTransaction } from "../../queries/connection";
 import type { ProjectActor } from "../../../domain/project/access";
 import { fingerprint } from "../../core/knowledge-pack/request";
 import { applyProjectKnowledgeIn } from "../project/projectKnowledge";
 
-// New input has no existing material ID. Bind to the immutable submission receipt,
-// never let this path claim a stored batch, an attachment or another user's source.
-export function writeProjectSelection(tx:AppTransaction,actor:ProjectActor,input:Adoption,customerGroupId:number) {
+export function submissionId(actor:ProjectActor,input:Adoption) {
+  return "submission-"+fingerprint({actor:actor.id,requestId:input.requestId});
+}
+export function selectedOriginals(input:Adoption):OriginalSelection[] {
+  return (input.materials?.refs ?? []).filter(ref=>ref.archiveOriginal).map(({sourceId,version,digest})=>({
+    kind:"source_document",operation:"attach",candidateKey:"original-"+sourceId,
+    sourceRefs:[{sourceId,version,digest}],value:{},
+  }));
+}
+export function writeProjectSelection(tx:AppTransaction,actor:ProjectActor,input:Adoption,customerGroupId:number,prepared?:PreparedOriginals) {
   const project = input.project!;
   const {changes,target} = project;
   const text = input.visit?.transcriptText ?? project.sourceText;
-  const reviewId = "submission-"+fingerprint({actor:actor.id,requestId:input.requestId});
+  const reviewId = submissionId(actor,input);
   const source = {sourceId:reviewId,version:1,digest:fingerprint(text ? {text} : {changes})};
-  const sourceRefs = [source];
+  const sourceRefs = input.materials?.refs.map(({sourceId,version,digest})=>({sourceId,version,digest})) ?? [source];
   const changeRefs = Object.fromEntries((Object.keys(changes) as OverviewField[]).map(field=>
     [field,{candidateKey:"overview-"+field,sourceRefs}]));
   const items = (project.items ?? []).map((item):KnowledgeItem=>{
@@ -25,7 +33,7 @@ export function writeProjectSelection(tx:AppTransaction,actor:ProjectActor,input
     return {...base,kind:"task",value:{title:item.text,requirementRef}};
   });
   const result = applyProjectKnowledgeIn(tx,actor,{
-    reviewId,requestId:input.requestId,customerGroupId,target,changes,changeRefs,items,sourceRefs,
-  });
+    reviewId,requestId:input.requestId,customerGroupId,target,changes,changeRefs,items:[...items,...selectedOriginals(input)],sourceRefs,
+  },prepared);
   return {...result,source};
 }

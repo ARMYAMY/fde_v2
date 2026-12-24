@@ -9,11 +9,16 @@ import { env } from "../../lib/env";
 import { writeVisitFacts } from "./customerAdoption";
 import { writeProjectSelection } from "./projectAdoption";
 
-export function adopt(actor: Actor, input: Adoption) {
+type Binding = NonNullable<Parameters<typeof commitAdoption>[5]> & {
+  prepared?:import("../project/knowledgeOriginals").PreparedOriginals;
+};
+export function adopt(actor: Actor, input: Adoption, binding?:Binding) {
   const message = selectionError(input);
   if (message) throw new TRPCError({ code: "BAD_REQUEST", message });
   if (input.visit) assertVisitAtNotFuture(input.visit.visitAt);
-  const result = commitAdoption(actor, input, env.visitAiAnalysisEnabled, writeProjectSelection, writeVisitFacts);
+  const result = commitAdoption(actor, input, env.visitAiAnalysisEnabled,
+    (tx,user,selection,groupId)=>writeProjectSelection(tx,user,selection,groupId,binding?.prepared),
+    writeVisitFacts,binding);
   if (!result.replay && result.analysisTaskId != null) enqueueAnalysis(result.analysisTaskId);
   return result;
 }

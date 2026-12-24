@@ -1,3 +1,4 @@
+import { StagedInput } from "./StagedInput";
 import { useRef, useState } from "react";
 import { Files, FileText, Type, Upload, FileAudio, Mic, X, CheckCircle, Save, ChevronRight } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -72,13 +73,14 @@ export function KnowledgeIntake({
   state, update, maxTime, saving, hasTeamAi, canProcess, processDisabledReason,
   switchMode, chooseMaterials, textFiles, handleTranscribe, handleProcess, handleSaveMaterials, previewSample, removeAudio,
 }: IntakeProps) {
+  const [staging,setStaging]=useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [tab, setTab] = useState<"files" | "notes">(state.textInput && !state.textFiles.length && state.mode === "text" ? "notes" : "files");
   const notes = tab === "notes";
   const hasFiles = state.textFiles.length > 0;
   const hasAudio = Boolean(state.file || state.transcript);
   const combined = hasFiles || hasAudio;
-  const sample = !!state.workspace?.demo && !combined && !state.textInput.trim() && !state.workspace.supplement && !notes;
+  const sample = !state.workspace?.materials && !!state.workspace?.demo && !combined && !state.textInput.trim() && !state.workspace.supplement && !notes;
   function choose(files: File[]) {
     if (!files.length || saving) return;
     if (state.textInput.trim() && !combined) {
@@ -146,7 +148,9 @@ export function KnowledgeIntake({
       <section className="kp-sheet kp-material" aria-label={onlyProject ? "添加项目资料" : "添加拜访资料"}>
         <div><h2>{onlyProject ? "添加项目资料" : "添加拜访资料"}</h2>
           <p>文档和补充文字可组合使用。录音也从「文档」上传。</p></div>
-        <div role="group" aria-label="资料类型" className="kp-tabs">
+        {projectMode && !combined && !state.textInput && !workspace.supplement && !sample && removeAudio &&
+          <StagedInput value={workspace.materials} editing={setStaging} change={(materials,originalNames,canArchive)=>patchWorkspace({materials,originalNames,canArchive})}/>}
+        {!staging && !workspace.materials && <><div role="group" aria-label="资料类型" className="kp-tabs">
           <button type="button" aria-pressed={!notes} disabled={saving}
             onClick={() => toggleTab("files")}>
             <Files size={16}/>文档{combined && <small>{hasAudio ? 1 : state.textFiles.filter(f => !f.excluded).length}</small>}
@@ -337,6 +341,7 @@ export function KnowledgeIntake({
           <textarea rows={2} aria-label="补充文字" disabled={saving} placeholder="与选中的材料一起整理"
             value={workspace.supplement ?? ""} onChange={e => patchWorkspace({ supplement: e.target.value })}/>
         </label>}
+        </>}
         <div className="kp-prompt">
           <label>补充说明（可选）
             <textarea rows={2} aria-label="补充说明" aria-describedby="kp-prompt-help" maxLength={1000}
@@ -356,7 +361,7 @@ export function KnowledgeIntake({
             <p data-testid="process-cta-reason">{processDisabledReason}</p>
           )}
           <button onClick={sample ? previewSample : handleProcess} className={processCtaClass}
-            disabled={saving || (!sample && (!canProcess || !hasTeamAi || state.textFileStatus !== null))}>
+            disabled={saving || staging || (!sample && (!canProcess || !hasTeamAi || state.textFileStatus !== null))}>
             {sample ? "预览样例" : "下一步：预览与核对"}<ChevronRight size={16}/>
           </button>
         </div>

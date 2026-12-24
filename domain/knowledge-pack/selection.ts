@@ -4,6 +4,8 @@ import { MAX_VISIT_MATERIAL_LENGTH } from "../../contracts/visitMaterials";
 
 export function selectionError(input: Adoption) {
   const { visit, project, customerGroupId } = input;
+  const originals=input.materials?.refs.some(ref=>ref.archiveOriginal);
+  if (originals && !project) return "请指定原件所属项目";
   if (!project && !visit) return "至少选择一项变化";
   if (visit && (!visit.name.trim() || !Object.keys(visit.data).length || !visit.transcriptText?.trim()))
     return "请核对客户、资料与采纳内容";
@@ -14,7 +16,7 @@ export function selectionError(input: Adoption) {
       return "请先指定关联客户";
     const keys = Object.keys(project.changes);
     const items = project.items ?? [];
-    if ((!keys.length && !items.length) || projectFields.some(key => key in project.changes && !project.changes[key]?.trim()))
+    if ((!keys.length && !items.length && !originals) || projectFields.some(key => key in project.changes && !project.changes[key]?.trim()))
       return "请填写要采纳的项目内容";
     if (Object.keys(project.evidence ?? {}).some(key => !keys.includes(key)))
       return "来源与所选字段不一致";

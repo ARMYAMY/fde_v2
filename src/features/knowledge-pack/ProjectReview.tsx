@@ -12,6 +12,9 @@ type Key = typeof projectFields[number];
 type Option = RouterOutputs["knowledgePack"]["projects"][number];
 export type Workspace = {
   scope?: Scope;
+  materials?:NonNullable<import("@contracts/knowledgePack").Adoption["materials"]>;
+  originalNames?:string[];
+  canArchive?:boolean;
   archive?:import("@contracts/knowledgePack").ArchiveSelection;
   target?: Option;
   projectName?: string;
@@ -40,7 +43,7 @@ export function ScopePicker({ value, update, disabled }: Props) {
     <div className="kp-choices">{routes.map(([key, title, hint, Icon]) =>
       <button key={key} type="button" aria-pressed={(value.scope ?? "customer") === key}
         className="kp-choice"
-        onClick={() => { if (key !== (value.scope ?? "customer")) update({ scope: key, target: undefined, projectName: "", requestId: undefined, selected: [], omitted: [], changes: {}, evidence: {}, items:[],demo:false }); }}>
+        onClick={() => { if (key !== (value.scope ?? "customer")) update({ scope: key, materials:undefined, originalNames:undefined, target: undefined, projectName: "", requestId: undefined, selected: [], omitted: [], changes: {}, evidence: {}, items:[],demo:false }); }}>
         <Icon size={21}/><span><strong>{title}</strong>
         <small>{hint}</small></span><i aria-hidden="true"/>
       </button>)}</div>
@@ -120,7 +123,8 @@ export function ProjectReview({ value, update, disabled, customer, original, sou
   const chosen = keys.filter(k => !omitted.includes(k));
   const available = projectFields.filter(k => value.changes?.[k]?.trim());
   const childCount = value.items?.filter(item=>item.selected).length ?? 0;
-  const count = selected.length + chosen.length + childCount;
+  const originalCount=value.materials?.refs.filter(ref=>ref.archiveOriginal).length ?? 0;
+  const count = selected.length + chosen.length + childCount+originalCount;
   const all = showCustomer ? chosen.length === keys.length : available.every(k => selected.includes(k));
   const title = value.scope === "both" ? "变更预览" : showCustomer ? "客户变化" : "项目变化";
   return <div className="kp-review">
@@ -132,7 +136,7 @@ export function ProjectReview({ value, update, disabled, customer, original, sou
       <fieldset className="kp-toolbar" disabled={disabled}>
         {value.scope === "both" && <div className="kp-toggle">
           <button type="button" aria-pressed={showCustomer} onClick={() => setShowCustomer(true)}>客户 {chosen.length}</button>
-          <button type="button" aria-pressed={!showCustomer} onClick={() => setShowCustomer(false)}>项目 {selected.length + childCount}</button>
+          <button type="button" aria-pressed={!showCustomer} onClick={() => setShowCustomer(false)}>项目 {selected.length + childCount + originalCount}</button>
         </div>}
         <span>已选 <strong>{count}</strong> 项{value.archive && " · 同步累计档案 "+value.archive.choices.length+" 项"}</span>
         <button type="button" className="kp-bulk" disabled={showCustomer ? !keys.length : !available.length}
@@ -157,6 +161,13 @@ export function ProjectReview({ value, update, disabled, customer, original, sou
         </article> : children}
       </> : <fieldset className="kp-sheet kp-project" disabled={disabled}>
         <h2>项目概览 · {value.projectName}</h2>
+        {value.materials && <section><h3>原件入档 · {originalCount} 份</h3>
+          {value.materials.refs.map((ref,index)=><label key={ref.sourceId} className="block break-all">
+            {!clean && <input type="checkbox" checked={ref.archiveOriginal} disabled={!value.canArchive}
+              onChange={()=>update({materials:{...value.materials!,refs:value.materials!.refs.map(row=>
+                row===ref ? {...row,archiveOriginal:!row.archiveOriginal} : row)}})}/>}
+            {value.originalNames?.[index] ?? "材料 "+(index+1)} · {ref.archiveOriginal?"保存到项目资料库":"仅引用正文"}
+          </label>)}</section>}
         {!clean && <p>核对当前值与原文后再勾选。未勾选的字段保留原值。</p>}
         {projectFields.map(key => {
           const current = value.target?.[key] ?? "";
