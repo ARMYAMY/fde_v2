@@ -40,7 +40,14 @@ const requirementKind = z.literal("requirement");
 const taskKind = z.literal("task");
 const riskKind = z.literal("risk");
 
+export const originalSelection = decision.extend({
+  kind: z.literal("source_document"), operation: z.literal("attach"),
+  sourceRefs: z.tuple([projectSourceRef]), value: z.object({}).strict(),
+});
+export type OriginalSelection = z.infer<typeof originalSelection>;
+
 const item = z.union([
+  originalSelection,
   create.extend({ kind: requirementKind, value: requirement }),
   update.extend({ kind: requirementKind, value: requirement.partial().extend({
     changeReason: z.string().trim().min(1).max(1000).optional(),
@@ -68,11 +75,11 @@ export const projectKnowledgeSchema = z.object({
 }).strict();
 
 export type ProjectKnowledgeInput = z.infer<typeof projectKnowledgeSchema>;
-export type KnowledgeItem = ProjectKnowledgeInput["items"][number];
+export type KnowledgeItem = Exclude<ProjectKnowledgeInput["items"][number], OriginalSelection>;
 export type OverviewField = keyof ProjectKnowledgeInput["changes"];
 export type ProjectItemRef = {
   candidateKey: string;
-  kind: KnowledgeItem["kind"] | "project";
+  kind: KnowledgeItem["kind"] | "project" | "source_document";
   id: number;
   version: number;
   field?: OverviewField;

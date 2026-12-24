@@ -12,7 +12,7 @@ import { inspectTaskRequirement } from "../project-plan/taskRequirement";
 import { insertTasksIn } from "../../../api/application/project/taskRequirements";
 import { createRiskEditingStore } from "../project-risk/riskEditingRepository";
 import { requirementOperations } from "./requirements";
-import { insertProject } from "./insertProject";
+import { insertProject, type VerifiedReservation } from "./insertProject";
 
 type Task = typeof projectPlanItems.$inferSelect;
 type TaskPatch = Partial<Pick<Task, "title" | "description" | "priority" | "ownerUserId" |
@@ -50,10 +50,10 @@ export function projectKnowledgeStore(tx: AppTransaction) {
     canAssociate: customerAssociationIn(tx),
     hasName: (groupId: number, name: string) => !!tx.select({ id: projects.id }).from(projects)
       .where(and(eq(projects.customerGroupId, groupId), eq(projects.name, name))).get(),
-    create: (actor: ProjectActor, customerGroupId: number, name: string) =>
+    create: (actor: ProjectActor, customerGroupId: number, name: string, reservation?: VerifiedReservation) =>
       insertProject(tx, actor, ProjectCreateSchema.parse({
         customerGroupId, name, businessType: "project", accessLevel: "restricted", ownerUserId: actor.id,
-      })),
+      }), reservation),
     hasBatch: (batchKey: string) => !!tx.select({ id: projectEvents.id }).from(projectEvents)
       .where(eq(projectEvents.batchKey, batchKey)).get(),
     record(change: Parameters<typeof writeMemoryChange>[1]) {
