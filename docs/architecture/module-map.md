@@ -104,6 +104,8 @@ M06/M08 资料库回收站彻底删除（#278）经[libraryRecycle 接口](../..
 
 [项目子契约](../../contracts/projectKnowledge.ts) → [同事务适配](../../api/application/project/projectKnowledge.ts) → [子项](../../api/application/project/knowledgeItems.ts) → [项目仓储](../../db/repositories/project/projectKnowledge.ts)。[需求关联规则](../../domain/project/projectKnowledge.ts)仅用于知识包。交接、回读及验证见[项目模块卡](modules/project.md#380-知识包联合采纳)。
 
+选中原件时先走[项目原件准备](../../api/application/project/knowledgeOriginals.ts)，在原有事务内[登记资料并绑定来源](../../db/repositories/project/knowledgeOriginals.ts)。项目侧消费 #382 预留，受控材料来自 #381，最外层采纳由 #374 持有。
+
 ## 客户详情新拜访与可恢复草稿（#351）
 
 客户详情的记录拜访入口使用 `newVisitCustomerGroupId` 与完整 `returnTo`，由 `src/features/knowledge-pack/newVisitContext.ts` 校验，与原拜访固定材料协议独立。`RecordingDraftTransitions` 通过既有主档授权与公开目录按稳定 ID 读取当前名称行业，组织确认、归档、恢复及历史稿显式导入；读取所选归档前即持有整个切换锁，主表单不能在读取期间发起转写或生成，页面异步结果按草稿代次及请求身份回写。文字文件解析结束前，继续当前草稿、重读客户及归档转换共用禁用门禁，保留在途解析代次和完成结果。`recordingDraft.ts` 保留旧单文件与忙状态恢复，活动草稿改为账号键。`draftArchive.ts` 用 IndexedDB 持久化账号归档及原始 File；归档和首次原件共用事务，归档只保存经账号核对的稳定原件引用，旧内嵌 File 归档在读取时原子迁移。恢复、重入和文字重读复用原件编号，活动稿未接纳时仅回收本次尚未发布的随机新副本，事务完成后才替换活动稿。历史无引用副本的全量清理待单独协调，不扫描删除其他标签页可能仍持有的原件。`DraftArchiveControls` 提供当前账号的找回入口，文字读取代次继续由 `useTextFiles` 隔离。

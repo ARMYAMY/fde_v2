@@ -318,4 +318,12 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 
 新增项目复用 [insertProject](../../../db/repositories/project/insertProject.ts)。概览实际差异只记录一次，需求先确认，任务关联只允许同项目未删除且已确认或进行中的一项。任务创建复用 [insertTasksIn](../../../api/application/project/taskRequirements.ts)，风险复用原有人员、状态与版本约束。调用方按返回编号刷新 project.get、project.getOverview、requirement.list、projectPlan.list、projectRisk.list 和时间线。[隔离回归](../../../tests/integration/projectKnowledge.test.ts)覆盖联合回滚、第二账号及旧版本。
 
+#### 明确勾选的原件
+
+#374 验权、查回执并固定选择和来源。仅新项目且选中原件时，先按服务端请求摘要调用 [reserveProjectId](../../../db/repositories/knowledge-pack/projectMaterials.ts)。已有项目使用实际 ID、客户和旧版本。证据材料不自动入档。
+
+- 逐份选择使用 `kind: "source_document"`、`operation: "attach"`、`value: {}` 和唯一一条 `sourceRefs`。只从 #381 已授权的勾选结果生成。将同一组选择、绑定当前账号和草稿的材料仓储、项目目标、编号、请求键及同步复核函数传给 [withProjectOriginals](../../../api/application/project/knowledgeOriginals.ts)。文件读写、格式及摘要检查在事务外完成。
+- 同步回调中开启唯一的 immediate 写事务，重新核对来源、权限和客户。将回调参数作为 `applyProjectKnowledgeIn(tx, actor, input, prepared)` 的第四个参数，登记、关联、决定和回执全部成功后才提交。普通建项不传预留，无原件时沿用三个参数。
+- [登记与复用](../../../db/repositories/project/knowledgeOriginals.ts)共享资料库写入规则，复用已登记的有效文件时仍检查项目版本和字节。回滚只清理本次新建且未登记的文件，清理失败保留定位日志。已绑定资料可回收和恢复，禁止彻删。验证见[隔离回归](../../../tests/integration/projectKnowledgeOriginals.test.ts)。
+
 回退时关闭知识包项目采纳入口，保留原项目、修订、审计、回执和草稿。不得串调独立事务或向公共路由暴露内部项目适配。
