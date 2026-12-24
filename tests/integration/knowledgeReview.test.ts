@@ -1,5 +1,7 @@
 // Exercise the same frozen material and model boundary as the #209 integration fixture.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { revisions } from "@db/repositories/customer/knowledgeRevisions";
 import { reviews,receipts,decisions } from "@db/repositories/knowledge-pack/reviews";
 import { commitRound } from "../../api/application/knowledge-pack/review";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -44,9 +46,10 @@ beforeAll(async () => {
   const empty = await generateSQLiteDrizzleJson({});
   const current = await generateSQLiteDrizzleJson({
     ...Object.fromEntries(Object.entries(schema).filter(([name]) => name !== "evidenceLinks")),
-    ...materialTables, reviews, receipts, decisions,
+    ...materialTables, reviews, receipts, decisions, revisions,
   });
   for (const statement of await generateSQLiteMigration(empty, current)) sqlite.exec(statement);
+  sqlite.exec(readFileSync(new URL("../../db/bootstrap/access-requests.sql",import.meta.url),"utf8"));
   // Fixture only: the production bootstrap/upgrade is owned by the coordinator.
   sqlite.exec(`CREATE TABLE customer_visit_analysis_history (
     summary_id INTEGER PRIMARY KEY REFERENCES visit_summaries(id) ON DELETE CASCADE,
@@ -77,7 +80,7 @@ async function fixture() {
   return { owner, viewer, outsider, visit, first: { ...visit, batchId: firstBatch.id, version: 1 } };
 }
 function modelResult(text = "客户同意提供验收清单。") {
-  return VisitSummarySchema.parse({ customerSnapshot: text, newNeeds: [], attitudeChanges: [], riskSignals: [], stageSuggestion: "核对", commitments: { byUs: [], byCustomer: [{ content: text, evidence: { quote: text }, dueDate: null, suggestedRole: "sales", suggestedPriority: "normal", suggestionReason: "合成验证", existingItemId: null }] } });
+  return VisitSummarySchema.parse({ customerSnapshot: text, newNeeds: [{content:"验收清单",evidence:{quote:text}}], attitudeChanges: [], riskSignals: [], stageSuggestion: "核对", commitments: { byUs: [], byCustomer: [{ content: text, evidence: { quote: text }, dueDate: null, suggestedRole: "sales", suggestedPriority: "normal", suggestionReason: "合成验证", existingItemId: null }] } });
 }
 function model() {
   vi.spyOn(resources, "withAiActor").mockImplementation((_actorId, work) => work());
@@ -99,6 +102,28 @@ async function completed() {
   const result = await f.owner.caller.visitAnalysis.materialResult(ref);
   return { ...f, ref, result, chat };
 }
+
+it("uses one transaction for selected fixed needs and commitments, including a lost response",async()=>{
+  const {owner,ref}=await completed();
+  const api=owner.caller.knowledgePack;
+  const review=await api.prepareReview(ref);
+  expect(review.candidates.map(c=>c.adoption)).toEqual(expect.arrayContaining(["need","commitment"]));
+  const round={requestId:randomUUID(),reviewId:review.reviewId,expectedReviewVersion:review.version,
+    expectedArchive:review.archiveToken,decisions:review.candidates.filter(c=>c.adoption)
+      .map(c=>({candidateKey:c.candidateKey,decision:"adopt" as const}))};
+  await expect(api.adopt({...round,expectedArchive:"0".repeat(64)})).rejects.toMatchObject({code:"CONFLICT"});
+  sqlite.exec("CREATE TRIGGER stop_receipt BEFORE INSERT ON knowledge_adoption_receipts BEGIN SELECT RAISE(ABORT,'late failure'); END;");
+  await expect(api.adopt(round)).rejects.toThrow();
+  expect(db.select().from(revisions).all()).toHaveLength(0);
+  expect(db.select().from(schema.actionItems).all()).toHaveLength(0);
+  sqlite.exec("DROP TRIGGER stop_receipt");
+  const saved=await api.adopt(round);
+  expect(saved.itemRefs).toHaveLength(2);
+  expect(await api.adopt(round)).toMatchObject({replay:true,itemRefs:saved.itemRefs});
+  expect(db.select().from(revisions).all()).toHaveLength(1);
+  expect(db.select().from(schema.actionItems).all()).toHaveLength(1);
+  expect((await api.getReview({source:ref}))?.stale).toBe(false);
+});
 
 it("recovers the same review and receipt across sessions without another model call",async()=>{
   const {owner,viewer,ref,chat} = await completed();

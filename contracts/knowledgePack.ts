@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProjectUpdateSchema } from "./project";
+import { MAX_VISIT_MATERIAL_LENGTH } from "./visitMaterials";
 
 export const packInput = z.object({
         slug: z.string().min(1).max(200),
@@ -23,6 +24,13 @@ export const projectFields = ["background", "objective", "scope", "acceptance", 
 export const projectChanges = ProjectUpdateSchema.pick({
   background: true, objective: true, scope: true, acceptance: true, currentSituation: true,
 }).strict();
+const candidate = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+export const proposedProjectItem = z.object({
+  key: candidate, kind: z.enum(["requirement","task","risk"]),
+  text: z.string().trim().min(1).max(200), quote: z.string().trim().min(1).max(500),
+  requirement: z.union([candidate,z.number().int().positive()]).optional(),
+}).strict();
+export type ProposedProjectItem = z.infer<typeof proposedProjectItem>;
 export const adoptionInput = z.object({
   requestId: z.string().min(8).max(100).regex(/^[a-zA-Z0-9_-]+$/),
   customerGroupId: z.number().int().positive().optional(),
@@ -33,6 +41,8 @@ export const adoptionInput = z.object({
       z.object({ kind: z.literal("existing"), id: z.number().int().positive(), version: z.number().int().nonnegative() }),
     ]),
     changes: projectChanges,
+    sourceText: z.string().min(1).max(MAX_VISIT_MATERIAL_LENGTH).optional(),
+    items: z.array(proposedProjectItem).max(100).optional(),
     evidence: z.partialRecord(z.enum(projectFields), z.string().trim().max(500)).optional(),
   }).optional(),
 }).strict();

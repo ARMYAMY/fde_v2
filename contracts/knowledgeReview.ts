@@ -10,5 +10,6 @@ export const decision = z.object({
 }).strict();
 export const reviewRound = z.object({
   reviewId:key.max(128), requestId:z.string().uuid(), expectedReviewVersion:version,
+  expectedArchive:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   decisions:z.array(decision).min(1).max(500),
 }).strict();

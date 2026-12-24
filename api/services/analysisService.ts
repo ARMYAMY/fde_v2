@@ -34,6 +34,7 @@ import { assertCanOrganizeVisitMaterialIn } from "../application/customer/visitM
 import { assertVisitAiAnalysisEnabled } from "./featureFlags";
 import { withAiActor } from "./aiResources";
 import { buildVisitAnalysisSnapshot } from "./visitAnalysisHistory";
+import { locateVisitAnalysisCitation } from "../../domain/customer/visitAnalysisHistory";
 import {
   hasVisitAnalysisHistoryTable,
   insertVisitAnalysisSnapshot,
@@ -212,6 +213,7 @@ export async function runVisitAnalysis(
       { list: summary.commitments.byUs, owner: "us" },
     ];
     const candidateDrafts: Array<{
+      snapshotCandidateId: string;
       operation: "create" | "attach_evidence";
       targetEntityId: number | null;
       payload: ActionItemCandidatePayload;
@@ -221,7 +223,7 @@ export async function runVisitAnalysis(
       dedupeKey: string;
     }> = [];
     for (const { list, owner } of commitments) {
-      for (const c of list) {
+      for (const [index, c] of list.entries()) {
         const fingerprint = makeActionItemFingerprint({
           groupId: customer.customerGroupId,
           owner,
@@ -233,7 +235,9 @@ export async function runVisitAnalysis(
             : openItems.find((item) => item.id === c.existingItemId) ?? null;
         const fingerprintTarget = openItems.find((item) => item.fingerprint === fingerprint) ?? null;
         const target = explicitTarget ?? fingerprintTarget;
-        const loc = locateEvidence(transcript, c.evidence.quote);
+        const loc = material
+          ? locateVisitAnalysisCitation(material, c.evidence.quote)
+          : locateEvidence(transcript, c.evidence.quote);
         // 不能在原稿中定位的“引文”不具备证据资格，不进入可接受候选。
         if (!loc) continue;
         const payload: ActionItemCandidatePayload = {
@@ -249,6 +253,7 @@ export async function runVisitAnalysis(
         const operation = target ? "attach_evidence" : "create";
         const targetEntityId = target?.id ?? null;
         candidateDrafts.push({
+          snapshotCandidateId: `commitment:${owner}:${index}`,
           operation,
           targetEntityId,
           payload,
@@ -387,8 +392,16 @@ export async function runVisitAnalysis(
         })
         .returning({ id: visitSummaries.id })
         .get();
+      const candidateBindings: Record<string, number | null> = {};
+      const boundSlots = new Map<number, string>();
+      for (const candidate of history?.snapshot.candidates ?? []) {
+        if (candidate.category === "commitment") candidateBindings[candidate.id] = null;
+      }
       for (const candidate of candidateDrafts) {
-        tx.insert(extractionCandidates)
+        const dedupeKey = material
+          ? sha256(`material:${material.version}:${candidate.dedupeKey}`)
+          : candidate.dedupeKey;
+        const insert = tx.insert(extractionCandidates)
           .values({
             candidateType: "action_item",
             operation: candidate.operation,
@@ -401,18 +414,37 @@ export async function runVisitAnalysis(
             evidenceQuote: candidate.evidenceQuote,
             evidenceStart: candidate.evidenceStart,
             evidenceEnd: candidate.evidenceEnd,
-            dedupeKey: material
-              ? sha256(`material:${material.version}:${candidate.dedupeKey}`)
-              : candidate.dedupeKey,
+            dedupeKey,
             status: "pending",
             model: LLM_CONFIG.model,
             promptVersion: PROMPT_VERSIONS.visitSummary,
           })
-          .onConflictDoNothing({ target: extractionCandidates.dedupeKey })
-          .run();
+          .onConflictDoNothing({ target: extractionCandidates.dedupeKey });
+        if (!history) {
+          insert.run();
+          continue;
+        }
+        const recorded = insert.returning({ id: extractionCandidates.id }).get()
+          ?? tx.select({ id: extractionCandidates.id }).from(extractionCandidates).where(and(
+            eq(extractionCandidates.dedupeKey, dedupeKey),
+            eq(extractionCandidates.sourceSummaryId, saved.id),
+          )).get();
+        if (!recorded) continue;
+        const previousSlot = boundSlots.get(recorded.id);
+        if (previousSlot) {
+          candidateBindings[previousSlot] = null;
+          candidateBindings[candidate.snapshotCandidateId] = null;
+        } else {
+          candidateBindings[candidate.snapshotCandidateId] = recorded.id;
+          boundSlots.set(recorded.id, candidate.snapshotCandidateId);
+        }
       }
       if (history) {
-        insertVisitAnalysisSnapshot(tx, { summaryId: saved.id, ...history });
+        insertVisitAnalysisSnapshot(tx, {
+          summaryId: saved.id,
+          ...history,
+          snapshot: { ...history.snapshot, candidateBindings },
+        });
         const completed = tx.update(analysisTasks).set({
           status: "done",
           progress: 100,

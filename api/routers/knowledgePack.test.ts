@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 vi.mock("../lib/env", async original => {
   const mod = await original<typeof import("../lib/env")>();
-  return { ...mod, env: { ...mod.env, featureProjectSpace: true, visitAiAnalysisEnabled: false } };
+  return { ...mod, env: { ...mod.env, featureProjectSpace: true, featureProjectMemoryWrite:true,
+    featureProjectPlan:true, featureProjectDelivery:true, visitAiAnalysisEnabled: false } };
 });
 
 vi.mock("../queries/connection", async importOriginal => {
@@ -124,6 +125,29 @@ describe("knowledge pack adoption", () => {
     db.update(schema.customerMasterProfiles).set({initialFollowerUserId:owner.id}).run();
     db.update(schema.projects).set({ownerUserId:other.id}).run();
     await expect(api.adopt(input)).rejects.toMatchObject({code:"FORBIDDEN"});
+    expect(db.select().from(schema.customers).all()).toHaveLength(1);
+  });
+
+  it("applies selected children alone, replays their mappings and rolls back an invalid requirement", async()=>{
+    const { api, input } = fixture();
+    const saved = await api.adopt(input);
+    const [row] = await api.projects();
+    const draft = {
+      requestId:randomUUID(),customerGroupId:row.customerGroupId,
+      project:{target:{kind:"existing" as const,id:row.id,version:row.version},changes:{},
+        sourceText:"核对交付范围，安排复盘",items:[
+          {key:"T",kind:"task" as const,text:"复盘",quote:"安排复盘",requirement:"R"},
+          {key:"R",kind:"requirement" as const,text:"交付范围",quote:"核对交付范围"},
+        ]},
+    };
+    await expect(api.adopt({...draft,project:{...draft.project,items:[draft.project.items[0]]}}))
+      .rejects.toMatchObject({code:"BAD_REQUEST"});
+    await expect(api.adopt({...draft,project:{...draft.project,sourceText:"不相干材料"}}))
+      .rejects.toMatchObject({code:"BAD_REQUEST"});
+    const result = await api.adopt(draft);
+    expect(result.projectId).toBe(saved.projectId);
+    expect(result.itemRefs).toHaveLength(2);
+    expect(await api.adopt(draft)).toMatchObject({replay:true,itemRefs:result.itemRefs});
     expect(db.select().from(schema.customers).all()).toHaveLength(1);
   });
 

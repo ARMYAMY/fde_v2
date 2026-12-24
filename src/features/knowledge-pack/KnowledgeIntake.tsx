@@ -41,6 +41,7 @@ interface IntakeProps {
   chooseMaterials: (files: File[]) => void;
   textFiles: ReturnType<typeof useTextFiles>;
   handleTranscribe: () => void;
+  removeAudio?: () => void;
   handleProcess: () => void;
   handleSaveMaterials: () => void;
   previewSample: () => void;
@@ -69,7 +70,7 @@ const formSelectClass = 'h-9 w-full rounded-md border border-[#e4e4e7] bg-white 
 
 export function KnowledgeIntake({
   state, update, maxTime, saving, hasTeamAi, canProcess, processDisabledReason,
-  switchMode, chooseMaterials, textFiles, handleTranscribe, handleProcess, handleSaveMaterials, previewSample,
+  switchMode, chooseMaterials, textFiles, handleTranscribe, handleProcess, handleSaveMaterials, previewSample, removeAudio,
 }: IntakeProps) {
   const [dragOver, setDragOver] = useState(false);
   const [tab, setTab] = useState<"files" | "notes">(state.textInput && !state.textFiles.length && state.mode === "text" ? "notes" : "files");
@@ -151,6 +152,7 @@ export function KnowledgeIntake({
             <Files size={16}/>文档{combined && <small>{hasAudio ? 1 : state.textFiles.filter(f => !f.excluded).length}</small>}
           </button>
           <button type="button" aria-pressed={notes} disabled={saving}
+            aria-label={removeAudio ? "文字 · 上传转写文字" : undefined}
             onClick={() => toggleTab("notes")}>
             <Type size={16}/>文字
             {(combined ? workspace.supplement : state.textInput)?.trim() && <small>已填</small>}
@@ -197,10 +199,11 @@ export function KnowledgeIntake({
                   <p className="text-sm font-medium text-[#18181b] truncate">{state.file.name}</p>
                   <p className="text-xs text-[#71717a]">{(state.file.size / 1024 / 1024).toFixed(2)} MB</p>
                 </div>
-                <button
+                <button aria-label="移除音频" type="button"
                   onClick={e => {
                     e.stopPropagation();
-                    update({ file: null });
+                    if (removeAudio) removeAudio();
+                    else update({ file: null });
                   }}
                   className="p-1 rounded hover:bg-black/5 text-[#a1a1aa]"
                 >
@@ -287,6 +290,8 @@ export function KnowledgeIntake({
                       <input type="checkbox" aria-label={"使用材料 " + file.name} checked={!file.excluded}
                         disabled={saving} onChange={() => textFiles.toggle(file.id)}/>使用
                     </label>}
+                    {file.status==="invalid" && <button type="button" aria-label={"重新读取 "+file.name}
+                      onClick={()=>void textFiles.retry(file.id)}>重试</button>}
                     <button type="button" aria-label={`移除 ${file.name}`} disabled={saving}
                       onClick={() => textFiles.remove(file.id)}
                       className="flex h-12 w-12 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-[#ed1c24]">

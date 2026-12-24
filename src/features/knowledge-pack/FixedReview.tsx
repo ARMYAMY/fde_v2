@@ -3,9 +3,9 @@ import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrgan
 import { trpc } from "@/providers/trpc";
 
 type Props = { actorId:number; source:VisitMaterialResultReference };
-type Choice = "defer"|"reject";
+type Choice = "defer"|"reject"|"adopt";
 type Submission = {reviewId:string;expectedReviewVersion:number;requestId:string;
-  decisions:Array<{candidateKey:string;decision:Choice}>};
+  expectedArchive?:string;decisions:Array<{candidateKey:string;decision:Choice}>};
 
 export function FixedReview(props:Props) {
   const r = props.source;
@@ -20,10 +20,11 @@ function ReviewSession({source}:Props) {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [editingVersion,setEditingVersion] = useState<number|null>(null);
+  const [archive,setArchive] = useState<string>();
   const [pending,setPending] = useState<Submission|null>(null);
   const lock = useRef(false);
   const review = query.data;
-  const changed = editingVersion !== null && editingVersion !== review?.version;
+  const changed = editingVersion !== null && (editingVersion !== review?.version || archive!==review?.archiveToken);
   const blocked = !pending && (changed || review?.stale || (!!review && !Object.keys(choices).length));
   async function submit() {
     if (lock.current || blocked) return;
@@ -33,7 +34,7 @@ function ReviewSession({source}:Props) {
     try {
       if (!review && !pending) await client.knowledgePack.prepareReview.mutate(source);
       else {
-        const input = pending ?? {reviewId:review!.reviewId,expectedReviewVersion:review!.version,
+        const input = pending ?? {reviewId:review!.reviewId,expectedReviewVersion:review!.version,expectedArchive:archive,
           requestId:crypto.randomUUID(),decisions:Object.entries(choices).map(([candidateKey,decision])=>
             ({candidateKey,decision}))};
         const prior = pending ? await client.knowledgePack.getReceipt.query({requestId:input.requestId}) : null;
@@ -81,12 +82,15 @@ function ReviewSession({source}:Props) {
               if (e.target.value) next[c.candidateKey] = e.target.value as Choice;
               else delete next[c.candidateKey];
               setEditingVersion(Object.keys(next).length ? editingVersion ?? review.version : null);
+              setArchive(review.archiveToken);
               setChoices(next);
             }}>
             <option value="">{c.status==="defer" ? "保持暂缓" : "暂不处理"}</option>
-            <option disabled>采纳（等待正式入档接口）</option>
+            {c.adoption && <option value="adopt">{c.adoption==="need" ? "新增到客户核心诉求" : "新增到客户承诺"}</option>}
             <option value="defer">暂缓</option><option value="reject">拒绝本项</option>
           </select>}
+        {!c.adoption && c.status!=="adopt" && c.status!=="reject" &&
+          <p className="text-xs text-zinc-500">此项暂不支持直接新增。已有承诺的修改或补证请在原拜访核对。</p>}
       </article>)}
     </fieldset>
     {error && <p role="alert">{error}</p>}

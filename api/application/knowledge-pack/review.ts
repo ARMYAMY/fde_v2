@@ -7,7 +7,7 @@ import { reviewRound } from "@contracts/knowledgeReview";
 import { users } from "@db/schema";
 import { readVisitAnalysisSnapshotIn } from "@db/repositories/customer/visitAnalysisHistory";
 import { readFixedVisitMaterialRun, readVisitMaterialAccess, readVisitMaterialReview } from "@db/repositories/customer/visitMaterialRuns";
-import { reviews, receipts, decisions, hasReviewStore, reviewBy, receiptBy,
+import { reviews, receipts, decisions, hasCustomerFacts, hasReviewStore, reviewBy, receiptBy,
   type FrozenReview, type ItemRef, type Receipt } from "@db/repositories/knowledge-pack/reviews";
 import { decideRound } from "../../../domain/knowledge-pack/review";
 import { getDb, type AppTransaction } from "../../queries/connection";
@@ -16,12 +16,18 @@ import { canReadRawDataFor, canReviewVisitFor } from "../../services/visitAccess
 import { candidateKey } from "../../core/knowledge-pack/candidate";
 import { materialReviewToken } from "../../core/customer/materialIdentity";
 import { fingerprint } from "../../core/knowledge-pack/request";
+import { adoptionContext, writeCustomerSelection } from "./customerAdoption";
 
 function deny():never {
   throw new TRPCError({code:"FORBIDDEN",message:"无权访问该核对或来源"});
 }
 function stale():never {
   throw new TRPCError({code:"CONFLICT",message:"核对或材料已变化，请重新读取"});
+}
+export function reviewAvailability(snapshotRegistered:boolean) {
+  return getDb().transaction(tx=>({
+    review:hasReviewStore(tx),snapshot:snapshotRegistered && hasCustomerFacts(tx),
+  }));
 }
 function ready(tx:AppTransaction,actor:CustomerActor) {
   const user = tx.select({role:users.role,status:users.status}).from(users).where(eq(users.id,actor.id)).get();
@@ -66,7 +72,7 @@ export function prepareReview(actor:CustomerActor,source:VisitMaterialResultRefe
     const existing = reviewBy(tx,{sourceKey});
     if (existing) {
       if (existing.actorId !== actor.id) deny();
-      return present(existing.review,current);
+      return withOptions(tx,actor,existing.review,current);
     }
     const identities:Record<string,string> = {};
     const candidates = current.history.snapshot.candidates.map(item=>{
@@ -80,8 +86,16 @@ export function prepareReview(actor:CustomerActor,source:VisitMaterialResultRefe
       visitId:source.visitId,source,reviewToken:current.reviewToken,taskVersion:current.taskVersion,
       analysisVersion:current.history.analysisVersion,candidates,identities};
     tx.insert(reviews).values({id:frozen.reviewId,sourceKey,actorId:actor.id,version:1,frozen,createdAt:Date.now()}).run();
-    return present(frozen,current);
+    return withOptions(tx,actor,frozen,current);
   },{behavior:"immediate"});
+}
+
+function withOptions(tx:AppTransaction, actor:CustomerActor, review:FrozenReview, current:ReturnType<typeof fixed>) {
+  const view=present(review,current);
+  const context=view.stale ? null : adoptionContext(tx,actor,review);
+  return {...view,archiveToken:context?.token,candidates:view.candidates.map(row=>({
+    ...row,adoption:context?.available.get(row.candidateKey)?.kind,
+  }))};
 }
 
 export function getReview(actor:CustomerActor,key:{reviewId:string}|{source:VisitMaterialResultReference}) {
@@ -94,7 +108,7 @@ export function getReview(actor:CustomerActor,key:{reviewId:string}|{source:Visi
       key = {reviewId:found.review.reviewId};
     }
     const {review,current} = authorized(tx,actor,key.reviewId);
-    return present(review,current);
+    return withOptions(tx,actor,review,current);
   });
 }
 export function getReceipt(actor:CustomerActor,requestId:string) {
@@ -126,15 +140,17 @@ export function commitRound(actor:CustomerActor,raw:Round,write?:Writer) {
     if (present(review,current).stale) stale();
     const plan = decideRound(review,input,[]);
     const selected = plan.decisions.filter(d=>d.decision==="adopt");
-    if (selected.length && !write)
-      throw new TRPCError({code:"PRECONDITION_FAILED",message:"客户累计及承诺写入尚未接通，请保留待核对项"});
-    const itemRefs = selected.length && write ? write(tx,actor,review,selected) : [];
+    const saved = selected.length && !write
+      ? writeCustomerSelection(tx,actor,review,selected,input.expectedArchive) : null;
+    const itemRefs = saved?.refs ?? (selected.length && write ? write(tx,actor,review,selected) : []);
     if (itemRefs.length !== selected.length || selected.some(d=>!itemRefs.some(r=>r.candidateKey===d.candidateKey))) stale();
     const receiptId = randomUUID();
     const result:Receipt = {receiptId,reviewId:review.reviewId,reviewVersion:plan.reviewVersion,
       requestId:input.requestId,customerGroupId:review.source.customerGroupId,visitId:review.visitId,
       projectId:null,itemRefs,remaining:plan.remaining};
-    if (tx.update(reviews).set({version:plan.reviewVersion}).where(and(eq(reviews.id,review.reviewId),
+    if (tx.update(reviews).set({version:plan.reviewVersion,
+      ...(saved && saved.reviewToken!==review.reviewToken ? {frozen:{...review,reviewToken:saved.reviewToken}} : {}),
+    }).where(and(eq(reviews.id,review.reviewId),
       eq(reviews.version,review.version))).run().changes !== 1) stale();
     tx.insert(receipts).values({id:receiptId,reviewId:review.reviewId,actorId:actor.id,
       requestId:input.requestId,requestHash,result,createdAt:Date.now()}).run();

@@ -1,17 +1,15 @@
 import { and, desc, eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import type { Adoption } from "@contracts/knowledgePack";
-import { ProjectCreateSchema } from "@contracts/project";
+import type { ProjectKnowledgeResult } from "@contracts/projectKnowledge";
 import { auditLogs, customerGroups, customers, customerMasterProfiles, projects, users } from "@db/schema";
 import { normalizeCustomerGroupName } from "@db/customerGroupIdentity";
-import { getDb } from "../../../api/queries/connection";
+import { getDb, type AppTransaction } from "../../../api/queries/connection";
 import { linkLegacyCustomerVisits } from "../customer/masterRead";
 import { canEditGroupChild, requireCustomerWrite } from "../../../api/services/customerPolicy";
 import { canManageProject } from "../../../domain/project/access";
-import { updateProjectFields, writeAudit } from "../../../api/repositories/projectWriteRepository";
-import { enqueueDomainEvent } from "../../../api/services/domainOutbox";
+import { writeAudit } from "../../../api/repositories/projectWriteRepository";
 import { requestFingerprint } from "../../../api/core/knowledge-pack/request";
-import { insertProject } from "../project/insertProject";
 import { insertVisit } from "./visit";
 
 export type Actor = { id: number; role: string; username: string; displayName?: string | null };
@@ -32,7 +30,10 @@ function forbidden(): never {
   throw new TRPCError({ code: "FORBIDDEN", message: "当前账号无法维护所选客户或项目" });
 }
 
-export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean) {
+export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
+  writeProject: (tx:AppTransaction, actor:Actor, input:Adoption, groupId:number)=>ProjectKnowledgeResult & {
+    source:{sourceId:string;version:number;digest:string};
+  }) {
   const hash = requestFingerprint(input);
   const action = "knowledge.adopt." + input.requestId;
   const { project, visit } = input;
@@ -59,7 +60,7 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean) 
       if (prior.hash !== hash && prior.hash !== requestFingerprint(input, true))
         conflict("这次提交已保存，请先核对原结果");
       return { replay: true, customerGroupId: groupId, visitId: savedVisit?.id ?? null,
-        projectId, slug, analysisTaskId: null };
+        projectId, slug, projectVersion:prior.projectVersion ?? null, itemRefs:prior.itemRefs ?? [], analysisTaskId: null };
     }
     const target = project?.target;
     const existing = target?.kind === "existing"
@@ -88,25 +89,14 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean) 
     if (!groupId) forbidden();
     const slug = visit ? "pack-" + actor.id + "-" + input.requestId : null;
     const saved = visit && slug ? insertVisit(tx, actor, { ...visit, slug }, groupId, analyze) : null;
-    let projectId: number | null = null;
-    if (project) {
-      if (project.target.kind === "new" && tx.select({ id: projects.id }).from(projects)
-        .where(and(eq(projects.customerGroupId, groupId), eq(projects.name, project.target.name))).get())
-        conflict("该客户已有同名项目，请重新选择");
-      const row = existing ?? (project.target.kind === "new" ? insertProject(tx, actor,
-        ProjectCreateSchema.parse({ name: project.target.name, customerGroupId: groupId,
-          businessType: "project", accessLevel: "restricted", ownerUserId: actor.id })) : forbidden());
-      projectId = row.id;
-      if (updateProjectFields(tx, row.id, row.version, project.changes, new Date()).changes !== 1)
-        conflict("项目内容已变化");
-      writeAudit(tx, actor.id, "project", row.id, "project.updated", row,
-        { ...row, ...project.changes, version: row.version + 1 });
-      enqueueDomainEvent(tx, { eventType: "project.updated", aggregateType: "project",
-        aggregateId: row.id, aggregateVersion: row.version + 1,
-        payload: { projectId: row.id, changedFields: Object.keys(project.changes) } });
-    }
+    const applied = project ? writeProject(tx,actor,input,groupId) : null;
+    const projectId = applied?.projectId ?? null;
+    const projectVersion = applied?.version ?? null;
+    const itemRefs = applied?.itemRefs ?? [];
     writeAudit(tx, actor.id, "knowledge_pack", saved?.customerId ?? projectId!, action, null,
-      { hash, groupId, projectId, slug, fields: Object.keys(project?.changes ?? {}) });
-    return { replay: false, customerGroupId: groupId, visitId: saved?.customerId ?? null, projectId, slug, analysisTaskId: saved?.analysisTaskId ?? null };
+      { hash, groupId, projectId, slug, fields: Object.keys(project?.changes ?? {}),
+        projectVersion, itemRefs, source:applied?.source ?? null });
+    return { replay: false, customerGroupId: groupId, visitId: saved?.customerId ?? null,
+      projectId, slug, projectVersion, itemRefs, analysisTaskId: saved?.analysisTaskId ?? null };
   }, { behavior: "immediate" });
 }

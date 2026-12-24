@@ -1,5 +1,44 @@
 # SQLite 新库初始化（Issue #142）
 
+## 2026-12-22 知识包新建项目与原件关联（Issue #382 第一批）
+
+清单 `fde-core-20261222-knowledge-project-attachments-v1` 追加第 21 步
+[`knowledge-project-attachments.sql`](../../db/bootstrap/knowledge-project-attachments.sql)。
+前 20 步内容不变，登记第 20 步版本的原始清单摘要。新库和已登记旧库均建立两张空表，
+不推断历史原件来自哪个知识包，不自动挂接旧资料。运行包按清单收录 SQL。请求中禁止建表。
+
+### 服务端交接和失败处理
+
+[仓储接口](../../db/repositories/knowledge-pack/projectMaterials.ts)只供服务端调用，接入顺序如下。
+
+1. 王栩（#374、#381）先按账号查回执，复核草稿、版本、来源、创建及关联权限。只有新项目勾选了原件才调用
+   `reserveProjectId(db, key, authorize)`。服务端提供 `actorId、reviewId、requestId、requestHash`，
+   摘要固定目标、核对版本、选择与来源版本。授权回调须在当前事务内同步核验并明确返回 true。
+   短事务锁定写入，推进 `projects` 的 SQLite 自增序列，将编号写入 `knowledge_project_reservations`。
+   普通建项不改。同号同参可取回未用编号，改选择要换提交号。已消费时先查回执，禁止重建。
+2. 天宇（#380）在事务外按服务端编号准备项目专属原件，校验大小和字节摘要。未登记的文件不开放下载。
+   已有项目直接用核验过的真实编号。仅作证据的引用不进入资料库。
+3. 王栩开启联合写事务，重查操作者、来源、权限、版本及实际客户绑定。天宇在该事务中调用
+   `consumeProjectReservationIn(tx, key, { projectId, customerGroupId }, insert)`。
+   `insert(id)` 必须用同一事务落受限项目并返回真实编号，负责人是当前操作者。一次核对只能成功新建一个项目。
+   继续核对余项时沿用首次成功绑定的项目。客户端不能指定预留编号、摘要或存储路径。
+4. 天宇复核资料权限、项目版本和容量，登记或复用可用的正式原件。对每个明确选中的来源调用
+   `bindProjectSourceIn(tx, { actorId, projectId, sourceId, version, digest, sourceDocumentId }, authorize)`。
+   回调重验来源及目标授权。表 `knowledge_project_sources` 按项目、来源、版本唯一，多个来源可引用同一文件。
+   彻删前用 `hasProjectSourceIn(tx, sourceDocumentId)` 检查历史关联，外键同时禁止删除仍被引用的资料行。
+5. 决定、目标、回执、审计和事件随业务提交。任何异常都抛到外层回滚。保留原预留及受控暂存，
+   不回收编号，不自动删文件，不重调模型。丢响应先查回执，已成功则直接展示，已回滚才同号同参重试。
+
+本批只提供存储和校验。暂存、联合事务、业务入口和删除前提示由对应模块接入，未联通前拦截该组合。
+正式启用前要用合成原件联验下载和 ZIP 内容、跨账号撤权、断线恢复与回滚。
+
+### 数据库升级与回退
+
+受管库先取得匹配的版本、数据库、标记、配置和原件备份，再按下文执行 `upgrade`、`verify`。
+校验已有项目、原件、访问申请及历史步骤，重复升级不重建。升级失败保留原库和标记，按原版本校验后恢复。
+如新版已有写入，先保全新增项目、预留和文件引用，核清未完成操作及编号占用，再成套恢复对应版本。
+不得只回退自增序列或把尚有预备文件的编号让给其他项目。
+
 ## 2026-12-15 客户与项目访问申请（Issue #164）
 
 清单 `fde-core-20261215-access-requests-v1` 保留前 19 步及全部已登记升级来源，在第 20 步追加
@@ -85,6 +124,8 @@ FDE_BOOTSTRAP_UPGRADE_OFFLINE=1 "$FDE_NODE" "$FDE_RELEASE/tools/bootstrap/cli.mj
 新库清单 `fde-core-20261202-v3` 保留 v2 的全部三个步骤、文件内容及 SHA-256。第四步执行 `project-architecture-images.sql`，创建图片文件、集合、草稿及修订四张表和四个唯一索引。报价任务和图片结构均在首次登记结构指纹前就绪。
 
 v4 清单 `fde-core-20261203-v4` 依次执行 v3 的四个步骤和 `project-tech-stack.sql`。第五步创建项目技术栈表及提交回执表。已有业务库使用增量迁移 `db/migrate-project-tech-stack.ts`，先在备份副本上演练。
+
+早期 #222 分支的 `fde-core-20261204-k15-v1` 曾登记独立快照 SQL。当前快照表由第 18 步 `customer-material-organization.sql` 创建，原 SQL 作为历史来源保留。原 SQL 的正材料版本及有效 JSON 两项 CHECK 尚未进入当前表定义，本轮保持既有受管步骤与摘要。旧分析缺少材料来源时继续保留缺失状态。
 
 #195 的新库清单 `fde-core-20261204-v5` 在集成基线 `cd3a8d000d44971cf6b9b768ca02a9254bad2deb` 上保留 v4 前五步的原编号、内容和摘要。第六步执行 `requirement-stage.sql`，为需求增加独立的阶段字段，默认值为“产品定位”。历史 v4 清单不改写或复用，技术栈与需求阶段的增量迁移工具均随运行包交付。
 

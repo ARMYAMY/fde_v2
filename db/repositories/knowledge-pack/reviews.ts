@@ -48,6 +48,9 @@ export function hasReviewStore(tx:AppTransaction) {
   return tx.all(sql`select name from sqlite_master where type='table' and name in
     ('knowledge_reviews','knowledge_adoption_receipts','knowledge_review_decisions')`).length === 3;
 }
+export function hasCustomerFacts(tx:AppTransaction) {
+  return tx.all(sql`select name from sqlite_master where type='table' and name='customer_knowledge_revisions'`).length===1;
+}
 export function reviewBy(tx:AppTransaction,key:{id:string}|{sourceKey:string}) {
   const row = tx.select().from(reviews).where("id" in key ? eq(reviews.id,key.id) :
     eq(reviews.sourceKey,key.sourceKey)).get();

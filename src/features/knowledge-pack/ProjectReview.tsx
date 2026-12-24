@@ -3,6 +3,8 @@ import { useState, type ReactNode } from "react";
 import { Building2, BriefcaseBusiness, Layers3 } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { projectFields } from "@contracts/knowledgePack";
+import type { ProposedProjectItem } from "@contracts/knowledgePack";
+import { ProjectItems } from "./ProjectItems";
 import { reviewLabel, reviewRecord } from "@/components/knowledge-pack/reviewFields";
 
 export type Scope = "customer" | "both" | "project";
@@ -20,7 +22,8 @@ export type Workspace = {
   evidence?: Partial<Record<Key, string>>;
   selected?: Key[];
   omitted?: string[];
-  receipt?: { projectId: number | null; slug: string | null; count: number };
+  items?: (ProposedProjectItem & { selected:boolean })[];
+  receipt?: { projectId: number | null; slug: string | null; customerCount: number; projectCount:number };
 };
 type Props = { value: Workspace; update: (patch: Workspace) => void; disabled: boolean };
 const labels = { background: "项目背景", objective: "项目目标", scope: "项目范围", acceptance: "验收标准", currentSituation: "当前推进" };
@@ -36,7 +39,7 @@ export function ScopePicker({ value, update, disabled }: Props) {
     <div className="kp-choices">{routes.map(([key, title, hint, Icon]) =>
       <button key={key} type="button" aria-pressed={(value.scope ?? "customer") === key}
         className="kp-choice"
-        onClick={() => { if (key !== (value.scope ?? "customer")) update({ scope: key, target: undefined, projectName: "", requestId: undefined, selected: [], omitted: [], changes: {}, evidence: {} }); }}>
+        onClick={() => { if (key !== (value.scope ?? "customer")) update({ scope: key, target: undefined, projectName: "", requestId: undefined, selected: [], omitted: [], changes: {}, evidence: {}, items:[],demo:false }); }}>
         <Icon size={21}/><span><strong>{title}</strong>
         <small>{hint}</small></span><i aria-hidden="true"/>
       </button>)}</div>
@@ -115,7 +118,8 @@ export function ProjectReview({ value, update, disabled, customer, original, sou
   const keys = Object.keys(customer);
   const chosen = keys.filter(k => !omitted.includes(k));
   const available = projectFields.filter(k => value.changes?.[k]?.trim());
-  const count = selected.length + chosen.length;
+  const childCount = value.items?.filter(item=>item.selected).length ?? 0;
+  const count = selected.length + chosen.length + childCount;
   const all = showCustomer ? chosen.length === keys.length : available.every(k => selected.includes(k));
   const title = value.scope === "both" ? "变更预览" : showCustomer ? "客户变化" : "项目变化";
   return <div className="kp-review">
@@ -127,12 +131,12 @@ export function ProjectReview({ value, update, disabled, customer, original, sou
       <fieldset className="kp-toolbar" disabled={disabled}>
         {value.scope === "both" && <div className="kp-toggle">
           <button type="button" aria-pressed={showCustomer} onClick={() => setShowCustomer(true)}>客户 {chosen.length}</button>
-          <button type="button" aria-pressed={!showCustomer} onClick={() => setShowCustomer(false)}>项目 {selected.length}</button>
+          <button type="button" aria-pressed={!showCustomer} onClick={() => setShowCustomer(false)}>项目 {selected.length + childCount}</button>
         </div>}
         <span>已选 <strong>{count}</strong> 项</span>
         <button type="button" className="kp-bulk" disabled={showCustomer ? !keys.length : !available.length}
           onClick={() => update(showCustomer ? { omitted: all ? keys : [] } : { selected: all ? [] : available })}>
-          {all ? "取消全选" : "全选"}
+          {all ? "取消全选" : "全选"}{!showCustomer && !!value.items?.length && "概览"}
         </button>
         <label><input type="checkbox" checked={clean} onChange={() => setClean(!clean)}/> 只看采纳后结果</label>
       </fieldset>
@@ -172,6 +176,8 @@ export function ProjectReview({ value, update, disabled, customer, original, sou
             </div>
           </section>;
         })}
+        {!!value.items?.length && <ProjectItems rows={value.items} projectId={value.target?.id}
+          clean={clean} change={items=>update({items})}/>}
       </fieldset>}
     </>}
   </div>;

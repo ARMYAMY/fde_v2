@@ -13,6 +13,7 @@ import { ownerVisitOrder } from "../../db/repositories/customer/masterRead";
 import { getDb, type AppDatabase, type AppTransaction } from "../queries/connection";
 
 import { canMaintainMaster } from "../../domain/customer/masterAccess";
+import { approvedCustomers } from "../../db/repositories/access/grants";
 import { assignedOwners, visitWriteTarget, writeTarget } from "../../db/repositories/customer/writeScope";
 
 // 明确归属优先；未指定时，拜访子项仍归创建者，组级职责另按原规则判断。
@@ -46,6 +47,11 @@ export function withCustomerMutation<T>(write: (tx: CustomerWriteTransaction) =>
 export function requireAssignedOwner(tx: CustomerWriteTransaction, actor: CustomerActor, groupId: number | null, name: string) {
   const target = writeTarget(groupId, name, tx);
   if (groupId != null && !target) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+  // A grant-only reader of an unassigned master must not become its latest editor by registering a visit.
+  if (target && target.ownerId == null && approvedCustomers(actor.id, target.id).has(target.id)
+    && !canWriteCustomerGroupIn(actor, target.id, getDb())) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "当前客户仅有查看权限" });
+  }
   if (target?.ownerId != null && !canMaintainMaster(actor, target.ownerId, false)) {
     throw new TRPCError({ code: "FORBIDDEN", message: "仅当前负责人或管理员可修改客户资料" });
   }
@@ -181,6 +187,8 @@ export function canEditGroupChild(actor: CustomerActor, groupId: number, db: Pic
   return !!group && canMaintainMaster(actor, group.ownerId,
     group.ownerId == null && canWriteCustomerGroupIn(actor, groupId, db));
 }
+
+export { canEditGroupChild as canEditGroupChildIn };
 
 export function requireGroupChildWrite(tx: CustomerWriteTransaction, actor: CustomerActor, groupId: number, message: string) {
   if (!canEditGroupChild(actor, groupId, tx)) {

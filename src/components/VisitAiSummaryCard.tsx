@@ -3,6 +3,8 @@
  * 挂载在客户详情页，每次拜访切换时跟随当前拜访显示
  */
 import { useState } from 'react';
+import { Link, useLocation } from 'react-router';
+import { materialReviewPath } from '@/components/knowledge-pack/materialContext';
 import { trpc } from '@/providers/trpc';
 import { Card, CardContent } from '@/components/ui/card';
 import { AlertTriangle, BarChart3, Check, CheckCircle2, ClipboardList, FileText, RefreshCw, Sparkles, Target, XCircle } from 'lucide-react';
@@ -45,6 +47,7 @@ const DIM_LABELS: Record<string, string> = {
 export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visitId: number; customerGroupId?: number | null }) {
   const utils = trpc.useUtils();
   const { isAdmin } = useAuth();
+  const location = useLocation();
   const [confirming, setConfirming] = useState(false);
 
   const { data: latest, isLoading } = trpc.visitAnalysis.latest.useQuery(
@@ -288,6 +291,11 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                   原文证据：「{candidate.evidenceQuote}」
                 </p>
                 <div className="flex flex-wrap gap-2">
+                  {candidate.reviewNavigation.required ? candidate.reviewNavigation.ref ? <Link
+                    className="rounded bg-[#ed1c24] px-3 py-1.5 text-xs text-white"
+                    to={`${materialReviewPath(candidate.reviewNavigation.ref, location.pathname + location.search)}&taskId=${candidate.reviewNavigation.ref.taskId}&resultId=${candidate.reviewNavigation.ref.summaryId}`}>
+                    打开固定分析核对
+                  </Link> : <p className="text-xs text-amber-800">固定分析来源暂不可用，请从原拜访核对。</p> : <>
                   <button
                     onClick={() => acceptCandidateMut.mutate({ candidateId: candidate.id, expectedVersion: candidate.version })}
                     disabled={acceptCandidateMut.isPending || rejectCandidateMut.isPending}
@@ -331,6 +339,7 @@ export default function VisitAiSummaryCard({ visitId, customerGroupId }: { visit
                   >
                     拒绝
                   </button>
+                  </>}
                 </div>
               </div>
             ))}

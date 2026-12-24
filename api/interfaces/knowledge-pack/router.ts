@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { reviewRound } from "@contracts/knowledgeReview";
 import { visitMaterialResultInput } from "@contracts/visitMaterialOrganization";
-import { prepareReview, getReview, getReceipt, commitRound } from "../../application/knowledge-pack/review";
+import { prepareReview, getReview, getReceipt, commitRound, reviewAvailability } from "../../application/knowledge-pack/review";
 import { createRouter, protectedQuery } from "../../middleware";
 import { adoptionInput } from "@contracts/knowledgePack";
 import { adopt, availableProjects } from "../../application/knowledge-pack/adopt";
 import { assertProjectSpaceEnabled } from "../../services/featureFlags";
 
-export const knowledgePackRouter = createRouter({
+export const knowledgePackRouter = (snapshotRegistered:boolean) => createRouter({
+  availability:protectedQuery.query(()=>reviewAvailability(snapshotRegistered)),
   projects: protectedQuery.query(({ ctx }) => {
     assertProjectSpaceEnabled();
     return availableProjects(ctx.user);
