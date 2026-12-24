@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { compareGanttRequirements } from "../../../../domain/project/requirementOrder";
 import {
   taskRange,
   dayLabel,
@@ -11,6 +12,14 @@ import {
 } from "./PlanModel";
 import { usePlanGrabPan } from "./PlanGrabPan";
 import { usePlanToday } from "./PlanToday";
+
+type GanttRow = {
+  title: string;
+  req?: Requirement;
+  start?: number;
+  end?: number;
+  status?: string;
+};
 
 export function RequirementGantt({
   model,
@@ -34,45 +43,30 @@ export function RequirementGantt({
   const scroller = useRef<HTMLDivElement>(null);
   usePlanGrabPan(scroller);
   const [viewport, setViewport] = useState({ width: 900, left: 0 });
-  const groups = model.groups.filter(
-    g => stage === "全部" || g.stage === stage
-  );
-  const rows = groups.flatMap(group => {
-    const result: {
-      title: string;
-      req?: Requirement;
-      start?: number;
-      end?: number;
-      status?: string;
-    }[] = [];
-    if (stage === "全部") result.push({ title: group.stage });
-    for (const req of group.rows) {
-      const tasks = model.byRequirement.get(req.id) ?? [];
-      const status = requirementStatus(tasks);
-      // A fully cancelled requirement keeps its last planned period for the dashed bar.
-      let start: number | undefined;
-      let end: number | undefined;
-      for (const task of tasks) {
-        if (task.status === "cancelled" && status !== "cancelled") continue;
-        const range = taskRange(task);
-        if (!range || range.end < range.start) continue;
-        start = Math.min(start ?? range.start, range.start);
-        end = Math.max(end ?? range.end, range.end);
-      }
-      result.push({
-        title: req.title,
-        req,
-        start,
-        end,
-        status,
+  const { groups, byRequirement } = model;
+  const rows = useMemo(() => {
+    return groups.flatMap<GanttRow>(group => {
+      if (stage !== "全部" && group.stage !== stage) return [];
+      const entries = group.rows.map(req => {
+        const tasks = byRequirement.get(req.id) ?? [];
+        const status = requirementStatus(tasks);
+        // A fully cancelled requirement keeps its last planned period for the dashed bar.
+        let start: number | undefined;
+        let end: number | undefined;
+        for (const task of tasks) {
+          if (task.status === "cancelled" && status !== "cancelled") continue;
+          const range = taskRange(task);
+          if (!range || range.end < range.start) continue;
+          start = Math.min(start ?? range.start, range.start);
+          end = Math.max(end ?? range.end, range.end);
+        }
+        return { title: req.title, req, start, end, status };
       });
-    }
-    return result;
-  });
-  const scheduled = rows.filter(
-    r => r.start !== undefined && r.end !== undefined
-  );
-  const anchor = scheduled[0]?.start ?? today;
+      entries.sort(compareGanttRequirements);
+      return stage === "全部" ? [{ title: group.stage }, ...entries] : entries;
+    });
+  }, [groups, byRequirement, stage]);
+  const anchor = rows.find(row => row.start !== undefined)?.start ?? today;
   const key = stage + ":" + anchor;
   const [pan, setPan] = useState({ key: "", start: 0 });
   const base = anchor - 110;

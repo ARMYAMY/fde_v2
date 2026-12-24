@@ -65,6 +65,20 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 | 其他数据访问与连接 | api/repositories、api/queries | 本批保持 | 按模块另批迁至目标 db；不复制连接或算法 |
 | 交互接口 | api/routers、routes | 本批保留兼容 | 以后评估迁入 api/interfaces，不夹带本次 |
 
+## 项目只读 MCP（#383）
+
+[公共层](../../mcp-access.md)负责令牌、认证、授权范围、工具注册和审计。公共维护人从[项目应用层](../../../api/application/project/projectMcpTools.ts)接入 `projectMcpTools`。三项查询都需要 `project:read` 和项目空间开关，任务还需要项目计划开关。工具只接受公共层传入的用户身份。[参数契约](../../../contracts/projectMcp.ts)同时生成发现用的 JSON Schema 和运行时严格校验，不能传入操作者或额外字段。
+
+| 工具 | 业务参数 | 结果 |
+| --- | --- | --- |
+| `list_projects` | 可选 `search` 匹配项目名称或编号，`scope` 默认为 `all`，`mine` 限本人负责或尚未退出的项目 | 项目 ID、编号、名称、阶段、状态、受阻标记、负责人和当前成员 |
+| `get_project` | `projectId` | 列表字段及背景、目标、范围、完成标准、当前情况和工作台概况统计 |
+| `list_project_tasks` | `projectId`，可选单个 `status` | 项目 ID 及任务编号、标题、有效关联需求、负责人、协作人、状态、排期、受阻原因和备注 |
+
+- 两个列表按 ID 降序，`limit` 默认 20，范围 1 到 50。空页返回 `items: []`，末页的 `nextCursor` 为 `null`。下一页保持原筛选，将上次的 `nextCursor` 作为 `cursor`。每次请求重新判权。
+- [分页仓储](../../../db/repositories/project/projectMcp.ts)在同一读事务中应用 [projectScope](../../../api/repositories/accessScope.ts) 并读取当页关联。仅返回未删除任务，需求和协作关系还须匹配项目和任务。详情走 [readProjectOverview](../../../api/application/project/readProject.ts)。只返回指定业务字段，无权与不存在的项目返回相同错误，异常交给公共 RPC 层处理。
+- [专项测试](../../../tests/integration/projectMcpTools.test.ts)在内存库中将实际工具接入公共注册点，验证发现、授权、数据与工作台一致、业务数据不变和报价工具共存。正式注册后还需由获授权的测试账号使用 Codex 客户端核对发现、查询及撤权。
+
 ## 数据、权限和调用方
 
 项目读取至少关联 projects、projectMembers、customerGroups、users、stages；列表还展示 nextAction，概览计数关联需求、计划、资料、风险等板块。数据结构见 [db/schema.ts](../../../db/schema.ts)，连接见 [connection](../../../api/queries/connection.ts)。不能把“项目页面”理解成只依赖一个表。
@@ -297,3 +311,19 @@ TaskCards 的临时输入仅存于草稿，取消不写入，非法组合保留�
 [任务卡片](../../../src/components/project/fusion/TaskCards.tsx) 自动或手动开始改名时固定初始名称、任务版本及项目版本。后台回读不更新编辑基线。名称去除首尾空白后未变则直接退出，不查重、不写入。实际改名按打开时的版本提交，冲突时显示当前名称并保留草稿。用户核对后可按当前版本继续编辑，再次提交时重新查重。[双账号回归](../../../tests/e2e/task-titles.spec.ts) 覆盖断线重连回读后两种入口的失焦行为和冲突恢复。
 
 [需求卡片](../../../src/components/project/fusion/RequirementCard.tsx) 通过 [useRequirementRename](../../../src/features/project/requirements/useRequirementRename.ts) 在打开编辑器时记录原名称、需求版本和项目版本。重连刷新不改变这三项。名称去除首尾空白后未变，只对当前显示的名称查重。改名按原版本提交，冲突后保留草稿并显示当前名称。点击「核对后继续编辑」只更新编辑基准，后续保存仍校验两个版本。[双账号回归](../../../tests/e2e/requirement-titles.spec.ts) 覆盖失焦零写入、同名提示、冲突保稿和核对后重试。
+
+### #380 知识包联合采纳
+
+调用方先按登录账号和请求号回查已授权回执，再在同一 SQLite 写事务中核定来源、决定和真实客户。将明确采纳的字段及子项传入 [applyProjectKnowledgeIn](../../../api/application/project/projectKnowledge.ts)，返回真实 ID 和事务内版本。外层持久化决定、目标、回执和余项，任何异常必须传播到事务边界。项目侧同批次再次直接调用会报冲突，原回执由 #374 返回。只有暂缓或拒绝时跳过本接口。
+
+新增项目复用 [insertProject](../../../db/repositories/project/insertProject.ts)。概览实际差异只记录一次，需求先确认，任务关联只允许同项目未删除且已确认或进行中的一项。任务创建复用 [insertTasksIn](../../../api/application/project/taskRequirements.ts)，风险复用原有人员、状态与版本约束。调用方按返回编号刷新 project.get、project.getOverview、requirement.list、projectPlan.list、projectRisk.list 和时间线。[隔离回归](../../../tests/integration/projectKnowledge.test.ts)覆盖联合回滚、第二账号及旧版本。
+
+#### 明确勾选的原件
+
+#374 验权、查回执并固定选择和来源。仅新项目且选中原件时，先按服务端请求摘要调用 [reserveProjectId](../../../db/repositories/knowledge-pack/projectMaterials.ts)。已有项目使用实际 ID、客户和旧版本。证据材料不自动入档。
+
+- 逐份选择使用 `kind: "source_document"`、`operation: "attach"`、`value: {}` 和唯一一条 `sourceRefs`。只从 #381 已授权的勾选结果生成。将同一组选择、绑定当前账号和草稿的材料仓储、项目目标、编号、请求键及同步复核函数传给 [withProjectOriginals](../../../api/application/project/knowledgeOriginals.ts)。文件读写、格式及摘要检查在事务外完成。
+- 同步回调中开启唯一的 immediate 写事务，重新核对来源、权限和客户。将回调参数作为 `applyProjectKnowledgeIn(tx, actor, input, prepared)` 的第四个参数，登记、关联、决定和回执全部成功后才提交。普通建项不传预留，无原件时沿用三个参数。
+- [登记与复用](../../../db/repositories/project/knowledgeOriginals.ts)共享资料库写入规则，复用已登记的有效文件时仍检查项目版本和字节。回滚只清理本次新建且未登记的文件，清理失败保留定位日志。已绑定资料可回收和恢复，禁止彻删。验证见[隔离回归](../../../tests/integration/projectKnowledgeOriginals.test.ts)。
+
+回退时关闭知识包项目采纳入口，保留原项目、修订、审计、回执和草稿。不得串调独立事务或向公共路由暴露内部项目适配。

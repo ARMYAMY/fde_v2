@@ -60,6 +60,84 @@ describe("public project sample through planning consumers", () => {
     expect(schedule.groups.every(group => group.rows.length > 0)).toBe(true);
   });
 
+  it("sorts each Gantt stage by the rendered ranges and numeric codes, without changing the model", async () => {
+    const { local, schedule } = initializeSample();
+    // Deliberately invert the numeric code and ID orders, including the unscheduled pair.
+    const reqs = ["020", "030", "1000", "99", "041", "100", "002", "005"].map((code, i) => ({
+      ...schedule.reqs[i], title: "需求" + code, code: "REQ-" + code,
+    }));
+    const [late, long, high, low, cancelled, invalid, empty, other] = reqs;
+    const groups = [
+      { ...schedule.groups[0], rows: reqs.slice(0, 7) },
+      { ...schedule.groups[1], rows: [other] },
+    ];
+    const task = (plannedStartDate: string, plannedEndDate: string) => ({
+      ...schedule.tasks[0], status: "in_progress" as const, plannedStartDate, plannedEndDate,
+    });
+    const byRequirement: typeof schedule.byRequirement = new Map();
+    byRequirement.set(late.id, [
+      task("2026-12-09", "2026-12-09"),
+      { ...task("2026-11-25", "2026-11-26"), status: "cancelled" },
+    ]);
+    byRequirement.set(long.id, [
+      task("2026-12-07", "2026-12-08"),
+      task("2026-12-01", "2026-12-01"),
+    ]);
+    byRequirement.set(high.id, [task("2026-12-01", "2026-12-02")]);
+    byRequirement.set(low.id, [task("2026-12-01", "2026-12-02")]);
+    byRequirement.set(cancelled.id, [
+      { ...task("2026-12-02", "2026-12-03"), status: "cancelled" },
+    ]);
+    byRequirement.set(invalid.id, [task("2026-02-30", "2026-03-01")]);
+    byRequirement.set(other.id, [task("2026-11-30", "2026-11-30")]);
+    const model = { ...schedule, reqs, groups, byRequirement, local } as Model;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const onSelect = vi.fn();
+    try {
+      await act(async () => root.render(<RequirementGantt model={model} onSelect={onSelect} />));
+      const filter = host.querySelector<HTMLSelectElement>('select[aria-label="甘特图阶段"]')!;
+      for (const stage of ["全部", groups[0].stage]) {
+        await act(async () => {
+          filter.value = stage;
+          filter.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        const headings = Array.from(host.querySelectorAll(".p30-gantt-stage-name"));
+        expect(headings.map(node => node.textContent)).toEqual(
+          stage === "全部" ? groups.map(group => group.stage) : []
+        );
+        const expected = [low, high, long, cancelled, late, empty, invalid];
+        if (stage === "全部") expected.push(other);
+        const names = Array.from(host.querySelectorAll<HTMLButtonElement>("button.p17-gantt-name"));
+        expect(names.map(node => node.textContent)).toEqual(expected.map(row => row.title));
+        const tracks = host.querySelectorAll(".p17-gantt-row:not(.p30-gantt-stage-row)");
+        expect(tracks).toHaveLength(expected.length);
+        for (const [i, req] of expected.entries()) {
+          const bar = tracks[i].querySelector<HTMLButtonElement>("button.p17-gantt-bar");
+          if (req === empty || req === invalid) {
+            expect(bar).toBeNull();
+            expect(tracks[i].textContent).toBe("待安排");
+          } else {
+            expect(bar?.getAttribute("aria-label")?.split("，")[0]).toBe(req.title);
+            onSelect.mockClear();
+            await act(async () => {
+              names[i].click();
+              bar!.click();
+            });
+            expect(onSelect.mock.calls).toEqual([[req.id], [req.id]]);
+          }
+        }
+        expect(tracks[2].querySelector("button")?.title).toContain("2026年12月1日 至 2026年12月8日");
+        expect(tracks[3].querySelector("button")?.dataset.status).toBe("已取消");
+        expect(groups[0].rows).toEqual(reqs.slice(0, 7));
+      }
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
   it("shows every requirement in the Gantt all-stage view and each stage filter", async () => {
     const { data, local, schedule } = initializeSample();
     // Only presentation fields are consumed; no live queries or mutations run.

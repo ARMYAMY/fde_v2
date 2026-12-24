@@ -9,7 +9,7 @@ import {
 import { createRiskAccessReader } from "./riskAccessRepository";
 import { prepareRiskPeople, prepareRiskOwnerChange } from "./riskPeople";
 
-function createRiskEditingStore(tx: AppTransaction) {
+export function createRiskEditingStore(tx: AppTransaction) {
   return {
     access: createRiskAccessReader(tx),
     validateOwner: (projectId: number, ownerUserId: number | null) =>

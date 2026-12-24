@@ -4,6 +4,7 @@ import superjson from "superjson";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { and, eq } from "drizzle-orm";
 import * as schema from "@db/schema";
+import { accessRequestSchema } from "@db/access-request-schema";
 import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import type { AppRouter } from "../../api/router";
 import { createApp } from "../../api/app";
@@ -313,6 +314,32 @@ function projectFixture() {
   const input={projectId:project.id,title:"New fixture text",sourceType:"meeting" as const,contentText:"Synthetic new body",occurredAt:new Date("2026-11-02T00:00:00Z"),expectedProjectVersion:0};
   return {admin,owner,member,viewer,project,source,input};
 }
+
+it("keeps the approved project read-only after re-login and uses the transferred owner at decision time", async () => {
+  sqlite.exec(accessRequestSchema);
+  const f = projectFixture();
+  const projectId = f.project.id;
+  db.update(schema.projects).set({ accessLevel: "restricted" }).where(eq(schema.projects.id, projectId)).run();
+  const applicant = api(await login(f.viewer.username));
+  const old = api(await login(f.owner.username));
+  const next = api(await login(f.member.username));
+  const request = await applicant.accessRequest.submit.mutate({
+    objectType: "project", objectId: projectId, code: f.project.code, reason: "合成交接",
+  });
+  if (request.status !== "pending") throw Error("missing pending application");
+  const decision = { requestId: request.requestId, decision: "approved" as const };
+  await old.project.transferOwner.mutate({ projectId, ownerUserId: f.member.id, expectedVersion: 0 });
+  await expect(old.accessRequest.decide.mutate(decision)).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  await expect(applicant.project.get.query({ projectId })).rejects.toMatchObject({ data: { code: "NOT_FOUND" } });
+  await next.accessRequest.decide.mutate(decision);
+  const fresh = api(await login(f.viewer.username));
+  const detail = await fresh.project.get.query({ projectId });
+  expect(detail.abilities).toMatchObject({ canEdit: false, canManage: false });
+  await expect(fresh.project.update.mutate({ projectId, expectedVersion: detail.project.version, name: "越权" }))
+    .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+  await expect(fresh.customerGroup.getMaster.query({ groupId: f.project.customerGroupId }))
+    .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+});
 
 describe("project catalog persistence through real HTTP", () => {
   it("transfers to a non-member atomically and updates management and membership", async () => {

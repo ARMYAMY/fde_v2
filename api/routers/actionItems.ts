@@ -1,3 +1,5 @@
+import { customerCommitmentArchiveInput, commitmentSourceInput } from "@contracts/customerCommitmentArchive";
+import { readCustomerCommitmentArchive, readCommitmentSource } from "../application/customer/commitmentArchiveRead";
 import { z } from "zod";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -16,6 +18,7 @@ import {
   completedAtForStatus,
   taskOverdueDays,
 } from "../services/actionItemPolicy";
+import { updateActionItemDetails } from "../application/customer/actionItemDetails";
 
 const PrioritySchema = z.enum(["high", "medium", "normal"]);
 const GroupRoleSchema = z.enum(["sales", "technical", "project_manager"]);
@@ -67,6 +70,10 @@ async function enrichItems(rows: ActionItemRow[]) {
 }
 
 export const actionItemRouter = createRouter({
+  confirmedArchive: protectedQuery.input(customerCommitmentArchiveInput)
+    .query(({ input, ctx }) => readCustomerCommitmentArchive(ctx.user, input)),
+  commitmentSource: protectedQuery.input(commitmentSourceInput)
+    .query(({ input, ctx }) => readCommitmentSource(ctx.user, input)),
   listAssignableUsers: protectedQuery.query(async () => {
     const db = getDb();
     return db
@@ -395,49 +402,7 @@ export const actionItemRouter = createRouter({
         notes: z.string().max(1000).nullable().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-      const item = await getItemOrThrow(input.itemId);
-      assertManagePermission(ctx.user, item);
-      const data: Record<string, unknown> = {
-        updatedAt: new Date(),
-        statusSource: "human",
-        version: sql`${actionItems.version} + 1`,
-      };
-      if (input.content !== undefined) data.content = input.content;
-      if (input.dueDate !== undefined) data.dueDate = input.dueDate;
-      if (input.priority !== undefined) data.priority = input.priority;
-      if (input.notes !== undefined) data.notes = input.notes;
-
-      db.transaction((tx) => {
-        const result = tx
-          .update(actionItems)
-          .set(data)
-          .where(and(eq(actionItems.id, item.id), eq(actionItems.version, input.expectedVersion)))
-          .run();
-        assertVersion(result.changes, input.expectedVersion);
-        tx.insert(actionItemEvents)
-          .values({
-            actionItemId: item.id,
-            eventType: "details_changed",
-            oldValueJson: {
-              content: item.content,
-              dueDate: item.dueDate,
-              priority: item.priority,
-              notes: item.notes,
-            },
-            newValueJson: {
-              content: input.content ?? item.content,
-              dueDate: input.dueDate !== undefined ? input.dueDate : item.dueDate,
-              priority: input.priority ?? item.priority,
-              notes: input.notes !== undefined ? input.notes : item.notes,
-            },
-            createdBy: ctx.user.id,
-          })
-          .run();
-      });
-      return { success: true };
-    }),
+    .mutation(({ input, ctx }) => updateActionItemDetails(ctx.user, input)),
 
   eventHistory: protectedQuery
     .input(z.object({ itemId: z.number().int() }))
