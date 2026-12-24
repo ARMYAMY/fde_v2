@@ -41,6 +41,9 @@ function refreshContactContent(cache: QueryClient, scope: string, groupId: numbe
     const path = query.queryKey[0];
     if (!Array.isArray(path) || typeof path[0] !== 'string' || !contentNamespaces.has(path[0]) ||
         JSON.stringify(path) === settingPath) return false;
+    // This is the internal member directory used by owner-transfer dialogs,
+    // not customer contact content. Keep its options and in-flight selection.
+    if (path[0] === 'actionItem' && path[1] === 'listAssignableUsers') return false;
     // Preserve a first-load failure. An unfinished request is safe to retain only
     // when this customer's master proves it was read under the current policy.
     if (!previous && query.state.status === 'error') return false;

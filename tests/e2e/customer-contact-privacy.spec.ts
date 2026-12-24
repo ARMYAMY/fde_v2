@@ -23,7 +23,8 @@ async function expectContactNames(page: Page, names: string[]) {
 async function scrollContactsIntoView(page: Page) {
   const contacts = page.locator('.customer-overview__person');
   await expect(contacts).toHaveCount(2);
-  await contacts.nth(0).scrollIntoViewIfNeeded();
+  await page.locator('.customer-overview__rail .customer-overview__paper')
+    .filter({ has: contacts }).scrollIntoViewIfNeeded();
   await expect(contacts.nth(0).locator('.customer-overview__person-name > strong')).toBeInViewport();
   await expect(contacts.nth(1).locator('.customer-overview__person-name > strong')).toBeInViewport();
 }

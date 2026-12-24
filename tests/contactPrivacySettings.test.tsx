@@ -174,6 +174,20 @@ it('keeps a matching stamped master mounted when only owner or management permis
   expect(host.textContent).toContain('联系人姓名：完整显示');
 });
 
+it('retains internal owner-transfer member options while removing cached customer contact content', async () => {
+  const usersKey = [['actionItem', 'listAssignableUsers']];
+  const contactsKey = [['stakeholder', 'listByCustomer'], { input: { customerId: 1 } }];
+  const members = [{ id: 7, username: 'fixture-owner' }, { id: 8, username: 'fixture-member' }];
+  client.setQueryData(masterKey, { id: 1, speaker: '陈**', contactPrivacy: { anonymous: true, version: 4 } });
+  client.setQueryData(usersKey, members);
+  client.setQueryData(contactsKey, [{ speaker: '陈明远' }]);
+  api.read.mockResolvedValue({ ...initial, anonymous: true, version: 4 });
+  await mount(); await ready();
+  expect(client.getQueryData(usersKey)).toBe(members);
+  expect(client.getQueryData(contactsKey)).toBeUndefined();
+  expect(client.getQueryData(masterKey)).toMatchObject({ contactPrivacy: { anonymous: true, version: 4 } });
+});
+
 it('does not automatically retry failed modules or restart initial pending requests on its first policy read', async () => {
   const policy = deferred<Privacy>(), pending = deferred<string>();
   api.read.mockReturnValueOnce(policy.promise);
