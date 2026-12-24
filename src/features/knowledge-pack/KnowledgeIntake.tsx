@@ -45,6 +45,7 @@ interface IntakeProps {
   removeAudio?: () => void;
   handleProcess: () => void;
   handleSaveMaterials: () => void;
+  onEditFiles?:(active:boolean)=>void;
   previewSample: () => void;
 }
 
@@ -70,7 +71,7 @@ const processCtaClass = 'w-full inline-flex items-center justify-center gap-2 px
 const formSelectClass = 'h-9 w-full rounded-md border border-[#e4e4e7] bg-white px-3 text-sm text-[#18181b] shadow-xs focus:outline-none focus:ring-2 focus:ring-[#ed1c24]';
 
 export function KnowledgeIntake({
-  state, update, maxTime, saving, hasTeamAi, canProcess, processDisabledReason,
+  state, update, maxTime, saving, onEditFiles, hasTeamAi, canProcess, processDisabledReason,
   switchMode, chooseMaterials, textFiles, handleTranscribe, handleProcess, handleSaveMaterials, previewSample, removeAudio,
 }: IntakeProps) {
   const [staging,setStaging]=useState(false);
@@ -106,7 +107,7 @@ export function KnowledgeIntake({
   };
   return (
     <fieldset disabled={saving} className="kp-split min-w-0">
-      <section className="kp-sheet kp-meta">
+      <fieldset disabled={staging} className="kp-sheet kp-meta min-w-0">
         <h2>{onlyProject ? "项目与本次资料" : projectMode ? "客户、项目与本次拜访" : "客户与本次拜访"}</h2>
         <div className={onlyProject ? "kp-single" : "kp-pair kp-identity"}>
           {onlyProject ? <ProjectCustomer groupId={state.customerGroupId} disabled={saving} onChange={patch => update({
@@ -144,12 +145,12 @@ export function KnowledgeIntake({
               placeholder="如：客户 CTO"/>
           </label>
         </div>
-      </section>
+      </fieldset>
       <section className="kp-sheet kp-material" aria-label={onlyProject ? "添加项目资料" : "添加拜访资料"}>
         <div><h2>{onlyProject ? "添加项目资料" : "添加拜访资料"}</h2>
           <p>文档和补充文字可组合使用。录音也从「文档」上传。</p></div>
         {projectMode && !combined && !state.textInput && !workspace.supplement && !sample && removeAudio &&
-          <StagedInput value={workspace.materials} editing={setStaging} change={(materials,originalNames,canArchive)=>patchWorkspace({materials,originalNames,canArchive})}/>}
+          <StagedInput value={workspace.materials} editing={active=>{setStaging(active);onEditFiles?.(active);}} change={(materials,originalNames,canArchive)=>patchWorkspace({materials,originalNames,canArchive})}/>}
         {!staging && !workspace.materials && <><div role="group" aria-label="资料类型" className="kp-tabs">
           <button type="button" aria-pressed={!notes} disabled={saving}
             onClick={() => toggleTab("files")}>

@@ -526,13 +526,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     packSaveInFlight.current = true;
     setSaving(true);
     try {
-      let text=materialText;
-      if (workspace.materials) {
-        const {draftId,refs,contentDigest}=workspace.materials;
-        const verified=await utils.client.knowledgePack.materials.preview.mutate({draftId,refs,visit:null});
-        if (verified.contentDigest!==contentDigest) throw Error("材料已变化，请重新核对");
-        text=verified.content;
-      }
+      const text=workspace.materials ? undefined : materialText;
       const result = await utils.client.knowledgePack.adopt.mutate({
         requestId:workspace.requestId,customerGroupId,materials:workspace.materials,
         project:project ? {...project,sourceText:text} : undefined,

@@ -72,8 +72,8 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
   writeProject: (tx:AppTransaction, actor:Actor, input:Adoption, groupId:number)=>ProjectKnowledgeResult & {
     source:{sourceId:string;version:number;digest:string};
   },writeFacts:typeof import("../../../api/application/knowledge-pack/customerAdoption").writeVisitFacts,
-  binding?:{reviewId:string;validate:(tx:AppTransaction)=>void}) {
-  const hash = requestFingerprint(input);
+  binding?:{reviewId:string;requestHash:string;validate:(tx:AppTransaction)=>void}) {
+  const hash = binding?.requestHash ?? requestFingerprint(input);
   const action = "knowledge.adopt." + input.requestId;
   const { project, visit } = input;
   return getDb().transaction(tx => {
@@ -102,7 +102,7 @@ export function commitAdoption(actor: Actor, input: Adoption, analyze: boolean,
       if (prior.hash !== hash && prior.hash !== requestFingerprint(input, true))
         conflict("这次提交已保存，请先核对原结果");
       return { replay: true, customerGroupId: groupId, visitId: savedVisit?.id ?? null,
-        projectId, slug, projectVersion:prior.projectVersion ?? null, itemRefs:prior.itemRefs ?? [], analysisTaskId: null };
+        projectId, slug, projectVersion:prior.projectVersion ?? null, itemRefs:Array.isArray(prior.itemRefs) ? prior.itemRefs : [], analysisTaskId: null };
     }
     if (input.materials) {
       if (!durable || !binding) conflict("受保护材料需要核对存储和有效授权");

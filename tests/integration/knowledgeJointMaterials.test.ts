@@ -78,14 +78,18 @@ it("binds #386 files to #390 in the joint transaction and recovers a lost respon
   const {content,contentDigest}=await api.materials.analyze({draftId,refs});
   expect(content).toBe("补充正文\n\n"+bytes.toString());
   const input={requestId:randomUUID(),materials:{draftId,refs,contentDigest},
-    visit:{slug:"ignored",name:"联合新客户",transcriptText:content,data:{customer_summary:"联合核对"}},
-    project:{target:{kind:"new" as const,name:"原件联合项目"},changes:{},sourceText:content}};
+    visit:{slug:"ignored",name:"联合新客户",data:{customer_summary:"联合核对"}},
+    project:{target:{kind:"new" as const,name:"原件联合项目"},changes:{}}};
   await expect(api.adopt({...input,materials:{...input.materials,refs:refs.slice().reverse()}})).rejects.toThrow();
+  await expect(api.adopt({...input,project:{...input.project,sourceText:"伪造正文"}})).rejects.toMatchObject({code:"BAD_REQUEST"});
   enabled=false;
   await expect(api.adopt(input)).rejects.toThrow();
   enabled=true;
-  sqlite.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON knowledge_adoption_receipts BEGIN SELECT RAISE(ABORT,'late failure'); END;");
-  await expect(api.adopt(input)).rejects.toThrow("late failure");
+  const beforeReceipt=vi.fn(()=>1);
+  sqlite.function("mark_receipt",beforeReceipt);
+  sqlite.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON knowledge_adoption_receipts BEGIN SELECT mark_receipt(); SELECT RAISE(ABORT,'late failure'); END;");
+  await expect(api.adopt(input)).rejects.toThrow();
+  expect(beforeReceipt).toHaveBeenCalledOnce();
   expect(db.select().from(schema.projects).all()).toHaveLength(0);
   expect(db.select().from(schema.customers).all()).toHaveLength(0);
   expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(0);
@@ -102,9 +106,20 @@ it("binds #386 files to #390 in the joint transaction and recovers a lost respon
   enabled=false;
   const next=router.createCaller(context);
   expect(await next.adopt(input)).toMatchObject({replay:true,projectId:saved.projectId,visitId:saved.visitId});
+  await expect(next.adopt({...input,project:{...input.project,changes:{objective:"改动"}}})).rejects.toMatchObject({code:"CONFLICT"});
   expect(await next.getReceipt({requestId:input.requestId})).toMatchObject({itemRefs:saved.itemRefs});
   expect(db.select().from(schema.customers).all()).toHaveLength(1);
   expect(db.select().from(receipts).all()).toHaveLength(1);
+  enabled=true;
+  const [project]=await api.projects();
+  const second={requestId:randomUUID(),customerGroupId:saved.customerGroupId,
+    materials:{draftId,refs,contentDigest},
+    project:{target:{kind:"existing" as const,id:project.id,version:project.version},changes:{}}};
+  const reused=await api.adopt(second);
+  expect(reused.visitId).toBeNull();
+  expect(reused.itemRefs).toMatchObject([{kind:"source_document",id:documents[0].id}]);
+  expect(db.select().from(schema.sourceDocuments).all()).toHaveLength(1);
+  expect(db.select().from(schema.customers).all()).toHaveLength(1);
   db.update(schema.projects).set({ownerUserId:2}).run();
   await expect(next.adopt(input)).rejects.toMatchObject({code:"FORBIDDEN"});
 });

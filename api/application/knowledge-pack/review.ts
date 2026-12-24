@@ -112,13 +112,14 @@ export function getReview(actor:CustomerActor,key:{reviewId:string}|{source:Visi
     return withOptions(tx,actor,review,current);
   });
 }
-export function getReceipt(actor:CustomerActor,requestId:string) {
+export function getReceipt(actor:CustomerActor,requestId:string,expectedHash?:string) {
   return getDb().transaction(tx=>{
     ready(tx,actor);
     const prior = receiptBy(tx,actor.id,requestId);
     if (!prior) return null;
     if ("submission" in prior.result) {
       authorizeSubmission(tx,actor,prior.result);
+      if (expectedHash && expectedHash!==prior.requestHash) stale();
       return prior.result;
     }
     authorized(tx,actor,prior.reviewId);

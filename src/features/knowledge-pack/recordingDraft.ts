@@ -99,7 +99,7 @@ export function clearSavedState(userId: number, materialSubmissionId?: string) {
 }
 
 export function hasDraftContent(state: RecordingDraft): boolean {
-  return Boolean(state.workspace?.projectName || state.workspace?.supplement || state.workspace?.instruction || state.customerName.trim() || state.file || state.audioFileInfo || state.transcript?.text
+  return Boolean(state.workspace?.materials || state.workspace?.projectName || state.workspace?.supplement || state.workspace?.instruction || state.customerName.trim() || state.file || state.audioFileInfo || state.transcript?.text
     || state.textInput || state.textFiles.length || state.parsedJson || state.rawResponse
     || state.visitPurpose || state.participants || state.visitAt || state.materialSubmissionId);
 }
