@@ -16,21 +16,32 @@ for (const width of [390, 1440]) {
     await expect(page.getByLabel("项目编辑（预留）")).toBeDisabled();
     await expect(page.getByLabel("项目查询", { exact: true })).toBeChecked();
     const generate = page.getByRole("button", { name: "生成令牌" });
-    await page.getByLabel("项目查询", { exact: true }).uncheck();
-    await expect(generate).toBeDisabled();
-    await page.getByLabel("报价管理", { exact: true }).check();
-    const name = `client-${width}`;
-    await page.getByLabel("令牌用途").fill(name);
-    await generate.click();
-    await page.getByRole("button", { name: "验证连接" }).click();
-    await expect(page.getByText(/工作台连接成功.*list_quote_baselines/)).toBeVisible();
-    await page.getByRole("button", { name: "隐藏令牌" }).click();
-    await page.reload();
-    await summary.click();
-    await expect(page.getByRole("button", { name: "验证连接" })).toHaveCount(0);
-    const row = page.getByText(name, { exact: true }).locator("../..");
-    await row.getByRole("button", { name: "撤销" }).click();
-    await page.getByRole("button", { name: "确认撤销" }).click();
-    await expect(row.getByRole("button", { name: "撤销" })).toHaveCount(0);
+    for (const scope of ["project", "quote"]) {
+      if (scope === "quote") {
+        await page.getByLabel("项目查询", { exact: true }).uncheck();
+        await expect(generate).toBeDisabled();
+        await page.getByLabel("报价管理", { exact: true }).check();
+      }
+      const name = `client-${scope}-${width}`;
+      await page.getByLabel("令牌用途").fill(name);
+      await generate.click();
+      await page.getByRole("button", { name: "验证连接" }).click();
+      const result = page.getByText(/工作台连接成功/);
+      await expect(result).toBeVisible();
+      if (scope === "project") {
+        await expect(result).toHaveText("工作台连接成功，可用工具 3 个：list_projects、get_project、list_project_tasks");
+      } else {
+        await expect(result).toContainText("list_quote_baselines");
+        await expect(result).not.toContainText(/list_projects|get_project|list_project_tasks/);
+      }
+      await page.getByRole("button", { name: "隐藏令牌" }).click();
+      await page.reload();
+      await summary.click();
+      await expect(page.getByRole("button", { name: "验证连接" })).toHaveCount(0);
+      const row = page.getByText(name, { exact: true }).locator("../..");
+      await row.getByRole("button", { name: "撤销" }).click();
+      await page.getByRole("button", { name: "确认撤销" }).click();
+      await expect(row.getByRole("button", { name: "撤销" })).toHaveCount(0);
+    }
   });
 }
