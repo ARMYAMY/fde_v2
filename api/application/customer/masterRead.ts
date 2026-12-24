@@ -2,9 +2,9 @@ import { approvedCustomers } from "../../../db/repositories/access/grants";
 import { TRPCError } from "@trpc/server";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
-import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
+import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, readMasterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
 import { canWriteCustomerGroupIn, CUSTOMER_GROUP_WRITABLE_ROLES } from "../../services/customerPolicy";
-import { getDb } from "../../queries/connection";
+import { getDb, type AppDatabase } from "../../queries/connection";
 
 function denyMaster(): never {
   throw new TRPCError({ code: "FORBIDDEN", message: "暂无该客户主档的查看权限" });
@@ -12,6 +12,12 @@ function denyMaster(): never {
 
 export function requireMasterRead(actor: CustomerReader, groupId: number) {
   const header = masterHeader({ groupId });
+  if (!header) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
+  return authorize(actor, header);
+}
+
+export function requireMasterReadIn(actor: CustomerReader, groupId: number, reader: Pick<AppDatabase, "select">) {
+  const header = readMasterHeader({ groupId }, reader);
   if (!header) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
   return authorize(actor, header);
 }

@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
+import { accessRequestSchema } from "@db/access-request-schema";
 import { migrateQuoteMemory } from "@db/quote-memory-schema";
 import { migrateQuoteRetro } from "@db/quote-retro-schema";
 import { migrateQuoteAgent } from "@db/quote-agent-schema";
@@ -16,6 +18,20 @@ vi.mock("../queries/connection", async importOriginal => {
   const db = drizzle(sqlite, { schema: { ...tables, ...relations } });
   return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
 });
+
+// Only this suite links synthetic project tools. Production registers no demo operations.
+vi.mock("../application/mcp/projectTools", () => ({
+  projectTools: [
+    {
+      name: "fixture_project_read", description: "fixture", inputSchema: { type: "object" },
+      requiredScope: "project:read", execute: async (user: { id: number }) => ({ id: user.id }),
+    },
+    {
+      name: "fixture_project_write", description: "reserved", inputSchema: { type: "object" },
+      requiredScope: "project:write", execute: async () => ({ unexpected: true }),
+    },
+  ],
+}));
 
 import { createApp } from "../app";
 import { appRouter } from "../router";
@@ -67,6 +83,55 @@ describe("Agent access control", () => {
   it("rejects missing or unknown tokens", async () => {
     expect((await app.request("/api/mcp/baselines")).status).toBe(401);
     expect((await mcp("fde_pat_unknown", "/baselines")).status).toBe(401);
+  });
+
+  it("keeps an approved project's quote memory read-only through PAT, RPC and REST", async () => {
+    sqlite.exec(accessRequestSchema);
+    const owner = await authorized("approval-owner");
+    const reader = await authorized("approval-reader");
+    const group = db.insert(schema.customerGroups).values({ name: "审批测试", normalizedName: "审批测试" }).returning().get();
+    const project = db.insert(schema.projects).values({
+      customerGroupId: group.id, name: "受限项目", code: "P109", ownerUserId: owner.user.id, accessLevel: "restricted",
+    }).returning().get();
+    const draft = await mcp(owner.token, "/quotes/draft", { method: "POST", body: JSON.stringify({
+      meta: { title: "权限回归", customerName: group.name }, items: [customItem],
+    }) });
+    expect(draft.status).toBe(200);
+    const { quote_id } = await draft.json() as { quote_id: number };
+    sqlite.prepare("UPDATE quotes SET project_id=? WHERE id=?").run(project.id, quote_id);
+    const note = { quote_id, kind: "feedback", content: "合成反馈" };
+    expect((await rpcCall(owner.token, "add_quote_memory", note)).isError).toBe(false);
+    const read = async () => {
+      const result = await rpcCall(reader.token, "search_quote_memory", { quote_id });
+      expect(result.isError).toBe(false);
+      return JSON.parse(result.content[0]!.text).items;
+    };
+    expect(await read()).toEqual([]);
+    const request = await reader.api.accessRequest.submit({
+      objectType: "project", objectId: project.id, code: project.code, reason: "核对报价",
+    });
+    if (request.status !== "pending") throw new Error("expected a pending application");
+    await owner.api.accessRequest.decide({ requestId: request.requestId, decision: "approved" });
+    expect(await read()).toMatchObject([{ quote_id, content: note.content }]);
+    const feedback = { ...note, kind: "outcome", content: "不得保存" };
+    const stored = () => sqlite.prepare("SELECT * FROM quote_memory_notes WHERE quote_id=? ORDER BY id").all(quote_id);
+    const before = stored();
+    expect(before).toHaveLength(1);
+    expect((await rpcCall(reader.token, "add_quote_memory", feedback)).isError).toBe(true);
+    expect((await mcp(reader.token, "/memory", { method: "POST", body: JSON.stringify(feedback) })).status).toBe(403);
+    await expect(reader.api.quoteMemory.add({ quoteId: quote_id, kind: "outcome", content: feedback.content }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(stored()).toEqual(before);
+
+    // An independent business permission may still contribute. Removing it must take effect on the same PAT.
+    sqlite.prepare("INSERT INTO user_permissions (user_id, permission, granted_by) VALUES (?, 'quote:approve', ?)")
+      .run(reader.user.id, owner.user.id);
+    expect((await rpcCall(reader.token, "add_quote_memory", { ...feedback, content: "独立授权" })).isError).toBe(false);
+    const allowed = stored();
+    expect(allowed).toHaveLength(2);
+    sqlite.prepare("DELETE FROM user_permissions WHERE user_id=? AND permission='quote:approve'").run(reader.user.id);
+    expect((await rpcCall(reader.token, "add_quote_memory", feedback)).isError).toBe(true);
+    expect(stored()).toEqual(allowed);
   });
 
   it("rejects revoked tokens", async () => {
@@ -191,5 +256,115 @@ describe("Stateless MCP compatibility", () => {
     const payload = JSON.parse(result.content[0].text);
     expect(payload.preview_url).toBe(`https://quote.example:33828/#${payload.preview_path}`);
     expect(payload.quote_id).toBeGreaterThan(0);
+  });
+});
+
+async function rpcCall(token: string, name: string, args: Record<string, unknown> = {}) {
+  const response = await mcp(token, "/rpc", { method: "POST", body: JSON.stringify({
+    jsonrpc: "2.0", id: 8, method: "tools/call", params: { name, arguments: args },
+  }) });
+  expect(response.status).toBe(200);
+  return (await response.json() as { result: { isError: boolean; content: { text: string }[] } }).result;
+}
+
+describe("MCP personal scopes", () => {
+  it("uses only the authenticated user and enforces the same grant for discovery, RPC and REST", async () => {
+    const member = createUser("project-reader");
+    const api = callerFor(member).quote.agentTokens;
+    const other = await authorized("other-reader");
+    const { token, id } = await api.create({ name: "personal", scopes: ["project:read"] });
+    expect(await other.api.quote.agentTokens.list()).not.toContainEqual(expect.objectContaining({ id }));
+    expect(await other.api.quote.agentTokens.revoke({ id })).toEqual({ revoked: false });
+    expect(await api.list()).toEqual([expect.objectContaining({ scopes: ["project:read"] })]);
+    const rest = await (await mcp(token, "/tools")).json();
+    expect(rest).toEqual({ tools: [{ name: "fixture_project_read", description: "fixture", inputSchema: { type: "object" } }] });
+    const list = await mcp(token, "/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) });
+    expect((await list.json() as { result: unknown }).result).toEqual(rest);
+    const call = await rpcCall(token, "fixture_project_read", { query: "private-fixture" });
+    expect(JSON.parse(call.content[0]!.text)).toEqual({ id: member.id });
+    for (const key of ["userId", "actor_user_id", "operatorId", "role"]) {
+      expect((await rpcCall(token, "fixture_project_read", { [key]: other.user.id })).isError).toBe(true);
+    }
+    for (const name of ["fixture_project_write", "create_quote_draft", "list_quote_baselines", "private-fixture"])
+      expect((await rpcCall(token, name)).isError).toBe(true);
+    expect((await rpcCall(other.token, "fixture_project_read")).isError).toBe(true);
+    for (const path of ["/baselines", "/quotes/1/diff", "/memory"]) {
+      expect((await mcp(token, path)).status).toBe(403);
+    }
+    for (const path of ["/simulate", "/quotes/draft", "/memory"]) {
+      expect((await mcp(token, path, { method: "POST", body: "{}" })).status).toBe(403);
+    }
+    const logs = sqlite.prepare("SELECT after_json FROM audit_logs WHERE actor_user_id=? AND entity_id=? AND action='mcp.operation'")
+      .all(member.id, id);
+    const auditText = JSON.stringify(logs);
+    expect(auditText).toContain("success");
+    expect(auditText).toContain("denied");
+    expect(auditText).not.toContain("private-fixture");
+    expect(auditText).not.toContain(token);
+    expect((await mcp(token.replace(".r.", ".qr."), "/tools")).status).toBe(401);
+    expect(await api.revoke({ id })).toEqual({ revoked: true });
+    expect((await mcp(token, "/tools")).status).toBe(401);
+    expect((await mcp(token, "/rpc", { method: "POST", body: "{}" })).status).toBe(401);
+  });
+
+  it("rejects reserved, duplicate and empty scopes and supports explicit combinations", async () => {
+    const api = callerFor(createUser("combined")).quote.agentTokens;
+    for (const scopes of [[], ["project:write"], ["quote", "quote"], ["unknown"]])
+      await expect(api.create({ name: "invalid", scopes: scopes as ["quote"] })).rejects.toThrow();
+    expect(await api.list()).toHaveLength(0);
+    const { token } = await api.create({ name: "both", scopes: ["project:read", "quote"] });
+    expect((await rpcCall(token, "fixture_project_read")).isError).toBe(false);
+    expect((await rpcCall(token, "list_quote_baselines")).isError).toBe(false);
+    expect((await rpcCall(token, "fixture_project_write")).isError).toBe(true);
+  });
+
+  it("keeps historical PATs quote-only, including after display metadata changes", async () => {
+    const user = createUser("legacy-pat");
+    const token = "fde_pat_" + "x".repeat(43);
+    sqlite.prepare(`INSERT INTO quote_agent_tokens(user_id,name,token_hash,prefix,token_version)
+      SELECT id,'legacy',?,?,token_version FROM users WHERE id=?`)
+      .run(createHash("sha256").update(token).digest("hex"), token.slice(0, 16) + "…", user.id);
+    expect((await callerFor(user).quote.agentTokens.list())[0]?.scopes).toEqual(["quote"]);
+    sqlite.prepare("UPDATE quote_agent_tokens SET prefix=? WHERE user_id=?").run("fde_pat_v2.qr.abcdefgh…", user.id);
+    expect((await mcp(token, "/baselines")).status).toBe(200);
+    expect((await rpcCall(token, "fixture_project_read")).isError).toBe(true);
+  });
+
+  it.each(["disabled", "password", "version"])("rejects tokens after %s changes", async mode => {
+    const { user, token } = await authorized("invalidate-" + mode);
+    if (mode === "disabled") sqlite.prepare("UPDATE users SET status='disabled' WHERE id=?").run(user.id);
+    if (mode === "password") sqlite.prepare("UPDATE users SET must_change_password=1 WHERE id=?").run(user.id);
+    if (mode === "version") sqlite.prepare("UPDATE users SET token_version=token_version+1 WHERE id=?").run(user.id);
+    expect((await mcp(token, "/tools")).status).toBe(401);
+  });
+});
+
+describe("MCP audit failures", () => {
+  const draft = { meta: { title: "audit-fixture", customerName: "fixture" }, items: [customItem] };
+  const draftCount = () => sqlite.prepare("SELECT COUNT(*) AS n FROM quotes WHERE title='audit-fixture'").get();
+
+  it("fails closed before a write if operation logging is unavailable", async () => {
+    const { token } = await authorized("audit-before");
+    sqlite.exec(`CREATE TEMP TRIGGER fail_agent_audit BEFORE INSERT ON audit_logs
+      WHEN NEW.action='mcp.operation' BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+    expect((await rpcCall(token, "create_quote_draft", draft)).isError).toBe(true);
+    expect((await mcp(token, "/quotes/draft", { method: "POST", body: JSON.stringify(draft) })).status).toBe(500);
+    expect(draftCount()).toEqual({ n: 0 });
+  });
+
+  it("preserves success and the start record if the final receipt fails", async () => {
+    const { token } = await authorized("audit-after");
+    sqlite.exec(`CREATE TEMP TRIGGER fail_agent_receipt BEFORE INSERT ON audit_logs
+      WHEN NEW.action='mcp.operation' AND json_extract(NEW.after_json,'$.outcome')='success'
+      BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+    const warning = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await rpcCall(token, "create_quote_draft", draft)).isError).toBe(false);
+      expect(draftCount()).toEqual({ n: 1 });
+      const receipt = sqlite.prepare("SELECT id FROM audit_logs WHERE action='mcp.operation' AND json_extract(after_json,'$.outcome')='started'").get() as { id: number };
+      expect(warning).toHaveBeenCalledWith("MCP audit receipt unavailable", { operationId: receipt.id, outcome: "success" });
+    } finally {
+      warning.mockRestore();
+    }
   });
 });

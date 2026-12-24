@@ -19,8 +19,7 @@ async function setup(page: Page) {
   await api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: await version() });
   async function requirement(title: string) {
     const req = await api.requirement.create.mutate({ projectId, title, priority: "medium", expectedProjectVersion: await version() });
-    await api.requirement.confirm.mutate({ requirementId: req.id, expectedVersion: req.version,
-      expectedProjectVersion: await version(), confirmationNote: "合成验收" });
+    expect(req.status).toBe("confirmed");
     return req;
   }
   const a = await requirement("删除任务的需求"), b = await requirement("保留的需求");

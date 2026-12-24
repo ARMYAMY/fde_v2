@@ -1,4 +1,5 @@
-import { createBusinessId } from "@/lib/businessId";
+import { useRequirementRename } from "@/features/project/requirements/useRequirementRename";
+import { useTaskCreation } from "@/features/project/requirements/useTaskCreation";
 import { useRef, useState } from "react";
 import {
   REQUIREMENT_STAGES,
@@ -40,32 +41,20 @@ export function RequirementCard({
     model.groups.find(g => g.rows.some(r => r.id === req.id))?.stage ??
     stages[0];
   const tasks = model.byRequirement.get(req.id) ?? [];
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(req.title);
-  const [reason, setReason] = useState("");
+  const titleInput = useRef<HTMLInputElement>(null);
   const [stageChange, setStageChange] = useState<StageChange | null>(null);
   const [stageReason, setStageReason] = useState("");
-  const cancelled = useRef(false);
   const notify = useNotify();
   const mutationOptions = {
     trpc: { context: { fusionProjectId: model.projectId } },
   };
   const update = trpc.requirement.update.useMutation(mutationOptions);
-  const createTasks = trpc.projectPlan.createTasks.useMutation(mutationOptions);
-  const confirmTask =
-    trpc.requirement.confirmAndCreateTask.useMutation(mutationOptions);
-  const pendingCreate = useRef<
-    { kind: "create"; input: Parameters<typeof createTasks.mutateAsync>[0] } |
-    { kind: "confirm"; input: Parameters<typeof confirmTask.mutateAsync>[0] } | null
-  >(null);
-  const [hasPendingCreate, setHasPendingCreate] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmationNote, setConfirmationNote] = useState("");
-  const canRename =
-    !!titles &&
-    model.canWrite &&
-    model.memoryWrite &&
-    (req.status === "proposed" || model.canManage);
+  const {
+    addTask, confirming, setConfirming, confirmationNote, setConfirmationNote,
+    hasPendingCreate, newTaskId, clearNewTask,
+  } = useTaskCreation(model, req, stage);
+  const { edit, change, startEdit, cancel, rename, requiresReason, canRename } =
+    useRequirementRename(model, req, titles, update.mutateAsync);
   const canAdd =
     model.canWrite &&
     model.planEnabled &&
@@ -75,7 +64,7 @@ export function RequirementCard({
   const canChangeStage = sample
     ? model.canWrite
     : model.canWrite && model.memoryWrite &&
-      (req.status === "proposed" || model.canManage);
+      (!requiresReason || model.canManage);
   function saveStage(change: StageChange, changeReason?: string) {
     return model.run(
       () => update.mutateAsync({ requirementId: req.id, ...change, changeReason }),
@@ -102,116 +91,12 @@ export function RequirementCard({
       expectedVersion: req.version,
       expectedProjectVersion: model.projectVersion,
     };
-    if (req.status !== "proposed") {
+    if (requiresReason) {
       setStageReason("");
       setStageChange(change);
       return;
     }
     await saveStage(change);
-  }
-  function startEdit() {
-    cancelled.current = false;
-    setDraft(req.title);
-    setReason("");
-    setEditing(true);
-  }
-  async function rename() {
-    if (cancelled.current || model.busy || !titles) return;
-    const title = draft.trim();
-    if (!title) {
-      notify.error("需求名称不能为空");
-      return;
-    }
-    if (req.title.trim() === title) {
-      if (await model.run(() => titles.checkUnchanged(req.id, title), null))
-        setEditing(false);
-      return;
-    }
-    if (req.status !== "proposed" && !reason.trim()) {
-      notify.error("请填写变更原因");
-      return;
-    }
-    if (
-      await model.run(() =>
-        titles.save(
-          title,
-          () => update.mutateAsync({
-            requirementId: req.id,
-            expectedVersion: req.version,
-            expectedProjectVersion: model.projectVersion,
-            title,
-            changeReason: reason.trim() || undefined,
-          }),
-          req.id
-        )
-      )
-    )
-      setEditing(false);
-  }
-  async function addTask() {
-    const phaseId = model.phases.find(p => p.title === stage)?.id;
-    const task = { title: "新任务", priority: "medium" as const };
-    if (!pendingCreate.current && req.status === "proposed" && !confirming) {
-      setConfirming(true);
-      return;
-    }
-    if (
-      !pendingCreate.current &&
-      req.status === "proposed" &&
-      !confirmationNote.trim() &&
-      !req.sourceCount
-    ) {
-      notify.error("请填写需求确认说明");
-      return;
-    }
-    if (
-      await model.run(async () => {
-        try {
-          pendingCreate.current ??=
-            req.status === "proposed"
-              ? {
-                  kind: "confirm",
-                  input: {
-                    requirementId: req.id,
-                    expectedVersion: req.version,
-                    expectedProjectVersion: model.projectVersion,
-                    confirmationNote: confirmationNote.trim() || null,
-                    task: { ...task, phaseId },
-                    operationId: createBusinessId(),
-                  },
-                }
-              : {
-                  kind: "create",
-                  input: {
-                    projectId: model.projectId,
-                    phaseId,
-                    expectedProjectVersion: model.projectVersion,
-                    tasks: [{ ...task, requirementIds: [req.id] }],
-                    operationId: createBusinessId(),
-                  },
-                };
-          setHasPendingCreate(true);
-          const pending = pendingCreate.current;
-          if (pending.kind === "confirm")
-            await confirmTask.mutateAsync(pending.input);
-          else await createTasks.mutateAsync(pending.input);
-          pendingCreate.current = null;
-        } catch (e) {
-          if (
-            ["CONFLICT", "BAD_REQUEST", "FORBIDDEN", "NOT_FOUND"].includes(
-              (e as { data?: { code?: string } }).data?.code ?? ""
-            )
-          )
-            pendingCreate.current = null;
-          throw e;
-        } finally {
-          setHasPendingCreate(pendingCreate.current !== null);
-        }
-      }, "已新增任务")
-    ) {
-      setConfirming(false);
-      setConfirmationNote("");
-    }
   }
   const notice = titles?.notices[req.id];
   return (
@@ -222,7 +107,7 @@ export function RequirementCard({
       <header className="fp-req-header p15-requirement-header" onClick={toggle}>
         <small className="p1-code p15-requirement-code">{req.code}</small>
         <>
-          {editing ? (
+          {edit ? (
             <div
               className="fp-name-editor"
               onClick={e => e.stopPropagation()}
@@ -232,29 +117,27 @@ export function RequirementCard({
               onKeyDown={e => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing)
                   void rename();
-                if (e.key === "Escape") {
-                  cancelled.current = true;
-                  setEditing(false);
-                }
+                if (e.key === "Escape") cancel();
               }}
             >
               <input
                 className="p15-inline-title-input"
                 aria-label="需求名称"
                 autoFocus
-                value={draft}
-                readOnly={model.busy}
+                ref={titleInput}
+                value={edit.draft}
+                readOnly={model.busy || !canRename}
                 maxLength={200}
-                onChange={e => setDraft(e.target.value)}
+                onChange={e => change({ draft: e.target.value })}
               />
-              {req.status !== "proposed" && (
+              {requiresReason && (
                 <input
                   aria-label="变更原因"
                   placeholder="变更原因"
                   maxLength={1000}
-                  value={reason}
-                  readOnly={model.busy}
-                  onChange={e => setReason(e.target.value)}
+                  value={edit.reason}
+                  readOnly={model.busy || !canRename}
+                  onChange={e => change({ reason: e.target.value })}
                 />
               )}
             </div>
@@ -262,6 +145,7 @@ export function RequirementCard({
             <button
               type="button"
               className="fp-title-button p15-inline-title"
+              disabled={model.busy}
               onClick={e => {
                 e.stopPropagation();
                 startEdit();
@@ -310,6 +194,22 @@ export function RequirementCard({
           <DeleteRequirementButton req={req} model={model} />
         )}
       </header>
+      {edit?.conflict && (
+        <div className="mx-3 mb-3 break-words text-xs text-amber-800 sm:mx-[18px]">
+          <p role="alert">需求或项目已更新，草稿已保留。当前名称：{req.title}</p>
+          <button
+            type="button"
+            className="underline"
+            disabled={model.busy || !canRename}
+            onClick={() => {
+              startEdit(edit.draft, edit.reason);
+              titleInput.current?.focus();
+            }}
+          >
+            核对后继续编辑
+          </button>
+        </div>
+      )}
       {stageChange && canChangeStage && (
         <form
           className="fp-confirm-task px-4"
@@ -350,7 +250,7 @@ export function RequirementCard({
           </Button>
         </form>
       )}
-      {notice && notice.title === (editing ? draft : req.title).trim() && (
+      {notice && notice.title === (edit?.draft ?? req.title).trim() && (
         <p role="status" className="mx-3 mb-3 break-words text-xs text-amber-800 sm:mx-[18px]">
           {notice.message}
         </p>
@@ -407,10 +307,13 @@ export function RequirementCard({
             </form>
           )}
           <TaskCards
+            requirementId={req.id}
             tasks={tasks}
             model={model}
             editable={model.canWrite}
             focusTask={focusTask}
+            newTaskId={newTaskId}
+            onNewTaskHandled={clearNewTask}
           />
         </PlanEntrance>
       )}

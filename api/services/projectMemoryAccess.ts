@@ -67,7 +67,7 @@ export function writeMemoryChange(
     projectPatch?: Partial<
       Pick<
         typeof projects.$inferInsert,
-        "background" | "objective" | "scope" | "currentSituation"
+        "background" | "objective" | "scope" | "acceptance" | "currentSituation"
       >
     >;
   }

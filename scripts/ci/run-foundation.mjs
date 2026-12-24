@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { appendMaterialBrowserReport } from "./material-browser-report.mjs";
+import { browserFilter, caseIds, shardPlan, verifyCases } from "./browser-plan.mjs";
 
 // tmpfs disappears when the container exits. Export only bounded reports
 // through stdout; the host validates the frames after docker run has finished.
@@ -93,6 +94,15 @@ function check(name,args,env,timeoutMs = 240_000) {
   console.log(`CHECK_PASSED ${name}`);
 }
 fs.mkdirSync("/scratch/reports");
+const mainCommand = ["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"];
+const materialCommand = ["node_modules/@playwright/test/cli.js","test","--config","playwright.material.config.ts"];
+function discover(name, args, env) {
+  const file = "/scratch/reports/list-" + name + ".json";
+  check("list " + name, [...args, "--list", "--reporter=json"],
+    {...env, PLAYWRIGHT_JSON_OUTPUT_FILE:file}, 30_000);
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
 const env=testEnvironment();
 if (["all", "quality"].includes(lane)) {
   check("frontend type regression baseline",["scripts/ci/frontend-type-gate.mjs"],env);
@@ -124,15 +134,40 @@ if (["all", "browser"].includes(lane)) {
   });
   check("real frontend build",["node_modules/vite/bin/vite.js","build","--mode","production","--outDir","/scratch/browser-public","--emptyOutDir","false"],{...browserEnv, NODE_ENV:"production"});
   check("prepare isolated browser server",["scripts/ci/build-browser-server.mjs"],browserEnv);
-  // The growing serial browser suite needs a finite fifteen-minute cap.
-  // Keep individual/material deadlines and outer container/job caps unchanged.
-  // The outer cap still includes build and material-suite time.
-  check("browser project workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.config.ts"],browserEnv,900_000);
+  const mainFile = "/scratch/reports/browser-results.json";
+  const scope = lane === "all" ? "full" : process.env.FDE_BROWSER_SCOPE;
+  const shard = lane === "all" ? "" : process.env.FDE_BROWSER_SHARD;
+  const selected = [...mainCommand, ...browserFilter(scope)];
+  const inventory = discover("main", mainCommand, browserEnv);
+  // Show the effect of selection on this candidate without repeating any UI flow.
+  if (scope === "full" && shard === "1") {
+    for (const name of ["customer", "risk", "plan", "library"]) {
+      const [pattern] = browserFilter(name);
+      console.log("FDE_BROWSER_PREVIEW", name, caseIds(inventory, new RegExp(pattern)).length);
+    }
+  }
+  // Both runners derive the same partition from the actual candidate. The second
+  // must cover exactly the complement of Playwright's first shard.
+  const plan = lane === "all" ? {expected:caseIds(inventory)} :
+    shardPlan(inventory, discover("first", [...selected, "--shard=1/2"], browserEnv), scope, shard);
+  if (shard) selected.push("--shard=" + shard + "/2");
+  console.log("FDE_BROWSER_PLAN", {scope, shard, selected:plan.selected, assigned:plan.expected.length});
+  check("browser project workflows", selected, browserEnv, 1_050_000);
+  const report = JSON.parse(fs.readFileSync(mainFile, "utf8"));
+  verifyCases(plan, report);
+  if (shard) {
+    report.fdePlan = {scope, shard, selected:plan.selected, assigned:plan.expected.length};
+    fs.writeFileSync(mainFile, JSON.stringify(report));
+  }
+}
+if (lane === "all" || (lane === "browser" && process.env.FDE_BROWSER_SHARD === "1")) {
   const materialEnv = testEnvironment({
     FEATURE_OPENJIUWEN_KB:"false", FEATURE_PROJECT_UI_V2:"true",
   });
+  const expected = caseIds(discover("material", materialCommand, materialEnv));
   try {
-    check("registered material real queue workflows",["node_modules/@playwright/test/cli.js","test","--config","playwright.material.config.ts"],materialEnv,120_000);
+    check("registered material real queue workflows", materialCommand, materialEnv, 120_000);
+    verifyCases({expected}, JSON.parse(fs.readFileSync("/scratch/reports/material-results.json","utf8")));
   } finally {
     appendMaterialBrowserReport("/scratch/reports/browser-results.json", "/scratch/reports/material-results.json",
       "/vm-fixture/browser-evidence", path.join(materialEnv.FDE_TEST_ROOT, "browser-output"));
