@@ -170,13 +170,6 @@ for (const width of [1440, 1024, 390, 375]) {
 test("only one admin request can fill a vacant binding and a stale page cannot overwrite it", async ({ page }) => {
   await loginProjectUser(page, "fixture-admin");
   const admin = projectApi(page);
-  const reads: { path: string; status: number; input: string | null }[] = [];
-  page.on("response", response => {
-    const path = new URL(response.url()).pathname;
-    if (/customerGroup\.(getMaster|transferOwner|getContactPrivacy)/.test(path)) {
-      reads.push({ path, status: response.status(), input: response.request().postData() });
-    }
-  });
   const group = await admin.customerGroup.create.mutate({ name: "无归属交接 " + Date.now() });
   await page.goto("/#/customers/profile?groupId=" + group.id);
   await page.getByRole("button", { name: "指定负责人" }).click();
@@ -188,29 +181,11 @@ test("only one admin request can fill a vacant binding and a stale page cannot o
   expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
   expect(attempts.filter(result => result.status === "rejected")).toMatchObject([{ reason: { data: { code: "CONFLICT" } } }]);
   const current = await admin.customerGroup.getMaster.query({ groupId: group.id });
-  try {
-    await dialog.getByRole("button", { name: "确认指定" }).click();
-    await expect(page.getByRole("button", { name: "移交负责人" })).toBeVisible();
-    const refreshed = await admin.customerGroup.getMaster.query({ groupId: group.id });
-    expect(refreshed?.ownerUserId).toBe(current?.ownerUserId);
-    expect([3, 4]).toContain(refreshed?.ownerUserId);
-  } catch (error) {
-    // Synthetic fixture only. Preserve the original failure and collect its state.
-    try {
-      console.info("OWNER_CONFLICT_DIAGNOSTIC", JSON.stringify({
-        reads,
-        server: await admin.customerGroup.getMaster.query({ groupId: group.id }),
-        body: (await page.locator("body").innerText()).slice(0, 8000),
-        buttons: await page.locator("button").evaluateAll(nodes => nodes.map(node => ({
-          text: node.textContent, disabled: node.hasAttribute("disabled"),
-          hidden: node.closest('[aria-hidden="true"]') !== null,
-        }))),
-      }));
-    } catch {
-      console.info("OWNER_CONFLICT_DIAGNOSTIC_UNAVAILABLE");
-    }
-    throw error;
-  }
+  await dialog.getByRole("button", { name: "确认指定" }).click();
+  await expect(page.getByRole("button", { name: "移交负责人" })).toBeVisible();
+  const refreshed = await admin.customerGroup.getMaster.query({ groupId: group.id });
+  expect(refreshed?.ownerUserId).toBe(current?.ownerUserId);
+  expect([3, 4]).toContain(refreshed?.ownerUserId);
 });
 
 test("customer handover persists for the recipient and removes the old owner's master access", async ({ browser, page }) => {

@@ -884,7 +884,7 @@ function CustomerMasterSummary({ master, onOpenVisits }: {
         <div><dt className="sr-only">拜访数</dt><dd>{master.visits.length} 次拜访</dd></div>
       </dl>
       {master.canTransferOwner && <CustomerOwnerDialog key={master.id + ':' + master.ownerUserId} master={master} />}
-      <ContactPrivacySettings key={master.id + ':' + master.ownerUserId} groupId={master.id} />
+      <ContactPrivacySettings key={'privacy:' + master.id + ':' + master.ownerUserId} groupId={master.id} />
       {master.visits.length === 0 && <span>暂无拜访记录</span>}
     </div>
   );
