@@ -7,6 +7,7 @@ import {
   type KnowledgeSchemaState,
 } from "@db/knowledge-schema";
 import { extractKnowledgeTerms } from "./knowledgePolicy";
+import { createContactPrivacyProjection } from "../application/customer/contactPrivacyProjection";
 
 type RawRow = Record<string, unknown>;
 
@@ -92,6 +93,7 @@ function asText(value: unknown): string {
 }
 
 function asNumber(value: unknown): number | null {
+  if (value == null) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -430,10 +432,17 @@ function excerpt(content: string, terms: string[]): string {
   return `${start > 0 ? "…" : ""}${normalized.slice(start, end)}${end < normalized.length ? "…" : ""}`;
 }
 
-function toSource(row: RawRow, terms: string[]): KnowledgeSource {
+function toSource(row: RawRow, terms: string[], privacy: ReturnType<typeof createContactPrivacyProjection>): KnowledgeSource {
   const customerName = asText(row.customer_name) || null;
   const sourceType = asText(row.source_type);
-  const title = asText(row.title);
+  const groupId = asNumber(row.customer_group_id);
+  const visitId = asNumber(row.customer_id);
+  const raw = { title: asText(row.title), content: asText(row.content) };
+  // Mask complete content before slicing an excerpt, otherwise a cut through
+  // the middle of a name could leave its unmasked remainder in the response.
+  const display = groupId != null ? privacy.forGroup(groupId, raw)
+    : visitId != null ? privacy.forVisit(visitId, raw) : raw;
+  const title = display.title;
   return {
     id: Number(row.id),
     sourceType,
@@ -442,7 +451,7 @@ function toSource(row: RawRow, terms: string[]): KnowledgeSource {
     customerId: asNumber(row.customer_id),
     customerName,
     title: title || SOURCE_TYPE_LABELS[sourceType] || "知识片段",
-    excerpt: excerpt(asText(row.content), terms),
+    excerpt: excerpt(display.content, terms),
     sourceUpdatedAt: asNumber(row.source_updated_at),
     href: customerName ? `/customers/${encodeURIComponent(customerName)}` : null,
     score: row.score == null ? null : Number(row.score),
@@ -522,7 +531,8 @@ export function searchKnowledge(
     }
   }
 
-  return rows.slice(0, limit).map((row) => toSource(row, terms));
+  const privacy = createContactPrivacyProjection();
+  return rows.slice(0, limit).map((row) => toSource(row, terms, privacy));
 }
 
 export function getKnowledgeIndexStatus(): KnowledgeIndexStatus {

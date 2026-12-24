@@ -3,6 +3,7 @@ import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { weeklyProgress } from "@db/schema";
 import { eq, and } from "drizzle-orm";
+import { assertUnmaskedContactWrite, createContactPrivacyProjection, projectVisitContacts } from "../application/customer/contactPrivacyProjection";
 import {
   withCustomerMutation,
   requireCustomerChildWrite,
@@ -30,7 +31,7 @@ export const weeklyProgressRouter = createRouter({
           )
         )
         .limit(1);
-      return result[0] || null;
+      return projectVisitContacts(input.customerId, result[0] || null);
     }),
 
   // ── Get all progress for a week ─────────────────
@@ -38,11 +39,13 @@ export const weeklyProgressRouter = createRouter({
     .input(z.object({ weekStart: z.string() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(weeklyProgress)
         .where(eq(weeklyProgress.weekStart, input.weekStart))
         .orderBy(weeklyProgress.customerId);
+      const privacy = createContactPrivacyProjection();
+      return rows.map(row => privacy.forVisit(row.customerId, row));
     }),
 
   // ── Upsert (create or update) progress ──────────
@@ -70,6 +73,8 @@ export const weeklyProgressRouter = createRouter({
           )
         )
         .limit(1).all();
+
+      assertUnmaskedContactWrite(input.customerId, input, existing[0]);
 
       if (existing.length > 0) {
         // Update

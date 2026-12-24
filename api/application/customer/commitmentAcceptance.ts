@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertUnmaskedGroupWrite } from "./contactPrivacyProjection";
 import { ActionItemCandidatePayloadSchema } from "@contracts/visitAnalysis";
 import type { ActionItemCandidatePayload } from "@contracts/visitAnalysis";
 import { commitmentReviewInput } from "@contracts/customerConfirmedCommitments";
@@ -211,6 +212,7 @@ export function reviewCommitmentsIn(tx: AppTransaction, actor: CustomerActor, ra
   const digest = commitmentReviewDigest(currentActor.id, { ...input, decisions });
   const prior = acceptanceReceiptIn(tx, currentActor.id, input.summaryId, digest);
   if (prior && prior.receipt && typeof prior.receipt === "object") return prior.receipt as ReviewReceipt;
+  assertUnmaskedGroupWrite(input.customerGroupId, input.summary, current.result.summary);
   if (current.result.analysisVersion !== input.analysisVersion || current.result.taskVersion !== input.expectedTaskVersion
     || current.result.reviewToken !== input.expectedReviewToken) conflict("分析或核对结果已变化，请重新读取后提交");
   if (!preservesReviewSources(current.originalSummary, input.summary)) {
@@ -375,6 +377,7 @@ export function acceptLegacyCommitment(actor: CustomerActor, input: {
       throw new TRPCError({ code: "BAD_REQUEST", message: "暂不支持该候选操作" });
     }
     if (candidate.status !== "pending" || candidate.version !== input.expectedVersion) conflict("候选已被其他人处理，请重新读取");
+    if (input.editedPayload) assertUnmaskedGroupWrite(candidate.customerGroupId, input.editedPayload, candidate.payloadJson);
     const payload = ActionItemCandidatePayloadSchema.parse(input.editedPayload ?? candidate.payloadJson);
     const target = candidate.targetEntityId == null ? null : actionItemByIdIn(tx, candidate.targetEntityId) ?? null;
     const result = applyAccepted(tx, currentActor, candidate, payload, candidate.operation, target, {}, null);

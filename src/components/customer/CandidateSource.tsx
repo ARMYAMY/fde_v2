@@ -15,6 +15,7 @@ export type CandidateSourceCitation = {
   // 原文字符串的 UTF-16 偏移，起点包含，终点不包含。
   start: number;
   end: number;
+  anonymized?: true;
 };
 
 type MaterialSource = {
@@ -39,6 +40,10 @@ export function CandidateSource({
 }) {
   if (!citation) {
     return <p className="text-xs text-zinc-500">此候选缺少可靠的原文定位依据。</p>;
+  }
+
+  if (citation.anonymized) {
+    return <p className="text-xs text-zinc-500">该引文包含已匿名姓名，原文定位已隐藏。</p>;
   }
 
   return <CandidateSourceDialog citation={citation} readSource={readSource} />;

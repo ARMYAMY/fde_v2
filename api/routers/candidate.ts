@@ -12,6 +12,7 @@ import { assertCanReviewVisit, canReviewVisit } from "../services/visitAccessPol
 import { acceptCandidate, candidateReviewNavigation, readMaterialCandidates, reviewCommitments } from "../application/customer/commitmentAcceptance";
 import { commitmentReviewInput } from "@contracts/customerConfirmedCommitments";
 import { visitMaterialResultInput } from "@contracts/visitMaterialOrganization";
+import { createContactPrivacyProjection, projectVisitContacts } from "../application/customer/contactPrivacyProjection";
 
 const StatusSchema = z.enum(["pending", "accepted", "rejected"]);
 
@@ -21,7 +22,7 @@ function conflict(message = "候选已被其他人处理，请刷新后重试"):
 
 export const candidateRouter = createRouter({
   materialCandidates: protectedQuery.input(visitMaterialResultInput)
-    .query(({ input, ctx }) => readMaterialCandidates(ctx.user, input)),
+    .query(({ input, ctx }) => projectVisitContacts(input.visitId, readMaterialCandidates(ctx.user, input))),
   reviewCommitments: protectedQuery.input(commitmentReviewInput)
     .mutation(({ input, ctx }) => reviewCommitments(ctx.user, input)),
   inbox: protectedQuery
@@ -61,7 +62,8 @@ export const candidateRouter = createRouter({
         if (visible.length > input.limit) break;
       }
       const hasMore = visible.length > input.limit;
-      const items = visible.slice(0, input.limit).map((row) => ({
+      const privacy = createContactPrivacyProjection();
+      const items = visible.slice(0, input.limit).map((row) => privacy.forGroup(row.customerGroupId, {
         ...row,
         payload: ActionItemCandidatePayloadSchema.parse(row.payloadJson),
         payloadJson: undefined,
