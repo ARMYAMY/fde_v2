@@ -6,6 +6,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RecordingDraft } from "../src/features/knowledge-pack/recordingDraft";
 
 const api = vi.hoisted(() => ({
   processTranscript: vi.fn(async (_transcript: string, _meta: Record<string, unknown>) => '{"customer_summary":"测试摘要"}'),
@@ -19,6 +20,15 @@ vi.mock("react-router", () => ({
   Link: ({ to, children, ...rest }: { to: string; children?: ReactNode }) => <a href={to} {...rest}>{children}</a>,
 }));
 vi.mock("mammoth", () => ({ default: { extractRawText: vi.fn(async () => ({ value: "" })) } }));
+vi.mock("../src/features/knowledge-pack/draftArchive", () => ({
+  storeDraftFile: vi.fn(async (_userId: number, _file: File, id?: string) => id ?? "fixture-file"),
+  readDraftFile: vi.fn(async () => null),
+  commitDraftFiles: vi.fn(async (_userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => accept(state) ? state : null),
+  hydrateDraft: vi.fn(async (_userId: number, state: RecordingDraft) => state),
+  archiveDraft: vi.fn(async () => undefined),
+  listArchivedDrafts: vi.fn(async () => []),
+  readArchivedDraft: vi.fn(async () => null),
+}));
 vi.mock("../src/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: 1, username: "tester", role: "member" } }) }));
 vi.mock("../src/hooks/useAiServiceStatus", () => ({
   useAiServiceStatus: () => ({ available: true, isLoading: false, isError: false, refetch: vi.fn() }),
@@ -30,7 +40,7 @@ vi.mock("../src/lib/senseaudio", async importOriginal => {
 vi.mock("../src/providers/trpc", () => ({
   trpc: {
     useUtils: () => ({ customer: { list: { invalidate: api.invalidate } } }),
-    customerGroup: { list: { useQuery: () => ({ data: [], isLoading: false, error: null }) } },
+    customerGroup: { directory: { useQuery: () => ({ data: [], isLoading: false, error: null }) } },
     customer: { createFromPack: { useMutation: () => ({ mutateAsync: api.createFromPack, isPending: false }) } },
   },
 }));

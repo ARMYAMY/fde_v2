@@ -12,8 +12,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const version = async () => (await api.project.get.query({ projectId })).project.version;
     await api.project.addMember.mutate({ projectId, userId: 3, role: "developer", expectedProjectVersion: await version() });
     const req = await api.requirement.create.mutate({ projectId, title: "分工需求", expectedProjectVersion: await version() });
-    await api.requirement.confirm.mutate({ requirementId: req.id, expectedVersion: req.version,
-      expectedProjectVersion: await version(), confirmationNote: "合成人员验收" });
+    expect(req.status).toBe("confirmed");
     await api.projectPlan.createTasks.mutate({ projectId, expectedProjectVersion: await version(),
       tasks: [{ title: "分工任务", requirementIds: [req.id], ownerUserId: 2 }] });
     const task = (await api.projectPlan.list.query({ projectId })).unassignedTasks[0];

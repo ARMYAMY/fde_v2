@@ -20,6 +20,29 @@ function stageRank(stage: string | null | undefined) {
   return index < 0 ? stages.length : index;
 }
 
+function requirementNumber(code: string) {
+  return Number(code.match(/\d+$/)?.[0] ?? Infinity);
+}
+
+type GanttRequirement = {
+  req: Card;
+  start: number | undefined;
+  end: number | undefined;
+};
+
+// Compare the exact ranges used by the bars, within a single stage.
+export function compareGanttRequirements(
+  a: GanttRequirement,
+  b: GanttRequirement
+) {
+  if (a.start !== b.start) return (a.start ?? Infinity) - (b.start ?? Infinity);
+  if (a.end !== b.end) return (a.end ?? Infinity) - (b.end ?? Infinity);
+  return (
+    requirementNumber(a.req.code) - requirementNumber(b.req.code) ||
+    a.req.id - b.req.id
+  );
+}
+
 // The planning model supplies ascending IDs. Keep its arrays and task groups intact.
 export function orderRequirementCards<T extends Card>(
   rows: readonly T[],
@@ -32,7 +55,7 @@ export function orderRequirementCards<T extends Card>(
     .map(row => ({
       row,
       rank: stageRank(sampleStages ? sampleStages.get(row.id) : row.stage),
-      number: Number(row.code.match(/\d+$/)?.[0] ?? Infinity),
+      number: requirementNumber(row.code),
     }))
     .sort(
       (a, b) => a.rank - b.rank || a.number - b.number || a.row.id - b.row.id

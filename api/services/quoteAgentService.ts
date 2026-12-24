@@ -3,8 +3,11 @@ import { TRPCError } from "@trpc/server";
 import type { SessionUser } from "../context";
 import { getSqliteClient } from "../queries/connection";
 import { migrateQuoteAgent } from "@db/quote-agent-schema";
+import type { IssuableScope } from "@contracts/agentScopes";
+import { agentTokenTag, tokenScopes } from "../../domain/mcp/agentScopes";
 
 type TokenRow = {
+  scopes: IssuableScope[];
   id: number;
   name: string;
   prefix: string;
@@ -51,8 +54,10 @@ export function consumeAgentSimulationBudget(userId: number, now = Date.now()) {
 }
 
 /** A PAT is bound to the account credential version at issuance; plaintext is returned once. */
-export function issueAgentToken(userId: number, inputName: string): IssuedAgentToken {
+export function issueAgentToken(userId: number, inputName: string, scopes: IssuableScope[] = ["quote"]): IssuedAgentToken {
   ensureSchema();
+  const tag = agentTokenTag(scopes);
+  if (!tag) throw new TRPCError({ code: "BAD_REQUEST", message: "请选择有效且不重复的授权范围" });
   const name = inputName.trim();
   if (!name || name.length > 60) throw new TRPCError({ code: "BAD_REQUEST", message: "令牌用途需为 1–60 个字符" });
   const db = getSqliteClient();
@@ -61,14 +66,14 @@ export function issueAgentToken(userId: number, inputName: string): IssuedAgentT
       .get(userId) as { status: string; mustChangePassword: number; tokenVersion: number } | undefined;
     if (!user || user.status !== "approved") throw new TRPCError({ code: "UNAUTHORIZED", message: "账号不可用，请重新登录" });
     if (user.mustChangePassword) throw new TRPCError({ code: "FORBIDDEN", message: "请先修改初始或临时密码" });
-    const token = `fde_pat_${randomBytes(32).toString("base64url")}`;
-    const prefix = `${token.slice(0, 16)}…`;
+    const token = tag + randomBytes(32).toString("base64url");
+    const prefix = `${token.slice(0, tag.length + 8)}…`;
     const row = db.prepare(
       "INSERT INTO quote_agent_tokens (user_id, name, token_hash, prefix, token_version) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at * 1000 AS createdAt"
     ).get(userId, name, hashToken(token), prefix, user.tokenVersion) as { id: number; createdAt: number };
     db.prepare("INSERT INTO audit_logs (actor_user_id, entity_type, entity_id, action, after_json, source, created_at) VALUES (?, 'quote_agent_token', ?, 'quote_agent_token.created', ?, 'human', unixepoch())")
-      .run(userId, row.id, JSON.stringify({ name, prefix, tokenVersion: user.tokenVersion }));
-    return { id: row.id, name, prefix, createdAt: row.createdAt, lastUsedAt: null, revokedAt: null, token };
+      .run(userId, row.id, JSON.stringify({ scopes, tokenVersion: user.tokenVersion }));
+    return { id: row.id, name, prefix, scopes, createdAt: row.createdAt, lastUsedAt: null, revokedAt: null, token };
   }).immediate();
 }
 
@@ -80,9 +85,11 @@ export function listAgentTokens(userId: number): TokenRow[] {
     WHERE user_id = ? AND revoked_at IS NULL
       AND (token_version IS NULL OR token_version <> (SELECT token_version FROM users WHERE id = ?))`)
     .run(userId, userId);
-  return db.prepare(
+  const rows = db.prepare(
     "SELECT id, name, prefix, created_at * 1000 AS createdAt, last_used_at * 1000 AS lastUsedAt, revoked_at * 1000 AS revokedAt FROM quote_agent_tokens WHERE user_id = ? ORDER BY id DESC"
-  ).all(userId) as TokenRow[];
+  ).all(userId) as Omit<TokenRow, "scopes">[];
+  // Display metadata never authorizes a call.
+  return rows.map(row => ({ ...row, scopes: tokenScopes(row.prefix, true) }));
 }
 
 /** Only a token's owner can explicitly revoke it. Audit and revocation commit together. */
@@ -114,8 +121,11 @@ export function clearRevokedAgentTokens(userId: number): number {
 }
 
 /** Password resets/changes, disable-enable and role changes all advance users.token_version. */
-export function resolveAgentToken(token: string): SessionUser | null {
-  if (!/^fde_pat_[A-Za-z0-9_-]{43}$/.test(token)) return null;
+export type AgentPrincipal = { user: SessionUser; tokenId: number; scopes: IssuableScope[] };
+
+export function resolveAgentToken(token: string): AgentPrincipal | null {
+  const scopes = tokenScopes(token);
+  if (!scopes.length) return null;
   ensureSchema();
   const db = getSqliteClient();
   const row = db.prepare(
@@ -126,5 +136,9 @@ export function resolveAgentToken(token: string): SessionUser | null {
   ).get(hashToken(token)) as { tokenId: number; id: number; username: string; displayName: string | null; role: string } | undefined;
   if (!row) return null;
   db.prepare("UPDATE quote_agent_tokens SET last_used_at = unixepoch() WHERE id = ? AND (last_used_at IS NULL OR last_used_at < unixepoch() - 60)").run(row.tokenId);
-  return { id: row.id, username: row.username, displayName: row.displayName, role: row.role };
+  return {
+    user: { id: row.id, username: row.username, displayName: row.displayName, role: row.role },
+    tokenId: row.tokenId,
+    scopes,
+  };
 }
