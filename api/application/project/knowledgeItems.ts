@@ -115,12 +115,17 @@ function writeTasks(ctx: KnowledgeContext, items: TaskItem[], ids: Map<string, n
     if (parent !== requirementId) invalid("不能通过知识包更改任务所属需求");
     if (fields.plannedStartDate !== undefined || fields.plannedEndDate !== undefined)
       Object.assign(fields, validatedPlanDates(fields, task));
-    const row = store.updateTask(actor.id, task, fields, duplicateTitleConfirmation);
-    ctx.record([item.candidateKey], {
-      entityType: "project_plan_item", entityId: row.id, eventType: "project_state",
-      action: "project_plan.item_updated", title: "更新项目任务 " + row.code,
-      beforeJson: { ...task }, afterJson: { ...row },
-    });
+    // An accepted candidate still needs a receipt mapping when the task hasn't changed.
+    const keys = Object.keys(fields) as (keyof typeof fields)[];
+    let row = task;
+    if (keys.some(key => fields[key] !== undefined && fields[key] !== task[key])) {
+      row = store.updateTask(actor.id, task, fields, duplicateTitleConfirmation);
+      ctx.record([item.candidateKey], {
+        entityType: "project_plan_item", entityId: row.id, eventType: "project_state",
+        action: "project_plan.item_updated", title: "更新项目任务 " + row.code,
+        beforeJson: { ...task }, afterJson: { ...row },
+      });
+    }
     refs.push({ candidateKey: item.candidateKey, kind: "task", id: row.id, version: row.version, requirementId });
   }
 }

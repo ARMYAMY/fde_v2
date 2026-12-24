@@ -98,6 +98,82 @@ it("同批先确认 R 再关联 T，第二账号经项目详情、需求、任�
   expect(db.select().from(schema.auditLogs).all()).toHaveLength(4);
 });
 
+it("原名采纳只返回任务映射，另一会话仍能用原版本改名且只记一次", async () => {
+  const saved = apply(input());
+  const [r, t] = saved.itemRefs;
+  const target = existing(saved.projectId, saved.version);
+  const rename = (title: string) => input({ target, items: [{
+    candidateKey: "rename", kind: "task", operation: "update", sourceRefs,
+    targetRef: { id: t.id }, expectedVersion: t.version, value: { title },
+  }] });
+  const history = () => ({
+    taskEvents: db.select().from(schema.projectPlanItemEvents).all().length,
+    projectEvents: db.select().from(schema.projectEvents).all().length,
+    audit: db.select().from(schema.auditLogs).all().length,
+    outbox: db.select().from(schema.domainOutbox).all().length,
+  });
+  const before = history();
+  const original = db.select().from(schema.projectPlanItems).get();
+  const otherSession = rename("确认复核清单");
+  const same = apply(rename("验证复核记录"));
+  expect(same.itemRefs).toEqual([{ ...t, candidateKey: "rename", requirementId: r.id }]);
+  expect(same.version).toBe(saved.version);
+  expect(same.memoryRevision).toBe(saved.memoryRevision);
+  expect(db.select().from(schema.projectPlanItems).get()).toEqual(original);
+  expect(history()).toEqual(before);
+
+  const changed = apply(otherSession);
+  expect(changed.itemRefs).toEqual([{ ...t, candidateKey: "rename", version: t.version + 1 }]);
+  expect(changed.version).toBe(saved.version + 1);
+  expect(changed.memoryRevision).toBe(saved.memoryRevision + 1);
+  expect(history()).toEqual({
+    taskEvents: before.taskEvents + 1, projectEvents: before.projectEvents + 1,
+    audit: before.audit + 1, outbox: before.outbox + 1,
+  });
+  const list = await caller(owner.id).projectPlan.list({ projectId: saved.projectId });
+  expect(list.unassignedTasks).toMatchObject([{ id: t.id, title: "确认复核清单", requirements: [{ id: r.id }] }]);
+});
+
+it("任务比较使用规范化字段，忽略确认凭据和未提交值，仍保存 0 和显式清空", () => {
+  const saved = apply(input());
+  const [r, t] = saved.itemRefs;
+  const edit = {
+    candidateKey: "edit", kind: "task", operation: "update", sourceRefs,
+    targetRef: { id: t.id }, expectedVersion: t.version,
+  } as const;
+  const target = existing(saved.projectId, saved.version);
+  const same = apply(input({ target, items: [{ ...edit, value: {
+    title: "  验证复核记录  ", priority: undefined, plannedStartDate: null, ownerUserId: null,
+    requirementRef: { id: r.id }, duplicateTitleConfirmation: "a".repeat(64),
+  } }] }));
+  expect(same.version).toBe(saved.version);
+  const changed = apply(input({ target, items: [{ ...edit, value: { title: "验证复核记录", estimatedDays: 0 } }] }));
+  expect(db.select().from(schema.projectPlanItems).get()?.estimatedDays).toBe(0);
+  const cleared = apply(input({ target: existing(saved.projectId, changed.version), items: [{
+    ...edit, expectedVersion: changed.itemRefs[0].version, value: { estimatedDays: null },
+  }] }));
+  expect(cleared.version).toBe(saved.version + 2);
+  expect(db.select().from(schema.projectPlanItems).get()?.estimatedDays).toBeNull();
+});
+
+it("提交任务原值仍拒绝无权限、过期版本、错误归属及不可关联的需求", () => {
+  const saved = apply(input({ items: [requirement, { ...requirement, candidateKey: "R2", value: { title: "其他需求" } }, task()] }));
+  const [r, other, t] = saved.itemRefs;
+  const same = (expectedVersion = t.version, id = r.id) => input({
+    target: existing(saved.projectId, saved.version), items: [{
+      candidateKey: "edit", kind: "task", operation: "update", sourceRefs,
+      targetRef: { id: t.id }, expectedVersion, value: { title: "验证复核记录", requirementRef: { id } },
+    }],
+  });
+  expect(() => apply(same(), { id: 2, role: "user" })).toThrow(/无法采纳/);
+  expect(() => apply(same(t.version + 1))).toThrow(/已变化/);
+  expect(() => apply(same(t.version, other.id))).toThrow(/所属需求/);
+  db.update(schema.requirements).set({ status: "delivered" }).where(eq(schema.requirements.id, r.id)).run();
+  expect(() => apply(same())).toThrow(/已确认或进行中/);
+  expect(db.select().from(schema.projectPlanItems).get()?.version).toBe(t.version);
+  expect(db.select().from(schema.projects).get()?.version).toBe(saved.version);
+});
+
 it("五项概览含验收标准只记一次，原值不重记，过期更新不覆盖", async () => {
   const changes = { background: "背景", objective: "目标", scope: "范围", acceptance: "验收", currentSituation: "进展" };
   const changeRefs = Object.fromEntries(Object.keys(changes).map(k => [k, { candidateKey: k, sourceRefs }]));

@@ -65,6 +65,20 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 | 其他数据访问与连接 | api/repositories、api/queries | 本批保持 | 按模块另批迁至目标 db；不复制连接或算法 |
 | 交互接口 | api/routers、routes | 本批保留兼容 | 以后评估迁入 api/interfaces，不夹带本次 |
 
+## 项目只读 MCP（#383）
+
+[公共层](../../mcp-access.md)负责令牌、认证、授权范围、工具注册和审计。公共维护人从[项目应用层](../../../api/application/project/projectMcpTools.ts)接入 `projectMcpTools`。三项查询都需要 `project:read` 和项目空间开关，任务还需要项目计划开关。工具只接受公共层传入的用户身份。[参数契约](../../../contracts/projectMcp.ts)同时生成发现用的 JSON Schema 和运行时严格校验，不能传入操作者或额外字段。
+
+| 工具 | 业务参数 | 结果 |
+| --- | --- | --- |
+| `list_projects` | 可选 `search` 匹配项目名称或编号，`scope` 默认为 `all`，`mine` 限本人负责或尚未退出的项目 | 项目 ID、编号、名称、阶段、状态、受阻标记、负责人和当前成员 |
+| `get_project` | `projectId` | 列表字段及背景、目标、范围、完成标准、当前情况和工作台概况统计 |
+| `list_project_tasks` | `projectId`，可选单个 `status` | 项目 ID 及任务编号、标题、有效关联需求、负责人、协作人、状态、排期、受阻原因和备注 |
+
+- 两个列表按 ID 降序，`limit` 默认 20，范围 1 到 50。空页返回 `items: []`，末页的 `nextCursor` 为 `null`。下一页保持原筛选，将上次的 `nextCursor` 作为 `cursor`。每次请求重新判权。
+- [分页仓储](../../../db/repositories/project/projectMcp.ts)在同一读事务中应用 [projectScope](../../../api/repositories/accessScope.ts) 并读取当页关联。仅返回未删除任务，需求和协作关系还须匹配项目和任务。详情走 [readProjectOverview](../../../api/application/project/readProject.ts)。只返回指定业务字段，无权与不存在的项目返回相同错误，异常交给公共 RPC 层处理。
+- [专项测试](../../../tests/integration/projectMcpTools.test.ts)在内存库中将实际工具接入公共注册点，验证发现、授权、数据与工作台一致、业务数据不变和报价工具共存。正式注册后还需由获授权的测试账号使用 Codex 客户端核对发现、查询及撤权。
+
 ## 数据、权限和调用方
 
 项目读取至少关联 projects、projectMembers、customerGroups、users、stages；列表还展示 nextAction，概览计数关联需求、计划、资料、风险等板块。数据结构见 [db/schema.ts](../../../db/schema.ts)，连接见 [connection](../../../api/queries/connection.ts)。不能把“项目页面”理解成只依赖一个表。
