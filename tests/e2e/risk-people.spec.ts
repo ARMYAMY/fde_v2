@@ -32,6 +32,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await blank.click({ position: { x: 10, y: 10 } });
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await expect(trigger).not.toContainText("有待保存选择");
+    await expect(trigger.locator('[aria-label="草稿未保存"]')).toHaveCount(0);
     await trigger.click();
     const checkbox = row.getByRole("checkbox", { name: "风险协作人 " + name, exact: true });
     await expect(checkbox).not.toBeChecked();
@@ -39,13 +40,15 @@ for (const width of [1440, 1024, 390, 375]) {
     await info.attach(`risk-people-before-${width}`, { body: await page.screenshot({ animations: "disabled", type: "jpeg", quality: 50 }), contentType: "image/jpeg" });
     await checkbox.check();
     await expect(panel).toBeVisible();
+    await expect(trigger).not.toContainText("有待保存选择");
     await blank.click({ position: { x: 10, y: 10 } });
     await expect(panel).toHaveCount(0);
-    await expect(trigger).toContainText("有待保存选择");
+    await expect(trigger.locator('[aria-label="草稿未保存"]')).toBeVisible();
     await trigger.click();
     await expect(checkbox).toBeChecked();
     await row.getByRole("button", { name: "保存人员", exact: true }).click();
     await expect(row.getByRole("group", { name: "选择风险成员" })).toHaveCount(0);
+    await expect(trigger.locator('[aria-label="草稿未保存"]')).toHaveCount(0);
     await expect(row).toContainText(name);
     await page.reload();
     await expect(row).toContainText(name);
@@ -127,7 +130,7 @@ test("risk personnel switch cards without writing and isolate drafts by project 
   await expect(b.panel).toHaveCount(0);
   await b.trigger.click();
   await b.panel.getByRole("button", { name: "取消选择" }).click();
-  await expect(b.trigger).not.toContainText("有待保存选择");
+  await expect(b.trigger.locator('[aria-label="草稿未保存"]')).toHaveCount(0);
   await b.trigger.click();
   await expect(b.owner).toHaveValue("2");
   await expect(b.collaborator).not.toBeChecked();
@@ -142,7 +145,7 @@ test("risk personnel switch cards without writing and isolate drafts by project 
   await page.goto(`/#/projects/${other.id}?tab=risks`);
   const otherRow = page.getByRole("article", { name: "风险卡片 其他项目卡片" });
   await expect(otherRow.getByRole("button", { name: /^编辑风险成员/ })).toBeEnabled();
-  await expect(otherRow).not.toContainText("有待保存选择");
+  await expect(otherRow.locator('[aria-label="草稿未保存"]')).toHaveCount(0);
   await expect(otherRow.getByRole("group", { name: "选择风险成员" })).toHaveCount(0);
   await page.goto(url);
   await a.trigger.click();
@@ -156,7 +159,7 @@ test("risk personnel switch cards without writing and isolate drafts by project 
   await page.goto(url);
   await expect(a.trigger).toContainText("主负责人");
   await expect(a.trigger).toBeDisabled();
-  await expect(a.trigger).not.toContainText("有待保存选择");
+  await expect(a.trigger.locator('[aria-label="草稿未保存"]')).toHaveCount(0);
   await expect(a.panel).toHaveCount(0);
   expect(await api.projectRisk.people.query({ projectId })).toEqual(before);
   expect(writes).toBe(0);

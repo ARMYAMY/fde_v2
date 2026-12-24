@@ -57,12 +57,16 @@ export function quoteAgentEnvironment(shell: QuoteAgentShell, token = "") {
 }
 
 /**
- * 每个客户端 Tab 只展示一个代码块：把「设置本机令牌」和「客户端配置」合在一起，
+ * Codex 配置仅引用环境变量，其他客户端保留各自原有格式。
  * 右上角一次「复制」即可拿到全部内容（Claude Code / 通用 JSON 令牌已内联，无需环境变量）。
  */
 export function quoteAgentSetup(client: QuoteAgentClient, origin: string, token = ""): QuoteAgentConfig {
   const config = quoteAgentConfig(client, origin, "bash", token);
-  if (client === "claude" || client === "generic") return config;
+  if (client === "codex") return {
+    ...config,
+    hint: "只复制上方 TOML 到个人配置，已有 fde_quote 时更新原条目。在启动 Codex 的环境中设置 FDE_QUOTE_TOKEN，重启后在 CLI 输入 /mcp 核对工具。请勿将令牌写入配置、对话或命令历史。",
+  };
+  if (client !== "hermes") return config;
   const lines = [
     "# 1) 设置本机令牌：下面两行按你的 Shell 任选一行执行",
     quoteAgentEnvironment("bash", token),
@@ -74,9 +78,43 @@ export function quoteAgentSetup(client: QuoteAgentClient, origin: string, token 
   return {
     label: config.label,
     text: lines.join("\n"),
-    hint:
-      client === "codex"
-        ? "先执行上面两行中的一行设置令牌，再把配置合并进 ~/.codex/config.toml，重启 Codex 后运行 /mcp 检查工具。"
-        : "先执行上面两行中的一行设置令牌，再把配置合并进 ~/.hermes/config.yaml 的 mcp_servers 下，重启 Hermes 后运行 /mcp 检查工具。",
+    hint: "先设置环境变量，再把配置合并进 ~/.hermes/config.yaml，重启 Hermes 后检查工具。",
   };
+}
+
+// Only probe the current origin. Never send a session cookie or follow a redirect with a PAT.
+export async function verifyAgentConnection(token: string): Promise<string[]> {
+  const signal = AbortSignal.timeout(10000);
+  async function send(method: string, id?: number, params: object = {}) {
+    const response = await fetch("/api/mcp/rpc", {
+      method: "POST", credentials: "omit", redirect: "error", cache: "no-store", signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...(method !== "initialize" ? { "MCP-Protocol-Version": "2025-06-18" } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+    });
+    if (!response.ok) throw new Error("连接失败");
+    if (id === undefined) {
+      if (response.status !== 202) throw new Error("初始化失败");
+      return;
+    }
+    const message = await response.json();
+    if (message?.jsonrpc !== "2.0" || message.id !== id || message.error || !message.result)
+      throw new Error("响应异常");
+    return message.result;
+  }
+  const hello = await send("initialize", 1, {
+    protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fde-settings", version: "1" },
+  });
+  if (hello?.protocolVersion !== "2025-06-18" || !hello.capabilities?.tools) throw new Error("协议异常");
+  await send("notifications/initialized");
+  const list = await send("tools/list", 2);
+  if (!Array.isArray(list?.tools)) throw new Error("工具列表异常");
+  return list.tools.map((tool: { name: string }) => {
+    if (typeof tool?.name !== "string") throw new Error("工具名称异常");
+    return tool.name;
+  });
 }

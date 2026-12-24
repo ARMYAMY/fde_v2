@@ -52,7 +52,13 @@ export function masterHeader(key: { groupId: number } | { name: string }) {
   const hasUnlinkedVisits = db.select({ id: customers.id }).from(customers)
     .where(isNull(customers.customerGroupId)).get();
   if (hasUnlinkedVisits) db.transaction(linkLegacyCustomerVisits, { behavior: "immediate" });
+  return readMasterHeader(key, db);
+}
 
+export function readMasterHeader(
+  key: { groupId: number } | { name: string },
+  db: Pick<AppDatabase, "select"> = getDb(),
+) {
   // 名称入口历史上定位拜访。即使旧名被另一个主档采用，仍先沿原拜访关联读取。
   const legacyVisit = "name" in key ? db.select({ groupId: customers.customerGroupId })
     .from(customers).where(eq(customers.name, key.name)).orderBy(...byVisitDate).get() : null;

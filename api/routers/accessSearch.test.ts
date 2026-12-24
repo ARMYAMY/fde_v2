@@ -471,6 +471,20 @@ describe("accessRequest.decide", () => {
     expect(await fresh.accessRequest.submit(input)).toEqual({ status: "already_readable" });
     await expect(fresh.customerGroup.updateMaster({ groupId, name: "不能改名" })).rejects.toMatchObject(forbidden);
     await expect(fresh.stakeholder.delete({ id: item.id })).rejects.toMatchObject(forbidden);
+    const stage = db.insert(schema.stages).values({ name: "初筛", order: 1, stageType: "opportunity" }).returning().get();
+    const snapshot = () => ({
+      group: db.select().from(schema.customerGroups).where(eq(schema.customerGroups.id, groupId)).get(),
+      visit: db.select().from(schema.customers).where(eq(schema.customers.id, visit.id)).get(),
+      stages: db.select().from(schema.customerStageHistory).all(),
+      states: db.select().from(schema.businessStateHistory).all(),
+    });
+    const before = snapshot();
+    await expect(fresh.customer.updateStage({ customerId: visit.id, stageId: stage.id })).rejects.toMatchObject(forbidden);
+    await expect(fresh.customerGroup.setStage({ groupId, stageId: stage.id })).rejects.toMatchObject(forbidden);
+    await expect(fresh.customerGroup.setBusinessState({ groupId, primaryBusinessState: "project" }))
+      .rejects.toMatchObject(forbidden);
+    await expect(fresh.customerGroup.convertToProject({ groupId })).rejects.toMatchObject(forbidden);
+    expect(snapshot()).toEqual(before);
     await expect(fresh.project.get({ projectId: groupId })).rejects.toMatchObject(hidden);
     sqlite.prepare("UPDATE access_requests SET status='cancelled' WHERE id=?").run(requestId);
     await expect(fresh.customerGroup.getMaster({ groupId })).rejects.toMatchObject(forbidden);
@@ -583,6 +597,16 @@ describe("accessRequest.decide", () => {
       .rejects.toMatchObject(forbidden);
     expect(sqlite.prepare("SELECT count(*) FROM quote_memory_notes").pluck().get()).toBe(0);
     expect(sqlite.prepare("SELECT count(*) FROM quote_contract_ai_reviews").pluck().get()).toBe(0);
+    // A previous review by the same person must also survive a loss of contribution rights.
+    sqlite.prepare(`INSERT INTO quote_contract_ai_reviews
+      (contract_id,user_id,author_name,revision_no,edit_token,source,result_json,created_at,updated_at)
+      VALUES (?,?,'原作者',0,'previous','rule','{}',1,1)`).run(target.id, reader.id);
+    const reviews = () => sqlite.prepare("SELECT * FROM quote_contract_ai_reviews ORDER BY id").all();
+    const previous = reviews();
+    await expect(api.quoteContract.aiReview({ contractId: target.id })).rejects.toMatchObject(forbidden);
+    await expect(executeQuoteAiTask("contractReview", review, reader.id, new AbortController().signal))
+      .rejects.toMatchObject(forbidden);
+    expect(reviews()).toEqual(previous);
     await assertQuoteContribution(owner, quoteId);
     await assertContractContribution(owner, target.id);
     sqlite.prepare("INSERT INTO user_permissions (user_id,permission,granted_by) VALUES (?, 'quote:approve',?)")

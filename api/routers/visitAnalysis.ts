@@ -13,8 +13,12 @@ import {
 import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
 import { appendVisitMaterialsInput, organizeVisitMaterialInput, reviewMaterialResultInput, visitMaterialReferenceInput, visitMaterialResultInput, visitMaterialVisitInput } from "@contracts/visitMaterialOrganization";
 import { appendVisitMaterials, assertCanReadMaterialRun, getMaterialBatch, getMaterialResult, listMaterialBatches, materialOrganizationAvailability, organizeMaterialBatch, reviewMaterialResult } from "../application/customer/visitMaterialOrganization";
+import { confirmedCommitmentsInput } from "@contracts/customerConfirmedCommitments";
+import { readConfirmedCommitments } from "../application/customer/confirmedCommitments";
 
 export const visitAnalysisRouter = createRouter({
+  confirmedCommitments: protectedQuery.input(confirmedCommitmentsInput)
+    .query(({ input, ctx }) => readConfirmedCommitments(ctx.user, input)),
   materialOrganizationAvailability: protectedQuery.input(visitMaterialVisitInput)
     .query(({ input, ctx }) => materialOrganizationAvailability(ctx.user, input)),
   listMaterialBatches: protectedQuery.input(visitMaterialVisitInput)
