@@ -1,11 +1,13 @@
 import { TRPCError } from "@trpc/server";
-import { projectKnowledgeSchema, type ProjectKnowledgeInput, type ProjectKnowledgeResult,
+import { projectKnowledgeSchema, type KnowledgeItem, type ProjectKnowledgeInput, type ProjectKnowledgeResult,
   type ProjectItemRef } from "@contracts/projectKnowledge";
 import { projectKnowledgeStore, type ProjectKnowledgeStore } from "@db/repositories/project/projectKnowledge";
 import type { AppTransaction } from "../../queries/connection";
 import { canEditProject, canManageProject, type ProjectActor } from "../../../domain/project/access";
 import { invalidSelection, overviewFields } from "../../../domain/project/projectKnowledge";
 import { assertProjectMemoryWriteEnabled, assertProjectPlanEnabled, assertProjectSpaceEnabled } from "../../services/featureFlags";
+import { claimOriginals, type PreparedOriginals } from "./knowledgeOriginals";
+import type { VerifiedReservation } from "@db/repositories/project/insertProject";
 import { applyKnowledgeItems, type KnowledgeContext } from "./knowledgeItems";
 
 function forbidden(): never {
@@ -16,12 +18,13 @@ function conflict(): never {
   throw new TRPCError({ code: "CONFLICT", message: "项目或采纳记录已更新，请先查询回执并重新核对" });
 }
 
-function resolveProject(store: ProjectKnowledgeStore, actor: ProjectActor, input: ProjectKnowledgeInput) {
+function resolveProject(store: ProjectKnowledgeStore, actor: ProjectActor, input: ProjectKnowledgeInput,
+  reservation?: VerifiedReservation) {
   const { target, customerGroupId } = input;
   if (target.kind === "new") {
     if (!store.canAssociate(actor, customerGroupId)) forbidden();
     if (store.hasName(customerGroupId, target.name)) conflict();
-    return store.create(actor, customerGroupId, target.name);
+    return store.create(actor, customerGroupId, target.name, reservation);
   }
   const project = store.access.getReadableProject(actor, target.id);
   if (!project || project.customerGroupId !== customerGroupId || !canManageProject(actor, project)) forbidden();
@@ -32,7 +35,7 @@ function resolveProject(store: ProjectKnowledgeStore, actor: ProjectActor, input
 // #374 owns getReceipt, fixed source/decision authorization, request hashing and
 // the only IMMEDIATE transaction. A failed write always escapes this function.
 export function applyProjectKnowledgeIn(
-  tx: AppTransaction, session: ProjectActor, raw: ProjectKnowledgeInput
+  tx: AppTransaction, session: ProjectActor, raw: ProjectKnowledgeInput, prepared?: PreparedOriginals
 ): ProjectKnowledgeResult {
   assertProjectSpaceEnabled();
   assertProjectMemoryWriteEnabled();
@@ -49,7 +52,8 @@ export function applyProjectKnowledgeIn(
   const actor = { id: account.id, role: account.role };
   const batchKey = "knowledge:" + actor.id + ":" + input.requestId;
   if (store.hasBatch(batchKey)) conflict();
-  let project = resolveProject(store, actor, input);
+  const originals = claimOriginals(tx, actor, input, prepared);
+  let project = resolveProject(store, actor, input, originals?.reservation);
   const projectId = project.id;
   if (!canEditProject(actor, project, store.access.getMembership(projectId, actor.id) ?? null)) forbidden();
 
@@ -83,6 +87,12 @@ export function applyProjectKnowledgeIn(
     candidateKey: input.changeRefs![field]!.candidateKey, kind: "project", id: projectId,
     field, version: project.version,
   });
-  applyKnowledgeItems(ctx, input.items, itemRefs);
+  applyKnowledgeItems(ctx, input.items.filter((item): item is KnowledgeItem => item.kind !== "source_document"), itemRefs);
+  if (originals) {
+    const version = originals.register(projectId, project.version, itemRefs);
+    const updated = store.access.getReadableProject(actor, projectId);
+    if (!updated || updated.version !== version) conflict();
+    project = updated;
+  }
   return { projectId, slug: null, version: project.version, memoryRevision: project.memoryRevision, itemRefs };
 }
