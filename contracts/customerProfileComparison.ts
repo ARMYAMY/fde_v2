@@ -16,7 +16,7 @@ export type CustomerProfileOldValue = Readonly<{
   targetId?: number;
   version: number;
   sourceVisitId: number;
-  value: CustomerCommitmentValue;
+  value: Readonly<Omit<CustomerCommitmentValue, "owner"> & { owner: string }>;
 }>;
 
 export type CustomerProfileComparisonStatus =
@@ -36,6 +36,7 @@ export type CustomerProfileComparisonReason =
   | "different_content"
   | "empty_content"
   | "unclear_due_date"
+  | "unclear_owner"
   | "multiple_old_values"
   | "unverified_old_value"
   | "category_unmapped"
