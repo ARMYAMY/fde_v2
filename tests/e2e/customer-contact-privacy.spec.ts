@@ -14,10 +14,23 @@ async function setAnonymous(page: Page, groupId: number, anonymous: boolean) {
   await expect(form.getByRole('button', { name: '保存姓名设置', exact: true })).toBeDisabled();
 }
 
+async function expectContactNames(page: Page, names: string[]) {
+  const overview = page.locator('.customer-overview');
+  await expect(overview.locator('.customer-overview__person .customer-overview__person-name > strong')).toHaveText(names);
+  await expect(overview.locator('.customer-overview__statement .customer-overview__person-name > strong')).toHaveText(names);
+}
+
+async function scrollContactsIntoView(page: Page) {
+  const contacts = page.locator('.customer-overview__person');
+  await expect(contacts).toHaveCount(2);
+  await contacts.nth(0).scrollIntoViewIfNeeded();
+  await expect(contacts.nth(0).locator('.customer-overview__person-name > strong')).toBeInViewport();
+  await expect(contacts.nth(1).locator('.customer-overview__person-name > strong')).toBeInViewport();
+}
+
 async function expectAnonymous(page: Page) {
   const overview = page.locator('.customer-overview');
-  await expect(overview.getByText('陈**', { exact: true }).first()).toBeVisible();
-  await expect(overview.getByText('赵**', { exact: true }).first()).toBeVisible();
+  await expectContactNames(page, ['陈**', '赵**']);
   await expect(overview).not.toContainText('陈明远');
   await expect(overview).not.toContainText('子宁');
 }
@@ -84,16 +97,16 @@ for (const width of [1440, 1024, 390, 375]) {
       await expect(readerPage.getByRole('button', { name: '保存姓名设置', exact: true })).toHaveCount(0);
 
       await setAnonymous(page, groupId, false);
-      await expect(page.locator('.customer-overview').getByText('陈明远', { exact: true })).toBeVisible();
-      await expect(page.locator('.customer-overview').getByText('赵**（子宁）', { exact: true })).toBeVisible();
+      await expectContactNames(page, ['陈明远', '赵**（子宁）']);
       await readerPage.reload();
-      await expect(readerPage.locator('.customer-overview').getByText('陈明远', { exact: true })).toBeVisible();
+      await expectContactNames(readerPage, ['陈明远', '赵**（子宁）']);
       await expect(readerPage.getByText('联系人姓名：完整显示，由主档负责人设置', { exact: true })).toBeVisible();
       const unmasked = await owner.customerGroup.getMaster.query({ groupId });
       expect(unmasked?.visits.find(visit => visit.id === saved.customerId)?.data).toMatchObject({ stakeholders: originalContacts });
       expect((await reader.customerGroup.getMaster.query({ groupId }))?.visits.find(visit => visit.id === saved.customerId)?.data)
         .toMatchObject({ stakeholders: originalContacts });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await scrollContactsIntoView(page);
       await testInfo.attach(`contact-privacy-full-${width}`, { body: await page.screenshot({ type: 'jpeg', quality: 50 }), contentType: 'image/jpeg' });
 
       await setAnonymous(page, groupId, true);
@@ -103,7 +116,9 @@ for (const width of [1440, 1024, 390, 375]) {
       await expectAnonymous(readerPage);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       expect(await readerPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await scrollContactsIntoView(page);
       await testInfo.attach(`contact-privacy-owner-${width}`, { body: await page.screenshot({ type: 'jpeg', quality: 50 }), contentType: 'image/jpeg' });
+      await scrollContactsIntoView(readerPage);
       await testInfo.attach(`contact-privacy-reader-${width}`, { body: await readerPage.screenshot({ type: 'jpeg', quality: 50 }), contentType: 'image/jpeg' });
       expect(errors).toEqual([]);
     } finally {

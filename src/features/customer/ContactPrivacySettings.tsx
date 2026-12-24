@@ -18,20 +18,39 @@ const synchronized = new WeakMap<QueryClient, Map<string, ContentSync>>();
 
 // Keep the observed version across a parent master query's reset/unmount. Both
 // remote policy reads and local saves share this marker, including the first read.
-function refreshContactContent(cache: QueryClient, scope: string, privacy: Privacy) {
+function refreshContactContent(cache: QueryClient, scope: string, groupId: number, privacy: Privacy) {
   const versions = synchronized.get(cache) ?? new Map<string, ContentSync>();
   synchronized.set(cache, versions);
-  const signature = JSON.stringify([privacy.version, privacy.anonymous, privacy.ownerUserId, privacy.canManage]);
+  const signature = JSON.stringify([privacy.version, privacy.anonymous]);
   const previous = versions.get(scope);
   if (previous?.signature === signature) return previous.refresh;
   const current = { signature, refresh: Promise.resolve() };
   versions.set(scope, current);
   const settingPath = JSON.stringify(getQueryKey(trpc.customerGroup.getContactPrivacy)[0]);
-  const filter = { predicate: (query: { queryKey: readonly unknown[] }) => {
+  const queries = cache.getQueryCache().findAll();
+  function matchesCurrentMaster(query: { queryKey: readonly unknown[]; state: { data: unknown } }) {
     const path = query.queryKey[0];
-    return Array.isArray(path) && typeof path[0] === 'string' && contentNamespaces.has(path[0])
-      && JSON.stringify(path) !== settingPath;
-  } };
+    const data = query.state.data as { id?: number; contactPrivacy?: Pick<Privacy, 'anonymous' | 'version'> } | undefined;
+    const key = query.queryKey[1] as { input?: { groupId?: number } } | undefined;
+    return Array.isArray(path) && path[0] === 'customerGroup' && path[1] === 'getMaster'
+      && (data?.id ?? key?.input?.groupId) === groupId
+      && data?.contactPrivacy?.anonymous === privacy.anonymous && data?.contactPrivacy?.version === privacy.version;
+  }
+  const knownCurrent = queries.some(matchesCurrentMaster);
+  const selected = new Set(queries.filter(query => {
+    const path = query.queryKey[0];
+    if (!Array.isArray(path) || typeof path[0] !== 'string' || !contentNamespaces.has(path[0]) ||
+        JSON.stringify(path) === settingPath) return false;
+    // Preserve a first-load failure. An unfinished request is safe to retain only
+    // when this customer's master proves it was read under the current policy.
+    if (!previous && query.state.status === 'error') return false;
+    if (!previous && knownCurrent && (query.state.status !== 'success' || query.state.data === undefined)) return false;
+    // A master already projected under this exact policy is safe to retain,
+    // including its mounted dialogs and module failure/retry state.
+    return !matchesCurrentMaster(query);
+  }).map(query => query.queryHash));
+  // Freeze the chosen identities: reset changes a successful query to pending.
+  const filter = { predicate: (query: { queryHash: string }) => selected.has(query.queryHash) };
   current.refresh = (async () => {
     await cache.cancelQueries(filter);
     if (versions.get(scope) !== current) return;
@@ -51,8 +70,8 @@ function PrivacySetting({ groupId, scope }: { groupId: number; scope: string }) 
   const query = trpc.customerGroup.getContactPrivacy.useQuery({ groupId }, { retry: false, staleTime: 0 });
   const privacy = query.data;
   useLayoutEffect(() => {
-    if (privacy) void refreshContactContent(cache, scope, privacy);
-  }, [cache, scope, privacy]);
+    if (privacy) void refreshContactContent(cache, scope, groupId, privacy);
+  }, [cache, scope, groupId, privacy]);
   if (!privacy) return <div className="text-xs text-zinc-500">
     {query.error ? <><p role="alert">联系人姓名设置读取失败：{query.error.message}</p>
       <Button type="button" size="sm" variant="link" onClick={() => void query.refetch()}>重新读取姓名设置</Button></>
@@ -104,7 +123,7 @@ function PrivacyEditor({ groupId, scope, privacy, reload }: {
     if (!active.current) return;
     await cache.cancelQueries({ queryKey: getQueryKey(trpc.customerGroup.getContactPrivacy, { groupId }) });
     if (!active.current) return;
-    const refresh = refreshContactContent(cache, scope, result);
+    const refresh = refreshContactContent(cache, scope, groupId, result);
     utils.customerGroup.getContactPrivacy.setData({ groupId }, result);
     setChange(null); setNeedsRead(false); setProblem('');
     await refresh;

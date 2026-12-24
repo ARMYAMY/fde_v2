@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ContactPrivacyState as Privacy, SetContactPrivacyInput as Change } from '@contracts/customerContactPrivacy';
 const api = vi.hoisted(() => ({
-  actor: { id: 7 }, read: vi.fn(), write: vi.fn(), master: vi.fn(), success: vi.fn(), options: vi.fn(),
+  actor: { id: 7 }, read: vi.fn(), write: vi.fn(), master: vi.fn(), module: vi.fn(), pending: vi.fn(), success: vi.fn(), options: vi.fn(),
 }));
 const settingKey = (input: { groupId: number }) => [['customerGroup', 'getContactPrivacy'], { input }] as const;
 vi.mock('../src/hooks/useAuth', () => ({ useAuth: () => ({ user: api.actor }) }));
@@ -38,9 +38,16 @@ let host: HTMLDivElement, root: Root, client: QueryClient;
 const initial: Privacy = { anonymous: false, version: 3, ownerUserId: 7, canManage: true };
 const masterKey = [['customerGroup', 'getMaster'], { input: { groupId: 1 } }] as const;
 function CustomerWithCachedMaster() {
-  const master = useQuery({ queryKey: masterKey, queryFn: () => api.master() as Promise<{ speaker: string }>, staleTime: 30_000 });
+  const master = useQuery({ queryKey: masterKey, queryFn: () => api.master() as Promise<{
+    speaker: string; contactPrivacy?: Pick<Privacy, 'anonymous' | 'version'>;
+  }>, staleTime: 30_000 });
   return <><p data-testid="contact-name">{master.data?.speaker ?? '正在读取客户资料'}</p>
-    {master.data && <ContactPrivacySettings groupId={1} />}</>;
+    {master.data && <><input aria-label="未提交的主档选择" defaultValue="未改动" /><ContactPrivacySettings groupId={1} /></>}</>;
+}
+function InitialModuleQueries() {
+  const failed = useQuery({ queryKey: [['pocScenario', 'listByCustomer']], queryFn: () => api.module() as Promise<string>, retry: false });
+  const pending = useQuery({ queryKey: [['painPoint', 'listByCustomer']], queryFn: () => api.pending() as Promise<string>, retry: false });
+  return <><p>{failed.error?.message}</p><p>{pending.data ?? '模块正在首次加载'}</p></>;
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -54,8 +61,9 @@ async function mount(groupId = 1) {
   await act(async () => root.render(<QueryClientProvider client={client}><ContactPrivacySettings groupId={groupId} /></QueryClientProvider>));
   await flush();
 }
-async function mountCustomer() {
-  await act(async () => root.render(<QueryClientProvider client={client}><CustomerWithCachedMaster /></QueryClientProvider>));
+async function mountCustomer(withModules = false) {
+  await act(async () => root.render(<QueryClientProvider client={client}><CustomerWithCachedMaster />
+    {withModules && <InitialModuleQueries />}</QueryClientProvider>));
   await flush();
 }
 async function ready() {
@@ -80,6 +88,7 @@ beforeEach(() => {
   api.read.mockReset().mockResolvedValue(initial);
   api.write.mockReset().mockResolvedValue({ ...initial, anonymous: true, version: 4 });
   api.master.mockReset().mockResolvedValue({ speaker: '陈明远' });
+  api.module.mockReset(); api.pending.mockReset();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   host = document.createElement('div'); document.body.append(host);
@@ -148,6 +157,76 @@ it('clears a fresh full-name cache on the first privacy observation without rese
   expect(api.master).toHaveBeenCalledTimes(1);
   expect(host.textContent).not.toContain('陈明远');
 });
+
+it('keeps a matching stamped master mounted when only owner or management permissions change', async () => {
+  client.setQueryData(masterKey, { speaker: '陈明远', contactPrivacy: { anonymous: false, version: 3 } });
+  await mountCustomer();
+  await vi.waitFor(async () => { await flush(); expect(host.querySelector('form')).not.toBeNull(); });
+  const selection = host.querySelector<HTMLInputElement>('input[aria-label="未提交的主档选择"]')!;
+  selection.value = '尚未提交的移交选择';
+  expect(api.master).not.toHaveBeenCalled();
+  await act(async () => client.setQueryData(settingKey({ groupId: 1 }), { ...initial, ownerUserId: 8, canManage: false }));
+  await flush();
+  expect(api.master).not.toHaveBeenCalled();
+  expect(selection.isConnected).toBe(true);
+  expect(selection.value).toBe('尚未提交的移交选择');
+  expect(host.querySelector('form')).toBeNull();
+  expect(host.textContent).toContain('联系人姓名：完整显示');
+});
+
+it('does not automatically retry failed modules or restart initial pending requests on its first policy read', async () => {
+  const policy = deferred<Privacy>(), pending = deferred<string>();
+  api.read.mockReturnValueOnce(policy.promise);
+  api.module.mockRejectedValueOnce(Error('客户业务资料读取失败503')).mockResolvedValue('不应自动重发');
+  api.pending.mockReturnValueOnce(pending.promise).mockResolvedValue('不应重新加载');
+  client.setQueryData(masterKey, { speaker: '陈明远', contactPrivacy: { anonymous: false, version: 3 } });
+  await mountCustomer(true);
+  await vi.waitFor(async () => { await flush(); expect(host.textContent).toContain('客户业务资料读取失败503'); });
+  await act(async () => policy.resolve(initial));
+  await flush();
+  expect(host.textContent).toContain('客户业务资料读取失败503');
+  expect(host.textContent).toContain('模块正在首次加载');
+  expect(api.master).not.toHaveBeenCalled();
+  expect(api.module).toHaveBeenCalledTimes(1);
+  expect(api.pending).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve('原首次请求完成'));
+  await flush();
+  expect(host.textContent).toContain('原首次请求完成');
+  expect(host.textContent).toContain('客户业务资料读取失败503');
+  expect(api.module).toHaveBeenCalledTimes(1);
+});
+
+it.each(['older policy', 'missing stamp', 'another customer stamp'])(
+  'cancels a first pending full-name response when this customer has %s, while preserving module errors', async state => {
+    const privacy = { ...initial, anonymous: true, version: 4, canManage: false };
+    const policy = deferred<Privacy>(), late = deferred<string>();
+    api.read.mockReturnValueOnce(policy.promise).mockResolvedValue(privacy);
+    api.master.mockResolvedValue({ id: 1, speaker: '陈**', contactPrivacy: { anonymous: true, version: 4 } });
+    api.module.mockRejectedValueOnce(Error('客户业务资料读取失败503')).mockResolvedValue('不应自动重发');
+    api.pending.mockReturnValueOnce(late.promise).mockResolvedValue('陈**负责资料核对');
+    client.setQueryData(masterKey, { id: 1, speaker: '陈明远',
+      ...(state === 'older policy' ? { contactPrivacy: { anonymous: false, version: 3 } } : {}),
+    });
+    if (state === 'another customer stamp') {
+      client.setQueryData([['customerGroup', 'getMaster'], { input: { groupId: 2 } }], {
+        id: 2, speaker: '其他客户的陈**', contactPrivacy: { anonymous: true, version: 4 },
+      });
+    }
+    await mountCustomer(true);
+    await vi.waitFor(async () => { await flush(); expect(host.textContent).toContain('客户业务资料读取失败503'); });
+    expect(api.pending).toHaveBeenCalledTimes(1);
+    await act(async () => policy.resolve(privacy));
+    await vi.waitFor(async () => { await flush(); expect(host.textContent).toContain('陈**负责资料核对'); });
+    expect(api.pending).toHaveBeenCalledTimes(2);
+    await act(async () => late.resolve('陈明远负责资料核对'));
+    await flush();
+    expect(host.textContent).toContain('联系人姓名：匿名显示');
+    expect(host.textContent).toContain('客户业务资料读取失败503');
+    expect(host.textContent).not.toContain('陈明远');
+    expect(client.getQueryData([['painPoint', 'listByCustomer']])).toBe('陈**负责资料核对');
+    expect(api.module).toHaveBeenCalledTimes(1);
+  },
+);
 
 it('refreshes a read-only viewer after a remote policy change and ignores an older full-name response', async () => {
   api.read.mockResolvedValue({ ...initial, canManage: false });

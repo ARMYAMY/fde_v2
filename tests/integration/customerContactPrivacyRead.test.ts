@@ -148,6 +148,11 @@ describe("#409 customer contact anonymity at read boundaries", () => {
     await setAnonymous(f.owner, f.a.group.id, true);
     await setAnonymous(f.owner, f.b.group.id, false);
     const before = storedContacts();
+    const anonymousPolicy = await f.reader.api.customerGroup.getContactPrivacy.query({ groupId: f.a.group.id });
+    const anonymousMaster = await f.reader.api.customerGroup.getMaster.query({ groupId: f.a.group.id });
+    expect(anonymousPolicy.anonymous).toBe(true);
+    expect(anonymousMaster!.contactPrivacy).toEqual({ anonymous: anonymousPolicy.anonymous, version: anonymousPolicy.version });
+    expectAnonymous(anonymousMaster);
     const people = await f.admin.api.stakeholder.list.query();
     expectAnonymous(people.filter(person => person.customerId === f.a.visit.id));
     expect(people.filter(person => person.customerId === f.b.visit.id).map(person => person.speaker))
@@ -161,6 +166,11 @@ describe("#409 customer contact anonymity at read boundaries", () => {
     expect(JSON.stringify(namedResults)).toContain(fullName);
     expect(JSON.stringify(namedResults)).toContain("子宁");
     await setAnonymous(f.owner, f.a.group.id, false);
+    const disclosedPolicy = await f.reader.api.customerGroup.getContactPrivacy.query({ groupId: f.a.group.id });
+    const disclosedMaster = await f.reader.api.customerGroup.getMaster.query({ groupId: f.a.group.id });
+    expect(disclosedPolicy.anonymous).toBe(false);
+    expect(disclosedMaster!.contactPrivacy).toEqual({ anonymous: disclosedPolicy.anonymous, version: disclosedPolicy.version });
+    expect(disclosedMaster!.visits[0].data).toEqual(f.a.visit.data);
     const disclosed = await f.reader.api.customer.getBySlug.query({ slug: f.a.visit.slug });
     expect(disclosed!.data).toEqual(f.a.visit.data);
     expect(disclosed!.summary).toBe(quote);
@@ -218,8 +228,8 @@ describe("#409 customer contact anonymity at read boundaries", () => {
     const saved = db.select().from(schema.customers).where(eq(schema.customers.id, f.a.visit.id)).get();
     expect(saved!.data).toMatchObject({ stakeholders: [{ speaker: editedName, fullName: editedName }, { speaker: legacySpeaker }] });
     expect(db.select().from(schema.stakeholders).where(eq(schema.stakeholders.id, person.id)).get()?.speaker).toBe(editedName);
-    expect((await f.owner.api.customer.getBySlug.query({ slug: f.a.visit.slug }))!.data)
-      .toMatchObject({ stakeholders: [{ speaker: editedName }] });
+    const reopened = await f.owner.api.customer.getBySlug.query({ slug: f.a.visit.slug });
+    expect(reopened!.data).toEqual(saved!.data);
   });
 
   it("hides opaque mixed contact text and marks changed citations without mutating their original quotes or offsets", async () => {

@@ -8,12 +8,12 @@ import type { ContactPrivacyChild } from "../../../db/repositories/customer/cont
 // Per-response cache only. A later request always sees the current disclosure setting.
 // Call after existing resource authorization; this does not grant access to a customer.
 export function createContactPrivacyProjection() {
-  const groups = new Map<number, { anonymous: boolean; names: string[] }>();
+  const groups = new Map<number, { anonymous: boolean; version: number; names: string[] }>();
   const visits = new Map<number, ReturnType<typeof contactVisitIdentity>>();
   function group(groupId: number) {
     if (!groups.has(groupId)) {
-      const { anonymous } = readContactPrivacy(groupId);
-      groups.set(groupId, { anonymous, names: anonymous ? contactNamesForGroup(groupId) : [] });
+      const setting = readContactPrivacy(groupId);
+      groups.set(groupId, { ...setting, names: setting.anonymous ? contactNamesForGroup(groupId) : [] });
     }
     return groups.get(groupId)!;
   }
@@ -65,6 +65,10 @@ export function createContactPrivacyProjection() {
     return displayed as T;
   }
   return {
+    stateForGroup(groupId: number) {
+      const { anonymous, version } = group(groupId);
+      return { anonymous, version };
+    },
     forGroup<T>(groupId: number, value: T): T {
       const setting = group(groupId);
       return setting.anonymous ? project(value, setting.names) : value;

@@ -49,6 +49,9 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
   const { group, profile } = header;
   const canWrite = authorize(actor, header);
   const visits = masterVisits(group.id);
+  const privacy = createContactPrivacyProjection();
+  // Optional for cached older DTOs; current reads stamp and project the same state.
+  const stamp: { contactPrivacy?: ReturnType<typeof privacy.stateForGroup> } = { contactPrivacy: privacy.stateForGroup(group.id) };
   return {
     ...group,
     industry: profile?.industry ?? historicIndustry(visits.find(visit => historicIndustry(visit.industry))?.industry),
@@ -59,7 +62,8 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
     initialFollowerName: profile?.initialFollowerName ?? profile?.initialFollowerUsername ?? null,
     lastVisitAt: visits[0]?.visitAt ?? null,
     canWrite,
-    visits: createContactPrivacyProjection().forGroup(group.id, visits),
+    ...stamp,
+    visits: privacy.forGroup(group.id, visits),
   };
 }
 

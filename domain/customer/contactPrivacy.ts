@@ -1,7 +1,7 @@
 const COMPOUND_SURNAMES = new Set(
   "欧阳 司马 上官 诸葛 夏侯 皇甫 尉迟 公孙 慕容 司徒 司空 令狐 宇文 长孙 南宫 东方 西门 独孤 端木 赫连 澹台 钟离 申屠 闻人 万俟 第五 百里 呼延 轩辕 拓跋".split(" "),
 );
-const INNER_BRACKETS = /[（(【\[]([^（）()【】\[\]]*)[）)】\]]/g;
+const INNER_BRACKETS = /[（(【[]([^（）()【】[\]]*)[）)】\]]/g;
 const ALIAS_SEPARATOR = /[、,，;；/|｜]+/;
 
 function nameParts(value: string) {
@@ -30,14 +30,14 @@ export function maskContactName(value: string): string {
 }
 
 function canonicalName(value: string) {
-  return value.replace(/\s+/g, "").replace(/[（(【\[]/g, "(")
+  return value.replace(/\s+/g, "").replace(/[（(【[]/g, "(")
     .replace(/[）)】\]]/g, ")").replace(/[、,，;；/|｜]/g, ",");
 }
 
 function namePattern(value: string) {
-  return value.trim().split(/(\s+|[（）()【】\[\]、,，;；/|｜])/).map(part => {
+  return value.trim().split(/(\s+|[（）()【】[\]、,，;；/|｜])/).map(part => {
     if (/^\s+$/.test(part)) return "\\s*";
-    if (/^[（(【\[]$/.test(part)) return "\\s*[（(【\\[]\\s*";
+    if (/^[（(【[]$/.test(part)) return "\\s*[（(【\\[]\\s*";
     if (/^[）)】\]]$/.test(part)) return "\\s*[）)】\\]]";
     if (ALIAS_SEPARATOR.test(part)) return "\\s*[、,，;；/|｜]\\s*";
     return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -45,7 +45,7 @@ function namePattern(value: string) {
 }
 
 function stableField(key: string) {
-  return /^(?:id|ids|key|keys|slug|url|href|token|hash|fingerprint|version)$/i.test(key)
+  return /^(?:id|ids|key|keys|slug|url|href|token|hash|fingerprint|version|customerName|customerGroupName|normalizedName)$/i.test(key)
     || /(?:Id|Ids|Key|Keys|Token|Hash|Version)$/.test(key)
     || /_(?:id|ids|key|keys|token|hash|version)$/.test(key);
 }
@@ -74,11 +74,15 @@ export function createContactNameProjection(names: readonly string[]): {
   }
   function copy(value: unknown, redact: boolean, preserveProtocol: boolean): unknown {
     if (typeof value === "string") return redact ? text(value) : value;
-    if (value instanceof Date) return new Date(value.getTime());
+    if (value instanceof Date) return value;
     if (Array.isArray(value)) return value.map(item => copy(item, redact, preserveProtocol));
     if (value && typeof value === "object") {
+      const record = value as Record<string, unknown>;
+      const customerIdentity = (typeof record.id === "number" && typeof record.slug === "string")
+        || ("industry" in record && "summary" in record)
+        || typeof record.normalizedName === "string" || Array.isArray(record.visits);
       return Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
-        copy(item, redact && (!preserveProtocol || !stableField(key)), preserveProtocol),
+        copy(item, redact && (!preserveProtocol || !(stableField(key) || (key === "name" && customerIdentity))), preserveProtocol),
       ]));
     }
     return value;

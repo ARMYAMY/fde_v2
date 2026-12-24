@@ -73,6 +73,7 @@ describe("contact name privacy", () => {
     expect(result.陈明.concerns).not.toBe(source.陈明.concerns);
     expect(result.createdAt).toBeInstanceOf(Date);
     expect(result.createdAt.getTime()).toBe(date.getTime());
+    expect(result.createdAt).toBe(date);
     expect(source.陈明.speaker).toBe("陈明（陈工）");
     expect(source.陈明.concerns[0]).toBe("请陈明确认");
     expect(source.createdAt).toBe(date);
@@ -89,5 +90,14 @@ describe("contact name privacy", () => {
     expect(projection.project(source).id).toBe("陈明");
     expect(source.data.id).toBe("陈明");
     expect(source.data.sourceIds).toEqual(["陈工"]);
+  });
+
+  it("preserves customer identity used by routes while masking contact prose", () => {
+    const projection = createContactNameProjection(["陈明"]);
+    const customer = { id: 1, name: "陈明工作室", industry: "设计", summary: "陈明负责核对" };
+    expect(projection.project(customer)).toEqual({ ...customer, summary: "陈**负责核对" });
+    expect(projection.project({ customerName: customer.name, customerGroupName: customer.name, content: customer.summary }))
+      .toEqual({ customerName: customer.name, customerGroupName: customer.name, content: "陈**负责核对" });
+    expect(projection.projectContent(customer).name).toBe("陈**工作室");
   });
 });
