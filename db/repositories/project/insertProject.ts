@@ -1,3 +1,4 @@
+import { consumeProjectReservationIn, type ProjectReservationKey } from "../knowledge-pack/projectMaterials";
 import { desc, like } from "drizzle-orm";
 import { projects, projectMembers } from "@db/schema";
 import type { z } from "zod";
@@ -23,11 +24,31 @@ function projectCode(tx: ProjectTx) {
 }
 
 // Caller validates actor, customer and optional stage before entering this shared insert.
-export function insertProject(tx: ProjectTx, actor: ProjectActor, input: z.infer<typeof ProjectCreateSchema>) {
+type CreateInput = z.infer<typeof ProjectCreateSchema>;
+export type VerifiedReservation = { key: ProjectReservationKey; projectId: number };
+
+// The reservation travels separately from ProjectCreateSchema. Only #382 can supply
+// the ID to the insert after checking the actor, review, request and high-water mark.
+export function insertProject(tx: ProjectTx, actor: ProjectActor, input: CreateInput, reservation?: VerifiedReservation): typeof projects.$inferSelect {
+  if (!reservation) return createRow(tx, actor, input);
+  if (reservation.key.actorId !== actor.id) throw new Error("项目预留账号不一致");
+  let created: typeof projects.$inferSelect | undefined;
+  consumeProjectReservationIn(tx, reservation.key, {
+    projectId: reservation.projectId, customerGroupId: input.customerGroupId,
+  }, id => {
+    created = createRow(tx, actor, input, id);
+    return created.id;
+  });
+  if (!created) throw new Error("项目预留未消费");
+  return created;
+}
+
+function createRow(tx: ProjectTx, actor: ProjectActor, input: CreateInput, reservedId?: number) {
     const code = projectCode(tx);
     const created = tx
       .insert(projects)
       .values({
+        ...(reservedId === undefined ? {} : { id: reservedId }),
         code,
         customerGroupId: input.customerGroupId,
         name: input.name,
