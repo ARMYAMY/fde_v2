@@ -32,6 +32,7 @@ vi.mock("../src/features/knowledge-pack/draftArchive", () => {
       const saved = files.get(id);
       return saved?.userId === userId ? saved.file : null;
     }),
+    commitDraftFiles: vi.fn(async (_userId: number, state: RecordingDraft, accept: (state: RecordingDraft) => boolean) => accept(state) ? state : null),
     hydrateDraft: vi.fn(async (userId: number, state: RecordingDraft) => {
       const read = (id: string) => {
         const saved = files.get(id);
@@ -175,6 +176,37 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => { root.unmount(); });
   host.remove();
+});
+
+describe('客户读取失败后的在途文字解析', () => {
+  it('waits for the active file read before continuing the same draft without dropping its parsed text', async () => {
+    Object.assign(api.location, { key: 'context-failed', search: '?newVisitCustomerGroupId=2' });
+    api.master.mockRejectedValueOnce(Error('客户上下文读取失败'));
+    await render();
+    expect(host.textContent).toContain('客户上下文读取失败');
+    const read = deferred<ArrayBuffer>();
+    const original = '仍在解析的原始正文';
+    await upload([file('待读原件.txt', original, () => read.promise)]);
+    const continueDraft = button('继续当前草稿');
+    expect(continueDraft.disabled).toBe(true);
+    expect(button('重新读取客户').disabled).toBe(true);
+    expect(button('已归档草稿').disabled).toBe(true);
+    await click(button('重新读取客户'));
+    expect(api.master).toHaveBeenCalledOnce();
+    await click(continueDraft);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).textFileStatus).toBe('reading');
+    await act(async () => read.resolve(bytes(original)));
+    expect(textarea().value).toBe(original);
+    expect(continueDraft.disabled).toBe(false);
+    await click(continueDraft);
+    expect(textarea().value).toBe(original);
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+    expect(saved.textFileStatus).toBeNull();
+    expect(saved.textFiles).toMatchObject([{ name: '待读原件.txt', status: 'ready', text: original }]);
+    expect(button('使用 AI 生成客户知识包').disabled).toBe(false);
+    await click(button('使用 AI 生成客户知识包'));
+    expect(api.processTranscript.mock.calls[0][0]).toBe(original);
+  });
 });
 
 describe("#55 首次生成的多份转写文字", () => {

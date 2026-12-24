@@ -65,7 +65,7 @@ for (const width of [1440, 1024, 390, 375]) {
     await page.getByRole("textbox", { name: "搜索客户", exact: true }).fill(name);
     await page.getByRole("link", { name: new RegExp(name) }).click();
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-    const latestSummary = page.getByRole("heading", { name: "最近一次已整理沟通", exact: true }).locator("../..");
+    const latestSummary = page.locator(".customer-overview__summary");
     await expect(latestSummary).toContainText(recentSummary);
     await expect(latestSummary).not.toContainText(earlySummary);
 
@@ -233,10 +233,11 @@ test("zero visits and pending-only histories keep readable empty states and sele
   const empty = await api.customerGroup.createMaster.mutate({ name: `虚构无拜访客户 ${randomUUID()}` });
   await page.goto(`/#/customers/profile?groupId=${empty.id}`);
   await expect(page.getByRole("heading", { level: 1, name: empty.name, exact: true })).toBeVisible();
-  const emptyMaster = page.getByRole("heading", { name: "客户主档", exact: true }).locator("../..");
+  const emptyMaster = page.locator('[aria-label="客户主档"]');
   await expect(emptyMaster.locator("dt").filter({ hasText: "拜访数" }).locator("..").locator("dd")).toHaveText("0 次拜访");
   await expect(emptyMaster.getByText("暂无拜访记录", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "最近一次已整理沟通", exact: true })).toHaveCount(0);
+  await expect(page.locator(".customer-overview__intro")).toHaveCount(0);
+  await expect(page.locator(".customer-overview").getByRole("note")).toContainText("暂无已整理的沟通资料");
   await page.getByRole("navigation", { name: "客户详情页签" }).getByRole("link", { name: "沟通记录", exact: true }).click();
   await expect(visitList(page).getByText("暂无拜访记录", { exact: true })).toBeVisible();
   await expect(visitList(page).getByRole("button")).toHaveCount(0);
@@ -257,7 +258,7 @@ test("zero visits and pending-only histories keep readable empty states and sele
   const list = visitList(page);
   await expect(list.locator("button > span:first-child")).toHaveText(["第2次拜访", "第1次拜访"]);
   await expect(list.getByRole("button", { name: /^第2次拜访/, pressed: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "最近一次已整理沟通", exact: true })).toHaveCount(0);
+  await expect(page.locator(".customer-overview__intro")).toHaveCount(0);
   await page.getByText("查看原文", { exact: true }).click();
   await expect(page.getByText("全待整理客户最新原文", { exact: true })).toBeVisible();
   await page.reload();

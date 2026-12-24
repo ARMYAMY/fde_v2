@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,8 +63,9 @@ function query(data: CustomerCommitmentSnapshot | undefined = snapshot()) {
 let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient | undefined;
-async function render(rows: CandidateReviewRow[] = [row()], onReviewChange?: (drafts: readonly CommitmentReviewDraft[]) => void) {
-  await act(async () => root.render(<CustomerCommitmentReview refValue={refValue} rows={rows} readSource={readSource} onReviewChange={onReviewChange} />));
+async function render(rows: CandidateReviewRow[] = [row()], onReviewChange?: (drafts: readonly CommitmentReviewDraft[]) => void,
+  options: Pick<ComponentProps<typeof CustomerCommitmentReview>, "candidateBindings"> = {}) {
+  await act(async () => root.render(<CustomerCommitmentReview refValue={refValue} rows={rows} readSource={readSource} onReviewChange={onReviewChange} {...options} />));
 }
 function candidate(index = 0) {
   return host.querySelector(`[data-candidate-id="commitment:customer:${index}"]`)!;
@@ -325,7 +326,9 @@ describe("CustomerCommitmentReview", () => {
     lockedDate.value = { ...lockedDate.value, dueDate: "2027-01-10" };
     api.useQuery.mockReturnValue(query(snapshot([original, lockedDate])));
     const notifications: (readonly CommitmentReviewDraft[])[] = [];
-    await render([duplicate, date], drafts => { notifications.push(drafts); });
+    await render([duplicate, date], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: duplicate.candidate.id, operation: "attach_evidence", targetEntityId: original.id }],
+    });
 
     expect(Array.from(decisionControl(`${editedContent} · 补充证据`).options).map(option => option.value)).toEqual(["", "attach_evidence", "defer"]);
     expect(Array.from(decisionControl("安排验收会议 · 到期日").options).map(option => option.value)).toEqual(["", "defer"]);
@@ -341,5 +344,251 @@ describe("CustomerCommitmentReview", () => {
     expect(preview?.textContent).toContain("新材料再次确认验收清单");
     expect(preview?.textContent?.match(/2027-01-20/g)).toHaveLength(2);
     expect(original.value.dueDate).toBe("2027-01-20");
+  });
+
+  it.each([
+    { name: "create operation", binding: { operation: "create", targetEntityId: null } },
+    { name: "another target", binding: { operation: "attach_evidence", targetEntityId: 9 } },
+    { name: "missing metadata", binding: null },
+  ])("withholds evidence adoption for $name even when the edited value matches a confirmed commitment", async ({ binding }) => {
+    const edited = row();
+    const quote = "原候选的独立依据";
+    edited.candidate = { ...edited.candidate, evidence: {
+      materialVersion: refValue.version, quote, start: 0, end: quote.length,
+    } };
+    const original = record(8, "accepted", editedContent);
+    original.evidenceSource = { candidateId: 48, sourceVisitId: 7, sourceSummaryId: 18 };
+    api.useQuery.mockReturnValue(query(snapshot([original])));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([edited], drafts => { notifications.push(drafts); }, {
+      candidateBindings: binding ? [{ ...binding, candidateId: edited.candidate.id }] : undefined,
+    });
+
+    expect(candidate().textContent).toContain("重复");
+    expect(candidate().textContent).toContain("原生成承诺0");
+    expect(host.querySelector('option[value="attach_evidence"]')).toBeNull();
+    expect(Array.from(decisionControl("待核对候选").options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose("待核对候选", "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: edited.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+    await click("预览档案变更");
+    const preview = host.querySelector('[aria-label="累计档案预览"]:not([hidden])');
+    expect(preview?.textContent).toContain("暂无拟变更");
+    expect(preview?.textContent).toContain(editedContent);
+    expect(preview?.textContent).not.toContain("新增来源");
+  });
+
+  it("keeps an unmapped commitment visible and offers only deferral with its fixed identity", async () => {
+    const current = row();
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await act(async () => root.render(<CustomerCommitmentReview refValue={refValue} rows={[current]}
+      readSource={readSource} unavailableCandidateIds={[current.candidate.id]}
+      onReviewChange={drafts => { notifications.push(drafts); }} />));
+
+    expect(host.textContent).toContain("此候选缺少唯一存储映射，本轮可暂缓核实。");
+    expect(Array.from(decisionControl("新增承诺").options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose("新增承诺", "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+    await click("预览档案变更");
+    const preview = host.querySelector('[aria-label="累计档案预览"]:not([hidden])');
+    expect(preview?.textContent).toContain("暂无拟变更");
+    expect(preview?.textContent).toContain("暂缓项");
+    expect(preview?.textContent).toContain(editedContent);
+    expect(preview?.textContent).toContain("2027-01-20");
+  });
+
+  it("offers independent creation only for an explicitly bound create candidate", async () => {
+    const current = row();
+    const quote = "原候选的独立新增依据";
+    current.candidate = { ...current.candidate, evidence: {
+      materialVersion: refValue.version, quote, start: 0, end: quote.length,
+    } };
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([current], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: current.candidate.id, operation: "create", targetEntityId: null }],
+    });
+    expect(Array.from(decisionControl("新增承诺").options).map(option => option.value)).toEqual(["", "append", "defer"]);
+    await choose("新增承诺", "append");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "create",
+    }]);
+    await click("预览档案变更");
+    expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')?.textContent).toContain(editedContent);
+  });
+
+  it.each([
+    { name: "attach operation", binding: { operation: "attach_evidence", targetEntityId: 8 } },
+    { name: "bound create target", binding: { operation: "create", targetEntityId: 8 } },
+    { name: "missing metadata", binding: null },
+  ])("keeps a no-old-value comparison with $name from becoming an independent creation", async ({ binding }) => {
+    const edited = row(0, "最终编辑成一条与已有值完全不同的承诺");
+    const original = record(8, "accepted", "原有正式承诺");
+    original.evidenceSource = { candidateId: 48, sourceVisitId: 7, sourceSummaryId: 18 };
+    api.useQuery.mockReturnValue(query(snapshot([original])));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([edited], drafts => { notifications.push(drafts); }, {
+      candidateBindings: binding ? [{ ...binding, candidateId: edited.candidate.id }] : undefined,
+    });
+    expect(candidate().textContent).toContain("无旧值");
+    expect(host.textContent).toContain("尚未核实独立新增资格");
+    expect(Array.from(decisionControl("新增承诺").options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose("新增承诺", "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: edited.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+    await click("预览档案变更");
+    const preview = host.querySelector('[aria-label="累计档案预览"]:not([hidden])');
+    expect(preview?.textContent).toContain("暂无拟变更");
+    expect(preview?.textContent).not.toContain("拟更新为");
+  });
+
+  it("retains a read-only NFC comparison but withholds a date update without the server's target association", async () => {
+    const edited = row(0, "Cafe\u0301");
+    const original = record(8, "accepted", "Café");
+    original.value = { ...original.value, dueDate: "2027-01-10" };
+    api.useQuery.mockReturnValue(query(snapshot([original])));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([edited], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: edited.candidate.id, operation: "create", targetEntityId: null }],
+    });
+    expect(candidate().textContent).toContain("冲突");
+    expect(host.textContent).toContain("更新目标的关联尚待核实");
+    expect(Array.from(decisionControl("Café · 到期日").options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose("Café · 到期日", "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: edited.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+  });
+
+  it("preserves a date update for differently normalized content when the stored candidate binds the target", async () => {
+    const edited = row(0, "Cafe\u0301");
+    const original = record(8, "accepted", "Café");
+    original.value = { ...original.value, dueDate: "2027-01-10" };
+    api.useQuery.mockReturnValue(query(snapshot([original])));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([edited], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: edited.candidate.id, operation: "attach_evidence", targetEntityId: original.id }],
+    });
+    expect(Array.from(decisionControl("Café · 到期日").options).map(option => option.value)).toEqual(["", "replace", "defer"]);
+    await choose("Café · 到期日", "replace");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: edited.candidate.id, candidateVersion: analysisVersion, operation: "update",
+      targetId: original.id, targetVersion: original.version, fields: { dueDate: "2027-01-20" },
+    }]);
+  });
+
+  it.each([" 2027-01-20", "2027-01-20 "])("keeps the raw date %j for review in both comparison and adoption", async dueDate => {
+    const edited = row();
+    if (edited.current.status === "available" && edited.current.value.category === "commitment") edited.current.value.dueDate = dueDate;
+    const original = record(8, "accepted", editedContent);
+    original.value = { ...original.value, dueDate: "2027-01-10" };
+    api.useQuery.mockReturnValue(query(snapshot([original])));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([edited], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: edited.candidate.id, operation: "create", targetEntityId: null }],
+    });
+    expect(candidate().textContent).toContain("待核对");
+    expect(host.textContent).toContain("最终承诺日期尚待核实");
+    expect(Array.from(decisionControl("待核对候选").options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose("待核对候选", "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: edited.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+    expect(edited.current).toMatchObject({ value: { dueDate } });
+  });
+
+  it("keeps an explicit confirmed target comparison but defers date updates linked to unverified history", async () => {
+    const current = row();
+    current.existingItemId = 8;
+    const quote = "本次固定材料再次确认承诺";
+    current.candidate = { ...current.candidate, evidence: {
+      materialVersion: refValue.version, quote, start: 0, end: quote.length,
+    } };
+    const confirmed = record(8, "accepted", editedContent);
+    confirmed.value = { ...confirmed.value, dueDate: "2027-01-10" };
+    confirmed.evidenceSource = { candidateId: 48, sourceVisitId: 7, sourceSummaryId: 18 };
+    const history = record(9, "unverified", editedContent);
+    const saved = snapshot([confirmed, history]);
+    saved.relatedHistory = [{ candidateId: current.candidate.id, itemIds: [history.id], fingerprintCollisionIds: [] }];
+    api.useQuery.mockReturnValue(query(saved));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([current], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: current.candidate.id, operation: "attach_evidence", targetEntityId: confirmed.id }],
+    });
+    expect(candidate().textContent).toContain("冲突");
+    expect(candidate().textContent).toContain("2027-01-10");
+    expect(host.textContent).toContain("该候选关联的历史承诺尚待核实");
+    expect(Array.from(decisionControl(`${editedContent} · 到期日`).options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose(`${editedContent} · 到期日`, "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+  });
+
+  it("still attaches evidence to an explicit confirmed duplicate beside unverified history", async () => {
+    const current = row();
+    current.existingItemId = 8;
+    const quote = "本次固定材料再次确认承诺";
+    current.candidate = { ...current.candidate, evidence: {
+      materialVersion: refValue.version, quote, start: 0, end: quote.length,
+    } };
+    const confirmed = record(8, "accepted", editedContent);
+    confirmed.evidenceSource = { candidateId: 48, sourceVisitId: 7, sourceSummaryId: 18 };
+    const history = record(9, "unverified", editedContent);
+    const saved = snapshot([confirmed, history]);
+    saved.relatedHistory = [{ candidateId: current.candidate.id, itemIds: [history.id], fingerprintCollisionIds: [] }];
+    api.useQuery.mockReturnValue(query(saved));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([current], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: current.candidate.id, operation: "attach_evidence", targetEntityId: confirmed.id }],
+    });
+    expect(candidate().textContent).toContain("重复");
+    expect(Array.from(decisionControl(`${editedContent} · 补充证据`).options).map(option => option.value)).toEqual(["", "attach_evidence", "defer"]);
+    await choose(`${editedContent} · 补充证据`, "attach_evidence");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "attach_evidence",
+      targetId: confirmed.id, targetVersion: confirmed.version,
+    }]);
+    await click("预览档案变更");
+    expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')?.textContent).toContain("新增来源");
+  });
+
+  it.each([null, 8])("shows the original unknown owner beside the candidate for hint %s and only allows deferral", async existingItemId => {
+    const current = row();
+    current.existingItemId = existingItemId;
+    const saved = snapshot([record(8, "accepted", editedContent, "legacy-team")]);
+    const before = structuredClone(saved);
+    api.useQuery.mockReturnValue(query(saved));
+    const notifications: (readonly CommitmentReviewDraft[])[] = [];
+    await render([current], drafts => { notifications.push(drafts); }, {
+      candidateBindings: [{ candidateId: current.candidate.id, operation: "create", targetEntityId: null }],
+    });
+    expect(candidate().textContent).toContain("待核对");
+    expect(candidate().textContent).not.toContain("无旧值");
+    const oldValue = candidate().querySelectorAll("dd")[1];
+    expect(oldValue.textContent).toContain(editedContent);
+    expect(oldValue.textContent).toContain("承诺方待核实（legacy-team）");
+    expect(oldValue.textContent).not.toContain("我方");
+    expect(Array.from(decisionControl("待核对候选").options).map(option => option.value)).toEqual(["", "defer"]);
+    await choose("待核对候选", "defer");
+    expect(notifications.at(-1)).toEqual([{
+      candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+    }]);
+    await click("刷新承诺档案并重新比对");
+    expect(saved).toEqual(before);
+    expect(readSource).not.toHaveBeenCalled();
+  });
+
+  it.each(["2026-02-30", "", " "])("shows the raw invalid new date %j for review instead of no-old-value supplementation", async dueDate => {
+    const current = row();
+    if (current.current.status === "available" && current.current.value.category === "commitment") current.current.value.dueDate = dueDate;
+    await render([current]);
+    expect(candidate().textContent).toContain("待核对");
+    expect(candidate().textContent).toContain("到期日需要人工核对");
+    expect(candidate().textContent).not.toContain("无旧值");
+    expect(api.useQuery.mock.lastCall?.[0].currentCandidates[0].value.dueDate).toBe(dueDate);
   });
 });

@@ -4,8 +4,9 @@ import { eq } from "drizzle-orm";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
 import * as materialTables from "@db/repositories/customer/visitMaterialSchema";
-import { ActionItemCandidatePayloadSchema, VisitSummarySchema } from "@contracts/visitAnalysis";
-import type { VisitMaterialReference } from "@contracts/visitMaterialOrganization";
+import { VisitSummarySchema, type VisitSummary } from "@contracts/visitAnalysis";
+import type { CommitmentReviewDecision } from "@contracts/customerConfirmedCommitments";
+import type { VisitMaterialReference, VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
 
 vi.mock("../../api/queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../../api/queries/connection")>();
@@ -30,6 +31,7 @@ import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { claimAnalysisTask } from "../../api/services/analysisTaskStore";
 import { runVisitAnalysis } from "../../api/services/analysisService";
 import { enqueueAnalysis } from "../../api/services/analysisWorker";
+import { compareProfileCandidates } from "../../domain/customer/compareProfileCandidates";
 import { makeActionItemFingerprint } from "../../api/services/candidateDedupe";
 import * as llm from "../../api/lib/llm";
 import * as resources from "../../api/services/aiResources";
@@ -115,9 +117,28 @@ async function completed() {
   return { owner, viewer, outsider, visit, first, chat, ...await analyze(owner, first) };
 }
 
+async function acceptFixed(f: {
+  owner: ReturnType<typeof actor>; ref: VisitMaterialResultReference; candidate: typeof schema.extractionCandidates.$inferSelect;
+}, summary?: VisitSummary) {
+  const result = await f.owner.caller.visitAnalysis.materialResult(f.ref);
+  const archive = await f.owner.caller.visitAnalysis.confirmedCommitments(f.ref);
+  const projection = await f.owner.caller.candidate.materialCandidates(f.ref);
+  const binding = projection.items.find(item => item.extractionCandidateId === f.candidate.id)!;
+  const identity = { candidateId: binding.candidateId, candidateVersion: result.analysisVersion,
+    expectedCandidateVersion: f.candidate.version };
+  const decision: CommitmentReviewDecision = f.candidate.operation === "attach_evidence"
+    ? { ...identity, operation: "attach_evidence", targetId: f.candidate.targetEntityId!,
+      targetVersion: archive.items.find(item => item.id === f.candidate.targetEntityId)!.version }
+    : { ...identity, operation: "create" };
+  return f.owner.caller.candidate.accept({ candidateId: f.candidate.id, expectedVersion: f.candidate.version,
+    fixedReview: { ...f.ref, analysisVersion: result.analysisVersion, expectedTaskVersion: result.taskVersion,
+      expectedReviewToken: result.reviewToken, archiveSnapshotVersion: archive.archiveSnapshotVersion,
+      summary: summary ?? result.summary, decisions: [decision] } });
+}
+
 async function accepted() {
   const f = await completed();
-  const result = await f.owner.caller.candidate.accept({ candidateId: f.candidate.id, expectedVersion: f.candidate.version });
+  const result = await acceptFixed(f);
   const item = db.select().from(schema.actionItems).where(eq(schema.actionItems.id, result.actionItemId)).get()!;
   return { ...f, item };
 }
@@ -184,6 +205,25 @@ describe("#224 authorized confirmed commitment snapshots", () => {
     expect(f.chat).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves a proven legacy owner for read-only manual comparison instead of inventing no old value", async () => {
+    const f = await accepted();
+    db.update(schema.actionItems).set({ owner: "legacy-team" }).where(eq(schema.actionItems.id, f.item.id)).run();
+    const before = protectedRecords();
+    const snapshot = await f.owner.caller.visitAnalysis.confirmedCommitments(f.ref);
+    const profile = snapshot.items.map(item => ({ ...item, confirmed: item.confirmation === "accepted" }));
+    const result = compareProfileCandidates(f.ref, [{
+      id: f.result.candidates[0].id, version: f.result.analysisVersion,
+      customerGroupId: f.visit.customerGroupId, sourceVisitId: f.visit.visitId, sourceSummaryId: f.ref.summaryId,
+      value: { category: "commitment", content: commitment, owner: "customer", dueDate: null },
+    }], profile);
+    expect(result.items[0]).toMatchObject({
+      status: "needs_review", reason: "unclear_owner", targetKey: null,
+      oldValues: [{ targetId: f.item.id, value: { content: commitment, owner: "legacy-team" } }],
+    });
+    expect(await f.owner.caller.visitAnalysis.confirmedCommitments(f.ref)).toEqual(snapshot);
+    expect(protectedRecords()).toEqual(before);
+  });
+
   it("keeps current human-edited values accepted and invalidates on archive additions, edits and deletion", async () => {
     const f = await accepted();
     const initial = await f.owner.caller.visitAnalysis.confirmedCommitments(f.ref);
@@ -202,7 +242,7 @@ describe("#224 authorized confirmed commitment snapshots", () => {
     });
     f.chat.mockResolvedValueOnce(modelSummary(content) as never);
     const next = await analyze(f.owner, nextMaterial, secondRequestId);
-    const added = await f.owner.caller.candidate.accept({ candidateId: next.candidate.id, expectedVersion: next.candidate.version });
+    const added = await acceptFixed({ owner: f.owner, ...next });
     const withNew = await f.owner.caller.visitAnalysis.confirmedCommitments(f.ref);
     expect(withNew.archiveSnapshotVersion).not.toBe(edited.archiveSnapshotVersion);
     expect(withNew.items.find(item => item.id === added.actionItemId)?.confirmation).toBe("accepted");
@@ -218,7 +258,9 @@ describe("#224 authorized confirmed commitment snapshots", () => {
     const old = legacy(f, "PoC 计划", {
       fingerprint: makeActionItemFingerprint({ groupId: f.visit.customerGroupId, owner: "customer", content: "PoC 计划" }),
     });
-    await f.owner.caller.actionItem.update({ itemId: old.id, expectedVersion: old.version, content: "客户将提供接口文档" });
+    // A historical writer left the original content fingerprint behind.
+    db.update(schema.actionItems).set({ content: "客户将提供接口文档", version: old.version + 1 })
+      .where(eq(schema.actionItems.id, old.id)).run();
     const otherOwner = legacy(f, "客户将提供接口文档", { owner: "us", fingerprint: "synthetic:other-owner" });
     legacy(f, "系统提醒", { sourceType: "milestone", sourceRefId: 88 });
     const before = protectedRecords();
@@ -232,10 +274,9 @@ describe("#224 authorized confirmed commitment snapshots", () => {
     const fingerprint = await f.owner.caller.visitAnalysis.confirmedCommitments({ ...f.ref, currentCandidates: projection(f, " POC，计划。 ") });
     expect(fingerprint.relatedHistory.find(item => item.candidateId === f.result.candidates[0].id)?.fingerprintCollisionIds).toContain(old.id);
     expect(protectedRecords()).toEqual(before);
-    await expect(f.owner.caller.candidate.accept({
-      candidateId: f.candidate.id, expectedVersion: f.candidate.version,
-      editedPayload: { ...ActionItemCandidatePayloadSchema.parse(f.candidate.payloadJson), content: " POC，计划。 " },
-    })).rejects.toMatchObject({ code: "CONFLICT" });
+    const edited = structuredClone(f.result.summary);
+    edited.commitments.byCustomer[0].content = " POC，计划。 ";
+    await expect(acceptFixed(f, edited)).rejects.toMatchObject({ code: "CONFLICT" });
     expect(protectedRecords()).toEqual(before);
   });
 
@@ -255,7 +296,7 @@ describe("#224 authorized confirmed commitment snapshots", () => {
     f.chat.mockResolvedValueOnce(modelSummary(commitment, quote) as never);
     const next = await analyze(f.owner, second, secondRequestId);
     expect(next.candidate.operation).toBe("attach_evidence");
-    await f.owner.caller.candidate.accept({ candidateId: next.candidate.id, expectedVersion: next.candidate.version });
+    await acceptFixed({ owner: f.owner, ...next });
     const before = protectedRecords();
     const snapshot = await f.owner.caller.visitAnalysis.confirmedCommitments(f.ref);
     expect(snapshot.items.find(item => item.id === f.item.id)).toMatchObject({

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  archiveDraft, hydrateDraft, listArchivedDrafts, readArchivedDraft, readDraftFile, storeDraftFile,
+  archiveDraft, commitDraftFiles, hydrateDraft, listArchivedDrafts, readArchivedDraft, readDraftFile, storeDraftFile,
 } from '../src/features/knowledge-pack/draftArchive';
 import {
   clearSavedState, draftStorageKey, initialState, LEGACY_DRAFT_KEY, loadSavedState,
@@ -24,76 +24,95 @@ type StoredEntry = {
 // 控制请求与事务事件，验证提交时序和账号边界。真实 File 克隆由浏览器 E2E 验证。
 function indexedDbHarness() {
   const entries = { drafts: new Map<string, StoredEntry>(), draftFiles: new Map<string, StoredEntry>() };
-  let selected = entries.drafts;
-  let pendingWrite: StoredEntry | null = null;
-  const request = {
-    result: undefined as unknown,
-    onsuccess: null as (() => void) | null,
+  type StoreName = keyof typeof entries;
+  type Request = { result: unknown; onsuccess: (() => void) | null };
+  let latest: Request = { result: undefined, onsuccess: null };
+  let requests: Request[] = [];
+  let staged = { ...entries };
+  let active = false;
+  let aborted = false;
+  let pendingOpen = false;
+  const request = (result: unknown) => {
+    latest = { result, onsuccess: null };
+    requests.push(latest);
+    return latest;
   };
-  const getAll = vi.fn((userId: number) => {
-    request.result = [...selected.values()].filter(entry => entry.userId === userId);
-    return request;
+  const getAll = vi.fn(function (this: StoreName, userId: number) {
+    return request([...staged[this].values()].filter(entry => entry.userId === userId));
   });
   const store = {
     createIndex: vi.fn(),
-    index: vi.fn(() => ({ getAll })),
-    add: vi.fn((entry: StoredEntry) => {
-      pendingWrite = entry;
-      request.result = entry.id;
-      return request;
+    index: vi.fn(function (this: StoreName) { return { getAll: getAll.bind(this) }; }),
+    add: vi.fn(function (this: StoreName, entry: StoredEntry) {
+      if (staged[this].has(entry.id)) throw new DOMException('Duplicate', 'ConstraintError');
+      staged[this].set(entry.id, entry);
+      return request(entry.id);
     }),
-    get: vi.fn((id: string) => {
-      request.result = selected.get(id);
-      return request;
+    put: vi.fn(function (this: StoreName, entry: StoredEntry) {
+      staged[this].set(entry.id, entry);
+      return request(entry.id);
     }),
+    get: vi.fn(function (this: StoreName, id: string) { return request(staged[this].get(id)); }),
+    delete: vi.fn(function (this: StoreName, id: string) { staged[this].delete(id); return request(undefined); }),
   };
+  const objectStore = (name: StoreName) => ({
+    createIndex: store.createIndex,
+    index: store.index.bind(name), add: store.add.bind(name), put: store.put.bind(name),
+    get: store.get.bind(name), delete: store.delete.bind(name),
+  });
   const abort = vi.fn();
   const transaction = {
-    objectStore: vi.fn(() => store), abort,
+    objectStore: vi.fn(objectStore), abort,
     error: null as DOMException | null,
     oncomplete: null as (() => void) | null,
     onabort: null as (() => void) | null,
   };
   abort.mockImplementation(() => {
-    pendingWrite = null;
+    aborted = true; active = false;
     queueMicrotask(() => transaction.onabort?.());
   });
   const database = {
-    createObjectStore: vi.fn(() => store),
-    close: vi.fn(),
+    createObjectStore: vi.fn(objectStore), close: vi.fn(),
     onversionchange: null as (() => void) | null,
-    transaction: vi.fn((name: keyof typeof entries) => {
-      selected = entries[name];
-      pendingWrite = null;
-      transaction.error = null;
+    transaction: vi.fn((_names: StoreName | StoreName[]) => {
+      staged = { drafts: new Map(entries.drafts), draftFiles: new Map(entries.draftFiles) };
+      requests = []; active = true; aborted = false; transaction.error = null;
       return transaction;
     }),
   };
   const openRequest = {
-    result: database, transaction,
-    error: null as DOMException | null,
-    onsuccess: null as (() => void) | null,
-    onerror: null as (() => void) | null,
-    onblocked: null as (() => void) | null,
-    onupgradeneeded: null as (() => void) | null,
+    result: database, transaction, error: null as DOMException | null,
+    onsuccess: null as (() => void) | null, onerror: null as (() => void) | null,
+    onblocked: null as (() => void) | null, onupgradeneeded: null as (() => void) | null,
   };
-  const open = vi.fn(() => openRequest);
+  const open = vi.fn(() => { pendingOpen = true; return openRequest; });
   vi.stubGlobal('indexedDB', { open });
   async function start() {
-    openRequest.onsuccess?.();
+    if (pendingOpen) { pendingOpen = false; openRequest.onsuccess?.(); }
     await Promise.resolve();
   }
   function complete() {
-    if (pendingWrite) selected.set(pendingWrite.id, pendingWrite);
-    pendingWrite = null;
+    if (!active) return;
+    while (requests.length && !aborted) requests.shift()!.onsuccess?.();
+    if (aborted) return;
+    for (const name of ['drafts', 'draftFiles'] as const) {
+      entries[name].clear();
+      for (const [id, entry] of staged[name]) entries[name].set(id, entry);
+    }
+    active = false;
     transaction.oncomplete?.();
   }
   async function finish<T>(pending: Promise<T>): Promise<T> {
-    await start();
-    complete();
+    let settled = false;
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    for (let turn = 0; turn < 20 && !settled; turn++) {
+      await start(); complete();
+      await Promise.resolve(); await Promise.resolve();
+    }
+    if (!settled) throw Error('The synthetic storage operation did not settle');
     return pending;
   }
-  return { entries, request, store, getAll, transaction, database, openRequest, open, start, complete, finish };
+  return { entries, get request() { return latest; }, store, getAll, transaction, database, openRequest, open, start, complete, finish };
 }
 
 beforeEach(() => localStorage.clear());
@@ -314,6 +333,122 @@ describe('recording draft archive storage', () => {
     expect(idb.entries.draftFiles.size).toBe(0);
     expect(idb.store.get).toHaveBeenCalledWith('missing-original');
     expect(idb.database.close).toHaveBeenCalledOnce();
+  });
+
+  it('reuses a verified file ID and rejects another account or a changed original', async () => {
+    const idb = indexedDbHarness();
+    const file = new File(['original'], '原件.txt', { type: 'text/plain', lastModified: 10 });
+    const id = await idb.finish(storeDraftFile(7, file, 'stable-original'));
+    expect(await idb.finish(storeDraftFile(7, file, id))).toBe(id);
+    expect(idb.store.add).toHaveBeenCalledOnce();
+    await expect(idb.finish(storeDraftFile(8, file, id))).rejects.toThrow('归属');
+    await expect(idb.finish(storeDraftFile(7, new File(['changed'], '另一个原件.txt'), id))).rejects.toThrow('不一致');
+    expect(idb.entries.draftFiles.size).toBe(1);
+    expect(idb.entries.draftFiles.get(id)?.userId).toBe(7);
+  });
+
+  it('preserves the current draft when an existing-original read fails even with an in-memory file', async () => {
+    const idb = indexedDbHarness();
+    const file = new File(['original'], '原件.txt');
+    const id = await idb.finish(storeDraftFile(7, file));
+    const failure = new DOMException('Unreadable', 'UnknownError');
+    idb.store.get.mockImplementationOnce(() => { throw failure; });
+    const accepted = vi.fn(() => true);
+    const current = draft({ textInput: '保留正文', textFiles: [
+      { id: 'entry', name: file.name, size: file.size, status: 'ready', text: '保留正文', originalFile: file, fileStorageId: id },
+    ] });
+    await expect(idb.finish(commitDraftFiles(7, current, accepted))).rejects.toBe(failure);
+    expect(accepted).not.toHaveBeenCalled();
+    expect(idb.entries.draftFiles.size).toBe(1);
+    expect(current.textInput).toBe('保留正文');
+    expect(current.textFiles[0].originalFile).toBe(file);
+  });
+
+  it('archives only references and reuses both originals when an unchanged in-memory draft is retried', async () => {
+    const idb = indexedDbHarness();
+    const audio = new File(['audio'], '会谈.wav', { lastModified: 10 });
+    const text = new File(['text'], '材料.txt', { lastModified: 20 });
+    const current = draft({ file: audio, textFiles: [
+      { id: 'entry', name: text.name, size: text.size, status: 'ready', text: 'text', originalFile: text },
+    ] });
+    const first = await idb.finish(archiveDraft(7, current));
+    const second = await idb.finish(archiveDraft(7, current));
+    expect(idb.entries.draftFiles.size).toBe(2);
+    expect(idb.entries.drafts.size).toBe(2);
+    expect(first.state.file).toBeNull();
+    expect(first.state.textFiles[0].originalFile).toBeUndefined();
+    expect(second.state.audioStorageId).toBe(first.state.audioStorageId);
+    expect(second.state.textFiles[0].fileStorageId).toBe(first.state.textFiles[0].fileStorageId);
+    expect(current.audioStorageId).toBeNull();
+    expect(current.file).toBe(audio);
+    const restored = await idb.finish(hydrateDraft(7, second.state));
+    expect(restored.file).toBe(audio);
+    expect(restored.textFiles[0].originalFile).toBe(text);
+  });
+
+  it('rolls back newly stored originals when the archive write fails', async () => {
+    const idb = indexedDbHarness();
+    const failure = new DOMException('Full', 'QuotaExceededError');
+    const add = idb.store.add.getMockImplementation()!;
+    idb.store.add.mockImplementationOnce(add).mockImplementationOnce(() => { throw failure; });
+    const current = draft({ file: new File(['audio'], '未归档.wav'), textInput: '不能丢的正文' });
+    await expect(idb.finish(archiveDraft(7, current))).rejects.toBe(failure);
+    expect(idb.entries.draftFiles.size).toBe(0);
+    expect(idb.entries.drafts.size).toBe(0);
+    expect(current.file?.name).toBe('未归档.wav');
+    expect(current.textInput).toBe('不能丢的正文');
+  });
+
+  it('migrates an old embedded-file archive once while retaining its identity and contents', async () => {
+    const idb = indexedDbHarness();
+    const file = new File(['legacy'], '旧归档.txt');
+    idb.entries.drafts.set('old', { id: 'old', userId: 7, savedAt: 10, state: draft({
+      textFiles: [{ id: 'entry', name: file.name, size: file.size, status: 'ready', text: 'legacy', originalFile: file }],
+    }) });
+    const first = await idb.finish(readArchivedDraft(7, 'old'));
+    const second = await idb.finish(readArchivedDraft(7, 'old'));
+    expect(first).toEqual(second);
+    expect(first).toMatchObject({ id: 'old', userId: 7, savedAt: 10, state: { file: null } });
+    expect(first!.state.textFiles[0].originalFile).toBeUndefined();
+    expect(idb.entries.draftFiles.size).toBe(1);
+    const restored = await idb.finish(hydrateDraft(7, first!.state));
+    expect(restored.textFiles[0]).toMatchObject({ text: 'legacy', originalFile: file });
+  });
+
+  it('reclaims only private new files after an unaccepted commit and can retry without growing storage', async () => {
+    const idb = indexedDbHarness();
+    const existing = new File(['text'], '已有.txt');
+    const existingId = await idb.finish(storeDraftFile(7, existing, 'existing'));
+    const current = draft({ file: new File(['audio'], '新音频.wav'), textFiles: [
+      { id: 'entry', name: existing.name, size: existing.size, status: 'ready', text: 'text', originalFile: existing, fileStorageId: existingId },
+    ] });
+    for (let retry = 0; retry < 2; retry++) {
+      expect(await idb.finish(commitDraftFiles(7, current, () => false))).toBeNull();
+      expect([...idb.entries.draftFiles.keys()]).toEqual([existingId]);
+    }
+    const saved = await idb.finish(commitDraftFiles(7, current, () => true));
+    expect(saved!.audioStorageId).toEqual(expect.any(String));
+    expect(saved!.textFiles[0].fileStorageId).toBe(existingId);
+    expect(idb.entries.draftFiles.size).toBe(2);
+  });
+
+  it('retains originals referenced by a successful archive when the later active-state save fails', async () => {
+    const idb = indexedDbHarness();
+    const current = draft({ file: new File(['audio'], '保留归档.wav') });
+    const first = await idb.finish(archiveDraft(7, current));
+    await expect(idb.finish(commitDraftFiles(7, current, () => { throw Error('Local storage full'); }))).rejects.toThrow('Local storage full');
+    const second = await idb.finish(archiveDraft(7, current));
+    expect(second.state.audioStorageId).toBe(first.state.audioStorageId);
+    expect(idb.entries.draftFiles.size).toBe(1);
+    expect(await idb.finish(readDraftFile(7, first.state.audioStorageId!))).toBe(current.file);
+  });
+
+  it('allows a draft without originals to continue when IndexedDB is unavailable', async () => {
+    vi.stubGlobal('indexedDB', undefined);
+    const current = draft({ customerName: '手填客户', textInput: '手填正文' });
+    const saved = await commitDraftFiles(7, current, next => saveState(7, next));
+    expect(saved).toBe(current);
+    expect(loadSavedState(7)?.textInput).toBe('手填正文');
   });
 
   it('rejects unavailable storage and closes a late connection after a blocked open', async () => {

@@ -51,4 +51,14 @@ describe("CustomerProfileComparison", () => {
     expect(html).toContain("2026-12-11");
     expect(html).not.toContain("暂无已核实的旧值");
   });
+
+  it("preserves an unknown confirmed owner without labelling it as our side", () => {
+    const row: CustomerProfileComparisonItem = { ...item, status: "needs_review", reason: "unclear_owner", targetKey: null,
+      oldValues: [{ ...item.oldValues[0], value: { ...item.oldValues[0].value, owner: "legacy-team" } }] };
+    const html = renderToStaticMarkup(<CustomerProfileComparison item={row} />);
+    expect(html).toContain("承诺方待核实（legacy-team）");
+    expect(html).toContain("旧承诺方尚未核实");
+    expect(html).not.toContain("无旧值");
+    expect(html).not.toContain("我方 · 到期日 2026-12-11");
+  });
 });

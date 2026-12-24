@@ -68,7 +68,7 @@ export function useTextFiles(initial: { textFiles: TextFileEntry[]; textInput: s
         ? await readDraftFile(userId, entry.fileStorageId) : null);
       if (!file) throw Error('原文件暂时无法读取，请重新选择原文件。');
       validateTextFile(file);
-      const fileStorageId = userId === undefined ? undefined : await storeDraftFile(userId, file);
+      const fileStorageId = userId === undefined ? undefined : await storeDraftFile(userId, file, entry.fileStorageId);
       result = { text: await readTextFile(file), originalFile: file, fileStorageId, status: 'ready', error: undefined };
     } catch (error) {
       result = { status: 'invalid', error: error instanceof Error ? error.message : '文件无法读取。' };

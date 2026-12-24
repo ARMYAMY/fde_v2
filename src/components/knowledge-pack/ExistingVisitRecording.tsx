@@ -6,6 +6,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { createBusinessId } from "@/lib/businessId";
 import { MAX_VISIT_MATERIAL_LENGTH } from "@contracts/visitMaterials";
 import { VisitSummarySchema } from "@contracts/visitAnalysis";
+import { commitmentReviewInput } from "@contracts/customerConfirmedCommitments";
+import type { CommitmentReviewDecision, CommitmentReviewInput } from "@contracts/customerConfirmedCommitments";
 import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
 import { KnowledgePackReview } from "./KnowledgePackReview";
 import { invalidReviewNumbers } from "./reviewFields";
@@ -137,6 +139,12 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
   readLatest: () => Promise<MaterialResult>;
 }) {
   const key = `fde-material-review:${userId}:${JSON.stringify(refValue)}`;
+  const pendingKey = `fde-material-acceptance:${userId}:${JSON.stringify(refValue)}`;
+  const [pending, setPending] = useState<CommitmentReviewInput | null>(() => {
+    const parsed = commitmentReviewInput.safeParse(readDraft(pendingKey)?.request);
+    if (!parsed.success || !Object.entries(refValue).every(([name, id]) => parsed.data[name as keyof VisitMaterialResultReference] === id)) return null;
+    return parsed.data;
+  });
   const [initial] = useState(() => {
     const draft = readDraft(key), parsed = VisitSummarySchema.safeParse(draft?.summary);
     return parsed.success && typeof draft?.token === "string" ? { summary: parsed.data, token: draft.token } : { summary: value.summary, token: value.reviewToken };
@@ -151,11 +159,20 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [prepared, setPrepared] = useState<{ identity: string; request: CommitmentReviewInput } | null>(null);
+  const [adopted, setAdopted] = useState<{ accepted: number; deferred: number } | null>(null);
+  const [selectionEpoch, setSelectionEpoch] = useState(0);
   const lock = useRef(false);
   const save = trpc.visitAnalysis.reviewMaterialResult.useMutation();
+  const accept = trpc.candidate.reviewCommitments.useMutation();
+  const projectionQuery = trpc.candidate.materialCandidates.useQuery(refValue, { retry: false, staleTime: 0, gcTime: 0 });
   const utils = trpc.useUtils();
   const parsedSummary = VisitSummarySchema.safeParse(summary);
   const candidateRows = buildCandidateReviewRows(value, parsedSummary.success ? parsedSummary.data : null, knownOriginPaths);
+  const projection = projectionQuery.error || projectionQuery.isFetching ? null : projectionQuery.data;
+  const selectionIdentity = JSON.stringify([userId, refValue, value.analysisVersion, value.candidates,
+    token, value.reviewToken, taskVersion, value.taskVersion, value.canReview, summary, numbers, projection, busy, !!pending, selectionEpoch]);
+  const ready = prepared?.identity === selectionIdentity && !invalidReviewNumbers(numbers) ? prepared.request : null;
   const readSource = useCallback(() => utils.client.visitAnalysis.getMaterialBatch.query({
     customerGroupId: refValue.customerGroupId, visitId: refValue.visitId, batchId: refValue.batchId, version: refValue.version,
   }), [utils.client, userId, refValue.customerGroupId, refValue.visitId, refValue.batchId, refValue.version]);
@@ -167,20 +184,20 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
     finally { lock.current = false; setBusy(false); }
   }
   function acceptLatest(useServerSummary: boolean) {
-    if (lock.current || !latest?.canReview) return;
+    if (lock.current || pending || !latest?.canReview) return;
     const next = useServerSummary ? latest.summary : summary;
     setSummary(next); setToken(latest.reviewToken); setTaskVersion(latest.taskVersion);
     if (useServerSummary) {
       setNumbers({});
       setKnownOriginPaths(candidatePaths(buildCandidateReviewRows(latest, latest.summary)));
     }
-    setSaved(false); setError("");
+    setSaved(false); setAdopted(null); setError("");
     setDraftSaved(storeDraft(key, { summary: next, token: latest.reviewToken }));
     setLatest(null);
   }
   async function submit() {
     const parsed = VisitSummarySchema.safeParse(summary);
-    if (lock.current || !value.canReview || !parsed.success || invalidReviewNumbers(numbers)) return;
+    if (lock.current || pending || !value.canReview || !parsed.success || invalidReviewNumbers(numbers)) return;
     lock.current = true; setBusy(true); setError("");
     try {
       const result = await save.mutateAsync({ ...refValue, expectedTaskVersion: taskVersion, expectedReviewToken: token, summary: parsed.data });
@@ -191,13 +208,51 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
     } catch (failure) { setError(failure instanceof Error ? failure.message : "保存失败，当前修改已保留。"); }
     finally { lock.current = false; setBusy(false); }
   }
+  async function submitAcceptance(request: CommitmentReviewInput) {
+    if (lock.current || !value.canReview) return;
+    const requestStored = storeDraft(pendingKey, { request });
+    lock.current = true; setBusy(true); setError(""); setPending(request);
+    try {
+      const receipt = await accept.mutateAsync(request);
+      setSummary(request.summary); setToken(receipt.reviewToken); setSaved(true);
+      setNumbers({}); setLatest(null); setDraftSaved(true);
+      setAdopted({ accepted: receipt.decisions.filter(decision => decision.operation !== "defer").length,
+        deferred: receipt.decisions.filter(decision => decision.operation === "defer").length });
+      setPending(null); setPrepared(null); setSelectionEpoch(previous => previous + 1);
+      removeDraft(pendingKey); removeDraft(key);
+      await Promise.all([
+        utils.visitAnalysis.materialResult.invalidate(refValue), utils.candidate.materialCandidates.invalidate(refValue),
+        utils.visitAnalysis.confirmedCommitments.invalidate(),
+        utils.actionItem.confirmedArchive.invalidate({ groupId: refValue.customerGroupId }),
+        utils.actionItem.commitmentSource.invalidate(), utils.actionItem.list.invalidate({ customerGroupId: refValue.customerGroupId }),
+        utils.actionItem.listByVisit.invalidate({ visitId: refValue.visitId }), utils.candidate.inbox.invalidate(),
+        utils.actionItem.myStats.invalidate(), utils.actionItem.listMyTasks.invalidate(),
+        utils.visitAnalysis.listMaterialBatches.invalidate({ customerGroupId: refValue.customerGroupId, visitId: refValue.visitId }),
+      ]).catch(() => setError("采用结果已保存，部分列表刷新未完成，请重新读取原记录。"));
+    } catch (failure) {
+      setError(`${failure instanceof Error ? failure.message : "采用结果尚未确认。"} ${requestStored
+        ? "原采用请求和核对草稿已保留，可核对原采用请求。"
+        : "原采用请求已保留在当前页面，浏览器存储不可用，可在本页核对原采用请求。"}`);
+    } finally { lock.current = false; setBusy(false); }
+  }
+  async function restartAcceptanceReview() {
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setError("");
+    try {
+      const [result, candidates] = await Promise.all([readLatest(), projectionQuery.refetch()]);
+      if (candidates.error) throw candidates.error;
+      setLatest(result); setPending(null); setPrepared(null); setSelectionEpoch(previous => previous + 1);
+      removeDraft(pendingKey);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "重新读取失败，原请求及草稿仍保留。"); }
+    finally { lock.current = false; setBusy(false); }
+  }
   return <section aria-label="原拜访核对结果" className="space-y-4">
     <h2 className="text-lg font-semibold">本次整理结果核对</h2>
-    <p className="text-sm text-zinc-500">核对只保存到原拜访结果，不会再次创建拜访，也不会自动合并到累计客户档案。</p>
+    <p className="text-sm text-zinc-500">核对草稿可保存到原拜访。选择承诺处置后，可确认采用并更新累计档案。</p>
     {token !== value.reviewToken && !saved && <p role="alert">服务端结果已有变化，旧草稿仍保留；请读取最新结果，核对后再保存。</p>}
     {!value.canReview && <p className="text-sm text-zinc-500">当前账号仅可查看，无权保存核对结果。</p>}
-    <div role="region" aria-label="本地核对草稿"><KnowledgePackReview value={summary} disabled={busy || !value.canReview} numberDrafts={numbers} draftSaved={draftSaved}
-      onChange={(next, drafts) => { setSummary(next); setNumbers(drafts); setSaved(false); setDraftSaved(storeDraft(key, { summary: next, token })); }} /></div>
+    <div role="region" aria-label="本地核对草稿"><KnowledgePackReview value={summary} disabled={busy || !!pending || !value.canReview} numberDrafts={numbers} draftSaved={draftSaved}
+      onChange={(next, drafts) => { setSummary(next); setNumbers(drafts); setSaved(false); setAdopted(null); setPrepared(null); setDraftSaved(storeDraft(key, { summary: next, token })); }} /></div>
     {value.canReview && <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy} onClick={() => void compareLatest()}>读取最新结果进行核对</button>}
     {latest && <section aria-label="最新服务端核对结果" className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
       <h3 className="font-semibold">最新服务端结果（只读）</h3>
@@ -205,18 +260,54 @@ function ResultEditor({ value, refValue, userId, back, readLatest }: {
       <KnowledgePackReview value={latest.summary} disabled numberDrafts={{}} draftSaved onChange={() => {}} />
       {!latest.canReview && <p role="alert">当前已无核对权限，草稿保留，但不能继续保存。</p>}
       <div className="flex flex-wrap gap-3">
-        <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy || !latest.canReview} onClick={() => acceptLatest(true)}>采用最新结果，替换本地草稿</button>
-        <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy || !latest.canReview || invalidReviewNumbers(numbers)} onClick={() => acceptLatest(false)}>已核对并合并，使用当前草稿</button>
+        <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy || !!pending || !latest.canReview} onClick={() => acceptLatest(true)}>采用最新结果，替换本地草稿</button>
+        <button type="button" className="text-sm underline disabled:opacity-50" disabled={busy || !!pending || !latest.canReview || invalidReviewNumbers(numbers)} onClick={() => acceptLatest(false)}>已核对并合并，使用当前草稿</button>
       </div>
     </section>}
-    <CustomerCommitmentReview key={`${userId}:${JSON.stringify(refValue)}`} refValue={refValue} rows={candidateRows} readSource={readSource}
-      summary={parsedSummary.success ? parsedSummary.data : null} />
+    {projectionQuery.error && <Failure message={projectionQuery.error.message} retry={() => void projectionQuery.refetch()} />}
+    <CustomerCommitmentReview key={selectionIdentity} refValue={refValue} rows={candidateRows} readSource={readSource}
+      summary={parsedSummary.success ? parsedSummary.data : null} disabled={busy || !!pending || !projection || !value.canReview || token !== value.reviewToken}
+      candidateBindings={projection?.items}
+      processedCandidateIds={projection?.items.filter(item => item.status === "accepted" || item.status === "rejected").map(item => item.candidateId)}
+      unavailableCandidateIds={projection?.items.filter(item => item.version == null || !item.hasFixedBinding).map(item => item.candidateId)}
+      onReviewChange={(drafts, context) => {
+        if (!context || !projection || !parsedSummary.success || drafts.length === 0) { setPrepared(null); return; }
+        const decisions: CommitmentReviewDecision[] = [];
+        for (const draft of drafts) {
+          const candidate = projection.items.find(item => item.candidateId === draft.candidateId);
+          if (candidate?.status === "pending" && candidate.version != null
+            && (draft.operation === "defer" || candidate.hasFixedBinding === true)) {
+            if ((draft.operation === "create" && (candidate.operation !== "create" || candidate.targetEntityId !== null))
+              || (draft.operation === "attach_evidence"
+                && (candidate.operation !== "attach_evidence" || candidate.targetEntityId !== draft.targetId))) {
+              setPrepared(null); return;
+            }
+            decisions.push({ ...draft, expectedCandidateVersion: candidate.version });
+          } else if (draft.operation === "defer" && candidate?.status === "unmapped") {
+            decisions.push(draft);
+          } else { setPrepared(null); return; }
+        }
+        const parsed = commitmentReviewInput.safeParse({ ...refValue, analysisVersion: value.analysisVersion,
+          expectedTaskVersion: taskVersion, expectedReviewToken: token, summary: parsedSummary.data,
+          archiveSnapshotVersion: context.archiveSnapshotVersion, decisions });
+        setPrepared(parsed.success ? { identity: selectionIdentity, request: parsed.data } : null);
+      }} />
     <details className="rounded-lg border border-zinc-200 bg-white p-4"><summary className="text-sm">查看原始生成结果与候选来源（只读）</summary>
       <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ summary: value.generatedSummary, candidates: value.candidates, delta: value.delta }, null, 2)}</pre>
     </details>
     {error && <Failure message={error} />}
     {saved && <p role="status" className="text-sm text-green-700">已保存到原拜访，拜访记录数量不变。</p>}
-    <div className="flex flex-wrap gap-4">{value.canReview && <button type="button" className={buttonClass} disabled={busy || invalidReviewNumbers(numbers)} onClick={() => void submit()}>{busy ? "保存中…" : "确认并保存到原拜访"}</button>}
+    {adopted && <p role="status" className="text-sm text-green-700">已采用 {adopted.accepted} 项，暂缓 {adopted.deferred} 项，已保存到原拜访。</p>}
+    {pending && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+      <p role="status">有一笔采用请求待核对，原请求与核对草稿已保留。</p>
+      <div className="flex flex-wrap gap-4">
+        <button type="button" className={buttonClass} disabled={busy || !value.canReview} onClick={() => void submitAcceptance(pending)}>核对原采用请求</button>
+        <button type="button" className="underline disabled:opacity-50" disabled={busy} onClick={() => void restartAcceptanceReview()}>保留草稿并重新核对</button>
+      </div>
+    </div>}
+    <div className="flex flex-wrap gap-4">
+      {value.canReview && <button type="button" className={buttonClass} disabled={busy || !!pending || !ready} onClick={() => { if (ready) void submitAcceptance(ready); }}>确认采用并保存</button>}
+      {value.canReview && <button type="button" className={buttonClass} disabled={busy || !!pending || invalidReviewNumbers(numbers)} onClick={() => void submit()}>{busy ? "保存中…" : "确认并保存到原拜访"}</button>}
       <Link className="text-sm underline" to={back}>返回原客户拜访</Link></div>
   </section>;
 }

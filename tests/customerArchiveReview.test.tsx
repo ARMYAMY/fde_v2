@@ -238,6 +238,13 @@ describe("客户档案变更预览", () => {
     await render(removed);
     expect(notifications.at(-1)?.has("date")).toBe(false);
     expect(notifications.at(-1)?.get("attendees")).toBe("append");
+    const afterRemoval = notifications.length;
+    await render(groups);
+    expect(decisionControl("演示日期").value).toBe("");
+    expect(notifications.at(-1)?.has("date")).toBe(false);
+    expect(notifications.at(-1)?.get("attendees")).toBe("append");
+    expect(notifications).toHaveLength(afterRemoval);
+    expect(preview()).not.toBeNull();
     await render([]);
     expect(notifications.at(-1)?.size).toBe(0);
     expect(host.textContent).toBe("");

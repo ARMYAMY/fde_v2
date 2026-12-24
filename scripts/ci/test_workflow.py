@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 import unittest
@@ -10,6 +11,24 @@ class DeploymentWorkflow(unittest.TestCase):
         text = (cls.root / ".github/workflows/test-foundation.yml").read_text()
         cls.jobs = {m.group(1): m.group(2) for m in re.finditer(
             r"^  ([a-z][a-z-]*):\n(.*?)(?=^  [a-z][a-z-]*:|\Z)", text, re.M | re.S)}
+
+    def test_public_two_browser_lanes_private_full_and_unique_artifacts(self):
+        job = self.jobs["business"]
+        matrix = next(line for line in job.splitlines() if "include: ${{ fromJSON(" in line)
+        self.assertIn("github.event.repository.private == false && github.event.repository.visibility == 'public'", matrix)
+        public, private = [json.loads(value) for value in re.findall(r"'(\[.*?\])'", matrix)]
+        self.assertEqual(public, [{"lane": "backend"}, {"lane": "quality"},
+                                  {"lane": "browser", "shard": "1"}, {"lane": "browser", "shard": "2"}])
+        self.assertEqual(private, [{"lane": "all"}])
+        self.assertIn("fail-fast: false", job)
+        self.assertNotIn("continue-on-error", job)
+        self.assertIn("needs.scope.outputs.browser_scope", job)
+        for prefix in ("business-", "isolated-test-reports-", "isolated-browser-screenshots-"):
+            self.assertIn("name: " + prefix + "${{ matrix.lane }}${{ matrix.shard }}", job)
+        for name in ("FDE_BROWSER_SCOPE", "FDE_BROWSER_SHARD"):
+            self.assertIn(name + ":", job)
+            self.assertIn("--env " + name, (self.root / "scripts/ci/run-isolated.sh").read_text())
+            self.assertIn(name + "=", (self.root / "scripts/ci/container-entry.sh").read_text())
 
     def test_legacy_vm_is_independent_but_still_executes_real_cutover_and_boots(self):
         job = self.jobs["deployment"]

@@ -284,6 +284,47 @@ class Rules(unittest.TestCase):
         self.assertFalse(scope.plan({}, "workflow_dispatch", "a" * 40, rollback_only=True, business_only=True)["valid"])
 
 
+class BrowserScope(unittest.TestCase):
+    pr = {"head": {"ref": "codex/fixture", "repo": {"id": 1}},
+          "base": {"ref": "dev-architecture", "repo": {"id": 1}}}
+    comparisons = [("common", "head"), ("base", "candidate")]
+    customer = "src/pages/CustomerList.tsx"
+
+    def test_each_registered_module_accepts_ordinary_edits(self):
+        self.assertEqual(set(scope.BROWSER_FILES), {"customer", "risk", "plan", "library"})
+        for name, paths in scope.BROWSER_FILES.items():
+            rows = b"".join(b":100644 100644 aaaaaaa bbbbbbb M\t" + path.encode() + b"\n" for path in paths)
+            with patch.object(scope, "git", return_value=rows):
+                self.assertEqual(scope.browser_scope(self.pr, sorted(paths), self.comparisons), name)
+
+    def test_mixed_unknown_shared_and_high_risk_changes_expand(self):
+        for other in ["src/features/project/risk/RiskEditorFeedback.tsx", "src/components/customer/Other.tsx",
+                      "src/components/customer/EditForms.tsx", "src/pages/CustomerDetail.tsx",
+                      "src/features/project/library/batchUpload.ts", "api/routers/customer.ts", "db/schema.ts",
+                      "src/App.tsx", "tests/e2e/customer-master.spec.ts", "docs/notes/simple.md"]:
+            with self.subTest(other=other):
+                self.assertEqual(scope.browser_scope(self.pr, [self.customer, other], self.comparisons), "full")
+        self.assertEqual(scope.browser_scope(self.pr, [], self.comparisons), "full")
+
+    def test_non_regular_or_non_modified_in_either_range_expands(self):
+        def row(change):
+            return (change + "\t" + self.customer + "\n").encode()
+        edit = row(":100644 100644 aaaaaaa bbbbbbb M")
+        for change in [":000000 100644 0000000 aaaaaaa A", ":100644 000000 aaaaaaa 0000000 D",
+                       ":100644 100755 aaaaaaa aaaaaaa M", ":120000 120000 aaaaaaa bbbbbbb M",
+                       ":100644 120000 aaaaaaa bbbbbbb T"]:
+            for results in [(row(change), edit), (edit, row(change))]:
+                with patch.object(scope, "git", side_effect=results):
+                    self.assertEqual(scope.browser_scope(self.pr, [self.customer], self.comparisons), "full")
+
+    def test_manual_and_invalid_plans_explicitly_default_to_full(self):
+        for rollback in (True, False):
+            for business in (True, False):
+                self.assertEqual(scope.plan({}, "workflow_dispatch", "a" * 40, rollback, business)["browser_scope"], "full")
+        with patch.object(scope, "complete_diff", side_effect=ValueError("bad candidate")):
+            self.assertEqual(scope.plan({}, "pull_request", "a" * 40)["browser_scope"], "full")
+
+
 class Results(unittest.TestCase):
     def needs(self, selected="true", result="success"):
         return {"scope": {"result": "success", "outputs": {"valid": "true", "business": selected}}, "business": {"result": result}}
@@ -438,6 +479,41 @@ class GitReplay(unittest.TestCase):
         scope.git("add", "--", name)
         scope.git("commit", "-m", "fixture", "--", name)
         return scope.git("rev-parse", "HEAD").decode().strip()
+
+    def test_browser_selection_checks_real_merge_candidate_and_event(self):
+        path = BrowserScope.customer
+        base = self.commit(path, "old list\n")
+        scope.git("checkout", "-b", "codex/fixture")
+        head = self.commit(path, "updated list\n")
+        scope.git("checkout", "main")
+        scope.git("merge", "--no-ff", "codex/fixture", "-m", "synthetic browser PR")
+        candidate = scope.git("rev-parse", "HEAD").decode().strip()
+        pr = {"base": dict(BrowserScope.pr["base"], sha=base), "head": dict(BrowserScope.pr["head"], sha=head)}
+        result = scope.plan({"pull_request": pr}, "pull_request", candidate)
+        self.assertTrue(result["valid"] and result["business"])
+        self.assertEqual(result["browser_scope"], "customer")
+        for side, change in [("head", {"ref": "main"}), ("head", {"ref": "release/test"}),
+                             ("head", {"repo": {"id": 2}}), ("head", {"repo": None}),
+                             ("base", {"ref": "main"}), ("base", {"ref": ""})]:
+            changed = {**pr, side: {**pr[side], **change}}
+            self.assertEqual(scope.plan({"pull_request": changed}, "pull_request", candidate)["browser_scope"], "full")
+        self.assertEqual(scope.plan({"before": base}, "push", candidate)["browser_scope"], "full")
+
+        # Same PR head, but the merge itself now adds another file, also on the
+        # customer list. Even a single-module union cannot waive this addition.
+        scope.git("checkout", "-b", "other-merge", base)
+        scope.git("merge", "--no-ff", "--no-commit", "codex/fixture")
+        extra = "src/components/customer/StakeholderCard.tsx"
+        (self.root / extra).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / extra).write_text("new card\n", encoding="utf-8")
+        scope.git("add", "--", extra)
+        scope.git("commit", "-m", "merge-only addition")
+        merged = scope.git("rev-parse", "HEAD").decode().strip()
+        result = scope.plan({"pull_request": pr}, "pull_request", merged)
+        self.assertTrue(result["valid"])
+        self.assertIn(extra, result["paths"])
+        self.assertEqual(result["browser_scope"], "full")
+        scope.git("checkout", "main")
 
     def test_full_pr_not_last_commit_including_moved_base(self):
         base = self.commit("docs/notes/base.md", "baseline\n")

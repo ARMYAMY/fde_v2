@@ -23,4 +23,5 @@ export type VisitAnalysisSnapshot = {
   summary: VisitSummary;
   delta: Record<string, unknown> | null;
   candidates: VisitAnalysisCandidate[];
+  candidateBindings?: Record<string, number | null>;
 };
