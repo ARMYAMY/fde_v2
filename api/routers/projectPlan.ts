@@ -1,3 +1,4 @@
+import { insertTasksIn, nextPhaseCode } from "../application/project/taskRequirements";
 import { checkTaskTitle, assertTaskTitleApproved } from "../application/project/taskTitles";
 import { TaskDeletionSchema, TaskDeletionTargetSchema } from "@contracts/taskDeletion";
 import { deleteTask, previewTaskDeletion } from "../application/project/deleteTask";
@@ -28,9 +29,11 @@ import {
   projectPlanSummary,
 } from "../services/projectPlan";
 import { beginTaskOperation, replayTasks, assertTaskAssignee } from "../application/project/taskOperations";
-import { changeTaskRequirement, recordCreatedTask, readTaskRequirementState } from "../application/project/taskRequirements";
-import { projectTaskPeople, prepareTaskPeople, assignTaskPeople } from "../application/project/taskPeople";
+import { changeTaskRequirement, readTaskRequirementState } from "../application/project/taskRequirements";
+import { projectTaskPeople, assignTaskPeople } from "../application/project/taskPeople";
 import { listProjectMembers } from "../repositories/projectRepository";
+import { TaskOrderSchema } from "@contracts/taskOrder";
+import { planTaskOrders, reorderTasks } from "../application/project/taskOrder";
 
 const StatusSchema = z.enum([
   "not_started",
@@ -85,30 +88,6 @@ function itemSnapshot(row: typeof projectPlanItems.$inferSelect) {
   };
 }
 
-function nextCode(
-  tx: Parameters<Parameters<ReturnType<typeof database>["transaction"]>[0]>[0],
-  projectId: number,
-  itemType: "phase" | "task"
-) {
-  const prefix = itemType === "phase" ? "PHASE-" : "TASK-";
-  const latest = tx
-    .select({ code: projectPlanItems.code })
-    .from(projectPlanItems)
-    .where(
-      and(
-        eq(projectPlanItems.projectId, projectId),
-        eq(projectPlanItems.itemType, itemType)
-      )
-    )
-    .orderBy(desc(projectPlanItems.code))
-    .limit(1)
-    .get();
-  const n = latest
-    ? Number.parseInt(latest.code.slice(prefix.length), 10) + 1
-    : 1;
-  return `${prefix}${String(Number.isFinite(n) ? n : 1).padStart(3, "0")}`;
-}
-
 async function loadItem(
   user: { id: number; role: string },
   itemId: number,
@@ -139,6 +118,10 @@ function assertProjectVersion(actual: number, expected: number) {
 }
 
 export const projectPlanRouter = createRouter({
+  reorderTasks: protectedQuery.input(TaskOrderSchema).mutation(({ ctx, input }) => {
+    assertProjectPlanEnabled();
+    return reorderTasks(ctx.user.id, input);
+  }),
   checkTaskTitle: protectedQuery.input(z.object({
     projectId: z.number().int().positive(), title: z.string().trim().min(1).max(200),
     excludeTaskId: z.number().int().positive().optional(),
@@ -250,7 +233,7 @@ export const projectPlanRouter = createRouter({
         ],
         dateToday()
       );
-      return { phases, unassignedTasks, summary, members };
+      return { phases, unassignedTasks, summary, members, taskOrders: planTaskOrders(input.projectId) };
     }),
 
   createPhase: protectedQuery
@@ -296,7 +279,7 @@ export const projectPlanRouter = createRouter({
           .values({
             projectId: input.projectId,
             itemType: "phase",
-            code: nextCode(tx, input.projectId, "phase"),
+            code: nextPhaseCode(tx, input.projectId),
             title: input.title,
             description: input.description ?? null,
             ...validatedPlanDates(input),
@@ -386,50 +369,7 @@ export const projectPlanRouter = createRouter({
             });
           for (const task of input.tasks)
             assertTaskAssignee(tx, input.projectId, task.ownerUserId);
-          const maxOrder =
-            tx
-              .select({
-                value: sql<number>`coalesce(max(${projectPlanItems.sortOrder}), 0)`,
-              })
-              .from(projectPlanItems)
-              .where(
-                and(
-                  eq(projectPlanItems.projectId, input.projectId),
-                  input.phaseId
-                    ? eq(projectPlanItems.parentId, input.phaseId)
-                    : isNull(projectPlanItems.parentId)
-                )
-              )
-              .get()?.value ?? 0;
-          const created = input.tasks.map((task, index) => {
-            assertTaskTitleApproved(tx, input.projectId, task.title, task.duplicateTitleConfirmation);
-            prepareTaskPeople(tx, input.projectId, task.ownerUserId ?? null, []);
-            const row = tx
-              .insert(projectPlanItems)
-              .values({
-                projectId: input.projectId,
-                parentId: input.phaseId ?? null,
-                itemType: "task",
-                code: nextCode(tx, input.projectId, "task"),
-                title: task.title,
-                description: task.description ?? null,
-                ownerUserId: task.ownerUserId ?? null,
-                assignedBy: task.ownerUserId ? ctx.user.id : null,
-                assignedAt: task.ownerUserId ? new Date() : null,
-                priority: task.priority,
-                ...validatedPlanDates(task),
-                estimatedDays: task.estimatedDays ?? null,
-                expectedOutcome: task.expectedOutcome ?? null,
-                dependencyNote: task.dependencyNote ?? null,
-                notes: task.notes ?? null,
-                sortOrder: maxOrder + (index + 1) * 10,
-                createdBy: ctx.user.id,
-              })
-              .returning()
-              .get();
-            recordCreatedTask(tx, row, task.requirementIds, ctx.user.id);
-            return row;
-          });
+          const created = insertTasksIn(tx, ctx.user.id, input);
           writeMemoryChange(tx, {
             project: op.project,
             actorId: ctx.user.id,

@@ -6,26 +6,11 @@ test("a confirmed requirement keeps its stage on cancel or failed save", async (
 }) => {
   await loginProjectUser(page);
   const api = projectApi(page);
-  const { id: projectId } = await api.project.create.mutate({
-    customerGroupId: 1,
-    ownerUserId: 2,
-    name: "阶段修改失败回读验收",
-    businessType: "project",
-  });
-  const projectVersion = async () =>
-    (await api.project.get.query({ projectId })).project.version;
-  const req = await api.requirement.create.mutate({
-    projectId,
-    title: "已确认的合成需求",
-    priority: "medium",
-    expectedProjectVersion: await projectVersion(),
-  });
-  await api.requirement.confirm.mutate({
-    requirementId: req.id,
-    confirmationNote: "合成验收资料",
-    expectedVersion: req.version,
-    expectedProjectVersion: await projectVersion(),
-  });
+  // A confirmed record without a manual creation event still needs a reason.
+  const projectId = 1;
+  const req = (await api.requirement.list.query({ projectId }))
+    .find(row => row.title === "已确认派单样例")!;
+  expect(req.isManual).toBe(false);
   await openRequirements(page, projectId);
   const stage = page.getByRole("combobox", {
     name: req.code + " 所属阶段",

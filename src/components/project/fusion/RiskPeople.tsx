@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { trpc, type RouterOutputs } from "@/providers/trpc";
 import { useNotify } from "@/components/common/AppNotifications";
 import { Button } from "@/components/ui/button";
+import { RiskDraftMark } from "@/features/project/risk/RiskEditorFeedback";
 import "./RiskPeople.css";
 
 type People = RouterOutputs["projectRisk"]["people"];
@@ -98,10 +99,12 @@ export function RiskPeople({ projectId, riskId, code, roster, eligible, canManag
   return <div data-field="成员" className="risk-people">
     <button ref={trigger} className="fr-members" disabled={!roster || !canManage}
       aria-label={"编辑风险成员 " + code} aria-expanded={open}
+      aria-description={draft && !busy ? "人员选择尚未保存" : undefined}
       onClick={() => setOpen(value => !value)}>
-      <span>{roster ? name(roster.ownerUserId) : "人员读取中…"}<small>主负责人</small></span>
+      <span>{roster ? name(roster.ownerUserId) : "人员读取中…"}<small>主负责人</small>
+        {draft && !busy && <RiskDraftMark />}
+      </span>
       {!!roster?.collaborators.length && <span>{roster.collaborators.map(p => name(p.userId)).join("、")}<small>协作</small></span>}
-      {draft && <small>有待保存选择</small>}
     </button>
     {open && selected && <div ref={panel} role="group" aria-label="选择风险成员" className="fr-popover risk-people-editor">
       {hasLegacySelection && <p>此浏览器有旧协作名单，尚未同步。请按实际分工重新选择并保存。</p>}

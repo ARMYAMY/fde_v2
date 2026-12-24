@@ -7,6 +7,7 @@ import {
 } from "react";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
+import { uploadArchitectureImage } from "@/features/project/architecture/uploadArchitectureImage";
 import { isBrowserProject } from "./demo/enabled";
 import {
   readArchitectureImage,
@@ -172,20 +173,7 @@ export function useArchitecture(projectId: number) {
       const file =
         files.get(key) ?? (await readArchitectureImage(userId, projectId, key));
       if (!file) throw Error("找不到待上传原图，请取消本次编辑后重新选择图片");
-      const data = new FormData();
-      data.set("key", key);
-      data.set("draftId", request.draftId);
-      data.set("file", file, picture.name);
-      const response = await fetch(
-        `/api/project-architecture/${projectId}/uploads`,
-        { method: "POST", credentials: "include", body: data }
-      );
-      if (!response.ok) {
-        const problem = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw Error(problem?.error || "图片上传失败，请重试");
-      }
+      await uploadArchitectureImage(projectId, request.draftId, key, picture.name, file);
     }
     try {
       await commit.mutateAsync(request);

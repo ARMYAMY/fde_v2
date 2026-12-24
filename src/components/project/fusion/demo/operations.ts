@@ -95,7 +95,8 @@ function read(state: BrowserData, path: string, input: Record<string, unknown>, 
 function write(
   state: BrowserData,
   path: string,
-  input: Record<string, unknown>
+  input: Record<string, unknown>,
+  actorId: number
 ) {
   const { detail } = state,
     p = detail.project;
@@ -108,7 +109,7 @@ function write(
       : undefined);
   if (version !== undefined && version !== p.version)
     throw Error("项目已更新，请刷新后重试");
-  const planning = mutatePlan(state, path, input);
+  const planning = mutatePlan(state, path, input, actorId);
   if (planning.handled) return planning.result;
   const risk = mutateRisk(state, path, input);
   if (path === "projectRisk.assignPeople") return assignSampleRiskPeople(state, input);
@@ -148,7 +149,7 @@ export function runBrowserOperation(
     throw Error("只有项目负责人或系统管理员可以删除需求");
   if (!mutation) return read(state, path, input, uid);
   if (!state.detail.abilities.canEdit) throw Error("当前项目只读");
-  const result = write(state, path, input);
+  const result = write(state, path, input, uid);
   if (path === "requirement.deleteWithTasks" && (result as { status: string }).status !== "deleted") return result;
   state.detail.project.version++;
   state.detail.project.updatedAt = new Date();

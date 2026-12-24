@@ -34,6 +34,7 @@ import {
   FusionPlan,
   FusionRequirements,
 } from "@/components/project/fusion/PlanRequirements";
+import { RiskTabEditors, useRiskTabLeave } from "@/features/project/risk/useRiskTabLeave";
 import { FusionRisks } from "@/components/project/fusion/Risks";
 import { FusionLibrary } from "@/components/project/fusion/Library";
 import { FusionOrganizer } from "@/components/project/fusion/Organizer";
@@ -136,11 +137,12 @@ function ProjectContent({ detail }: { detail: ProjectDetail }) {
   const common = { projectId: id, canEdit: abilities.canEdit };
   const values = presentationValues(detail, extra);
   const riskCount = riskCounts((risks.data ?? []).filter(risk => !isBrowserProject(id) || !riskExtra[risk.id]?.hidden)).unclosed;
+  const riskTab = useRiskTabLeave(active === "risks");
   function changeTab(tab: string) {
-    navigate({
+    void riskTab.leave(() => navigate({
       pathname: `/projects/${id}`,
       search: tab === "overview" ? "" : `?tab=${tab}`,
-    });
+    }));
   }
   if (extra.removedAt)
     return (
@@ -181,7 +183,7 @@ function ProjectContent({ detail }: { detail: ProjectDetail }) {
                 导出项目资料
               </Button>
               <Button
-                onClick={() => navigate(`/projects/${id}?tab=ai&step=input`)}
+                onClick={() => void riskTab.leave(() => navigate(`/projects/${id}?tab=ai&step=input`))}
               >
                 <Upload />
                 上传并AI整理
@@ -266,7 +268,9 @@ function ProjectContent({ detail }: { detail: ProjectDetail }) {
             <FusionRequirements {...common} />
           </TabsContent>
           <TabsContent value="risks">
-            <FusionRisks {...common} />
+            <RiskTabEditors.Provider value={riskTab.editors}>
+              <FusionRisks {...common} />
+            </RiskTabEditors.Provider>
           </TabsContent>
           <TabsContent value="sources">
             <FusionLibrary {...common} />
