@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
 import { assertTestEnvironment } from "./environment";
-import { reviewCommitmentFixture, seedCommitmentFixture } from "./customerCommitmentFixtures";
+import { ownerPreviewFixture, reviewCommitmentFixture, seedCommitmentFixture } from "./customerCommitmentFixtures";
 
 const safe = assertTestEnvironment(process.env, process.cwd());
 process.env.VISIT_AI_ANALYSIS_ENABLED = "true";
@@ -34,7 +34,19 @@ const provider = createServer(async (req, res) => {
   }
   const history = historyVersions.find(version => input.includes(version.marker));
   const commitmentFixture = [seedCommitmentFixture, reviewCommitmentFixture].find(fixture => input.includes(fixture.marker));
-  const result = commitmentFixture ? {
+  const ownerPreview = input.includes(ownerPreviewFixture.marker);
+  const result = ownerPreview ? {
+    ...output,
+    customerSnapshot: "承诺方与日期的独立字段预览",
+    commitments: {
+      byUs: [{ content: ownerPreviewFixture.content, dueDate: ownerPreviewFixture.dueDate,
+        evidence: { quote: ownerPreviewFixture.quote }, existingItemId: Number(/preview-target-(\d+)/u.exec(input)?.[1]),
+        suggestedRole: "technical", suggestedPriority: "normal", suggestionReason: "合成承诺方变更候选" }],
+      byCustomer: [{ content: ownerPreviewFixture.addition, dueDate: "2026-12-30",
+        evidence: { quote: ownerPreviewFixture.additionQuote }, existingItemId: null,
+        suggestedRole: "technical", suggestedPriority: "normal", suggestionReason: "合成独立新增候选" }],
+    },
+  } : commitmentFixture ? {
     ...output,
     customerSnapshot: commitmentFixture.customerSnapshot,
     commitments: { byUs: [], byCustomer: commitmentFixture.commitments.map(item => ({

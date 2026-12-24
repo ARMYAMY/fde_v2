@@ -43,6 +43,8 @@ M12 首次上传多份转写文字（#55）：页面继续调用现有生成和�
 
 ## 公共影响与维护规则
 
+#225 由[承诺核对](../../src/features/knowledge-pack/CustomerCommitmentReview.tsx)挂载[累计预览](../../src/components/customer/CustomerArchiveReview.tsx)，[纯规则](../../domain/customer/archivePreview.ts)累计覆盖、追加、精确文本去重合并及暂缓，[比对适配](../../domain/customer/archiveComparisonPreview.ts)按字段展示可靠的承诺方/日期变更。当前不能正式采用的字段明确仅预览，并阻断整轮采用准备以免漏项；客户概览布局保持不变。范围、正式来源依赖及回归见[#225记录](../tasks/225-conflict-preview.md)。
+
 #222 的拜访历史分析由客户材料区的 [历史选择组件](../../src/features/knowledge-pack/VisitAnalysisHistory.tsx) 经 [history router](../../api/routers/visitAnalysisHistory.ts) 进入 [历史读取用例](../../api/application/customer/visitAnalysisHistory.ts)，复用原文权限后读取 [快照仓储](../../db/repositories/customer/visitAnalysisHistory.ts)。[候选与引文规则](../../domain/customer/visitAnalysisHistory.ts) 保留结果内候选 ID、四类候选及原版 UTF-16 引文定位；[旧 service](../../api/services/visitAnalysisHistory.ts) 兼容分析引擎与路由。生成快照与人工修订总结分开，旧分析缺少材料来源时保留缺失状态；缺表列表为空、单条读取为 NOT_FOUND。材料及任务绑定、结果保存由 #209 接入同一事务。回归覆盖 [历史分析集成](../../tests/integration/visitAnalysisHistory.test.ts)、[组件交互](../../tests/visitAnalysisHistory.test.tsx) 和 [正式材料流程](../../tests/e2e/material-workflow.spec.ts)，当前组合结果按原 PR 的隔离 CI 记录。
 
 #223 从核对页的 [固定候选列表](../../src/features/knowledge-pack/FixedAnalysisCandidates.tsx) 打开 [原文定位](../../src/components/customer/CandidateSource.tsx)，每次读取由服务端检查固定客户、拜访、批次与材料版本权限。[候选行适配](../../src/features/knowledge-pack/candidateRows.ts) 保留原分析身份、生成槽位及原已有行动项引用，当前编辑值仅在关联明确时供比对使用。[完整引文定位规则](../../domain/customer/visitAnalysisHistory.ts) 由固定材料生成及读取展示共用，重复、缺失或区间失效时给出来源反馈。无版本生成入口继续兼容原定位语义。数字候选映射与正式采用由 #352 接续，累计比对和预览沿 #224/#225 交付。回归见 [候选行](../../tests/unit/candidateRows.test.ts)、[原文组件](../../tests/candidateSource.test.tsx) 和 [正式材料流程](../../tests/e2e/material-workflow.spec.ts)。

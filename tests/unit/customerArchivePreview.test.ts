@@ -117,6 +117,47 @@ describe("客户档案累计预览", () => {
     });
   });
 
+  it("两次同字段合并保留首次出现顺序，仅去除完全相同的文本", () => {
+    const before = Object.freeze(["项目联系人", "采购联系人", "项目联系人"]);
+    const first = { ...contacts, id: "merge-first", before };
+    const second = {
+      ...contacts, id: "merge-second", before,
+      incoming: Object.freeze(["验收联系人", "运维联系人", "采购联系人", "验收联系人 "]),
+    };
+    const groups = [
+      { ...reviewGroup, candidates: [first] },
+      { ...otherGroup, candidates: [second] },
+    ];
+    const original = structuredClone(groups);
+    const secondSelected = setArchiveDecision(new Map(), [second], "merge");
+    const bothSelected = setArchiveDecision(secondSelected, [first], "merge");
+    const { changes, deferred } = previewCustomerArchive(groups, bothSelected);
+
+    expect(changes).toEqual([{
+      fieldKey: contacts.fieldKey, label: contacts.label, before,
+      after: ["项目联系人", "采购联系人", "验收联系人", "运维联系人", "验收联系人 "],
+    }]);
+    expect(deferred).toEqual([]);
+    expect(groups).toEqual(original);
+    expect(before).toEqual(["项目联系人", "采购联系人", "项目联系人"]);
+  });
+
+  it("纯预览标记只出现在对应拟变更中，普通变更继续省略该属性", () => {
+    const previewOnlyDate = { ...schedule, previewOnly: true };
+    const group = { ...reviewGroup, candidates: [contacts, previewOnlyDate] };
+    const selected = setArchiveDecision(new Map(), group.candidates, "replace");
+    const { changes } = previewCustomerArchive([group], selected);
+
+    expect(changes).toEqual([
+      { fieldKey: contacts.fieldKey, label: contacts.label, before: contacts.before, after: contacts.incoming },
+      { fieldKey: schedule.fieldKey, label: schedule.label, before: schedule.before, after: schedule.incoming, previewOnly: true },
+    ]);
+    expect(Object.hasOwn(changes[0], "previewOnly")).toBe(false);
+    const cancelled = setArchiveDecision(selected, [previewOnlyDate], undefined);
+    expect(previewCustomerArchive([group], cancelled).changes).toEqual([changes[0]]);
+    expect(schedule.before).toBe("第一季度");
+  });
+
   it("补充证据保留正式值，并将同一目标的每条新来源独立列入预览", () => {
     const candidate = {
       id: "source-1", fieldKey: "action-item:41:evidence:source-1", label: "补充承诺证据",
