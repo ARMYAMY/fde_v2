@@ -82,6 +82,8 @@ M08 单条风险删除（#257）：交互 `src/features/project/risk/DeleteRiskB
 
 M06/M12 知识包新建项目与原件关联（#382）先接[编号预留和来源仓储](../../db/repositories/knowledge-pack/projectMaterials.ts)、[升级与接口交接](../deployment/database-bootstrap.md)及[隔离验证](../../tests/integration/knowledgeProjectMaterials.test.ts)。页面采纳、受控暂存和项目资料登记分别由 #374、#381、#380 接入。
 
+M05/M12 客户累计档案（#382 第二批）见[修订表及唯一约束](../../db/bootstrap/customer-knowledge-revisions.sql)、[约束回归](../../tests/integration/customerKnowledgeSchema.test.ts)和[旧库升级与回滚](../../tests/integration/databaseUpgrade.test.ts)。#384 负责事实版本和来源校验，#374 负责联合采纳。单次拜访的 AI 草稿不会自动成为已确认的客户事实。
+
 M08 资料库仓库信息（#270）：[项目模块卡](modules/project.md#资料库代码仓库270)、[应用用例](../../api/application/project/libraryRepositories.ts)、[事务仓储](../../db/repositories/project/libraryRepositories.ts)、[HTTP 验证](../../tests/integration/libraryRepositories.test.ts)。
 
 M06 批量上传（#275）：[批次组件](../../src/features/project/library/BatchUploadDocuments.tsx)、[操作结果](../../api/application/project/libraryUploadOperation.ts)、[回执仓储](../../db/repositories/project/libraryUploadOperation.ts)；范围与验证见[任务记录](../tasks/275-library-batch.md)。
