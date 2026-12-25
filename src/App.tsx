@@ -5,6 +5,7 @@ import { LegacyWorkspaceRedirect } from '@/components/layout/LegacyWorkspaceRedi
 
 const AppShell = lazyPage(() => import('@/components/layout/AppShell'));
 const LandingPage = lazyPage(() => import('@/pages/LandingPage'));
+const AccessCenter = lazyPage(() => import('@/pages/AccessCenter'));
 const AccountCenter = lazyPage(() => import('@/pages/AccountCenter'));
 const Login = lazyPage(() => import('@/pages/Login'));
 const GithubCallback = lazyPage(() => import('@/pages/GithubCallback'));
@@ -42,6 +43,7 @@ function App() {
 
       {/* App pages - with AppShell layout */}
       <Route element={<AppShell />}>
+        <Route path="/access" element={<AccessCenter />} />
         <Route path="/dashboard/*" element={<Dashboard />} />
         <Route path="/library/*" element={<KnowledgeLibrary />} />
         <Route path="/system-settings/*" element={<SystemSettings />} />

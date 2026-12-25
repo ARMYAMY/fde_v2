@@ -41,6 +41,7 @@ vi.mock("../src/providers/trpc", () => ({
         directory: { query: vi.fn(async () => [{ id: 10, name: "客户甲", industry: "制造业" }]) },
       } },
     }),
+    accessRequest: { pendingCount: { useQuery: () => ({ data: { pendingCount: 0 } }) } },
     userAdmin: { pendingCount: { useQuery: () => ({}) } },
     actionItem: { myStats: { useQuery: () => ({}) } },
     project: { featureFlags: { useQuery: () => ({ data: { projectSpace: true } }) } },
