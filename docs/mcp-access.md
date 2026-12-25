@@ -5,7 +5,7 @@
 1. 先点「验证连接」。页面仅向当前站点发送初始化、初始化通知和工具列表请求。空列表表示认证成功，尚无匹配工具。此时不要为了看到工具而扩大授权。
 2. 复制卡片的 Codex TOML 到个人 `~/.codex/config.toml`。保留现有 `fde_quote` 服务名，已有同名段时更新一次。使用卡片中的交互命令设置 `FDE_QUOTE_TOKEN`，不要将明文写入文件、聊天、截图或命令历史。确认目标为可信的工作台 HTTPS 地址。证书错误请联系维护者核对信任链。
 3. 从该终端启动 Codex CLI，用 `/mcp` 查看服务和工具。图形客户端须在启动环境中获得同名变量，重启后再核对工具。详见 [Codex MCP 配置](https://developers.openai.com/codex/mcp/)。
-4. 比较客户端与网页列出的工具。仅授权项目查询时，应看到 `list_projects`、`get_project`、`list_project_tasks`，不能调用报价工具。仅授权报价或使用旧令牌时，应看不到项目工具。若只在客户端缺少工具，先核对连接的站点和令牌配置。
+4. 比较客户端与网页列出的工具。仅授权项目查询时，应看到 `list_projects`、`get_project`、`list_project_tasks`，不能调用报价工具。仅授权报价或使用旧令牌时，应看不到项目工具。开启原件下载时网页还会列出 `download_project_file`，Codex 远程配置会单独禁用它。若缺少其他工具，先核对连接的站点和令牌配置。
 
 ## 隔离环境联调
 
@@ -17,8 +17,16 @@
 
 ## 项目工具接入
 
-公共层在 [路由](../api/routes/mcp.ts) 组合报价和[项目注册表](../api/application/mcp/projectTools.ts)。[项目工具](../api/application/project/projectMcpTools.ts) 实现 [McpTool](../api/application/mcp/tool.ts) 接口，公共层仅注册上述三个要求 `project:read` 的查询。项目模块严格解析业务参数，只使用 execute 的首参作为当前用户，逐对象判权。禁止从参数中接收操作者、角色或凭据。测试替身只在 Vitest 中加载。
+公共层在 [路由](../api/routes/mcp.ts) 组合报价和[项目注册表](../api/application/mcp/projectTools.ts)。[项目工具](../api/application/project/projectMcpTools.ts) 实现 [McpTool](../api/application/mcp/tool.ts) 接口，公共层默认注册上述三个要求 `project:read` 的查询。项目模块严格解析业务参数，只使用 execute 的首参作为当前用户，逐对象判权。禁止从参数中接收操作者、角色或凭据。测试替身只在 Vitest 中加载。
 
 授权判断使用完整 PAT 的哈希匹配和账号实时状态，展示前缀不参与授权。旧版无范围令牌固定为 quote，新格式支持 quote、project:read 或两者，旧服务无法识别新版令牌。复用原令牌表，回退不改表，不恢复旧授权。审计按用户、令牌记录 ID、时间、传输方式、已注册工具名和结果追溯，不记录参数、响应正文或令牌明文。
 
 工具执行前先写入 started 记录，写入失败时不执行业务操作。完成后追加带 operationId 的结果记录。若结果记录失败，保留起始记录并输出仅含事件编号和结果的告警，避免把已提交的写入误报为失败。排查时按事件编号核对业务记录，不因缺少回执直接重试。
+
+## 项目资料原件下载（#402）
+
+下载默认关闭。仅当负责人确认申请与取件固定到同一服务进程、代理不会重定向或改写原件、助手来源和版本可信后，才可在对应环境设置 `FEATURE_PROJECT_MCP_DOWNLOAD=true` 并重启。先用隔离账号和合成资料联调。旧配置请把 `download_project_file` 加入远程服务已有的 `disabled_tools` 列表，保留其余禁用项。按[助手配置与验收说明](tasks/402-project-mcp-download.md)单独添加受信本地助手，勿直接向模型暴露取件凭证。其他客户端未隔离此工具前请勿接入下载。
+
+助手用同一账号的同一枚个人令牌申请和取件。两次请求分别校验当前账号、`project:read` 及原件权限，分别记录操作编号和结果。票据一次有效，须在 60 秒内向同源 `POST /api/mcp/project-files/redeem` 发送仅含 ticket 的 JSON（最多 1024 字节）。断线、撤权或版本变更后须重新申请，服务重启也会使未使用票据失效。服务端传输结束只代表响应已发送，本地助手校验字节数、摘要并确认保存后才能报告落盘成功。
+
+关闭开关并重启即可停止签发和核销。停用本地助手，保留审计与原件。未改动数据表或历史令牌范围。
